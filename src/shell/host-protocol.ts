@@ -54,6 +54,11 @@ export interface HostHello {
      *  `FolderGone` (FILE_ATTACHMENTS.md H16, "One folder per session"): true on a native connection, false over the hub.
      *  Absent from an older host. Only `true` counts (session-folder.ts `hostMakesSessionFolders`). */
     sessionFolders?: boolean;
+    /** Whether the host keeps its record of hidden files across restarts (host 0.13.1, window-ml-host `src/held.rs`):
+     *  `{ kept: true }`, or `{ kept: false, why }` where `why` is `"unreadable"`, `"corrupt"`, `"newer"` or `null` (no
+     *  state folder). Absent from an older host. Settings words it (`heldNotice`, held-notice.ts); nothing the model
+     *  reads carries it. */
+    held?: { kept: boolean; why?: "unreadable" | "corrupt" | "newer" | null };
 }
 
 /** Whether this host binds a spawn by its `hideList`: `hello.hideList` is exactly `true`. */

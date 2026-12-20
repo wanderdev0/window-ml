@@ -87,12 +87,17 @@ export interface PolicyInput extends PolicyEntry { consumer: string }
  * @param globals the person's global policies, in the store's order
  * @param session the session's own policies, in the store's order
  * @param builtin the default policy's words
+ * @param defaultRow a consumer's own default row: its effect, and its words where they are not the built-in's. `allow` with the built-in words when absent, the free tier's verdict on a call it frees
  * @returns the rows, default first
  */
-export function effectiveRows(globals: readonly PolicyInput[], session: readonly PolicyInput[], builtin: { label: string; source: string }): PolicyRow[] {
+export function effectiveRows(globals: readonly PolicyInput[], session: readonly PolicyInput[], builtin: { label: string; source: string },
+    defaultRow: (consumer: string) => { effect: PolicyEffect; label?: string; source?: string } = () => ({ effect: "allow" })): PolicyRow[] {
     const placed: { consumer: string; layer: PolicyLayer; entry: PolicyEntry }[] = [];
     const consumers = [...new Set([...globals, ...session].map((p) => p.consumer))];
-    for (const consumer of consumers) placed.push({ consumer, layer: "default", entry: { id: DEFAULT_ROW_ID, label: builtin.label, source: builtin.source, effect: "allow" } });
+    for (const consumer of consumers) {
+        const d = defaultRow(consumer);
+        placed.push({ consumer, layer: "default", entry: { id: DEFAULT_ROW_ID, label: d.label ?? builtin.label, source: d.source ?? builtin.source, effect: d.effect } });
+    }
     for (const p of globals) placed.push({ consumer: p.consumer, layer: "global", entry: entryOf(p) });
     for (const p of session) placed.push({ consumer: p.consumer, layer: "session", entry: entryOf(p) });
     // Each consumer's order, checked pair by pair: an unusable pair is read by strictness, and any such pair makes every removal widen.

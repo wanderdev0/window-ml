@@ -2,6 +2,9 @@
 
 import type { SessionSummary } from "../session/session-host";
 
+/** What a Reload that was not sent answers: the session is not on a runtime whose worker holds its tab. */
+export const CRASH_NOT_RELOADED = "The page was not reloaded.";
+
 /** The crash offer under a session's last answer: `reload` is whether a working Reload is drawn beside the line. */
 export interface CrashOffer { reload: boolean; }
 

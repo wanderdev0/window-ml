@@ -22,6 +22,7 @@ import { autoApprovePython } from "./auto-approve";
 import { firstUserTurn } from "./run-assembly";
 import { externalSheetIds } from "../dom/dom";
 import { isSelfSourceUrl } from "./self-source";
+import { policyRefusal } from "../policy-refusal";
 import { BUILD_INFO } from "../build-info.gen";
 
 /** The run's resolved setup, sent from ml.agent's START_RUN shim. The system prompt is built PAGE-SIDE
@@ -252,7 +253,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
             // click and type: the `act` consumer. An `allow` row (or the self-approval list) skips the card; anything else asks as before.
             if (name === "click" || name === "type") {
                 return (deps.actPolicy?.(name, args) ?? Promise.resolve(undefined)).then((pol) => {
-                    if (pol?.decision === "deny") return { approval: "denied" as const, refused: pol.text ?? `Refused by the policy "${pol.label}", without asking: the ${name} was not made. Do not retry it; the person set this rule.` };
+                    if (pol?.decision === "deny") return { approval: "denied" as const, refused: pol.text ?? policyRefusal(pol.label, `the ${name}`) };
                     return pol?.decision === "allow" ? { approval: "consented" as const, reused: [{ kind: "policy" as const, detail: pol.label }] } : null;
                 });
             }
