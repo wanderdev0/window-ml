@@ -27,14 +27,17 @@ The newer lines:
 - `closing keywords` flags only what GitHub closes on: close/fix/resolve and their forms, an optional colon, whitespace,
   then `#N`, `owner/repo#N` or an issue URL; a keyword and a number apart on one line (a `fix(x): … (#2527)` subject)
   is listed as `info not adjacent, does not close` and leaves the check `ok`.
-- `removed test lines` counts code lines and comment-or-blank lines apart (JS/TS: empty, or starting `//`, `/*`, `*`);
-  comment-only removals never flag.
+- `removed test lines` counts code lines and comment-or-blank lines apart (JS/TS: empty, led by `//`, inside a
+  `/* … */` block tracked across the hunk, or led by `/*` with nothing after its closing `*/`; a `*` line outside a
+  block, as in a hunk that starts mid-block, is code); comment-only removals never flag.
 - `removed test lines` also counts the removals new since the newest verdict whose sha is an ancestor of the head, and
   then flags only when that delta removes code; the whole-PR count stays as info, and a verdict that is not an
   ancestor (a rebase) is said so and the whole PR is judged.
 - `CI vs main`, printed when the `tests` run has failed jobs, says per job whether it is also red on main's newest
-  completed `tests` run (`also red on main at <sha8>` or `green on main at <sha8>`), and when main's newest runs are
-  still queued it says so and names the newest completed one.
+  completed `tests` run (`also red on main at <sha8>` for `failure` or `timed_out`, `green on main at <sha8>`, or
+  `cancelled on main`, which settles nothing), and when main's newest runs are still queued it says so and names the
+  newest completed one. When that run is not at or after the PR's merge base it says so, and a job red there is
+  `not settled`, never `also red on main`.
 - The board ends with main: the newest commit, the newest and newest completed `tests` runs, and every PR merged in the
   last 24 hours (number, merge sha8, title).
 
