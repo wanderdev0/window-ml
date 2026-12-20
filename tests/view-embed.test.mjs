@@ -191,6 +191,19 @@ test("a template this version no longer compiles is drawn as plain output", () =
     assert.equal(out.why, `view ${bad.view} does not compile in this version, shown as plain output`);
 });
 
+// --- upgrade: a record an older build compiled with Image ---
+
+test("UPGRADE: a view record an older build compiled with Image (before Image left the language) draws as plain output with the line, and loads nothing", () => {
+    // The record as the build at cbb5d32e wrote it: that build admitted Image, so compile_view or ml.view.compile minted
+    // this record for this template. This version does not compile Image until the photo rule documents it.
+    const OLD = "({ data }) => <Stack><Text>{data.name}</Text><Image src={data.photo} alt=\"Photo\" /></Stack>";
+    const old = record(COMPILE_STEP, 0, OLD);
+    assert.ok(findViewRecord(steps(old), RUN, hex(old)), "the record is still found by its recomputed id");
+    const out = drawViewEmbed(old, hex(old), JSON.stringify({ name: "Ambra", photo: "https://example.com/p.jpg" }));
+    assert.equal(out.why, `view ${old.view} does not compile in this version, shown as plain output`);
+    assert.ok(!("drawn" in out), "nothing is drawn from it, so no src is loaded");
+});
+
 test("past VIEW_EMBEDS_PER_ANSWER the line says so", () => {
     assert.equal(VIEW_EMBEDS_PER_ANSWER, 10);
     assert.equal(viewPastCap("a59a260"), "this answer embeds more than 10 views, so view @view:a59a260 is shown as plain output");
