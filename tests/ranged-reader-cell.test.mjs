@@ -165,6 +165,49 @@ test("a file hidden WHILE its own bytes are being read at the close has no entry
     ch.dispose();
 });
 
+/** The budget shape: seven 1 MiB new files (f0..f6) spend 7 of BEFORE_CELL_MAX's 8 MiB, then `h.txt` and `z.txt`, 1 MiB
+ *  each. `z.txt` fits only if `h.txt` spent nothing. `flip` runs inside the first side read (f0's), after every check the
+ *  close makes before its reads; `atClose` runs after the cell's writes, before the close; `hidden` is the hide rule's
+ *  state, read by the rig. */
+async function budgetShape(hidden, flip, atClose = () => {}) {
+    const r = rig({ hidden: (_s, p) => hidden.h && p.endsWith("h.txt") });
+    const ch = r.chan();
+    const scope = ch.cellOpen();
+    const mib = (c) => c.repeat(BEFORE_FILE_MAX - 1) + "\n";
+    for (let i = 0; i < 7; i++) await write(ch, [[`f${i}.txt`, mib(String(i))]]);
+    await write(ch, [["h.txt", mib("h")]]);
+    await write(ch, [["z.txt", mib("z")]]);
+    assert.equal(7 * BEFORE_FILE_MAX + BEFORE_FILE_MAX, BEFORE_CELL_MAX, "the fixture: z fits exactly when h spends nothing");
+    let flipped = false;
+    const read = r.store.cellRead;
+    r.store.cellRead = async (s, sc) => (await read(s, sc)).map((row) => ({ ...row, after: row.after.blob ? { ...row.after, blob: new Proxy(row.after.blob, {
+        get(t, k) { const v = t[k]; return k === "arrayBuffer" ? async () => { if (!flipped) { flipped = true; flip(); } return v.call(t); } : typeof v === "function" ? v.bind(t) : v; },
+    }) } : row.after }));
+    atClose();
+    const edits = await ch.cellClose(scope);
+    ch.dispose();
+    assert.ok(flipped, "the fixture: the rule changed during a side read");
+    return byPath(edits);
+}
+
+test("a file hidden while EARLIER files are read spends none of the budget: the file after it still fits and keeps its rows", T, async () => {
+    const hidden = { h: false };
+    const got = await budgetShape(hidden, () => { hidden.h = true; });
+    assert.equal(got["agent/h.txt"], undefined, "the file hidden during the reads has no entry");
+    assert.equal(got["agent/z.txt"]?.stat, undefined, `the file after it was cut to its sizes: ${JSON.stringify(got["agent/z.txt"]?.stat)}`);
+    assert.ok(got["agent/z.txt"]?.rows?.length, "the file after it keeps its rows");
+});
+
+test("a file hidden when the close BEGINS and shown again during the reads has no entry and spends none of the budget", T, async () => {
+    // Hidden at any point up to the end of the close's reads: no entry. The begin-of-close filter is what leaves it out
+    // here; the later checks see it visible again.
+    const hidden = { h: false };
+    const got = await budgetShape(hidden, () => { hidden.h = false; }, () => { hidden.h = true; });
+    assert.equal(got["agent/h.txt"], undefined, "the file hidden when the close began has an entry");
+    assert.equal(got["agent/z.txt"]?.stat, undefined, `the file after it was cut to its sizes: ${JSON.stringify(got["agent/z.txt"]?.stat)}`);
+    assert.ok(got["agent/z.txt"]?.rows?.length, "the file after it keeps its rows");
+});
+
 test("a secret registered while the close reads the sides is masked in the rows it builds", T, async () => {
     const VALUE = "sk-live-0123456789abcdef";
     const r = rig();
