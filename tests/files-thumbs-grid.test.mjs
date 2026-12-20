@@ -133,7 +133,7 @@ test("a runtime without the capability is asked nothing and its grid looks as be
     await setup([file("a.png")], { thumbnails: false });
     assert.deepEqual(asked(), []);
     assert.equal(state("a.png"), "icon");
-    assert.equal(tile("a.png").querySelector(".fp-thumbable"), null, "no reserved box either");
+    assert.equal(tile("a.png").querySelector(".fp-tile-icon").className, "fp-tile-icon", "the same box as every other tile, with no state-dependent class");
     // a runtime that lists the capability but answers `unsupported`
     await setup([file("b.png")]);
     host.handlers["files.thumbnail"] = () => ({ ok: false, error: { code: "unsupported", message: "this runtime draws no thumbnails" } });

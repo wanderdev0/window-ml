@@ -276,8 +276,9 @@ Against a hostile RUNTIME (the chat page's side; a runtime is untrusted input, S
   state registry rule; `docs/dev/state.md`), a fourth copy of nothing: no other cache of file pictures exists (`node
   scripts/index.mjs 'thumb'` finds only the composer's attached-image strip, `ThumbStrip`,
   `src/sidebar/transcript/composer.tsx:181`, which holds the person's own pasted images, not a session's files).
-- **What draws.** A tile that may carry a picture reserves a 64 px box from its first paint, with the 40 px kind icon
-  centred in it (at 40 px the pictures were too small to tell apart). The icon draws first and stays until a picture
+- **What draws.** Every tile's icon box is 64 px, whatever the tile's state (a folder, a file never asked for, a
+  thumbnail drawn, pending, refused or failed), with the 40 px kind icon centred in it, so names line up across a row
+  (at 40 px the pictures were too small to tell apart). The icon draws first and stays until a picture
   decodes in the page; then the picture takes the box (`object-fit: contain`, the tile's size unchanged, so the grid
   does not shift). On any failure, refusal,
   timeout or an answer refused by rows 17 to 19, the icon stays and nothing says why: a tile is never an error. The

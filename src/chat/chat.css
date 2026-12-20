@@ -2633,9 +2633,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-tile.fp-dir:not(.fp-shared) { cursor: pointer; }
 .fp-tile.fp-dir:not(.fp-shared):hover { background: var(--panel-2); }
 .fp-tile .fp-name { flex: 0 0 auto; max-width: 100%; text-align: center; }
-.fp-tile-icon { display: inline-flex; color: var(--fg-faint); }
-/* A tile that may carry a picture (an image file the runtime can draw): its box is reserved from the first paint, the icon centred in it, so a picture arriving moves nothing. */
-.fp-tile-icon.fp-thumbable { position: relative; width: 64px; height: 64px; align-items: center; justify-content: center; }
+/* Every tile's icon box is the same 64 px, the kind icon centred in it, whatever the tile's state (a folder, a file never asked for, a thumbnail drawn, pending, refused or failed), so names line up across a row and a picture arriving moves nothing. */
+.fp-tile-icon { display: inline-flex; position: relative; width: 64px; height: 64px; align-items: center; justify-content: center; color: var(--fg-faint); }
 /* The runtime's thumbnail, in the icon's box once the page has decoded it. */
 .fp-thumb { width: 100%; height: 100%; object-fit: contain; border-radius: 4px; }
 .fp-lrow:hover .fp-more-btn, .fp-lrow:focus-within .fp-more-btn { opacity: 1; }

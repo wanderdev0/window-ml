@@ -185,9 +185,9 @@ function decodeImage(src: string): Promise<void> {
 /**
  * One tile of the grid: the kind icon, and in its place, once the browser has decoded it off the page, the runtime's thumbnail
  * of an image file (`data-thumb` says which is drawn: `icon` or `drawn`). The icon draws first and stays on any refusal,
- * failure or timeout, with no word about why. A tile that may carry a picture reserves its box from the first paint, so a
- * picture arriving moves nothing; one the source may not ask for (not an image, hidden, masked, an older runtime) is the
- * icon alone. It asks when it comes within one row of the grid's scroll box, and withdraws a request not yet sent when it leaves.
+ * failure or timeout, with no word about why. Every tile's icon box is the same size whatever its state, so a picture
+ * arriving moves nothing and names line up across a row; one the source may not ask for (not an image, hidden, masked, an
+ * older runtime) is the icon alone. It asks when it comes within one row of the grid's scroll box, and withdraws a request not yet sent when it leaves.
  */
 function GridTile({ it, source, path, detail, onOpen, menuFor }: { it: Item; source?: ThumbSource; path: string; detail: boolean; onOpen: ViewProps["onOpen"]; menuFor?: ViewProps["menuFor"] }) {
     const wrap = useRef<HTMLLIElement>(null);
@@ -215,7 +215,7 @@ function GridTile({ it, source, path, detail, onOpen, menuFor }: { it: Item; sou
     const label = rowLabel(it.entry);
     const tipText = it.handle != null ? `${label} (in attached/${it.handle}/)` : label;
     const body = <>
-        <span class={`fp-tile-icon${may ? " fp-thumbable" : ""}`} aria-hidden="true" {...(drawn ? cursorTipPlain(`${pic!.source.width} x ${pic!.source.height}`) : {})}>
+        <span class="fp-tile-icon" aria-hidden="true" {...(drawn ? cursorTipPlain(`${pic!.source.width} x ${pic!.source.height}`) : {})}>
             {drawn ? <img class="fp-thumb" src={pic!.image} alt="" decoding="async" draggable={false} /> : <KindIcon kind={fileKindOf(it.entry)} size={40} />}
         </span>
         <span class="fp-name" {...cursorTipPlain(tipText, { delayMs: 500, onlyIf: truncated })}>{label}</span>

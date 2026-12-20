@@ -4500,6 +4500,33 @@ test("files panel, desktop: closed until opened, a folder lists on opening, and 
     await page.close();
 });
 
+test("files panel, grid: every tile's icon box is the same height and every name the same distance from its tile's top, whatever its thumbnail state", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    const f = (name, n, o = {}) => ({ name, size: 20000 + n * 777, mtimeMs: 1795100000000 + n * 1000, ...o });
+    // One folder holding a tile in each state: drawn (png, jpeg, webp), never asked (svg, txt, csv), refused, failed,
+    // masked, hidden, and a folder.
+    const children = [
+        f("plot.png", 0), f("photo.jpg", 1), f("icon.webp", 2), f("logo.svg", 3), f("notes.txt", 4), f("data.csv", 5),
+        f("secret.png", 6, { thumb: "refuse" }), f("broken.png", 7, { thumb: "error" }), f("[REDACTED:key].png", 8),
+        f("hidden.png", 9, { hidden: true }), { name: "plots", children: [] },
+    ];
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, [{ name: "agent", children }]]);
+    await page.locator(".chat-files-btn").click();
+    await page.getByRole("radio", { name: "Grid view" }).click();
+    await page.locator(".fp-tile", { hasText: "agent" }).first().click();
+    await expect(page.locator('.fp-tile[data-thumb="drawn"]')).toHaveCount(3);
+    const asked = async () => (await page.evaluate(() => globalThis.__chatFake.commands)).filter((c) => c.type === "files.thumbnail").length;
+    await expect.poll(asked).toBe(5);
+    const tiles = await page.locator(".fp-tile").evaluateAll((ts) => ts.map((t) => {
+        const r = t.getBoundingClientRect(), box = t.querySelector(".fp-tile-icon").getBoundingClientRect(), name = t.querySelector(".fp-name");
+        return { name: name.textContent, thumb: t.dataset.thumb, box: Math.round(box.height), nameTop: Math.round(name.getBoundingClientRect().top - r.top) };
+    }));
+    expect(tiles.map((t) => t.name).sort()).toEqual([...children.map((c) => c.name)].sort());
+    for (const t of tiles) expect(t, `${t.name} (${t.thumb})`).toMatchObject({ box: tiles[0].box, nameTop: tiles[0].nameTop });
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- the files panel's views and path bar: a tree, a list or a grid of one folder, and a bar that only navigates ---
 
 test("files panel views: the list sorts with folders first and says so in aria-sort, the grid draws kind icons, and the view survives a reload", async () => {
