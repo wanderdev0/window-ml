@@ -225,7 +225,10 @@ test("row 4: a registered secret's value is absent from facts, rows and the phon
     const phone = S.withHubPageAsks({ kind: "agent-step", asks: [{ id: "a0", kind: "page", state: "pending", raisedAt: 1, facts: f }] }).asks[0].facts;
     assert.ok(!JSON.stringify(phone).includes(VALUE));
     assert.deepEqual(phone.secrets, ["GITHUB_TOKEN"]);
-    assert.deepEqual(S.pageCardLines(phone).filter((l) => l.key === "secret").map(joined), ["GITHUB_TOKEN"]);
+    assert.ok(phone.secrets.every((s) => typeof s === "string"), "the phone's copy carries secret names only");
+    const phoneRows = S.pageCardLines(phone);
+    assert.ok(!JSON.stringify(phoneRows).includes(VALUE), "the value is nowhere in the drawn card");
+    assert.deepEqual(phoneRows.filter((l) => l.key === "secret").map(joined), ["GITHUB_TOKEN: the page gets a stand-in, never the value."]);
 });
 
 // --- R5: a page-chosen tool name stays a literal in the policy source ---
