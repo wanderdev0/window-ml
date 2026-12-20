@@ -267,14 +267,23 @@ client, and the saved row is stored. Judged by the worker's own switch at the mo
   a push, the hub's list and its publisher, `sessions.list`, bring-here, a resume note, an archive move) has the shape a
   withheld row has, and setting the latch sends every row again so. A pass that fails leaves it so until a later trigger's
   pass ends well. A person sees every row as "address not known" for that time, about one frame at the index's 300 rows.
+- **An archived row** (the session archive, `archived-rows.ts`) is judged by the switch as it stands each time it is
+  read, as a row with no tab is: with "this tab", a row whose page or current page is a URL the switch holds (by hash)
+  is listed naming no page, and a search leaves it out, row and snippet, so no word it holds finds it. With "all tabs",
+  as for a live row with no tab, an archived row keeps the page it names. A session brought back from the archive (an
+  unarchive, a resume of an archived session) is judged by a pass before its row is sent. The archive's own record is
+  not rewritten.
 - **Not changed, a stated limit:** a saved session's events keep its start event (`pageUrl`, `pageTitle`), and a held
   run's snapshot (`ml_bgrun_*`) keeps `p.pageUrl`. These were recorded before the cover; when the tab is covered while
   still on that page (the one the run started on, or the one a held run last moved to), they name the covered page, in
   the clear. These records are left as they are (Shane, 2026-12-16): they are the person's own record of what happened
   before the switch was turned on.
+- **Not changed, a stated limit:** a resumed session's model reads the session's history as it was recorded, whatever
+  the switch covers now (Shane, 2026-12-20).
 
 Rows: `privacy-session-rows.test.mjs`, `privacy-session-rows-sw.test.mjs`; `stale-tab-run-covered.test.mjs`, "with the
-real index"; the latch: `rows-latch.test.mjs`, `privacy-rows-latch-sw.test.mjs`, `privacy-rows-latch-start.test.mjs`.
+real index"; the latch: `rows-latch.test.mjs`, `privacy-rows-latch-sw.test.mjs`, `privacy-rows-latch-start.test.mjs`; the archive:
+`archived-rows.test.mjs`, `privacy-archived-rows-sw.test.mjs`.
 
 ## In flight when it turns on
 

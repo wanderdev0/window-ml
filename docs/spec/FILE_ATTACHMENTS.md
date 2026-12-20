@@ -1716,6 +1716,102 @@ the coordinator's value, Shane may override).
 the mount: the Pyodide lane. The host's scope check, the argv mapping and the `ml.sh` snapshot: the host lane, as
 stated in "What window-ml-host must do" below.
 
+#### File-type renderers for a cell's edits (proposed 2026-12-20, Shane; NOT BUILT)
+
+A file in a step's "edited N files" row is drawn today as line diff rows (`DiffLines`). For some file types a RENDERED
+diff reads better: a CSV or TSV as a table whose removed, added and replaced records are marked, drawn by the dataframe grid the
+transcript already has (`PyDfTable`, TABLE_VIEW.md). This section states what a renderer is, what it may read, what is
+stored for it, and what an old step draws.
+
+**What a renderer is.** A pure function in the sidebar, keyed by the entry's masked path's extension: it takes one
+stored entry (`StepEdit`) and returns a view, or nothing. Nothing means the line rows are drawn, as today. A renderer
+returns nothing whenever it cannot draw the entry TRUTHFULLY: rows it cannot parse, a record that spans lines, a column
+count that differs within a side, no header when it needs one. It never guesses, and it never reads anything but the
+stored entry: no file, no store, no command. So a renderer adds no exit from the store and no read the mask does not
+cover.
+
+**The first renderer: CSV and TSV** (`.csv`, `.tsv`; the delimiter DISCOVERED as every table's is, `sniffDelimiter`,
+`parseDelimited`, table-data.ts).
+
+- It reads the entry's `rows` (already masked, collapsed). Each `del` and `add` row is one record; each `same` row is
+  context; a `gap` is a skipped-records marker drawn as the grid's own gap.
+- Pairing: inside one hunk, a run of k `del` rows followed directly by a run of k `add` rows is k REPLACED records,
+  paired by position, with each differing cell marked. "Replaced", not "changed": the rows do not state that the same
+  record survived, only that k lines gave way to k lines at that place; the view's own label, if it has one, uses the
+  same word. Any other shape is removed records and added records, unpaired. No pairing by content: a pairing the
+  rows do not state is a guess.
+- The header. The collapsed rows hold line 1 only when a change is within `DIFF_CONTEXT` lines of it, so most diffs
+  of a long CSV do not carry the header. A stored entry therefore gains one field (below). With no header available,
+  the renderer returns nothing (line rows), never numbered columns presented as if they were the file's.
+- `head` and the rows agree, or nothing is drawn: when the header's column count differs from the rows' column count,
+  the renderer returns nothing.
+- Masking can change structure. The rows and `head` are parsed AFTER masking, so a masked value that held the
+  delimiter, a quote or a line break changes that row's column count or quoting. The renderer does not try to undo
+  the mask: the row then fails the column-count rule, and the renderer returns nothing (line rows).
+- A quoted field that holds a line break: no rendering (decided 2026-12-20). A record spanning lines returns nothing,
+  since a `del` or `add` row is one line and a record split across rows cannot be told apart from two records.
+- Numbers right-aligned and cells drawn as the grid draws them; nothing is computed over the rows (no sums, no
+  summary mode): a figure the person reads is true or absent, and the rows are a cut.
+
+**The stored field: additive and optional.** `StepEdit` gains:
+
+```ts
+/** The file's first line, masked as the rows are, for a renderer that needs a header (CSV/TSV only); absent when the
+ *  rows already hold line 1, the file has no line 1, the type has no renderer that reads it, or it is over the bound. */
+head?: string;
+```
+
+- Made at the close (cell-edits.ts), from the SAME masked whole text the person's rows come from (`*` form), so it
+  meets the edits-as-diffs secrets ruling unchanged: both sides masked whole first, nothing taken from real bytes. Taken
+  from the after side, or the before side when the file was deleted. Set only for entries that have `rows`, only for
+  the extensions a renderer reads (a fixed list in step-edits.ts, not the sidebar's registry), and only when line 1 is
+  not already in the rows. A file type with no renderer yet stores no `head` (decided 2026-12-20): only what a reader
+  uses is stored, so a renderer added later draws an old step's line rows.
+- Bounded: at most `STEP_EDITS_HEAD_MAX_BYTES` (4 KiB, UTF-8) or absent. Its bytes count toward
+  `STEP_EDITS_ROWS_MAX_BYTES` with the file's rows, so a step's stored edits are no larger than today's bound. An
+  entry whose rows are cut to sizes only (`long`, `many`) keeps no `head`.
+- A hidden path has no entry, so it has no `head`; the field adds nothing a path hidden at the drop could depend on.
+- The model reads none of it: the `[files:]` line is unchanged.
+- Nothing else in the stored shape changes; no field is renamed, re-typed or removed. It is the only change to
+  stored data in this section. Anything beyond an additive optional field goes to Shane first.
+
+**Where `head` goes: the same as `rows`, with no new code path.**
+
+- Strip: a page's dump, a page's own event at admission, and a hub's wire (live and backfill) remove the whole `edits`
+  field (`withoutStepEdits`; event-admission.ts), so `head` goes with it.
+- Store: the session store, archive, backup and sync folder keep it, as they keep the rest of the step. The archive's
+  search text skips the whole `edits` key (db.ts), so `head` is not searchable either.
+- Export: JSON export copies `edits` whole, so `head` appears under `ExportStep.edits.files[]`; export.schema.json's
+  `edits` description gains one sentence, a schema widening with no version bump (export.md). The Markdown export keeps
+  writing each file's fenced `diff` (the raw rows): a renderer is a view, and an export carries what is stored.
+
+**The upgrade row.** A step stored before `head` existed (a fixture of today's `StepEdits`, written by
+`stepEdits()` at 98e644c1) is read by the new code: a CSV entry whose rows hold line 1 draws the table; one whose rows
+do not draws the line rows, as today, with no switch offered (there is no rendered view to switch to). Nothing is
+rewritten in place; an old step never gains a `head`.
+
+**Rendered and raw, by view** (PYTHON_EXEC_RENDERER.md §5's rule).
+
+- The full (DevTools) view: a file with a rendered view gets the per-block rendered|raw switch (`useRawView`, the
+  descriptor pattern in agent-detail.tsx). Raw is the line rows, unchanged.
+- The calm view: rendered when the renderer returns a view, no switch (as every calm block). An opt-in calm switch per
+  file type is a new settings flag, so it goes in the DevTools Settings panel first (AGENTS.md), and is not in the first
+  slice.
+- Either view: a renderer that returns nothing draws the line rows with no switch.
+
+**Red-team rows** (written by a red-team session, not the builder): a registered secret value in a CSV header or cell
+never shows in `head` or in the rendered grid; a header past the bound gives no `head` and the line rows; `head` never
+reaches a page's dump, a page's admitted event, a hub event or a backfill; a hidden file has no `head`; a step's total
+stored bytes with `head` stay at or under `STEP_EDITS_ROWS_MAX_BYTES`; a registered value containing a comma, a quote,
+a tab or a CRLF, in the header and in a cell, gives the line rows and no grid; a `head` whose column count differs from
+the rows' gives the line rows and no grid.
+
+**Slices.** (1) This section, as a spec PR. (2) `head` at the close and in the cut, the CSV renderer, the switch in the
+full view, the upgrade fixture, and the export schema sentence. (3) Further renderers (JSON structure, images), each a
+spec line first: an image diff needs both sides' bytes, which the stored entry does not hold, so it is a reader
+question (the preview command's, "Opening a changed file from its edits row") and not a renderer.
+
+
 ### `/files` on the person's disk, when a host is connected (proposed 2026-11-13)
 
 PROPOSED 2026-11-13, from Shane's rulings in the coordinator's session (what `ml.sh` is for, the setup, per-platform
