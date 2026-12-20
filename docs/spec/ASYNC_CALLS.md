@@ -1631,7 +1631,8 @@ the model reads changes for it.
   A task ask carries its call's `site` for display only, kept when `askSiteIn` accepts it against the cell code the task's
   row keeps (`cell`, at most 64 KiB of UTF-16 units, set at detach for a python_exec cell, stored with the row, never in a
   model view), as an attached step's ask keeps it; with no such code, or a row stored before the field, it carries none.
-  The code is stored only while the task runs, and is dropped from the stored table when storage refuses the write (the write
+  The code is stored only while the task runs and only when it holds no registered value (and the registry has been read),
+  so such a cell stays in memory and an ask after an eviction shows no site; it is dropped from the stored table when storage refuses the write (the write
   is retried once without the cells, logged `persist-failed` / `quota-cells-dropped`); an ask raised from a table read back
   after that shows no site. An ask already waiting keeps the `site` its stored record holds.
 - **Upgrade.** A task row and saved step events written before slice 1 (no `task`, `by`, `rest` or `taskEnd`; no

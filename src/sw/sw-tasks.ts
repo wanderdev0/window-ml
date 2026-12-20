@@ -22,7 +22,8 @@ import { recordRunLog } from "./sw-run-log";
 import { PrivacyRefused, placementRefusal, placementText } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
 import { forModel, forPage } from "./sw-scrub";
-import { carryCuts, REGISTRY_NAME, shiftCuts, type RedactionCut } from "../secret-registry";
+import { carryCuts, REGISTRY_NAME, scrubRegistry, shiftCuts, type RedactionCut } from "../secret-registry";
+import { registryIsReady, registrySubsNow } from "./sw-secret-registry";
 import { storeText } from "./sw-values";
 import { capMinutes, clampDetachedMs, PY_LEASE_MAX_MS } from "../python/py-lease";
 import { tabNow } from "./top-frame";
@@ -119,7 +120,7 @@ export interface TaskSpec {
     /** The code of the python_exec cell, as the executor ran it (nothing for any other executor): what a task ask's call
      *  site is checked against (`askSiteIn`), kept on the row so it outlives the turn and a worker restart. Kept only as a
      *  string of at most {@link CELL_MAX} UTF-16 code units, else dropped. Memory keeps it for the task's life, but the
-     *  STORED row has it only while the task runs, and not at all when storage refused the table with the cells in it
+     *  STORED row has it only while the task runs, never when it holds a registered value or the registry is not read yet, and not at all when storage refused the table with the cells in it
      *  ({@link persist}). Display only, and never in a model view. */
     cell?: string;
     exec: TaskExecutor;
@@ -529,13 +530,33 @@ const persists = new Map<string, number>();   // state: plumbing — a counter p
 
 const KEY = (runId: string): string => `ml_tasks:${runId}`;
 
+/**
+ * Whether a cell may be written to storage: only when the registry has been read and no registered value is in the cell
+ * (a scrub would change it). The site check is offset-based, so a scrubbed copy is no use: such a cell stays in memory and
+ * is not stored, and an ask after a read-back shows no site. A cold registry cannot be checked, so it stores nothing.
+ * @param cell the cell's code
+ */
+function storableCell(cell: string): boolean {
+    return registryIsReady() && scrubRegistry(cell, registrySubsNow()).text === cell;
+}
+
+/**
+ * The cell code memory holds for a task, whatever storage may keep of it: what a task ask's site is checked against.
+ * @param runId the run
+ * @param taskId the task
+ * @returns the code, or undefined
+ */
+export function taskCellOf(runId: string, taskId: string): string | undefined {
+    return tasks.get(runId)?.get(taskId)?.cell;
+}
+
 /** A task as it is stored: plain data, never its executor, its waiter or its ending flag. */
 function rowOf(t: Task): StoredTask {
     return {
         v: 1, id: t.id, tool: t.tool, startedMs: t.startedMs, leaseMs: t.leaseMs, expectMs: t.expectMs, status: t.status,
         result: t.result, text: t.text, delivered: t.delivered, ...(t.endedMs !== undefined ? { endedMs: t.endedMs } : {}), code: t.code,
         ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.kind ? { kind: t.kind } : {}), ...(t.image ? { image: t.image } : {}),
-        ...(t.ref ? { ref: t.ref } : {}), ...(t.cell !== undefined && t.status === "running" ? { cell: t.cell } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
+        ...(t.ref ? { ref: t.ref } : {}), ...(t.cell !== undefined && t.status === "running" && storableCell(t.cell) ? { cell: t.cell } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
         ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.stepNo !== undefined ? { stepNo: t.stepNo } : {}),
         ...(t.localStep !== undefined ? { localStep: t.localStep } : {}), ...(t.title ? { title: t.title } : {}),
         ...(t.stopCost ? { stopCost: t.stopCost } : {}), ...(t.personStopped ? { personStopped: true as const } : {}),

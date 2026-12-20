@@ -25,7 +25,7 @@ import type { PolicyConsumer } from "./sw-policies";
 import { recordRunLog, runLog } from "./sw-run-log";
 import { flatDetail } from "../log/run-log";
 import { forStored } from "./sw-scrub";
-import { endedAsksSettled, noteTaskAsk, settleEndedAsksWith, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDecided, hydrateTasks, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
+import { endedAsksSettled, noteTaskAsk, settleEndedAsksWith, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDecided, hydrateTasks, taskCellOf, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
 import { askSiteIn } from "../ask-site";
 import { MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS } from "../task-asks";
 export { ASK_ID, approvalKey } from "../approval-key";
@@ -466,7 +466,7 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     const id = `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
     const step = row.stepNo ?? seq;
     // Where the cell paused, kept only when it is a call of the asking member in the cell code THIS task's row keeps. Display only.
-    const site = askSiteIn(row.cell, ask.site);
+    const site = askSiteIn(taskCellOf(runId, task.id), ask.site);
     const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(site ? { site } : {}),
         ...(run.routing === "external" ? { external: true as const } : {}),
         task: { id: task.id, seq, step, localStep: row.localStep ?? seq, detachedAt: row.startedMs + row.leaseMs }, expiresAt };

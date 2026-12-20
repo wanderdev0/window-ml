@@ -530,8 +530,9 @@ test("a registry not read yet stores no cell (fail closed), and the live site is
     const c = run();
     try {
         const t = task(c.runId, CODE);
-        assert.equal("cell" in storedRow(c.runId, t.id), false, "nothing stored while the registry is cold");
+        assert.equal("cell" in taskRowsOf(c.runId).find((r) => r.id === t.id), false, "nothing stored while the registry is cold");
         _setRegistryForTest([]);
+        assert.equal(taskRowsOf(c.runId).find((r) => r.id === t.id).cell, CODE, "positive control: stored once the registry is read");
         const r = await raised(c, { ...GOOD, call: "ml.fetch" }, CODE, t);
         assert.deepEqual(r.ask.site, GOOD);
         await settle(c, r);
