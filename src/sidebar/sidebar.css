@@ -1549,6 +1549,14 @@ html[data-calm] .appr-note svg { color: inherit; }
 .stedits-path { font-family: var(--mono, ui-monospace, monospace); overflow-wrap: anywhere; }
 .stedits-note { color: var(--fg-faint); }
 .stedits-diff { margin: 4px 0 0; max-height: 24em; overflow: auto; }
+/* The opened row's choice between every file as a list and one file at a time as cards (a CardDeck), shown with two
+   files or more. */
+.stedits-mode { display: inline-flex; align-self: flex-start; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+.stedits-mode-seg { padding: 0 8px; font-size: 0.92em; line-height: 1.8; border: 0; background: none; color: var(--fg-faint); cursor: pointer; }
+.stedits-mode-seg + .stedits-mode-seg { border-left: 1px solid var(--border); }
+.stedits-mode-seg:hover { background: var(--panel-2-hover); color: var(--fg-dim); }
+.stedits-mode-seg.on { background: var(--accent); color: var(--accent-fg, #fff); font-weight: 600; }
+.stedits-deck { margin: 0; }
 .shcalls .disc-head, .shc-entry .disc-head { width: 100%; text-align: left; }
 /* The footer's name, "ml.sh", before its count. */
 .shc-head { font-weight: 600; color: var(--fg-dim); }
@@ -3549,23 +3557,25 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pause-badge { display: inline-block; min-width: 1.4em; margin-left: .3em; padding: 0 .35em; border-radius: 999px; background: var(--warn); color: var(--bg, #000); font: 600 .72em/1.5 var(--font-ui, system-ui); text-align: center; vertical-align: baseline; user-select: none; }
 .astep-approve.ask { position: relative; }
 .astep-approve.ask > .pause-badge { position: absolute; top: 8px; right: 10px; margin: 0; }
-/* The task-ask deck (task-ask-deck.tsx): one container at the bottom of the run holding the waiting asks of its detached
-   cells, one card shown, "i of m" with previous and next above it. Its card slides in with transform and opacity only, so
-   nothing around it is laid out again, and it never takes focus. */
-.task-ask-deck { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; outline-offset: 2px; }
-/* The deck's place in its order (previous, "i of m", next), drawn at two or more cards on the shown card's header
-   line, out of the card's flow: the second card's arrival moves nothing under the pointer. The header always keeps the
-   room it needs, so the header's wrapping is the same at one card as at two. */
-.task-ask-card { position: relative; }
-.task-ask-card > .appr-ask { padding-inline-end: 8.5em; }
-.task-ask-deck-nav { position: absolute; top: 2px; right: 4px; display: flex; align-items: center; gap: 4px; color: var(--fg-dim); font-size: 0.84em; }
-html[data-calm] .task-ask-deck-nav { top: .55em; right: .7em; }
-/* The deck's previous and next controls: quiet icon buttons; the chevron points right, so previous turns it round. */
-.task-ask-deck-prev, .task-ask-deck-next { background: none; border: 0; padding: 2px 4px; color: inherit; cursor: pointer; display: inline-flex; }
-.task-ask-deck-prev svg { transform: rotate(180deg); }
-.task-ask-deck-prev:disabled, .task-ask-deck-next:disabled { opacity: 0.35; cursor: default; }
-/* The deck's "i of m". */
-.task-ask-deck-count { font-variant-numeric: tabular-nums; }
+/* A card deck (CardDeck, ui-kit.tsx): one card shown, "i of m" with previous and next above it. The task-ask deck
+   (task-ask-deck.tsx) is one, at the bottom of the run, holding the waiting asks of its detached cells; its card slides
+   in with transform and opacity only, so nothing around it is laid out again, and it never takes focus. */
+.card-deck { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; outline-offset: 2px; }
+/* A card deck's head row: previous, "i of m", next. */
+.card-deck-head { display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--fg-dim); font-size: 0.84em; }
+/* A card deck's previous and next controls: quiet icon buttons; the chevron points right, so previous turns it round. */
+.card-deck-prev, .card-deck-next { background: none; border: 0; padding: 2px 4px; color: inherit; cursor: pointer; display: inline-flex; }
+.card-deck-prev svg { transform: rotate(180deg); }
+.card-deck-prev:disabled, .card-deck-next:disabled { opacity: 0.35; cursor: default; }
+/* A card deck's "i of m". */
+.card-deck-count { font-variant-numeric: tabular-nums; }
+/* The task-ask deck's head (CardDeck's, drawn only at two or more cards) sits over the shown card's top-right corner, out
+   of flow: the second card's arrival moves neither the card's top edge nor its buttons, and the header keeps the head's
+   room only while the head is there. */
+.task-ask-deck { position: relative; }
+.task-ask-deck-head { position: absolute; top: 2px; right: 4px; z-index: 1; gap: 4px; }
+.task-ask-deck.has-head .task-ask-card > .appr-ask { padding-inline-end: 8.5em; }
+html[data-calm] .task-ask-deck-head { top: .55em; right: .7em; }
 /* The deck's shown card (one waiting task ask): it slides in when it becomes the shown card. */
 .task-ask-card { animation: task-ask-in 220ms ease-out both; }
 @keyframes task-ask-in {
@@ -4803,6 +4813,15 @@ button.chat-chip.on { background: var(--accent); color: var(--accent-fg); }
 /* The session summary: a page in a card, whose resources tab draws the device's resource panel and a usage chart.
    At the `wide` 520px those were squashed; this is the width they were drawn for. */
 .chat-dialog.wide:has(> .sum-page) { width: min(760px, 100%); }
+/* The summary card does not scroll itself: its page does, inside the card's padding and rounded edge, so the bar is drawn
+   in the frame (a bar on the card sat on its border and corner radius). The thumb is the panel's own scrollbar pattern. */
+.chat-dialog.wide:has(> .sum-page) { padding: 0; overflow: hidden; }
+.chat-dialog > .sum-page { max-height: calc(100dvh - 34px); overflow-y: auto; overscroll-behavior: contain; padding: 20px 10px 16px 20px; box-sizing: border-box; }
+.chat-dialog > .sum-page::-webkit-scrollbar { width: 10px; }
+.chat-dialog > .sum-page::-webkit-scrollbar-track { background: transparent; margin: 14px 0; }
+.chat-dialog > .sum-page::-webkit-scrollbar-thumb { background: var(--panel-2); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+.chat-dialog > .sum-page::-webkit-scrollbar-thumb:hover { background: var(--panel-2-hover); background-clip: padding-box; }
+@supports not selector(::-webkit-scrollbar) { .chat-dialog > .sum-page { scrollbar-width: thin; scrollbar-color: var(--panel-2) transparent; } }
 .chat-dialog:focus { outline: none; }
 .chat-dialog h2 { margin: 0 0 8px; font-size: 1.12em; font-weight: 600; }
 /* A dialog's heading with a control beside it (the resume dialog's info button). */
@@ -5034,7 +5053,8 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .sum-head { display: flex; align-items: flex-start; gap: 8px; }
 .sum-head .sum-title { flex: 1; min-width: 0; }
 /* `.sum-close`: the X that closes the summary dialog, at the top right of its title row. */
-.sum-close { flex: none; margin: -4px -6px 0 0; }
+.sum-close { flex: none; width: 32px; height: 32px; margin: -6px -8px 0 0; }
+.sum-close svg { width: 20px; height: 20px; }
 /* `.sum-hash`: the session's id under its title on the summary page, dim and monospace, with its copy button beside it. */
 .sum-hash { display: flex; align-items: center; gap: 4px; color: var(--fg-faint); font-family: var(--mono, ui-monospace, monospace); font-size: .85em; }
 .sum-hash .icon-btn { font-family: inherit; }
@@ -5074,11 +5094,12 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .sum-sw-prompt { background: var(--accent); border-radius: 50%; }
 /* `.sum-sw-completion`: the usage chart tooltip's swatch for completion tokens: the mark's own diamond and colour (with `.tc-sw`). */
 .sum-sw-completion { background: var(--warn); transform: rotate(45deg) scale(.85); }
-.sum-chart svg { width: 100%; height: auto; display: block; }
+/* The SVG is drawn 1:1 at the figure's measured width (session-resources.tsx), so its text is never scaled with the dialog. */
+.sum-chart svg { display: block; max-width: 100%; }
 /* `.sum-grid`: a gridline of the usage chart, recessive. */
 .sum-grid { stroke: var(--border); stroke-width: 1; }
 /* `.sum-axis`: an axis label of the usage chart, in the muted ink. */
-.sum-axis { fill: var(--fg-faint); font-size: 9px; }
+.sum-axis { fill: var(--fg-faint); font-size: 11px; }
 /* `.sum-m-prompt`: the usage chart's prompt mark, a circle. */
 .sum-m-prompt { fill: var(--accent); stroke: var(--bg); stroke-width: 1.5; }
 /* `.sum-m-completion`: the usage chart's completion mark, a diamond. */

@@ -8,26 +8,20 @@
 // answers for DECK_INPUT_HOLD_MS, and a press answers only the card it began on. Answers key on `task.seq`. No product
 // caller raises a task ask until the wiring PR.
 
-import type { ComponentChildren } from "preact";
 import { useEffect } from "preact/hooks";
 import { rev, sessionMap } from "../store";
 import { ASK_ID } from "../../approval-key";
-import { decidedSteps, sendApproval, askKey, cursorTipPlain, cursorTipOn } from "../ui-kit";
+import { decidedSteps, sendApproval, askKey, cursorTipPlain, CardDeck } from "../ui-kit";
 import { ApprovalRow } from "./approval-row";
 import { services } from "../services";
 import { FactList, askLines } from "./ask-card";
-import { IconWarn, IconChevron } from "../icons";
+import { IconWarn } from "../icons";
 import { scrollToStepSeq } from "./step-scroll";
 import {
     TASK_ASK_HEADER, TASK_ASK_LOST, TASK_ASK_TIPS, taskAskExpiryLine, taskAskLine, taskAskSubline, taskCardLook, taskSeqOf,
     type HeldTaskAsk,
 } from "../../task-asks";
 import { DECK_INPUT_HOLD_MS, deckAccepts, deckDue, deckOpen, deckOrder, deckTimeLeft, deckWake, type DeckFront } from "../../task-ask-deck";
-
-/** A horizontal wheel moves one card once its |deltaX| reaches this, and only when it outweighs deltaY. */
-const WHEEL_STEP = 40;
-/** Wheel events this soon after a wheel move are the same gesture and move nothing more. */
-const WHEEL_GESTURE_MS = 300;
 
 /** One run's deck, as the panel last drew it. Nothing here outlives a reload that the worker's events cannot rebuild:
  *  with no entry, the deck starts from `deckOrder(asks, undefined)`, and its first card is not held. */
@@ -50,7 +44,6 @@ interface DeckState {
     foot: { id: string; text: string }[];
     /** What the live region last announced. */
     live: string;
-    lastWheel: number;
 }
 const decks = new Map<string, DeckState>();   // state: ui — per run: the shown card, the hold's clock, the foot lines; rebuilt from events when absent
 
@@ -95,7 +88,7 @@ export function TaskAskDeck({ asks, hash, live }: { asks: readonly HeldTaskAsk[]
         }
     }
     if (!waiting.length) { decks.delete(hash); return null; }
-    if (!st) st = { changedAt: -Infinity, byPerson: false, waiting: new Map(), foot: [], live: "", lastWheel: -Infinity };
+    if (!st) st = { changedAt: -Infinity, byPerson: false, waiting: new Map(), foot: [], live: "" };
     decks.set(hash, st);
 
     // Arrivals: announced, focus untouched. The deck's very first cards are not an arrival.
@@ -130,45 +123,20 @@ export function TaskAskDeck({ asks, hash, live }: { asks: readonly HeldTaskAsk[]
         s.movedTo = target.id;
         rev.value++;
     };
-    const onKey = (e: KeyboardEvent): void => {
-        if (e.key === "ArrowRight") { e.preventDefault(); move(i + 1); }
-        else if (e.key === "ArrowLeft") { e.preventDefault(); move(i - 1); }
-    };
-    const onWheel = (e: WheelEvent): void => {
-        const s = decks.get(hash);
-        if (!s || Math.abs(e.deltaX) < WHEEL_STEP || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
-        const t = Date.now();
-        if (t - s.lastWheel < WHEEL_GESTURE_MS) return;
-        s.lastWheel = t;
-        move(e.deltaX > 0 ? i + 1 : i - 1);
-    };
 
     return (
-        <div class="task-ask-deck" role="region" aria-label="Calls from earlier cells waiting for you" tabIndex={0} onKeyDown={onKey} onWheel={onWheel}>
-            <DeckCard key={shown.id} a={shown} hash={hash} now={now} held={held}
-                nav={order.length > 1 ? <DeckNav i={i} m={order.length} move={move} /> : null} />
+        <CardDeck cls="task-ask-deck" index={i} count={order.length} onMove={move} label="Calls from earlier cells waiting for you"
+            prevLabel="Previous call waiting" nextLabel="Next call waiting">
+            <DeckCard key={shown.id} a={shown} hash={hash} now={now} held={held} />
             {st.foot.length ? <div class="task-ask-deck-foot">{st.foot.map((f) => <div key={f.id}>{f.text}</div>)}</div> : null}
             <span class="task-ask-deck-live" aria-live="polite">{st.live}</span>
             <DeckClock hash={hash} shown={shown} held={held} changedAt={st.changedAt} drawnAt={now} />
-        </div>
+        </CardDeck>
     );
 }
 
-/** The deck's place in its order, "i of m" between previous and next: drawn only at two or more cards, on the shown
- *  card's header line and out of its flow (sidebar.css), so the card does not move when the second card arrives. */
-function DeckNav({ i, m, move }: { i: number; m: number; move: (to: number) => void }) {
-    return (
-        <span class="task-ask-deck-nav">
-            <button class="task-ask-deck-prev" aria-label="Previous call waiting" {...cursorTipOn("Previous call waiting")} disabled={i <= 0} onClick={() => move(i - 1)}><IconChevron /></button>
-            <span class="task-ask-deck-count">{i + 1} of {m}</span>
-            <button class="task-ask-deck-next" aria-label="Next call waiting" {...cursorTipOn("Next call waiting")} disabled={i >= m - 1} onClick={() => move(i + 1)}><IconChevron /></button>
-        </span>
-    );
-}
-
-/** The shown card: header (with the deck's {@link DeckNav} at two or more cards), the subline with its link to the
- *  detaching step, the facts, time left, expiry, answers. */
-function DeckCard({ a, hash, now, held, nav }: { a: HeldTaskAsk; hash: string; now: number; held: boolean; nav: ComponentChildren }) {
+/** The shown card: header, the subline with its link to the detaching step, the facts, time left, expiry, answers. */
+function DeckCard({ a, hash, now, held }: { a: HeldTaskAsk; hash: string; now: number; held: boolean }) {
     const seq = taskSeqOf(a)!;
     const open = deckOpen(deckDue(a.expiresAt), now);
     const left = deckTimeLeft(a.expiresAt, now);
@@ -199,7 +167,6 @@ function DeckCard({ a, hash, now, held, nav }: { a: HeldTaskAsk; hash: string; n
     return (
         <div class="astep-approve ask task-ask-card" data-ask-id={a.id}>
             <span class="appr-ask">{TASK_ASK_HEADER}</span>
-            {nav}
             <span class="task-ask-sub">
                 {at < 0 ? sub : <>{sub.slice(0, at)}<a href="#" class="task-ask-step-link" onClick={reveal}>{stepText}</a>{sub.slice(at + stepText.length)}</>}
             </span>
