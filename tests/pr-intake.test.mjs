@@ -57,6 +57,16 @@ test("a closing keyword before an issue URL is a hit", () => {
     assert.deepEqual(hits.map((h) => [h.where, h.line]), [["body", "Fixes https://github.com/wanderdev0/window-ml/issues/12"]]);
 });
 
+test("a keyword and a reference on consecutive lines close, as GitHub reads the whitespace between them", () => {
+    const { hits, near } = m.scanClosingKeywords([
+        { where: "body", text: "Intro\nFixes\n#12\nmore" },
+        { where: "commit abc", text: "Fixes\n  #12" },
+        { where: "commit def", text: "the fix is in,\nsee #7" },
+    ]);
+    assert.deepEqual(hits.map((h) => [h.where, h.line]), [["body", "Fixes #12"], ["commit abc", "Fixes #12"]]);
+    assert.deepEqual(near, []);
+});
+
 // --- the verdict ---
 
 const post = (id, created_at, body) => ({ id, created_at, body });

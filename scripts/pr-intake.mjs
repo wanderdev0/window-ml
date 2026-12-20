@@ -38,14 +38,16 @@ function check(name, level, detail, items = []) {
 
 const CLOSE_WORD = "close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved";
 const ISSUE_URL = "https?:\\/\\/github\\.com\\/[^\\s/]+\\/[^\\s/]+\\/issues\\/[0-9]+";
-// What GitHub itself closes on: the keyword, an optional colon, whitespace, then `#N`, `owner/repo#N` or an issue URL.
-const CLOSES = new RegExp(`\\b(?:${CLOSE_WORD})(?::\\s*|\\s+)(?:#[0-9]+|[\\w.-]+\\/[\\w.-]+#[0-9]+|${ISSUE_URL})`, "i");
+// What GitHub itself closes on: the keyword, an optional colon, whitespace (a newline too), then `#N`, `owner/repo#N`
+// or an issue URL. Run over a whole text, so the whitespace may span lines.
+const CLOSES = new RegExp(`\\b(?:${CLOSE_WORD})(?::\\s*|\\s+)(?:#[0-9]+|[\\w.-]+\\/[\\w.-]+#[0-9]+|${ISSUE_URL})`, "gi");
 // A keyword and a number on the same line that are not adjacent: shown, never a flag.
 const NEAR = new RegExp(`\\b(?:${CLOSE_WORD})\\b.*(?:#[0-9]|${ISSUE_URL})`, "i");
 
 /**
- * Closing keywords, line by line: `hits` are the lines GitHub closes on (a close/fix/resolve word, an optional colon,
- * whitespace, then `#N`, `owner/repo#N` or an issue URL); `near` are the other lines holding such a word and a number,
+ * Closing keywords: `hits` are the spans GitHub closes on (a close/fix/resolve word, an optional colon, whitespace,
+ * then `#N`, `owner/repo#N` or an issue URL), matched over the whole text so `Fixes\n#12` is one, each reported as the
+ * trimmed lines it covers joined by a space; `near` are the other lines holding such a word and a number on one line,
  * which do not close.
  * @param {{where: string, text: string}[]} texts the PR title, the body and each commit message
  * @returns {{hits: {where: string, line: string}[], near: {where: string, line: string}[]}}
@@ -53,11 +55,19 @@ const NEAR = new RegExp(`\\b(?:${CLOSE_WORD})\\b.*(?:#[0-9]|${ISSUE_URL})`, "i")
 export function scanClosingKeywords(texts) {
     const hits = [], near = [];
     for (const { where, text } of texts) {
-        for (const raw of (text || "").split("\n")) {
-            const line = raw.trim();
-            if (CLOSES.test(line)) hits.push({ where, line });
-            else if (NEAR.test(line)) near.push({ where, line });
+        const lines = (text || "").split("\n");
+        const starts = [];
+        let at = 0;
+        for (const l of lines) { starts.push(at); at += l.length + 1; }
+        const lineOf = (offset) => { let i = 0; while (i + 1 < starts.length && starts[i + 1] <= offset) i++; return i; };
+        const inHit = new Set();
+        for (const mt of (text || "").matchAll(CLOSES)) {
+            const first = lineOf(mt.index), last = lineOf(mt.index + mt[0].length - 1);
+            if (inHit.has(first)) continue;
+            for (let i = first; i <= last; i++) inHit.add(i);
+            hits.push({ where, line: lines.slice(first, last + 1).map((l) => l.trim()).filter(Boolean).join(" ") });
         }
+        lines.forEach((raw, i) => { if (!inHit.has(i) && NEAR.test(raw.trim())) near.push({ where, line: raw.trim() }); });
     }
     return { hits, near };
 }
