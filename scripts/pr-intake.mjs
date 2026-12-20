@@ -143,7 +143,7 @@ export function resolveVerdict(comments, commits, head) {
 
 /**
  * The posts on either side of a naming: `read` the ids created up to and including the verdict post (the naming
- * supersedes them), `after` the ids created after it, which the naming did not see.
+ * supersedes them), `after` the ids created after it or in its own second (timestamps are whole seconds, so a tie counts as after), which the naming did not see.
  * @param {{id: string|number, created_at: string}[]} comments every post and inline review comment on the PR
  * @param {string|number} verdictId the naming post's id
  * @returns {{read: (string|number)[], after: (string|number)[]}}
@@ -152,7 +152,7 @@ export function postsAroundNaming(comments, verdictId) {
     const v = comments.find((c) => c.id === verdictId);
     if (!v) return { read: [], after: [] };
     const read = [], after = [];
-    for (const c of comments) (c.id !== verdictId && c.created_at > v.created_at ? after : read).push(c.id);
+    for (const c of comments) (c.id !== verdictId && c.created_at >= v.created_at ? after : read).push(c.id);
     return { read, after };
 }
 

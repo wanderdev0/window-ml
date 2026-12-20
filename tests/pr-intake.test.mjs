@@ -253,6 +253,23 @@ test("a post or inline comment after the naming is flagged, kept out of --read, 
     assert.equal(m.armLine(checks, { pr: 9 }), "not armable: posts after the naming");
 });
 
+test("a post created in the naming's own second counts as after the naming", () => {
+    const checks = reportChecks([
+        named(3, "2026-01-03T10:00:00Z"),
+        { id: 4, created_at: "2026-01-03T10:00:00Z", body: "same second", kind: "review-comment" },
+    ]);
+    const c = checks.find((x) => x.name === "posts after the naming");
+    assert.equal(c.level, "flag");
+    assert.deepEqual(c.items, ["post after the naming: 4"]);
+    assert.deepEqual(c.read, [3]);
+    assert.equal(m.armLine(checks, { pr: 9 }), "not armable: posts after the naming");
+});
+
+test("the arm line with CI pending (info) and every other check ok is not armable", () => {
+    const pending = allOk.map((c) => (c.name === "CI" ? { ...c, level: "info" } : c));
+    assert.equal(m.armLine(pending, { pr: 5 }), "not armable: CI");
+});
+
 test("a closing keyword in the title is a hit and blocks the arm line", () => {
     const checks = reportChecks([named(3, "2026-01-03")], { title: "fix: the thing, closes #12" });
     const c = checks.find((x) => x.name === "closing keywords");
