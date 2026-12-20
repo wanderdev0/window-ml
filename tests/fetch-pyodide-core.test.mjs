@@ -56,8 +56,9 @@ function snapshot(dir) {
     return fs.readdirSync(dir).sort().map((f) => `${f} ${fs.readFileSync(path.join(dir, f), "utf8")}`);
 }
 
-/** installCore with a counting fake download and an unpack that writes the tarball's bytes as pyodide.mjs. */
-async function run(core, pinnedSha = TARBALL_SHA, bytes = TARBALL) {
+/** installCore with a counting fake download and an unpack that writes the tarball's bytes as pyodide.mjs. An explicit `undefined` pin stays undefined (no default fills it in). */
+async function run(core, ...rest) {
+    const pinnedSha = rest.length > 0 ? rest[0] : TARBALL_SHA, bytes = rest[1] ?? TARBALL;
     const calls = { obtain: 0 }, lines = [];
     const decision = await installCore(core, {
         name: "pyodide-restricted-new",
@@ -187,5 +188,122 @@ test("installCore: an absent pyodide-core is fetched", async () => {
         assert.equal(decision.action, "fetch");
         assert.equal(calls.obtain, 1);
         assertLocalCore(t.core);
+    } finally { fs.rmSync(t.root, { recursive: true, force: true }); }
+});
+
+// --- installCore with no sha256 pinned (--core): the bytes are unchecked, `.pin` records the computed sha ---
+
+/** Asserts a no-pin install left this clone's core, with `.pin` naming the sha256 of the bytes it was given. */
+function assertNoPinInstall(core, decision, calls, expectedAction) {
+    assert.equal(decision.action, expectedAction);
+    assert.equal(calls.obtain, 1);
+    assertLocalCore(core);
+}
+
+test("installCore: no pinned sha256, a real folder is refetched and .pin records the sha256 of the given bytes", async () => {
+    const t = tree();
+    try {
+        makeCore(t.core, OTHER, "stale bytes\n");
+        const { decision, calls } = await run(t.core, undefined);
+        assertNoPinInstall(t.core, decision, calls, "fetch");
+        assert.equal(fs.readFileSync(path.join(t.core, ".pin"), "utf8"), `pyodide-restricted-new ${TARBALL_SHA}\n`);
+    } finally { fs.rmSync(t.root, { recursive: true, force: true }); }
+});
+
+test("installCore: no pinned sha256, an absent pyodide-core is fetched and .pin records the sha256 of the given bytes", async () => {
+    const t = tree();
+    try {
+        const { decision, calls } = await run(t.core, undefined);
+        assertNoPinInstall(t.core, decision, calls, "fetch");
+        assert.equal(fs.readFileSync(path.join(t.core, ".pin"), "utf8"), `pyodide-restricted-new ${TARBALL_SHA}\n`);
+    } finally { fs.rmSync(t.root, { recursive: true, force: true }); }
+});
+
+test("installCore: no pinned sha256, a link is replaced by a clone-local folder, the target unchanged, .pin records the sha256", async () => {
+    const t = tree();
+    try {
+        makeCore(t.shared, TARBALL_SHA);
+        fs.symlinkSync(t.shared, t.core);
+        const before = snapshot(t.shared);
+        const { decision, calls } = await run(t.core, undefined);
+        assertNoPinInstall(t.core, decision, calls, "unlink");
+        assert.equal(fs.readFileSync(path.join(t.core, ".pin"), "utf8"), `pyodide-restricted-new ${TARBALL_SHA}\n`);
+        assert.deepEqual(snapshot(t.shared), before, "the shared core is untouched");
+    } finally { fs.rmSync(t.root, { recursive: true, force: true }); }
+});
+
+// --- inspectCore and decideCore on odd link targets and malformed .pin files ---
+
+/** What `inspectCore` and `decideCore(…, PIN)` say about `core`. */
+async function inspectAndDecide(core) {
+    const state = await inspectCore(core);
+    return { state, decision: decideCore(state, PIN) };
+}
+
+test("inspectCore: a link to a file has no pin and is unlinked", async () => {
+    const t = tree();
+    try {
+        fs.writeFileSync(t.shared, "not a folder\n");
+        fs.symlinkSync(t.shared, t.core);
+        const { state, decision } = await inspectAndDecide(t.core);
+        assert.deepEqual(state, { kind: "link", target: t.shared, targetExists: true, pin: null });
+        assert.equal(decision.action, "unlink");
+        assert.equal(fs.readFileSync(t.shared, "utf8"), "not a folder\n");
+    } finally { fs.rmSync(t.root, { recursive: true, force: true }); }
+});
+
+test("inspectCore: a link to a link to a core on the pin is kept", async () => {
+    const t = tree();
+    try {
+        makeCore(t.shared, PIN);
+        const hop = path.join(t.root, "hop");
+        fs.symlinkSync(t.shared, hop);
+        fs.symlinkSync(hop, t.core);
+        const { state, decision } = await inspectAndDecide(t.core);
+        assert.deepEqual(state, { kind: "link", target: hop, targetExists: true, pin: PIN });
+        assert.equal(decision.action, "keep");
+    } finally { fs.rmSync(t.root, { recursive: true, force: true }); }
+});
+
+for (const [name, content] of [["garbage", "garbage\n"], ["two spaces", `pyodide-restricted-old  ${PIN}\n`]]) {
+    test(`inspectCore: a .pin of ${name} reads as no pin, on a link and a real folder, and a link is unlinked`, async () => {
+        const t = tree();
+        try {
+            makeCore(t.shared, null);
+            fs.writeFileSync(path.join(t.shared, ".pin"), content);
+            fs.symlinkSync(t.shared, t.core);
+            const { state, decision } = await inspectAndDecide(t.core);
+            assert.equal(state.kind, "link");
+            assert.equal(state.pin, null);
+            assert.equal(decision.action, "unlink");
+            const real = path.join(t.root, "clone", "real-core");
+            makeCore(real, null);
+            fs.writeFileSync(path.join(real, ".pin"), content);
+            assert.deepEqual(await inspectCore(real), { kind: "dir", pin: null });
+        } finally { fs.rmSync(t.root, { recursive: true, force: true }); }
+    });
+}
+
+test("inspectCore: a self-loop link has no existing target and is unlinked", async () => {
+    const t = tree();
+    try {
+        fs.symlinkSync(t.core, t.core);
+        const { state, decision } = await inspectAndDecide(t.core);
+        assert.equal(state.kind, "link");
+        assert.equal(state.targetExists, false);
+        assert.equal(state.pin, null);
+        assert.equal(decision.action, "unlink");
+    } finally { fs.rmSync(t.root, { recursive: true, force: true }); }
+});
+
+test("inspectCore: a .pin that is a directory throws EISDIR and nothing on disk changes", async () => {
+    const t = tree();
+    try {
+        makeCore(t.core, null);
+        fs.mkdirSync(path.join(t.core, ".pin"));
+        await assert.rejects(inspectCore(t.core), { code: "EISDIR" });
+        await assert.rejects(run(t.core), { code: "EISDIR" });
+        assert.equal(fs.lstatSync(path.join(t.core, ".pin")).isDirectory(), true);
+        assert.equal(fs.readFileSync(path.join(t.core, "pyodide.mjs"), "utf8"), "the shared core\n");
     } finally { fs.rmSync(t.root, { recursive: true, force: true }); }
 });
