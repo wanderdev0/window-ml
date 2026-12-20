@@ -499,6 +499,17 @@ test("only a key that STARTS with the page prefix is a page's session: one holdi
     }
 });
 
+test("a page's session is never the worker's chat even when memory reports holding it: send and model take the page's paths", async () => {
+    const hash = "pg_0123456789abcdefABCDEF_-0123456789abcdefA";
+    const w = world({ hostsChat: () => true });
+    w.index.ingest(chatStart(hash), { trusted: true });
+    await w.run({ type: "session.send", session: sid(hash), text: "and then?" });
+    assert.deepEqual(await w.run({ type: "session.model", session: sid(hash), model: "m2" }), { ok: false, error: { code: "unsupported", message: "this session's model belongs to the page that runs it" } });
+    assert.equal(w.named("sendChat").length, 0, "the message is not the worker chat's turn");
+    assert.equal(w.named("setChatModel").length, 0, "nor is the model the worker chat's");
+    assert.equal(w.named("setRunModel").length, 1);
+});
+
 test("a message to a chat that is still answering is a conflict, and a forgotten one is not-found", async () => {
     const busy = world({ hostsChat: () => true, sendChat: async () => "busy" });
     busy.index.ingest(chatStart("c0ffee02"), { trusted: true });
