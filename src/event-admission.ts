@@ -17,7 +17,7 @@ const PAGE_LIFECYCLE: ReadonlySet<string> = new Set(["agent", "agent-result"]);
  *  the mark that a run is a site's, the site's turns shown with its name, a detached call's result, a detached task's ask, its wait for the
  *  person, a quiet note. A page
  *  that could write one could draw a start card the worker never raised, or a turn the person never sent. */
-export const WORKER_ONLY_KINDS: ReadonlySet<SiteRunEvent["kind"]> = new Set<SiteRunEvent["kind"]>(["agent-start-ask", "agent-start-decided", "agent-site", "agent-person", "agent-wait", "agent-site-say", "agent-task-say", "agent-notice-say", "agent-tasks", "agent-note", "agent-task-ask"]);
+export const WORKER_ONLY_KINDS: ReadonlySet<SiteRunEvent["kind"]> = new Set<SiteRunEvent["kind"]>(["agent-start-ask", "agent-start-decided", "agent-site", "agent-person", "agent-wait", "agent-site-say", "agent-task-say", "agent-notice-say", "agent-tasks", "agent-note", "agent-task-ask", "agent-crashed"]);
 
 /**
  * Whether a page-sent event may enter a session. A page that could write into a run the worker hosts could draw a step
@@ -46,14 +46,16 @@ export function withoutPageWhy<T>(ev: T): T {
 
 /** A PAGE's event with the scrub's cuts removed (a step's `redactions` and `strippedInside`, a turn's `display.cuts`): only the worker's scrub says where it cut, and a view
  *  draws a pill there, so a page that could supply one could dress its own `[REDACTED:<NAME>]` as the extension's
- *  (SECRET_HANDLES.md, "Where the scrub cut"). A copy when anything is removed; the event is untouched. */
+ *  (SECRET_HANDLES.md, "Where the scrub cut"). A step's `views` goes too: only the worker's run host records a compiled
+ *  view, and a page that could supply one could have its own text drawn with the copied-value mark
+ *  (PROVENANCE_TEMPLATES.md, "State"). A copy when anything is removed; the event is untouched. */
 export function withoutPageCuts<T>(ev: T): T {
-    const e = ev as { redactions?: unknown; strippedInside?: unknown; display?: unknown } | null;
+    const e = ev as { redactions?: unknown; strippedInside?: unknown; views?: unknown; display?: unknown } | null;
     if (!e || typeof e !== "object") return ev;
     const d = e.display as { cuts?: unknown } | null | undefined;
     const displayCut = !!d && typeof d === "object" && "cuts" in d;
-    if (!("redactions" in e) && !("strippedInside" in e) && !displayCut) return ev;
-    const { redactions: _r, strippedInside: _s, ...rest } = e;
+    if (!("redactions" in e) && !("strippedInside" in e) && !("views" in e) && !displayCut) return ev;
+    const { redactions: _r, strippedInside: _s, views: _v, ...rest } = e;
     if (displayCut) { const { cuts: _c, ...dr } = d!; (rest as { display?: unknown }).display = dr; }
     return rest as T;
 }

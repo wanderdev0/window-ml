@@ -53,6 +53,15 @@ test("the session index refuses agent-notice-say from an untrusted source and ta
     assert.equal(ix.ingest(ev, { tabId: 1, trusted: true }).accepted, false, "a replay of the same line was kept twice");
 });
 
+test("the session index takes agent-crashed from no source, the worker's included: the crash reaches a row only as its crashed field", () => {
+    const ix = new SessionIndex({ runtime: "local", spawn: "w1", now: () => 1000 });
+    const h = "aaaa0011";
+    assert.equal(ix.ingest({ kind: "agent", id: h, ts: 1, save: false, session: { hash: h, turn: 0 }, task: "t", model: "m", maxSteps: 4, config: null }, { tabId: 1, trusted: true }).accepted, true);
+    const ev = { kind: "agent-crashed", id: h, ts: 50, save: false, session: { hash: h, turn: 0 }, crashed: true, tabId: 1 };
+    assert.equal(ix.ingest(ev, { tabId: 1, trusted: false, page: { url: "https://site/", title: "x" } }).accepted, false, "a page wrote the worker's crash event into the stream");
+    assert.equal(ix.ingest(ev, { tabId: 1, trusted: true }).accepted, false, "the worker's crash event entered the stream, which the ring and every replay would then carry");
+    assert.equal(ix.get(h)?.crashed, undefined, "an ingested event set the row's crashed field");
+});
 // --- what the person sees: the line the model read, word for word ---
 
 test("the sidebar, the Markdown export and the JSON export each show the files line word for word, as the worker's and never as the person's", async () => {

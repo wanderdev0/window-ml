@@ -56,6 +56,7 @@ window.addEventListener("message", (e: MessageEvent) => {
         // The card's surface: the same app the page's corner card runs, its approvals and its composer.
         frame.contentWindow?.postMessage({ __mlSidebarSurface: "card" }, "*");
         frame.contentWindow?.postMessage({ __mlSidebarHost: "sidepanel" }, "*");
+        frame.contentWindow?.postMessage({ __mlSidebarTab: tabId }, "*");   // the tab this panel is on: the crash note is drawn only for it
         for (const m of queue.splice(0)) frame.contentWindow?.postMessage(m, "*");
         return;
     }

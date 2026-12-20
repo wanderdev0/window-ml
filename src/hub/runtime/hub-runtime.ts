@@ -18,7 +18,7 @@ import { bytes, type Bytes } from "../hpke";
 import { encodeChain, issueCertificate, renewalPredecessor, verifyChain, MAX_CERTIFICATE_MS, RENEW_WITHIN_MS } from "../keys";
 import type { Membership } from "../keyring";
 import { Certificate, CertificateBody } from "../../proto/wmlhub/v1/identity.gen";
-import { ChannelKey, replyTo, type Opened } from "../seal";
+import { ChannelKey, ReplayWindow, replyTo, type Opened } from "../seal";
 import { encodeRevocations } from "../revocation";
 import type { Identity } from "../keys";
 import type { DeviceRegistry } from "./hub-devices";
@@ -106,7 +106,10 @@ export function rehome<T>(value: T, from: ReadonlySet<string>, to: string): T {
     if (!value || typeof value !== "object") return value;
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        out[k] = k === "runtime" && typeof v === "string" && from.has(v) ? to : rehome(v, from, to);
+        out[k] = k === "runtime" && typeof v === "string" && from.has(v) ? to
+            // A row's crashed tab is this browser's to reload: what leaves says only that the turn ended on a crash.
+            : k === "crashed" && v && typeof v === "object" && !Array.isArray(v) ? true
+            : rehome(v, from, to);
     }
     return out as T;
 }
@@ -121,6 +124,11 @@ export class HubRuntime {
     private client: HubClient | null = null;
     private attempt = 0;
     private wake: (() => void) | null = null;
+    /**
+     * The admitted commands when there is no allowlist to keep them in (`devices` absent): this runtime object's life
+     * only, so it outlives a reconnect but NOT a worker restart. The shipped worker always passes a registry (sw-hub.ts).
+     */
+    private readonly admittedHere = new ReplayWindow(); // state: plumbing — the no-registry fallback; the durable copy is DeviceState.admitted
 
     constructor(
         private readonly opts: {
@@ -293,6 +301,21 @@ export class HubRuntime {
         let command: Command | null = null;
         let rotate = false;
         const reg = this.opts.devices;
+        // ONCE, BEFORE ANYTHING ELSE: the receiver's own window is per connection, so a hub that drops this connection
+        // can hand the next one the same sealed bytes. Admitted here, in the record that outlives the connection and the
+        // worker, and written before the command may run. A replay or a sender over its share gets no answer, as the
+        // receiver gives one; a mark that could not be written runs nothing and asks for a new send.
+        const nowMs = (this.opts.now ?? Date.now)();
+        if (reg) {
+            const admission = await reg.admit(hex(opened.from), hex(opened.nonce), nowMs);
+            if (admission === "replay" || admission === "busy") return;
+            if (admission === "unsaved") {
+                await answerCommand(client, replyTo(opened), opened.nonce, { ok: false, error: { code: "unavailable", message: "the runtime could not record this command; send it again" } });
+                return;
+            }
+        } else {
+            try { this.admittedHere.admit(opened.from, opened.nonce, nowMs); } catch { return; }
+        }
         // What this sender may do here: its certificate's scopes narrowed by the allowlist. Checked below, and handed
         // on with the command, so `ml.current.client.may` is the set the gate used and not a second reading of it.
         const leafScopes = CertificateBody.decode(opened.chain[0].body).scopes;

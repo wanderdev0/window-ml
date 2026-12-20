@@ -165,6 +165,14 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         s.lastTs = Math.max(s.lastTs, ev.ts); rev.value++;
         return;
     }
+    if (ev.kind === "agent-crashed") {
+        // The worker's word that the run's tab crashed (or, `crashed: false`, that it is no longer so). Only the worker
+        // may say it: `WORKER_ONLY_KINDS` keeps a page's copy from ever reaching this reducer (shell and worker both ask).
+        if (!s) return;
+        if (ev.crashed && typeof ev.tabId === "number") s.crashed = { tabId: ev.tabId }; else delete s.crashed;
+        s.lastTs = Math.max(s.lastTs, ev.ts); rev.value++;
+        return;
+    }
     if (!s) { queueOrphan(key, ev as unknown as MlDebugEvent); return; }
     if (ev.kind === "agent-site") s.site = ev.site;
     else if (ev.kind === "agent-person") s.person = true;
@@ -209,6 +217,8 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
     const key = runtime ? `${runtime}:${input.session.hash}` : input.session.hash;
     if (WORKER_ONLY_KINDS.has(input.kind as SiteRunEvent["kind"])) { onSiteRunEvent(input as SiteRunEvent, key, runtime); return; }
     const ev = input as MlDebugEvent;
+    // A new turn's first sign of life (or a resume) ends what a crash said: the run is going again.
+    if (ev.kind === "agent" || ev.kind === "agent-step" || ev.kind === "session-resumed") { const c = sessionMap.get(key); if (c?.crashed) { delete c.crashed; rev.value++; } }
     // --- ml.agent runs (own session kind) ---
     if (ev.kind === "agent") {
         const prev = sessionMap.get(key);
@@ -255,7 +265,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         }
         // `ts` is kept because a step is a point on the machine's TIMELINE as well as a row in a transcript: the
         // resource panel's event lane places it against what memory was doing at that moment.
-        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, redactions: ev.redactions, strippedInside: ev.strippedInside, cell: ev.cell, ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback, argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, reused: ev.reused, asks: ev.asks, ...(ev.resumeResult ? { resumeResult: true as const } : {}), ...(ev.neverStarted?.length ? { neverStarted: ev.neverStarted } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}), ...(ev.approvalOnComputer ? { approvalOnComputer: true as const } : {}) };
+        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, redactions: ev.redactions, strippedInside: ev.strippedInside, cell: ev.cell, ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback, argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, reused: ev.reused, asks: ev.asks, ...(ev.resumeResult ? { resumeResult: true as const } : {}), ...(ev.neverStarted?.length ? { neverStarted: ev.neverStarted } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}), ...(ev.approvalOnComputer ? { approvalOnComputer: true as const } : {}), ...(Array.isArray(ev.views) && ev.views.length ? { views: ev.views } : {}) };
         const steps = s.steps || [];
         // A step with no `seq` (a thought) cannot be patched, so the same one delivered twice (a replay into an app that
         // already has it, which a page can trigger at will) would show twice. It is the same row if it is the same step at

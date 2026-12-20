@@ -4,7 +4,7 @@ import { pageTurnText } from "../agent-start";
 import { WORKER_RUN_REFUSED } from "./page-session-map";
 import type { InjectMessagePayload } from "../contract";
 import { grantableOrigin } from "../site-access";
-import { relayDebugEvent } from "./sw-debug";
+import { relayDebugEvent, BY_WORKER } from "./sw-debug";
 import { getConfig } from "./sw-llm";
 import { runInboxes, bgRuns, turnByRun } from "./sw-runs";
 import { ingestSessionEvent } from "./sw-sessions";
@@ -48,7 +48,7 @@ export async function pageInject(p: InjectMessagePayload, sender: chrome.runtime
         if (live) stopForPerson(p.runId);
         const event = { kind: "agent-wait", id: p.runId, ts: Date.now(), save: false, session: { hash: p.runId, turn: 0 }, prompt: p.waitForPerson.slice(0, 4000), site: origin };
         toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
-        relayDebugEvent(tabId, event);
+        relayDebugEvent(tabId, BY_WORKER, event);
         return { data: true };
     }
     if (!live || live.tabId !== tabId || typeof p.text !== "string") return { data: false };
@@ -76,7 +76,7 @@ export async function pageInject(p: InjectMessagePayload, sender: chrome.runtime
             : [{ kind: "agent-say", ...base, text: own, ...say }];
     for (const event of events) {
         toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
-        relayDebugEvent(tabId, event);
+        relayDebugEvent(tabId, BY_WORKER, event);
         ingestSessionEvent(event, { tabId, trusted: true });
     }
     return { data: true };
