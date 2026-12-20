@@ -1749,3 +1749,38 @@ test("PROBED AND NOT GOTTEN: the shapes this pass tried against ml.requestAccess
     assert.equal(reasons.length, 11);
     assert.ok(reasons.every((s) => s.length > 20));
 });
+
+// --- ml.offerTools (page-offer-tools PR A): the offer is page-channel only, never page-startable ---
+
+test("RED TEAM (offerTools): OFFER_TOOLS_REQUEST/RESPONSE and PAGE_TOOLS_READ are no page-started type and no relay entry, and ml.offerTools sends the worker nothing", async () => {
+    const types = ["OFFER_TOOLS_REQUEST", "OFFER_TOOLS_RESPONSE", "PAGE_TOOLS_READ"];
+    assert.ok(PAGE_STARTED_TYPES.size >= 30, "the enumerated set was not read");
+    const mapped = Object.entries(HANDLE_MAP).flatMap(([k, v]) => [k, v.type, v.responseType]);
+    for (const t of types) {
+        assert.ok(!PAGE_STARTED_TYPES.has(t), `${t} is page-startable`);
+        assert.ok(!mapped.includes(t), `${t} is in HANDLE_MAP`);
+    }
+    // A joined, visible page: the member resolves over the page channel; nothing it does reaches chrome.runtime.
+    const world = loadPageWorld({ onRuntimeMessage: () => ({ data: null }) });
+    await tick();
+    const boot = world.runtimeCalls.length;
+    const posts = world.windowPosts.length;
+    const ml = world.ml;
+    assert.equal(typeof ml?.offerTools, "function", "an approved page has ml.offerTools");
+    assert.deepEqual(await ml.offerTools([]), { offered: 0 }, "an empty offer resolves { offered: 0 }");
+    const marker = `offer-redteam-${Math.random().toString(36).slice(2)}`;
+    assert.deepEqual(await ml.offerTools([{ name: "ok_tool", capabilities: [] }]), { offered: 1 }, "a valid offer resolves { offered: 1 }");
+    try { await ml.offerTools([{ name: "over_tool", description: marker + "x".repeat(200000), capabilities: [] }]); } catch { /* refused: nothing sent */ }
+    assert.ok(!JSON.stringify(world.windowPosts.slice(posts)).includes(marker), "an offer posted page text on the window");
+    // The raw message shapes, injected's way: the content script's page-message handler drops them.
+    for (const m of [
+        { type: "OFFER_TOOLS_REQUEST", requestId: "raw-1", payload: { tools: [{ name: "raw_tool", capabilities: [] }] } },
+        { type: "PAGE_TOOLS_READ", requestId: "raw-2" },
+    ]) world.asInjected(m);
+    await tick();
+    assert.deepEqual(world.runtimeCalls.slice(boot).map((c) => c.type), [], "ml.offerTools or a raw offer message reached chrome.runtime");
+    // Positive control: a real request type from the same world does relay.
+    world.asInjected({ type: "CONFIG_REQUEST", requestId: "ctrl-1", payload: {} });
+    await tick();
+    assert.deepEqual(world.runtimeCalls.slice(boot).map((c) => c.type), ["GET_CONFIG"], "positive control: CONFIG_REQUEST relays");
+});

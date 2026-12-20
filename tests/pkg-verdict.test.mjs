@@ -69,7 +69,7 @@ function expected(row) {
     return { ok: false, reason: b ? direct(b) : "not-on-index", at: row.blocked_by };
 }
 
-test("parity: the verdict pypi.py gave each of the 2,224 projects, and the same blocker", () => {
+test("parity: the verdict pypi.py gave each of the 2,220 projects, and the same blocker", () => {
     const wrong = [];
     for (const row of STATIC) {
         const got = verdict({ name: row.project }, CORE, INDEX);
@@ -77,7 +77,7 @@ test("parity: the verdict pypi.py gave each of the 2,224 projects, and the same 
         const g = got.ok ? { ok: true } : { ok: false, reason: got.reason, at: got.at };
         if (JSON.stringify(g) !== JSON.stringify(want)) wrong.push({ project: row.project, want, got: g });
     }
-    assert.equal(STATIC.length, 2224);
+    assert.equal(STATIC.length, 2220);
     assert.deepEqual(wrong.slice(0, 10), [], `${wrong.length} differ`);
 });
 
@@ -118,20 +118,18 @@ test("parity: every release's requirements read to the dependencies pypi.py read
 // failed. A yes that measured "no build" or "version" is the verdict missing what it should see: each is listed in
 // YES_BUT with its reason, and a new one fails.
 const PROBE_TABLE = {
-    "no / extra": 3, "no / import: other": 2, "no / no build": 438, "no / ok": 23, "no / platform": 1, "no / probe": 1,
+    "no / extra": 2, "no / import: other": 4, "no / no build": 440, "no / ok": 26, "no / platform": 1, "no / probe": 1,
     "no / undeclared host": 1, "no / version": 58,
-    "yes / extra": 4, "yes / import: other": 8, "yes / no build": 2, "yes / ok": 1314, "yes / platform": 33,
-    "yes / probe": 35, "yes / undeclared host": 65, "yes / version": 12,
+    "yes / extra": 5, "yes / import: other": 7, "yes / no build": 3, "yes / ok": 1317, "yes / platform": 35,
+    "yes / probe": 30, "yes / undeclared host": 66, "yes / version": 4,
 };
-const MICROPIP_NO_BACKTRACK = "micropip does not backtrack: one dependency installs uuid-utils 1.2.0 (tenacity 9.2.1), a later one asks <1.0 (<9.2.0), and the probe's error is that second request; the verdict ignores ranges between non-lock packages";
+const DROPS_EXTRAS = "the verdict drops the extras a requirement names (pypi.py does too), so a dependency pulled in only through an extra is never judged";
 const YES_BUT = {
-    "langchain-core": MICROPIP_NO_BACKTRACK, "langgraph-sdk": MICROPIP_NO_BACKTRACK, "langchain-openai": MICROPIP_NO_BACKTRACK,
-    "langchain-text-splitters": MICROPIP_NO_BACKTRACK, "langchain-community": MICROPIP_NO_BACKTRACK,
-    "langchain-anthropic": MICROPIP_NO_BACKTRACK, "langchain-google-genai": MICROPIP_NO_BACKTRACK,
-    "langchain-classic": MICROPIP_NO_BACKTRACK, "langchain-aws": MICROPIP_NO_BACKTRACK,
-    "langchain-mcp-adapters": MICROPIP_NO_BACKTRACK,
+    "dbt-adapters": "micropip does not backtrack: dbt-adapters' agate<2.0 installs agate 1.14.2, then dbt-common 1.39.0 asks agate<1.10, and the probe's error is that second request; the verdict ignores ranges between non-lock packages",
+    "pydantic-ai": `asks pydantic-ai-slim[logfire,…], whose logfire extra pulls logfire 6.3.0, which requires logfire-cli (no build): ${DROPS_EXTRAS}`,
+    "scipy-stubs": `asks optype[numpy], whose numpy extra pulls numpy-typing-compat, and the release micropip chose asks numpy<2.6,>=2.5rc1 beside the lock's 2.4.3: ${DROPS_EXTRAS}`,
     "aws-sam-translator": "asks pydantic~=2.13.3, so the lock's pydantic 2.12.5 is replaced from PyPI, and that release pins pydantic-core==2.46.5 (no build): the verdict walks a replacement's lock dependencies, not its own requirements, as pypi.py does",
-    "ndg-httpsclient": "PyPI's JSON declares no requirements, but the install pulls pyopenssl, whose cryptography<51,>=49 is outside the lock's 47.0.0 (the probe's error): the index's metadata is wrong",
+    "ndg-httpsclient": "PyPI's JSON declares no requirements, but the install pulls pyopenssl, whose cryptography<52,>=49 is outside the lock's 47.0.0 (the probe's error): the index's metadata is wrong",
     "hydra-core": "needs antlr4-python3-runtime==4.9.*, whose 4.9 releases are sdist-only; the verdict judges a non-lock dependency by its latest release",
     "python3-saml": "PyPI's JSON declares no requirements, but the wheel's METADATA asks for xmlsec: the index's metadata is wrong, and the verdict reads the index",
 };
@@ -153,15 +151,15 @@ test("probe: the verdict against what installing and importing did, over the top
 
 test("probe: the spec's figures, counted the notebook's way, over the top 1,000", () => {
     // Section 2's fair count: a probe artefact or an undeclared host package is neither a right nor a wrong yes.
-    // docs/spec/PYTHON_DIALECT.md says 96.4% and 99.0%, from section 2's own run of the top 1,000 (installs.json); this
-    // is the 10,000 run (verdicts.json), which moved a few projects' outcome, so recall reads 99.2%.
+    // docs/spec/PYTHON_DIALECT.md says 97.0% and 99.0%, from section 2's own run of the top 1,000 (installs.json); this
+    // is the 10,000 run (verdicts.json), which on core c582a1f3 reads the same.
     const probe = VERDICTS[DIST.artefact.tag].verdicts;
     const fair = STATIC.filter((r) => r.in_top && r.rank <= 1000 && probe[r.project] && !["probe", "undeclared host"].includes(probe[r.project].verdict));
     const yes = new Set(fair.filter((r) => verdict({ name: r.project }, CORE, INDEX).ok).map((r) => r.project));
     const works = fair.filter((r) => probe[r.project].verdict === "ok");
     const pct = (a, b) => (100 * a / b).toFixed(1);
-    assert.equal(pct([...yes].filter((p) => probe[p].verdict === "ok").length, yes.size), "96.4", "right when it says yes");
-    assert.equal(pct(works.filter((r) => yes.has(r.project)).length, works.length), "99.2", "says yes to what works");
+    assert.equal(pct([...yes].filter((p) => probe[p].verdict === "ok").length, yes.size), "97.0", "right when it says yes");
+    assert.equal(pct(works.filter((r) => yes.has(r.project)).length, works.length), "99.0", "says yes to what works");
 });
 
 // --- the defaults ---

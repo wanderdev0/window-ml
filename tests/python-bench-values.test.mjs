@@ -238,9 +238,11 @@ test("a __repr__ that catches the timeout exception in a loop is still ended, an
     await reset();
 });
 
-const GH_152375 = "open: CPython gh-152375 (fixed upstream in 3.14.7; our core is 3.14.2): a sys.monitoring JUMP callback's raise skips every handler in the frame where the loop jumped (except, a with's exit, finally), so the stop reaches only the caller. Fix: the restricted fork carries the upstream INSTRUMENTED_JUMP change and the pin moves; that PR flips this row";
+// CPython gh-152375 (fixed upstream in 3.14.7, carried by the restricted fork since c582a1f3): a sys.monitoring JUMP
+// callback's raise skipped every handler in the frame where the loop jumped (except, a with's exit, finally), so the
+// stop reached only the caller. Each row below was red on a core without the fix.
 
-test("a __repr__'s own except, in the frame whose loop the stop cut, runs", { skip, timeout: 180000, todo: GH_152375 }, async () => {
+test("a __repr__'s own except, in the frame whose loop the stop cut, runs", { skip, timeout: 180000 }, async () => {
     const r = await bench(LIBCLASS("Own", "    caught = 0\n    def __repr__(self):\n        try:\n            while True: pass\n        except BaseException:\n            type(self).caught += 1\n            raise\n") + "own = _g['Own']()");
     assert.equal(byName(r).own.repr, PY_VAR_REPR_FAILED, "positive control: it was cut");
     const n = await bench("del own\nprint('CAUGHT', _g['Own'].caught)");
@@ -266,7 +268,7 @@ async function cutInside(setup, body, next, res = "None") {
     } finally { await reset(); } // the object would be cut again in every later listing
 }
 
-test("a pandas option_context inside a cut repr is restored: display.max_colwidth reads 10 after the listing", { skip, timeout: 180000, todo: GH_152375 }, async () => {
+test("a pandas option_context inside a cut repr is restored: display.max_colwidth reads 10 after the listing", { skip, timeout: 180000 }, async () => {
     // The context manager is kept alive: an abandoned @contextmanager generator's finally runs when GC closes it, which would
     // restore the option without the `with`'s exit ever running.
     const r = await cutInside("import pandas as pd\npd.set_option('display.max_colwidth', 10)",
@@ -290,14 +292,14 @@ test("a DataFrame whose own repr is cut at its deadline leaves pandas' display o
     }
 });
 
-test("a threading.Lock held by `with` inside a cut repr is released: the next cell acquires it", { skip, timeout: 180000, todo: GH_152375 }, async () => {
+test("a threading.Lock held by `with` inside a cut repr is released: the next cell acquires it", { skip, timeout: 180000 }, async () => {
     const r = await cutInside("import threading\nL = threading.Lock()",
         "        with self.res:\n            while True: pass",
         "print('GOT', L.acquire(blocking=False))", "L");
     assert.match(r.stdout, /GOT True/, JSON.stringify(r));
 });
 
-test("a threading.Semaphore held by `with` inside a cut repr is released (its exit is Python, not C): the next cell acquires it", { skip, timeout: 180000, todo: GH_152375 }, async () => {
+test("a threading.Semaphore held by `with` inside a cut repr is released (its exit is Python, not C): the next cell acquires it", { skip, timeout: 180000 }, async () => {
     const r = await cutInside("import threading\nS = threading.Semaphore(1)",
         "        with self.res:\n            while True: pass",
         // Its acquire takes the Condition's lock first, which a skipped exit can leave held: ask without blocking, or a cell waits forever.
@@ -305,11 +307,22 @@ test("a threading.Semaphore held by `with` inside a cut repr is released (its ex
     assert.match(r.stdout, /GOT True/, JSON.stringify(r));
 });
 
-test("a redirect_stdout inside a cut repr is undone: the next cell's output is in its own stdout", { skip, timeout: 180000, todo: GH_152375 }, async () => {
-    const r = await cutInside("import contextlib, io, sys\nbefore = sys.stdout",
-        "        import contextlib, io\n        with contextlib.redirect_stdout(io.StringIO()):\n            while True: pass",
-        "print('LANDED', sys.stdout is before)");
-    assert.match(r.stdout, /LANDED True/, JSON.stringify(r));
+test("a redirect_stdout inside a cut repr is undone: a value listed after it is drawn under the stdout one listed before it was", { skip, timeout: 180000 }, async () => {
+    // Each cell installs its own stdout, so a redirect left set reaches only the rest of the same listing: `a_before`
+    // sorts before `cut` and `later` after it, and each records the stdout it was drawn under.
+    await reset();
+    try {
+        const classes = "class Cut:\n    def __repr__(self):\n        import contextlib, io\n        with contextlib.redirect_stdout(io.StringIO()):\n            while True: pass\n" +
+            "class Seen:\n    seen = []\n    def __repr__(self):\n        import sys\n        type(self).seen.append(type(sys.stdout).__name__)\n        return 'seen'\n";
+        const listed = await bench(`import types as _t\n_g = _t.ModuleType('libmod').__dict__\nexec(${JSON.stringify(classes)}, _g)\na_before = _g['Seen']()\ncut = _g['Cut']()\nlater = _g['Seen']()`);
+        assert.equal(listed.ok, true, JSON.stringify(listed));
+        const v = byName(listed);
+        assert.deepEqual([v.a_before.repr, v.cut.repr, v.later.repr], ["seen", PY_VAR_REPR_FAILED, "seen"], "positive control: cut at its deadline, and both others drawn");
+        const r = await bench("del a_before, cut, later\nprint('SEEN', *_g['Seen'].seen)");
+        const m = /SEEN (\S+) (\S+)/.exec(r.stdout);
+        assert.ok(m, JSON.stringify(r));
+        assert.equal(m[2], m[1], "the value after the cut one was drawn under the listing's stdout, not the cut repr's StringIO");
+    } finally { await reset(); }
 });
 
 // --- the person's own classes: drawn by their __repr__, as Jupyter does, once per drawn element ---

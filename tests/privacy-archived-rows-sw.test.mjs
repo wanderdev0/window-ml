@@ -5,7 +5,7 @@
 // stores the index's page); nothing stored is rewritten. The live rows: tests/privacy-rows-latch-sw.test.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, webcrypto } from "node:crypto";
 import { createRequire } from "node:module";
 import init from "@sqlite.org/sqlite-wasm";
 
@@ -65,6 +65,20 @@ globalThis.chrome = {
     tabs: { query: async () => [], get: async () => { throw new Error("No tab with id"); }, onRemoved: ev(), onReplaced: ev(), onCreated: ev(), onUpdated: ev() },
 };
 
+/** A digest the test can hold: `hold()` holds the NEXT digest until its release, with `taken` settling once one waits. */
+const gate = { next: null };
+const hold = () => {
+    let release, took;
+    const p = new Promise((r) => { release = r; });
+    const taken = new Promise((r) => { took = r; });
+    gate.next = { p, took };
+    return Object.assign(() => release(), { taken });
+};
+Object.defineProperty(globalThis, "crypto", { configurable: true, value: {
+    subtle: { digest: async (alg, data) => { const h = gate.next; if (h) { gate.next = null; h.took(); await h.p; } return webcrypto.subtle.digest(alg, data); } },
+    getRandomValues: (a) => webcrypto.getRandomValues(a), randomUUID: () => webcrypto.randomUUID(),
+} });
+
 const P = await import("../src/sw/sw-privacy.ts");
 const { sessionServer, sessionStore, keepSession, runSessionCommand, sessionsLoaded, localRuntimeId, configureSessionCommands } = await import("../src/sw/sw-sessions.ts");
 // The command handler, as background.ts installs it; no row here starts, steers or adopts a run.
@@ -104,6 +118,15 @@ sessionServer.ingest({ kind: "agent", id: CONTROL, ts: Date.now(), save: false, 
 const passEnded = (what) => upsert((s) => s.id.hash === CONTROL && s.page?.url === Y, what);
 /** Settle the switch, and wait until its pass has ended (the control sent open). */
 const settled = async (v) => { const ended = passEnded("the pass for the new switch ending"); await settle(v); await ended; };
+/** `p`, or a failure naming `what` after 5 s (a bound on failure, not a wait for success). */
+const within = (p, what) => new Promise((done, fail) => {
+    const bound = setTimeout(() => fail(new Error(`${what} never happened`)), 5_000);
+    p.then((v) => { clearTimeout(bound); done(v); }, (e) => { clearTimeout(bound); fail(e); });
+});
+/** Resolve when `hash` is next sent naming `url`: the rows are open again after a pass. */
+const sentNaming = (hash, url) => within(new Promise((done) => {
+    waiters.push({ ok: (s) => s.id.hash === hash && s.page?.url === url, done });
+}), `${hash} sent naming ${url}`);
 /** Let every microtask already queued run: one macrotask, after an event the test waited for. */
 const drained = () => new Promise((r) => setImmediate(r));
 const pub = new IndexPublisher("rt", async () => {});
@@ -287,4 +310,42 @@ test("the stated limit: a row hidden only because its TAB is covered (\"this tab
     const listed = await cmd({ type: "sessions.list", archived: true });
     assert.equal(listed.data.sessions.find((s) => s.id.hash === "mov00002")?.page?.url, Y, "listed from the archive naming its page, while the switch still covers its old tab");
     await settle(OFF);
+});
+
+// --- the switch as the archive is read ---
+
+test("an archived row is judged by a switch holding only a pending hash (a covered URL not yet bound to a tab)", async () => {
+    await archived("arc00041", 5_000, X, "a tapir in the margin");
+    await archived("arc00042", 5_001, Y, "a tapir in the index");
+    await settle({ all: false, tabs: [], urls: {}, pending: [hashOf(X)] });
+    const listed = await cmd({ type: "sessions.list", archived: true });
+    const by = Object.fromEntries(listed.data.sessions.map((s) => [s.id.hash, s]));
+    assert.ok(by.arc00041, "the session is listed");
+    assert.equal(names([by.arc00041], [X]), false, "a URL the switch holds as pending is covered");
+    assert.equal(by.arc00042?.page?.url, Y, "control: an archived row on another page keeps it");
+    const found = await cmd({ type: "sessions.search", query: "tapir" });
+    assert.deepEqual(found.data.sessions.map((s) => s.id.hash), ["arc00042"], "and a search leaves the pending-covered one out");
+});
+
+test("a list judged while the switch changes is judged again by the switch in force: a row covered meanwhile names no page", async () => {
+    const OPEN = "https://third.example/doc";
+    // The newest archived row, so the list judges it first. Its current page is one no switch here holds, so only its
+    // page (judged by the held digest) can cover it: judged by the switch that was, it would name X.
+    await archived("arc00051", 9_000, X, "an okapi", "https://fourth.example/elsewhere");
+    sessionServer.ingest({ kind: "agent", id: "liv00051", ts: 1, save: false, session: { hash: "liv00051", turn: 0 }, task: "t", model: "m", maxSteps: 9, config: null }, { tabId: 91, trusted: true, page: { url: OPEN, title: "Open doc" } });
+    const first = sentNaming("liv00051", OPEN);
+    await settle(covering(Y));   // a switch holding a hash, so judging a row digests its URL; X is not covered yet
+    await first;                 // that switch's pass is over
+    const release = hold();
+    const listing = cmd({ type: "sessions.list", archived: true });
+    await within(release.taken, "the list judging the newest archived row");
+    // The switch changes while that judge waits: its pass ends, and the rows open again, before the judge goes on.
+    const reopened = sentNaming("liv00051", OPEN);
+    await chrome.storage.local.set({ [P.PRIVACY_KEY]: covering(X) });
+    await reopened;
+    release();
+    const listed = await listing;
+    const row = listed.data.sessions.find((s) => s.id.hash === "arc00051");
+    assert.ok(row, "the session is listed");
+    assert.equal(names([row], [X]), false, "judged again with the switch in force: the row covered meanwhile names no page");
 });

@@ -46,6 +46,22 @@ const MARKER = /\[REDACTED:[A-Z0-9_]{1,40}\]/y;
 const MARKER_OPEN = "[REDACTED:";
 
 /**
+ * Where to cut a text already masked so it keeps at most `n` characters and no `[REDACTED:<NAME>]` marker is cut
+ * inside: `n`, or the start of the marker that straddles it (which is dropped whole).
+ * @param text the masked text
+ * @param n the most characters kept
+ * @returns the cut, at most `n`; the text's length when it already fits
+ */
+export function markerCut(text: string, n: number): number {
+    if (text.length <= n) return text.length;
+    const open = text.lastIndexOf(MARKER_OPEN, n - 1);
+    if (open < 0) return n;
+    MARKER.lastIndex = open;
+    const m = MARKER.exec(text);
+    return m && open + m[0].length > n ? open : n;
+}
+
+/**
  * Why an entry may not be added, or null when it may. An entry with the SAME NAME replaces the old one, so it is never
  * refused for its name and does not count against the cap.
  * @param existing the entries already registered

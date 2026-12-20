@@ -42,6 +42,10 @@ import { annotatedConfig, resolveModel, shownModel } from "../model";
 import { askOutcomeLines, unaskedCalls, unaskedLines } from "../../shell/sh-call";
 import { serverCardLines } from "../../tools/server-ask";
 import { cellFactsLine } from "../../agent/cell-facts";
+import { type StepEdits } from "../../session/step-edits";
+import { stepEditNote, stepEditsLabel } from "../../session/step-edits-words";
+import { quotedPath } from "../../python/files-reader";
+import type { DiffRow } from "../../diff";
 import { putSubject } from "../../shell/sh-put";
 import { shownText } from "../../python/pkg-card";
 import { settingValueLines } from "../../setting-text";
@@ -170,6 +174,17 @@ function emitTokenBlock(step: AgentStep, slot: "in" | "out", d: Sink): void {
     if (raw) d.code(raw);
 }
 
+/** `text` as one Markdown code span: a delimiter one longer than its longest backtick run, and a space inside each end
+ *  where the text starts or ends with a backtick (CommonMark), so text from outside cannot close the span and speak as
+ *  markup. Text with no backtick reads exactly as a plain pair of backticks around it. */
+function codeSpan(text: string): string {
+    let n = 1;
+    for (const run of text.match(/`+/g) || []) n = Math.max(n, run.length + 1);
+    const f = "`".repeat(n);
+    const pad = /^`|`$/.test(text) ? " " : "";
+    return `${f}${pad}${text}${pad}${f}`;
+}
+
 // A fenced block whose fence is longer than any backtick run inside it.
 function fence(text: string, lang = ""): string {
     let n = 3;
@@ -211,7 +226,7 @@ function mdSink() {
         // `**User:**` (colon inside the bold) vs `**Assistant** (model):` — the
         // model attribution isn't part of the speaker's name.
         speech: (who, paren, t, muted) => o.push(paren ? `**${who}** (${paren}):` : `**${who}:**`, "", em(t, muted), ""),
-        inline: (label, v, opts) => o.push(`**${label}:** ${opts?.code ? `\`${v}\`` : em(v, opts?.muted)}`, ""),
+        inline: (label, v, opts) => o.push(`**${label}:** ${opts?.code ? codeSpan(v) : em(v, opts?.muted)}`, ""),
         image: (src, base, alt) => {
             const dec = dataUrlToBytes(src);
             if (!dec) { o.push(`_🖼️ ${alt} (image unavailable)_`, ""); return; }
@@ -283,6 +298,26 @@ function attachedRows(display?: PromptDisplay): [string, string][] {
 
 /** What the sidebar says under a call whose result the resume wrote, word for word (the transcript and both exports). */
 const RESUME_RESULT_NOTE = "No result: the run stopped while this call ran, and the resume told the model so. It may or may not have taken effect.";
+/** A python_exec step's stored `edits` (step-edits.ts): each file the cell changed, with its diff or its sizes and why, in
+ *  the sidebar row's words. The `[files:]` line the model read stays in the Out above, unchanged. */
+function stepEditsBlock(st: { edits?: StepEdits }, d: Sink): void {
+    const e = st.edits;
+    if (!e?.files?.length) return;
+    d.details(stepEditsLabel(e), () => {
+        for (const f of e.files) {
+            // The path is the model's to choose, and a masked name holds `*`: it goes in the code value, never the bold label,
+            // quoted as the model's [files:] line quotes it (a newline or a bidi control as its escape), and whole.
+            d.inline("File", `${quotedPath(`/files/${f.path}`, Infinity)} · ${stepEditNote(f)}`, { code: true });
+            if (f.rows?.length) d.code(diffText(f.rows), "diff");
+        }
+        if (e.more) d.note(`and ${e.more} more`, true);
+    });
+}
+
+/** Diff rows as unified-diff text: a sign and the line, a gap as a note of how many lines it skips. */
+const diffText = (rows: DiffRow[]): string => rows.map((r) => r.kind === "gap" ? `@@ ${r.skipped} unchanged line${r.skipped === 1 ? "" : "s"} @@`
+    : `${r.kind === "add" ? "+" : r.kind === "del" ? "-" : " "}${r.text}`).join("\n");
+
 /** The calls of a cut reply that never started, as a labelled block: tool names come from outside, so they are text in a block and never read as markdown. */
 function neverStartedBlock(st: { neverStarted?: string[] }, d: Sink): void {
     if (st.neverStarted?.length) d.block("Never started — not sent to the model after the resume", st.neverStarted.join("\n"));
@@ -590,6 +625,7 @@ function writeAgent(s: Session, d: Sink): void {
         // The AGENTS raw-view rule: when the model was fed MORE than the clean Out (an appended `@tool:<id>`
         // token line), the exact text it saw must stay recoverable — a collapsed disclosure beside the clean Out.
         if (st.modelResult && st.modelResult !== st.result) d.details("Out · raw (as the model saw it)", () => d.block("", st.modelResult!));
+        stepEditsBlock(st, d);
         // The result above is the line the RESUME gave the model, not the tool's: said beside it, with the calls that never started.
         if (st.resumeResult) d.note(RESUME_RESULT_NOTE);
         neverStartedBlock(st, d);

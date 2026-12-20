@@ -145,6 +145,100 @@ test("a file hidden after the cell wrote it, while the scope was open, is left o
     ch.dispose();
 });
 
+// --- the rule and the secrets as they stand at the END of the close, not its start ---
+
+test("a file hidden WHILE its own bytes are being read at the close has no entry: the rule that decides is the one after the reads", T, async () => {
+    let hide = false;
+    const r = rig({ hidden: (_s, p) => hide && p.includes("x") });
+    const ch = r.chan();
+    const scope = ch.cellOpen();
+    await write(ch, [["x", "one\n"], ["y", "two\n"]]);
+    // The rule flips inside the first side read (agent/x sorts first), after every check made before that read.
+    const read = r.store.cellRead;
+    r.store.cellRead = async (s, sc) => (await read(s, sc)).map((row) => ({ ...row, after: row.after.blob ? { ...row.after, blob: new Proxy(row.after.blob, {
+        get(t, k) { const v = t[k]; return k === "arrayBuffer" ? async () => { hide = true; return v.call(t); } : typeof v === "function" ? v.bind(t) : v; },
+    }) } : row.after }));
+    const edits = await ch.cellClose(scope);
+    assert.ok(hide, "the rule flipped during a side read");
+    assert.deepEqual(edits.files.map((f) => f.path), ["agent/y"]);
+    assert.ok(!JSON.stringify(edits).includes("agent/x"), "no field names the path hidden mid-read");
+    ch.dispose();
+});
+
+/** The budget shape: seven 1 MiB new files (f0..f6) spend 7 of BEFORE_CELL_MAX's 8 MiB, then `h.txt` and `z.txt`, 1 MiB
+ *  each. `z.txt` fits only if `h.txt` spent nothing. `flip` runs inside the first side read (f0's), after every check the
+ *  close makes before its reads; `atClose` runs after the cell's writes, before the close; `hidden` is the hide rule's
+ *  state, read by the rig. */
+async function budgetShape(hidden, flip, atClose = () => {}) {
+    const r = rig({ hidden: (_s, p) => hidden.h && p.endsWith("h.txt") });
+    const ch = r.chan();
+    const scope = ch.cellOpen();
+    const mib = (c) => c.repeat(BEFORE_FILE_MAX - 1) + "\n";
+    for (let i = 0; i < 7; i++) await write(ch, [[`f${i}.txt`, mib(String(i))]]);
+    await write(ch, [["h.txt", mib("h")]]);
+    await write(ch, [["z.txt", mib("z")]]);
+    assert.equal(7 * BEFORE_FILE_MAX + BEFORE_FILE_MAX, BEFORE_CELL_MAX, "the fixture: z fits exactly when h spends nothing");
+    let flipped = false;
+    const read = r.store.cellRead;
+    r.store.cellRead = async (s, sc) => (await read(s, sc)).map((row) => ({ ...row, after: row.after.blob ? { ...row.after, blob: new Proxy(row.after.blob, {
+        get(t, k) { const v = t[k]; return k === "arrayBuffer" ? async () => { if (!flipped) { flipped = true; flip(); } return v.call(t); } : typeof v === "function" ? v.bind(t) : v; },
+    }) } : row.after }));
+    atClose();
+    const edits = await ch.cellClose(scope);
+    ch.dispose();
+    assert.ok(flipped, "the fixture: the rule changed during a side read");
+    return byPath(edits);
+}
+
+test("a file hidden while EARLIER files are read spends none of the budget: the file after it still fits and keeps its rows", T, async () => {
+    const hidden = { h: false };
+    const got = await budgetShape(hidden, () => { hidden.h = true; });
+    assert.equal(got["agent/h.txt"], undefined, "the file hidden during the reads has no entry");
+    assert.equal(got["agent/z.txt"]?.stat, undefined, `the file after it was cut to its sizes: ${JSON.stringify(got["agent/z.txt"]?.stat)}`);
+    assert.ok(got["agent/z.txt"]?.rows?.length, "the file after it keeps its rows");
+});
+
+test("a file hidden when the close BEGINS and shown again during the reads has no entry and spends none of the budget", T, async () => {
+    // Hidden at any point up to the end of the close's reads: no entry. The begin-of-close filter is what leaves it out
+    // here; the later checks see it visible again.
+    const hidden = { h: false };
+    const got = await budgetShape(hidden, () => { hidden.h = false; }, () => { hidden.h = true; });
+    assert.equal(got["agent/h.txt"], undefined, "the file hidden when the close began has an entry");
+    assert.equal(got["agent/z.txt"]?.stat, undefined, `the file after it was cut to its sizes: ${JSON.stringify(got["agent/z.txt"]?.stat)}`);
+    assert.ok(got["agent/z.txt"]?.rows?.length, "the file after it keeps its rows");
+});
+
+test("a secret registered while the close reads the sides is masked in the rows it builds", T, async () => {
+    const VALUE = "sk-live-0123456789abcdef";
+    const r = rig();
+    const ch = r.chan();
+    const scope = ch.cellOpen();
+    await write(ch, [["k.txt", `key=${VALUE}\nmore\n`]]);
+    // The close has read the forms (none) by the time it asks the store for the scope's rows; the value is registered
+    // then, before any side's bytes are read.
+    const read = r.store.cellRead;
+    r.store.cellRead = async (s, sc) => { const rows = await read(s, sc); r.reader.source.secretForms = async () => [{ find: VALUE, put: "[REDACTED:K]" }]; return rows; };
+    const edits = await ch.cellClose(scope);
+    assert.deepEqual(edits.files.map((f) => f.path), ["agent/k.txt"]);
+    assert.ok(edits.files[0].rows?.length, "the file keeps its rows");
+    assert.ok(!JSON.stringify(edits).includes(VALUE), "the value registered mid-close is masked");
+    ch.dispose();
+});
+
+test("a secret removed while the close reads the sides is still masked in the rows it builds", T, async () => {
+    const VALUE = "sk-live-0123456789abcdef";
+    const r = rig({ forms: [{ find: VALUE, put: "[REDACTED:K]" }] });
+    const ch = r.chan();
+    const scope = ch.cellOpen();
+    await write(ch, [["k.txt", `key=${VALUE}\nmore\n`]]);
+    const read = r.store.cellRead;
+    r.store.cellRead = async (s, sc) => { const rows = await read(s, sc); r.reader.source.secretForms = async () => []; return rows; };
+    const edits = await ch.cellClose(scope);
+    assert.equal(edits.files.length, 1);
+    assert.ok(!JSON.stringify(edits).includes(VALUE), "the value removed mid-close is still masked");
+    ch.dispose();
+});
+
 // --- bounds: BEFORE_CELL_MAX across both sides ---
 
 test("a cell writing 9 MiB over many small files: cellClose returns, reads at most BEFORE_CELL_MAX from the store, and the surplus files are stat-only 'budget'", T, async () => {
