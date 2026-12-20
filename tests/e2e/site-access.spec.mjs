@@ -2273,7 +2273,7 @@ test.describe("@security ml.offerTools (page-offer-tools PR A)", () => {
     }
 
     test("1f: an unapproved page has no ml.offerTools and a raw offer is unanswered and holds nothing; approved and reloaded, the member exists and resolves { offered: n }", async () => {
-        const { fake, site, ext, close } = await setup();
+        const { fake, site, ext, close } = await setup({ functionSurface: true });
         try {
             const url = site.url("evil.test", "/offer");
             const page = await open(ext, url);
