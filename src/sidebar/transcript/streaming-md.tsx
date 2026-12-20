@@ -91,7 +91,7 @@ export function setAsideTokens(md: string, isAlias?: (name: string) => boolean):
     const kept: string[] = [];
     const text = splitAnswer(md, isAlias).map((seg) => {
         if (seg.kind === "prose") return seg.text;
-        const label = escapeHtml(seg.label || `@tool:${seg.id}`);
+        const label = escapeHtml(seg.label || (seg.bare ? `@view:${seg.view}` : `@tool:${seg.id}`));
         kept.push(`<span class="${seg.embed ? "tok-streaming" : "tok-streaming-link"}">${label}</span>`);
         return `@@TOK${kept.length - 1}@@`;
     }).join("");

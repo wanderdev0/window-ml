@@ -10,6 +10,7 @@
 // turns (about 65 s idle) loses neither a parked result nor the knowledge that a cell still runs: `hydrateTasks` rebuilds
 // the table from it, and the executor's end, told by its own message (`PY_DONE`), settles the rebuilt row.
 
+import { askSiteOf } from "../ask-site";
 import { defineState } from "../state-registry";
 import { DEFAULT_CONFIG } from "../contract/contract-config";
 import { tableOf } from "../table/table-data";
@@ -21,7 +22,8 @@ import { recordRunLog } from "./sw-run-log";
 import { PrivacyRefused, placementRefusal, placementText } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
 import { forModel, forPage } from "./sw-scrub";
-import { carryCuts, REGISTRY_NAME, shiftCuts, type RedactionCut } from "../secret-registry";
+import { carryCuts, REGISTRY_NAME, scrubRegistry, shiftCuts, type RedactionCut } from "../secret-registry";
+import { registryIsReady, registrySubsNow } from "./sw-secret-registry";
 import { storeText } from "./sw-values";
 import { capMinutes, clampDetachedMs, PY_LEASE_MAX_MS } from "../python/py-lease";
 import { tabNow } from "./top-frame";
@@ -115,8 +117,20 @@ export interface TaskSpec {
     /** What a call of the task that needs approval does (the detaching call's `on_ask`): `refuse` refuses it without a
      *  card; anything else asks. Kept only as `refuse`. */
     onAsk?: unknown;
+    /** The code of the python_exec cell, as the executor ran it (nothing for any other executor): what a task ask's call
+     *  site is checked against (`askSiteIn`), kept on the row so it outlives the turn and a worker restart. Kept only as a
+     *  string of at most {@link CELL_MAX} UTF-16 code units, else dropped. Memory keeps it for the task's life, but the
+     *  STORED row has it only while the task runs, never when it holds a registered value or the registry is not read yet, and not at all when storage refused the table with the cells in it
+     *  ({@link persist}). Display only, and never in a model view. */
+    cell?: string;
     exec: TaskExecutor;
 }
+
+/** The longest {@link TaskSpec.cell} a row keeps: 64 KiB counted in UTF-16 code units (`String.length`), not bytes. */
+export const CELL_MAX = 65536;
+
+/** A cell as a row may keep it: a string within {@link CELL_MAX}, else nothing. */
+const cellOf = (v: unknown): string | undefined => (typeof v === "string" && v.length <= CELL_MAX ? v : undefined);
 
 /** What the person's Stop really does to a task (the task list's words for each are the chat page's). */
 export type TaskStopCost = "kills-process" | "may-reset-python" | "aborts-request" | "stops-waiting";
@@ -134,6 +148,9 @@ export interface StoredTask {
     v: 1; id: string; tool: string; startedMs: number; leaseMs: number; expectMs: number | null; status: TaskStatus;
     result: string | null; text: string | null; delivered: boolean; endedMs?: number; code: number | null;
     value?: string; chars?: number; image?: string; ref?: TaskRef;
+    /** {@link TaskSpec.cell}: stored only while the task runs; absent on an ended row, on a table storage refused with the cells
+     *  in it, on a row stored before it, and on any but a python_exec cell's. */
+    cell?: string;
     /** The stored whole was kept as JSON (TaskOutcome.kind). Absent on a row stored before it: its pointer is text. */
     kind?: "json";
     /** Where the scrubs cut in `text` (Task.cuts). Absent on a row stored before they were kept: its text draws no pill. */
@@ -251,7 +268,7 @@ defineState({
 });
 
 /** Forget every run's table, sink and read in memory: what a worker eviction does (the eviction test hook). The stored copy stays. */
-export function dropAllTaskMemory(): void { tasks.clear(); sinks.clear(); hydrating.clear(); chains.clear(); }
+export function dropAllTaskMemory(): void { tasks.clear(); sinks.clear(); hydrating.clear(); chains.clear(); persists.clear(); }
 
 // --- a finished task starts the run's next turn (rule 4b, slice C) ---
 
@@ -444,10 +461,10 @@ export function closeTurnTasks(runId: string): void {
  */
 export function detachTask(runId: string, spec: TaskSpec): string {
     const id = `t${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`;
-    const { what, onAsk, ...rest } = spec;
+    const { what, onAsk, cell, ...rest } = spec;
     // The step it was detached from, by the numbers the turn's step event carries, while that step is this turn's.
     const at = rest.step !== undefined ? stepsByRun.get(runId)?.(rest.step) : undefined;
-    const t: Task = { ...rest, ...(onAsk === "refuse" ? { onAsk: "refuse" as const } : {}), ...(at ? { stepNo: at.step, localStep: at.localStep } : {}),
+    const t: Task = { ...rest, ...(cellOf(cell) !== undefined ? { cell: cellOf(cell) } : {}), ...(onAsk === "refuse" ? { onAsk: "refuse" as const } : {}), ...(at ? { stepNo: at.step, localStep: at.localStep } : {}),
         id, status: "running", result: null, text: null, delivered: false, code: null };
     let mine = tasks.get(runId);
     if (!mine) tasks.set(runId, (mine = new Map()));
@@ -508,7 +525,30 @@ function watch(runId: string, t: Task): void {
 
 // --- the stored copy ---
 
+/** How many table writes a run has begun: a retry of a refused write stands down once a later one has begun. */
+const persists = new Map<string, number>();   // state: plumbing — a counter per run, so a late retry never writes over a newer table
+
 const KEY = (runId: string): string => `ml_tasks:${runId}`;
+
+/**
+ * Whether a cell may be written to storage: only when the registry has been read and no registered value is in the cell
+ * (a scrub would change it). The site check is offset-based, so a scrubbed copy is no use: such a cell stays in memory and
+ * is not stored, and an ask after a read-back shows no site. A cold registry cannot be checked, so it stores nothing.
+ * @param cell the cell's code
+ */
+export function storableCell(cell: string): boolean {
+    return registryIsReady() && scrubRegistry(cell, registrySubsNow()).text === cell;
+}
+
+/**
+ * The cell code memory holds for a task, whatever storage may keep of it: what a task ask's site is checked against.
+ * @param runId the run
+ * @param taskId the task
+ * @returns the code, or undefined
+ */
+export function taskCellOf(runId: string, taskId: string): string | undefined {
+    return tasks.get(runId)?.get(taskId)?.cell;
+}
 
 /** A task as it is stored: plain data, never its executor, its waiter or its ending flag. */
 function rowOf(t: Task): StoredTask {
@@ -516,7 +556,7 @@ function rowOf(t: Task): StoredTask {
         v: 1, id: t.id, tool: t.tool, startedMs: t.startedMs, leaseMs: t.leaseMs, expectMs: t.expectMs, status: t.status,
         result: t.result, text: t.text, delivered: t.delivered, ...(t.endedMs !== undefined ? { endedMs: t.endedMs } : {}), code: t.code,
         ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.kind ? { kind: t.kind } : {}), ...(t.image ? { image: t.image } : {}),
-        ...(t.ref ? { ref: t.ref } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
+        ...(t.ref ? { ref: t.ref } : {}), ...(t.cell !== undefined && t.status === "running" && storableCell(t.cell) ? { cell: t.cell } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
         ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.stepNo !== undefined ? { stepNo: t.stepNo } : {}),
         ...(t.localStep !== undefined ? { localStep: t.localStep } : {}), ...(t.title ? { title: t.title } : {}),
         ...(t.stopCost ? { stopCost: t.stopCost } : {}), ...(t.personStopped ? { personStopped: true as const } : {}),
@@ -598,9 +638,20 @@ function persist(runId: string): void {
     const left = unmerged.get(runId);
     for (const r of left ? left.rows.slice(left.from) : []) if (!mine.has(String((r as { id?: unknown } | null)?.id))) rows.push(r);
     const failed = (e: unknown) => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "write", detail: { rows: rows.length, error: String((e as Error)?.message || e).slice(0, 120) } });
+    const generation = (persists.get(runId) ?? 0) + 1;
+    persists.set(runId, generation);
+    const write = (rs: unknown[]): Promise<void> => { try { return Promise.resolve(chrome.storage.session.set({ [KEY(runId)]: rs })); } catch (e) { return Promise.reject(e); } };
     try {
-        if (rows.length) void Promise.resolve(chrome.storage.session.set({ [KEY(runId)]: rows })).catch(failed);
-        else void Promise.resolve(chrome.storage.session.remove(KEY(runId))).catch(() => { /* nothing stored */ });
+        if (rows.length) {
+            const bare = (r: unknown): unknown => { if (!r || typeof r !== "object" || !("cell" in r)) return r; const { cell: _cell, ...rest } = r as Record<string, unknown>; return rest; };
+            void write(rows).catch((e: unknown) => {
+                // A refused write with cells in it (the code is the one large field a row holds): once more without them, unless a
+                // later persist has begun, which writes the table as it is then. Memory keeps its cells either way.
+                if (!rows.some((r) => r && typeof r === "object" && "cell" in r)) return failed(e);
+                if (persists.get(runId) !== generation) return;
+                void write(rows.map(bare)).then(() => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "quota-cells-dropped", detail: { rows: rows.length } }), failed);
+            });
+        } else void Promise.resolve(chrome.storage.session.remove(KEY(runId))).catch(() => { /* nothing stored */ });
     } catch (e) { failed(e); }
 }
 
@@ -654,7 +705,10 @@ function storedAsk(x: unknown, taskId: string): StepAsk | null {
     if (typeof a.id !== "string" || !/^a[0-9a-f]{24}$/.test(a.id) || typeof a.kind !== "string" || a.state !== "pending") return null;
     if (!a.facts || typeof a.facts !== "object" || typeof a.raisedAt !== "number" || typeof a.expiresAt !== "number") return null;
     if (!a.task || typeof a.task !== "object" || a.task.id !== taskId) return null;
-    return a as StepAsk;
+    // Its site is display only and checked against no code here: only its shape is held, so a forged value shows nothing.
+    const { site: raw, ...rest } = a as StepAsk;
+    const site = askSiteOf(raw);
+    return (site ? { ...rest, site } : rest) as StepAsk;
 }
 
 async function readBack(runId: string): Promise<void> {
@@ -717,6 +771,7 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
         const base = { id: r.id, tool: r.tool, startedMs: Number(r.startedMs) || now, leaseMs: Number(r.leaseMs) || 0, expectMs: r.expectMs ?? null, status: r.status, result: r.result ?? null, text: r.text ?? null,
             delivered: r.delivered === true, ...(r.endedMs !== undefined ? { endedMs: r.endedMs } : {}), code: r.code ?? null,
             ...(r.value ? { value: r.value } : {}), ...(r.chars !== undefined ? { chars: r.chars } : {}), ...(r.kind === "json" ? { kind: "json" as const } : {}), ...(r.image ? { image: r.image } : {}), ...(r.ref ? { ref: r.ref } : {}),
+            ...(cellOf(r.cell) !== undefined ? { cell: cellOf(r.cell) } : {}),
             ...(typeof r.releasedAt === "number" ? { releasedAt: r.releasedAt } : {}), ...(storedCuts(r.cuts).length ? { cuts: storedCuts(r.cuts) } : {}),
             // The task list's fields (absent on a row stored before it): each kept only in the shape it was written in.
             ...(typeof r.summary === "string" && r.summary ? { summary: r.summary.slice(0, SUMMARY_MAX) } : {}),
@@ -934,7 +989,7 @@ export async function endTasks(runId: string, reason = "session-release", opts: 
     }
     if (kept.size) { tasks.set(runId, kept); persist(runId); announceCounts(runId); }
     else {
-        tasks.delete(runId);
+        tasks.delete(runId); persists.delete(runId);
         announceCounts(runId);
         try { void Promise.resolve(chrome.storage.session.remove(KEY(runId))).catch(() => { /* nothing stored */ }); } catch { /* no storage */ }
     }
