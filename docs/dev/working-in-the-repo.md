@@ -727,3 +727,16 @@ The incidents behind the rules above, one line each; the full story is in the se
   -P 0` read `0` as a second pattern and ended every session on the machine (2026-11-28); stop your own run with
   `node scripts/test-slot.mjs cancel <ticket>`. The full story:
   [`CASE_2026-11-28_PKILL.md`](../plan/repl/CASE_2026-11-28_PKILL.md).
+
+## `pr-intake`: the checklist on a PR head
+
+`node scripts/pr-intake.mjs <pr>` runs the checks a coordinator otherwise types by hand when a lane reports a head and
+again before a merge is armed, and prints one `ok|flag|info` line each: state, closing keywords, the `agent-post`
+footer, the file class, files merged by hand, removed tests, merge commits that carry a conflict edit, conflict with
+main, `ForTest` hooks, removed test lines, red-team files, the posts and the verdict among them, CI, and the arm line.
+`--all` is the board of every open PR. It is read-only and stateless (the only write is a temporary `refs/pr-intake/`
+ref, deleted at exit). It judges against its own fetch of main, fetched with `--refmap=` and `--no-write-fetch-head`,
+so `origin/main` and `FETCH_HEAD` are not moved. The verdict is read from a post's first line (`Named <sha>, no change
+asked.`), so a post phrased otherwise, or quoting the phrase further down, is no verdict. The arm line's `--read` lists
+only the posts up to the naming; a post after it is flagged and blocks the arm line, as does a closing-keyword hit.
+`pr-intake` skill.
