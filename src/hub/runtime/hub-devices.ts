@@ -14,6 +14,7 @@ import type { DeviceInfo } from "../../session/session-host";
 import { principalId, type Identity, type Verified } from "../keys";
 import { bytes, type Bytes } from "../hpke";
 import { Revoked, certificateHash, signRevocations } from "../revocation";
+import { CLOCK_WINDOW_MS } from "../seal";
 import { Role } from "../wire";
 
 const hex = (b: Uint8Array): string => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -45,7 +46,22 @@ export interface DeviceState {
     version: number;
     /** when a list was last signed, so it is re-signed at least daily (the publishers' freshness floor is 7 days) */
     signedAtMs: number;
+    /**
+     * THE COMMANDS ALREADY ADMITTED, per sender (a principal already a key of `devices`): `[nonce hex, forget at ms]`.
+     * Kept here, beside the allowlist, because this record is what outlives a connection, a worker eviction and a
+     * browser restart; a replay window kept with the connection was new again on the next one (`admit`). Random nonces
+     * and expiries only: no session, command or body. A revoke keeps them until they expire. Never listed (`list`), never in a hub message, never backed up
+     * (the hub keyring is `backup: "never"`, backup-inventory.ts). Absent in a record written before it existed.
+     */
+    admitted?: Record<string, Array<[string, number]>>;
 }
+
+/** How many commands one sender may have admitted at once; past it the sender is refused as busy, never forgotten early. */
+export const MAX_ADMITTED_PER_SENDER = 512;
+/** How long an admitted nonce is kept: after this its command fails the clock check anyway (the rule in seal.ts's `ReplayWindow`). */
+export const ADMIT_KEEP_MS = 2 * CLOCK_WINDOW_MS + 1;
+/** What `admit` decided: run it, a replay, a sender over its share, or recorded in memory but not on disk. */
+export type Admission = "new" | "replay" | "busy" | "unsaved";
 
 /** How often a list is re-signed with the same entries, so the publishers' freshness floor never bites. */
 export const RESIGN_EVERY_MS = 24 * 60 * 60 * 1000;
@@ -70,6 +86,52 @@ export class DeviceRegistry {
         const snapshot = structuredClone(this.state);
         this.writing = this.writing.then(() => this.save(snapshot)).catch(() => { /* kept in memory; written next time */ });
         return this.writing;
+    }
+
+    /** `persist`, in the same queue, but the caller learns when THIS write failed. */
+    private persistOrThrow(): Promise<void> {
+        const snapshot = structuredClone(this.state);
+        const write = this.writing.then(() => this.save(snapshot));
+        this.writing = write.catch(() => { /* the caller was told */ });
+        return write;
+    }
+
+    /** The admitted nonces still live at `nowMs`, read defensively: a malformed field is an empty window, never a throw. */
+    private live(nowMs: number): Record<string, Array<[string, number]>> {
+        const had = this.state.admitted;
+        const out: Record<string, Array<[string, number]>> = {};
+        if (had && typeof had === "object" && !Array.isArray(had)) {
+            for (const [sender, list] of Object.entries(had)) {
+                if (!/^[0-9a-f]{64}$/.test(sender) || !Array.isArray(list)) continue;
+                const kept = list.filter((e): e is [string, number] =>
+                    Array.isArray(e) && typeof e[0] === "string" && /^[0-9a-f]{32}$/.test(e[0]) && typeof e[1] === "number" && e[1] > nowMs);
+                if (kept.length) out[sender] = kept;
+            }
+        }
+        this.state.admitted = out;
+        return out;
+    }
+
+    /**
+     * ADMIT A COMMAND ONCE, across connections, worker evictions and restarts: the check and the mark happen together,
+     * synchronously (commands are answered concurrently), and the record is WRITTEN before the caller may run it.
+     * `unsaved` keeps the mark in memory, so this worker still refuses a replay, but the caller must not run the
+     * command: a worker evicted after running it would find no mark and run it again.
+     */
+    async admit(sender: string, nonce: string, nowMs: number): Promise<Admission> {
+        const from = sender.toLowerCase();
+        const n = nonce.toLowerCase();
+        const all = this.live(nowMs);
+        const mine = all[from] ?? [];
+        if (mine.some(([x]) => x === n)) return "replay";
+        if (mine.length >= MAX_ADMITTED_PER_SENDER) return "busy";
+        all[from] = [...mine, [n, nowMs + ADMIT_KEEP_MS]];
+        try {
+            await this.persistOrThrow();
+        } catch {
+            return "unsaved";
+        }
+        return "new";
     }
 
     /** The revocations as a `Revoked`, which is what knows how to test a chain (ANY certificate named, renewals, undecodable). */
@@ -167,6 +229,9 @@ export class DeviceRegistry {
         if (!/^[0-9a-f]{64}$/.test(p)) throw new Error("a principal is 64 hex characters");
         if (this.state.revoked.principals.includes(p)) return false;
         this.state.revoked.principals.push(p);
+        // Its admitted marks are KEPT until their own forget time (two clock windows at most): a seal it sent before the
+        // revoke stays refused at admit, silently, whatever happens to the device after (a fresh certificate for the same
+        // key is the same principal). Dropping them would reopen the replay for as long as the old seal is in its window.
         await this.persist();
         return true;
     }

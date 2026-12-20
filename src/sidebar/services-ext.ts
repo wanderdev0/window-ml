@@ -108,6 +108,11 @@ export const extensionServices: SidebarServices = {
         try { chrome.runtime.sendMessage({ type: "DETACH_RUN", payload: { runId: hash } }, (resp: { data?: unknown; error?: string } | undefined) => resolve(resp?.data ? { ok: true, ...(typeof (resp.data as { queued?: unknown }).queued === "string" ? { queued: (resp.data as { queued: string }).queued } : {}) } : { error: resp?.error || "The session was not detached." })); }
         catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }
     }),
+    // Straight to the worker, which reloads the tab the run is crashed on.
+    reloadCrashed: (hash) => new Promise((resolve) => {
+        try { chrome.runtime.sendMessage({ type: "RELOAD_CRASHED", payload: { session: hash } }, (resp: { data?: { ok?: boolean }; error?: string } | undefined) => { void chrome.runtime.lastError; resolve(resp?.data?.ok ? { ok: true } : { error: resp?.error || "The page was not reloaded." }); }); }
+        catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }
+    }),
     stillLive: () => true,   // this panel is attached to the tab that holds the run; its reduction IS the runtime's
     // This panel polls the box itself, so it has the reading; `residentNow` answers `undefined` until the
     // first /api/ps lands, which is the right answer rather than "cold".

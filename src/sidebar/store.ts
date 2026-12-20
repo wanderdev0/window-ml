@@ -73,7 +73,7 @@ export interface Turn {
 }
 /** One row of an agent run's transcript as the sidebar keeps it: a thought, or a tool call from its pending start to its
  *  result, with its approval and any nested asks raised while it ran (built from step events by debug-reducer.ts). */
-export interface AgentStep { step: number; localStep?: number; seq?: number; turn?: string; toolMs?: number; approveMs?: number; remoteMs?: RemoteTiming; shCalls?: import("../contract").ShCallSpan[]; redactions?: import("../secret-registry").RedactionCut[]; strippedInside?: Record<string, number>; cell?: import("../agent/cell-facts").CellFacts; ts?: number; pending?: boolean; awaitingApproval?: boolean; thought?: string; reasoning?: string | null; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; streamOutput?: string; streamMarks?: [number, number][]; token?: string; elements?: number; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; argIssues?: string[]; approval?: "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled"; usage?: TokenUsage | null; subUsage?: SubcallUsage; grants?: PersistGrant[]; askWhy?: import("../contract").AskWhy; reused?: ReusedGrant[]; asks?: import("../contract").StepAsk[]; resumeResult?: true; neverStarted?: string[]; /** what a hub left out of this step (fit-event.ts) */ omitted?: string[] | "all"; /** a gate a hub sent as the stub: answered on the computer */ approvalOnComputer?: true; }
+export interface AgentStep { step: number; localStep?: number; seq?: number; turn?: string; toolMs?: number; approveMs?: number; remoteMs?: RemoteTiming; shCalls?: import("../contract").ShCallSpan[]; redactions?: import("../secret-registry").RedactionCut[]; strippedInside?: Record<string, number>; cell?: import("../agent/cell-facts").CellFacts; ts?: number; pending?: boolean; awaitingApproval?: boolean; thought?: string; reasoning?: string | null; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; streamOutput?: string; streamMarks?: [number, number][]; token?: string; elements?: number; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; argIssues?: string[]; approval?: "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled"; usage?: TokenUsage | null; subUsage?: SubcallUsage; grants?: PersistGrant[]; askWhy?: import("../contract").AskWhy; reused?: ReusedGrant[]; asks?: import("../contract").StepAsk[]; resumeResult?: true; neverStarted?: string[]; /** what a hub left out of this step (fit-event.ts) */ omitted?: string[] | "all"; /** a gate a hub sent as the stub: answered on the computer */ approvalOnComputer?: true; /** the views this step compiled, from the worker's run host only (ViewRecord) */ views?: import("../contract").ViewRecord[]; }
 
 // The agent's TURN count — the number of distinct `.step` values, NOT `steps.length`.
 // One turn (one LLM call) emits several `AgentStep` events (its thought + one per tool
@@ -162,6 +162,9 @@ export interface Session {
     siteWait?: { prompt: string; site: string; ts: number };
     /** The run's background tasks, as the worker last said (`agent-tasks`); absent when it has none. The card marks it. */
     background?: import("../contract").TaskBackground;
+    /** The page in this run's tab crashed and the worker ended the turn (`agent-crashed`, worker-only); cleared by the next
+     *  `agent`, `agent-step` or `session-resumed`, or by the worker's `crashed: false`. `tabId` is the tab that crashed. */
+    crashed?: { tabId: number };
     /** Quiet lines in the step list the worker wrote (Q17). */
     notes?: { text: string; ts: number; atStep: number }[];
     answers?: { text: string; ts: number; atStep: number; status: Status; hitCap?: boolean; cancelled?: boolean; error?: string }[];
@@ -371,6 +374,9 @@ export const atBottom = { v: true };
 // "card" (a transparent, curated HUD). The shell sets it via __mlSidebarSurface; components read it to drop
 // debug chrome in the card. Cross-cutting (read by the agent-detail views + the HUD), so it lives here.
 export const surface = signal<"panel" | "card">("panel");
+/** The tab this surface is on (the DevTools panel's inspected tab, the side panel's tab), told by the host frame as
+ *  `__mlSidebarTab`; null where the host does not say (the overlay, whose page is its tab). The crash note is drawn only for it. */
+export const hostTabId = signal<number | null>(null);   // state: plumbing
 
 /** localStorage, tolerantly: an opaque origin (a sandboxed frame) throws on access rather than returning
  *  null, and a display preference is never worth failing a render over. */

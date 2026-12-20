@@ -312,7 +312,7 @@ test("a card drawn open whose expiresAt passes before the draw's effect runs los
 });
 
 test("time left never reads negative or 0 s while the answer buttons are present, right up to expiresAt", async () => {
-    const w = await detached("tdk12", [ask(1, { expiresAt: Date.now() + 350 })]);
+    const w = await detached("tdk12", () => [ask(1, { expiresAt: Date.now() + 350 })]);
     let sawButtons = 0;
     const end = Date.now() + 600;
     while (Date.now() < end) {

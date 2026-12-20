@@ -49,14 +49,14 @@ const GENRES = {
     // The view language (PROVENANCE_TEMPLATES.md): what a template admits and refuses, its type-check as TSX, and its
     // LITERAL text against tsc's own emit.
     view: {
-        about: "the view language: what level 1 admits and refuses, level 2 against a value, the reference render against tsc's emit, the TSX type-check, and LITERAL text against tsc's emit",
-        files: ["view-grammar.test.mjs", "view-refusals.test.mjs", "view-value.test.mjs", "view-render.test.mjs", "view-conformance.test.mjs", "view-tsx-parity.test.mjs"],
+        about: "the view language: what level 1 admits and refuses, level 2 against a value, the reference render against tsc's emit, the TSX type-check, LITERAL text against tsc's emit, the iteration cap, the worker's compile and ml.view from code, and the `| view:` embed that finds, checks and draws a compiled view",
+        files: ["view-grammar.test.mjs", "view-refusals.test.mjs", "view-value.test.mjs", "view-render.test.mjs", "view-conformance.test.mjs", "view-tsx-parity.test.mjs", "view-item-cap.test.mjs", "view-compile-worker.test.mjs", "view-from-code.test.mjs", "view-embed.test.mjs"],
     },
     // Secrets (SECRET_HANDLES.md, site-access.md): the registry of values held as secrets, the scrub that keeps them out
     // of what a page or the model reads, as each crossing applies it and over a ranged read, and the input that takes one.
     secrets: {
         about: "secrets: the registry, the scrub at each crossing, the length-preserving mask, and the secret input",
-        files: ["secret-registry.test.mjs", "secret-scan-reference.test.mjs", "secret-scrub-crossings.test.mjs", "secret-input.test.mjs", "secret-mask.test.mjs", "code-reads-fakes.test.mjs"],
+        files: ["secret-registry.test.mjs", "secret-scan-reference.test.mjs", "secret-scrub-crossings.test.mjs", "secret-input.test.mjs", "secret-mask.test.mjs", "code-reads-fakes.test.mjs", "scrub-clip-sites.test.mjs", "scrub-clip-worker.test.mjs"],
     },
     // `/files` (FILE_ATTACHMENTS.md, "`/files/` read by range, and `ml.fs`"): the ranged reader over the shelf, the
     // offscreen document's source for it, the synchronous channel Python's mount is served over, and the mount itself.
@@ -197,6 +197,7 @@ const GENRES = {
     thumb: { about: "files.thumbnail's offscreen side: the image header and its EXIF orientation, the server's bounds and read cap, the image workers' slots and their wiring, the drawing host's queue, and what may reach it", files: ["thumb-host.test.mjs", "thumb-image-header.test.mjs", "thumb-image-workers.test.mjs", "thumb-orientation.test.mjs", "thumb-reach.test.mjs", "thumb-worker-slot.test.mjs"] },
     electricity: { about: "the price of a box's electricity: flat, two-rate and dynamic (hourly spot) prices, a stretch's energy split by hour, the guard, and old records read by new code", files: ["electricity-price.test.mjs", "electricity-dynamic.test.mjs", "electricity-guard.test.mjs", "electricity-upgrade.test.mjs", "energy-stretch.test.mjs"] },
     privacy: { about: "privacy mode: the switch and its restart match, every worker choke point, the order a run's start and end take under it, and the session rows that never name a covered page", files: ["privacy-mode.test.mjs", "privacy-mode-gates.test.mjs", "privacy-run-order.test.mjs", "privacy-session-rows.test.mjs", "privacy-session-rows-sw.test.mjs"] },
+    crash: { about: "a page crash in a run's tab: the latch that ends the turn, the loop's end of it, the session row's crashed field and its clears, the Reload's handler and senders, and the panel's crash line", files: ["crash-ends-turn.test.mjs", "crash-ends-turn-run.test.mjs", "crash-surfaces.test.mjs", "crash-surface-panel.test.mjs"] },
     nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: ["nav-barrier.test.mjs", "nav-handover.test.mjs", "handover-offer.test.mjs", "nav-arrival.test.mjs", "nav-arrival-host.test.mjs", "nav-navigate-redteam.test.mjs"] },
     bench: {
         about: "the benchmark harness (tests/e2e/bench/): its spec matrix, metrics, viewer, server, page, sweep log, scoreboard, memory readings, the box's event stream and the held runs' screens",

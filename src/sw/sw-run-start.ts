@@ -18,7 +18,7 @@ import { framePrompt } from "../agent/prompts";
 import { promptSurfaceOf } from "../agent/prompt-surface";
 import { stepBudget } from "../agent/step-budget";
 import { assembleRun, rebuildFor, routeTurnImages, startPayload, userRunOptions, type UserRunRequest } from "../agent/run-assembly";
-import { relayDebugEvent } from "./sw-debug";
+import { relayDebugEvent, BY_WORKER } from "./sw-debug";
 import { getConfig } from "./sw-llm";
 import { dropLocalTools, registerLocalTools } from "./sw-local-tools";
 import { buildWorkerTools, workerRunTab } from "./worker-tools";
@@ -231,7 +231,7 @@ let steerSeq = 0;
  */
 export function announce(tabId: number, event: Record<string, unknown>): void {
     toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
-    relayDebugEvent(tabId, event);
+    relayDebugEvent(tabId, BY_WORKER, event);
     ingestSessionEvent(event, { tabId, trusted: true });
     bufferReplay(tabId, event);
 }
@@ -310,7 +310,7 @@ export function noteRefusedTurn(hash: string, why: string, onTab?: number): void
     const event = { kind: "agent-note", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text };
     // Typed on a tab the run is not on (one it was moved off): said there only, never into the run's own history.
     toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
-    relayDebugEvent(tabId, event);
+    relayDebugEvent(tabId, BY_WORKER, event);
 }
 
 /**
