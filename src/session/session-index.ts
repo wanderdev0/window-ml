@@ -20,6 +20,7 @@ import { HASH_RE, promptLine } from "../contract/contract-run";
 import { SESSION_CONTRACT_VERSION, type RuntimeId, type SessionId, type SessionKind, type SessionStatus, type SessionStreamMessage, type SessionSummary, type StreamPosition } from "./session-host";
 import { isResumePython } from "../python/ns-reset";
 import { stepReopens } from "./run-seal";
+import { resetsResultKey, resultKey } from "./result-key";
 
 /** Where one event came from. */
 export interface IngestSource {
@@ -375,15 +376,15 @@ export class SessionIndex {
     /** Update the session's derived state (status, gates, row fields) from one event. */
     private fold(s: Indexed, ev: MlDebugEvent): void {
         if (ev.save) s.summary.saved = true;
+        if (resetsResultKey(ev as { kind: string })) s.lastResultKey = null;
         // A turn a finished task started has no message of the person's to open it, and its first sign is the result it reads:
         // it is running from then on, as a turn opened by `agent-say` is. (A worker-only kind, outside the event union.)
-        if ((ev as { kind: string }).kind === "agent-task-say") { s.lastResultKey = null; s.ended = false; s.interrupted = false; return; }
+        if ((ev as { kind: string }).kind === "agent-task-say") { s.ended = false; s.interrupted = false; return; }
         // A line the worker said is read inside a live turn's step: it changes no state of the session.
         if ((ev as { kind: string }).kind === "agent-notice-say") return;
         switch (ev.kind) {
             case "agent":
                 s.hasStart = true;
-                s.lastResultKey = null;
                 if (ev.task && !s.summary.task) s.summary.task = promptLine(ev.task, ev.display).slice(0, TASK_CAP);
                 if (ev.model !== undefined) s.summary.model = ev.model;
                 if (!s.summary.page && ev.pageUrl) { s.summary.page = { url: ev.pageUrl, ...(ev.pageTitle ? { title: ev.pageTitle } : {}), ...(s.owner != null ? { tabId: s.owner } : {}) }; this.pageTab(s); }
@@ -391,7 +392,6 @@ export class SessionIndex {
                 break;
             case "agent-step": {
                 if (ev.streamOutput != null && ev.tool == null) break;   // a live output delta: nothing about the session changed
-                s.lastResultKey = null;
                 if (ev.seq != null) {
                     if (ev.pending && ev.awaitingApproval) s.gates.add(ev.seq);
                     else s.gates.delete(ev.seq);
@@ -417,7 +417,6 @@ export class SessionIndex {
                 s.endStatus = ev.error ? "error" : ev.cancelled ? "cancelled" : ev.hitCap ? "capped" : "done";
                 break;
             case "agent-say":
-                s.lastResultKey = null;
                 s.ended = false;
                 s.interrupted = false;
                 if (!s.summary.task && ev.text) s.summary.task = promptLine(ev.text, ev.display).slice(0, TASK_CAP);
@@ -858,9 +857,4 @@ export class SessionIndex {
         }
         return changed;
     }
-}
-
-/** What makes two results the same result: the other copy of one turn's end, not the next turn's. */
-function resultKey(ev: Extract<MlDebugEvent, { kind: "agent-result" }>): string {
-    return JSON.stringify([ev.session?.turn, ev.steps, !!ev.hitCap, !!ev.cancelled, ev.error || "", ev.summary]);
 }

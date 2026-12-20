@@ -197,9 +197,9 @@ const crash = async (page) => { const cdp = await page.context().newCDPSession(p
  * Run one scripted agent run on `page` whose first tool call meets a renderer `crash` (when the model's first turn is
  * served, or `after` ms later with `during`), followed by a `pageInfo` the crash should keep from being sent. A crash
  * ends the turn after its step (crash-latch.ts), so no later model call carries the result: what the model read, and
- * when, come from the crashed call's DONE event on the run's own event port (`watchRunEvents`). The turn's result is not
- * read here: a page-started run's caller in the page fans it, and that page is dead (the bundle rows read the summary,
- * crash-ends-turn-run.test.mjs). `elapsedMs` is from serving the first turn to the crashed
+ * when, come from the crashed call's DONE event on the run's own event port (`watchRunEvents`). The turn's result comes
+ * from the worker: the page-started run's caller died with the page, so the worker fans it (#2527), and `results` holds
+ * every agent-result summary the port heard. `elapsedMs` is from serving the first turn to the crashed
  * call's result, null when none came inside PROMPT_MS.
  */
 async function measureCrash(page, { tool, args, during = false, after = 1500 }) {
@@ -232,6 +232,7 @@ async function measureCrash(page, { tool, args, during = false, after = 1500 }) 
         tools: done.map((e) => e.ev.tool),
         records: await pageRecords(tabId),
         modelCalls: fake.calls().length - before,
+        results: events.filter((e) => e.ev?.kind === "agent-result").map((e) => e.ev.summary),
     };
     if (PROBE) console.log("PAGE-HEALTH " + JSON.stringify(out));
     await watch.close().catch(() => {});
@@ -246,6 +247,7 @@ function expectCrashEndedTurn(r, tool) {
     expect(r.records.find((x) => x.kind === "unreachable")?.reason).toBe("crashed");
     expect(r.modelCalls, "the model was not asked again").toBe(1);
     expect(r.tools, "the pageInfo after the crash was not sent").toEqual([tool]);
+    expect(r.results, "exactly one result reached the run's port, the worker's, with the crash summary").toEqual(["The page in this run's tab crashed, so the turn ended."]);
 }
 
 test("C1. a crash BETWEEN calls: the next tool says the page crashed, `unreachable` is recorded as crashed, the turn ends", async () => {

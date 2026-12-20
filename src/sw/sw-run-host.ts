@@ -1323,7 +1323,13 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         // no-op and off mode keeps its zero-cost footprint until a privileged run actually starts. So for
         // OFF we emit the run's lifecycle (start + result) here too; overlay gets them from the page's bus
         // and devtools from the panel forward, so emitting them here as well would double up — off only.
-        const emitLifecycle = (event: Record<string, unknown>): void => {
+        /**
+         * @param event the lifecycle event
+         * @param o.callerGone a page crash was latched this turn, so the page-side caller of a turn it started may be dead
+         *        with its renderer and never emit this result: the worker fans it too, as it does for a run that navigated.
+         *        When the caller lived after all, both copies arrive and each surface admits one (result-key.ts) (#2527)
+         */
+        const emitLifecycle = (event: Record<string, unknown>, o: { callerGone?: boolean } = {}): void => {
             // Buffer FIRST (before any fan decision) so the replay stream includes the `agent` start + result
             // even on an overlay run where the page-side caller — not this — is what fans them live. Without
             // the start event a re-adopted card can't rebuild the session.
@@ -1335,11 +1341,15 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // lifecycle is ALSO emitted page-side here, so relaying it below early would DOUBLE in the panel.
             // A run the WORKER built (or was handed: a durable resume, `makeWorkerRun`) has no page-side caller at all, on
             // any surface, so it fans its own from the start.
-            if (p.surface !== "off" && !hasNavigated && !byWorker()) return;
+            // A turn a page crash ended (`callerGone`): the caller's document usually died with its renderer, and without
+            // this the panel, the card and the session index would stay on "running". A caller that lived (a reload between
+            // the crash and here) sends its own copy too: the same result by its key, which each surface admits once.
+            if (p.surface !== "off" && !hasNavigated && !byWorker() && !o.callerGone) return;
             toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
             // We're the SOLE fanner in this branch (off, or overlay/devtools post-nav), so feed a connected panel
             // too — regardless of surface. Gating on `devtools` left an off/card run's answer never reaching a
-            // connected panel (stuck on "running"). No double (page-side isn't fanning here); no-op without a panel.
+            // connected panel (stuck on "running"). No double (page-side isn't fanning here), except a crash's result, which
+            // the reducer and the index admit once (result-key.ts); no-op without a panel.
             relayDebugEvent(tabId, BY_WORKER, event);
             ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker(), ...(site ? { origin: site.origin } : {}) });
         };
@@ -2788,11 +2798,14 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 const own = workerNow ? await answerFor(runId) : undefined;
                 const answer = own ? (finalizeAnswer(own, res.summary) || undefined) : undefined;
                 if (own) { const m = own.media(); answerMedia = m.length ? m : undefined; }
+                // No liveness probe: a reload between the crash and here reads as a live tab whose caller is gone. Every latched
+                // crash fans, and a live caller's own copy is the same result by its key, admitted once by each surface.
+                const callerGone = crashedThisTurn(runId) !== undefined;
                 emitLifecycle({
                     kind: "agent-result", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: res.steps },
                     summary: res.summary, steps: res.steps, hitCap: !!res.hitCap, cancelled: !!res.cancelled, answerMedia,
                     ...(answer ? { answer } : {}),
-                });
+                }, { callerGone });
                 // Sync the run's final history back so a createAgent handle's control.messages stays live,
                 // + this run's step/seq extents so the page advances its bases for the NEXT turn's offset. The
                 // answer element visuals ride on `res` too, so the page-side caller's own agent-result carries them.
@@ -2816,10 +2829,14 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 } else filesLostKept(runId);   // no history kept: a line drained in the failed turn stays parked, for the next turn
                 // A fatal loop error — surface it to the off-mode card (the page's bus is dormant there,
                 // so injected can't), then reject the round-trip (injected re-throws → ml.agent rejects).
-                emitLifecycle({
+                const failed = {
                     kind: "agent-result", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 },
                     summary: "", steps: 0, hitCap: false, error: err?.message || String(err),
-                });
+                };
+                // A crash latched before the failure: fanned for a caller that may be dead, with its error as the page's own
+                // copy has it (the router's `forPage`), so a live caller's copy carries the same key and one is admitted.
+                if (crashedThisTurn(runId) !== undefined) void forPage(failed).then((e) => emitLifecycle(e, { callerGone: true }));
+                else emitLifecycle(failed);
                 sendResponse({ error: handedThisTurn() ? HANDED_ANSWER : err?.message || String(err) });
             })
             .finally(settle);
