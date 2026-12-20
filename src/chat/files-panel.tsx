@@ -7,8 +7,8 @@
 //
 // Listing is lazy: a directory is asked for (`files.list`, one page) when the person opens it, and dropped when they
 // close it, so a closed directory holds nothing and reopening it asks again. Whether the panel is open is remembered
-// per device and never moved by an attach: the header button's count moves instead. The panel is a Dock panel (dock.tsx,
-// id "files"): the tab bar, the close and the resize are the dock's, the toggle between views goes into the bar, and
+// per device and never moved by an attach: the header button's label and tip count it instead. The panel is a Dock panel (dock.tsx,
+// id "files"): the tab bar, the close and the resize are the dock's, the toggle between views goes into the bar at its right end, and
 // the list and the grid
 // show one folder (`cwd`) of the same open directories the tree shows, and a path bar (files-path.tsx) goes to a folder
 // by name.
@@ -18,7 +18,7 @@ import type { ComponentChildren } from "preact";
 import type { FileListEntry, SessionKey } from "../session/session-host";
 import { parseSessionKey } from "../session/session-host";
 import { formatBytes } from "../resource/resource-model";
-import { IconChevron, IconFile, IconJumpUp } from "../sidebar/icons";
+import { IconBack, IconChevron, IconFile, IconForward, IconJumpUp } from "../sidebar/icons";
 import { shortStamp, fullStamp } from "../sidebar/format";
 import { cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
 import { PanelHead } from "../sidebar/panel-head";
@@ -26,6 +26,7 @@ import type { ChatStore } from "./chat-store";
 import type { PlatformPrefs } from "./platform";
 import { FileRowMenu, FileShowConfirm, fileAction } from "./files-menu";
 import { rowLabel, rowOf, IconFolder, truncated, RowNotes, join, storedOf } from "./files-rows";
+import { startHistory, visit, replaceAt, goBack, goForward } from "./files-history";
 import { PathBar, noSuchFolder, parsePath } from "./files-path";
 import { ThumbLoader, listedFiles, type ThumbSource } from "./files-thumbs";
 import { GridView, ListView, ModeToggle, FILES_MODES, type FilesMode } from "./files-views";
@@ -255,7 +256,7 @@ export function filesButtonShown(store: ChatStore, sessionKey: SessionKey): bool
 }
 
 /**
- * The header button: the files icon and the session's file count, opening and closing the panel. Absent where the runtime
+ * The header button: the files icon, opening and closing the panel; the session's file count is in its tip and label. Absent where the runtime
  * has not said (it answers `files.list` as unsupported, or has not answered yet).
  *
  * @group chat
@@ -264,12 +265,12 @@ export function filesButtonShown(store: ChatStore, sessionKey: SessionKey): bool
 export function FilesButton({ store, sessionKey }: { store: ChatStore; sessionKey: SessionKey }) {
     if (!filesButtonShown(store, sessionKey)) return null;
     const count = store.filesCount.value.get(sessionKey)!;
-    const { n, text } = filesLabel(count);
+    const { text } = filesLabel(count);
     const on = filesOpen.value;
     return (
         <button class={`chat-files-btn${on ? " on" : ""}`} aria-label={text} aria-expanded={on} aria-pressed={on}
             {...cursorTipPlain(text)} onClick={() => setFilesOpen(!on)}>
-            <IconFile /><span class="chat-files-n">{n}</span>
+            <IconFile />
         </button>
     );
 }
@@ -337,17 +338,26 @@ function Level({ dirs, path, onToggle, onMore, notes, readonly = false, menuFor 
     );
 }
 
+/** The panel's back and forward: whether each has a folder to go to, and what a click does. */
+export interface FilesNav { canBack: boolean; canForward: boolean; onBack: () => void; onForward: () => void }
+
 /** The panel's body for one mode: the path bar, then the tree, or the list or grid of `cwd`. */
-function FilesBody({ dirs, mode, cwd, mount, onMode, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, editing, thumbs }: {
+function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, editing, thumbs }: {
     thumbs?: ThumbSource;
-    dirs: ReadonlyMap<string, DirState>; mode: FilesMode; cwd: string; mount?: string; onMode?: (m: FilesMode) => void;
+    dirs: ReadonlyMap<string, DirState>; mode: FilesMode; cwd: string; mount?: string; onMode?: (m: FilesMode) => void; nav?: FilesNav;
     onGo?: (path: string) => Promise<string | null>; onOpen?: (path: string, stored: string | null) => void; onUp?: () => void;
     complete?: (parent: string) => Promise<readonly FileListEntry[] | null>; onPathEnd?: () => void;
     onToggle: (path: string, stored: string | null) => void; onMore: (path: string) => void; menuFor?: RowMenuFor; editing?: string;
 }) {
     const view = { d: dirs.get(cwd), path: cwd, onOpen: onOpen ?? (() => undefined), onMore, menuFor, thumbs };
     return <>
-        <PanelHead><div class="fp-headctl"><ModeToggle mode={mode} onMode={onMode} /></div></PanelHead>
+        <PanelHead><div class="fp-headctl">
+            <div class="fp-nav" role="group" aria-label="History">
+                <button class="fp-navbtn hbtn" aria-label="Back" disabled={!nav?.canBack} {...cursorTipOn("Back")} onClick={nav?.onBack}><IconBack /></button>
+                <button class="fp-navbtn hbtn" aria-label="Forward" disabled={!nav?.canForward} {...cursorTipOn("Forward")} onClick={nav?.onForward}><IconForward /></button>
+            </div>
+            <ModeToggle mode={mode} onMode={onMode} />
+        </div></PanelHead>
         <PathBar cwd={cwd} root={mountLabel(mount)} onGo={onGo} complete={complete} onEnd={onPathEnd} editing={editing} />
         {mode !== "tree" && cwd !== "" ? (
             <button class="fp-up" aria-label="Up to the parent folder" {...cursorTipOn("Up to the parent folder")} onClick={onUp}><IconJumpUp /><span>Up</span></button>
@@ -361,7 +371,7 @@ function FilesBody({ dirs, mode, cwd, mount, onMode, onGo, onOpen, onUp, complet
 
 /**
  * The panel as drawn: a path bar and the files, as a tree, a list of one folder or a grid of it, with the toggle between
- * them in the dock's tab bar (drawn in place where there is no dock). `dirs` holds the open directories by shown path (`""` the root);
+ * them in the dock's tab bar at its right end (drawn in place where there is no dock). `dirs` holds the open directories by shown path (`""` the root);
  * `cwd` is the folder the list, the grid and the path bar are in.
  *
  * @group chat
@@ -370,15 +380,19 @@ function FilesBody({ dirs, mode, cwd, mount, onMode, onGo, onOpen, onUp, complet
  * @gallery grid view {"mode": "grid", "cwd": "agent", "dirs": {"": {"entries": [{"name": "agent", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}]}, "agent": {"entries": [{"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100000000, "hidden": true, "readonly": false}, {"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "photo.png", "kind": "file", "size": 90000, "mtimeMs": 1795100060000, "hidden": false, "readonly": true}, {"name": "report.pdf", "kind": "file", "size": 90000, "mtimeMs": 1795100060000, "hidden": false, "readonly": true}, {"name": "run.py", "kind": "file", "size": 900, "mtimeMs": 1795100060000, "hidden": false, "readonly": false}]}}}
  * @gallery closed folders {"dirs": {"": {"entries": [{"name": "attached", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}, {"name": "agent", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}]}}}
  * @gallery one-file handle folders {"dirs": {"": {"entries": [{"name": "attached", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}]}, "attached": {"entries": [{"name": "3fa91c2", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true, "only": {"name": "report.pdf", "kind": "file", "size": 482113, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}}, {"name": "9b20e11", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true, "only": {"name": "upload-1.txt", "kind": "file", "size": 880, "mtimeMs": 1795100000000, "hidden": false, "readonly": true, "realName": "quarterly report.txt"}}, {"name": "c41d7a0", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true, "only": {"name": "keys.env", "kind": "file", "size": 96, "mtimeMs": 1795100000000, "hidden": true, "readonly": true}}, {"name": "d02e5f1", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}]}}}
+ * @gallery back enabled {"mode": "list", "cwd": "agent", "nav": {"canBack": true, "canForward": false}, "dirs": {"": {"entries": [{"name": "agent", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}]}, "agent": {"entries": [{"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}]}}}
+ * @gallery back and forward enabled {"mode": "tree", "cwd": "agent", "nav": {"canBack": true, "canForward": true}, "dirs": {"": {"entries": [{"name": "agent", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}]}}}
  * @gallery loading {"dirs": {"": {"entries": [], "loading": true}}}
  * @gallery failed {"dirs": {"": {"entries": [], "error": "The runtime is unreachable"}}}
  */
-export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, thumbs }: {
+export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, thumbs }: {
     /** where the grid gets its thumbnails; absent, the grid draws icons only */
     thumbs?: ThumbSource;
     dirs: Record<string, Partial<DirState> & { entries: readonly FileListEntry[] }>;
     /** the view; the tree when absent */
     mode?: FilesMode; onMode?: (m: FilesMode) => void;
+    /** the history buttons at the left of the tab bar's slot; absent, both are disabled */
+    nav?: FilesNav;
     /** the folder the list, the grid and the path bar are in (`""` the root) */
     cwd?: string;
     /** the mount `cwd` is in (absent: the shelf), which names the breadcrumbs' root */
@@ -392,7 +406,7 @@ export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, o
     const map: ReadonlyMap<string, DirState> = new Map(Object.entries(dirs).map(([k, v]) => [k, { loading: false, ...v } as DirState]));
     return (
         <div class="fp" aria-label="Files panel" role="region">
-            <FilesBody dirs={map} mode={mode} cwd={cwd} mount={mount} onMode={onMode} onGo={onGo} onOpen={onOpen} onUp={onUp} complete={complete} onPathEnd={onPathEnd}
+            <FilesBody dirs={map} mode={mode} cwd={cwd} mount={mount} onMode={onMode} nav={nav} onGo={onGo} onOpen={onOpen} onUp={onUp} complete={complete} onPathEnd={onPathEnd}
                 onToggle={onToggle ?? (() => undefined)} onMore={onMore ?? (() => undefined)} menuFor={menuFor} thumbs={thumbs} />
         </div>
     );
@@ -414,9 +428,12 @@ const parentOf = (p: string): string => p.slice(0, Math.max(0, p.lastIndexOf("/"
  * @group chat
  * @gallery none needs a ChatStore over a host that lists files; drawn as FilesPanelView */
 export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey: SessionKey }) {
-    const [loc, setLoc] = useState<FilesLocation>({ path: "" });   // state: ui (where the views are; per panel)
+    const [mount] = useState<string | undefined>(undefined);   // state: ui (the mount the views are in; the shelf until another mount can be chosen)
+    const [hist, setHist] = useState(startHistory);   // state: ui (the folders this panel has been in, for Back and Forward; per panel, not kept)
+    const loc: FilesLocation = { mount, path: hist.at };
     const cwd = loc.path;
-    const setCwd = (path: string) => setLoc((l) => ({ ...l, path }));
+    /** Navigate to a folder: it joins the history. */
+    const setCwd = (path: string) => setHist((h) => visit(h, path));
     const tree = useMemo(() => new FilesTree(store, sessionKey, loc.mount), [store, sessionKey, loc.mount]);
     const probe = useMemo(() => new FilesTree(store, sessionKey, loc.mount), [store, sessionKey, loc.mount]);
     const mode = filesMode.value;
@@ -429,7 +446,7 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
     useEffect(() => {
         if (mode === "tree" || cwd === "") return;
         let live = true;
-        void tree.reveal(cwd).then((r) => { if (live && !r.ok) setCwd(""); });
+        void tree.reveal(cwd).then((r) => { if (live && !r.ok) setHist((h) => replaceAt(h, "")); });
         return () => { live = false; };
     }, [mode, cwd, tree]);
     const menuFor: RowMenuFor = (e, stored, detail) => {
@@ -450,16 +467,30 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
         }
         return null;
     };
+    /** Back or Forward: move the history; in the tree also open the way to the folder and scroll it into view. */
+    const step = (to: string | undefined, move: typeof goBack) => {
+        if (to === undefined) return;
+        setHist(move);
+        if (filesMode.value !== "tree") return;
+        void tree.reveal(to).then((r) => {
+            if (r.ok) (globalThis.requestAnimationFrame ?? setTimeout)(() => [...document.querySelectorAll<HTMLElement>(".fp [data-path]")].find((x) => x.dataset.path === to)?.scrollIntoView?.({ block: "nearest" }));
+        });
+    };
+    const nav: FilesNav = {
+        canBack: hist.back.length > 0, canForward: hist.forward.length > 0,
+        onBack: () => step(hist.back[hist.back.length - 1], goBack), onForward: () => step(hist.forward[0], goForward),
+    };
     const complete = async (parent: string): Promise<readonly FileListEntry[] | null> => {
         const r = await probe.reveal(parent);
         return r.ok ? probe.dirs.value.get(parent)?.entries ?? null : null;
     };
     const onToggle = (p: string, stored: string | null) => {
         tree.toggle(p, stored);
-        setCwd(tree.dirs.value.has(p) ? p : parentOf(p));
+        // An expand or collapse in the tree moves the path bar's folder but is not a navigation: Back skips it.
+        setHist((h) => replaceAt(h, tree.dirs.value.has(p) ? p : parentOf(p)));
     };
     return <>
-        <FilesPanelView dirs={Object.fromEntries(tree.dirs.value)} mode={mode} mount={loc.mount} onMode={setFilesMode} cwd={cwd} onGo={go} complete={complete} onPathEnd={() => probe.clear()}
+        <FilesPanelView dirs={Object.fromEntries(tree.dirs.value)} mode={mode} mount={loc.mount} onMode={setFilesMode} nav={nav} cwd={cwd} onGo={go} complete={complete} onPathEnd={() => probe.clear()}
             onOpen={(p, stored) => { tree.open(p, stored); setCwd(p); }} onUp={() => setCwd(parentOf(cwd))}
             onToggle={onToggle} onMore={(p) => tree.more(p)} menuFor={menuFor} thumbs={tree.thumbs} />
         <FileShowConfirm />

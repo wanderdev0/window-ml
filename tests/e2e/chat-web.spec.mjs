@@ -1689,20 +1689,24 @@ test("the session summary fits the window and scrolls inside it, on a phone and 
             const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
             return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, overflowY: cs.overflowY, transform: cs.transform };
         });
+        // The card is `overflow: hidden`; the scroller is the page inside it (sidebar.css, `.chat-dialog > .sum-page`).
+        const page_ = dialog.locator(".sum-page");
+        const scroller = await page_.evaluate((el) => getComputedStyle(el).overflowY);
         const label = `${vp.width}x${vp.height}`;
         expect(box.top, `${label}: the card's top is on screen`).toBeGreaterThanOrEqual(0);
         expect(box.bottom, `${label}: the card's foot is on screen`).toBeLessThanOrEqual(vp.height);
         expect(box.left, `${label}: the card's left edge is on screen`).toBeGreaterThanOrEqual(0);
         expect(box.right, `${label}: the card's right edge is on screen`).toBeLessThanOrEqual(vp.width);
         expect(box.width, `${label}: the card is not squashed to the generic dialog's width`).toBeGreaterThanOrEqual(minWidth);
-        expect(box.overflowY, `${label}: a card taller than the window scrolls`).toBe("auto");
+        expect(box.overflowY, `${label}: the card itself does not scroll, so its scrollbar cannot sit on its rounded edge`).toBe("hidden");
+        expect(scroller, `${label}: the page inside the card scrolls when it is taller than the window`).toBe("auto");
         // A transform makes the card the containing block of the pickers' fixed popovers (sidebar.css, `.chat-dialog`).
         expect(box.transform, `${label}: no transform on the card`).toBe("none");
-        // Squeeze the window under the card's content: its Close is still reachable by scrolling the card.
+        // Squeeze the window under the card's content: its Close is still reachable by scrolling the page inside the card.
         await page.setViewportSize({ width: vp.width, height: 240 });
         // The card must actually overflow at this height, or the scroll below proves nothing.
-        const overflows = await dialog.evaluate((el) => el.scrollHeight > el.clientHeight);
-        expect(overflows, `${label} squeezed to 240px: the card's content is taller than the card, so it scrolls`).toBe(true);
+        const overflows = await page_.evaluate((el) => el.scrollHeight > el.clientHeight);
+        expect(overflows, `${label} squeezed to 240px: the page's content is taller than its box, so it scrolls`).toBe(true);
         const close = dialog.getByRole("button", { name: "Close" });
         await close.scrollIntoViewIfNeeded();
         await expect(close).toBeInViewport();
@@ -1711,6 +1715,33 @@ test("the session summary fits the window and scrolls inside it, on a phone and 
         expect(errors).toEqual([]);
         await page.close();
     }
+});
+
+// --- the session summary's usage chart: the hover overlay lies on the plot at the measured width ---
+
+test("the usage chart's hover overlay lies on its plot at a desktop's width", async () => {
+    // The chart is drawn 1:1 at its measured width and the overlay is placed in percent of THAT width. Placed in the default
+    // 320-unit width (`VB_W`) it would cover only the left part of a 700px+ plot; jsdom has no ResizeObserver, so only a
+    // browser can tell. The gridlines span exactly the plot's left..right.
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CHAT)}`);
+    await page.locator(".chat-head-more").first().click();
+    await page.getByRole("menuitem", { name: "Summary" }).click();
+    const dialog = page.getByRole("dialog").last();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("tab", { name: "Resources" }).click();
+    const plot = dialog.locator(".sum-chart .sum-plot");
+    await expect(plot).toBeVisible();
+    // Wait for the ResizeObserver to widen the figure past the 320 default.
+    await expect.poll(() => dialog.locator(".sum-chart svg").evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(500);
+    const r = await dialog.locator(".sum-chart").evaluate((el) => {
+        const g = [...el.querySelectorAll("line.sum-grid")].map((l) => l.getBoundingClientRect());
+        const o = el.querySelector(".sum-plot").getBoundingClientRect();
+        return { gl: Math.min(...g.map((x) => x.left)), gr: Math.max(...g.map((x) => x.right)), ol: o.left, or: o.right };
+    });
+    expect(Math.abs(r.ol - r.gl), "the overlay's left edge is on the plot's left edge").toBeLessThanOrEqual(2);
+    expect(Math.abs(r.or - r.gr), "the overlay's right edge is on the plot's right edge").toBeLessThanOrEqual(2);
+    expect(errors).toEqual([]);
+    await page.close();
 });
 
 test("a thing that cannot be done stays on the menu and says why, in words, not a tooltip", async () => {

@@ -379,6 +379,12 @@ export const IconBack = () => (
         <path d="M14.5 5.5 8 12l6.5 6.5" />
     </svg>
 );
+/** A right chevron — go forward again after a back. */
+export const IconForward = () => (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9.5 5.5 16 12l-6.5 6.5" />
+    </svg>
+);
 /** A clock with an arrow running back round it — older things, history. */
 export const IconHistory = () => (
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

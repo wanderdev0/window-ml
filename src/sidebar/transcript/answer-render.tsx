@@ -10,6 +10,7 @@ import { h } from "preact";
 import { useRef, useState } from "preact/hooks";
 import type { ReusedGrant } from "../../contract/contract-agent";
 import type { RenderDescriptor, ToolFeedback } from "../../contract/contract-render";
+import { fullerOutCopy } from "../../contract/contract-render";
 import { splitAnswer, hasTokens, resolveTokenStep, answerWithoutShown } from "../../pointers/answer-tokens";
 import type { AnswerSegment } from "../../pointers/answer-tokens";
 import type { Session, AgentStep } from "../store";
@@ -127,6 +128,7 @@ function tokenRender(d: RenderDescriptor | undefined, rawText: string, ctx?: Cod
 // turn/block's steps so a PRIOR answer's alias points at THAT turn's call, not a later turn's (an exact hex
 // id is anchored per-step and needs no scoping). Defaults to the whole run (correct for the latest answer).
 function TokenRef({ seg, run, scope, standalone, viewAt }: { seg: Extract<AnswerSegment, { kind: "token" }>; run: Session; scope?: readonly AgentStep[]; standalone?: boolean; viewAt?: number }) {
+    if (seg.bare) return <BareViewRef seg={seg} run={run} scope={scope} standalone={standalone} viewAt={viewAt} />;
     // Exact hex → the WHOLE run (a hex anchors a specific step in ANY turn); a tool-name alias → `scope` (this
     // turn's steps) so it doesn't drift to a later call. Passing scope as run.steps here was the bug that made a
     // prior turn's hex citation show "unresolved" in the per-turn-scoped surfaces (the DevTools reply).
@@ -217,7 +219,9 @@ function TokenRef({ seg, run, scope, standalone, viewAt }: { seg: Extract<Answer
     // cast with a line saying why. Always a block: a view is laid out, never set in a sentence.
     if (seg.view) {
         const hash = run.hash.slice(run.hash.lastIndexOf(":") + 1);
-        const saved = d?.type === "python-out" ? (d.value ?? d.stdout ?? step.result) : withoutModelNotes(step.result ?? "");
+        // The copy the compile read (the pointer's fuller capture, `fullerOutCopy`), not the model's cut of it, so an
+        // output past the model's cap still draws. A step without one has its result.
+        const saved = viewSavedCopy(step);
         const rec = (viewAt ?? 0) < VIEW_EMBEDS_PER_ANSWER ? findViewRecord(run.steps ?? [], hash, seg.view) : null;
         const out: EmbedDraw = (viewAt ?? 0) >= VIEW_EMBEDS_PER_ANSWER ? { why: viewPastCap(seg.view) }
             : rec ? drawViewEmbed(rec, seg.view, saved) : { why: viewNotInSession(seg.view) };
@@ -232,6 +236,35 @@ function TokenRef({ seg, run, scope, standalone, viewAt }: { seg: Extract<Answer
         <span class="tt-pop wrap" role="tooltip">{tip}</span>
         {node}
     </span>;
+}
+
+/**
+ * The text a `| view:` embed checks and draws a view against: the fuller Out copy the step's pointer holds
+ * ({@link fullerOutCopy}, kept up to UI_OUT_CAP and scrubbed as the cell's is) where it is longer than the result,
+ * else the result, either without the notes written to the model alone ({@link withoutModelNotes}): the same text the
+ * view was compiled over.
+ * @param {AgentStep} step The cited step.
+ * @returns {string} The saved copy.
+ */
+export function viewSavedCopy(step: AgentStep): string {
+    const d = step.renderOut;
+    const full = fullerOutCopy(d);
+    return withoutModelNotes(full !== undefined && full.length > (step.result ?? "").length ? full : (step.result ?? ""));
+}
+
+/** A BARE view embed, `![caption](@view:<id>)`: the view's record from this run's steps, under the same check the `| view:`
+ *  form uses, drawn over the output the record names as if the embed had cited it. An id no step of this run minted
+ *  draws only the line saying so; a record whose output is no longer in the run draws as an unresolved citation. */
+function BareViewRef({ seg, run, scope, standalone, viewAt }: { seg: Extract<AnswerSegment, { kind: "token" }>; run: Session; scope?: readonly AgentStep[]; standalone?: boolean; viewAt?: number }) {
+    const id = seg.view ?? "";
+    const hash = run.hash.slice(run.hash.lastIndexOf(":") + 1);
+    const rec = findViewRecord(run.steps ?? [], hash, id);
+    const out = rec?.handle.match(/^@tool:(\S+)$/)?.[1];
+    if (!out) {
+        const why = (viewAt ?? 0) >= VIEW_EMBEDS_PER_ANSWER ? viewPastCap(id) : viewNotInSession(id);
+        return <span class="tok-ref tok-block"><ViewFallback why={why} /></span>;
+    }
+    return <TokenRef seg={{ kind: "token", embed: true, label: seg.label, id: out, slot: "out", view: id }} run={run} scope={scope} standalone={standalone} viewAt={viewAt} />;
 }
 
 /** An output EMBEDDED in an answer as a block (a table, a plot, a value): the render, the model's caption under it, and

@@ -114,6 +114,7 @@ export function ShellSectionBody({ c, setField, initial, platform: givenPlatform
                 {shellStatusText(status)}{" "}
                 {c.shellEnabled ? <button class="test-btn" onClick={() => measure(true)}>Check again</button> : null}
             </div>
+            {status?.heldNotice ? <div class="set-hint shell-held warn">{status.heldNotice}</div> : null}
         </>
     );
 }

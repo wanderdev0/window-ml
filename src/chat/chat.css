@@ -2545,15 +2545,19 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 @media (pointer: coarse) { .chat-files-btn, .chat-more-corner .chat-files-btn, .chat.narrow .chat-head .chat-files-btn { min-height: 40px; min-width: 40px; } }
 /* The approval bar clears the corner it shares with this button, as it clears the ⋮ alone. */
 .chat-main.has-corner-files > .chat-waiting { padding-right: 132px; }
-.chat-files-n { font-variant-numeric: tabular-nums; }
 
 /* The files panel (files-panel.tsx): a Dock panel (dock.tsx) holding a session's /files/: a path bar, then a tree, a list or a
    grid of rows (name, size, time) with window.ml's marks (hidden, read-only, the name the model sees) after the name. The
    tab bar above it, its close and its resize edge are the dock's. Drawn alone (the gallery) it is a block of its own height. */
 .fp { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 22em; box-sizing: border-box; background: var(--bg); }
 .dock-pane > .fp { min-height: 0; }
-/* The view toggle in the tab bar: three icon buttons, the chosen one filled. */
-.fp-headctl { display: flex; align-items: center; margin-left: auto; }
+/* The view toggle in the tab bar, at its right end before the dock's own controls: three icon buttons, the chosen one filled.
+   The dock's slot stretches it to the free width, so its content is pushed to the end. */
+.fp-headctl { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 1 1 auto; min-width: 0; }
+/* The back and forward buttons at the left of the tab bar's slot, beside the tab: two icon buttons that dim while there is nowhere to go. */
+.fp-nav { display: inline-flex; gap: 2px; }
+.fp-navbtn { min-width: 26px; min-height: 26px; border-radius: 999px; color: var(--fg); }
+.fp-navbtn:disabled { color: var(--fg-dim); opacity: .4; cursor: default; }
 .fp-modes { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--panel); }
 .fp-mode { min-width: 26px; min-height: 26px; border-radius: 999px; color: var(--fg-dim); }
 .fp-mode.on { background: var(--panel-2); color: var(--fg); }
