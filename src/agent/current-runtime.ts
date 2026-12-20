@@ -8,11 +8,16 @@ import type { RuntimeInfo } from "../session/session-host";
 /** What an attention code may look like to cross: a short slug. Anything else (a URL, an id) is not a code. */
 const CODE = /^[a-z][a-z0-9-]{0,39}$/;
 
+/** Codes for the person's surfaces only (Settings, the chat page, the phone), never the model or a run's code: the
+ *  state of the process host's record of hidden files is not something a run is told. */
+const PERSON_ONLY: ReadonlySet<string> = new Set(["host-record-not-kept"]);
+
 /**
  * The runtime's description as the model is told it. A boolean capability stays itself, any other present value becomes
  * `true`: the non-boolean ones carry inventories and identifiers (where a blank run opens and the extension's id, the
  * archive folder, the boxes), so the model learns they exist and nothing they hold. `attention` is the one exception,
- * a closed vocabulary already shown to the person, and crosses as each code with the inbox's title.
+ * a closed vocabulary already shown to the person, and crosses as each code with the inbox's title, less the codes
+ * that are the person's alone (`PERSON_ONLY`).
  * @param info the runtime's own description
  * @returns the projection
  */
@@ -20,7 +25,7 @@ export function runtimeOf(info: Pick<RuntimeInfo, "kind" | "capabilities">): Cur
     const capabilities: CurrentRuntime["capabilities"] = {};
     for (const [name, value] of Object.entries(info.capabilities ?? {})) {
         if (name === "attention") {
-            const codes = Array.isArray(value) ? value.filter((c): c is string => typeof c === "string" && CODE.test(c)) : [];
+            const codes = Array.isArray(value) ? value.filter((c): c is string => typeof c === "string" && CODE.test(c) && !PERSON_ONLY.has(c)) : [];
             capabilities.attention = [...new Set(codes)].map((code): CurrentAttention => ({ code, title: attentionTitle(code) }));
         } else if (typeof value === "boolean") capabilities[name] = value;
         else if (value != null) capabilities[name] = true;

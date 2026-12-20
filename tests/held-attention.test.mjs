@@ -1,6 +1,7 @@
 // held-attention.test.mjs — the attention code `host-record-not-kept`: present exactly when Settings shows the
 // held notice (held-notice.ts), the same words on the chat page and the phone, only the code crossing to another device
-// or the model, and a fix that opens Settings and does nothing else. Also what a reader from before the code makes of it.
+// and nothing to the model or a run's ml.current, and a fix that opens Settings and does nothing else. Also what a
+// reader from before the code makes of it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -119,10 +120,17 @@ test("the chat page and the phone draw the same title and detail, and the phone'
     assert.ok(!WHY.test(JSON.stringify(phone)), JSON.stringify(phone));
 });
 
-test("the model reads the code and its title in ml.current, nothing more", () => {
+test("a run's ml.current holds neither the code nor its title, while the chat page and the phone do", () => {
     const got = runtimeOf({ kind: "browser", capabilities: reporting().capabilities });
-    assert.deepEqual(got.capabilities.attention, [{ code: CODE, title: TITLE }]);
-    assert.ok(!WHY.test(JSON.stringify(got)), JSON.stringify(got));
+    assert.deepEqual(got.capabilities.attention, [], JSON.stringify(got));
+    const mixed = runtimeOf({ kind: "browser", capabilities: reporting(["no-model", CODE]).capabilities });
+    assert.deepEqual(mixed.capabilities.attention.map((a) => a.code), ["no-model"], "positive control: other codes still cross");
+    for (const view of [got, mixed]) {
+        const text = JSON.stringify(view);
+        assert.ok(!text.includes(CODE) && !text.includes(TITLE) && !/hidden files/.test(text) && !WHY.test(text), text);
+    }
+    assert.equal(attentionItems([reporting()], new Map(), () => true)[0].title, TITLE, "the chat page has it");
+    assert.equal(attentionForApp([reporting()]).items[0].title, TITLE, "the phone has it");
 });
 
 test("no added words carry a run of two spaces", () => {
