@@ -152,6 +152,21 @@ test("shot --variant screenshots the named variant's tile, not the first", { ski
     } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("the theme toggle drives the code theme too: dark code blocks under dark, light under light, system following the OS", { skip: !HAVE_BROWSER && "no Playwright Chromium here (the gallery CI job runs it)" }, () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "gallery-codetheme-"));
+    try {
+        const probe = (theme) => {
+            const r = execFileSync("node", ["scripts/gallery.mjs", "shot", "DiffLines", "--theme", theme, "--out", path.join(dir, `${theme}.png`),
+                "--eval", "[document.documentElement.dataset.theme, getComputedStyle(document.documentElement).getPropertyValue('--code-bg').trim()]"],
+            { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 180_000 });
+            return JSON.parse(/^eval: (.*)$/m.exec(r)[1]);
+        };
+        const [dt, dbg] = probe("dark"), [lt, lbg] = probe("light");
+        assert.deepStrictEqual([dt, lt], ["dark", "light"]);
+        assert.ok(dbg && lbg && dbg !== lbg, `--code-bg is ${JSON.stringify(dbg)} under dark and ${JSON.stringify(lbg)} under light: the code theme did not follow the gallery's theme`);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("shot fails when a custom entry draws something other than its props ask for (the stage's ready contract)", { skip: !HAVE_BROWSER && "no Playwright Chromium here (the gallery CI job runs it)" }, () => {
     const dir = mkdtempSync(path.join(tmpdir(), "gallery-mismatch-"));
     try {
