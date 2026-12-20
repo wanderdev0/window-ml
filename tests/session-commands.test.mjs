@@ -691,6 +691,35 @@ test("a message's origin is the channel's: the chat app here, or the chat app on
     }
 });
 
+// --- who sent a command: the sender's principal stays with the transport ---
+
+test("a hub sender's principal reaches no dependency: not the message's origin, not ml.current.client, so not the run or its log", async () => {
+    // The hub sets `from.principal` for the dedupe table's key (send-dedupe.ts). The run, its log and the model are fed
+    // only through the handler's dependencies, so a principal in none of their arguments is in none of those.
+    const { clientOf } = await import("../src/agent/current-client.ts");
+    const PRINCIPAL = "c3".repeat(32);
+    const from = { via: "hub", principal: PRINCIPAL, scopes: ["chat"] };
+    const w = world({
+        steer: (hash, text, origin) => { w.calls.push(["steer", hash, text, origin]); return hash === "aaaa0001"; },
+    });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.ingest(start("bbbb0002"), { tabId: TAB, trusted: false });
+    const sent = [
+        await w.run({ type: "session.send", session: sid("aaaa0001"), text: "steer" }, from),
+        await w.run({ type: "session.send", session: sid("bbbb0002"), text: "turn" }, from),
+        await w.run({ type: "agent.start", runtime: "local", task: "go", target: { kind: "tab", tabId: TAB } }, from),
+        await w.run({ type: "chat.start", runtime: "local", text: "hello" }, from),
+    ];
+    assert.deepEqual(sent.map((r) => r.ok), [true, true, true, true], `positive control: every command ran, got ${JSON.stringify(sent)}`);
+    const origins = [w.named("steer").at(-1)[3], w.named("toPage").at(-1)[4], w.named("startAgent").at(-1)[3]];
+    for (const origin of origins) {
+        assert.deepEqual(origin, { surface: "chat", remote: true, scopes: ["chat"] }, "positive control: the origin is the hub channel's, scopes kept");
+        assert.equal(JSON.stringify(clientOf(origin)).includes(PRINCIPAL), false, `ml.current.client holds the principal: ${JSON.stringify(clientOf(origin))}`);
+    }
+    assert.ok(w.named("startChat").length, "positive control: the chat was started");
+    assert.equal(JSON.stringify(w.calls).includes(PRINCIPAL), false, `a dependency was handed the principal: ${JSON.stringify(w.calls.filter((c) => JSON.stringify(c).includes(PRINCIPAL)))}`);
+});
+
 test("agent.start on a tab goes through that page's own start path and answers with the session it made", async () => {
     const w = world();
     const r = await w.run({ type: "agent.start", runtime: "local", task: "read the headline", target: { kind: "tab", tabId: TAB }, maxSteps: 4, stream: true });

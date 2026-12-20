@@ -34,7 +34,9 @@ import type { RunDeref } from "./worker-readonly-ml";
 import type { FileResolution } from "../pointers/file-pointer";
 import { FILE_PREFIX } from "../pointers/token-prefixes";
 import { googleSheetCsvUrl, googleSheetId, isCurrentPage, typeFromExtension } from "../dom/dom";
+import { cellEditsLine } from "./sw-cell-edits-line";
 import { runPython } from "./sw-python";
+import type { CellEdits } from "../session/cell-edits";
 import { leaseCell, pyKernelBusy, type PyDetached } from "./sw-python-task";
 import { markWireTask } from "./ml-wire-serve";
 import { workerVisionChat } from "./worker-vision";
@@ -621,7 +623,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         ownSurface: false, tabId: ctx.tabId, disclose: false,
         // A run with no tab is on no page: the site it was on lends the cell no trust.
         untrusted: async () => isNoTab(ctx.tabId) || (await senderTrust({ tab: { id: ctx.tabId, url: ctx.tabUrl() } as chrome.tabs.Tab, url: ctx.tabUrl() })) === "untrusted",
-        pyCodeOk: (c) => ctx.pyCall?.code === c, runGated: true,
+        pyCodeOk: (c) => ctx.pyCall?.code === c, runGated: true, edits: true,
         wireRun: ctx.runId, tabUrl: ctx.tabUrl, ...(ctx.pyCall?.step ? { wireStep: ctx.pyCall.step } : {}),
         ...(onStdout ? { stream: onStdout } : {}),
         ...(ctx.pyCall?.inside ? { inside: true } : {}),
@@ -648,8 +650,11 @@ function pythonShape(r: { data?: unknown; error?: string }, pyCall: RunCtx["pyCa
     // Whether the worker the inside try reached carried the outside mark: the class of the cell's worker (ruling 102).
     if (pyCall?.inside && r.data) pyCall.facts = { ...pyCall.facts, workerKnown: true, markedWorker: (r.data as { marked?: unknown }).marked === true };
     if (pyCall?.inside && typeof outside === "string") { pyCall.refused = outside; throw new Error(`Not in the Python dialect: ${outside}`); }
-    const res = r.data as { table?: { columns: string[]; rows: unknown[][] }; valueKey?: string } & Record<string, unknown>;
+    const { edits, ...res } = (r.data ?? {}) as { table?: { columns: string[]; rows: unknown[][] }; valueKey?: string; edits?: CellEdits } & Record<string, unknown>;
     const extra: Record<string, unknown> = {};
+    // The cell's edits reach the model only as their line (masked paths, counts from the fakes); the rows stay out.
+    const filesLine = cellEditsLine(edits);
+    if (filesLine) extra.filesLine = filesLine;
     // What the sandbox saw, the crop transform a cast projects through, and the document a cast mints its token in.
     if (shot) { extra.inputImage = shot.image; extra.imageDocument = shot.documentId; if (shot.imageBox) extra.imageBox = shot.imageBox; }
     if (res?.table) extra.resultTable = { ...res.table, ...(res.valueKey ? { value: res.valueKey } : {}) };

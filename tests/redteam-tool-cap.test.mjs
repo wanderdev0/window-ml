@@ -25,8 +25,19 @@ function need(key) {
 
 const bytes = (v) => Buffer.byteLength(typeof v === "string" ? v : JSON.stringify(v));
 const ascii = (n) => "a".repeat(n);
-/** A generated marker of uppercase letters only, so a 4-char fragment cannot collide with a fixed key or word. */
-const marker = (n = 24) => Array.from(randomBytes(n), (b) => String.fromCharCode(65 + (b % 26))).join("");
+/** Random uppercase letters of `n`; private to `marker`, which only runs inside a marker draw. */
+const randomUpper = (n) => Array.from(randomBytes(n), (b) => String.fromCharCode(65 + (b % 26))).join("");
+/** True only while `freshMarker` calls `marker`; `marker` refuses to run outside it. */
+let drawingMarker = false;
+/**
+ * A generated marker of uppercase letters only. Throws unless called from a `freshMarker` draw, so a row cannot
+ * draw a marker that skipped the redraw: the only way to get one is `freshMarker`, which collects the wire text
+ * a control marker produces first.
+ */
+const marker = (n = 24) => {
+    if (!drawingMarker) throw new Error("marker() runs only inside a marker draw (freshMarker): a marker must be drawn free of the wire text's 4-letter windows");
+    return randomUpper(n);
+};
 const tool = (o = {}) => ({ name: "site_tool", description: "d", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [], ...o });
 const start = (tools, extra = {}) => ({ runId: "caprun1", task: "t", systemPrompt: "S", tools, model: "m", think: null, maxSteps: 3, autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...extra });
 const check = (tools) => runControlPayloadError("START_RUN", start(tools));
@@ -280,7 +291,7 @@ async function until(fn, n = 400) { for (let i = 0; i < n && !fn(); i++) await s
 function world({ level = "always", local = {} } = {}) {
     const models = [], events = [];
     const bg = loadBackground({
-        config: { chatUrl: "http://host/api/chat/completions", apiKey: `sk-${marker(20).toLowerCase()}`, model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off" },
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: `sk-${randomUpper(20).toLowerCase()}`, model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off" },
         siteGate: true, siteAgents: null,
         openTabs: [{ id: 7, url: SITE, title: "Site" }],
         local: { ml_site_schema: 2, ml_site_always: [ORIGIN], ml_site_agents: { [ORIGIN]: level }, ...local },
@@ -301,6 +312,48 @@ function world({ level = "always", local = {} } = {}) {
 
 const offeredIn = (body) => (body?.tools ?? []).map((t) => t.function ?? t);
 
+/** The wire texts the leak check scans while a control-marker pass runs (`assertRefusedWhole`'s `wire`). Null outside one. */
+let collectingWire = null;
+const noteWire = (wire) => { if (collectingWire) collectingWire.push(String(wire ?? "")); };
+
+/** Whether `m` or any 4-letter window of it occurs in `text`: the scan `assertRefusedWhole` makes. */
+function fragmentIn(text, m) {
+    const t = String(text ?? "");
+    if (t.includes(m)) return true;
+    for (let i = 0; i + 4 <= m.length; i++) if (t.includes(m.slice(i, i + 4))) return true;
+    return false;
+}
+
+/** A fixed marker of `n` uppercase letters for a row's control pass, different from the drawn one: all `Z`s, whose
+ *  only 4-letter window is `ZZZZ` and which no fixed wording in the wire carries; a collision fails the pass loudly. */
+const controlMarker = (n = 24) => "Z".repeat(n);
+
+/** Runs a row body driven by the control marker and collects every wire text its leak check scans. */
+async function collectWire(run) {
+    collectingWire = [];
+    try { await run(); return collectingWire.join("\n---\n"); } finally { collectingWire = null; }
+}
+
+/**
+ * A row's only source of markers. Runs the row body once with a different control marker to collect the wire
+ * texts its leak check scans, then draws an uppercase marker (inside the draw, the only place `marker()` will run)
+ * until none of its 4-letter windows occurs in that wire text (cap 10,000). `assertRefusedWhole`'s scan and
+ * window are unchanged: only the draw rejects a marker whose windows occur in fixed wording the wire always holds
+ * (such a collision is a false red, not a leak).
+ */
+async function freshMarker(row, n = 24) {
+    const ctl = controlMarker(n);
+    const fixed = await collectWire(() => row(ctl));
+    assert.ok(!fragmentIn(fixed, ctl), "control: the control marker's own windows occur in the wire text; pick another control");
+    for (let i = 0; i < 10000; i++) {
+        let m;
+        drawingMarker = true;
+        try { m = marker(n); } finally { drawingMarker = false; }
+        if (m !== ctl && !fragmentIn(fixed, m)) return m;
+    }
+    throw new Error("could not draw a marker free of the wire text's 4-letter windows");
+}
+
 /** The refusal reached the page as the field-and-bound sentence only, and nothing else happened. */
 async function assertRefusedWhole(w, res, expected, markers, label) {
     assert.equal(res?.error, expected, `${label}: the page is told the field and the bound only; got ${JSON.stringify(res)?.slice(0, 300)}`);
@@ -315,6 +368,7 @@ async function assertRefusedWhole(w, res, expected, markers, label) {
     const logs = JSON.parse(JSON.stringify((await w.bg.context.__mlRunLog.all()) ?? null));
     assert.deepEqual(logs, [], `${label}: no run-log record, so no scrub record`);
     const wire = JSON.stringify({ calls: w.bg.calls, tab: w.bg.tabMessages, events: w.events, held, logs, res });
+    noteWire(wire);
     for (const m of markers) {
         assert.ok(!wire.includes(m), `${label}: the marker is in nothing`);
         for (let i = 0; i + 4 <= m.length; i++) assert.ok(!wire.includes(m.slice(i, i + 4)), `${label}: no 4-char fragment of the marker is anywhere`);
@@ -355,53 +409,58 @@ for (const [field, key, make] of [
     ["capabilities[0]", "capabilityBytes", (v) => tool({ name: "over_tool", capabilities: [v] })],
 ]) {
     test(`tools[1].${field} one byte over its bound, beside a valid tool: refused whole at the router, the marker in nothing, nothing through sw-scrub`, T, async () => {
-        const b = need(key);
-        const m = marker();
-        const over = make(m + ascii(b + 1 - m.length));
-        const payload = start([tool({ name: "legit_tool", description: "ok" }), over]);
-        const expected = `START_RUN refused: tools[1].${field} is longer than ${b} bytes.`;
-        assert.equal(runControlPayloadError("START_RUN", payload), expected, "the payload check itself answers exactly this sentence");
-        const w = world({ local: { ml_secret_registry: [{ name: "CAPSECRET", value: m }] } });
-        const res = await w.bg.send({ type: "START_RUN", payload }, page);
-        await assertRefusedWhole(w, res, expected, [m], `tools[1].${field}`);
+        const row = async (m) => {
+            const b = need(key);
+            const over = make(m + ascii(b + 1 - m.length));
+            const payload = start([tool({ name: "legit_tool", description: "ok" }), over]);
+            const expected = `START_RUN refused: tools[1].${field} is longer than ${b} bytes.`;
+            assert.equal(runControlPayloadError("START_RUN", payload), expected, "the payload check itself answers exactly this sentence");
+            const w = world({ local: { ml_secret_registry: [{ name: "CAPSECRET", value: m }] } });
+            const res = await w.bg.send({ type: "START_RUN", payload }, page);
+            await assertRefusedWhole(w, res, expected, [m], `tools[1].${field}`);
+        };
+        await row(await freshMarker(row));
     });
 }
 
 test("the total bound at the router: many tools each within every per-field bound and under the count bound, refused as the total", T, async () => {
-    const bd = need("toolDescriptionBytes"), total = need("toolsTotalBytes"), count = need("tools");
-    const m = marker();
-    const n = Math.floor(total / bd) + 1;
-    assert.ok(n <= count, `${n} tools fit the count bound`);
-    const tools = Array.from({ length: n }, (_, i) => tool({ name: `t${i}`, description: i === 0 ? ascii(bd - m.length) + m : ascii(bd) }));
-    assert.ok(bytes(tools) > total, "the list is over the total");
-    const payload = start(tools);
-    const expected = `START_RUN refused: tools is longer than ${total} bytes.`;
-    assert.equal(runControlPayloadError("START_RUN", payload), expected);
-    const w = world({ local: { ml_secret_registry: [{ name: "CAPSECRET", value: m }] } });
-    const res = await w.bg.send({ type: "START_RUN", payload }, page);
-    await assertRefusedWhole(w, res, expected, [m], "tools total");
+    const row = async (m) => {
+        const bd = need("toolDescriptionBytes"), total = need("toolsTotalBytes"), count = need("tools");
+        const n = Math.floor(total / bd) + 1;
+        assert.ok(n <= count, `${n} tools fit the count bound`);
+        const tools = Array.from({ length: n }, (_, i) => tool({ name: `t${i}`, description: i === 0 ? ascii(bd - m.length) + m : ascii(bd) }));
+        assert.ok(bytes(tools) > total, "the list is over the total");
+        const payload = start(tools);
+        const expected = `START_RUN refused: tools is longer than ${total} bytes.`;
+        assert.equal(runControlPayloadError("START_RUN", payload), expected);
+        const w = world({ local: { ml_secret_registry: [{ name: "CAPSECRET", value: m }] } });
+        const res = await w.bg.send({ type: "START_RUN", payload }, page);
+        await assertRefusedWhole(w, res, expected, [m], "tools total");
+    };
+    await row(await freshMarker(row));
 });
 
 test("at the site's ask level: the start card quotes a within-bound site tool's text (positive control); an over-bound tool under a builtin's name raises no card, draws no event and sends no request", T, async () => {
-    const bd = need("toolDescriptionBytes");
-    // Positive control: the same harness raises a card, and the card quotes the site's own tool text.
-    const m0 = marker();
-    const ok = world({ level: "ask" });
-    const okDone = ok.bg.send({ type: "START_RUN", payload: start([tool({ name: "site_filter", description: `filters by ${m0}` })]) }, page);
-    assert.ok(await until(() => ok.asks().length === 1), "positive control: the start card was raised");
-    assert.equal(ok.asks()[0].kind, "start");
-    assert.ok(String(ok.asks()[0].instructions).includes(`filters by ${m0}`), "positive control: the card quotes the site tool's text", JSON.stringify(ok.asks()[0]).slice(0, 400));
-    void ok.bg.send({ type: "SET_START_APPROVAL", payload: { requestId: ok.asks()[0].requestId, decision: "deny" } }, shell);
-    await okDone;
-    // Hostile: an over-bound description under the builtin name fetch_url, beside a valid site tool.
-    const m = marker();
-    const payload = start([tool({ name: "site_filter", description: "ok" }), tool({ name: "fetch_url", description: m + ascii(bd + 1 - m.length), parameters: { type: "object", properties: {} } })]);
-    const expected = `START_RUN refused: tools[1].description is longer than ${bd} bytes.`;
-    assert.equal(runControlPayloadError("START_RUN", payload), expected);
-    const w = world({ level: "ask", local: { ml_secret_registry: [{ name: "CAPSECRET", value: m }] } });
-    const res = await Promise.race([w.bg.send({ type: "START_RUN", payload }, page), sleep(1500).then(() => ({ pending: true }))]);
-    assert.equal(res.pending, undefined, "the refusal is immediate, not held open for a card");
-    await assertRefusedWhole(w, res, expected, [m], "ask level, builtin name");
-    await sleep(20);
-    assert.deepEqual(w.asks(), [], "no start card raised");
+    const row = async (m) => {
+        const bd = need("toolDescriptionBytes");
+        // Positive control: the same harness raises a card, and the card quotes the site's own tool text.
+        const ok = world({ level: "ask" });
+        const okDone = ok.bg.send({ type: "START_RUN", payload: start([tool({ name: "site_filter", description: `filters by ${m}` })]) }, page);
+        assert.ok(await until(() => ok.asks().length === 1), "positive control: the start card was raised");
+        assert.equal(ok.asks()[0].kind, "start");
+        assert.ok(String(ok.asks()[0].instructions).includes(`filters by ${m}`), "positive control: the card quotes the site tool's text", JSON.stringify(ok.asks()[0]).slice(0, 400));
+        void ok.bg.send({ type: "SET_START_APPROVAL", payload: { requestId: ok.asks()[0].requestId, decision: "deny" } }, shell);
+        await okDone;
+        // Hostile: an over-bound description under the builtin name fetch_url, beside a valid site tool.
+        const payload = start([tool({ name: "site_filter", description: "ok" }), tool({ name: "fetch_url", description: m + ascii(bd + 1 - m.length), parameters: { type: "object", properties: {} } })]);
+        const expected = `START_RUN refused: tools[1].description is longer than ${bd} bytes.`;
+        assert.equal(runControlPayloadError("START_RUN", payload), expected);
+        const w = world({ level: "ask", local: { ml_secret_registry: [{ name: "CAPSECRET", value: m }] } });
+        const res = await Promise.race([w.bg.send({ type: "START_RUN", payload }, page), sleep(1500).then(() => ({ pending: true }))]);
+        assert.equal(res.pending, undefined, "the refusal is immediate, not held open for a card");
+        await assertRefusedWhole(w, res, expected, [m], "ask level, builtin name");
+        await sleep(20);
+        assert.deepEqual(w.asks(), [], "no start card raised");
+    };
+    await row(await freshMarker(row));
 });

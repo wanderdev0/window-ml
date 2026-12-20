@@ -13,7 +13,7 @@ import { grantRunOrigin } from "./worker-tools";
 import { armRelease, cancelRelease, releaseGraceMs } from "./sw-release";
 import { recordRunLog } from "./sw-run-log";
 import { toPageUi } from "./sw-side-panel";
-import { relayDebugEvent } from "./sw-debug";
+import { relayDebugEvent, BY_WORKER } from "./sw-debug";
 import { defineState } from "../state-registry";
 import { isNoTab, NO_TAB, NO_TAB_NAV_CLAUSE, noteUrl, offNoTab } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
@@ -205,7 +205,7 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     // The tab it left keeps the session on screen: say where it went, there only (not its replay, which a page can read).
     const leftNote = { kind: "agent-note", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text: MOVED_AWAY };
     toPageUi(from, { type: "ML_DEBUG_TO_PAGE", event: leftNote });
-    relayDebugEvent(from, leftNote);
+    relayDebugEvent(from, BY_WORKER, leftNote);
     // The old tab's page no longer holds the run, and the next turn's start judges the new tab's.
     clearArrival(runId);
     watchBetweenTurns(toTabId, runId);
@@ -325,7 +325,7 @@ async function tellLeftTab(from: number, runId: string): Promise<void> {
     const text = detachedAway(Math.round((await releaseGraceMs()) / 60_000));
     const leftNote = { kind: "agent-note", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text };
     toPageUi(from, { type: "ML_DEBUG_TO_PAGE", event: leftNote });
-    relayDebugEvent(from, leftNote);
+    relayDebugEvent(from, BY_WORKER, leftNote);
 }
 
 /**
@@ -428,7 +428,7 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
     void delegateSend(from, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }).catch(() => null);
     const leftNote = { kind: "agent-note", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text: MOVED_AWAY };
     toPageUi(from, { type: "ML_DEBUG_TO_PAGE", event: leftNote });
-    relayDebugEvent(from, leftNote);
+    relayDebugEvent(from, BY_WORKER, leftNote);
     void cancelPageTasks(runId);
     recordRunLog(runId, { subsystem: "tab", kind: "moved", ...(nav ? { reason: "navigate" } : {}), detail: { from, to, live: true } });
     // A run that had no tab has one now: its session row stops saying so.

@@ -6,6 +6,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fsOver } from "./ml-fs-harness.mjs";
 import { BEFORE_CELL_MAX, BEFORE_FILE_MAX } from "../src/session/agent-files.ts";
+import { cellEditsLine } from "../src/sw/sw-cell-edits-line.ts";
+import { quotedPath } from "../src/python/files-reader.ts";
 
 const T = { timeout: 15000 };
 const enc = new TextEncoder();
@@ -427,4 +429,277 @@ test("a masked value spanning lines: each row's number is the line in the file a
     assert.ok(post, "the edit after the values is in the rows");
     assert.equal(post.b, lineOf(seenAfter, "post=2"));
     ch.dispose();
+});
+
+// --- a hidden path spends no budget ---
+// A path hidden at the commit that replaces it (the store asks its snapshot once more for the file it drops) keeps no before
+// copy and adds nothing to the cell's bytes; a path hidden only at the close is left out before the close reads anything.
+// The channel refuses to WRITE a hidden path, so "hidden at the drop" is modelled by a snapshot that answers false to the guard
+// (the first ask of a path in a commit) and true to every later ask in that commit: the planned drop-time check.
+
+const VIS_SIZE = BEFORE_FILE_MAX - 1024;
+const body = (size) => "o".repeat(size - 1) + "\n";
+
+/**
+ * A rig whose path `hid` is hidden at the drop (`armed`, from the second ask in a commit) and, once `st.closing`, at the close.
+ * @param hid the hidden file's name under `agent/`
+ */
+function hideRig(hid, { atDrop = true } = {}) {
+    const st = { armed: false, closing: false };
+    const r = rig({ hidden: (_s, p) => st.closing && p.includes(hid) });
+    r.reader.deps.hiddenAt = async () => {
+        const asked = new Map();
+        return (p) => { if (!atDrop || !st.armed || !p.includes(hid)) return false; const n = (asked.get(p) ?? 0) + 1; asked.set(p, n); return n > 1; };
+    };
+    return { r, st };
+}
+
+/**
+ * One cell over a hidden file (written before the visible file at `at`, FIRST by default, whatever its name sorts as) and
+ * eight visible files just under BEFORE_FILE_MAX, all overwritten with small bytes; the hidden one is hidden at the drop
+ * and at the close.
+ * @returns the rig, the scope, and a `close` that hides the file and closes the scope
+ */
+async function bigCell(hid, hiddenSize, { withHidden = true, atDrop = true, at = 0 } = {}) {
+    const { r, st } = hideRig(hid, { atDrop });
+    const ch = r.chan();
+    const vis = Array.from({ length: 8 }, (_, i) => `m${i}`);
+    // The hidden file is written (and so first touched) before the visible file at index `at`: 0 is first.
+    const order = withHidden ? [...vis.slice(0, at), hid, ...vis.slice(at)] : vis;
+    for (const p of order) await write(ch, [[p, body(p === hid ? hiddenSize : VIS_SIZE)]]);
+    const scope = ch.cellOpen();
+    st.armed = true;
+    for (const p of order) await write(ch, [[p, "n\n"]]);
+    st.armed = false;
+    return { r, ch, scope, vis, close: async () => { st.closing = true; return ch.cellClose(scope); } };
+}
+
+for (const [where, hid] of [["FIRST", "a-hidden"], ["LAST", "z-hidden"]]) {
+    test(`a 1 MiB file hidden at the drop that sorts ${where} by real path spends none of the budget: eight visible files just under BEFORE_FILE_MAX all keep their diffs`, { timeout: 30000 }, async () => {
+        const c = await bigCell(hid, BEFORE_FILE_MAX);
+        const edits = await c.close();
+        assert.ok(!JSON.stringify(edits).includes(hid), "no field names the hidden path");
+        assert.equal(edits.files.length, 8);
+        for (const f of edits.files) { assert.equal(f.stat, undefined, `${f.path}: ${f.stat}`); assert.ok(f.model, f.path); }
+        c.ch.dispose();
+    });
+}
+
+test("at the drop the store keeps no before copy of a path hidden at that moment, and its neighbours keep theirs", { timeout: 30000 }, async () => {
+    const c = await bigCell("a-hidden", BEFORE_FILE_MAX);
+    const rows = await rowsLeft(c.r, c.scope);
+    const row = rows.find((x) => x.path === "a-hidden");
+    assert.ok(!row || !row.before.blob, "the hidden path has no kept before copy");
+    for (const v of c.vis) assert.ok(rows.find((x) => x.path === v)?.before.blob, `${v} keeps its before copy: the hidden file's bytes were not counted`);
+    await c.close();
+    c.ch.dispose();
+});
+
+test("a file hidden at the drop and visible at the close has stat 'nocopy', and its line says there is no earlier copy", T, async () => {
+    const { r, st } = hideRig("h.txt");
+    const ch = r.chan();
+    await write(ch, [["h.txt", "old\n"]]);
+    const scope = ch.cellOpen();
+    st.armed = true;
+    await write(ch, [["h.txt", "new\n"]]);
+    st.armed = false;
+    const edits = await ch.cellClose(scope);
+    const f = byPath(edits)["agent/h.txt"];
+    assert.equal(f.stat, "nocopy");
+    assert.equal(f.model, undefined);
+    assert.equal(cellEditsLine(edits), `[files: changed ${quotedPath("/files/agent/h.txt")} (no line counts: no earlier copy)]`);
+    ch.dispose();
+});
+
+test("CONTROL (passes before the change): a file visible at the drop and hidden at the close has no entry", T, async () => {
+    const { r, st } = hideRig("h.txt", { atDrop: false });
+    const ch = r.chan();
+    await write(ch, [["h.txt", "old\n"], ["v.txt", "old\n"]]);
+    const scope = ch.cellOpen();
+    await write(ch, [["h.txt", "new\n"], ["v.txt", "new\n"]]);
+    st.closing = true;
+    const edits = await ch.cellClose(scope);
+    assert.deepEqual(edits.files.map((f) => f.path), ["agent/v.txt"]);
+    ch.dispose();
+});
+
+test("a file visible at the drop and hidden at the close is no part of the line (red on the stub)", T, async () => {
+    const { r, st } = hideRig("h.txt", { atDrop: false });
+    const ch = r.chan();
+    await write(ch, [["h.txt", "old\n"], ["v.txt", "old\n"]]);
+    const scope = ch.cellOpen();
+    await write(ch, [["h.txt", "new\n"], ["v.txt", "new\n"]]);
+    st.closing = true;
+    assert.equal(cellEditsLine(await ch.cellClose(scope)), `[files: edited ${quotedPath("/files/agent/v.txt")} (+1 -1)]`);
+    ch.dispose();
+});
+
+// The property: a hidden file touched alongside changes nothing the line says.
+let baseline, baseFiles;
+for (const [size, sizeName] of [[BEFORE_FILE_MAX, "1 MiB"], [8, "small"]]) {
+    // "between": its name sorts among the visible ones (m3 < m3-hidden < m4) and the cell touches it between them, so the
+    // visible entries' relative order must not move.
+    for (const [hid, where, at] of [["a-hidden", "before", 0], ["m3-hidden", "between", 4], ["z-hidden", "after", 8]]) {
+        test(`the line is byte-identical with and without a ${sizeName} hidden file touched alongside (it sorts and is touched ${where} the visible ones)`, { timeout: 30000 }, async () => {
+            if (baseline === undefined) { const w = await bigCell("a-hidden", 8, { withHidden: false }); const e = await w.close(); baseFiles = e.files; baseline = cellEditsLine(e); w.ch.dispose(); }
+            const c = await bigCell(hid, size, { at });
+            const edits = await c.close();
+            assert.deepEqual(edits.files, baseFiles, "the same entries, stats and counts for the visible files");
+            const line = cellEditsLine(edits);
+            assert.ok(line.startsWith("[files: edited "), line);
+            assert.equal(line, baseline);
+            c.ch.dispose();
+        });
+    }
+}
+
+// --- a file's life inside one cell ---
+
+const quotedAt = (p) => quotedPath(`/files/agent/${p}`);
+
+test("a file created and deleted inside one cell has no entry, and the line is empty", T, async () => {
+    const r = rig();
+    const ch = r.chan();
+    const scope = ch.cellOpen();
+    await write(ch, [["tmp.txt", "x\n"]]);
+    await unlink(ch, "tmp.txt");
+    const edits = await ch.cellClose(scope);
+    assert.deepEqual(edits.files, []);
+    assert.equal(cellEditsLine(edits), "");
+    ch.dispose();
+});
+
+test("an existing file edited and then deleted in one cell is `deleted`, and the line says so", T, async () => {
+    const r = rig();
+    await r.put(S, "agent/p.txt", "one\ntwo\n");
+    const ch = r.chan();
+    const scope = ch.cellOpen();
+    await write(ch, [["p.txt", "one\n2\n"]]);
+    await unlink(ch, "p.txt");
+    const edits = await ch.cellClose(scope);
+    assert.equal(edits.files.length, 1);
+    assert.equal(edits.files[0].change, "deleted");
+    assert.equal(cellEditsLine(edits), `[files: deleted ${quotedAt("p.txt")}]`);
+    ch.dispose();
+});
+
+test("an existing file deleted and written again with different bytes is `edited` with counts, and the line carries them", T, async () => {
+    const r = rig();
+    await r.put(S, "agent/p.txt", "one\ntwo\n");
+    const ch = r.chan();
+    const scope = ch.cellOpen();
+    await unlink(ch, "p.txt");
+    await write(ch, [["p.txt", "one\n2\nthree\n"]]);
+    const edits = await ch.cellClose(scope);
+    const f = byPath(edits)["agent/p.txt"];
+    assert.equal(f.change, "edited");
+    assert.deepEqual(f.model, { added: 2, removed: 1 });
+    assert.equal(cellEditsLine(edits), `[files: edited ${quotedAt("p.txt")} (+${f.model.added} -${f.model.removed})]`);
+    ch.dispose();
+});
+
+test("an existing file deleted and written again with identical bytes has no entry, and the line is empty", T, async () => {
+    const r = rig();
+    await r.put(S, "agent/p.txt", "same\n");
+    const ch = r.chan();
+    const scope = ch.cellOpen();
+    await unlink(ch, "p.txt");
+    await write(ch, [["p.txt", "same\n"]]);
+    const edits = await ch.cellClose(scope);
+    assert.deepEqual(edits.files, []);
+    assert.equal(cellEditsLine(edits), "");
+    ch.dispose();
+});
+
+// --- the close reads files in MASKED path order ---
+
+test("when the budget runs out partway, the file that pays is the later one in MASKED order, though it sorts earlier by real path", { timeout: 30000 }, async () => {
+    const VALUE = "sk-live-0123456789abcdef";
+    const MASKED = "[REDACTED:K]";
+    const r = rig({ forms: [{ find: VALUE, put: MASKED }] });
+    const ch = r.chan();
+    const sec = `${VALUE}.txt`, plain = "m.txt";   // real order: "m.txt" < "sk-live…"; masked: "[REDACTED:K].txt" < "m.txt"
+    assert.ok(plain < sec && `${MASKED}.txt` < plain, "the fixture: the two orders differ");
+    const filler = Array.from({ length: 7 }, (_, i) => `f${i}.txt`);
+    // Each file is about half a MiB on each side: the store keeps every before copy (about 4.5 MiB), and the close's
+    // BEFORE_CELL_MAX across both sides (about 1 MiB a file) runs out at the ninth file it reads, so only the close decides.
+    const half = BEFORE_FILE_MAX / 2 - 1024;
+    assert.ok(9 * half <= BEFORE_CELL_MAX && 8 * 2 * half <= BEFORE_CELL_MAX && 9 * 2 * half > BEFORE_CELL_MAX, "the fixture: only the close's budget binds, at the ninth file");
+    for (const nm of [sec, plain, ...filler]) await write(ch, [[nm, body(half)]]);
+    const scope = ch.cellOpen();
+    for (const nm of [sec, plain, ...filler]) await write(ch, [[nm, "x".repeat(half - 1) + "\n"]]);
+    const edits = await ch.cellClose(scope);
+    const m = byPath(edits);
+    const stat = (name) => m[`agent/${name}`]?.stat;
+    assert.equal(edits.files.filter((f) => f.stat === "budget").length, 1, JSON.stringify(edits.files.map((f) => [f.path, f.stat])));
+    assert.equal(stat(plain), "budget", "masked order: the secret-named file is read first, so the later one pays");
+    ch.dispose();
+});
+
+test("two files whose names mask to one form: entries come in the order the cell first touched them, and the second one touched pays the budget, whatever the real paths sort as", { timeout: 30000 }, async () => {
+    const LOW = "sk-live-aaaaaaaaaaaaaaaa", HIGH = "sk-live-zzzzzzzzzzzzzzzz", MASKED = "[REDACTED:K]";
+    const r = rig({ forms: [{ find: LOW, put: MASKED }, { find: HIGH, put: MASKED }] });
+    const ch = r.chan();
+    const low = `${LOW}.txt`, high = `${HIGH}.txt`;
+    assert.ok(low < high, "the fixture: the real order is low, high");
+    // Fillers sort before the masked form (`A` < `[`), so the pair is read last: the eighth file fits, the ninth pays.
+    const filler = Array.from({ length: 7 }, (_, i) => `A${i}.txt`);
+    const half = BEFORE_FILE_MAX / 2 - 1024;
+    assert.ok(8 * 2 * half <= BEFORE_CELL_MAX && 9 * 2 * half > BEFORE_CELL_MAX, "the fixture: the ninth file read is the one the budget runs out on");
+    // The cell touches `high` first, then `low`: the reverse of the real order. Their sizes tell them apart in the line.
+    const sizes = { [high]: half, [low]: half - 100 };
+    const touched = [...filler, high, low];
+    for (const nm of touched) await write(ch, [[nm, body(sizes[nm] ?? half)]]);
+    const scope = ch.cellOpen();
+    for (const nm of touched) await write(ch, [[nm, "x".repeat((sizes[nm] ?? half) - 1) + "\n"]]);
+    const edits = await ch.cellClose(scope);
+    const pair = edits.files.filter((f) => f.path.includes(MASKED));
+    assert.equal(pair.length, 2, JSON.stringify(edits.files.map((f) => [f.path, f.stat])));
+    assert.equal(pair[0].path, pair[1].path, "the fixture: one masked name");
+    assert.deepEqual(pair.map((f) => f.after), [sizes[high], sizes[low]], "first touched first: `high` before `low`, against the real order");
+    assert.deepEqual(pair.map((f) => f.stat), [undefined, "budget"], "the second one touched pays");
+    assert.equal(edits.files.filter((f) => f.stat === "budget").length, 1);
+    ch.dispose();
+});
+
+// --- stated limits ---
+// Limits the code has today and says so (agent-files.ts `dropFile`); a row here is green while the limit holds, and goes red
+// when someone changes it, so the change is noticed and the doc is updated with it.
+
+/**
+ * One cell: `h.txt` (BEFORE_FILE_MAX) is written first, then seven visible files and `z-last`, all just under BEFORE_FILE_MAX,
+ * and each is overwritten with small bytes, `h.txt` first. `h.txt` is visible at every drop; with `hideAtClose` the rule hides
+ * it from the close on.
+ */
+async function limitCell({ hideAtClose }) {
+    const st = { closing: false };
+    const r = rig({ hidden: (_s, p) => st.closing && p.includes("h.txt") });
+    const ch = r.chan();
+    const vis = Array.from({ length: 7 }, (_, i) => `m${i}`);
+    const order = ["h.txt", ...vis, "z-last"];
+    const size = (p) => (p === "h.txt" ? BEFORE_FILE_MAX : VIS_SIZE);
+    for (const p of order) await write(ch, [[p, body(size(p))]]);
+    const scope = ch.cellOpen();
+    for (const p of order) await write(ch, [[p, "n\n"]]);
+    st.closing = hideAtClose;
+    const edits = await ch.cellClose(scope);
+    const visibleSum = order.filter((p) => p !== "h.txt").reduce((a, p) => a + size(p) + 2, 0);
+    ch.dispose();
+    return { edits, visibleSum };
+}
+
+test("STATED LIMIT: a file visible as its bytes left it and hidden at the close has no entry, and its kept copy still counts toward the cell's total, so a later visible file reads budget though the visible files alone fit", { timeout: 30000 }, async () => {
+    const { edits, visibleSum } = await limitCell({ hideAtClose: true });
+    assert.ok(visibleSum <= BEFORE_CELL_MAX, `the fixture: the visible files alone (${visibleSum}) fit within BEFORE_CELL_MAX, so only the hidden file's charge can spend the budget`);
+    const files = byPath(edits);
+    assert.equal(files["agent/h.txt"], undefined, "the hidden file has no entry");
+    assert.equal(files["agent/z-last"]?.stat, "budget", "the visible file dropped after it is refused its copy");
+    for (let i = 0; i < 7; i++) assert.equal(files[`agent/m${i}`]?.stat, undefined, `m${i} keeps its diff`);
+});
+
+test("STATED LIMIT, control: the same cell with the file never hidden has its entry, and the later visible file reads budget the same", { timeout: 30000 }, async () => {
+    const { edits } = await limitCell({ hideAtClose: false });
+    const files = byPath(edits);
+    assert.ok(files["agent/h.txt"], "the file has an entry");
+    assert.equal(files["agent/z-last"]?.stat, "budget");
 });

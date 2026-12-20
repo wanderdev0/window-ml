@@ -1,6 +1,6 @@
 // bench-vars.ts — the Python that lists a bench namespace's variables, with a bounded one-line value for each.
 
-import { PY_VAR_REPR_FAILED, PY_VAR_REPR_MAX, PY_VAR_REPR_MS, PY_VAR_REPR_TOTAL_MS } from "./python-env";
+import { PY_VAR_REPR_FAILED, PY_VAR_REPR_GRACE_MS, PY_VAR_REPR_MAX, PY_VAR_REPR_MS, PY_VAR_REPR_TOTAL_MS } from "./python-env";
 
 /**
  * The script the worker runs, in a PRIVATE globals dict holding only `_ns` (the bench namespace), to list its variables as
@@ -16,8 +16,12 @@ import { PY_VAR_REPR_FAILED, PY_VAR_REPR_MAX, PY_VAR_REPR_MS, PY_VAR_REPR_TOTAL_
  * as `<Type, len() = N>`. Anything else gets plain `repr()`, so a person's own `__repr__` runs, once per drawn element, as in
  * Jupyter; numpy and pandas summarise themselves. A `__repr__` that raises is shown as `PY_VAR_REPR_FAILED`.
  *
- * Time is bounded by `sys.monitoring` (a callback on every call and loop jump past a deadline raises, and keeps raising, so a
- * `__repr__` that swallows the exception in a loop still ends); a single call into C is not interruptible. The tool id (3, else 4) is
+ * Time is bounded by `sys.monitoring`: past the deadline a callback on a call or loop jump raises ONCE, then nothing raises for
+ * `PY_VAR_REPR_GRACE_MS` so the person's `finally` and context-manager exits put back what they changed, then every call and
+ * jump raises, so a `__repr__` that swallows the exception in a loop still ends. A value whose deadline fired is the placeholder
+ * even if its repr returned in the grace. A cleanup slower than the grace is still cut, and in this core (CPython 3.14.2, gh-152375)
+ * a raise at a loop jump skips the handlers of that loop's own frame, so only cleanup outside it runs; a single call into C is not
+ * interruptible. The tool id (3, else 4) is
  * taken and freed in a `finally`; when neither is free there is no bound, so every value is `PY_VAR_REPR_FAILED`.
  * @param values whether to compute values at all (the bench's own tab; a run's manifest is names and types only)
  * @param hide names that are not the person's (the prelude's)
@@ -27,7 +31,7 @@ export function benchVarsScript(values: boolean, hide: string[]): string {
     return `import json as _jv, sys as _sys, time as _tm, collections as _co
 _hide = set(${JSON.stringify(hide)})
 _values = ${values ? "True" : "False"}
-_MAX, _FAILED, _EACH, _ALL = ${PY_VAR_REPR_MAX}, ${JSON.stringify(PY_VAR_REPR_FAILED)}, ${PY_VAR_REPR_MS} / 1000, ${PY_VAR_REPR_TOTAL_MS} / 1000
+_MAX, _FAILED, _EACH, _ALL, _GRACE = ${PY_VAR_REPR_MAX}, ${JSON.stringify(PY_VAR_REPR_FAILED)}, ${PY_VAR_REPR_MS} / 1000, ${PY_VAR_REPR_TOTAL_MS} / 1000, ${PY_VAR_REPR_GRACE_MS} / 1000
 _CAPS = (60, 20)
 _STR_INNER, _STR_OUTER = 128, 2 ** 16
 _WALK = ((tuple, "(", ")", True), (list, "[", "]", False), (frozenset, "frozenset({", "})", False), (set, "{", "}", False), (_co.deque, "deque([", "])", False))
@@ -141,9 +145,13 @@ _dl, _tick, _spent = [0.0], [0], [0.0]
 def _cb(code, *a):
     if code is _one_code: return
     _tick[0] += 1
-    if _dl[0] and (_tick[0] & 31 == 0 or _dl[0] < 0) and _tm.perf_counter() > abs(_dl[0]):
-        _dl[0] = -abs(_dl[0])   # past it: from now on every event raises
-        raise _Late()
+    d = _dl[0]
+    if d > 0:
+        if _tick[0] & 31 == 0 and _tm.perf_counter() > d:
+            _dl[0] = -(_tm.perf_counter() + _GRACE)   # fired: raise once, then the grace for the person's cleanup
+            raise _Late()
+    elif d < 0 and _tm.perf_counter() > -d:
+        raise _Late()   # past the grace: every event raises
 
 def _one(x):
     if _spent[0] >= _ALL or _tool is None: return _FAILED   # no free tool id: no bound, so no value
@@ -151,7 +159,8 @@ def _one(x):
     _dl[0] = start + _EACH
     _mon.set_events(_tool, _EV)
     try:
-        return _draw(x)
+        r = _draw(x)
+        return _FAILED if _dl[0] < 0 else r   # its deadline fired: a repr that swallowed it and returned is not shown
     except (Exception, _Late):
         return _FAILED
     finally:
