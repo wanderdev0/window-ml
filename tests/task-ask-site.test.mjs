@@ -10,6 +10,8 @@ import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 
 const session = {};
+let failSets = 0;   // the next this many session writes of a task table are refused, as a full quota refuses them
+const setCalls = [];
 globalThis.chrome = {
     runtime: { id: "test", onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}`,
         sendMessage: async (m) => (m.type === "PY_TAIL" ? { running: true, text: "" } : m.type === "PY_RESULT" ? { result: null } : {}) },
@@ -18,7 +20,7 @@ globalThis.chrome = {
         local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
         session: {
             get: async (k) => { const keys = typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(k ?? session); return structuredClone(Object.fromEntries(keys.filter((x) => x in session).map((x) => [x, session[x]]))); },
-            set: async (o) => { Object.assign(session, structuredClone(o)); },
+            set: async (o) => { setCalls.push(Object.keys(o)); if (failSets > 0) { failSets--; throw new Error("QUOTA_BYTES quota exceeded"); } Object.assign(session, structuredClone(o)); },
             remove: async (k) => { for (const x of [k].flat()) delete session[x]; },
         },
         sync: { get: async (d) => ({ ...(d ?? {}) }), onChanged: { addListener() {} } },
@@ -28,6 +30,7 @@ globalThis.chrome = {
 };
 const first = await import("../src/sw/sw-asks.ts");
 const { detachTask, dropAllTaskMemory, endTasks, withTasks, taskAction, hydrateTasks, taskRowsOf, CELL_MAX } = await import("../src/sw/sw-tasks.ts");
+const { runLog } = await import("../src/sw/sw-run-log.ts");
 const { runInboxes } = await import("../src/sw/sw-runs.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 
@@ -361,4 +364,127 @@ test("the model reads no site and no cell: ml.current.tasks, the task's list and
         assert.doesNotMatch(inbox, SITE_TOKENS, "the inbox queue");
         assert.equal(inbox.includes(MARKER), false, "the inbox carries no cell");
     } finally { c.unhost(); runInboxes.delete(c.runId); await endTasks(c.runId); }
+});
+
+// --- the cell is stored only while the task runs ---
+
+test("an ended python_exec row is stored with no cell; a running one has it", async () => {
+    const c = run();
+    try {
+        const t = await raised(c, { ...GOOD, call: "ml.fetch" });
+        assert.equal(storedRow(c.runId, t.id).cell, CODE, "running: stored");
+        await settle(c, t);
+        t.end({ status: "done", text: "ok", result: null });
+        await flush();
+        assert.equal(storedRow(c.runId, t.id).status, "done", "positive control: the row ended");
+        assert.equal("cell" in storedRow(c.runId, t.id), false, "ended: no cell stored");
+    } finally { c.unhost(); await endTasks(c.runId); }
+});
+
+test("an ask waiting when its task ended keeps its stored site across hydrateTasks, and settles with it", async () => {
+    const c = run();
+    const t = await raised(c, { ...GOOD, call: "ml.fetch" });
+    const row = storedRow(c.runId, t.id);
+    row.status = "done"; row.endedMs = Date.now(); row.delivered = false; row.text = "ok"; delete row.cell;   // fixture: ended with its ask still on the row
+    const W = await restart(c);
+    const c2 = run({ runId: c.runId, asks: W });
+    try {
+        await hydrateTasks(c.runId);
+        await W.sweepTaskAsks(c.runId);
+        const ended = taskEvents(c2.events).at(-1);
+        assert.equal(ended.ask.state, "ended");
+        assert.deepEqual(ended.ask.site, GOOD);
+    } finally { c2.unhost(); await endTasks(c.runId); }
+});
+
+// --- storage refuses the write: the cells go, the table stays ---
+
+const logOf = async (runId) => { await new Promise((r) => setImmediate(r)); return runLog.forRun(runId); };
+
+test("a refused write is retried without the cells: current statuses stored, no cell, one quota-cells-dropped line", async () => {
+    const c = run();
+    try {
+        const t = task(c.runId, CODE);
+        await flush();
+        assert.equal(storedRow(c.runId, t.id).cell, CODE, "positive control: stored with its cell");
+        failSets = 1;
+        t.end({ status: "done", text: "ok", result: null });
+        await flush();
+        const row = storedRow(c.runId, t.id);
+        assert.equal(row.status, "done", "the retry stored the current status");
+        assert.equal("cell" in row, false, "no cell on the stored row");
+        const log = await logOf(c.runId);
+        assert.ok(log.some((r) => r.subsystem === "task" && r.kind === "persist-failed" && r.reason === "quota-cells-dropped" && r.level === "warn"), JSON.stringify(log.map((r) => r.reason)));
+        assert.equal(log.some((r) => r.reason === "write"), false, "no write failure: the retry held");
+    } finally { failSets = 0; c.unhost(); await endTasks(c.runId); }
+});
+
+test("a refused write of a running row leaves the stored table with no cell on any row", async () => {
+    const c = run();
+    try {
+        const a = task(c.runId, CODE);
+        await flush();
+        failSets = 1;
+        const b = task(c.runId, CODE);
+        await flush();
+        for (const r of session[`ml_tasks:${c.runId}`]) assert.equal("cell" in r, false, `row ${r.id} stored without its cell`);
+        assert.deepEqual(session[`ml_tasks:${c.runId}`].map((r) => r.id).sort(), [a.id, b.id].sort(), "every row is there");
+        const log = await logOf(c.runId);
+        assert.equal(log.filter((r) => r.reason === "quota-cells-dropped").length, 1);
+    } finally { failSets = 0; c.unhost(); await endTasks(c.runId); }
+});
+
+test("when both attempts fail, persist-failed with reason write is logged and memory is unchanged", async () => {
+    const c = run();
+    try {
+        const a = task(c.runId, CODE);
+        await flush();
+        failSets = 2;
+        const b = task(c.runId, CODE);
+        await flush();
+        const log = await logOf(c.runId);
+        assert.ok(log.some((r) => r.kind === "persist-failed" && r.reason === "write"), "the existing failure line");
+        assert.equal(log.some((r) => r.reason === "quota-cells-dropped"), false, "the retry did not hold, so no cells-dropped line");
+        assert.equal(setCalls.length > 0 && failSets === 0, true, "both attempts were made");
+        const mem = taskRowsOf(c.runId);
+        assert.deepEqual(mem.map((r) => r.id).sort(), [a.id, b.id].sort());
+        assert.equal(mem.find((r) => r.id === b.id).cell, CODE, "memory still holds the cell");
+        assert.equal(mem.find((r) => r.id === a.id).status, "running");
+    } finally { failSets = 0; c.unhost(); await endTasks(c.runId); }
+});
+
+test("a later persist that succeeds writes the cell again for a running row", async () => {
+    const c = run();
+    try {
+        const a = task(c.runId, CODE);
+        await flush();
+        failSets = 1;
+        const b = task(c.runId, CODE);
+        await flush();
+        assert.equal("cell" in storedRow(c.runId, a.id), false, "positive control: stripped");
+        task(c.runId, CODE);
+        await flush();
+        assert.equal(storedRow(c.runId, a.id).cell, CODE, "a running row has its cell back");
+        assert.equal(storedRow(c.runId, b.id).cell, CODE);
+    } finally { failSets = 0; c.unhost(); await endTasks(c.runId); }
+});
+
+test("an ask raised after a hydrate from the stripped table has no site and no error", async () => {
+    const c = run();
+    const t = task(c.runId, CODE);
+    await flush();
+    failSets = 1;
+    const other = task(c.runId, CODE);
+    await flush();
+    assert.equal("cell" in storedRow(c.runId, t.id), false, "positive control: stripped");
+    const W = await restart(c);
+    const c2 = run({ runId: c.runId, asks: W });
+    await hydrateTasks(c.runId);
+    try {
+        const r = await raised(c2, { ...GOOD, call: "ml.fetch" }, undefined, t, W);
+        assert.ok(r.key, "the card shows");
+        assert.equal("site" in r.ask, false);
+        assert.ok(other.id, "the second task exists");
+        await settle(c2, r);
+    } finally { failSets = 0; c2.unhost(); await endTasks(c.runId); }
 });
