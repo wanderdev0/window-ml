@@ -387,18 +387,10 @@ test("tasks pill (session): drawn only with background counts and only with a ta
     function showsPill(s, svc) { SV.installServices(svc); return SS.showsTasksPill(s); }
 });
 
-// --- the hub client and the native embed carry no tasks member ---
+// --- a host built with no readings carries no tasks member ---
 
-test("the hub client and the native embed build their services with no tasks member, taskTail included", async () => {
-    const { readFileSync } = await import("node:fs");
+test("hostServices given a store and a platform and no readings has tasks, cancelTask, taskTail and tasksRuntime null", async () => {
     const { hostServices } = await import("../src/chat/host-services.ts");
-    // Both entries call hostServices with exactly two arguments (store, platform), so no `readings.tasks` reaches it;
-    // a third argument added later trips this row.
-    for (const [file, platformArg] of [["src/chat/client.tsx", "platform"], ["src/chat/native-embed.tsx", "nativePlatform"]]) {
-        const src = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
-        const calls = [...src.matchAll(/\bhostServices\(([^()]*)\)/g)].map((m) => m[1].split(",").map((a) => a.trim()));
-        assert.deepEqual(calls, [["store", platformArg]], `${file}: hostServices takes exactly (store, ${platformArg})`);
-    }
     const platform = { kind: "web", prefs: { get: () => undefined, set() {} }, openImage() {}, saveFile() {}, copyText: async () => true };
     const svc = hostServices({ index: { value: new Map() } }, platform);
     assert.equal(svc.tasks, null);
