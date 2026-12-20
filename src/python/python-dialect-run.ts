@@ -235,7 +235,8 @@ def _ml_inside_run(_src, _g):
  * is the cell's error (the cell never runs), and the slot, still holding the record, is finished by the next cell's.
  * First it finishes the same way a refused inside cell's put-back of the working directory and the environment
  * (`put_back`, `(cwd, environ)`), recorded before the run and cleared once complete or once the cell is kept: a
- * record of exactly `(str, {str: str})` is put back, any other is dropped.
+ * record of exactly `(str, {str: str})` is put back, any other is dropped, and so is one whose put-back raises (what it
+ * put back stays); a directory that is gone is skipped and the environment still put back.
  */
 export const CTX_HEAL = /* python */ `
 def _ml_ctx_heal():
@@ -248,14 +249,19 @@ def _ml_ctx_heal():
         # Exactly (str, {str: str}), so nothing a full cell leaves there runs; any other record is dropped unread.
         if (type(_pb) is tuple and len(_pb) == 2 and type(_pb[0]) is str and type(_pb[1]) is dict
                 and all(type(_k) is str and type(_v) is str for _k, _v in _pb[1].items())):
-            import os as _os
+            # A put-back that raises (a NUL, "A=B" or "" as a key: only a full cell writes one) is dropped with what
+            # it put back left in place, so it never wedges the cells after it; an interrupt leaves the record.
             try:
-                _os.chdir(_pb[0])
-            except OSError:
+                import os as _os
+                try:
+                    _os.chdir(_pb[0])
+                except OSError:
+                    pass
+                for _k in [_k for _k in _os.environ if _k not in _pb[1]]:
+                    del _os.environ[_k]
+                _os.environ.update(_pb[1])
+            except Exception:
                 pass
-            for _k in [_k for _k in _os.environ if _k not in _pb[1]]:
-                del _os.environ[_k]
-            _os.environ.update(_pb[1])
         _slot.put_back = None
     _saved = vars(_slot).get("saved") if type(_slot) is _ty.ModuleType else False
     if _saved is None:

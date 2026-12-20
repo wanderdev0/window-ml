@@ -248,17 +248,30 @@ test("ADVERSARIAL: a put-back record a full cell writes that is not exactly (str
         `(b"/tmp", {"ADDED": "a"})`, `(S("/tmp"), {"ADDED": "a"})`, `("/tmp", D(ADDED="a"))`, `("/tmp", {S("ADDED"): "a"})`, `("/tmp", {"ADDED": S("a")})`,
         `T(("/tmp", {"ADDED": "a"}))`, `(B(), {})`,
     ];
+    /** The right shape, but the put-back raises: dropped, with what it put back before the raise left in place. */
+    const RAISES = [`("/tmp", {"ADDED": "a\\x00b"})`, `("/tmp\\x00x", {})`, `("/tmp", {"A=B": "a"})`, `("/tmp", {"": "a"})`];
     const DEFS = `class S(str):\n    __hash__ = str.__hash__\n    def __eq__(self, o): raise RuntimeError("eq")\nclass D(dict):\n    def items(self): raise RuntimeError("items")\nclass T(tuple):\n    def __len__(self): raise RuntimeError("len")\nclass B:\n    def __fspath__(self): raise RuntimeError("fspath")`;
-    for (const g of GARBAGE) {
+    for (const g of [...GARBAGE, ...RAISES]) {
         await cell(SETUP, true);
         const w = await cell(`import sys\n${DEFS}\nsys.modules["_ml_ctx_slot"].put_back = ${g}\n1`, true);
         assert.ok("value" in w, `${g}: ${JSON.stringify(w)}`);
-        assertBase(await readNext(), g);
-        assert.strictEqual(JSON.parse((await cell(`import sys\nstr(vars(sys.modules["_ml_ctx_slot"]).get("put_back"))`, true)).value), "None", `${g}: dropped`);
+        // Read by the next full cell, whose heal is the first to meet the record (an inside cell records its own).
+        assert.strictEqual(JSON.parse((await cell(`import sys\nstr(vars(sys.modules["_ml_ctx_slot"]).get("put_back"))`, true)).value), "None", `${g}: dropped by the next cell's heal`);
+        const n = await readNext();
+        if (GARBAGE.includes(g)) assertBase(n, g);
+        else assert.ok(Array.isArray(n.inside) && typeof n.cwd === "string", `${g}: the next cells run: ${JSON.stringify(n)}`);
         // The slot works after it: a refused cell's put-back cut short is still finished.
         await leaveRecord();
         assertBase(await readNext(), `${g}, then a put-back cut short`);
     }
+});
+
+test("a put-back record naming a directory that is gone still puts back the environment, and leaves the cwd", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    await cell(SETUP, true);
+    assert.ok("value" in (await cell(`import os, sys\nsys.modules["_ml_ctx_slot"].put_back = ("/nonexistent", dict(os.environ, ADDED="pb"))\n1`, true)));
+    const n = await readNext();
+    assert.deepEqual([n.cwd, n.env, n.inside], ["/home/pyodide", { ...BASE.env, ADDED: "pb" }, ["/home/pyodide", "pb", "orig", "d", "k"]]);
 });
 
 test("after a refused cell's put-back completes, a full cell's own cwd and environment change is kept by the cells after it", { timeout: 60000 }, async (t) => {
@@ -299,6 +312,16 @@ test("an inside cell that raises an ordinary error keeps the cwd and environment
     const n = await readNext();
     assert.deepEqual([n.cwd, n.env, n.inside], ["/tmp", { ADDED: "a", CHANGED: "new", DROPPED: null, KEEP: "k" }, ["/tmp", "a", "new", null, "k"]]);
     assert.deepEqual([n.flags, n.traps], [[], STOCK_TRAPS], "the decimal context is put back all the same");
+});
+
+test("an inside cell interrupted while it runs keeps the cwd and environment it set, and leaves no put-back record", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    await cell(SETUP, true);
+    const r = await cell(`${WRITES}\nraise KeyboardInterrupt`);
+    assert.match(r.error ?? "", /KeyboardInterrupt/, JSON.stringify(r));
+    const n = await readNext();
+    assert.deepEqual([n.cwd, n.env, n.inside], ["/tmp", { ADDED: "a", CHANGED: "new", DROPPED: null, KEEP: "k" }, ["/tmp", "a", "new", null, "k"]]);
+    assert.strictEqual(JSON.parse((await cell(`import sys\nstr(vars(sys.modules["_ml_ctx_slot"]).get("put_back"))`, true)).value), "None");
 });
 
 test("an inside cell cannot write sys.path, so the put-back has no need to restore it", { timeout: 60000 }, async (t) => {

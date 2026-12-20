@@ -348,7 +348,8 @@ worker drives with `autoApprovePython` on:
    working directory and the environment are put back when the cell is refused, so its approved rerun starts from
    what was there; a cell that finishes, or raises an ordinary error, keeps what it changed. That put-back is recorded
    in the same slot (`put_back`) before the run and cleared once complete or once the cell is kept, and the same heal
-   finishes it first (`tests/python-putback.test.mjs`). An inside cell cannot write `sys.path`, so nothing restores it.
+   finishes it first (`tests/python-putback.test.mjs`); a record a full cell wrote of another shape, or whose put-back
+   raises (a NUL, `A=B` or an empty key), is dropped, so it never wedges the cells after it. An inside cell cannot write `sys.path`, so nothing restores it.
 4. If it finishes, its bindings are copied back, except a builtin's name or one starting with `_`, and only if every
    new binding and the value are DATA (`_ml_not_inert`, an allowlist on the exact type: scalars, the builtin containers,
    numpy arrays, pandas frames, series and indexes, object values walked), or exactly what the cell's own import
