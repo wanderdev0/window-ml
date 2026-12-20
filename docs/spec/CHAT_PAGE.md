@@ -488,6 +488,64 @@ device icon, so the phone app (`mobile/`) needs no palette change.
 marks and a summary at the 120-character cap, a gone session with a task that survives it, and a long list (200 rows
 over 12 sessions).
 
+### The tasks pill and a task's detail (DECIDED 2026-12-20, not built)
+
+**Status: decided, not built.** Shane's idea and approval, ruled by the coordinator: a pill in the composer that says
+how many background tasks this session has, opening the session's information overlay on its Tasks tab, where a click
+on a task shows its state and its output as it streams. The async lane builds it; e4 writes the red-team rows for the
+new message, live before the build PR merges. No model-read text changes.
+
+**The pill.** In the composer's tools row (`src/sidebar/transcript/composer.tsx`, the one composer the chat page and the
+panel share), drawn only while the session reports background work (`SessionSummary.background`). Its words, by this
+session's counts: "1 task" or "N tasks" while any runs (`background.running`), with the status dot; "1 result waiting"
+or "N results waiting" when none runs and results wait to be read (`background.waiting`). The count is this session's;
+the rail's button keeps the runtime's sum. A click opens the session's information overlay on its Tasks tab, the
+overlay every surface already has (`SessionSummaryDialog`, opened as the row menu's Summary item opens it); no new
+overlay. A surface with no `tasks` member draws no pill: the phone, and the web build's host. No new colours or icons.
+
+**One row, two places.** The Tasks tab and the `#/tasks` page draw the same row (`TaskRowView`) with the same Stop; the
+detail below is part of that row, so both have it. There is one row implementation. `#/tasks` stays the full page across
+the runtime's sessions, as it is; the tab's empty state stays "No background tasks in this session."
+
+**A task's detail.** A click on a row opens it in place, one at a time; a second click, or opening another, closes it.
+It shows the row's fields with labels: started, elapsed, the run's step, lifetime, what Stop costs, "Result not read
+yet", the exit code once ended; then the output:
+- running: the task's tail, asked again every 1 s;
+- ended: the result as stored;
+- no output to show: the executor's own sentence for that (`tailAbsent`, `sw-tasks.ts`), never an empty box.
+Output is text, drawn as typed (the page's "What it must not do"). The 1 s ask runs only while the detail is open AND the
+document is visible; it stops when the detail closes, when the document is hidden, and when the task ends (one last
+read gives the stored result). Only one detail is open, which bounds it. A push feed replaces the poll later.
+
+**The data: `TASK_TAIL`.** A new extension-page message beside `TASK_LIST` (`src/sw/sw-task-feed.ts`), as
+`services().taskTail(session, run, id)`, absent where `tasks` is: `{ session, run, id }` answers `{ status, text: string
+| null, absent?: string }`.
+- It reads the task the triple names, and only when the three belong together: another session's task is not readable
+  by naming its id. It restores the run's table first (`hydrateTasks`), as `TASK_LIST` does.
+- A running task: the executor's small tail (`tail(lines, false)`: no stored whole, no `@tool:` pointer), the read
+  `ml.current.tasks` makes. An ended task: its stored result text. Both pass through `forModel`, so a registered value
+  is never sent: the person sees what the model reads, in both cases.
+- It is READ-ONLY. It never marks a result read, never claims or delivers it, never mints a pointer or a value, never
+  starts a turn, never extends a task's lifetime, resets its sweep or keeps a result from being evicted.
+- Extension pages only, like `TASK_LIST`: not in `HANDLE_MAP`, refused from every page-world sender (a tab-hosted one
+  included). No hub or remote-device command reaches it.
+
+**Addresses.** An address opens a view and nothing more: the summary's address may open the overlay on its Tasks tab,
+and `#/tasks` the page; no address opens a detail, focuses Stop or acts. Stop stays a click.
+
+**Strings a person reads** ("1 task", "N tasks", "1 result waiting", "N results waiting", the detail's labels) go to the
+coordinator before the build commits them; the absent sentences are the executors' existing ones.
+
+**Rows owed.** The pill's words and counts (`task-rows.ts` rules, both forms, running beats waiting, drawn only with
+`background`); no pill without a `tasks` member; the pill opens the overlay on Tasks on both surfaces; `TASK_TAIL`
+running, ended, absent, an unknown id, a mismatched triple, after a worker restart; a registered value in a running tail
+and in an ended result arrives faked; a read leaves `waiting`, the read mark, the lifetime, the sweep and eviction as they
+were; the poll stops on close, on hide and on the task's end; no address opens a detail; gallery entries (the pill's
+states, a detail running, ended and absent); one e2e in `tests/e2e/chat-tasks.spec.mjs` (pill, overlay, detail with a
+fake `ml.sh` task's lines arriving). e4's rows: a page-sent `TASK_TAIL` from an approved and an unapproved origin and from a
+tab-hosted sender is refused; a hub or remote command cannot reach it; the web build has no `TASK_TAIL` and no pill; the
+mismatched triple; no side effect; a covered run's task follows the feed's privacy rule.
+
 **Not in this page.** The Python kernel's row and stopping the kernel (the async lane's step 5); the link text
 `prompts.ts` gives the model for a task; hub tasks; the task mark opening the summary's tasks tab (`SESSION_SUMMARY.md`,
 "Tasks tab").
