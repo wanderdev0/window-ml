@@ -272,7 +272,7 @@ Against a hostile RUNTIME (the chat page's side; a runtime is untrusted input, S
   hint lists the folder again; an entry whose size or time moved misses the cache and asks again. An answer whose own
   `size` or `mtimeMs` is not the listing's is not drawn, and is held as a refusal for the version listed, so that
   version is not asked again until the listing moves. Bounded at 200 entries
-  or 8 MB of data URLs, least recently drawn first **(proposed figures)**. Marked `// state: cache` (AGENTS.md, the
+  or 8 MiB of data URLs, least recently drawn first **(proposed figures)**. Marked `// state: cache` (AGENTS.md, the
   state registry rule; `docs/dev/state.md`), a fourth copy of nothing: no other cache of file pictures exists (`node
   scripts/index.mjs 'thumb'` finds only the composer's attached-image strip, `ThumbStrip`,
   `src/sidebar/transcript/composer.tsx:181`, which holds the person's own pasted images, not a session's files).

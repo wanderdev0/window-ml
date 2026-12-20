@@ -21,7 +21,7 @@ export const THUMB_URL_MAX = 64 * 1024 + 64;
 export const THUMB_WINDOW = 4;
 /** How many pictures (or refusals) a cache holds. */
 export const THUMB_CACHE_ENTRIES = 200;
-/** How many characters of data URLs a cache holds: 8 MB. */
+/** How many characters of data URLs a cache holds: 8 MiB. */
 export const THUMB_CACHE_BYTES = 8 * 1024 * 1024;
 /** How long a request may stay unanswered before its slot is freed and its tile keeps the icon, in ms. */
 export const THUMB_ASK_TIMEOUT_MS = 35_000;
