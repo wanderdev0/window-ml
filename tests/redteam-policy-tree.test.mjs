@@ -432,15 +432,13 @@ test("R8 a tree pinned to a program with no manifest says its effects are unanno
         ["xargs", ["xargs", "rm"]],
         ["unannotated script", ["scripts/tool.mjs", "run", "-w", "/x"]],
     ];
-    const marksUnannotated = (b) => b.warnings.some((w) => ["unannotated", "no-manifest", "unknown-program", "unknown"].includes(w.kind))
-        || ["annotated", "described", "hasManifest"].some((k) => Object.hasOwn(b, k) && b[k] === false)
-        || Object.values(b).some((v) => v === "unannotated" || v === "no-manifest" || v === "unknown");
-    const silent = [];
+    const missing = [];
     for (const [label, argv] of cases) {
-        const b = deriveBreadth(lift(closedTreeSource(argv)), SHIPPED_MANIFESTS);
-        if (!marksUnannotated(b)) silent.push(`${label}: breadth carries no unannotated/unknown marker: ${JSON.stringify(b)}`);
+        const want = [{ kind: "unannotated", program: argv[0] }];
+        const got = deriveBreadth(lift(closedTreeSource(argv)), SHIPPED_MANIFESTS).warnings;
+        if (JSON.stringify(got) !== JSON.stringify(want)) missing.push(`${label}: warnings ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
     }
-    assert.deepEqual(silent, [], "empty warnings on a program no manifest describes read as narrow; the breadth must say the program is unannotated");
+    assert.deepEqual(missing, [], "the breadth of a program no manifest describes carries exactly the unannotated warning the card reads");
 });
 
 // --- programPin never holds for a put or an open program ---
