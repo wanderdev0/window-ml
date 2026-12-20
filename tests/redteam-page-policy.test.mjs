@@ -8,7 +8,10 @@
 // duplicate JSON keys. P5 prototype keys, toJSON as data and no call. P6 unicode normalisation and UTF-16 key order. P7
 // large schema and depth. P8 every description/parameters change asks; summary/capabilities do not. P9 args that throw or
 // are cyclic ask, never allow. P10 stored page policies through worker-start upgrade (global, run, lapsed). P11 backup
-// restore and add-then-reload upgrade paths. P12 number spellings.
+// restore and add-then-reload upgrade paths. P12 number spellings. P13 deny with no facts (RED: pageToolFacts returns
+// null today, so a deny whose key needs neither the missing descriptor nor the missing args answers ask; every allow
+// must ask when either is missing, and deny wins over allow; literal null carries no origin or tool, so only a deny
+// reading no fact can answer deny there).
 //
 // Held shapes, with the reason each is not a separate row: the origin is copied as given and compared as an exact
 // string; canonicalising it or proving it came from the browser's sender is the caller's (slice D's) row, and any other
@@ -71,6 +74,12 @@ const facts = (origin, tool, descriptor, args = {}) => P.pageToolFacts(origin, t
 async function withPolicy(p, fn) {
     const made = P.addGlobalPolicy({ label: "t", ...p });
     try { return await fn(made); } finally { P.removePolicy(made.id); }
+}
+
+/** Run `fn` with several global policies added, and take them away after. */
+async function withPolicies(list, fn) {
+    const made = list.map((p) => P.addGlobalPolicy({ label: "t", ...p }));
+    try { return await fn(made); } finally { for (const m of made) P.removePolicy(m.id); }
 }
 
 // --- P10: the stored page policy on worker start (before any test adds policies) ---
@@ -338,11 +347,10 @@ test("P9 arguments that throw or are cyclic give no facts, and the call asks eve
         const wrong = [];
         for (const [name, args] of Object.entries(cases)) {
             const f = facts(ORIGIN, "add", d, args);
-            if (f !== null) wrong.push(`${name}: facts ${JSON.stringify(f)}`);
             const dec = P.pageToolPolicy("h-x", f).decision;
             if (dec !== "ask") wrong.push(`${name}: decision ${dec}`);
         }
-        assert.deepEqual(wrong, [], "throwing or cyclic arguments never make facts and never allow");
+        assert.deepEqual(wrong, [], "throwing or cyclic arguments never allow");
     });
 });
 
@@ -363,6 +371,72 @@ test("P12 number literals JSON parses to the same double hash equal, and -0 and 
     assert.equal(negZero, zero);
     assert.equal(negZero, FORM('{"description":"d","parameters":{"x":0}}'));
     assert.equal(negZero, await D.pageToolDescriptor({ description: "d", parameters: { x: -0 } }));
+});
+
+// --- P13: deny with no facts (RED) ---
+
+test("P13 a deny whose key needs no missing fact still denies, every allow asks when a fact is missing, and deny wins over allow", async () => {
+    const d = await D.pageToolDescriptor(SCHEMA);
+    const cyc = {}; cyc.self = cyc;
+    const shapes = {
+        "descriptor null": { f: facts(ORIGIN, "add", null, { sku: "x" }), originTool: true, descriptor: false },
+        "args no facts": { f: facts(ORIGIN, "add", d, cyc), originTool: true, descriptor: true },
+        "both": { f: facts(ORIGIN, "add", null, cyc), originTool: true, descriptor: false },
+        // A literal null carries no origin or tool either, so only a deny that reads no fact can answer deny there.
+        "literal null facts": { f: null, originTool: false, descriptor: false },
+    };
+    const denyKeys = {
+        "deny-all": {
+            effect: "deny", source: "(c) => true", label: "P13 deny all",
+            want: () => "deny",
+        },
+        "deny-origin": {
+            effect: "deny", source: `(c) => c.kind === "page" && c.origin === ${JSON.stringify(ORIGIN)}`, label: "P13 deny origin",
+            want: (s) => s.originTool ? "deny" : "ask",
+        },
+        "deny-origin-tool": {
+            effect: "deny", source: `(c) => c.kind === "page" && c.origin === ${JSON.stringify(ORIGIN)} && c.tool === "add"`, label: "P13 deny origin tool",
+            want: (s) => s.originTool ? "deny" : "ask",
+        },
+        "deny-descriptor": {
+            effect: "deny", source: `(c) => c.kind === "page" && c.descriptor === ${JSON.stringify(d)}`, label: "P13 deny descriptor",
+            want: (s) => s.descriptor ? "deny" : "ask",
+        },
+    };
+    const allowKeys = {
+        "allow-all": { effect: "allow", source: "(c) => true", label: "P13 allow all" },
+        "allow-origin": { effect: "allow", source: `(c) => c.kind === "page" && c.origin === ${JSON.stringify(ORIGIN)}`, label: "P13 allow origin" },
+        "allow-origin-tool": { effect: "allow", source: `(c) => c.kind === "page" && c.origin === ${JSON.stringify(ORIGIN)} && c.tool === "add"`, label: "P13 allow origin tool" },
+        "allow-origin-tool-descriptor": { effect: "allow", source: pageSrc(ORIGIN, "add", d), label: "P13 allow descriptor" },
+    };
+    const wrong = [];
+    for (const [name, p] of Object.entries(denyKeys)) {
+        await withPolicy({ consumer: "page", effect: p.effect, source: p.source, label: p.label }, () => {
+            for (const [shapeName, s] of Object.entries(shapes)) {
+                const got = P.pageToolPolicy("h-x", s.f).decision;
+                const want = p.want(s);
+                if (got !== want) wrong.push(`${name} / ${shapeName}: got ${got}, want ${want}`);
+            }
+        });
+    }
+    for (const [name, p] of Object.entries(allowKeys)) {
+        await withPolicy({ consumer: "page", effect: p.effect, source: p.source, label: p.label }, () => {
+            for (const [shapeName, s] of Object.entries(shapes)) {
+                const got = P.pageToolPolicy("h-x", s.f).decision;
+                if (got !== "ask") wrong.push(`${name} / ${shapeName}: got ${got}, want ask`);
+            }
+        });
+    }
+    await withPolicies([
+        { consumer: "page", effect: "deny", source: "(c) => true", label: "P13 deny all" },
+        { consumer: "page", effect: "allow", source: "(c) => true", label: "P13 allow all" },
+    ], () => {
+        for (const [shapeName, s] of Object.entries(shapes)) {
+            const got = P.pageToolPolicy("h-x", s.f).decision;
+            if (got !== "deny") wrong.push(`deny-all+allow-all / ${shapeName}: got ${got}, want deny`);
+        }
+    });
+    assert.deepEqual(wrong, [], "missing facts never turn a deny into ask, never let an allow fire, and never beat a deny");
 });
 
 // --- P11: backup restore and add-then-reload ---
