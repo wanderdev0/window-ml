@@ -33,7 +33,12 @@ function world(seed = {}) {
     const bg = loadBackground({ siteGate: true, config, local: { ...lists, ...seed }, openTabs: [{ id: 7, url: `${A}/`, title: "A" }], indexedDB: idb });
     return { bg, idb };
 }
-const save = (w, hash, session, extra = {}) => w.bg.send({ type: "SAVE_SESSION", payload: { hash, session, ...extra } }, page());
+/** The chat's event first, as a real page chat sends it (ml-chat.ts): the store files a history only on a session it has a row for. */
+async function save(w, hash, session, extra = {}) {
+    await w.bg.send({ type: "ML_DEBUG_EVENT", event: { kind: "chat", id: hash, ts: 1, save: false, session: { hash, turn: 0 }, request: { model: "m", messages: [{ role: "user", content: "hi" }] }, config: {} } }, page());
+    await sleep(20);
+    return w.bg.send({ type: "SAVE_SESSION", payload: { hash, session, ...extra } }, page());
+}
 const recordOf = (w, hash) => json(w.bg.localStore[`ml_session_${keyOf(A, hash)}`]);
 const hasRecord = (w, hash) => `ml_session_${keyOf(A, hash)}` in w.bg.localStore;
 
