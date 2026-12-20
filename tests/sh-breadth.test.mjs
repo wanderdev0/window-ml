@@ -10,6 +10,7 @@ const { treeVerdict } = await import("../src/readonly-exec/policy-tree.ts");
 const { deriveBreadth, programPin, BREADTH_ATOM_CAP } = await import("../src/shell/sh-breadth.ts");
 const { SHIPPED_MANIFESTS } = await import("../src/shell/sh-call.ts");
 const { putFacts } = await import("../src/shell/sh-put.ts");
+const SHIPPED_DESCRIBE = await import("../src/shell/program-manifest.ts");
 const { cells, asView } = await import("./fixtures/policy-tree-cells.mjs");
 
 const corpus = JSON.parse(fs.readFileSync(new URL("./fixtures/policy-corpus.json", import.meta.url), "utf8"));
@@ -144,6 +145,106 @@ test("the warnings carry only the manifest's flag names and the tree's own progr
             assert.doesNotMatch(JSON.stringify(w), /\\u0000/, `${src}: no fresh value reaches a warning`);
         }
     }
+});
+
+// --- every form a flag reaches a call by ---
+
+/** The facts of a call with this argv, the rest as a put has them: for trees that read only `argv`. */
+const callView = (argv) => asView({ ...PUTS[1], argv });
+
+/** Whether a breadth's warnings hold one of this kind for this flag of this program. */
+const warns = (b, kind, program, flag) => b.warnings.some((w) => w.kind === kind && w.program === program && w.flag === flag && w.under.length === 0);
+
+test("a short flag reached inside a cluster or with its value attached gets its warning", () => {
+    const iz = lift('(c) => c.argv[0] === "rg" && c.argv.every((a) => !a.startsWith("-z"))');
+    assert.ok(treeVerdict(iz, callView(["rg", "-iz", "pat"]), ROOT, "allow"), "the tree admits the cluster");
+    assert.ok(warns(deriveBreadth(iz, SHIPPED_MANIFESTS), "runner", "rg", "-z"), "-z through -iz");
+    const fpath = lift('(c) => c.argv[0] === "rg" && c.argv.length === 2 && c.argv[1] !== "-f"');
+    assert.ok(warns(deriveBreadth(fpath, SHIPPED_MANIFESTS), "path-flag", "rg", "-f"), "-f through -fPATH");
+});
+
+/** Every spelling the flag grammar accepts for one flag, written out here apart from the product's: bare (with its value
+ *  as the next argument when it takes one), `=v`, the value attached, and each two-letter cluster position with each
+ *  one-letter flag of the command that takes no value. */
+function grammarSpellings(cmd, flag, spec) {
+    if (cmd.syntax === "find") return [[flag, ...Array.from({ length: spec.args ?? 0 }, () => "v"), ...(spec.until ? [spec.until[0]] : [])]];
+    const takes = spec.value || spec.attachedValue;
+    const out = [spec.value ? [flag, "v"] : [flag]];
+    if (flag.startsWith("--") && (spec.value || spec.optionalValue)) out.push([`${flag}=v`]);
+    const short = /^-[^-]$/.test(flag);
+    if (short && takes) out.push([`${flag}v`]);
+    if (short && cmd.clusters) {
+        for (const [b, f] of Object.entries(cmd.flags ?? {})) {
+            if (!/^-[^-]$/.test(b) || f.value || f.attachedValue || b === flag) continue;
+            out.push(spec.value ? [`-${b[1]}${flag[1]}`, "v"] : [`-${b[1]}${flag[1]}`]);
+            if (!takes) out.push([`${flag}${b[1]}`]);
+        }
+    }
+    return out;
+}
+
+test("every spelling describeCall reads a runner or path flag by, in every shipped manifest, gets the flag's warning", () => {
+    const { describeCall } = SHIPPED_DESCRIBE;
+    const failures = [];
+    let checked = 0;
+    const walk = (m, cmd, under) => {
+        const tokens = [...Object.entries(cmd.flags ?? {}), ...Object.entries(cmd.primaries ?? {})];
+        for (const [flag, spec] of tokens) {
+            const kinds = [];
+            if (spec.runner || (spec.effects ?? []).includes("runs-code")) kinds.push("runner");
+            if (spec.valueIsPath || spec.valueIsDir || spec.argIsPath) kinds.push("path-flag");
+            if (!kinds.length) continue;
+            const base = describeCall([m.program, ...under], m);
+            for (const spelled of grammarSpellings(cmd, flag, spec)) {
+                const argv = [m.program, ...under, ...spelled];
+                const d = describeCall(argv, m);
+                const reads = d.runner !== base.runner || d.pathArgs.length > base.pathArgs.length || d.dirArg !== base.dirArg || d.why.some((w) => w.startsWith(`${flag}'s `));
+                if (!reads) { failures.push(`${argv.join(" ")}: describeCall does not read ${flag} (the row's own spelling is wrong)`); continue; }
+                const pinned = `(c) => c.argv.length === ${argv.length} && ${argv.map((a, i) => `c.argv[${i}] === ${JSON.stringify(a)}`).join(" && ")}`;
+                const others = `(c) => c.argv[0] === ${JSON.stringify(m.program)} && c.argv.length === ${argv.length} && ${argv.slice(1).map((_, j) => `c.argv[${j + 1}] !== ${JSON.stringify(flag)} && !c.argv[${j + 1}].startsWith(${JSON.stringify(flag + "=")})`).join(" && ")}`;
+                for (const src of [pinned, others]) {
+                    const tree = lift(src);
+                    if (!treeVerdict(tree, callView(argv), ROOT, "allow")) continue;
+                    checked++;
+                    const b = deriveBreadth(tree, { [m.program]: m });
+                    const hit = !b.overCap && b.warnings.some((w) => kinds.includes(w.kind) && w.program === m.program && w.flag === flag && JSON.stringify(w.under) === JSON.stringify(under));
+                    if (!hit) failures.push(`${src}: no ${kinds.join("/")} warning for ${flag}`);
+                }
+            }
+        }
+        for (const [name, sub] of Object.entries(cmd.subcommands ?? {})) walk(m, sub, [...under, name]);
+    };
+    for (const m of Object.values(SHIPPED_MANIFESTS)) walk(m, m.command, []);
+    assert.ok(checked > 100, `only ${checked} spellings checked`);
+    assert.deepEqual(failures, []);
+});
+
+test("a long flag reached only with its value after = gets its warning", () => {
+    const b = deriveBreadth(lift('(c) => c.argv[0] === "rg" && c.argv.length === 2 && c.argv[1] !== "--pre"'), SHIPPED_MANIFESTS);
+    assert.ok(warns(b, "runner", "rg", "--pre"), "--pre through --pre=sh");
+});
+
+test("a negated every over the paths leaves a secret path open", () => {
+    const b = deriveBreadth(lift('(c) => c.argv[0] === "rg" && !c.paths.every((p) => p.secret)'), SHIPPED_MANIFESTS);
+    assert.equal(b.paths.secret, true);
+});
+
+test("a program with its own manifest and an interpreted script's warns for the flags of both", () => {
+    const ep = { program: "node", entrypoint: { path: "scripts/tool.mjs", sha256: "0".repeat(64) }, okCodes: [0], echoes: false,
+        command: { effects: ["read"], paths: "operands", flags: { "-x": { runner: true } } } };
+    const bin = { program: "node", version: { range: "*", args: [], pattern: "" }, okCodes: [0], echoes: false,
+        command: { effects: ["read"], paths: "none", flags: { "-b": { runner: true } } } };
+    for (const manifests of [{ "node scripts/tool.mjs": ep, node: bin }, { node: bin, "node scripts/tool.mjs": ep }]) {
+        const b = deriveBreadth(lift('(c) => c.argv[0] === "node"'), manifests);
+        assert.ok(warns(b, "runner", "node", "-x") && warns(b, "runner", "node", "-b"), JSON.stringify(b.warnings));
+    }
+});
+
+test("a program pinned twice, by name and by path, gets each warning once", () => {
+    const b = deriveBreadth(lift('(c) => c.argv[0] === "rg" || c.program.path === "/usr/bin/rg"'), SHIPPED_MANIFESTS);
+    const keys = b.warnings.map((w) => JSON.stringify(w));
+    assert.ok(keys.length > 0);
+    assert.deepEqual(keys, [...new Set(keys)]);
 });
 
 // --- the cap and the cost ---
