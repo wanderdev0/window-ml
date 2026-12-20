@@ -1580,8 +1580,9 @@ outside text) gains one line saying what the gesture does. Double-click is not u
     of the files panel's menu rules, above).
 - Bounded: a preview reads at most a fixed byte count of the file's start and says when it stopped; a binary file shows
   its kind and size only. Every figure shown is true or absent.
-- Drawn as text, or through a file-type renderer when one exists and the file parses ("File-type renderers", when that
-  section lands), with the same rendered/raw rule.
+- Drawn as text, or through a file-type renderer's `whole text` form when one declares it and the file parses
+  ("File-type renderers for a cell's edits", below: one contract with the edits row, the bound and what is drawn past
+  it), with the same rendered/raw rule.
 - Drawn and dropped. Preview bytes never enter a run's context, a tool result, an export a model reads, a hub message
   or a sync; nothing of them is stored.
 
@@ -1721,20 +1722,73 @@ stated in "What window-ml-host must do" below.
 A file in a step's "edited N files" row is drawn today as line diff rows (`DiffLines`). For some file types a RENDERED
 diff reads better: a CSV or TSV as a table whose removed, added and replaced records are marked, drawn by the dataframe grid the
 transcript already has (`PyDfTable`, TABLE_VIEW.md). This section states what a renderer is, what it may read, what is
-stored for it, and what an old step draws.
+stored for it, and what an old step draws. It has two callers: the edits row, and the preview of a file as it is now
+("Opening a changed file from its edits row", above), which Chat Page's preview overlay draws. Both call the same
+renderers; neither caller builds a second set (AMENDED 2026-12-20, the coordinator's boundary ruling on #2599).
 
-**What a renderer is.** A pure function in the sidebar, keyed by the entry's masked path's extension: it takes one
-stored entry (`StepEdit`) and returns a view, or nothing. Nothing means the line rows are drawn, as today. A renderer
-returns nothing whenever it cannot draw the entry TRUTHFULLY: rows it cannot parse, a record that spans lines, a column
-count that differs within a side, no header when it needs one. It never guesses, and it never reads anything but the
-stored entry: no file, no store, no command. So a renderer adds no exit from the store and no read the mask does not
-cover.
+**What a renderer is.** A pure function in the shared session views, keyed by an extension: it takes one input in one
+of the two forms below and returns a view, or nothing. Nothing means that form's line view is drawn, as today. A
+renderer returns nothing whenever it cannot draw its input TRUTHFULLY: rows it cannot parse, a record that spans
+lines, a column count that differs within a side, no header when it needs one. It never guesses, and it never reads
+anything but its input: no file, no store, no command. So a renderer adds no exit from the store and no read the mask
+does not cover.
+
+**One contract, two input forms** (AMENDED 2026-12-20, the coordinator's terms).
+
+- `rows`: one stored entry's masked, collapsed diff rows, and its `head` when it has one (below). The edits row's
+  form. Its line view is `DiffLines`, as today.
+- `whole text`: a file's masked text as the preview's reader returned it, its extension, and whether the read was cut
+  (below). The preview's form. Its line view is the text drawn as numbered lines, as the preview draws a file with no
+  renderer.
+- Each renderer DECLARES the forms it takes, beside its extensions, in the one registry. A form a renderer does not
+  declare draws that form's line view, with no switch; so a renderer written for one caller costs the other caller
+  nothing until it declares the second form.
+- The input carries the form's data and the extension only: no session key, no path beyond its extension, no step, no
+  surface and no caller. A renderer never learns which caller it has, so it cannot draw one caller's input differently
+  from the other's except by what the form itself holds.
+- What masks the input is the caller's, before the renderer is called, and is the same for both forms: the edits row's
+  rows are each side masked whole at the cell's close (edits-as-diffs ruling); the preview's text is read through the
+  reader the model's reads use, with the hide rule and the secret mask applied. A renderer sees no real byte in either
+  form.
+
+**Diff or whole file: each form draws what it is, never the other** (settled 2026-12-20).
+
+- `rows` draws the CELL'S CHANGE, as a diff. It never draws the whole file: the stored entry holds a cut of the
+  change, not the file.
+- `whole text` draws the FILE AS IT IS NOW, with no diff. It never marks a change: it has no before side (the before
+  copy lives only until the cell's close), and a diff of the preview against the entry's rows would pair lines the
+  rows do not state. The preview's "changed since this cell" line is the preview's own, decided on size as stated
+  above; the renderer draws none of it.
+- One renderer may take both forms, under the same parse rules. CSV and TSV do: `rows` as a table of removed, added and
+  replaced records (below); `whole text` as a plain table, line 1 its header. The column-count rule is the same in
+  both: when any record's column count differs from the header's, the renderer returns nothing and that form's line
+  view is drawn.
+
+**The `whole text` bound, and what is drawn past it.**
+
+- The text a renderer is given is at most `PREVIEW_MAX_BYTES`, the preview command's bound (proposed 1 MiB, the diff's
+  per-side text cap; the runtime's value, never the caller's). The renderer is never given more and never asks.
+- A file at or under the bound is given whole, uncut. A larger one is given its start, cut at the last line break at
+  or before the bound, with `cut` set; when the start holds no line break, no renderer is called and the preview draws
+  the start as text, cut at a character boundary, with its "stopped at" line.
+- A renderer declares whether it takes a cut text. One that does not draws the line view of a cut text. CSV and TSV
+  take it: a record is one line, so a cut at a line break drops whole records only, and line 1 (the header) is always
+  inside the cut. The grid draws the records it was given and no count of the file's records; the preview's "stopped
+  at" line, outside the renderer, says how much of the file was read, from the reader's figures. A figure the person
+  reads is true or absent.
+- A binary file is never given to a renderer: the preview shows its kind and size only, as stated above.
+
+**What is unchanged.** Every rule below about the `rows` form, the CSV renderer, the stored `head`, where `head` goes,
+the upgrade row and rendered|raw holds as written before this amendment; the amendment adds the second form and the
+caller-blindness line, and changes no rule of the first.
 
 **The first renderer: CSV and TSV** (`.csv`, `.tsv`; the delimiter DISCOVERED as every table's is, `sniffDelimiter`,
 `parseDelimited`, table-data.ts).
 
-- It reads the entry's `rows` (already masked, collapsed). Each `del` and `add` row is one record; each `same` row is
-  context; a `gap` is a skipped-records marker drawn as the grid's own gap.
+- Takes both forms and a cut text. In `rows`, it reads the entry's `rows` (already masked, collapsed): each `del` and
+  `add` row is one record; each `same` row is context; a `gap` is a skipped-records marker drawn as the grid's own
+  gap. In `whole text`, each line after line 1 is one record, with nothing marked. The rules below hold in both forms,
+  except pairing and the stored `head`, which are the `rows` form's only.
 - Pairing: inside one hunk, a run of k `del` rows followed directly by a run of k `add` rows is k REPLACED records,
   paired by position, with each differing cell marked. "Replaced", not "changed": the rows do not state that the same
   record survived, only that k lines gave way to k lines at that place; the view's own label, if it has one, uses the
@@ -1804,11 +1858,15 @@ never shows in `head` or in the rendered grid; a header past the bound gives no 
 reaches a page's dump, a page's admitted event, a hub event or a backfill; a hidden file has no `head`; a step's total
 stored bytes with `head` stay at or under `STEP_EDITS_ROWS_MAX_BYTES`; a registered value containing a comma, a quote,
 a tab or a CRLF, in the header and in a cell, gives the line rows and no grid; a `head` whose column count differs from
-the rows' gives the line rows and no grid.
+the rows' gives the line rows and no grid. For the `whole text` form, with the preview command's rows (written then,
+by the same rule): a registered value in a previewed CSV's header or cell never shows in the grid; a cut text draws no
+partial record and no record count; a text past the bound is never given to a renderer whole.
 
-**Slices.** (1) This section, as a spec PR. (2) `head` at the close and in the cut, the CSV renderer, the switch in the
-full view, the upgrade fixture, and the export schema sentence. (3) Further renderers (JSON structure, images), each a
-spec line first: an image diff needs both sides' bytes, which the stored entry does not hold, so it is a reader
+**Slices.** (1) This section, as a spec PR. (1a) This amendment, the second input form, as a spec PR. (2) The registry
+with both forms in its contract, `head` at the close and in the cut, the CSV renderer's `rows` form, the switch in the
+full view, the upgrade fixture, and the export schema sentence. The `whole text` form is BUILT with its caller, the
+preview command's slice: built earlier, it is code only tests reach. (3) Further renderers (JSON structure, images),
+each a spec line first: an image diff needs both sides' bytes, which the stored entry does not hold, so it is a reader
 question (the preview command's, "Opening a changed file from its edits row") and not a renderer.
 
 

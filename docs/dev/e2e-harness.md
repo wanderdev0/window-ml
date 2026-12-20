@@ -456,7 +456,9 @@ thing. The parts:
 - **`fake-llm.mjs`** — a scriptable OpenAI-shaped backend (`startFakeLlm()` → `setScript([...])`)
   so the REAL pipeline (background loop → tool delegation → page) runs **deterministically with
   no Ollama**. A script step is `{ content }`, `{ tool, args }`, or `(reqBody) => step` (reactive
-  — the final answer can echo a value a real DOM tool read off the page). This is the CI gate. Its
+  — the final answer can echo a value a real DOM tool read off the page; an async function returns a
+  promise the server awaits, which holds the reply until the page watching for it is ready). This is
+  the CI gate. Its
   full request log — every chat request's body (messages, tools, model), arrival time, route and the
   script step it took (`scriptIndex`, `side`), plus every other request's method, path and time — is
   attached as `fake-calls.json` to the Playwright result of any test that failed or passed on retry
