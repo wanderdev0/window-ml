@@ -911,7 +911,8 @@ export async function endTasks(runId: string, reason = "session-release", opts: 
     if (!tasks.has(runId)) await hydrateTasks(runId);
     const mine = tasks.get(runId);
     // A waiting ask an earlier worker stored goes with its row: settled `cancelled` (the run's end) or with its ended row's
-    // end, its record kept before the rows are removed.
+    // end, its record kept before the rows are removed. The asks are off their rows before the settle: a failed run-log read
+    // or write loses only the record, never the ask's ended event.
     const readAsks: StoredTaskAsk[] = [];
     for (const t of endedAskSettler ? mine?.values() ?? [] : []) {
         if (!t.askWaiting || !t.askRead || settlingAsks.has(t.askWaiting.id)) continue;
@@ -1058,7 +1059,8 @@ const endedSettles = new Map<string, Promise<number>>();   // state: plumbing â€
 /**
  * Settle each waiting ask read back on a row that has ended, at the write that keeps the ended row: hosted or not, before
  * any turn, so no stored row is left ended with an ask a card still shows. The run-log record is written and flushed
- * first, then the ask is cleared and the row written again, so a cleared ask always has its record; a record already
+ * first, then the ask is cleared and the row written again, so a cleared ask has its record unless the run-log write
+ * failed, which loses only the record; a record already
  * naming the ask (an earlier worker's settle that died before its clear) is not written twice. A running row's ask is
  * the host's sweep's ({@link takeReadTaskAsks}).
  * @param runId the run

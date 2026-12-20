@@ -580,13 +580,16 @@ function settleStored(runId: string, taken: StoredTaskAsk[]): number {
 /**
  * Settle stored asks on rows that have ended, hosted or not, each once: an ask a record already names (an earlier
  * worker's settle that died before its clear) is skipped. The records are flushed before this answers, so the caller
- * clears the asks only once their records are kept.
+ * clears the asks only once their records are kept. It never rejects: a run-log read that fails counts as no record yet,
+ * and a write that fails loses only the records (the ring's flush never rejects).
  * @param runId the run
  * @param taken what was taken
  * @returns how many were settled now
  */
 async function settleEndedStored(runId: string, taken: StoredTaskAsk[]): Promise<number> {
-    const done = new Set((await runLog.forRun(runId)).filter((e) => e.subsystem === "consent" && e.kind === "task-ask" && e.reason === "ended").map((e) => flatDetail(e)?.ask).filter((a): a is string => typeof a === "string"));
+    // A failed read counts as none recorded yet: the asks are off their rows already, so each still ends, its event sent
+    // (a second ended copy of one ask is possible after it, and the card keeps one).
+    const done = new Set((await runLog.forRun(runId).catch(() => [])).filter((e) => e.subsystem === "consent" && e.kind === "task-ask" && e.reason === "ended").map((e) => flatDetail(e)?.ask).filter((a): a is string => typeof a === "string"));
     const fresh = taken.filter((x) => !done.has(x.ask.id));
     settleStored(runId, fresh);
     await runLog.flush();
