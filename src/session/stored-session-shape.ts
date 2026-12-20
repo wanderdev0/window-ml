@@ -1,12 +1,13 @@
 // stored-session-shape.ts — the chat record a page's SAVE_SESSION may store: its own fields, each checked, nothing else.
 
 import type { NeutralMessage, StoredSession, ToolCall } from "../contract";
-import { cleanImages } from "../contract/contract-run";
 
 /** The roles a stored message may have (contract-chat.ts `Role`). */
 const ROLES: ReadonlySet<string> = new Set(["system", "user", "assistant", "tool"]);
 
 const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+/** An image as `ml.chat` sends it: a `data:` URL, or the null a failed blob read resolves with. */
+const imageSent = (v: unknown): boolean => v === null || (typeof v === "string" && v.startsWith("data:"));
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 /**
@@ -20,9 +21,10 @@ function storedMessage(m: unknown): { message: NeutralMessage } | { refused: str
     if (m.content !== null && typeof m.content !== "string") return { refused: "content" };
     const out: NeutralMessage = { role: m.role as NeutralMessage["role"], content: m.content };
     if (m.images !== undefined) {
-        const kept = Array.isArray(m.images) ? cleanImages(m.images) : undefined;
-        if (!Array.isArray(m.images) || (kept?.length ?? 0) !== m.images.length) return { refused: "images" };
-        out.images = kept ?? [];
+        // What the wire sends, stored as sent (no type or size check: the send path has none, so the record and the turn
+        // agree). The sender (ml-vision.ts `_imageToDataUrl`) yields a `data:` URL, or null where reading a blob failed.
+        if (!Array.isArray(m.images) || !m.images.every(imageSent)) return { refused: "images" };
+        out.images = m.images as string[];
     }
     if (m.tool_calls !== undefined) {
         if (!Array.isArray(m.tool_calls)) return { refused: "tool calls" };
