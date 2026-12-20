@@ -499,13 +499,13 @@ test("an ask raised after a hydrate from the stripped table has no site and no e
 const VALUE = "REALSECRET-4b1d-77";
 const SECRET_CELL = `token = "${VALUE}"\nr = ml.fetch("https://api.example/1")\nprint(r)`;
 
-test("a cell holding a registered value: no cell and no value in the stored JSON, and the live worker still checks the site", async () => {
+test("a cell holding a registered value: no cell and no value in the stored JSON, and its ask carries no site", async () => {
     _setRegistryForTest([{ name: "PLUG_PASSWORD", value: VALUE }]);
     const c = run();
     try {
+        // The offsets would be computed on the raw cell and boxed in a drawn copy whose length may differ, so none at all.
         const t = await raised(c, spanOf(SECRET_CELL, CALL), SECRET_CELL);
-        assert.ok(t.ask.site, "the in-memory cell checked the site");
-        assert.equal(t.ask.site.line, 2);
+        assert.equal(t.ask.site, undefined, "no site for a cell holding a registered value, even with the call's span exact");
         await flush();
         assert.equal("cell" in storedRow(c.runId, t.id), false, "no cell stored");
         assert.equal(JSON.stringify(session).includes(VALUE), false, "the value is nowhere in storage");
@@ -525,7 +525,7 @@ test("a cell with no registered value in it is stored as before, with a registry
     } finally { _setRegistryForTest([]); c.unhost(); await endTasks(c.runId); }
 });
 
-test("a registry not read yet stores no cell (fail closed), and the live site is still checked", async () => {
+test("a registry not read yet stores no cell (fail closed), and once it is read the cell is stored and the site kept", async () => {
     _coldRegistryForTest();
     const c = run();
     try {
@@ -536,5 +536,20 @@ test("a registry not read yet stores no cell (fail closed), and the live site is
         const r = await raised(c, { ...GOOD, call: "ml.fetch" }, CODE, t);
         assert.deepEqual(r.ask.site, GOOD);
         await settle(c, r);
+    } finally { _setRegistryForTest([]); c.unhost(); await endTasks(c.runId); }
+});
+
+test("an ask raised while the registry is not read yet carries no site, and one raised once it is read does", async () => {
+    _coldRegistryForTest();
+    const c = run();
+    try {
+        const t = task(c.runId, CODE);
+        const cold = await raised(c, { ...GOOD, call: "ml.fetch" }, CODE, t);
+        assert.equal(cold.ask.site, undefined, "a cold registry cannot say the cell holds no registered value");
+        await settle(c, cold);
+        _setRegistryForTest([]);
+        const read = await raised(c, { ...GOOD, call: "ml.fetch" }, CODE, t);
+        assert.deepEqual(read.ask.site, GOOD, "positive control: read, the same call's site is kept");
+        await settle(c, read);
     } finally { _setRegistryForTest([]); c.unhost(); await endTasks(c.runId); }
 });
