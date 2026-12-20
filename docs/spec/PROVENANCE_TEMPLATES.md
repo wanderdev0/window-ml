@@ -962,18 +962,21 @@ is a grammar change; the alternative forms are open ([Open](#open)).
 - The embed checks and draws against the copy the compile read: the fuller capture the step's pointer keeps from its
   Out render (`capture`, else `stdout`, else an exec's returned `value`, kept up to `UI_OUT_CAP` and scrubbed as the
   cell's copy is; `fullerOutCopy`) where it is longer than the result, never the model's cut. An output longer than
-  the model's 500 characters therefore compiles and draws, and compile and draw cannot read different copies. A step
-  without that copy (a tool that keeps none, a session saved before it) falls back to its result as before; past the
-  model's cut that is the output drawn as itself, with the line that its saved copy is not one whole JSON value.
+  the model's 500 characters therefore compiles and draws, and compile and draw cannot read different copies. Both
+  read it without the notes the worker writes to the model alone (`withoutModelNotes`), so a result of JSON and such a
+  note binds and draws as the JSON. A step without that copy (a tool that keeps none, a session saved before it) falls
+  back to its result as before; past the model's cut that is the output drawn as itself, with the line that its saved
+  copy is not one whole JSON value.
 - Until the table binding lands (slice 3), a view binds an output of at most 12000 characters (`UI_OUT_CAP`), the
   copy the embed draws against. `compile_view` refuses a longer one with `@tool:<id> is longer than a view draws
   (12000 chars); compile a view over a smaller output`, the figure taken from the constant. `ml.view.compile` does not
   refuse it yet: its red-team rows compile larger values to reach the walk's caps.
-- The bare form `![caption](@view:<view-id>)` names the view alone. It is found as the `| view:` form's id is, from
-  a record of this run only, and drawn over the output the record names, as if the embed had cited it. An id no step
-  of this run minted (unknown, forged, another run's, another session's) draws the not-in-session line; a record
-  whose output is no longer in the run draws as an unresolved citation. Both forms count toward the same
-  `VIEW_EMBEDS_PER_ANSWER`. Inside code, inside a link's text, or mixed with `| view:`, it stays prose.
+- The bare form `![caption](@view:<view-id>)` names the view alone. It is found as the `| view:` form's id is, from a
+  record of this run only, and drawn over the output the record names, as if the embed had cited it. An id no step of
+  this run minted (unknown, forged, another run's, another session's) draws the not-in-session line; a record whose
+  output is no longer in the run draws as an unresolved citation. Both forms count toward the same
+  `VIEW_EMBEDS_PER_ANSWER`. Inside code, inside a link's text, inside an image's alt text, or mixed with `| view:`, it
+  stays prose; so does a `| view:` embed inside a link's text or an image's alt text.
 - `compile_view` takes `@tool:<tool name>` for that tool's latest output, resolved as `TokenStore` resolves the
   alias. The record keeps the resolved `@tool:<id>`, never the name, so a later output of the same tool does not
   change what an existing view draws. `ml.view.compile` takes an id only.

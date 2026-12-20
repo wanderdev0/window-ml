@@ -241,15 +241,15 @@ function TokenRef({ seg, run, scope, standalone, viewAt }: { seg: Extract<Answer
 /**
  * The text a `| view:` embed checks and draws a view against: the fuller Out copy the step's pointer holds
  * ({@link fullerOutCopy}, kept up to UI_OUT_CAP and scrubbed as the cell's is) where it is longer than the result,
- * else the result as before: the same text the view was compiled over.
+ * else the result, either without the notes written to the model alone ({@link withoutModelNotes}): the same text the
+ * view was compiled over.
  * @param {AgentStep} step The cited step.
  * @returns {string} The saved copy.
  */
 export function viewSavedCopy(step: AgentStep): string {
     const d = step.renderOut;
     const full = fullerOutCopy(d);
-    if (full !== undefined && full.length > (step.result ?? "").length) return full;
-    return d?.type === "python-out" ? (step.result ?? "") : withoutModelNotes(step.result ?? "");
+    return withoutModelNotes(full !== undefined && full.length > (step.result ?? "").length ? full : (step.result ?? ""));
 }
 
 /** A BARE view embed, `![caption](@view:<id>)`: the view's record from this run's steps, under the same check the `| view:`

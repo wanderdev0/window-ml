@@ -39,7 +39,10 @@ const isHex6 = (s: string): boolean => isTokenShape(s);
 const badViewForm = (m: RegExpMatchArray): boolean =>
     m[5] !== undefined && (m[1] !== "!" || m[4] === "in" || !isHex6(m[3]) || !isTokenValid(m[5]));
 /** Whether a match is the bare view form written as one: an embed with a well-formed view id. */
-const bareView = (m: RegExpMatchArray): boolean => m[7] !== undefined && m[1] === "!" && isTokenValid(m[7]);
+const bareView = (m: RegExpMatchArray): boolean => m[7] !== undefined && m[1] === "!" && isTokenValid(m[7]) && !nestedLabel(m);
+/** Whether a match began at an OUTER bracket, so its "label" holds another embed's opening (`![see ![x](@view:<id>)](a.png)`):
+ *  a view embed inside an image's alt text or a link's text is mentioned there, not placed, and stays prose. */
+const nestedLabel = (m: RegExpMatchArray): boolean => m[2].includes("[");
 
 /** The character ranges of markdown CODE — fenced blocks and inline `` ` `` spans.
  *
@@ -111,7 +114,7 @@ export function splitAnswer(md: string, isAlias?: (name: string) => boolean): An
         }
         // A view embed names the output by its minted id, as an embed of its result, and the view by a well-formed id:
         // anything else written with `| view:` is not a token (an alias, `:in`, the link form, a bad check character).
-        if (badViewForm(m)) continue;
+        if (badViewForm(m) || (m[5] !== undefined && nestedLabel(m))) continue;
         // A non-hex id is only a token when the caller confirms it's a real tool that ran — otherwise leave the
         // whole span as ordinary markdown (don't advance `last`, so it flows into the surrounding prose verbatim).
         if (!isHex6(id) && !(isAlias?.(id))) continue;

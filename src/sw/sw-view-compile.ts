@@ -9,6 +9,7 @@
 // no state. The value is faked before level 2 reads it, as code's pointer reads are (ruling 133), so a key the answer
 // lists is never a registered value. A run's code reaches it through `ml.view.compile` in an isolated exec (slice 1, PR 4).
 
+import { withoutModelNotes } from "../sidebar/transcript/model-notes";
 import type { TokenValue } from "../pointers/token-pipe";
 import { isTokenShape, TOOL_NAME_SRC } from "../pointers/token-id";
 import { UI_OUT_CAP } from "../contract/contract-chat";
@@ -88,7 +89,8 @@ export async function resolveHandle(handle: string, held: HeldValues): Promise<{
     if (p.value) {
         try { text = await held.readStored(p.value); }
         catch { return { error: unknownHandle(handle) }; }
-    } else text = p.full ?? p.out;
+    // Without the notes written to the model alone, as the embed draws it: compile and draw read one text.
+    } else text = withoutModelNotes(p.full ?? p.out);
     // Past the panel's copy (UI_OUT_CAP), the embed would have no whole value to draw against.
     if (held.bounded && text.length > UI_OUT_CAP) return { error: viewTooLong(handle) };
     let value: unknown;
