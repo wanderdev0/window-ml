@@ -1479,8 +1479,9 @@ and changes nothing.
 **Status: DECIDED, not built.** Two gaps the wiring left, found by e4's rows on #2549: an ask the cell raised before it
 detached, and an `ml.sh` call it makes between turns. Shane decided the first (the ask moves to the deck) and that a
 Stop ends the turn, never background work; the coordinator ruled the rest. The async lane builds both, (A) first, each
-after e4's row list is with the coordinator; for (B) e4's rows are live before it merges. No model-read text changes in
-either: every answer a cell's call gets is one that exists today.
+after e4's row list is with the coordinator; for both, e4's rows are live before the build PR merges ((A) changes who can
+answer an ask and under which key, (B) is a shell call with no turn live). No model-read text changes in either: every
+answer a cell's call gets is one that exists today.
 
 #### (A) An ask still waiting when its cell detaches moves to the deck
 
