@@ -10,6 +10,7 @@
 // turns (about 65 s idle) loses neither a parked result nor the knowledge that a cell still runs: `hydrateTasks` rebuilds
 // the table from it, and the executor's end, told by its own message (`PY_DONE`), settles the rebuilt row.
 
+import { askSiteOf } from "../ask-site";
 import { defineState } from "../state-registry";
 import { DEFAULT_CONFIG } from "../contract/contract-config";
 import { tableOf } from "../table/table-data";
@@ -654,7 +655,10 @@ function storedAsk(x: unknown, taskId: string): StepAsk | null {
     if (typeof a.id !== "string" || !/^a[0-9a-f]{24}$/.test(a.id) || typeof a.kind !== "string" || a.state !== "pending") return null;
     if (!a.facts || typeof a.facts !== "object" || typeof a.raisedAt !== "number" || typeof a.expiresAt !== "number") return null;
     if (!a.task || typeof a.task !== "object" || a.task.id !== taskId) return null;
-    return a as StepAsk;
+    // Its site is display only and checked against no code here: only its shape is held, so a forged value shows nothing.
+    const { site: raw, ...rest } = a as StepAsk;
+    const site = askSiteOf(raw);
+    return (site ? { ...rest, site } : rest) as StepAsk;
 }
 
 async function readBack(runId: string): Promise<void> {

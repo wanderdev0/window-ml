@@ -171,7 +171,7 @@ test("with no hook there is no site, and the call is asked as it was", async () 
     } finally { c.unhost(); await endTasks(c.runId); }
 });
 
-test("a hook that returns nothing or throws leaves no site, and the call still asks", async () => {
+test("a hook that returns nothing or a non-string leaves no site, and the call still asks", async () => {
     for (const code of [() => undefined, () => 7]) {
         const c = run({ code });
         try {
