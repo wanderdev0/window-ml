@@ -158,6 +158,18 @@ test("the arguments are the faked copy, cut with the existing '… (N more chars
     assert.equal(small.fullLabel, undefined, "nothing was cut, nothing to show");
 });
 
+test("page-written arguments in the full view stay text: the rows carry them as a string to draw in a text node, and the card file puts them in <code>", async () => {
+    const { S } = await load();
+    const evil = "<img src=x onerror=alert(1)> **b** [l](window-ml:settings/extension/permissions) " + "x".repeat(7000);
+    const args = S.pageCardLines(await built({ note: evil })).find((l) => l.key === "args");
+    assert.equal(typeof args.full, "string");
+    assert.ok(args.full.includes("<img src=x"), "kept as the page wrote it, not rewritten into markup");
+    const fs = await import("node:fs");
+    const src = fs.readFileSync(new URL("../src/sidebar/transcript/page-ask-card.tsx", import.meta.url), "utf8");
+    assert.match(src, /<code>\{l\.full\}<\/code>/);
+    assert.match(src, /<code>\{l\.shown\}<\/code>/);
+});
+
 // --- the reason ---
 
 test("with no policy matched the card says so; a broken or lapsed policy reuses askWhyOf's own line", async () => {
@@ -323,6 +335,16 @@ test("the phone's copy draws the same rows as plain text, and an event with no p
     const phone = S.withHubPageAsks({ kind: "agent-step", asks: [pageAsk(f)] }).asks[0].facts;
     const rows = S.pageCardLines(phone);
     assert.deepEqual(rows.map((l) => l.key), ["origin", "tool", "args", "secret", "why"]);
+});
+
+test("on the phone a secret's name is a sentence: '<NAME>: the page gets a stand-in, never the value.', the name drawn as text", async () => {
+    const { S } = await load();
+    const phone = S.withHubPageAsks({ kind: "agent-step", asks: [pageAsk(await built({ token: VALUE }))] }).asks[0].facts;
+    const line = S.pageCardLines(phone).find((l) => l.key === "secret");
+    assert.equal(joined(line), "GITHUB_TOKEN: the page gets a stand-in, never the value.");
+    assert.deepEqual(line.parts.filter((p) => p.page).map((p) => p.text), ["GITHUB_TOKEN"]);
+    const odd = S.pageCardLines({ secrets: ["<b>N</b>"] }).find((l) => l.key === "secret");
+    assert.equal(joined(odd), "<b>N</b>: the page gets a stand-in, never the value.");
 });
 
 test("a page ask whose facts are not the builder's shape reaches the phone as nothing it can draw, never as the page's words", async () => {
