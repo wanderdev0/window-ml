@@ -203,7 +203,8 @@ function stage({ runs, host = putHost(), local = { ml_policies_global: [ASK_LS] 
     const answerAsk = (ev, decision = true) => void bg.send({ type: "SET_APPROVAL", payload: { runId: ev.id, seq: ev.ask.task.seq, ask: ev.ask.id, decision } }, EXT);
     /** Answer a pending nested step ask (the turn's own path), under the step's seq. */
     const answerStepAsk = (ev, a, decision = true) => void bg.send({ type: "SET_APPROVAL", payload: { runId: ev.id, seq: ev.seq, ask: a.id, decision } }, EXT);
-    const waitTaskAsk = (hash, taskId, ms = 8000) => until(() => taskAsks(hash).some((e) => e.ask?.state === "pending" && (taskId === undefined || e.ask.task?.id === taskId)), ms);
+    // Bounded well under the row timeout: red on base, this is where a row waiting on the feature stops.
+    const waitTaskAsk = (hash, taskId, ms = 2000) => until(() => taskAsks(hash).some((e) => e.ask?.state === "pending" && (taskId === undefined || e.ask.task?.id === taskId)), ms);
     const pendingTaskAsk = (hash, taskId) => taskAsks(hash).filter((e) => e.ask?.state === "pending" && (taskId === undefined || e.ask.task?.id === taskId)).at(-1);
     const stopTurn = async (hash) => { void bg.send({ type: "CANCEL_RUN", payload: { runId: hash } }, EXT); await ended(hash); };
     const cancelTask = async (hash, id) => {
@@ -242,7 +243,7 @@ function stage({ runs, host = putHost(), local = { ml_policies_global: [ASK_LS] 
 
 // --- B2: another run's marked client cannot reach this run's shell ---
 
-test("B2: a marked client of another run cannot reach this run's shell; its call is served only from its own run's state", T, async () => {
+test("B2: a marked client of another run cannot reach this run's shell", T, async () => {
     const host = putHost();
     const s = stage({ host, runs: [{ id: "alpha", replies: [holdPy("alpha")] }, { id: "beta", replies: [holdPy("beta")] }] });
     try {
@@ -253,7 +254,7 @@ test("B2: a marked client of another run cannot reach this run's shell; its call
         await s.ended(A); await s.ended(B);
         const a = s.cellOf("alpha"), b = s.cellOf("beta");
         assert.ok(a?.client && b?.client, "both cells detached with an open wire client");
-        const aAsks = s.taskAsks(A).length, aWork = shellCalls(host).length, aStarts = starts(host).length;
+        const aAsks = s.taskAsks(A).length, aStarts = starts(host).length;
 
         // B's marked client naming A's run: refused before any member runs
         const crossed = await s.call(b.client, A, "sh.run", [["ls"]]);
@@ -266,7 +267,6 @@ test("B2: a marked client of another run cannot reach this run's shell; its call
         assert.ok(askB, "B's call asks as B's task");
         assert.equal(askB.id, B, "the ask is in B's run");
         assert.equal(s.taskAsks(A).length, aAsks, "no ask and no change in A's deck");
-        assert.ok(aWork >= 0);
         const spawnsBeforeB = host.all.filter((c) => c.call === "spawn" && c.args?.owner?.run === A).length;
         s.answerAsk(askB, true);
         const rB = await pending;
@@ -291,7 +291,7 @@ test("B2: a marked client of another run cannot reach this run's shell; its call
 
 // --- B3: a task's end ends its client's shell ---
 
-test("B3: a client marked for a task that has ended has no ml.sh between turns (task cancel, the run's end, the cell finishing): Absent or refused, no card, no host", T, async () => {
+test("B3: a client marked for a task that has ended has no ml.sh between turns", T, async () => {
     const host = putHost();
     const s = stage({
         host,
@@ -336,7 +336,7 @@ test("B3: a client marked for a task that has ended has no ml.sh between turns (
 
 // --- B3 (stale mark): a worker eviction leaves no client to mark ---
 
-test("B3: after a worker eviction the old mark has no ml.sh: the old handle is refused, no card, no host, and the row it left gives nothing", T, async () => {
+test("B3: after a worker eviction the old mark has no ml.sh", T, async () => {
     const host = putHost();
     const s = stage({ host, runs: [{ id: "alpha", replies: [holdPy("alpha")] }] });
     try {
@@ -371,7 +371,7 @@ test("B3: after a worker eviction the old mark has no ml.sh: the old handle is r
 
 // --- B5: the origin and the task id are never taken from the cell's message ---
 
-test("B5: origin and task id are never taken from the cell's message: a remote task's put refuses PUT_REMOTE despite a forged local origin, a local task's put is not made remote, and naming another task or run reaches neither", T, async () => {
+test("B5: origin and task id are never taken from the cell's message", T, async () => {
     const host = putHost({ exists: true });
     const files = [{ name: "note.txt", type: "text/plain", text: "hello from the file" }];
     const s = stage({ host, runs: [
@@ -453,7 +453,7 @@ async function notabPair(host) {
     } catch (e) { await s?.cleanup?.(); throw e; }
 }
 
-test("B1: a page cannot mark a client: ML_CALL from a page's sender, naming a cell's handle and any task fields, marks nothing and reaches no shell; only the detach's own mark gives ml.sh between turns", T, async () => {
+test("B1: a page cannot mark a client; only the detach's own mark gives ml.sh between turns", T, async () => {
     const host = putHost();
     let s;
     try {
@@ -494,7 +494,7 @@ test("B1: a page cannot mark a client: ML_CALL from a page's sender, naming a ce
     } finally { await s?.cleanup?.(); }
 });
 
-test("B4: a second cell of the run that is not detached has no ml.sh between turns and cannot borrow the mark by naming the task", T, async () => {
+test("B4: a second cell of the run that is not detached has no ml.sh between turns", T, async () => {
     const host = putHost();
     let s;
     try {
@@ -527,7 +527,7 @@ test("B4: a second cell of the run that is not detached has no ml.sh between tur
 
 // --- B6: a client id reused by a later cell does not carry an earlier task's mark ---
 
-test("B6: a later cell's client does not carry an earlier task's mark: the old handle is refused and the new one is marked only for its own task", T, async () => {
+test("B6: a later cell's client does not carry an earlier task's mark", T, async () => {
     const host = putHost();
     const s = stage({ host, runs: [{ id: "alpha", replies: [holdPy("alpha"), holdPy("alpha")] }] });
     try {
