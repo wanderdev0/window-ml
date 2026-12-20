@@ -13,7 +13,7 @@ import { ComponentTile, CustomTile, calls, entryLog, entryPoints, statusKey, sta
 import { installServices } from "../sidebar/services";
 import { installTooltipLayer } from "../sidebar/tooltip-layer";
 import { CursorTipLayer } from "../sidebar/ui-kit";
-import { initThemeStyle } from "../sidebar/prefs";
+import { applyTheme, initThemeStyle, pageTheme } from "../sidebar/prefs";
 import { markdown } from "../sidebar/format";
 import { Disclosure } from "../sidebar/disclosure";
 import { TimeChart } from "../sidebar/settings/time-chart";
@@ -93,17 +93,13 @@ function unmountTipLayer(): void {
     host.remove();
 }
 
-/** The theme on `<html>`, and the calm view through the chat page's own switch. */
+/** The theme, through the extension's own switch (`pageTheme` + `applyTheme`, prefs.ts): it sets `data-theme` AND the code theme's
+ *  stylesheet and `--code-bg`/`--code-fg`, which code blocks paint with, and follows the OS in "system". Setting `data-theme`
+ *  alone left code blocks on the light code theme under a dark gallery. */
 function useSurface(s: GalleryState): void {
     useEffect(() => {
-        const apply = () => {
-            const dark = s.theme === "dark" || (s.theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
-            document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-        };
-        apply();
-        const mq = matchMedia("(prefers-color-scheme: dark)");
-        mq.addEventListener("change", apply);
-        return () => mq.removeEventListener("change", apply);
+        pageTheme.value = s.theme;
+        applyTheme();
     }, [s.theme]);
     useEffect(() => { setCalm(s.view === "calm"); }, [s.view]);
     // Leaving an item (or its variant) takes down what its flow mounted at page level.

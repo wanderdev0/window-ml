@@ -4,6 +4,7 @@
 // shared contract types.
 import { inTabOrder, pageHashFor, tabOriginOf, WORKER_RUN_REFUSED } from "./sw/page-session-map";
 import { mapPageEvent, pageSessionKey } from "./session/page-session-key";
+import { storedSessionOf } from "./session/stored-session-shape";
 import { HASH_RE } from "./contract/contract-run";
 import { PageGone, forgetPageBuilt, forgetPageBuiltTab, movePageBuiltTab, notePageBuilt, pageBuilder } from "./sw/page-route";
 import { dropAllLocalTools, localToolTexts } from "./sw/sw-local-tools";
@@ -92,6 +93,7 @@ import { pythonPrewarm, pythonExec, pythonInterrupt, relayPyStdout, deletePython
 import { focusLineFor } from "./sw/sw-focus";
 import { chatHashFor, openChatPage } from "./sw/sw-open-chat";
 import { eventSession, pageMayWrite, withoutPageWhy, WORKER_ONLY_KINDS, type WorkerClaim } from "./event-admission";   // what a page may add to a session the worker speaks for
+import { withoutStepEdits } from "./session/step-edits";   // a page's dump carries no step's `edits`
 import { fetchUrlFor, pageFetchCaller } from "./sw/sw-fetch-url";
 import { watchRedirects } from "./sw/sw-redirects";
 import { fetchImageDataUrl } from "./sw/sw-image-fetch";
@@ -1513,7 +1515,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
                 capturedAt: Date.now(),
                 tabId: tabId ?? null,
                 // Nor a start card's notice: it names the ask a decision is keyed by, which is the person's to answer.
-                debug: tabId != null ? await pageDebugDump(tabId, sender.origin) : [],
+                // Nor a step's `edits`, the person's diff rows of their files (step-edits.ts): a page gets nothing of them.
+                debug: tabId != null ? (await pageDebugDump(tabId, sender.origin)).map(withoutStepEdits) : [],
                 frames: recentFrames(),
                 stream: resourceStreamStatus(),
                 ps: await listLoadedModels().catch(() => null),
@@ -1715,8 +1718,12 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         if (typeof hash !== "string" || !HASH_RE.test(hash)) { sendResponse({ error: SESSION_HASH_REFUSED }); return; }
         const key = storedSessionKey(sender, hash);
         if ("refused" in key) { sendResponse({ error: key.refused }); return; }
+        // The record is REBUILT from its own fields, each checked: a page never stores a key the worker reads back as
+        // its own (a chat's held files, its scrub line, its tool sequence), and a field that does not check refuses the save.
+        const shaped = storedSessionOf(hash, session);
+        if ("refused" in shaped) { sendResponse({ error: shaped.refused }); return; }
         key.key
-            .then((k) => saveChatSession(k, session))
+            .then((k) => saveChatSession(k, shaped.session))
             .then(() => sendResponse({ data: true }))
             .catch(err => sendResponse({ error: err.message }));
         return true;

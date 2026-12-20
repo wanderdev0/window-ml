@@ -42,6 +42,7 @@ export function agentHiddenWhy(hasTool?: (name: string) => boolean): Map<string,
         ["ready", "ml.ready is the console's promise that window.ml has loaded; "
             + "a run has always loaded, so it is not in your reference."],
         ["pythonExec", `ml.pythonExec is the console's method for Python, not in your reference: ${py}.`],
+        ["offerTools", "ml.offerTools is for a site's own script, not for your code; it is not in your reference."],
     ]);
 }
 

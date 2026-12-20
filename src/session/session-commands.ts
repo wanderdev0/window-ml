@@ -20,6 +20,7 @@ import type { Command, CommandError, CommandFrom, CommandResult, CommandType, Fi
 import type { SessionIndex } from "./session-index";
 import { capTitle } from "./session-title";
 import { fitEvent, hubEventBudget, jsonBytes } from "./fit-event";
+import { withoutStepEdits } from "./step-edits";
 import { approvalKey } from "../approval-key";
 import { ImagesRefused, VISION_UNKNOWN_REFUSAL } from "../image-gate";
 import { holdsShownMarker } from "../secret-scrub";
@@ -417,13 +418,15 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         const kept = deps.runPolicyLabels?.(hash) ?? [];
         // An archive took its run policies (POLICIES.md, "Scopes"): said here, never silent.
         const lost = deps.archivedPolicyLoss?.(hash);
+        const fromUrl = (deps.shownRow ? deps.shownRow(summary) : summary).page?.url;
         const dropped: string[] = [...RESUME_DROPS, ...(lost ? [`its run policies, removed when the session was archived (${new Date(lost.at).toISOString()}): ${lost.labels.join("; ")}`] : [])];
         deps.noteResumed(hash, tabId, {
             // ONE resume, not one session: the index de-duplicates a note by its id, because two surfaces can
             // report the same resume, and a session resumed twice would otherwise show one divider for both.
             id: `${hash}-r${at}`,
             ...(url ? { url } : {}),
-            ...(summary.page?.url ? { fromUrl: summary.page.url } : {}),
+            // The page as the row is sent, so a resume never names one privacy mode is holding back.
+            ...(fromUrl ? { fromUrl } : {}),
             afterMs: Math.max(0, at - summary.lastTs),
             dropped,
             ...(kept.length ? { kept } : {}),
@@ -465,6 +468,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const epoch = deps.index.epochOf(s.id.hash);
             let first = Math.max(base, end - limit);
             let events = all.slice(first - base, end - base);
+            // A step's `edits` (the person's diff rows) never cross to a hub, on either branch below; a local reader keeps them.
+            if (from?.via === "hub") events = events.map(withoutStepEdits);
             // OVER A HUB, the page is cut by BYTES as well: a page of screenshots is tens of megabytes, and an answer
             // over the hub's limit would be refused whole. Each event is fitted to the live stream's budget, so its
             // copy here is the one the live stream sent; then whole events are packed, newest first, until the next

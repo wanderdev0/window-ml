@@ -274,9 +274,12 @@ test("a site's own tool (no builtin name) keeps its descriptor across the hand-o
 // --- a turn with no hand-over is byte-identical to main's ---
 
 const normalize = (bodies) => plain(bodies).map((b) => {
-    // Run to run: the request hint's session and request ids, and the page context's clock line.
+    // Run to run and machine to machine: the request hint's session and request ids, and the page context's clock
+    // and locale lines (the locale is the host's ICU default; the golden was generated on an en-US machine).
     if (b.hint) { delete b.hint.session; delete b.hint.request; }
-    for (const m of b.messages) if (typeof m.content === "string") m.content = m.content.replace(/Now: [^\n]*/g, "Now: <time>");
+    for (const m of b.messages) if (typeof m.content === "string") {
+        m.content = m.content.replace(/Now: [^\n]*/g, "Now: <time>").replace(/^Locale: [^\n]+$/gm, "Locale: <locale>");
+    }
     return b;
 });
 const GOLDEN_SITE = "https://site.example/app";
@@ -328,16 +331,18 @@ async function goldenPerson(loadBackground, jsonResponse) {
 
 test("a page-built run's two requests with no hand-over equal main's byte for byte (tools and messages)", T, async () => {
     const got = normalize(await goldenPageBuilt(loadBackground, jsonResponse));
+    const want = normalize(GOLDEN.pageBuilt);
     assert.equal(got.length, 2, "two requests");
-    assert.deepEqual(got, GOLDEN.pageBuilt);
-    assert.equal(JSON.stringify(got), JSON.stringify(GOLDEN.pageBuilt));
+    assert.deepEqual(got, want);
+    assert.equal(JSON.stringify(got), JSON.stringify(want));
 });
 
 test("a run the worker built for the person: its two requests with no hand-over equal main's byte for byte", T, async () => {
     const got = normalize(await goldenPerson(loadBackground, jsonResponse));
+    const want = normalize(GOLDEN.person);
     assert.equal(got.length, 2, "two requests");
-    assert.deepEqual(got, GOLDEN.person);
-    assert.equal(JSON.stringify(got), JSON.stringify(GOLDEN.person));
+    assert.deepEqual(got, want);
+    assert.equal(JSON.stringify(got), JSON.stringify(want));
 });
 
 // --- the agent-config re-emit ---

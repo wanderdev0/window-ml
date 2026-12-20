@@ -1,6 +1,6 @@
 {
-  "commit": "cbb4d9aed922434304f3ff4d4ea1fcd5ef3e0cc1",
-  "extracted_at": "2026-11-09T10:02:05+00:00",
+  "commit": "c6f983f108b34d10243e08e91185c03a047126ba",
+  "extracted_at": "2026-12-20T08:14:07+00:00",
   "rows": [
     {
       "attrs": {
@@ -2467,7 +2467,7 @@
     }
   ],
   "source": {
-    "core": "pyodide-restricted-314.0.3-35bd1d69",
+    "core": "pyodide-restricted-314.0.3-c582a1f3",
     "probe": "probe.mjs core"
   }
 }

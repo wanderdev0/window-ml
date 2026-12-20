@@ -1496,16 +1496,124 @@ at cell start against the file at cell end.
   cell first touched them.
 - A hidden path is no part of the line, and nothing the line says depends on the size, order or existence of a path
   hidden as its bytes left it: at the drop the store keeps no before copy of such a path and counts none of its bytes;
-  at the close a path the rule hides now is left out before anything is read. A path hidden as its bytes left it but
-  visible at the close reads `no earlier copy`. One limit: a file visible as its bytes left it and hidden at the close
-  has no entry at all, though the cell changed it, and its kept copy still counts toward the cell's 8 MiB, so a
-  visible file may read the budget reason when the visible files alone fit. A hidden file's size is no secret from
+  at the close a path the rule hides now is left out before anything is read. The rule and the secrets are those at
+  the END of the close's reads: a file hidden at any point up to the end of them has no entry, and a value registered
+  at any point up to then is masked (the rows are masked with the forms from before the reads and after them). A path
+  hidden as its bytes left it but visible at the close reads `no earlier copy`. One limit: a file visible as its bytes
+  left it and hidden at the close, or during its reads, has no entry at all, though the cell changed it, and its kept
+  copy (or the bytes read before it was hidden) still counts toward the cell's 8 MiB, so a visible file may read the
+  budget reason when the visible files alone fit. A hidden file's size is no secret from
   the model (a listing shows it, with `hidden: true`), so this discloses nothing the listing does not.
 - A file whose only change is a registered secret value reads as edited, as the change is found on the real bytes;
   the value itself never shows, since both sides are masked before they are diffed.
-- The person gets a collapsed `edited 2 files` row on the step that opens to the diff, in the sidebar and both
-  exports. A binary file, one past a cap below, or one another open cell also wrote ("also changed by another cell")
-  shows its size before and after and that it changed, no diff and no hash.
+- The person gets a collapsed `edited 2 files` row under the step's Out that opens to each file's diff, in the sidebar
+  and both exports. Built (slice 3, `step-edits.ts`, `step-edits-row.tsx`): the rows ride the stored step as its own
+  optional field `edits`, absent when the cell changed nothing, never in the result. A file shown by its sizes only
+  says so and why, no diff and no hash; one another writer touched reads `also changed outside this cell`, the model
+  line's words. The cut is made once, when the step is stored, in masked-path order: at most 128 KiB of rows per step
+  (the UTF-8 bytes of their JSON, `STEP_EDITS_ROWS_MAX_BYTES`) and 2000 rows (`STEP_EDITS_ROWS_MAX`); a file whose
+  rows would cross either reads `diff too long to keep` with its sizes, and a later file that fits still keeps its
+  rows. At most 10 files keep their rows (`STEP_EDITS_ROW_FILES_MAX`), and 100 entries are stored
+  (`STEP_EDITS_ENTRIES_MAX`), the rest a count, `and N more`. The cut's time is spent once, in the worker as the
+  cell's result is shaped, before the step is stored: it serialises each file's rows to count their bytes, so it grows
+  with what the close handed over (under 0.04 ms for an ordinary edit, 1 to 12 ms for ten files of 400 long differing
+  lines; `notebooks/cell-edits/`). No reader pays it again.
+- Where the rows go. A model reads only the `[files:]` line, never the rows. A page gets nothing of `edits`: a page's
+  own event has the field removed where it is admitted (`event-admission.ts`), and a page's debug dump
+  (`ml.__events()`) strips it. A hub's wire strips it, live and in a backfill. This browser's session store, archive,
+  backup and sync folder keep it, as they keep the rest of the step. Diffs are not searchable in this slice: the
+  archive's search text skips a step's `edits`.
+- Two stated limits. The rows are a snapshot of what was visible at the close: a file a rule hides after the cell
+  keeps the rows it was stored with, and no reader filters them again. A leased cell that detached past its lease
+  has no rows: its step closed with the detach text, and the late result carries the line in its task's text only.
+- The extension's chat page draws the row through the transcript's shared step view; a session read through a hub
+  has none (the wire strips `edits`).
+
+#### Opening a changed file from its edits row (proposed 2026-12-20, Shane; NOT BUILT)
+
+A file name in a step's "edited N files" row ("A cell's edits as diffs", above; the `StepEditsRow` component) opens
+that file in the files panel ("The files panel", above) and shows a read-only preview of the file as it is now. The
+click opens a VIEW only: it reads, it never writes, and it starts no download, no reveal and nothing on the host.
+
+**What exists today** (main at 56e957c3; Chat Page's reading, 2026-12-20):
+
+- No route or message opens the files panel at a path. `setFilesOpen(true)` (files-panel.tsx) opens the panel; where
+  it points is `FilesPanel`'s local state (`loc`), moved only by its own `go(path)` (`tree.reveal`, then the view's
+  folder, then scroll into view in the tree).
+- No command reads a file's bytes for the panel (files-views.tsx's header says so; grid thumbnails wait on the same
+  command, "The files panel", above). A preview is a new runtime command and a new component, not a reuse.
+- The files panel lives only in the chat page's Dock (`dock.tsx`, panel id `files`). The DevTools panel's transcript
+  draws `StepEditsRow` too and has no files panel.
+
+**The gesture.** On a file name in the opened row: Cmd-click on macOS, Ctrl-click elsewhere, and Enter on the
+focused name (the name is already focusable, `tabIndex={0}`). A plain click keeps doing what it does today. The name
+is drawn as a link while the modifier is held, so the gesture is discoverable; its tip (`cursorTipPlain`, the path is
+outside text) gains one line saying what the gesture does. Double-click is not used: it selects the name's text.
+
+**What it does, by surface.**
+
+- The chat page: opens the files panel if closed (as its header button does: the panel still never opens by itself),
+  moves it to the file's folder and selects the file's row, then shows the preview beside or under the row. The panel's
+  location is lifted out of `FilesPanel`'s local state into a one-shot "go to" signal the panel consumes and answers
+  with its existing `go`, so there is one reveal, not two.
+- The DevTools panel and the overlay sidebar have no files panel; what the gesture does there is an open question
+  below. Fixed either way: it never opens a files view inside a web page; any address it opens carries the session and
+  the path only and opens a view only; and a page can neither produce that address nor have it opened for it.
+- A session read through a hub: the step carries no `edits` (the wire strips them, live and in a backfill), so there
+  is no row and no gesture.
+
+**The preview.**
+
+- The file AS IT IS NOW, labelled as such, read through the same reader as the model's reads: the hide rule and the
+  secret mask apply, so the preview never shows more than the model could read. It is not the cell's "after" side.
+- The entry's `path` is the name as `/files` shows it, masked. The preview opens the file the listing shows under that
+  name; a name that does not resolve to exactly one shown file opens nothing and says so.
+- Three states besides "shown", each with its own words:
+  - Changed since this cell. Decided on one quantity: the entry's `after` (the file's size in bytes at the cell's
+    close, real bytes) against the size the reader returns now. A different size: the file is shown with a line
+    saying it changed since this cell. The same size decides nothing (the entry keeps no hash or version), so no line
+    is drawn, never "unchanged". An entry with no `after` (the cell deleted the file) whose file exists now is shown
+    with a line saying the cell deleted it and it exists again.
+  - Deleted since: the reader finds no file where the entry has an `after`. Nothing shown, said so, no bytes read.
+  - Hidden now: the hide rule covers the path at the time of the gesture. Nothing read, nothing shown, said so: a
+    hidden file is listed by name and the browser never reads its bytes, "to preview, size or anything else" (item 3
+    of the files panel's menu rules, above).
+- Bounded: a preview reads at most a fixed byte count of the file's start and says when it stopped; a binary file shows
+  its kind and size only. Every figure shown is true or absent.
+- Drawn as text, or through a file-type renderer when one exists and the file parses ("File-type renderers", when that
+  section lands), with the same rendered/raw rule.
+- Drawn and dropped. Preview bytes never enter a run's context, a tool result, an export a model reads, a hub message
+  or a sync; nothing of them is stored.
+
+**The command.** A new read-only session-contract command (SESSION_CONTRACT.md, "Commands"; never a direct `chrome.*`
+or host call from `src/chat/`, item 2 of the same rules), `files.preview(sessionKey, path, max)`, answered by the
+runtime from its reader. `max` is the caller's request only: the runtime clamps it to its own bound, and the bound is
+the runtime's, never the caller's. It is judged from the SENDER, never from what the caller says, as the hide menu is:
+an extension page of this browser gets the preview; a hub client gets only shown names and no `detail`
+(files-menu.tsx), so the hub path refuses a preview until a ruling says what a sealed stream may carry of a file's
+bytes. A page never reaches it: it is not in `HANDLE_MAP` and no page-started type leads to it.
+
+**Download and Open in Finder** are later slices, each started only by the person, only in an extension page (Chat
+Page's standing rule: file open, download, preview and reveal only in secure surfaces and only by the user).
+
+- Download covers a file the session's own storage holds. It is an exit from the store that the read mask may not
+  cover, so its plan goes to the coordinator before any build, with the mask question stated: masked bytes or the
+  person's real bytes, and the say-so the person gets either way.
+- Open in Finder (reveal on the host's disk, for a mounted directory) goes through the process host and keeps its own
+  red-team session pass before it is built.
+
+**Red-team pass** (slice 2), written by a red-team session, not the builder: a page cannot start the preview, by
+message or by a forged sender; a hidden file's bytes are never read by a preview, including one hidden after the cell;
+the preview's text meets the secret mask; `max` past the runtime's bound reads the bound; the hub path refuses; the
+gesture on a name in a step that a page sent (no `edits`, stripped at admission) has nothing to open.
+
+**Slices.** (1) the "go to" signal and the gesture, with no preview (the panel at the file's row); (2) the preview
+command and component, with its red-team rows; (3) Download, after its plan is read; (4) Open in Finder, after its
+red-team pass.
+
+**Open question: the DevTools panel and the overlay sidebar.** (a) The gesture opens the chat page's view of the same
+session at that file, in a new extension tab. (b) It does nothing beyond the tip, which names where the file can be
+opened. Either way the fixed points under "What it does, by surface" hold.
 
 **To measure first** (the Pyodide lane, through the coordinator): route A's Stop latency during a blocked read, the
 cost of one round trip, an `os.walk` and an `import` over a mounted real workspace, opening a file of several GB

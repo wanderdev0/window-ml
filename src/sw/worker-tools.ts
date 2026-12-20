@@ -37,6 +37,7 @@ import { googleSheetCsvUrl, googleSheetId, isCurrentPage, typeFromExtension } fr
 import { cellEditsLine } from "./sw-cell-edits-line";
 import { runPython } from "./sw-python";
 import type { CellEdits } from "../session/cell-edits";
+import { stepEdits } from "../session/step-edits";
 import { leaseCell, pyKernelBusy, type PyDetached } from "./sw-python-task";
 import { markWireTask } from "./ml-wire-serve";
 import { workerVisionChat } from "./worker-vision";
@@ -655,6 +656,10 @@ function pythonShape(r: { data?: unknown; error?: string }, pyCall: RunCtx["pyCa
     // The cell's edits reach the model only as their line (masked paths, counts from the fakes); the rows stay out.
     const filesLine = cellEditsLine(edits);
     if (filesLine) extra.filesLine = filesLine;
+    // The person's rows of them, cut once here for the step's `edits` field; the tool puts them on the attached result
+    // only (a late result's task text carries the line alone).
+    const forStep = stepEdits(edits);
+    if (forStep) extra.stepEdits = forStep;
     // What the sandbox saw, the crop transform a cast projects through, and the document a cast mints its token in.
     if (shot) { extra.inputImage = shot.image; extra.imageDocument = shot.documentId; if (shot.imageBox) extra.imageBox = shot.imageBox; }
     if (res?.table) extra.resultTable = { ...res.table, ...(res.valueKey ? { value: res.valueKey } : {}) };

@@ -11,6 +11,7 @@
 import type { GeoBox, GeoMark, GeoOpaque, GeoPoint, GeoRect, GeoView, MarksReply, MintReply, SnapReply, CellReply, StitchBegin, StitchTile, TargetReply } from "../tools/vision-host";
 import { LEGEND_CAPS, LEGEND_NAME_MAX, LEGEND_TEXT_MAX, type LegendBoundary, type RegionLegend } from "../dom/legend";
 import { POINT_RE, BOX_RE } from "../util";
+import { maskThenCut } from "./sw-secret-registry";
 
 /** The ops a worker may ask a page, exactly the `Geometry` interface's members. */
 export const GEOMETRY_OPS = ["view", "target", "marks", "snap", "cell", "mint", "legend", "crossesText", "focus", "stitchBegin", "stitchTile", "stitchEnd"] as const;
@@ -65,8 +66,11 @@ const list = (v: unknown, cap: number): unknown[] => (Array.isArray(v) && v.leng
  *  every control character (C0, DEL, C1 with NEL), every format character (bidi overrides and isolates, zero-width
  *  joiners and spaces, the BOM) and the two Unicode line separators. */
 const CONTROL = /[\p{Cc}\p{Cf}\u2028\u2029]+/gu;
-/** Display text: a string, control and format characters folded to one space, cut to `cap`. */
-const text = (v: unknown, cap: number): string => (typeof v === "string" ? v.replace(CONTROL, " ").slice(0, cap) : no());
+/** Control and format characters folded to one space. */
+const fold = (s: string): string => s.replace(CONTROL, " ");
+/** Display text: a string, its registered values masked, control and format characters folded to one space, cut to
+ *  `cap` (`maskThenCut`). */
+const text = (v: unknown, cap: number): string => (typeof v === "string" ? maskThenCut(v, fold, cap) : no());
 /** A selector: a string with no control or format character and no backtick (the legend's own code quote), refused
  *  past its cap. Refused rather than folded: a changed selector is another selector. */
 const selector = (v: unknown): string => (typeof v === "string" && v.length <= TEXT_CAPS.selector && !/[\p{Cc}\p{Cf}\u2028\u2029`]/u.test(v) ? v : no());
