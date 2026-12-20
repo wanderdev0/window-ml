@@ -10,6 +10,7 @@
 import { CONSUMER_FIELDS, type FieldType, type PolicyTree, type TreeField } from "../readonly-exec/policy-lift";
 import { typeAt } from "../readonly-exec/policy-tree";
 import type { CommandSpec, FlagSpec, PrimarySpec, ProgramManifest } from "./program-manifest";
+import { manifestFor } from "./sh-call";
 
 /** Past this many atoms a tree's breadth is not derived and its proposal is refused (the plan's cap). */
 export const BREADTH_ATOM_CAP = 24;
@@ -276,10 +277,16 @@ export function deriveBreadth(tree: PolicyTree, manifests: Readonly<Record<strin
     const cwdOutside = may(tree, fix(EMPTY, [[["cwd", "inRoot"], false]]));
     const enumOf = (f: TreeField, vs: readonly (string | boolean | null)[]) => vs.filter((v) => may(tree, fix(EMPTY, [[f, v]])));
     const warnings: BreadthWarning[] = [];
-    for (const name of program.values) {
-        const m = manifests[name];
-        if (m) flagWarnings(tree, name, m.command, [], fix(EMPTY, [[["argv", 0], name]]), reach, warnings);
+    // A program is named by argv[0] or by program.path, a bare name or a path: the manifest is the one a call to it
+    // would be described by (sh-call.ts `manifestFor`, which reads the basename), never a second lookup.
+    const list = Object.values(manifests);
+    const pins: [TreeField, string][] = [...program.values.map((v): [TreeField, string] => [["argv", 0], v]), ...admittedOn(tree, ["program", "path"]).values.map((v): [TreeField, string] => [["program", "path"], v])];
+    for (const [field, value] of pins) {
+        const m = manifestFor([value], undefined, list);
+        if (m) flagWarnings(tree, m.program, m.command, [], fix(EMPTY, [[field, value]]), reach, warnings);
     }
+    const seen = new Set<string>();
+    for (let i = warnings.length - 1; i >= 0; i--) { const k = JSON.stringify(warnings[i]); if (seen.has(k)) warnings.splice(i, 1); else seen.add(k); }
     if (paths.outsideRoot) warnings.push({ kind: "outside-root", where: "paths" });
     if (cwdOutside) warnings.push({ kind: "outside-root", where: "cwd" });
     if (paths.secret) warnings.push({ kind: "secret-path" });
