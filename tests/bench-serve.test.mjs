@@ -100,6 +100,8 @@ test("the element check still fails a real stylesheet link or script src outside
     assert.match(elementsOnly(page(`<script src="https://cdn.example/x.js"></script>`)), LOADS_FROM_ELSEWHERE);
     assert.match(elementsOnly(page(`<script>const a = 1;</script><LINK href="https://cdn.example/x.css">`)), LOADS_FROM_ELSEWHERE);
     assert.match(elementsOnly(page(`<script type="module" src="./x.js">ignored</script>`)), LOADS_FROM_ELSEWHERE);
+    assert.match(elementsOnly(page(`<script>a</script><link href="https://cdn.example/x.css"><script>b</script>`)), LOADS_FROM_ELSEWHERE, "an element between two scripts is not inside either");
+    assert.match(elementsOnly(page(`<script>a<link href="https://cdn.example/x.css">`)), LOADS_FROM_ELSEWHERE, "an unclosed script hides nothing");
     assert.doesNotMatch(elementsOnly(page(`<script>const ex = "<Link href={h.url}>{h.name}</Link>";</script>`)), LOADS_FROM_ELSEWHERE);
 });
 
