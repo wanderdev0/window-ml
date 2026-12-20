@@ -5266,6 +5266,110 @@ test("a detached task's ask on the chat page draws Approve and Deny and no Deny-
     await page.close();
 });
 
+// The deck's count and arrows exist only at two or more cards, drawn in the shown card's top-right corner out of its flow
+// (task-ask-deck.tsx `DeckNav`, sidebar.css `.task-ask-deck-nav`): the second card's arrival moves nothing under the pointer.
+
+/** Raise detached task ask number `n` (1-based) on the session: the first also emits the step and result it hangs from. */
+async function raiseDeckAsk(page, n, taskId = `t${n}`) {
+    await page.evaluate(([k, n, taskId]) => {
+        const hash = k.split(":").pop();
+        const base = (m, extra) => ({ id: `${hash}-d${m}`, ts: Date.now() + m, save: true, session: { hash, turn: 1 }, ...extra });
+        const now = Date.now();
+        if (n === 1) {
+            globalThis.__chatFake.emit(k, base(1, { kind: "agent-step", step: 3, seq: 7, localStep: 2, tool: "python_exec", arguments: { code: "await ml.sh.run(['git', 'status'])" }, result: "detached: running as task t1", approval: "sandbox" }));
+            globalThis.__chatFake.emit(k, base(2, { kind: "agent-result", summary: "started it", steps: 3, hitCap: false }));
+        }
+        globalThis.__chatFake.emit(k, base(10 + n, { kind: "agent-task-ask", ask: {
+            id: `a00000000000000000000000${n}`, kind: "sh", facts: {
+                argv: ["git", "--no-pager", "status"], program: { path: "/usr/bin/git", inRoot: false }, cwd: { path: "/w/proj", inRoot: true },
+                env: { set: [], free: true }, secrets: [], paths: [], repo: { root: "/w/proj", reasons: [] }, repoConfigRunsCode: false,
+                effects: "unknown", described: false, why: ["the program's version was not reported"], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox",
+            }, state: "pending", raisedAt: now + n,
+            task: { id: taskId, step: 3, localStep: 2, seq: 6 + n, detachedAt: now - 60_000 }, expiresAt: now + 300_000,
+        } }));
+    }, [WAITING, n, taskId]);
+}
+/** The shown card's top edge and its Approve button's box, the two things that must not move when the count appears. */
+async function deckGeometry(page) {
+    const card = page.locator(".task-ask-deck .task-ask-card");
+    const ok = await card.locator(".appr-btn.yes").boundingBox();
+    const top = (await card.boundingBox()).y;
+    return { top, ok };
+}
+
+for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
+    test(`a detached task's second ask at ${name} draws the count without moving the card's top edge or the Approve button`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await raiseDeckAsk(page, 1);
+        const card = page.locator(".task-ask-deck .task-ask-card");
+        await expect(card).toHaveCount(1);
+        await expect(card.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+        await card.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(500);
+        const one = await deckGeometry(page);
+        await raiseDeckAsk(page, 2);
+        await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+        await page.waitForTimeout(500);
+        const two = await deckGeometry(page);
+        expect(Math.abs(two.top - one.top), "the card's top edge").toBeLessThanOrEqual(1);
+        for (const k of ["x", "y", "width", "height"]) expect(Math.abs(two.ok[k] - one.ok[k]), `Approve's ${k}`).toBeLessThanOrEqual(1);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+}
+
+test("at 320px with a long task id in the subline, the header text and the subline do not overlap the count and its arrows", async () => {
+    const { page, errors } = await open({ width: 320, height: 700 }, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    await raiseDeckAsk(page, 1, "a-very-long-task-label-" + "x".repeat(60));
+    await raiseDeckAsk(page, 2, "another-very-long-task-label-" + "y".repeat(60));
+    await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+    await page.waitForTimeout(500);
+    const boxes = await page.evaluate(() => {
+        const r = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
+        const head = document.querySelector(".task-ask-card > .appr-ask");
+        // The header's TEXT, not its padded box: a range over its contents.
+        const rg = document.createRange(); rg.selectNodeContents(head);
+        const lines = [...rg.getClientRects()].map((b) => ({ l: b.left, t: b.top, r: b.right, b: b.bottom }));
+        const sub = document.querySelector(".task-ask-card .task-ask-sub");
+        const srg = document.createRange(); srg.selectNodeContents(sub);
+        const subLines = [...srg.getClientRects()].map((b) => ({ l: b.left, t: b.top, r: b.right, b: b.bottom }));
+        return { lines: lines.concat(subLines), nav: r(document.querySelector(".task-ask-deck-nav")), count: r(document.querySelector(".task-ask-deck-count")) };
+    });
+    expect(boxes.lines.length, "the header has text boxes").toBeGreaterThan(0);
+    for (const n of [boxes.count, boxes.nav]) for (const t of boxes.lines) {
+        const overlap = t.l < n.r && n.l < t.r && t.t < n.b && n.t < t.b;
+        expect(overlap, `header text ${JSON.stringify(t)} vs ${JSON.stringify(n)}`).toBe(false);
+    }
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("a detached task's deck at two cards has Tab-reachable arrows and a named count, and at one card neither is in the DOM", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    await raiseDeckAsk(page, 1);
+    await expect(page.locator(".task-ask-deck .task-ask-card")).toHaveCount(1);
+    await expect(page.locator(".task-ask-deck-prev, .task-ask-deck-next, .task-ask-deck-count"), "m = 1: no arrows, no count").toHaveCount(0);
+    await raiseDeckAsk(page, 2);
+    const count = page.locator(".task-ask-deck-count");
+    await expect(count).toHaveText("1 of 2");
+    expect(await count.getAttribute("aria-hidden"), "the count is not hidden from assistive technology").toBeNull();
+    expect((await count.textContent()).trim(), "its name is its text").toBe("1 of 2");
+    const next = page.getByRole("button", { name: "Next call waiting" });
+    const prev = page.getByRole("button", { name: "Previous call waiting" });
+    await expect(prev).toBeDisabled();
+    await expect(next).toBeEnabled();
+    for (const b of [prev, next]) expect(await b.getAttribute("tabindex"), "a real tab stop").not.toBe("-1");
+    // The nav sits in the card's header, before its buttons in the DOM: from the deck region, one Tab skips the disabled previous arrow and lands on next; no fallback.
+    await page.locator(".task-ask-deck").focus();
+    await page.keyboard.press("Tab");
+    const reached = await next.evaluate((el) => el === document.activeElement);
+    expect(reached, "the next arrow takes focus").toBe(true);
+    await page.keyboard.press("Enter");
+    await expect(count).toHaveText("2 of 2");
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
 // --- a python_exec step's "edited N files" row on the chat page (FILE_ATTACHMENTS.md, "A cell's edits as diffs") ---
 // The chat page renders the transcript through the panel's own step view (DetailView → ToolStep → StepEditsRow), so a step
 // carrying `edits` draws the row here as in the sidebar. The fake host hands the store what a LOCAL reader gets, `edits`
