@@ -24,8 +24,9 @@ import { fetchKey, hostHasTrailingDot, policyHost } from "../fetch-canon";
  *  `ml.sh` (docs/spec/SHELL.md), whose facts its own consumer builds. `setting` is `change_setting`
  *  (docs/spec/MODEL_SETTINGS.md): an `allow` frees only an ordinary key's change, never a guarded one. `files` is a
  *  hiding rule (POLICIES.md, "Hiding files", ruling 34): its effect is `hide` or `show` and its source a path or a glob,
- *  never a script, so `judgeCall` never evaluates it; `filesHideEntries` reads it. */
-export type PolicyConsumer = "fetch" | "sh" | "act" | "setting" | "files";
+ *  never a script, so `judgeCall` never evaluates it; `filesHideEntries` reads it. `page` is a tool a page offers a run
+ *  (docs/spec/FUNCTION_SURFACE.md): judged on the origin, the tool, its descriptor hash and its arguments, and never freed by the built-in default. */
+export type PolicyConsumer = "fetch" | "sh" | "act" | "setting" | "files" | "page";
 
 /** Where a policy came from: written by the person, added by answering an approval card, or proposed by the model and
  *  approved by the person on its own card (`propose_policy`). */
@@ -760,6 +761,50 @@ export function actFacts(url: string, action: "click" | "type", element: ActElem
     try { former = new URL(url).hostname.toLowerCase(); } catch { /* no host */ }
     if (former !== facts.host) Object.defineProperty(facts, FORMER_FACTS, { value: [{ ...facts, host: former }] });
     return facts;
+}
+
+/** The facts of one call to a tool a page offered: who offered it, which tool, the hash of its descriptor, and the arguments the model sent. */
+export interface PageToolFacts extends Record<string, unknown> {
+    kind: "page";
+    origin: string;
+    tool: string;
+    descriptor: string;
+    args: unknown;
+    effects: "unknown";
+}
+
+/**
+ * The facts of a call to a tool a page offered (docs/spec/FUNCTION_SURFACE.md, "The ask"). Its effects are `unknown`: no free tier frees it.
+ * @param origin the origin that offered the tool: the worker's own reading of the sender, never a field the page said
+ * @param tool the tool's name
+ * @param descriptor its {@link pageToolDescriptor}: the hash over the description and parameters the person was shown and the model was sent
+ * @param args the arguments, held as a JSON copy
+ * @returns the facts, or null when there is no descriptor or the arguments are not JSON data (the call then asks)
+ */
+export function pageToolFacts(origin: string, tool: string, descriptor: string | null, args: unknown): PageToolFacts | null {
+    if (descriptor === null) return null;
+    let held: unknown;
+    try { held = JSON.parse(JSON.stringify(args ?? null)); } catch { return null; }
+    return { kind: "page", origin, tool, descriptor, args: held, effects: "unknown" };
+}
+
+/** What a page-tool call is decided as: refused with the sentence the model reads, allowed, or asked (with the policy that asks, when one does). */
+export type PageToolDecision = { decision: "deny"; label: string; text: string } | { decision: "allow"; label: string } | { decision: "ask"; label?: string };
+
+/**
+ * Decide a call to a page-offered tool from the saved policies, before anything asks the person. Only a stored policy
+ * allows or refuses; the built-in default never answers, a store not read yet asks, and no facts ask.
+ * @param runId the run's session hash
+ * @param facts the call's {@link pageToolFacts}, or null when they could not be made
+ */
+export function pageToolPolicy(runId: string | undefined, facts: PageToolFacts | null): PageToolDecision {
+    if (!facts) return { decision: "ask" };
+    const j = judgeCall(runId, "page", facts);
+    const by = j.by && j.by !== "builtin" ? j.by : undefined;
+    // Same wording shape as the `act` refusal in agent-host.ts, which is written inline there.
+    if (j.decision === "deny" && by) return { decision: "deny", label: by.label, text: `Refused by the policy "${by.label}", without asking: the call to the page tool ${JSON.stringify(facts.tool)} was not made. Do not retry it; the person set this rule.` };
+    if (j.decision === "allow" && by) return { decision: "allow", label: by.label };
+    return by ? { decision: "ask", label: by.label } : { decision: "ask" };
 }
 
 /** One click or type this run resolved (made or refused), as the worker resolved it: what an `act` proposal's breadth is measured over. */

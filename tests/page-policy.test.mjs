@@ -31,7 +31,7 @@ const V = await import("../src/sw/policy-valid.ts");
 const PP = await import("../src/sw/policy-proposal.ts");
 const { settingFacts } = await import("../src/sw/sw-change-setting.ts");
 const RC = await import("../src/sw/run-payload-check.ts");
-const D = await import("../src/sw/page-descriptor.ts").catch(() => ({}));
+const D = await import("../src/sw/page-descriptor.ts");
 
 const sha = (s) => createHash("sha256").update(s, "utf8").digest("hex");
 const TAG = "window-ml/page-descriptor/1\n";
@@ -259,6 +259,7 @@ test("a non-enumerable property and a symbol key are not read, and a symbol-keye
     const hidden = { a: 1 };
     Object.defineProperty(hidden, "h", { value: 2, enumerable: false });
     assert.equal(await D.pageToolDescriptor({ description: "d", parameters: hidden }), FORM('{"description":"d","parameters":{"a":1}}'));
+    assert.equal(await D.pageToolDescriptor({ description: "d", parameters: { a: 1, [Symbol("k")]: 2 } }), null);
 });
 
 // --- the size cap ---
