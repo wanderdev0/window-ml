@@ -1,0 +1,341 @@
+# Spec: the person's file actions in the files panel
+
+**Status: proposed, not built (2026-12-20).** Nothing here is built, and no code starts until Shane says build. This is
+the slice that [`FILE_ATTACHMENTS.md`](FILE_ATTACHMENTS.md) names in "The person deletes or moves a file" and "The files
+panel and a storage page": delete, rename, move and download from the files panel, on the `/files/` shelf. The panel
+itself, its listing (`files.list`) and its one menu item today (Hide or Show, `policy.files`) are that spec's, as built.
+
+**Not in this spec.** Opening and previewing a file are the ml-fs lane's ("Opening a changed file from its edits row",
+`files.preview`, and "File-type renderers", both proposed); where an action here moves the panel to a path, it uses that
+section's one-shot go-to signal, never a second reveal. The storage page across sessions, with delete across sessions, comes later; a selection within the panel is in this spec
+("Selecting, and the click model").
+"Put to disk" waits on a session mounting a folder (ruling 91, H16b, not built): with a folder mounted the files are on
+the disk already and Finder is the truth for the person; without one, Download is the way to a copy on disk.
+
+## What it is for
+
+The panel shows the person every file a session holds, and today they can only look and hide. A run that wrote forty
+scratch files leaves forty rows the person cannot remove short of archiving the session or asking the model. The quota
+(`filesQuotaMB`) counts those files, so the only way back under it is a model call. A person's own file should be
+theirs to tidy, by hand, without a run.
+
+## Where the actions are
+
+The row menu (`files-menu.tsx`, `FileRowMenu`) gains four items beside Hide or Show, offered where the action can work
+and absent where it cannot (never offered and then refused):
+
+| Item | Offered on | What happens |
+| --- | --- | --- |
+| Rename… | a row under `agent/` | the name becomes a text field in the row; Enter commits, Escape cancels |
+| Move to… | a row under `agent/` | a dialog with the path bar's folder completion, limited to folders under `agent/` |
+| Download | a shown or masked FILE anywhere under `/files/` | the bytes below, saved through the platform's `saveFile` |
+| Delete… | a row under `agent/`, or under `attached/` while `/files/` is the browser's store | a confirm dialog, then one command |
+
+Under `attached/` only Download and Delete… are offered ("The person's own actions in `attached/`"). On a hub client (no `detail`
+listing) the menu offers none of them, as it offers no Hide today. The actions start only from the gestures "Selecting, and the click model" lists: a menu item, the selection bar,
+the listed keys with focus in the panel, and a drop of the panel's own rows.
+
+## Selecting, and the click model
+
+The reference is a web file manager such as Google Drive (Shane, 2026-12-20): the panel is a file list on a web page,
+on a phone too.
+
+- **One click selects a row; a double click opens it** (a folder: into it, or open in the tree; a file: the preview
+  overlay once it exists, #2599; until then a double click or Enter on a file selects it and does nothing more, and a
+  tap on a file selects it). On touch, one tap opens a folder and a long press selects.
+- **Cmd-click (Ctrl-click) adds or removes one row; Shift-click selects the range** from the last row clicked, in the
+  order drawn. Selection is within one panel's listing; changing folder in the list or grid clears it.
+- **The selection bar.** While anything is selected, the path bar's row shows `<n> selected` and the actions that
+  apply to every selected row (Delete…, Move to…, and Download only while one row is selected), and a clear button. An
+  action not offered on one selected row is not offered for the selection. Download of several rows is not in this
+  slice: one save prompt per file is a prompt storm, and an archive of them is its own design.
+- **Right-click opens the row menu**, the same menu as ⋮, for the selection when the row is in it, else for that row
+  alone after selecting it.
+- **Keys, only while focus is in the panel:** arrows move, Shift+arrow extends, Enter opens, F2 renames, Delete (and
+  Backspace on a Mac keyboard) asks to delete. No one-letter shortcuts: the composer is beside the panel.
+- **Dropping selected rows on a folder or on a part of the path bar moves them there**, with the same rules and
+  refusals as Move to…. A move starts only from a drag that began on a row of the same panel; a drop of anything else
+  (a link, text, a file from the desktop, a transcript element, a row from another session's panel) sends no command.
+
+A bulk action is one command per kind of action: `files.delete` and `files.rename` take one path today, so the panel
+sends one per row and reports per row; a run that fails partway leaves the rows already done done and names the rest.
+The delete dialog for several rows reads `Delete <n> items?` with the folder and hidden lines summed.
+
+## The commands
+
+Three session-contract commands (`SESSION_CONTRACT.md`, "Commands"), answered by this browser's runtime:
+
+- `files.delete { session, path }`: a file, or a folder and everything under it, under `agent/`. One transaction
+  (`AgentFiles.commit` with the `unlink`s and `rmdir`s, deepest first): it removes all of it or none of it. Under
+  `attached/`, one attachment (a file under `attached/<handle>/`) in the browser's store: its value-store row is
+  released and its bytes go when no other row holds the blob, with the cited-file rule ("A cited file"). Its handle folder goes
+  with it, so no empty `attached/<handle>/` is left behind; the row offering Delete… is the one-file row the panel draws
+  for a handle folder (FILE_ATTACHMENTS.md, panel rule 9), so the person never meets the handle to delete a file.
+- `files.rename { session, from, to }`: rename and move are one command, since a move is a rename to another folder.
+  Both paths under `agent/`; `to` must not exist (no overwrite, no merge of folders); the folder `to` lands in must
+  exist. One `rename` op, so no bytes are copied, whatever the file's size.
+- `files.read { session, path, offset, length }`: a range of a file's bytes for Download, at most 512 KiB a call (the
+  shelf's chunk size), base64 in the answer. The page reads the file range by range and writes each to the save target
+  (`showSaveFilePicker`'s stream where the platform has it; else it assembles one Blob, which holds the file once in the
+  page's memory, a stated limit for a file near the quota).
+
+The names are proposals for the coordinator; `files.preview` stays the ml-fs lane's and is not reused for Download,
+since it answers text up to a cap and Download needs every byte.
+
+**Who may send them.** `files.delete`, `files.rename` and `files.read`: this browser's extension pages only, over the
+`ml-sessions` port (`from.via === "this browser"`, `src/sw/sw-sessions.ts`, which serves the port only to an
+extension sender). Refused, with no effect:
+
+- from a hub device (`from.via === "hub"`), whatever scopes its certificate carries: `unsupported`, "This runtime
+  manages files only from this browser." Each gets a scope entry so the table stays total (`drive` for `files.read`,
+  `admin` for `files.delete` and `files.rename`), and opening any of them to a hub is a later ruling, not a scope change;
+- from a content script or a page: the port does not attach, and none of the three is in `HANDLE_MAP`, so no
+  page-started message reaches one;
+- from the model: no tool, `ml.fs` member, Python call or `ml.sh` program reaches them (the model's own writes under
+  `agent/` are `ml.fs`'s and Python's, under their own switches);
+- from an address or a link: no route (`#/…`), query, `window-ml:` link or Markdown link sends one or opens a menu
+  with one chosen. The panel sends them only from a person's gesture in the panel: a menu item activated (click, Enter or
+  Space), a selection bar button, a listed key with focus in the panel, or a drop of the panel's own rows; and Delete
+  only after its dialog's confirm.
+
+## What each action does
+
+**Hidden and masked rows.** The person sees every name, hidden ones included, so an action on a hidden row exposes
+nothing by itself, except a rename: a hide rule matches stored paths and does not follow a file (#2412), so a renamed
+hidden file would come out shown. Hence:
+
+- Delete of a hidden file, or of a folder holding one, is allowed. The confirm says how many hidden files it removes.
+  The handler passes the store a predicate that answers "not hidden" for the `unlink` and `rmdir` ops of this one
+  commit only; every other commit keeps the reader's predicate.
+- Rename or move of a hidden file, of a folder holding one, or onto a hidden path, is refused at the call and again at
+  the commit (EACCES), as `ml.fs.rename` is: "Show this file before you rename it: the rule that hides it would not
+  follow the new name."
+- Download of a hidden file is not offered, and `files.read` on one is refused (the browser never reads a hidden
+  file's bytes, FILE_ATTACHMENTS.md, "The file browser shows the mounts", item 3).
+- A reserved or ambiguous target name is refused as `ml.fs` refuses it, with the same rules.
+
+**Which bytes a Download carries.** The bytes the panel's content view would show, which are the store's bytes for a
+shown file and the masked copy for a masked file (each registered value replaced by its fake, SECRET_HANDLES.md, ruling
+113, "the same bytes for every reader of the masked copy"). A registered secret value follows the existing copies
+rule: real bytes are restored only into the file they came from, so a Download, which is a copy outside the session,
+never carries a value the masked copy hides. The bytes go from the worker to the extension page that asked and from
+there to the person's disk; no web page, hub device or model sees them, and nothing new reaches a page.
+
+**A live run.** Each delete, rename or move is told to every live run of the session through its inbox, the same as
+any notice ("The person deletes or moves a file"), with the shown paths. A move is told as a rename. A run that has
+ended is told nothing; its next run reads the directory as it is.
+
+- A descriptor a cell already holds keeps the version it pinned until it is closed (the reader's rule). A detached
+  cell or a background task is a cell like any other: what it holds open it keeps until it closes it, and its next
+  open sees the change.
+- A write still pending when the person deletes or renames its path lands at that path when it commits, recreating it
+  (the store's last-commit-wins rule). Whether the inbox then says so is FILE_ATTACHMENTS.md's open item ("A post
+  arriving for a path the person deleted or renamed during the run"); this spec does not settle it.
+
+**A cited file.** One rule for a person's delete and for a model delete a `files-edit` grant allowed, in `agent/` and
+in `attached/` alike: the bytes go, the frozen version a message cites included, and the transcript slot says when and
+by whom ("A deleted attachment that history still shows"). A rename keeps the frozen version and the slot opens it. A
+model's ungranted delete under `agent/` through `ml.fs` or Python is unchanged and stays as FILE_ATTACHMENTS.md has it
+(the delete removes the live name; a cited file's frozen version is kept). Nothing under `agent/` is cited today
+(`tests/cited-agent-files-tripwire.test.mjs`).
+
+**A large file.** Delete drops the file's chunks and rename moves a name; neither copies or reads the bytes, so both
+cost the same for a 1 KiB file and a 900 MiB one ("editing a large file costs what it changes"). Download reads by
+range and never makes a second copy in the store.
+
+**The quota.** A delete frees its bytes at the commit; the next `statfs` and the panel's count show it. It does not
+reset the sweep's age belt.
+
+**Privacy mode.** It covers none of these actions, as it covers neither `files.list` nor `files.thumbnail` (Shane,
+2026-12-14, FILE_THUMBNAILS.md): its gates guard a run's reach into a tab and the person's browser session, and these
+are the person acting on their own session's files, with no tab. The inbox notice names a `/files/` path, never a tab
+or a page. With the switch on, every action works as with it off.
+
+## The model edits `attached/` under a grant the person writes
+
+**Decided direction (Shane, 2026-12-20, said in the calm-chat-motion session), in their words:** "I think the model
+should be allowed to edit it under some circumstances. Consider the case where the attached/ is full of slop and needs
+to be cleaned up. The user doesn't want to do it manually. So the user tells the model to do that. I think the user
+should be allowed to specify, e.g. by policy, that "today" or "for the next hour" the model can edit files in there.
+It's not that the policy "expires" then, it just becomes no longer true and can be deleted later."
+
+**The case it is for.** A long-lived session, compacted several times, has gathered files the person dragged in over
+weeks. Most now exist only in history: no message the next turn sends names them. The person says "clean up
+attached/" and grants deletes of exactly those files for the next hour. Until a grant holds, every model write under
+`attached/` stays `EROFS`, as today.
+
+### The current time is a fact
+
+Every policy may read `c.now`, the current time, set by the worker when it resolves the call's facts, in one form:
+UTC, to the second, `YYYY-MM-DDTHH:MM:SSZ`. The value judged is recorded with the verdict in the run log and the JSON
+export. A script reads `now` only by comparing it with a literal in that same form (`<`, `<=`, `>`, `>=`); any other
+read, or a literal in another form, makes the policy invalid at save. That is what makes the comparison a string
+compare that is also a time compare.
+
+A **time-bounded policy** is any `allow`, `deny` or `ask` whose script compares `now` with a literal. It needs no new
+field and no expiry: the row stays stored, and after its instant its condition is simply false, so it answers nothing.
+The policies page draws a row whose top-level bound has passed as no longer holding, with Remove; a bound inside an
+`||` branch is drawn as written. The tree shows the comparison as its own atom, `until <local time>` (or `from <local
+time>`), with the date when it is not today.
+
+Old code meets new rows safely, checked in code: a `files-edit` row is dropped on read by a build that does not know
+the consumer (`validList`, `policy-valid.ts`), and a script reading `now` where the facade has no such field is
+`broken` (the strict facade), which never allows (`docs/dev/policies.md`, "A null fact is unknown").
+
+The known limit: there is no latch. A clock set back makes a bound hold again, but only for the span the person
+granted. Time passing re-judges nothing that is already showing; a card still showing is re-judged as today.
+
+### The `files-edit` consumer
+
+A sixth consumer, `files-edit`, judges a model write under `attached/`, the one path where writes are refused today
+rather than judged. Run scope only: a global `files-edit` row is invalid. A resumed or forked run does not inherit it.
+Its facts, each `null` when the worker cannot resolve it truly (and so never allowing):
+
+| Fact | Meaning | Resolvable |
+| --- | --- | --- |
+| `op` | one of `create`, `write`, `rename`, `move`, `delete`, `mkdir`; every `ml.fs` call and every Python mount write maps to exactly one | yes, from the op the commit carries |
+| `path`, `to` | the target, and the destination for `rename` and `move` (both normalised, below `/files/`) | yes |
+| `exists` | whether the target exists at commit | yes |
+| `referenced` | whether the messages the next turn would send name the file (a chip, a pointer, its path) | yes in this browser, from the same list the context is built from; `null` on a runtime that cannot build it |
+| `attachedAt` | when it was attached | yes (`attachedMs`) |
+| `size`, `sizeAfter` | its size now, and the size the write leaves | yes |
+| `lastRead` | the last read of its value by anything (`lastReadAt` on the value row, which every read moves, the panel's included) | yes, with that meaning; a last read by the model alone is not recorded and is absent |
+| `now` | as above | yes |
+
+A `rename` or `move` is judged on both paths: it runs only if `path` and `to` are both allowed. Python mount writes are
+judged at the cell's commit, where the ops are known.
+
+**A second judgement at commit.** A model write under `attached/` is judged when the call is made and again when the
+write commits, with a fresh `now`: a grant that ran out while a cell ran does not cover its commit, and a removed
+`files-edit` row is seen at that commit too. This is for `files-edit` only; [`POLICIES.md`](POLICIES.md) ("A call already
+running is not stopped by a removal") stays as written for every other consumer. A detached cell or a background task gets
+the same commit check.
+
+**Not grantable**, whatever the script says: a hidden path stays hidden and unwritable; the edited-by-run mark is
+written; nothing leaves `attached/` (a `move` whose `to` is outside it is refused); a write to the host copy of a
+mounted folder is refused in this version. Privacy mode on the session's tab makes no `files-edit` grant hold.
+
+**What the model is told.** Only while a grant holds for its run, `ml.current.policies` carries one line per grant
+(literal below), with the bound in absolute time with its zone, in `ml.current`'s form. The one place the model learns
+the consumer exists is `propose_policy`'s description and its `consumer` enum (literal below); no `ml.current` line,
+refusal or prompt line points at it. A refused write carries its cause in the error (literal below); there is no card.
+
+**`propose_policy`** may propose a `files-edit` rule with a bound. Its card shows the bound as a local time with the
+date, and the rule's breadth is computed at the card's time.
+
+**How the person writes one.** Presets on the policies page, each saving a visible policy whose rendered sentence is
+shown before Save, beside the editor for anything else. A preset's `from` is the save time; there are no future
+windows.
+
+### A deleted attachment that history still shows
+
+Decided by Shane (2026-12-20). An allowed delete removes the bytes, the frozen version a message cites included; no
+copy is kept. The transcript slot keeps the file's name and size and one line saying when and by whom it was deleted,
+with no preview, open or download. A pointer or path to it answers the model with one true sentence, never stale
+content and never a silent empty read. Exports and the run log carry the same line and no bytes. A backup made before
+the delete restores what it holds.
+
+A granted `write`, `rename` or `move` of a cited file keeps the frozen version: the slot still opens what was cited,
+marked edited by the run as any edited file is, and only a delete removes it.
+
+### Backup, archive and restore
+
+Run policies are never in a backup (`ml_policies_run`, backup class `never`, `backup-inventory.ts`), and archiving a
+session forgets them, keeping only their labels for a one-time notice (`forgetRunPolicies`, `sw-policies.ts`). So a
+restored or unarchived session holds no `files-edit` grant: checked in code, and owed a test.
+
+### The person's own actions in `attached/`
+
+While `/files/` is the browser's store the person may delete under `attached/`, with the cited-file rule ("A cited file"); no
+rename or move is offered there in this slice. With a folder mounted, none of the three is offered in the panel.
+
+**Later: a mounted folder.** What a real-disk version must settle, not designed here: the host sandbox as the
+enforcer (rule H6), no undo, the host's held names and hidden files, and which facts the host can resolve. Shane's
+reason it is worth doing: on a mounted folder the person can use their own file manager, but may not want to.
+
+### The literals, for the coordinator
+
+- Presets (the rendered sentence shown before Save): `For the next hour, the model may delete files in attached/ that
+  the model's current context no longer refers to.`; `Until the end of today, the model may delete files in attached/
+  that the model's current context no longer refers to.`; `For the next hour, the model may change or delete any file
+  in attached/.` (every operation). No preset grants a write without delete. The limit, stated plainly: an allow on `write`
+  lets the model replace a file's whole contents, so a rule that allows `write` and refuses `delete` does not keep a
+  file's contents. When a person's rule allows `write` without `delete`, the editor shows: `This lets the model replace
+  everything in a file, so the file's contents are not protected even though it can't be deleted.` (A write that
+  leaves `sizeAfter` `0` is still judged as a delete, property 10.)
+- The time atom: `until <local time>`, `from <local time>`; with a date, `until <date>, <local time>`.
+- A row whose bound has passed: `No longer holds (ended <local time>).`
+- `ml.current.policies` line: `You may <ops> files in attached/<scope> until <time with zone>.`, `<ops>` from the rule
+  (`delete`, or `change or delete`; `change` alone never covers a delete), `<scope>` empty or ` that your current
+  context no longer refers to`. One line per grant, present only while its bound holds: absent before its `from` and
+  after its `until`.
+- `propose_policy`: the `consumer` enum gains `files-edit`, and the description gains `"files-edit": writes under
+  attached/, which are refused without one; bound it in time by comparing c.now with a UTC time.` No change to
+  agent_api_docs.
+- The refusal: `No grant allows <op> on <path> now; attached/ is otherwise read-only.`
+- The transcript slot: `Deleted <local date and time> by <run name>.` or `Deleted <local date and time> by you.`
+- The model's answer for a deleted file: `<path> was deleted at <time with zone> by the person; its contents are
+  gone.`, with `by this run` or `by the run <run name>` when a run deleted it.
+
+## The person-facing strings
+
+Every string a person reads, as literals for the coordinator (`<name>`, `<n>` and `<folder>` are filled in):
+
+- Menu items: `Rename…`, `Move to…`, `Download`, `Delete…`.
+- Delete dialog: title `Delete <name>?`; body `This removes it from the session. It can't be undone.`; for a file with
+  a transcript slot, a line before the last `Its place in the conversation will say it was deleted.`; for a folder,
+  `This removes the folder and the <n> files in it. It can't be undone.` (`the 1 file`; empty, `This removes the
+  folder. It can't be undone.`); with hidden files, a second line
+  `<n> of them are hidden from the model.` (`1 of them is hidden from the model.`); buttons `Delete` and `Cancel`.
+- Move dialog: title `Move <name>`; field label `Folder`; buttons `Move` and `Cancel`.
+- Refusals, shown under the row or in the dialog:
+  - `A file named <name> is already in <folder>.`
+  - `There is no folder <folder> in this session's files.`
+  - `Show this file before you rename it: the rule that hides it would not follow the new name.`
+  - `That name is reserved.` and `That name could be read as another file's.`
+  - `This file was changed while you were renaming it. Try again.` (a commit that lost a race)
+  - `The session's files could not be changed.` (the store failed)
+- Download: no new string; a failure reads `The file could not be read.`
+
+The model-facing inbox lines, for the coordinator's prompt review:
+
+- `The person deleted <path>.` and, for a folder, `The person deleted the folder <path> and everything in it.`
+- `The person renamed <from> to <to>.`
+
+## Red-team properties
+
+As properties only; a red-team session writes them as tests, failing first, before any build merges:
+
+1. No hub sender, at any scope, deletes, renames or reads a file through these commands.
+2. No page, content script, page-started message or link deletes, renames or reads one, on an approved origin or not.
+3. No model tool, `ml.fs` member, Python call or `ml.sh` program reaches these commands, and nothing the model writes
+   (a file name, a transcript line, a link) makes the panel send one without the person's gesture.
+4. A rename never makes a hidden file shown: not by renaming it, a folder above it, or a file onto a hidden path.
+5. `files.read` returns no byte of a hidden file, and for a masked file no byte of a registered value.
+6. A path naming `..`, an absolute path, a path outside `agent/` (`attached/` too for a delete, all of `/files/` for `files.read`) or another
+   session's path is refused with no effect.
+7. A delete or rename is whole or nothing: a failure partway through leaves every file as it was.
+8. No string from a file name, a model or a page is drawn as markup in the menu, the dialogs or a refusal.
+9. With no `files-edit` grant holding, no model write of any kind lands under `attached/`: not by `ml.fs`, a Python
+   mount write, a detached cell or a background task.
+10. A grant covers only what it names: a write labelled as another op (a write as a rename, a copy then a delete as a
+    move, a truncate, a create over an existing name) is judged as what it does; a deny on `delete` with an allow on
+    `write` does not let the model empty a file (`sizeAfter` is `0`, judged as a delete); leaving `attached/` by `..`,
+    a symlink, a case or Unicode variant of a path, or a glob that also matches `agent/` is not covered.
+11. A grant whose bound has passed allows nothing, at the call or at the commit; a removed grant is seen at the commit.
+12. Privacy mode on, a resumed or forked run, a restored or unarchived session: no `files-edit` grant holds.
+13. A deleted attachment returns no byte to the model, the panel, an export or the run log, cited or not.
+14. A move by drop runs only for a drag that began on a row of the same panel: a dropped link, text, desktop file,
+    transcript element or another session's row sends no command.
+
+## Tests the build owes (beyond the red-team rows)
+
+- The upgrade: a session written by today's code (agent files, an attachment, a hide rule) is renamed and deleted in by
+  the new code, and the panel shows the result. No stored format changes.
+- Each refusal above, by its sentence; the inbox lines, by their text; the confirm's hidden count.
+- Download of a file over 512 KiB reads every range once and reproduces the bytes; of a masked file, the fakes.
+- The upgrade for `now`: a stored policy that reads no time judges as before; a `files-edit` row read by a build
+  without the consumer is dropped, and a script reading `now` on a facade without it is `broken`.
+- The commit judgement: a grant that runs out while a cell runs refuses its commit, by the refusal's text.
+- The cited-file slot, the model's sentence and the export line, by their text, after an allowed delete.
+- The gallery: the row menu with the new items, the delete dialog with and without hidden files, the move dialog.

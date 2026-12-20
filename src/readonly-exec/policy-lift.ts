@@ -41,7 +41,7 @@ export type LiftConsumer = "fetch" | "sh" | "other";
 // --- the facts' types, per consumer ---
 
 /** A fact's type, which decides the atoms that may read it. */
-type FieldType =
+export type FieldType =
     | { t: "str" } | { t: "host" } | { t: "url" } | { t: "path" } | { t: "bool" } | { t: "num" }
     | { t: "enum"; values: readonly string[] }
     | { t: "nullable"; of: FieldType }
@@ -221,8 +221,10 @@ function bool(n: Node, s: Scope, root: FieldType): PolicyTree {
             if (n.op !== "!") no(`the operator ${n.op}`);
             return { op: "not", of: bool(n.arg, s, root) };
         case "Cond": {
+            // Written as `&&` and `||` would lift it, flattened, so the tree has one form whichever way it was written.
             const t = bool(n.cond, s, root);
-            return { op: "any", of: [{ op: "all", of: [t, bool(n.cons, s, root)] }, { op: "all", of: [{ op: "not", of: t }, bool(n.alt, s, root)] }] };
+            const both = (a: PolicyTree, b: PolicyTree): PolicyTree => ({ op: "all", of: [a, b].flatMap((p) => (p.op === "all" ? p.of : [p])) });
+            return { op: "any", of: [both(t, bool(n.cons, s, root)), both({ op: "not", of: t }, bool(n.alt, s, root))] };
         }
         case "Binary": return compare(n, s, root);
         case "Call": return call(n, s, root);
