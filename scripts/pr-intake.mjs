@@ -378,15 +378,17 @@ export function mainCi(repo, gh) {
  * @param {string[]} failed the PR's failed job names
  * @param {{newest: object|null, completed: {sha: string}|null}} main from `mainCi`
  * @param {{name: string, conclusion: string|null}[]} mainJobs the jobs of `main.completed`
- * @param {{sha: string, atOrAfter: boolean}|null} [base] the PR's merge base with main and whether `main.completed.sha`
- *   is at or after it (`mergeBaseOf`); absent, no such statement is made
+ * @param {{sha: string, atOrAfter: boolean}|{unread: true}|null} [base] the PR's merge base with main and whether
+ *   `main.completed.sha` is at or after it (`mergeBaseOf`); `unread` when the compare read failed, which is said and
+ *   otherwise treated as absent; absent, no such statement is made
  */
 export function compareWithMain(failed, main, mainJobs, base = null) {
     if (!main.completed) return check("CI vs main", "info", "main has no completed `tests` run to compare with");
     const at = main.completed.sha.slice(0, 8);
     const items = [];
     if (main.newest && main.newest.status !== "completed") items.push(`main's newest runs are still ${main.newest.status === "queued" ? "queued" : "in progress"}; newest completed is ${at}`);
-    const before = base && !base.atOrAfter;
+    if (base && base.unread) items.push(`this PR's merge base with main could not be read: whether main's run ${at} is at or after it is unknown`);
+    const before = base && !base.unread && !base.atOrAfter;
     if (before) items.push(`main's newest completed run ${at} is not at or after this PR's merge base ${base.sha.slice(0, 8)}: a failure there may have been fixed before the PR branched`);
     let red = 0;
     for (const name of failed) {
@@ -407,12 +409,14 @@ export function compareWithMain(failed, main, mainJobs, base = null) {
  * The PR head's merge base with main, and whether `sha` (a main commit) is at or after it, over the `gh` fetch layer:
  * the compare API's `merge_base_commit` for `main...head`, then the status of `base...sha` (`ahead` or `identical`).
  * @param {{get: (endpoint: string) => any}} gh the fetch layer
- * @returns {{sha: string, atOrAfter: boolean}}
+ * @returns {{sha: string, atOrAfter: boolean}} throws a ToolError when a compare read gives no merge base or no status
  */
 export function mergeBaseOf(repo, head, sha, gh) {
-    const b = gh.get(`repos/${repo}/compare/main...${head}`).merge_base_commit.sha;
+    const b = ((gh.get(`repos/${repo}/compare/main...${head}`) || {}).merge_base_commit || {}).sha;
+    if (!b) throw new ToolError(`compare main...${head.slice(0, 8)} gave no merge base`);
     if (b === sha) return { sha: b, atOrAfter: true };
-    const s = gh.get(`repos/${repo}/compare/${b}...${sha}`).status;
+    const s = (gh.get(`repos/${repo}/compare/${b}...${sha}`) || {}).status;
+    if (!s) throw new ToolError(`compare ${b.slice(0, 8)}...${sha.slice(0, 8)} gave no status`);
     return { sha: b, atOrAfter: s === "ahead" || s === "identical" };
 }
 
@@ -604,7 +608,8 @@ function conflictNames(out) {
 /**
  * The `CI vs main` check over the fetch layer: main's runs and the newest completed run's jobs, read once per `memo`
  * (the board shares one across its rows). With the PR's `head`, also whether that run is at or after the PR's merge
- * base (`mergeBaseOf`, two compare reads per PR, not shared).
+ * base (`mergeBaseOf`, two compare reads per PR, not shared); a compare read that fails or comes back empty leaves the
+ * base unknown and says so, never failing the report over this info-only check.
  */
 export function ciVsMain(repo, failed, gh = GH, memo = {}, head = "") {
     if (!memo.main) {
@@ -612,7 +617,10 @@ export function ciVsMain(repo, failed, gh = GH, memo = {}, head = "") {
         memo.main = { main, jobs: main.completed ? gh.list(`repos/${repo}/actions/runs/${main.completed.id}/jobs`, "jobs") : [] };
     }
     const done = memo.main.main.completed;
-    const base = head && done ? mergeBaseOf(repo, head, done.sha, gh) : null;
+    let base = null;
+    if (head && done) {
+        try { base = mergeBaseOf(repo, head, done.sha, gh); } catch { base = { unread: true }; }
+    }
     return compareWithMain(failed, memo.main.main, memo.main.jobs, base);
 }
 

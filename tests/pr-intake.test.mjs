@@ -528,6 +528,24 @@ test("main's completed run at or after the PR's merge base settles also red on m
     assert.match(c.items[0], /^e2e: also red on main at cccccccc/);
 });
 
+test("a failed or empty compare read leaves the merge base unknown and says so, and does not throw", () => {
+    const UNREAD = "this PR's merge base with main could not be read: whether main's run cccccccc is at or after it is unknown";
+    const base = { [RUNS]: { workflow_runs: [mrun(10, C, "completed", "failure", "2026-01-01")] }, [`repos/${R}/actions/runs/10/jobs`]: { jobs: [{ name: "e2e", status: "completed", conclusion: "failure" }] } };
+    const fails = (e) => { throw new m.ToolError(`gh api ${e} exited 1`); };
+    const cases = {
+        "empty output": fakeGh({ ...base, [BASE]: null }),
+        "no merge_base_commit": fakeGh({ ...base, [BASE]: {} }),
+        "a failed read": { ...fakeGh(base), get: (e) => (e === BASE ? fails(e) : fakeGh(base).get(e)) },
+        "a failed second read": { ...fakeGh(base), get: (e) => (e === BASE ? { merge_base_commit: { sha: B } } : e.includes("/compare/") ? fails(e) : fakeGh(base).get(e)) },
+    };
+    for (const [why, gh] of Object.entries(cases)) {
+        let c;
+        assert.doesNotThrow(() => { c = m.ciVsMain(R, ["e2e"], gh, {}, H); }, why);
+        assert.equal(c.detail, "1 of 1 failed job(s) also red on main at cccccccc", why);
+        assert.deepEqual(c.items, [UNREAD, "e2e: also red on main at cccccccc: likely not this PR's; do not rerun, report to flaky-ci if it is not already known"], why);
+    }
+});
+
 test("a report whose tests run failed compares with main against the PR head's merge base", () => {
     const pr = { number: 9, state: "OPEN", headRefOid: H, headRefName: "x", title: "feat: x", labels: [{ name: "@core" }], mergeStateStatus: "CLEAN", body: "text\n<!-- agent-post: x -->" };
     const files = [{ filename: "src/a.ts", status: "modified", additions: 1, deletions: 0 }];
