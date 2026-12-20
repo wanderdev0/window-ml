@@ -6,7 +6,7 @@ import { senderTrust, tabGrants } from "./sw-consent";
 import { isExtensionSender } from "./sw-site-access";
 import { recordHousekeeping, sessionArea } from "./sw-housekeeping";
 import { ensureOffscreen, forgetOffscreen, isOffscreenSender } from "./sw-offscreen";
-import { secretFormsNow } from "./sw-scrub";
+import { cutSnapshot, secretFormsNow } from "./sw-scrub";
 import { maskName } from "../secret-mask";
 import { fakeValue, type FakedForm } from "../secret-fake";
 import { sessionFakeForms } from "./sw-fake-key";
@@ -608,7 +608,7 @@ export async function pythonDone(message: any, sender: chrome.runtime.MessageSen
         settle({ status: "failed", result: null, text: PY_RESULT_LOST });
         return;
     }
-    settle(plainPyOutcome(held));
+    settle(plainPyOutcome(held, (await cutSnapshot()) ?? undefined));
 }
 
 /** A rebuilt cell's text when it ended and the offscreen document no longer holds its result. */

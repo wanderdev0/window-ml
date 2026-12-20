@@ -160,7 +160,7 @@ export const rehydratePyTask: TaskRehydrator = (runId, row) => {
 export async function probePyCell(cell: string): Promise<{ outcome: TaskOutcome; lost: boolean } | null> {
     if (await tailPyCell(cell) !== null) return null;
     const held = await heldPyResult(cell);
-    return held === null ? { outcome: { status: "failed", result: null, text: PY_RESULT_LOST }, lost: true } : { outcome: plainPyOutcome(held), lost: false };
+    return held === null ? { outcome: { status: "failed", result: null, text: PY_RESULT_LOST }, lost: true } : { outcome: plainPyOutcome(held, (await cutSnapshot()) ?? undefined), lost: false };
 }
 
 /** What runs one leased cell. */
