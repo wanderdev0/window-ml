@@ -75,6 +75,21 @@ export const normalPath = (p: string): string => {
     return "/" + out.join("/");
 };
 
+/** The program a call names: the basename of its `argv[0]` or program path. */
+const programBase = (program: string | undefined): string => (program ?? "").split("/").pop() ?? "";
+
+/**
+ * Every manifest `manifestFor` could choose for a call to this program, whatever its other arguments, cwd and roots
+ * are: the program's own manifest and each interpreted script's manifest for it.
+ * @param program the call's `argv[0]` or program path, a bare name or a path
+ * @param manifests the manifests to choose from (default: the shipped ones)
+ * @returns the candidates, empty for an unannotated program
+ */
+export function candidateManifests(program: string, manifests: readonly ProgramManifest[] = SHIPPED_LIST): ProgramManifest[] {
+    const base = programBase(program);
+    return manifests.filter((m) => m.program === base);
+}
+
 /**
  * The manifest for an argv's program. An interpreted script's manifest (`entrypoint`) is chosen when `argv[1]`, taken
  * from the cwd, names its script under one of the roots, with no interpreter flag before it; otherwise the program's
@@ -85,7 +100,7 @@ export const normalPath = (p: string): string => {
  * @returns the manifest, or undefined for an unannotated program
  */
 export function manifestFor(argv: readonly string[], place?: ManifestPlace, manifests: readonly ProgramManifest[] = SHIPPED_LIST): ProgramManifest | undefined {
-    const base = (argv[0] ?? "").split("/").pop() ?? "";
+    const base = programBase(argv[0]);
     const script = argv[1];
     if (place && script && !script.startsWith("-")) {
         const target = normalPath(script.startsWith("/") ? script : `${place.cwd}/${script}`);

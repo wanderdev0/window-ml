@@ -1,0 +1,301 @@
+// sh-breadth.test.mjs — what a lifted sh policy tree admits, derived over the manifests (src/shell/sh-breadth.ts): the pin,
+// the dimensions, the warnings and the atom cap. The derivation may overstate; these rows check it never understates,
+// by enumerating every cell a tree's constants induce and judging each with the tree's own verdict. Slice 1 of #2512.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+
+const { liftPolicy, CONSUMER_FIELDS } = await import("../src/readonly-exec/policy-lift.ts");
+const { treeVerdict } = await import("../src/readonly-exec/policy-tree.ts");
+const { deriveBreadth, programPin, BREADTH_ATOM_CAP } = await import("../src/shell/sh-breadth.ts");
+const { SHIPPED_MANIFESTS } = await import("../src/shell/sh-call.ts");
+const { putFacts } = await import("../src/shell/sh-put.ts");
+const SHIPPED_DESCRIBE = await import("../src/shell/program-manifest.ts");
+const { cells, asView } = await import("./fixtures/policy-tree-cells.mjs");
+
+const corpus = JSON.parse(fs.readFileSync(new URL("./fixtures/policy-corpus.json", import.meta.url), "utf8"));
+const lift = (src) => { const r = liftPolicy(src, "sh"); assert.ok(r.tree, `${src}: ${r.why}`); return r.tree; };
+const shTrees = [...new Set(corpus.policies.filter((e) => e.consumer === "sh").map((e) => e.src))]
+    .map((src) => ({ src, tree: liftPolicy(src, "sh").tree })).filter((e) => e.tree);
+const ROOT = CONSUMER_FIELDS.sh;
+
+/** The puts a host can answer: a new file, an existing one, a nested one, one at a secret-looking name. */
+const PUTS = [
+    { path: "/r/new.txt", root: "/r", rel: "new.txt", exists: false },
+    { path: "/r/old.txt", root: "/r", rel: "old.txt", exists: true },
+    { path: "/r/a/b/c.txt", root: "/r", rel: "a/b/c.txt", exists: false },
+    { path: "/r/.env", root: "/r", rel: ".env", exists: false },
+].map((p) => putFacts({ ...p, size: 3, existingSize: p.exists ? 9 : null, tilde: [] }, { name: "f.txt", type: "text/plain", sha256: "0".repeat(64) }));
+
+/** Whether a value is in an admitted set. */
+const covers = (adm, v) => typeof v === "string" && (adm.values.includes(v) || adm.prefixes.some((p) => (p.startsWith(".") ? v.endsWith(p) : v.startsWith(p))) || adm.other);
+
+// --- the pin ---
+
+test("a tree pins its program only when every call it admits names one of its own non-empty literals", () => {
+    const pinned = [
+        '(c) => c.argv[0] === "git"',
+        '(c) => ["git", "ls"].includes(c.argv[0]) && c.cwd.inRoot',
+        '(c) => c.program.path === "/usr/bin/git"',
+        '(c) => c.argv[0] === "git" || c.program.path === "/usr/bin/git"',
+        '(c) => c.argv[0] === "git" && c.argv[1].startsWith("--format=")',
+        '(c) => c.argv[0] === "rg" ? c.cwd.inRoot : c.argv[0] === "ls"',
+    ];
+    const open = [
+        "(c) => true",
+        '(c) => c.argv[0] !== "rm"',
+        '(c) => c.argv[0].startsWith("g")',
+        '(c) => c.argv[0] === ""',
+        '(c) => ["", "git"].includes(c.argv[0])',
+        '(c) => c.argv[0] === "git" || c.cwd.inRoot',
+        '(c) => c.program.path.startsWith("/usr/bin/")',
+        '(c) => c.argv.some((a) => a.startsWith("git"))',
+        '(c) => c.argv.length === 0',
+        '(c) => c.argv[0] === undefined',
+        '(c) => !(c.argv[0] === "git")',
+    ];
+    for (const src of pinned) assert.equal(programPin(lift(src)), true, `${src} pins its program`);
+    for (const src of open) assert.equal(programPin(lift(src)), false, `${src} leaves the program open`);
+});
+
+test("no pinned tree admits a put, judged by the tree's own verdict on the facts a put really has", () => {
+    let n = 0;
+    for (const { src, tree } of shTrees) {
+        if (!programPin(tree)) continue;
+        n++;
+        for (const f of PUTS) for (const eff of ["allow", "deny", "ask"]) assert.equal(treeVerdict(tree, asView(f), ROOT, eff), false, `${src} admits the put to ${f.put.path}`);
+    }
+    assert.ok(n >= 10, `the corpus has pinned sh trees (${n})`);
+    // Positive control: a tree that leaves the program open does admit one.
+    assert.equal(treeVerdict(lift("(c) => c.cwd.inRoot"), asView(PUTS[0]), ROOT, "allow"), true);
+});
+
+// --- the breadth never understates ---
+
+test("every cell a lifted corpus tree admits is inside its derived breadth, dimension by dimension", () => {
+    let checked = 0;
+    for (const { src, tree } of shTrees) {
+        const b = deriveBreadth(tree, SHIPPED_MANIFESTS);
+        if (b.overCap) continue;
+        let list;
+        try { list = cells(tree, "sh"); } catch { continue; }
+        for (const f of list) {
+            if (!treeVerdict(tree, asView(f), ROOT, "deny")) continue;
+            checked++;
+            const where = `${src}\n  on ${JSON.stringify(f)}`;
+            if (f.argv.length) assert.ok(covers(b.program, f.argv[0]), `program ${where}`);
+            assert.ok(covers(b.programPath, f.program.path), `program.path ${where}`);
+            for (const { index, admitted } of b.args) if (index < f.argv.length) assert.ok(covers(admitted, f.argv[index]), `argv[${index}] ${where}`);
+            const top = Math.max(...b.argCount.values, -1);
+            assert.ok(b.argCount.values.includes(f.argv.length) || (b.argCount.more && f.argv.length > top), `count ${where}`);
+            if (f.paths.length) assert.ok(b.paths.some, `paths ${where}`);
+            if (f.paths.some((p) => !p.inRoot)) assert.ok(b.paths.outsideRoot, `outside-root path ${where}`);
+            if (f.paths.some((p) => p.secret)) assert.ok(b.paths.secret, `secret path ${where}`);
+            if (!f.cwd.inRoot) assert.ok(b.cwd.outsideRoot, `cwd ${where}`);
+            assert.ok(covers(b.cwd.path, f.cwd.path), `cwd.path ${where}`);
+            assert.ok(b.repoConfigRunsCode.includes(f.repoConfigRunsCode), `repoConfigRunsCode ${where}`);
+            assert.ok(b.placement.includes(f.placement), `placement ${where}`);
+            assert.ok(b.mode.includes(f.mode), `mode ${where}`);
+        }
+    }
+    assert.ok(checked > 1000, `admitted cells checked (${checked})`);
+});
+
+test("a dimension the tree closes is said to be closed", () => {
+    const b = deriveBreadth(lift('(c) => c.argv[0] === "git" && ["status", "log"].includes(c.argv[1]) && c.argv.length === 2 && c.paths.every((p) => p.inRoot && !p.secret) && c.cwd.inRoot && c.repoConfigRunsCode === false && c.placement === "host-sandbox"'), SHIPPED_MANIFESTS);
+    assert.deepEqual(b.program, { values: ["git"], prefixes: [], other: false });
+    assert.deepEqual(b.args, [{ index: 1, admitted: { values: ["status", "log"], prefixes: [], other: false } }]);
+    assert.deepEqual(b.argCount, { values: [2], more: false });
+    assert.deepEqual(b.paths, { some: true, outsideRoot: false, secret: false });
+    assert.equal(b.cwd.outsideRoot, false);
+    assert.deepEqual(b.repoConfigRunsCode, [false]);
+    assert.deepEqual(b.placement, ["host-sandbox"]);
+    assert.deepEqual(b.mode, ["host", "container"]);
+    assert.deepEqual(b.warnings, [], "exactly two arguments leaves no room for a flag, and every path is in a root and not secret");
+    assert.equal(b.pinned, true);
+    assert.deepEqual(deriveBreadth(lift('(c) => c.argv[0] === "ls" && c.paths.length === 0'), SHIPPED_MANIFESTS).paths, { some: false, outsideRoot: false, secret: false });
+});
+
+// --- the warnings ---
+
+test("the warnings name each runner, writing, network and path flag the tree leaves room for, and the open path dimensions", () => {
+    const kinds = (src) => deriveBreadth(lift(src), SHIPPED_MANIFESTS).warnings;
+    const git = kinds('(c) => c.argv[0] === "git"');
+    const has = (ws, kind, flag) => ws.some((w) => w.kind === kind && (flag === undefined || w.flag === flag));
+    assert.ok(has(git, "runner", "-c"), "git -c runs a program");
+    assert.ok(git.some((w) => w.kind === "writes"), "some git flag writes");
+    assert.ok(git.some((w) => w.kind === "path-flag"), "some git flag names a path");
+    assert.ok(has(git, "outside-root") && has(git, "secret-path"), "paths are open");
+    const find = kinds('(c) => c.argv[0] === "find"');
+    assert.ok(has(find, "runner", "-exec"), "find -exec runs a program");
+    // A flag excluded by the tree is not warned about.
+    const noC = kinds('(c) => c.argv[0] === "git" && !c.argv.some((a) => a.startsWith("-c"))');
+    assert.ok(!has(noC, "runner", "-c"), "git -c is excluded");
+    // A program no manifest knows has no flags to warn about: the one warning says its effects are unannotated.
+    assert.deepEqual(kinds('(c) => c.argv[0] === "nosuchprog" && c.paths.every((p) => p.inRoot && !p.secret) && c.cwd.inRoot'), [{ kind: "unannotated", program: "nosuchprog" }]);
+});
+
+test("the warnings carry only the manifest's flag names and the tree's own program constants", () => {
+    for (const { src, tree } of shTrees) {
+        const b = deriveBreadth(tree, SHIPPED_MANIFESTS);
+        if (b.overCap) continue;
+        for (const w of b.warnings) {
+            if (!("flag" in w)) continue;
+            assert.ok(b.program.values.includes(w.program), `${src}: ${w.program}`);
+            assert.doesNotMatch(JSON.stringify(w), /\\u0000/, `${src}: no fresh value reaches a warning`);
+        }
+    }
+});
+
+// --- every form a flag reaches a call by ---
+
+/** The facts of a call with this argv, the rest as a put has them: for trees that read only `argv`. */
+const callView = (argv) => asView({ ...PUTS[1], argv });
+
+/** Whether a breadth's warnings hold one of this kind for this flag of this program. */
+const warns = (b, kind, program, flag) => b.warnings.some((w) => w.kind === kind && w.program === program && w.flag === flag && w.under.length === 0);
+
+test("a short flag reached inside a cluster or with its value attached gets its warning", () => {
+    const iz = lift('(c) => c.argv[0] === "rg" && c.argv.every((a) => !a.startsWith("-z"))');
+    assert.ok(treeVerdict(iz, callView(["rg", "-iz", "pat"]), ROOT, "allow"), "the tree admits the cluster");
+    assert.ok(warns(deriveBreadth(iz, SHIPPED_MANIFESTS), "runner", "rg", "-z"), "-z through -iz");
+    const fpath = lift('(c) => c.argv[0] === "rg" && c.argv.length === 2 && c.argv[1] !== "-f"');
+    assert.ok(warns(deriveBreadth(fpath, SHIPPED_MANIFESTS), "path-flag", "rg", "-f"), "-f through -fPATH");
+});
+
+/** Every spelling the flag grammar accepts for one flag, written out here apart from the product's: bare (with its value
+ *  as the next argument when it takes one), `=v`, the value attached, and each two-letter cluster position with each
+ *  one-letter flag of the command that takes no value. */
+function grammarSpellings(cmd, flag, spec) {
+    if (cmd.syntax === "find") return [[flag, ...Array.from({ length: spec.args ?? 0 }, () => "v"), ...(spec.until ? [spec.until[0]] : [])]];
+    const takes = spec.value || spec.attachedValue;
+    const out = [spec.value ? [flag, "v"] : [flag]];
+    if (flag.startsWith("--") && (spec.value || spec.optionalValue)) out.push([`${flag}=v`]);
+    const short = /^-[^-]$/.test(flag);
+    if (short && takes) out.push([`${flag}v`]);
+    if (short && cmd.clusters) {
+        for (const [b, f] of Object.entries(cmd.flags ?? {})) {
+            if (!/^-[^-]$/.test(b) || f.value || f.attachedValue || b === flag) continue;
+            out.push(spec.value ? [`-${b[1]}${flag[1]}`, "v"] : [`-${b[1]}${flag[1]}`]);
+            if (!takes) out.push([`${flag}${b[1]}`]);
+        }
+    }
+    return out;
+}
+
+test("every spelling describeCall reads a runner or path flag by, in every shipped manifest, gets the flag's warning", () => {
+    const { describeCall } = SHIPPED_DESCRIBE;
+    const failures = [];
+    let checked = 0;
+    const walk = (m, cmd, under) => {
+        const tokens = [...Object.entries(cmd.flags ?? {}), ...Object.entries(cmd.primaries ?? {})];
+        for (const [flag, spec] of tokens) {
+            const kinds = [];
+            if (spec.runner || (spec.effects ?? []).includes("runs-code")) kinds.push("runner");
+            if (spec.valueIsPath || spec.valueIsDir || spec.argIsPath) kinds.push("path-flag");
+            if (!kinds.length) continue;
+            const base = describeCall([m.program, ...under], m);
+            for (const spelled of grammarSpellings(cmd, flag, spec)) {
+                const argv = [m.program, ...under, ...spelled];
+                const d = describeCall(argv, m);
+                const reads = d.runner !== base.runner || d.pathArgs.length > base.pathArgs.length || d.dirArg !== base.dirArg || d.why.some((w) => w.startsWith(`${flag}'s `));
+                if (!reads) { failures.push(`${argv.join(" ")}: describeCall does not read ${flag} (the row's own spelling is wrong)`); continue; }
+                const pinned = `(c) => c.argv.length === ${argv.length} && ${argv.map((a, i) => `c.argv[${i}] === ${JSON.stringify(a)}`).join(" && ")}`;
+                const others = `(c) => c.argv[0] === ${JSON.stringify(m.program)} && c.argv.length === ${argv.length} && ${argv.slice(1).map((_, j) => `c.argv[${j + 1}] !== ${JSON.stringify(flag)} && !c.argv[${j + 1}].startsWith(${JSON.stringify(flag + "=")})`).join(" && ")}`;
+                for (const src of [pinned, others]) {
+                    const tree = lift(src);
+                    if (!treeVerdict(tree, callView(argv), ROOT, "allow")) continue;
+                    checked++;
+                    const b = deriveBreadth(tree, { [m.program]: m });
+                    const hit = !b.overCap && b.warnings.some((w) => kinds.includes(w.kind) && w.program === m.program && w.flag === flag && JSON.stringify(w.under) === JSON.stringify(under));
+                    if (!hit) failures.push(`${src}: no ${kinds.join("/")} warning for ${flag}`);
+                }
+            }
+        }
+        for (const [name, sub] of Object.entries(cmd.subcommands ?? {})) walk(m, sub, [...under, name]);
+    };
+    for (const m of Object.values(SHIPPED_MANIFESTS)) walk(m, m.command, []);
+    assert.ok(checked > 100, `only ${checked} spellings checked`);
+    assert.deepEqual(failures, []);
+});
+
+test("a long flag reached only with its value after = gets its warning", () => {
+    const b = deriveBreadth(lift('(c) => c.argv[0] === "rg" && c.argv.length === 2 && c.argv[1] !== "--pre"'), SHIPPED_MANIFESTS);
+    assert.ok(warns(b, "runner", "rg", "--pre"), "--pre through --pre=sh");
+});
+
+test("a cluster on a command whose short flags do not combine is read as unknown, so the breadth need not spell one", () => {
+    const { describeCall } = SHIPPED_DESCRIBE;
+    const why = (argv) => describeCall(argv, SHIPPED_MANIFESTS.git).why.join("\n");
+    assert.match(why(["git", "push", "-nf"]), /-nf: this command's short flags do not combine/);
+    assert.doesNotMatch(why(["git", "push", "-n"]), /do not combine/);
+});
+
+test("a flag reached only by a value past a constant the tree names gets its warning", () => {
+    const b = deriveBreadth(lift('(c) => c.argv[0] === "rg" && c.argv.length === 2 && c.argv[1].startsWith("--pre=/opt") && c.argv[1] !== "--pre=/opt"'), SHIPPED_MANIFESTS);
+    assert.ok(warns(b, "runner", "rg", "--pre"), "--pre through --pre=/opt<more>");
+});
+
+test("a flag inside a cluster longer than the tree's single-dash constant gets its warning", () => {
+    const tree = lift('(c) => c.argv[0] === "rg" && c.argv.length === 2 && c.argv[1].startsWith("-in") && !c.argv[1].startsWith("-inz") && c.argv[1] !== "-in"');
+    assert.ok(treeVerdict(tree, callView(["rg", "-inwz"]), ROOT, "allow"), "the tree admits -inwz");
+    assert.ok(warns(deriveBreadth(tree, SHIPPED_MANIFESTS), "runner", "rg", "-z"), "-z through -inwz");
+});
+
+test("a flag the tree admits only past its first option position gets its warning", () => {
+    const b = deriveBreadth(lift('(c) => c.argv[0] === "rg" && c.argv.length === 3 && c.argv[1] === "-i" && c.argv[2] === "-z"'), SHIPPED_MANIFESTS);
+    assert.ok(warns(b, "runner", "rg", "-z"), "-z at argv[2]");
+});
+
+test("a flag the tree admits one past the highest position it fixes gets its warning", () => {
+    const b = deriveBreadth(lift('(c) => c.argv[0] === "rg" && c.argv[1] === "pat"'), SHIPPED_MANIFESTS);
+    assert.ok(warns(b, "runner", "rg", "-z"), "-z at argv[2]");
+});
+
+test("a flag value below a path an under atom names gets its warning", () => {
+    const at = (k) => ["argv", k];
+    const tree = { op: "all", of: [{ op: "is", field: at(0), value: "rg" }, { op: "argCount", values: [3] }, { op: "is", field: at(1), value: "pat" }, { op: "under", field: at(2), value: "--pre=/opt" }] };
+    assert.ok(treeVerdict(tree, callView(["rg", "pat", "--pre=/opt/x"]), ROOT, "allow"), "the tree admits --pre=/opt/x");
+    assert.ok(warns(deriveBreadth(tree, SHIPPED_MANIFESTS), "runner", "rg", "--pre"), "--pre through --pre=/opt/x");
+});
+
+test("a negated every over the paths leaves a secret path open", () => {
+    const b = deriveBreadth(lift('(c) => c.argv[0] === "rg" && !c.paths.every((p) => p.secret)'), SHIPPED_MANIFESTS);
+    assert.equal(b.paths.secret, true);
+});
+
+test("a program with its own manifest and an interpreted script's warns for the flags of both", () => {
+    const ep = { program: "node", entrypoint: { path: "scripts/tool.mjs", sha256: "0".repeat(64) }, okCodes: [0], echoes: false,
+        command: { effects: ["read"], paths: "operands", flags: { "-x": { runner: true } } } };
+    const bin = { program: "node", version: { range: "*", args: [], pattern: "" }, okCodes: [0], echoes: false,
+        command: { effects: ["read"], paths: "none", flags: { "-b": { runner: true } } } };
+    for (const manifests of [{ "node scripts/tool.mjs": ep, node: bin }, { node: bin, "node scripts/tool.mjs": ep }]) {
+        const b = deriveBreadth(lift('(c) => c.argv[0] === "node"'), manifests);
+        assert.ok(warns(b, "runner", "node", "-x") && warns(b, "runner", "node", "-b"), JSON.stringify(b.warnings));
+    }
+});
+
+test("a program pinned twice, by name and by path, gets each warning once", () => {
+    const b = deriveBreadth(lift('(c) => c.argv[0] === "rg" || c.program.path === "/usr/bin/rg"'), SHIPPED_MANIFESTS);
+    const keys = b.warnings.map((w) => JSON.stringify(w));
+    assert.ok(keys.length > 0);
+    assert.deepEqual(keys, [...new Set(keys)]);
+});
+
+// --- the cap and the cost ---
+
+test("past the atom cap nothing is derived", () => {
+    const atoms = (n) => '(c) => c.argv[0] === "git" && ' + Array.from({ length: n - 1 }, (_, i) => `c.argv[1] !== "x${i}"`).join(" && ");
+    assert.equal(deriveBreadth(lift(atoms(BREADTH_ATOM_CAP)), SHIPPED_MANIFESTS).overCap, false);
+    assert.deepEqual(deriveBreadth(lift(atoms(BREADTH_ATOM_CAP + 1)), SHIPPED_MANIFESTS), { overCap: true, atoms: BREADTH_ATOM_CAP + 1 });
+    assert.equal(BREADTH_ATOM_CAP, 24);
+});
+
+test("the breadth of the widest shipped program, any subcommand, is derived well inside the card's budget", () => {
+    const tree = lift('(c) => c.argv[0] === "gh"');
+    const t0 = performance.now();
+    const b = deriveBreadth(tree, SHIPPED_MANIFESTS);
+    const ms = performance.now() - t0;
+    assert.ok(b.warnings.length > 0);
+    assert.ok(ms < 500, `gh took ${ms.toFixed(0)} ms (the card's whole budget is 1 s)`);
+});

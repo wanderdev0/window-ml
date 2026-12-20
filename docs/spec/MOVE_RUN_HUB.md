@@ -179,7 +179,7 @@ kept (the `gone` line already says so); earlier `@tool:` values are not held; it
 A, by URL or by title (`MOVE_RUN.md` names each tab by bounded URL only, and A's tabs are not B's to name at all).
 
 **Privacy mode.** Slice 1 REFUSES a covered run before the hold (see "What is refused"); it does not carry one in a
-stored form (proposed, to be ruled). The stored form privacy mode has, a salted hash of a covered tab's URL keyed by
+stored form (ruled). The stored form privacy mode has, a salted hash of a covered tab's URL keyed by
 tab id (`privacyMode.urls`, salt `privacyModeSalt`), is A's own and means nothing on B; carrying it would move no
 protection with the run. So no covered URL leaves A in a move: the covered tab's URL is never in the package (a moved
 run arrives with no tab and the package names no tab of A), and a run whose transcript holds a covered tab's reads is
@@ -407,8 +407,6 @@ door on it.
 5. Slice 2, if the measurement says the device's crossings cost too much.
 
 ## Open
-
-- Whether a covered run is refused (this spec) or carried in a stored form: to be ruled.
 
 - Moving a page-started run, after #2310.
 - Whether `file.put` carries the package or the package gets a store of its own.

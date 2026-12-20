@@ -1,0 +1,279 @@
+// policy-tree.ts — a lifted policy tree's meaning: its verdict over a call's facts, and the predicate and sentence rendered from it.
+
+// The tree is what `liftPolicy` (policy-lift.ts) makes of a source in the analysable fragment (docs/spec/POLICIES.md,
+// "The tree, ruled 2026-10-21"). `renderPredicate` writes it back as a source that lifts to the SAME tree and judges
+// as the original did, so a proposal can store that source instead of the model's text; `renderSentence` says it in
+// words for a card. Slice 1 of #2512: the sh proposal (slice 2) is the first product reader.
+
+import type { EffectSet } from "../effects";
+import { CONSUMER_FIELDS, PAIR, liftPolicy, type FieldType, type LiftConsumer, type PolicyTree, type TreeField, type TreeScalar } from "./policy-lift";
+
+// --- the field types, by path ---
+
+/** What `c.effects` holds, field by field, as the tree reads it. */
+const EFFECT_FIELDS: Readonly<Record<string, FieldType>> = {
+    unknown: { t: "bool" },
+    pairs: { t: "list", elem: PAIR },
+    reads: { t: "list", elem: (PAIR as Extract<FieldType, { t: "obj" }>).fields.res },
+    writes: { t: "list", elem: (PAIR as Extract<FieldType, { t: "obj" }>).fields.res },
+};
+
+/**
+ * The type at a field path under `t`: a number after argv is an argv element, `"@"` is the current list element of
+ * type `elem`. A nullable field is its base type unless `nullable` asks for the wrapper.
+ */
+export function typeAt(t: FieldType, path: TreeField, elem?: FieldType, nullable = false): FieldType {
+    let cur: FieldType = t;
+    for (const seg of path) {
+        if (seg === "@") { if (!elem) throw new Error("a list element outside a quantifier"); cur = elem; continue; }
+        if (typeof seg === "number") { cur = { t: "str" }; continue; }
+        if (cur.t === "nullable") cur = cur.of;
+        const next: FieldType | undefined = cur.t === "effects" ? EFFECT_FIELDS[seg] : cur.t === "obj" ? cur.fields[seg] : undefined;
+        if (!next) throw new Error(`no field ${seg}`);
+        cur = next;
+    }
+    return cur.t === "nullable" && !nullable ? cur.of : cur;
+}
+
+// --- the evaluator ---
+
+/** A call's facts as the policy realm gives them to a policy: `effects` is the effect set's view. */
+export type TreeFacts = { readonly [k: string]: unknown };
+
+/** The value at a field path, `undefined` where it is missing. */
+function valueAt(c: TreeFacts, path: TreeField, elem: unknown): unknown {
+    let cur: unknown = c;
+    for (const seg of path) {
+        if (seg === "@") { cur = elem; continue; }
+        if (cur === null || cur === undefined) return undefined;
+        cur = (cur as Record<string | number, unknown>)[seg];
+    }
+    return cur;
+}
+
+/** One evaluation's record of whether it read a fact that is `null` (unknown). */
+type Reads = { nullSeen: boolean };
+
+/** A tree's value at the facts, inside the list element `elem` of type `elemType` when in a quantifier. */
+function walk(tree: PolicyTree, c: TreeFacts, root: FieldType, reads: Reads, elem?: unknown, elemType?: FieldType): boolean {
+    const ev = (t: PolicyTree): boolean => walk(t, c, root, reads, elem, elemType);
+    const at = (f: TreeField): unknown => { const v = valueAt(c, f, elem); if (v === null) reads.nullSeen = true; return v; };
+    const effects = (): EffectSet => c.effects as EffectSet;
+    switch (tree.op) {
+        case "all": return tree.of.every(ev);
+        case "any": return tree.of.some(ev);
+        case "not": return !ev(tree.of);
+        case "is": return at(tree.field) === tree.value;
+        case "oneOf": { const v = at(tree.field); return tree.values.some((x) => x === v); }
+        case "startsWith": { const v = at(tree.field); return typeof v === "string" && tree.values.some((p) => v.startsWith(p)); }
+        case "under": {
+            const v = at(tree.field);
+            if (typeof v !== "string") return false;
+            return typeAt(root, tree.field, elemType).t === "host" ? v.endsWith("." + tree.value) : v.startsWith(tree.value + "/");
+        }
+        case "argCount": return tree.values.includes((c.argv as readonly unknown[]).length);
+        case "some": case "every": {
+            const list = at(tree.list) as readonly unknown[];
+            const et = typeAt(root, tree.list, elemType);
+            const inner: FieldType = et.t === "argv" ? { t: "str" } : (et as Extract<FieldType, { t: "list" }>).elem;
+            const f = (x: unknown): boolean => { if (x === null) reads.nullSeen = true; return walk(tree.test, c, root, reads, x, inner); };
+            return tree.op === "some" ? list.some(f) : list.every(f);
+        }
+        case "has": return effects().has(tree.effect as never, tree.kind as never);
+        case "uses": return effects().uses(tree.name);
+        case "unknown": return effects().unknown;
+        default: throw new Error(`unknown node ${(tree as { op: string }).op}`);
+    }
+}
+
+/** A tree's value over facts as the policy realm gives them; `root` is the consumer's type (`CONSUMER_FIELDS`). */
+export function evalTree(tree: PolicyTree, c: TreeFacts, root: FieldType): boolean {
+    return walk(tree, c, root, { nullSeen: false });
+}
+
+/**
+ * Whether a tree FIRES over facts with this effect: its value, except that an ALLOW whose evaluation read a fact that
+ * is `null` (unknown) does not fire, the realm's rule (POLICIES.md, the tree's ruling of 2026-10-21). The reads are the
+ * ones the evaluation makes, in its order: `all`/`any` short-circuit as `&&`/`||` do, so a null the source never
+ * reached is not read here either.
+ */
+export function treeVerdict(tree: PolicyTree, c: TreeFacts, root: FieldType, effect: string): boolean {
+    const reads: Reads = { nullSeen: false };
+    const v = walk(tree, c, root, reads);
+    return v && !(effect === "allow" && reads.nullSeen);
+}
+
+// --- the predicate ---
+
+/** Refuse to write a tree no source of the fragment lifts to. */
+const unwritable = (why: string): never => { throw new Error(`a tree that cannot be written as a source: ${why}`); };
+
+/** A string in the dialect's own escapes, which read `\n`, `\t`, `\r` and `\<c>` as `<c>`, and nothing else. */
+function quote(s: string): string {
+    return '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t") + '"';
+}
+
+/** A constant as a literal of the dialect: a string, a non-negative decimal, a boolean or null. */
+function literal(v: TreeScalar): string {
+    if (typeof v === "string") return quote(v);
+    if (typeof v === "number") return /^\d+(\.\d+)?$/.test(String(v)) ? String(v) : unwritable(`the number ${v} is not a literal of the dialect`);
+    if (typeof v === "boolean" || v === null) return String(v);
+    return unwritable(`the constant ${String(v)}`);
+}
+
+/** A field as the expression reading it: from `c`, or from the quantifier's element `x` after `"@"`. */
+function fieldExpr(path: TreeField): string {
+    const [head, ...rest] = path[0] === "@" ? path : ["c", ...path];
+    let out = head === "@" ? "x" : String(head);
+    for (const seg of rest) {
+        if (typeof seg === "number") out += `[${seg}]`;
+        else if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(seg)) out += "." + seg;
+        else unwritable(`the field name ${JSON.stringify(seg)}`);
+    }
+    return out;
+}
+
+/** A literal regex body matching `s` exactly: every character the lifter reads as syntax, escaped. */
+function regexText(s: string): string {
+    if (s.includes("\n")) unwritable("a line break in a prefix written as a regex");
+    return s.replace(/[\\^$.*+?()[\]{}|/]/g, (ch) => "\\" + ch);
+}
+
+/** Write one node; `elemType` is set inside a quantifier, whose element is `x`. */
+function write(t: PolicyTree, root: FieldType, elemType?: FieldType): string {
+    const w = (x: PolicyTree): string => write(x, root, elemType);
+    switch (t.op) {
+        case "all": case "any": {
+            const [unit, join] = t.op === "all" ? ["true", " && "] : ["false", " || "];
+            if (t.of.length === 0) return unit;
+            // One part is written beside the unit, which the lifter drops: `(true && p)` lifts to all[p], `p` to p.
+            return `(${(t.of.length === 1 ? [unit, w(t.of[0])] : t.of.map(w)).join(join)})`;
+        }
+        case "not": return `!(${w(t.of)})`;
+        case "is": return `${fieldExpr(t.field)} === ${literal(t.value)}`;
+        case "oneOf": return `[${t.values.map(literal).join(", ")}].includes(${fieldExpr(t.field)})`;
+        case "startsWith":
+            if (t.values.length === 1) return `${fieldExpr(t.field)}.startsWith(${quote(t.values[0])})`;
+            if (t.values.length === 0) return unwritable("a prefix test with no prefix");
+            return `/^(?:${t.values.map(regexText).join("|")})/.test(${fieldExpr(t.field)})`;
+        case "under": {
+            const ty = typeAt(root, t.field, elemType).t;
+            if (ty === "host") return t.value ? `${fieldExpr(t.field)}.endsWith(${quote("." + t.value)})` : unwritable("a host below nothing");
+            if (ty === "path" && (t.value === "" || t.value.startsWith("/"))) return `${fieldExpr(t.field)}.startsWith(${quote(t.value + "/")})`;
+            if (ty === "url" && /^[a-z][a-z0-9+.-]*:\/\/[^/?#@\\]+\/(?:[^?#]*\/)?$/.test(t.value + "/")) return `${fieldExpr(t.field)}.startsWith(${quote(t.value + "/")})`;
+            return unwritable(`below ${JSON.stringify(t.value)} on a ${ty}`);
+        }
+        case "argCount": {
+            const v = t.values;
+            if (v.length === 1 && Number.isInteger(v[0]) && v[0] >= 0) return `c.argv.length === ${v[0]}`;
+            // argv[k] is undefined exactly when there are at most k arguments.
+            if (v.length > 1 && v.every((n, i) => n === i)) return `c.argv[${v.length - 1}] === undefined`;
+            return unwritable(`the argument counts ${JSON.stringify(v)}`);
+        }
+        case "some": case "every": {
+            if (elemType) return unwritable("a quantifier inside a quantifier");
+            const lt = typeAt(root, t.list);
+            const inner: FieldType = lt.t === "argv" ? lt : lt.t === "list" ? lt.elem : unwritable(`a quantifier over ${t.list.join(".")}`);
+            return `${fieldExpr(t.list)}.${t.op}((x) => ${write(t.test, root, inner)})`;
+        }
+        case "has": return `c.effects.has(${quote(t.effect)}${t.kind === undefined ? "" : ", " + quote(t.kind)})`;
+        case "uses": return `c.effects.uses(${quote(t.name)})`;
+        case "unknown": return "c.effects.unknown";
+        default: return unwritable(`the node ${JSON.stringify((t as { op: unknown }).op)}`);
+    }
+}
+
+/** A tree as text with every object's keys in one order and an absent key the same as an undefined one, so two trees compare by what they hold. */
+const canon = (v: unknown): string => Array.isArray(v) ? `[${v.map(canon).join(",")}]`
+    : v && typeof v === "object" ? `{${Object.keys(v).filter((k) => (v as Record<string, unknown>)[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canon((v as Record<string, unknown>)[k])}`).join(",")}}`
+        : JSON.stringify(v) ?? "undefined";
+
+/**
+ * The source a tree is written back as: one arrow `(c) => …` in the fragment, which lifts to this same tree and judges
+ * every call as the source it was lifted from. Throws on a tree no source of the fragment lifts to: the source written
+ * is lifted for `consumer` and must give the tree back, so the lifter's own rules (field types, nesting, where `@` and
+ * an argument count may stand) decide, not a second copy of them.
+ */
+export function renderPredicate(tree: PolicyTree, consumer: LiftConsumer): string {
+    const src = `(c) => ${write(tree, CONSUMER_FIELDS[consumer])}`;
+    const back = liftPolicy(src, consumer);
+    if (!back.tree) return unwritable(`its source does not lift (${back.why})`);
+    if (canon(back.tree) !== canon(tree)) return unwritable("its source lifts to a different tree");
+    return src;
+}
+
+// --- the sentence ---
+
+/** A field's name in the sentence: its path as the predicate reads it, `it` for the element itself. */
+function fieldWords(path: TreeField): string {
+    const rest = path[0] === "@" ? path.slice(1) : path;
+    if (rest.length === 0) return "it";
+    return rest.map((s, i) => (typeof s === "number" ? `[${s}]` : WORD.test(s) ? (i ? "." : "") + s : `[${data(s)}]`)).join("");
+}
+
+/** A name the sentence prints as a word: a field, an effect or a kind the lifter makes. Any other is quoted as data. */
+const WORD = /^[A-Za-z][A-Za-z0-9_-]*$/;
+
+/** A name as a word when it is one, else quoted as data. */
+const word = (s: string): string => (WORD.test(s) ? s : data(s));
+
+/** What one element of a list is called. */
+function elementWords(list: TreeField): string {
+    const names: Record<string, string> = {
+        argv: "argument", paths: "path", secrets: "secret", "env.set": "variable set", "effects.pairs": "effect",
+        "effects.reads": "resource read", "effects.writes": "resource written",
+    };
+    return names[list.join(".")] ?? `entry of ${fieldWords(list)}`;
+}
+
+/** A constant as quoted data on one line: JSON, with every code point JSON leaves raw that is a control, a format
+ *  character (bidi controls included) or a line or paragraph separator written as its `\u` escape too. */
+const data = (v: TreeScalar): string => JSON.stringify(v).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+    (ch) => [...Array(ch.length).keys()].map((i) => "\\u" + ch.charCodeAt(i).toString(16).padStart(4, "0")).join(""));
+
+/** Constants as quoted data, joined `a, b or c`. */
+function valuesWords(vs: readonly TreeScalar[]): string {
+    const q = vs.map(data);
+    return q.length <= 1 ? (q[0] ?? "nothing") : `${q.slice(0, -1).join(", ")} or ${q.at(-1)}`;
+}
+
+/** Say one node; `nested` wraps a compound in parentheses so the reader can tell where it ends. */
+function say(t: PolicyTree, nested: boolean): string {
+    switch (t.op) {
+        case "all": case "any": {
+            if (t.of.length === 0) return t.op === "all" ? "always" : "never";
+            if (t.of.length === 1) return say(t.of[0], nested);
+            const s = t.of.map((x) => say(x, true)).join(t.op === "all" ? ", and " : ", or ");
+            return nested ? `(${s})` : s;
+        }
+        case "not": {
+            const x = t.of;
+            if (x.op === "is") return `${fieldWords(x.field)} is not ${data(x.value)}`;
+            if (x.op === "oneOf") return `${fieldWords(x.field)} is none of ${valuesWords(x.values)}`;
+            return `not (${say(x, false)})`;
+        }
+        case "is": return `${fieldWords(t.field)} is ${data(t.value)}`;
+        case "oneOf": return `${fieldWords(t.field)} is one of ${valuesWords(t.values)}`;
+        case "startsWith": return `${fieldWords(t.field)} starts with ${valuesWords(t.values)}`;
+        case "under": return `${fieldWords(t.field)} is below ${data(t.value)}`;
+        case "argCount": {
+            const v = t.values;
+            const n = v.length === 1 ? v[0] : Math.max(...v);
+            return `there ${n === 1 ? "is" : "are"} ${v.length === 1 ? "exactly" : "at most"} ${n} argument${n === 1 ? "" : "s"}`;
+        }
+        case "some": case "every": {
+            const noun = elementWords(t.list);
+            if (t.test.op === "all" && t.test.of.length === 0) return t.op === "some" ? `there is some ${noun}` : `every ${noun} has: anything`;
+            return `${t.op === "some" ? "some" : "every"} ${noun} has: ${say(t.test, true)}`;
+        }
+        case "has": return `its effects include ${word(t.effect)}${t.kind === undefined ? "" : ` on ${word(t.kind)}`}`;
+        case "uses": return `it uses the secret ${data(t.name)}`;
+        case "unknown": return "its effects are unknown";
+        default: return `an unknown node`;
+    }
+}
+
+/** The tree in words, one line, every constant quoted as data (a line break in one is its `\n` escape). */
+export function renderSentence(tree: PolicyTree, _consumer: LiftConsumer): string {
+    return say(tree, false);
+}

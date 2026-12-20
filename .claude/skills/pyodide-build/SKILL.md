@@ -37,5 +37,9 @@ node notebooks/python-packages/probe.mjs core && node scripts/gen-pkg-core.mjs  
 node --import tsx --test tests/pkg-verdict.test.mjs tests/pkg-pep.test.mjs   # re-pin PROBE_TABLE, YES_BUT and the figures
 ```
 
+A clone whose branch pins another core than the shared one its `pyodide-core` symlink reaches: run `npm run fetch-pyodide`
+there. It replaces the link with a clone-local core and leaves the shared folder alone; a link already on the pin is kept
+(`docs/dev/pyodide-build.md`, "The flow").
+
 The vector test (`tests/python-dialect-vectors-wasm.test.mjs`) self-skips on the stock core. A host trap during the build is
 almost always one of the four in the recipe's header.
