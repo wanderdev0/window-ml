@@ -691,9 +691,19 @@ function intake(n, repo, session, gh = GH, memo = {}) {
     }
     const checks = buildChecks(pr, commits, files, comments, ci, gitInfo);
     if (note) checks[0].items.push(note);
-    if (ci.failedJobs.length) checks.push(ciVsMain(repo, ci.failedJobs, gh, memo, head));
+    return finishReport(pr, files, checks, ci, { repo, session, gh, memo });
+}
+
+/**
+ * The end of one PR's report once its checks are built: the `CI vs main` check when the head's `tests` run has failed
+ * jobs, read against the PR head's merge base (`pr.headRefOid`), then the arm line.
+ * @param {{number: number, headRefOid: string, headRefName: string, mergeStateStatus: string}} pr the PR as `gh pr view` gives it
+ * @param {{repo: string, session?: string, gh?: object, memo?: object}} o the fetch layer and the board's shared memo
+ */
+export function finishReport(pr, files, checks, ci, { repo, session, gh = GH, memo = {} }) {
+    if (ci.failedJobs.length) checks.push(ciVsMain(repo, ci.failedJobs, gh, memo, pr.headRefOid));
     const arm = armLine(checks, { pr: pr.number, session });
-    return { pr: pr.number, head, class: classifyFiles(files.map((f) => f.filename)), checks, armLine: arm, _branch: pr.headRefName, _mergeState: pr.mergeStateStatus };
+    return { pr: pr.number, head: pr.headRefOid, class: classifyFiles(files.map((f) => f.filename)), checks, armLine: arm, _branch: pr.headRefName, _mergeState: pr.mergeStateStatus };
 }
 
 /** The board: a row per open PR (one PR's fetches at a time), then main's lines. */

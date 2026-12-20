@@ -528,6 +528,25 @@ test("main's completed run at or after the PR's merge base settles also red on m
     assert.match(c.items[0], /^e2e: also red on main at cccccccc/);
 });
 
+test("a report whose tests run failed compares with main against the PR head's merge base", () => {
+    const pr = { number: 9, state: "OPEN", headRefOid: H, headRefName: "x", title: "feat: x", labels: [{ name: "@core" }], mergeStateStatus: "CLEAN", body: "text\n<!-- agent-post: x -->" };
+    const files = [{ filename: "src/a.ts", status: "modified", additions: 1, deletions: 0 }];
+    const ci = m.judgeCi([run(1, "tests", "completed", "failure")], { 1: [{ name: "e2e", status: "completed", conclusion: "failure" }] }, []);
+    const checks = m.buildChecks(pr, [{ sha: H, parents: 1, message: "feat: x" }], files, [], ci, { commitChecks: [], clean: {}, ofMain: {} });
+    const gh = fakeGh({
+        [RUNS]: { workflow_runs: [mrun(10, C, "completed", "failure", "2026-01-01")] },
+        [`repos/${R}/actions/runs/10/jobs`]: { jobs: [{ name: "e2e", status: "completed", conclusion: "failure" }] },
+        [BASE]: { merge_base_commit: { sha: B } },
+        [`repos/${R}/compare/${B}...${C}`]: { status: "behind" },
+    });
+    const r = m.finishReport(pr, files, checks, ci, { repo: R, session: "s", gh });
+    const c = r.checks.find((x) => x.name === "CI vs main");
+    assert.ok(c, "no CI vs main check");
+    assert.ok(c.items.includes("main's newest completed run cccccccc is not at or after this PR's merge base bbbbbbbb: a failure there may have been fixed before the PR branched"), c.items.join("\n"));
+    assert.equal(r.head, H);
+    assert.equal(r.armLine, "not armable: verdict, posts after the naming, CI");
+});
+
 test("the board reads main's runs once across its rows", () => {
     let calls = 0;
     const gh = fakeGh({ [RUNS]: { workflow_runs: [mrun(9, D, "completed", "success", "2026-01-01")] }, [`repos/${R}/actions/runs/9/jobs`]: { jobs: [] } });
