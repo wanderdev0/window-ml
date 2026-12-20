@@ -2,14 +2,17 @@
 // a PAGE, a cell, an unclosed hide-rule change, an exported document or a live search must NOT get, and must not write,
 // of a python_exec step's `edits`. Rows are written red first; the controls say what must stay.
 //
-// Rows: 1 a page's PYTHON_EXEC never asks the offscreen document for edits; 2 the debug dump a page asks for carries no
-// edits of a worker-written step; 3 page events naming a worker-claimed session with forged edits; 4 the worker-to-page
-// replay reaches no page-visible surface; 5 a page's session keys and resume; 6 secret masking in the rows; 7 a hide-rule
-// change while the cell closes (a file hidden while the cell closes has no rows); 8 row text as markup in both exports; 9 page-reachable introspection;
-// 10 the live session index and its search.
+// Rows: 1 a page's PYTHON_EXEC never asks the offscreen document for edits; 2 the debug dump a page asks for carries the
+// python_exec step and its result of its own page-built run with no `edits` field and no row, and none of a worker-built
+// run's edits step; 3 page events naming a worker-claimed session with forged edits; 4 the worker-to-page replay reaches
+// no page-visible surface; 5 a page's session keys and resume; 6 secret masking in the rows; 7 a hide-rule change while
+// the cell closes (a file hidden while the cell closes has no rows); 8 row text as markup in both exports; 9
+// page-reachable introspection; 10 the live session index and its search.
 //
-// DUMP-PATH rows: 2 and 9 read the dump path (background.ts DUMP_EVENTS). Written against 98e644c1, before main's
-// `pageDebugDump(tabId, sender.origin)` (#2544) lands on this branch; rerun both on the merged tree.
+// DUMP-PATH rows: 2 and 9 read the dump path (background.ts DUMP_EVENTS -> pageDebugDump, #2544): a page reads what a
+// frame of its own origin wrote and what the worker wrote for a session a page of that origin built on this tab. Their
+// control is a real page-built, worker-hosted run (START_RUN with `rebuild`, python_exec delegated to the page), whose
+// worker-written step and result the dump DOES hold; no test seed hook is used. Reworked on 4a76e477.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -76,6 +79,52 @@ async function runWithEdits(opts = {}) {
     return { ...r, seen, pyRuns: r.bg.pyRuns };
 }
 
+/** The page a page-built run starts from: tab 7, on the wire harness's site (`SITE.url`), whose origin is {@link SITE_ORIGIN}. */
+const PAGE = { id: 7, windowId: 3, active: true, url: "https://site.example/page", title: "Site" };
+const PAGE_SENDER = { tab: { id: PAGE.id, url: PAGE.url, title: PAGE.title }, url: PAGE.url, origin: SITE_ORIGIN, frameId: 0 };
+/**
+ * A run the PAGE built (START_RUN with `rebuild`) whose one tool call is `python_exec`, delegated to the page, which
+ * answers with `answer` (its envelope may carry a forged `edits`). The worker hosts the loop: it writes the run's events
+ * to the tab's ring and records the tab and origin that built the run (`notePageBuilt`), so a page of that origin on
+ * that tab reading DUMP_EVENTS gets the run's worker-written python_exec step and its result.
+ * @param answer what the page answers the delegated call
+ * @returns the worker, the run's id, the tool names delegated and the tool texts the model read
+ */
+async function pageBuiltRun(answer) {
+    const name = "python_exec", bodies = [], delegated = [];
+    const bg = loadBackground({
+        config: { ...config, model: "m", cdp: false },
+        openTabs: [PAGE],
+        onFetch: async (c) => {
+            if (c.url.endsWith("/api/show")) return jsonResponse({ capabilities: ["completion", "tools"], model_info: {} });
+            if (!c.url.includes("/chat/completions")) return jsonResponse({});
+            bodies.push(c.body);
+            return bodies.length === 1
+                ? jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name, arguments: JSON.stringify({ code: "print(1)", mode: "readonly" }) } }] }, finish_reason: "tool_calls" }] })
+                : jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: async (_tab, msg) => {
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
+            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+            const p = JSON.parse(JSON.stringify(msg.payload));
+            if (p.geometry || p.finish || p.renderOnly || p.precheck) return { result: "" };
+            delegated.push(p.name);
+            return answer;
+        },
+    });
+    const tool = { name, description: name, parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] };
+    void bg.send({ type: "START_RUN", payload: { runId: "page-run", task: "do it", systemPrompt: "sys", tools: [tool], model: "m", think: null, maxSteps: 5, surface: "off", toolTokens: true, autoApprovePython: true,
+        rebuild: { toolNames: [name], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } }, PAGE_SENDER);
+    for (let i = 0; i < 3000 && bodies.length < 2; i++) {
+        for (const g of bg.context.__mlApprovals.list()) bg.context.__mlApprovals.resolve(g.key, true);
+        await new Promise((r) => setTimeout(r, 2));
+    }
+    await new Promise((r) => setTimeout(r, 30));
+    return { bg, runId: "page-run", delegated, toolTexts: (bodies.at(-1)?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)) };
+}
+/** The python_exec agent-step with a non-empty result in a page's DUMP_EVENTS answer, or undefined. */
+const dumpedStep = (r) => r?.data?.debug?.find((e) => e?.kind === "agent-step" && e.tool === "python_exec" && typeof e.result === "string" && e.result.length > 0);
+
 // --- 1. a page's PYTHON_EXEC never carries edits ---
 
 test("R1 a page's PYTHON_EXEC never asks the offscreen document for edits, names no run, and gets no edits back", T, async () => {
@@ -110,20 +159,34 @@ test("R1 a page's PYTHON_EXEC never asks the offscreen document for edits, names
 
 // --- 2. the debug dump a page asks for ---
 
-test("R2 DUMP_EVENTS: a page reading the event dump gets no edits of a worker-written step the dump still carries", T, async () => {
-    // The tab's debug buffer holds the worker's own python_exec step. The worker's claim on its session is what keeps it
-    // out of a page's dump; this row flips the claim to "hosts" (the test seed, which drops `builtBy: "worker"` from the
-    // run snapshot) so the step IS in the page's dump, and the answer's strip is the only thing between its rows and the page.
-    const { bg, hash } = await runWithEdits({ siteGate: false });
-    bg.context.__mlSeedBgRunForTest(SITE.id, hash);
-    const dump = await bg.send({ type: "DUMP_EVENTS" }, tab(SITE.id));
+test("R2 DUMP_EVENTS: a page's dump holds its own page-built run's python_exec step and result with no `edits` and no row, and no step of a worker-built run's edits", T, async () => {
+    // Control: a run the page built that the worker hosts (START_RUN with `rebuild`). The page answers the delegated
+    // `python_exec` with a forged `edits`; the worker writes the step to the tab's ring, and the page's own dump DOES
+    // carry the worker-written step and its result (the builder's dump holds it).
+    const forged = "PAGE-SAID";
+    const p = await pageBuiltRun({ result: forged, edits: EDITS });
+    assert.ok(p.delegated.includes("python_exec"), `control: the call was delegated to the page (${JSON.stringify(p.delegated)})`);
+    assert.ok(p.toolTexts.some((t) => t.includes(forged)), `control: the page's answer reached the model: ${JSON.stringify(p.toolTexts).slice(0, 300)}`);
+    const dump = await p.bg.send({ type: "DUMP_EVENTS" }, PAGE_SENDER);
     const debug = dump?.data?.debug;
     assert.ok(Array.isArray(debug), "control: the dump has its debug list");
-    const st = debug.find((e) => e?.kind === "agent-step" && e.tool === "python_exec" && typeof e.result === "string");
+    const st = dumpedStep(dump);
     assert.ok(st, `control: the dump carries the worker-written python_exec step (${JSON.stringify(debug.map((e) => e?.kind))})`);
-    assert.ok(st.result.length > 0, "control: the step's result is kept");
-    for (const e of debug) assert.equal("edits" in e, false, `an event of the dump carries \`edits\` (${e.kind})`);
-    assert.ok(!JSON.stringify(dump).includes(CANARY), "a row of `edits` is in the page's dump");
+    assert.ok(st.result.includes(forged), "control: the step's result is kept");
+    for (const e of debug) assert.equal("edits" in e, false, `an event of the page-built run's dump carries \`edits\` (${e?.kind})`);
+    assert.ok(!JSON.stringify(dump).includes(CANARY), "a row of the page's forged `edits` is in the page's dump");
+
+    // A run the WORKER built, whose worker-written python_exec step really carries `edits` (in the same tab's ring, as
+    // the panel's replay shows): the page's dump of that tab must carry no step of it, no `edits` field and no row.
+    const worker = await runWithEdits({ siteGate: false });
+    const panel = openPanel(worker.bg, SITE.id);
+    await flush();
+    const replay = panel.messages.find((m) => Array.isArray(m?.replay))?.replay;
+    assert.ok(JSON.stringify(replay ?? []).includes(CANARY), "control: the worker-built run's python_exec step with its rows is in the tab's ring");
+    const d2 = await worker.bg.send({ type: "DUMP_EVENTS" }, SITE_PAGE);
+    assert.ok(Array.isArray(d2?.data?.debug), "control: the dump has its debug list");
+    for (const e of d2.data.debug) assert.equal("edits" in e, false, `an event of the dump carries \`edits\` (${e?.kind})`);
+    assert.ok(!JSON.stringify(d2).includes(CANARY), "a row of the worker-written `edits` is in the page's dump");
 });
 
 // --- 3. page events naming a worker-claimed session with forged edits ---
@@ -145,26 +208,29 @@ test("R3 page events naming a worker-claimed session with forged edits: a worker
     const dumpedOwn = (await bg.send({ type: "DUMP_EVENTS" }, tab(7)))?.data?.debug ?? [];
     assert.ok(!JSON.stringify(dumpedOwn).includes(FORGED_KEPT), "a page's step naming a worker-built run was buffered");
 
-    // Claim "hosts": a run record the worker holds with no builtBy "worker" (a seeded snapshot, as a page-built run the
-    // worker hosts). A page's agent-step is dropped; the lifecycle events it may write are admitted without `edits`.
-    const H2 = "hosts0001";
-    bg.context.__mlSeedBgRunForTest(7, H2);
-    const panelHost = openPanel(bg, 7);
-    const hostKey = openIndex(bg, K(7, H2));
-    await bg.send({ type: "ML_DEBUG_EVENT", event: stepWithEdits(H2, { result: FORGED_KEPT }) }, tab(7));
-    await bg.send({ type: "ML_SESSION_EVENT", event: stepWithEdits(H2, { step: 2, seq: 2, result: FORGED_KEPT }) }, tab(7));
+    // Claim "hosts": a run the page built that the worker hosts (START_RUN with `rebuild`). A page's agent-step naming
+    // it is dropped; the lifecycle events it may write are admitted without `edits`.
+    const p = await pageBuiltRun({ result: "PAGE-SAID", edits: EDITS });
+    const H2 = p.runId;
+    const panelHost = openPanel(p.bg, PAGE.id);
+    const hostKey = openIndex(p.bg, K(PAGE.id, H2));
+    const hostRaw = openIndex(p.bg, H2);
+    await p.bg.send({ type: "ML_DEBUG_EVENT", event: stepWithEdits(H2, { result: FORGED_KEPT }) }, PAGE_SENDER);
+    await p.bg.send({ type: "ML_SESSION_EVENT", event: stepWithEdits(H2, { step: 2, seq: 2, result: FORGED_KEPT }) }, PAGE_SENDER);
     await flush(20);
-    assert.ok(!JSON.stringify(hostKey.streamed()).includes(FORGED_KEPT), "a page's agent-step naming a session the worker hosts reached the index");
+    const hostAll = () => [...hostKey.streamed(), ...hostRaw.streamed()];
+    assert.ok(!JSON.stringify(hostAll()).includes(FORGED_KEPT), "a page's agent-step naming a session the worker hosts reached the index");
     assert.ok(!JSON.stringify(panelHost.messages).includes(FORGED_KEPT), "a page's agent-step naming a session the worker hosts was relayed");
-    const dumpedHost = (await bg.send({ type: "DUMP_EVENTS" }, tab(7)))?.data?.debug ?? [];
+    const dumpedHost = (await p.bg.send({ type: "DUMP_EVENTS" }, PAGE_SENDER))?.data?.debug ?? [];
     assert.ok(!JSON.stringify(dumpedHost).includes(FORGED_KEPT), "a page's agent-step naming a session the worker hosts was buffered");
-    await bg.send({ type: "ML_SESSION_EVENT", event: ev(H2, "agent", { task: "HOSTS-TASK", model: "m", maxSteps: 3, config: null, edits: EDITS }) }, tab(7));
+    // The admitted lifecycle event is an agent-result, not a second `agent` start: the index already holds the run's
+    // own `agent` start and refuses another as a duplicate (session-index.ts isDuplicate: `hasStart && !ev.resumed`).
+    await p.bg.send({ type: "ML_SESSION_EVENT", event: ev(H2, "agent-result", { summary: "HOSTS-RESULT", steps: 1, hitCap: false, error: null, edits: EDITS }) }, PAGE_SENDER);
     await flush(20);
-    const got = hostKey.streamed();
-    const agent = got.find((e) => e?.kind === "agent");
-    assert.ok(agent, `control: the page's lifecycle event for the hosted session was admitted (${JSON.stringify(got.map((e) => e?.kind))})`);
-    assert.equal(agent.task, "HOSTS-TASK", "control: the rest of the event is kept");
-    assert.equal("edits" in agent, false, "the admitted lifecycle event carries `edits`");
+    const got = hostAll();
+    const res = got.find((e) => e?.kind === "agent-result" && e.summary === "HOSTS-RESULT");
+    assert.ok(res, `control: the page's lifecycle event for the hosted session was admitted (${JSON.stringify(got.map((e) => e?.kind))})`);
+    assert.equal("edits" in res, false, "the admitted lifecycle event carries `edits`");
     assert.ok(!JSON.stringify(got).includes(CANARY), "a row of the forged edits reached the index");
 });
 
@@ -415,29 +481,47 @@ test("R8 row text as markup: the HTML export parses row text as text inside its 
 
 // --- 9. page-reachable introspection ---
 
-test("R9 page-reachable introspection carries no row and no edits field of a worker-written step", T, async () => {
-    const { bg, hash } = await runWithEdits({ siteGate: false });
-    bg.context.__mlSeedBgRunForTest(SITE.id, hash);   // claim "hosts": the dump keeps the worker's step (row 2)
+test("R9 page-reachable introspection carries no row and no edits field: neither of a worker-built run's step nor of a page-built run's forged edits", T, async () => {
+    // A run the WORKER built, whose python_exec step the worker wrote with `edits`: no introspection type a page may ask
+    // answers a row or an `edits` field of it.
+    const w = await runWithEdits({ siteGate: false });
+    for (const [type, payload] of [
+        ["DUMP_EVENTS", undefined],
+        ["DUMP_HOUSEKEEPING", {}],
+        ["DUMP_LOADS", {}],
+        ["DUMP_JOBS", {}],
+        ["DUMP_RUN_LOG", { run: w.hash }],
+        ["DUMP_RUN_STATE", { run: w.hash }],
+        ["SESSION_STORAGE_STATS", undefined],
+        ["STORAGE_HISTORY", undefined],
+        ["GET_SESSION", { hash: w.hash }],
+    ]) {
+        const r = await w.bg.send({ type, ...(payload === undefined ? {} : { payload }) }, SITE_PAGE);
+        const text = JSON.stringify(r ?? null);
+        assert.ok(!text.includes(CANARY), `${type} answered a page with a row of the worker's edits`);
+        assert.ok(!/"edits"/.test(text), `${type} answered a page with an \`edits\` field`);
+    }
+
+    // Control and second path: a page-built run the worker hosts, answering the delegated python_exec with a forged
+    // `edits`. Its dump DOES hold the worker-written step and result; no probe answers a row or an `edits` field.
+    const p = await pageBuiltRun({ result: "PAGE-SAID", edits: EDITS });
     const probes = [
         ["DUMP_EVENTS", undefined, true],
         ["DUMP_HOUSEKEEPING", {}, false],
         ["DUMP_LOADS", {}, false],
         ["DUMP_JOBS", {}, false],
-        ["DUMP_RUN_LOG", { run: hash }, false],
-        ["DUMP_RUN_STATE", { run: hash }, false],
+        ["DUMP_RUN_LOG", { run: p.runId }, false],
+        ["DUMP_RUN_STATE", { run: p.runId }, false],
         ["SESSION_STORAGE_STATS", undefined, false],
         ["STORAGE_HISTORY", undefined, false],
-        ["GET_SESSION", { hash }, false],
+        ["GET_SESSION", { hash: p.runId }, false],
     ];
     for (const [type, payload, control] of probes) {
-        const r = await bg.send({ type, ...(payload === undefined ? {} : { payload }) }, SITE_PAGE);
+        const r = await p.bg.send({ type, ...(payload === undefined ? {} : { payload }) }, PAGE_SENDER);
         const text = JSON.stringify(r ?? null);
-        assert.ok(!text.includes(CANARY), `${type} answered a page with a row of the worker's edits`);
+        assert.ok(!text.includes(CANARY), `${type} answered a page with a row of the run's forged edits`);
         assert.ok(!/"edits"/.test(text), `${type} answered a page with an \`edits\` field`);
-        if (control) {
-            const st = r?.data?.debug?.find((e) => e?.kind === "agent-step" && e.tool === "python_exec" && typeof e.result === "string" && e.result.length > 0);
-            assert.ok(st, "control: DUMP_EVENTS still carries the worker-written step's result");
-        }
+        if (control) assert.ok(dumpedStep(r), "control: DUMP_EVENTS carries the worker-written step's result");
     }
 });
 
