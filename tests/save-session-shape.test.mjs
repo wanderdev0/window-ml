@@ -154,7 +154,7 @@ const refusals = [
     ["reasoning an object holding the marker", msgs({ role: "assistant", content: "x", reasoning: { m: MARK } }), invalid("reasoning")],
     ["sources a string", msgs({ role: "assistant", content: "x", sources: MARK }), invalid("sources")],
     ["tool calls: name not a string", msgs({ role: "assistant", content: null, tool_calls: [call({ name: { m: MARK } })] }), invalid("tool calls")],
-    ["tool calls not a list", msgs({ role: "assistant", content: null, tool_calls: MARK }), invalid("tool calls")],
+    ["tool calls not a list (an object)", msgs({ role: "assistant", content: null, tool_calls: { m: MARK } }), invalid("tool calls")],
     ["images not a list", msgs({ role: "user", content: "x", images: `data:${MARK}` }), invalid("images")],
     ["images an element that is not a string", msgs({ role: "user", content: "x", images: [{ m: MARK }] }), invalid("images")],
 ];
