@@ -487,6 +487,8 @@ export interface PageToolEnvelope {
     scrubbed?: import("./contract-agent").PipeScrub;
     /** Mint and name this step's pointer (ToolResult.cite). Same trust as `textValue`. */
     cite?: string;
+    /** The person's rows of a cell's edits (ToolResult.edits). Same trust as `textValue`. */
+    edits?: import("../session/step-edits").StepEdits;
 }
 
 /** A resumable chat session persisted to chrome.storage.local for { save: true }
