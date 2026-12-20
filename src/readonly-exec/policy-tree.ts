@@ -6,7 +6,7 @@
 // words for a card. Slice 1 of #2512: the sh proposal (slice 2) is the first product reader.
 
 import type { EffectSet } from "../effects";
-import { CONSUMER_FIELDS, PAIR, type FieldType, type LiftConsumer, type PolicyTree, type TreeField, type TreeScalar } from "./policy-lift";
+import { CONSUMER_FIELDS, PAIR, liftPolicy, type FieldType, type LiftConsumer, type PolicyTree, type TreeField, type TreeScalar } from "./policy-lift";
 
 // --- the field types, by path ---
 
@@ -183,12 +183,23 @@ function write(t: PolicyTree, root: FieldType, elemType?: FieldType): string {
     }
 }
 
+/** A tree as text with every object's keys in one order and an absent key the same as an undefined one, so two trees compare by what they hold. */
+const canon = (v: unknown): string => Array.isArray(v) ? `[${v.map(canon).join(",")}]`
+    : v && typeof v === "object" ? `{${Object.keys(v).filter((k) => (v as Record<string, unknown>)[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canon((v as Record<string, unknown>)[k])}`).join(",")}}`
+        : JSON.stringify(v) ?? "undefined";
+
 /**
  * The source a tree is written back as: one arrow `(c) => …` in the fragment, which lifts to this same tree and judges
- * every call as the source it was lifted from. Throws on a tree no source of the fragment lifts to.
+ * every call as the source it was lifted from. Throws on a tree no source of the fragment lifts to: the source written
+ * is lifted for `consumer` and must give the tree back, so the lifter's own rules (field types, nesting, where `@` and
+ * an argument count may stand) decide, not a second copy of them.
  */
 export function renderPredicate(tree: PolicyTree, consumer: LiftConsumer): string {
-    return `(c) => ${write(tree, CONSUMER_FIELDS[consumer])}`;
+    const src = `(c) => ${write(tree, CONSUMER_FIELDS[consumer])}`;
+    const back = liftPolicy(src, consumer);
+    if (!back.tree) return unwritable(`its source does not lift (${back.why})`);
+    if (canon(back.tree) !== canon(tree)) return unwritable("its source lifts to a different tree");
+    return src;
 }
 
 // --- the sentence ---
