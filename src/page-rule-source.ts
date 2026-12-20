@@ -12,8 +12,8 @@ export interface PolicyDraft { consumer: "page"; effect: "allow"; source: string
 /** A string as a source literal: `JSON.stringify`, so a quote, a backslash or a line break is escaped and nothing the page chose ends the literal. A character the policy dialect does not read back from the escape JSON writes for it (a control character) is caught by {@link pageRuleSource}'s own check, which then gives no source. */
 const literal = (s: string): string => JSON.stringify(s);
 
-/** A character that breaks or hides a line in a source the person must read: a C0 control (a newline included), DEL, a C1 control, U+2028 and U+2029. A literal holding one gets no generated source. */
-const BREAKS_A_LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+/** A character a source the person must read may not hold: any control (C0, which takes tab, newline and carriage return, DEL and C1), any format character (bidi overrides, zero-width characters) and the line and paragraph separators U+2028 and U+2029. A literal holding one gets no generated source, so no link and no draft; the card itself still draws. Checked on all three literals. The evaluator's read-back check below still runs on every source that is returned. */
+const BREAKS_A_LINE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 /** Whether a string is an origin as the browser writes one: a scheme, a host and a port, with no path, query, user or opaque `null`. */
 function isOrigin(s: unknown): s is string {
