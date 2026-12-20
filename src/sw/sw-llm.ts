@@ -347,9 +347,11 @@ function isHandedBack(format: ApiFormatHandler, data: any): boolean {
 function onlyDataUrls(messages: NeutralMessage[], apiFormat: ApiFormat, session?: string): NeutralMessage[] {
     const run = session?.startsWith("wml-") ? session.slice(4) : undefined;
     return messages.map((m) => {
-        if (!Array.isArray(m.images)) return m;
-        const kept = m.images.filter((u): u is string => typeof u === "string" && u.startsWith("data:") && u.includes(","));
-        const dropped = m.images.length - kept.length;
+        if (m.images === undefined) return m;
+        // A value that is not a list is dropped whole, counted as one entry.
+        const list: unknown[] = Array.isArray(m.images) ? m.images : [m.images];
+        const kept = Array.isArray(m.images) ? list.filter((u): u is string => typeof u === "string" && u.startsWith("data:") && u.includes(",")) : [];
+        const dropped = list.length - kept.length;
         if (!dropped) return m;
         if (run) recordRunLog(run, { level: "warn", subsystem: "llm", kind: "image-dropped", detail: { dropped, format: apiFormat === "ollama" ? "ollama" : "openai" } });
         const { images: _images, ...rest } = m;
