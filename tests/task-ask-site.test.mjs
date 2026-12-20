@@ -1,8 +1,8 @@
 // task-ask-site.test.mjs — a detached task's ask carries its call's `site`, for display only (docs/spec/ASYNC_CALLS.md,
 // "Asks from a detached cell"; src/ask-site.ts `askSiteIn`): kept only when the span is a call of the asking member in the
-// task's OWN cell code (`TaskAskRun.code`), so a forged span, a span of another cell's code or a run with no hook has none.
-// It survives a worker restart on the stored ask, a stored ask written before the field reads back without one, and no
-// value the model reads carries it.
+// task's OWN cell code, which the task row keeps (`TaskSpec.cell`, at most 64 KiB of UTF-16 units), so a forged span, a
+// span of another cell's code or a task with no cell has none. The row, and so the site, outlives the turn and a worker
+// restart; a row stored before the field has no site; and no value the model reads carries the cell or the site.
 //
 // The real sw-asks.ts, sw-tasks.ts and sw-runs.ts under a mocked `chrome` with a real session store; the clock is mocked.
 
@@ -27,14 +27,15 @@ globalThis.chrome = {
     tabs: {},
 };
 const first = await import("../src/sw/sw-asks.ts");
-const { detachTask, dropAllTaskMemory, endTasks, withTasks, taskAction } = await import("../src/sw/sw-tasks.ts");
+const { detachTask, dropAllTaskMemory, endTasks, withTasks, taskAction, hydrateTasks, taskRowsOf, CELL_MAX } = await import("../src/sw/sw-tasks.ts");
 const { runInboxes } = await import("../src/sw/sw-runs.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 
 mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
 
 const FACTS = { url: "https://api.example/1", effects: { reads: ["network"] } };
-const CODE = ["import os", "x = 1", 'r = ml.fetch("https://api.example/1")', "print(r)"].join("\n");
+const MARKER = "MARKER_CELL_7f3a";
+const CODE = ["import os", "x = 1", 'r = ml.fetch("https://api.example/1")', "print(r)", `# ${MARKER}`].join("\n");
 const OTHER = ["import os", 'print("nothing here")', "y = 2", 'q = ml.fetch("https://api.example/1")'].join("\n");
 /** The span of `needle` on its line in `code`, as a site of the member `call`. */
 function spanOf(code, needle, call = "ml.fetch") {
@@ -51,25 +52,24 @@ const keysOf = (runId) => [...pendingApprovals.keys()].filter((k) => k.startsWit
 const taskEvents = (events) => events.filter((e) => e.kind === "agent-task-ask");
 const storedRow = (runId, id) => (session[`ml_tasks:${runId}`] ?? []).find((r) => r.id === id);
 
-/** A run hosting its task asks; `code` is the hook, absent for none. */
-function run({ code, runId = `run-site-${++n}`, asks = first } = {}) {
+/** A run hosting its task asks. */
+function run({ runId = `run-site-${++n}`, asks = first } = {}) {
     const events = [];
-    const unhost = asks.hostTaskAsks({ runId, routing: "ui", emit: (ev) => events.push(structuredClone(ev)), ...(code ? { code } : {}) });
+    const unhost = asks.hostTaskAsks({ runId, routing: "ui", emit: (ev) => events.push(structuredClone(ev)) });
     return { runId, seq: 4, events, unhost, asks };
 }
-/** One running detached python cell, detached from step 4. */
-function task(runId) {
+/** One running detached python cell, detached from step 4; `cell` is its code as the executor hands it (none when undefined). */
+function task(runId, cell) {
     let end;
     const settled = new Promise((r) => { end = r; });
-    const id = detachTask(runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 4,
+    const id = detachTask(runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 4, ...(cell !== undefined ? { cell } : {}),
         ref: { kind: "py", cell: `cell-${++n}`, capMs: 3_600_000 },
         exec: { pageBound: false, turnBound: false, cancel: async () => { end({ status: "cancelled", text: "cancelled", result: null }); return { confirmed: true, text: "cancelled" }; }, tail: () => "", tailAbsent: "", settled } });
     return { id, end };
 }
 /** The ask a call with `site` raises from a fresh task, as its first event keeps it, and the call's card key. */
-async function raised(c, site) {
-    const t = task(c.runId);
-    const p = c.asks.raiseAsk(c.runId, c.seq, { kind: "fetch", consumer: "fetch", facts: FACTS, task: { id: t.id, arrivedAt: Date.now() }, ...(site === undefined ? {} : { site }) });
+async function raised(c, site, cell = CODE, t = task(c.runId, cell), asks = c.asks) {
+    const p = asks.raiseAsk(c.runId, c.seq, { kind: "fetch", consumer: "fetch", facts: FACTS, task: { id: t.id, arrivedAt: Date.now() }, ...(site === undefined ? {} : { site }) });
     await flush();
     const ev = taskEvents(c.events).filter((e) => e.ask.state === "pending").at(-1);
     return { ...t, p, ask: ev?.ask, key: keysOf(c.runId)[0] };
@@ -85,23 +85,13 @@ async function restart(c) {
 // --- the site is kept, and is exactly the span ---
 
 test("a call's site on the task's own cell code is on the ask: the four numbers, nothing the cell added", async () => {
-    const c = run({ code: (seq) => (seq === 4 ? CODE : undefined) });
+    const c = run();
     try {
         const t = await raised(c, { ...GOOD, call: "ml.fetch", extra: "no", n: 7 });
         assert.deepEqual(t.ask.site, GOOD);
         assert.deepEqual(Object.keys(t.ask.site).sort(), ["col", "endCol", "endLine", "line"]);
         await settle(c, t);
         assert.deepEqual(taskEvents(c.events).at(-1).ask.site, GOOD, "the settled event keeps it too");
-    } finally { c.unhost(); await endTasks(c.runId); }
-});
-
-test("the hook is asked for the step the task was detached in, the offset seq its row keeps", async () => {
-    const asked = [];
-    const c = run({ code: (seq) => { asked.push(seq); return CODE; } });
-    try {
-        const t = await raised(c, { ...GOOD, call: "ml.fetch" });
-        assert.ok(asked.length > 0 && asked.every((s) => s === 4), `asked for ${asked}`);
-        await settle(c, t);
     } finally { c.unhost(); await endTasks(c.runId); }
 });
 
@@ -125,7 +115,7 @@ const FORGED = {
 };
 for (const [what, site] of Object.entries(FORGED)) {
     test(`a forged site is dropped: ${what}`, async () => {
-        const c = run({ code: () => CODE });
+        const c = run();
         try {
             const t = await raised(c, site);
             assert.ok(t.ask && t.key, "positive control: the ask was raised and its card shows");
@@ -137,7 +127,7 @@ for (const [what, site] of Object.entries(FORGED)) {
 }
 
 test("a site that is a call in a DIFFERENT cell's code is dropped: the check is against this task's own code", async () => {
-    const c = run({ code: (seq) => (seq === 4 ? CODE : OTHER) });
+    const c = run();
     try {
         const elsewhere = spanOf(OTHER, CALL);
         assert.notDeepEqual({ ...elsewhere, call: undefined }, { ...GOOD, call: undefined }, "positive control: the spans differ");
@@ -150,41 +140,43 @@ test("a site that is a call in a DIFFERENT cell's code is dropped: the check is 
     } finally { c.unhost(); await endTasks(c.runId); }
 });
 
-test("a task whose hook returns another cell's code never takes a site that fits only the task's own", async () => {
-    const c = run({ code: () => OTHER });
-    try {
-        const t = await raised(c, { ...GOOD, call: "ml.fetch" });
-        assert.equal("site" in t.ask, false);
-        await settle(c, t);
-    } finally { c.unhost(); await endTasks(c.runId); }
-});
-
-// --- no hook, no site ---
-
-test("with no hook there is no site, and the call is asked as it was", async () => {
+test("a task whose cell is another cell's code never takes a site that fits only the task's own", async () => {
     const c = run();
     try {
-        const t = await raised(c, { ...GOOD, call: "ml.fetch" });
-        assert.ok(t.ask && t.key, "positive control: the card shows");
+        const t = await raised(c, { ...GOOD, call: "ml.fetch" }, OTHER);
         assert.equal("site" in t.ask, false);
         await settle(c, t);
     } finally { c.unhost(); await endTasks(c.runId); }
 });
 
-test("a hook that returns nothing or a non-string leaves no site, and the call still asks", async () => {
-    for (const code of [() => undefined, () => 7]) {
-        const c = run({ code });
+// --- no cell, no site ---
+
+test("a task detached with no cell (any other executor) has no site, and the call is asked as it was", async () => {
+    const c = run();
+    try {
+        const t = await raised(c, { ...GOOD, call: "ml.fetch" }, undefined);
+        assert.ok(t.ask && t.key, "positive control: the card shows");
+        assert.equal("site" in t.ask, false);
+        assert.equal("cell" in taskRowsOf(c.runId).find((r) => r.id === t.id), false, "no cell on its row");
+        await settle(c, t);
+    } finally { c.unhost(); await endTasks(c.runId); }
+});
+
+test("a cell that is not a string is dropped at detach: no site, no cell on the row", async () => {
+    for (const bad of [7, { x: 1 }, ["a"], null]) {
+        const c = run();
         try {
-            const t = await raised(c, { ...GOOD, call: "ml.fetch" });
+            const t = await raised(c, { ...GOOD, call: "ml.fetch" }, bad);
             assert.ok(t.key, "the card shows");
             assert.equal("site" in t.ask, false);
+            assert.equal("cell" in taskRowsOf(c.runId).find((r) => r.id === t.id), false);
             await settle(c, t);
         } finally { c.unhost(); await endTasks(c.runId); }
     }
 });
 
-test("a call with no site at all is asked with none, with a hook held", async () => {
-    const c = run({ code: () => CODE });
+test("a call with no site at all is asked with none, with a cell held", async () => {
+    const c = run();
     try {
         const t = await raised(c, undefined);
         assert.equal("site" in t.ask, false);
@@ -192,12 +184,48 @@ test("a call with no site at all is asked with none, with a hook held", async ()
     } finally { c.unhost(); await endTasks(c.runId); }
 });
 
+// --- the cap: 64 KiB of UTF-16 code units ---
+
+/** CODE padded with a comment line to exactly `len` UTF-16 units. */
+const padded = (len) => CODE + "\n#" + "x".repeat(len - CODE.length - 2);
+
+test("a cell of exactly CELL_MAX units is kept and its site shows; one unit more is dropped, with its site", async () => {
+    assert.equal(CELL_MAX, 65536);
+    const c = run();
+    try {
+        const at = await raised(c, { ...GOOD, call: "ml.fetch" }, padded(CELL_MAX));
+        assert.deepEqual(at.ask.site, GOOD, "at the cap");
+        assert.equal(taskRowsOf(c.runId).find((r) => r.id === at.id).cell.length, CELL_MAX);
+        await settle(c, at);
+        const over = await raised(c, { ...GOOD, call: "ml.fetch" }, padded(CELL_MAX + 1));
+        assert.ok(over.key, "the card shows");
+        assert.equal("site" in over.ask, false, "over the cap");
+        assert.equal("cell" in taskRowsOf(c.runId).find((r) => r.id === over.id), false, "no cell kept on the row");
+        await settle(c, over);
+    } finally { c.unhost(); await endTasks(c.runId); }
+});
+
+// --- across a later turn ---
+
+test("a task detached in turn 1 raises an ask after the run's host was set again for turn 2: the site shows", async () => {
+    const c = run();
+    const t = task(c.runId, CODE);
+    c.unhost();
+    const c2 = run({ runId: c.runId });
+    try {
+        const r = await raised(c2, { ...GOOD, call: "ml.fetch" }, CODE, t);
+        assert.deepEqual(r.ask.site, GOOD);
+        await settle(c2, r);
+    } finally { c2.unhost(); await endTasks(c.runId); }
+});
+
 // --- across a worker restart ---
 
 test("a stored ask keeps its site on the row, and the restarted worker's settled event carries it", async () => {
-    const c = run({ code: () => CODE });
+    const c = run();
     const t = await raised(c, { ...GOOD, call: "ml.fetch" });
     assert.deepEqual(storedRow(c.runId, t.id).askWaiting.site, GOOD, "the row holds it");
+    assert.equal(storedRow(c.runId, t.id).cell, CODE, "and the cell it was checked against");
     const W = await restart(c);
     const c2 = run({ runId: c.runId, asks: W });
     try {
@@ -208,8 +236,29 @@ test("a stored ask keeps its site on the row, and the restarted worker's settled
     } finally { c2.unhost(); await endTasks(c.runId); }
 });
 
+/** The task of `c` read back by a restarted worker, its stored ask settled, and a NEW ask raised from it with `site`. */
+async function afterRestart(c, t, site) {
+    const W = await restart(c);
+    const c2 = run({ runId: c.runId, asks: W });
+    await hydrateTasks(c.runId);
+    await W.sweepTaskAsks(c.runId);
+    const r = await raised(c2, site, undefined, t, W);
+    return { c2, r };
+}
+
+test("after the task is read back from its stored row, a new ask from it carries the site", async () => {
+    const c = run();
+    const t = await raised(c, { ...GOOD, call: "ml.fetch" });
+    const { c2, r } = await afterRestart(c, t, { ...GOOD, call: "ml.fetch" });
+    try {
+        assert.ok(r.ask && r.ask.id !== t.ask.id, "positive control: a new ask showing");
+        assert.deepEqual(r.ask.site, GOOD);
+        await settle(c2, r);
+    } finally { c2.unhost(); await endTasks(c.runId); }
+});
+
 test("a stored ask whose site is forged (not four whole numbers) reads back with none", async () => {
-    const c = run({ code: () => CODE });
+    const c = run();
     const t = await raised(c, { ...GOOD, call: "ml.fetch" });
     storedRow(c.runId, t.id).askWaiting.site = { line: "3", col: -4, endLine: 3, endCol: 1e9, extra: "x" };
     const W = await restart(c);
@@ -222,10 +271,10 @@ test("a stored ask whose site is forged (not four whole numbers) reads back with
     } finally { c2.unhost(); await endTasks(c.runId); }
 });
 
-// --- upgrade: a stored ask written before the field ---
+// --- upgrade: a row and an ask written before the fields ---
 
 test("upgrade: a stored ask with no site (the old shape) reads back with no site and no error", async () => {
-    const c = run({ code: () => CODE });
+    const c = run();
     const t = await raised(c, undefined);
     const stored = storedRow(c.runId, t.id).askWaiting;
     assert.equal("site" in stored, false, "fixture: the old shape has no site key");
@@ -240,29 +289,75 @@ test("upgrade: a stored ask with no site (the old shape) reads back with no site
     } finally { c2.unhost(); await endTasks(c.runId); }
 });
 
+test("upgrade: a stored task row with no cell hydrates, and its new asks carry no site, with no error", async () => {
+    const c = run();
+    const t = await raised(c, { ...GOOD, call: "ml.fetch" });
+    delete storedRow(c.runId, t.id).cell;
+    const { c2, r } = await afterRestart(c, t, { ...GOOD, call: "ml.fetch" });
+    try {
+        assert.ok(r.key, "positive control: the card shows");
+        assert.equal("site" in r.ask, false);
+        assert.equal("cell" in taskRowsOf(c.runId).find((x) => x.id === t.id), false);
+        await settle(c2, r);
+    } finally { c2.unhost(); await endTasks(c.runId); }
+});
+
+test("a forged stored cell (another cell's code) drops a site that fits only the original; askSiteIn decides", async () => {
+    const c = run();
+    const t = await raised(c, { ...GOOD, call: "ml.fetch" });
+    storedRow(c.runId, t.id).cell = OTHER;
+    const { c2, r } = await afterRestart(c, t, { ...GOOD, call: "ml.fetch" });
+    try {
+        assert.ok(r.key, "positive control: the card shows");
+        assert.equal("site" in r.ask, false);
+        await settle(c2, r);
+    } finally { c2.unhost(); await endTasks(c.runId); }
+});
+
+test("a stored cell that is not a string, or is over the cap, is dropped when the row is read back", async () => {
+    for (const bad of [7, { a: 1 }, "x".repeat(CELL_MAX + 1)]) {
+        const c = run();
+        const t = await raised(c, { ...GOOD, call: "ml.fetch" });
+        storedRow(c.runId, t.id).cell = bad;
+        const { c2, r } = await afterRestart(c, t, { ...GOOD, call: "ml.fetch" });
+        try {
+            assert.equal("site" in r.ask, false);
+            assert.equal("cell" in taskRowsOf(c.runId).find((x) => x.id === t.id), false);
+            await settle(c2, r);
+        } finally { c2.unhost(); await endTasks(c.runId); }
+    }
+});
+
 // --- no value the model reads carries it ---
 
 const SITE_TOKENS = /endCol|endLine|"site"|"line"|"col"/;
 
-test("the model reads no site: ml.current.tasks, the task's list and await answers, and the inbox message", async () => {
-    const c = run({ code: () => CODE });
+test("the model reads no site and no cell: ml.current.tasks, the task's list and await answers, and the inbox message", async () => {
+    const c = run();
     runInboxes.set(c.runId, { tabId: 1, queue: [] });
     try {
         const t = await raised(c, { ...GOOD, call: "ml.fetch" });
         assert.deepEqual(t.ask.site, GOOD, "positive control: the ask carries the site");
+        assert.equal(taskRowsOf(c.runId).find((r) => r.id === t.id).cell, CODE, "positive control: the row holds the cell");
         const current = await withTasks({}, c.runId);
         assert.ok(current.tasks, "positive control: the task shows in ml.current.tasks");
         assert.doesNotMatch(JSON.stringify(current), SITE_TOKENS, "ml.current.tasks");
+        assert.equal(JSON.stringify(current).includes(MARKER), false, "ml.current.tasks carries no cell");
+        assert.equal(JSON.stringify(current).includes("ml.fetch"), false, "nor any of its code");
         for (const op of ["list", "tail"]) {
-            const got = await taskAction(c.runId, { op, id: t.id });
-            assert.doesNotMatch(JSON.stringify(got), SITE_TOKENS, `task ${op}`);
+            const got = JSON.stringify(await taskAction(c.runId, { op, id: t.id }));
+            assert.doesNotMatch(got, SITE_TOKENS, `task ${op}`);
+            assert.equal(got.includes(MARKER), false, `task ${op} carries no cell`);
         }
         await settle(c, t);
+        assert.equal(taskRowsOf(c.runId).find((r) => r.id === t.id).summary, "import os", "the summary line is the cell's first line, as before");
         t.end({ status: "done", text: "ok", result: null });
         await flush();
-        const done = await taskAction(c.runId, { op: "await", id: t.id });
-        assert.doesNotMatch(JSON.stringify(done), SITE_TOKENS, "task await");
-        const inbox = runInboxes.get(c.runId).queue;
-        assert.doesNotMatch(JSON.stringify(inbox), SITE_TOKENS, "the inbox queue");
+        const done = JSON.stringify(await taskAction(c.runId, { op: "await", id: t.id }));
+        assert.doesNotMatch(done, SITE_TOKENS, "task await");
+        assert.equal(done.includes(MARKER), false, "task await carries no cell");
+        const inbox = JSON.stringify(runInboxes.get(c.runId).queue);
+        assert.doesNotMatch(inbox, SITE_TOKENS, "the inbox queue");
+        assert.equal(inbox.includes(MARKER), false, "the inbox carries no cell");
     } finally { c.unhost(); runInboxes.delete(c.runId); await endTasks(c.runId); }
 });
