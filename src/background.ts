@@ -66,7 +66,7 @@ import { detachRun } from "./sw/move-run";
 import { __resetBrowserSessionForTest } from "./sw/browser-session";
 import { __resetRowTabsForTest } from "./sw/row-tabs";
 import { isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, senderHostsRunBetweenTurns, reconcileTabPins, startingControllers, abortStart, startingOwnedBy } from "./sw/sw-runs";
-import { personCancel, taskFeed } from "./sw/sw-task-feed";
+import { personCancel, personTail, taskFeed } from "./sw/sw-task-feed";
 import { cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome } from "./sw/sw-tasks";
 import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from "./sw/sw-task-rows";
 import { onTabClosed, releaseAtOf, restoreReleases } from "./sw/sw-release";
@@ -1021,11 +1021,12 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         return true;
     }
     // The person's background-task list (CHAT_PAGE.md, "Background tasks"): every task this worker holds, and the person's
-    // Stop on one. EXTENSION PAGES ONLY, judged by the sender the browser reports and refused before the payload is read:
+    // Stop on one, and one task's output (TASK_TAIL, read-only). EXTENSION PAGES ONLY, judged by the sender the browser reports and refused before the payload is read:
     // neither is page-started, relayed by the content script or reachable from a link, the model or a hub command.
-    if (message.type === "TASK_LIST" || message.type === "TASK_CANCEL") {
+    if (message.type === "TASK_LIST" || message.type === "TASK_CANCEL" || message.type === "TASK_TAIL") {
         if (!isExtensionSender(sender)) { sendResponse({ error: "refused" }); return; }
         if (message.type === "TASK_LIST") taskFeed().then((data) => sendResponse({ data }), (e) => sendResponse({ error: String((e as Error)?.message || e) }));
+        else if (message.type === "TASK_TAIL") personTail(message.payload).then((data) => sendResponse("error" in data ? { error: data.error } : { data }), (e) => sendResponse({ error: String((e as Error)?.message || e) }));
         else personCancel(message.payload).then((data) => sendResponse({ data }), (e) => sendResponse({ error: String((e as Error)?.message || e) }));
         return true;
     }
