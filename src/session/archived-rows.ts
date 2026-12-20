@@ -1,0 +1,53 @@
+// archived-rows.ts — what an ARCHIVED session's row may show while privacy mode covers a page: a list or a search of the
+// archive judged by the switch as it stands when read, with nothing stored rewritten (PRIVACY_MODE.md, "Session rows").
+
+import type { SessionSummary } from "./session-host";
+import { closedRow } from "./rows-latch";
+
+/** One archived row as the archive answers a list or a search: its summary, and on a search the matched text. */
+export interface ArchivedListed { summary: SessionSummary; snippet?: string }
+
+/**
+ * Archived rows as they may leave: a row whose page the switch covers names no page (the shape a withheld live row
+ * has, no field added) and carries no snippet.
+ * @param rows the rows as the archive answered them
+ * @param _searched whether they answer a query
+ * @param covered whether a row names a page the switch covers
+ * @returns the rows to send
+ */
+export async function archivedRowsShown(rows: readonly ArchivedListed[], _searched: boolean, covered: (row: SessionSummary) => Promise<boolean>): Promise<ArchivedListed[]> {
+    const out: ArchivedListed[] = [];
+    for (const r of rows) {
+        if (!(await covered(r.summary))) { out.push(r); continue; }
+        out.push({ summary: closedRow(r.summary) });
+    }
+    return out;
+}
+
+/**
+ * One page of the archive, newest activity first, judged by {@link archivedRowsShown}. When the switch
+ * changes while the page is being judged (`epoch` moved), it is judged again; moved twice, the page fails closed: a
+ * list names no page, a search finds nothing.
+ * @param o the list's arguments: before (exclusive), limit, query
+ * @param deps the archive's read, the judge, and the latch's count of passes begun
+ * @returns at most `limit` rows
+ */
+export async function archivedPage(o: { before?: number; limit?: number; query?: string }, deps: {
+    read: (o: { before?: number; limit: number; query?: string }) => Promise<ArchivedListed[]>;
+    covered: (row: SessionSummary) => Promise<boolean>;
+    epoch: () => number;
+}): Promise<ArchivedListed[]> {
+    const want = Math.min(Math.max(1, Math.floor(o.limit ?? 40)), 200);
+    const searched = !!o.query;
+    let raw: ArchivedListed[] = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const begun = deps.epoch();
+        const out: ArchivedListed[] = [];
+        raw = [];
+        const rows = await deps.read({ ...o, limit: want });
+        raw.push(...rows);
+        out.push(...await archivedRowsShown(rows, searched, deps.covered));
+        if (deps.epoch() === begun) return out.slice(0, want);
+    }
+    return searched ? [] : raw.slice(0, want).map((r) => ({ summary: closedRow(r.summary) }));
+}
