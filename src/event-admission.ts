@@ -46,14 +46,16 @@ export function withoutPageWhy<T>(ev: T): T {
 
 /** A PAGE's event with the scrub's cuts removed (a step's `redactions` and `strippedInside`, a turn's `display.cuts`): only the worker's scrub says where it cut, and a view
  *  draws a pill there, so a page that could supply one could dress its own `[REDACTED:<NAME>]` as the extension's
- *  (SECRET_HANDLES.md, "Where the scrub cut"). A copy when anything is removed; the event is untouched. */
+ *  (SECRET_HANDLES.md, "Where the scrub cut"). A step's `views` goes too: only the worker's run host records a compiled
+ *  view, and a page that could supply one could have its own text drawn with the copied-value mark
+ *  (PROVENANCE_TEMPLATES.md, "State"). A copy when anything is removed; the event is untouched. */
 export function withoutPageCuts<T>(ev: T): T {
-    const e = ev as { redactions?: unknown; strippedInside?: unknown; display?: unknown } | null;
+    const e = ev as { redactions?: unknown; strippedInside?: unknown; views?: unknown; display?: unknown } | null;
     if (!e || typeof e !== "object") return ev;
     const d = e.display as { cuts?: unknown } | null | undefined;
     const displayCut = !!d && typeof d === "object" && "cuts" in d;
-    if (!("redactions" in e) && !("strippedInside" in e) && !displayCut) return ev;
-    const { redactions: _r, strippedInside: _s, ...rest } = e;
+    if (!("redactions" in e) && !("strippedInside" in e) && !("views" in e) && !displayCut) return ev;
+    const { redactions: _r, strippedInside: _s, views: _v, ...rest } = e;
     if (displayCut) { const { cuts: _c, ...dr } = d!; (rest as { display?: unknown }).display = dr; }
     return rest as T;
 }

@@ -49,14 +49,14 @@ const GENRES = {
     // The view language (PROVENANCE_TEMPLATES.md): what a template admits and refuses, its type-check as TSX, and its
     // LITERAL text against tsc's own emit.
     view: {
-        about: "the view language: what level 1 admits and refuses, level 2 against a value, the reference render against tsc's emit, the TSX type-check, and LITERAL text against tsc's emit",
-        files: ["view-grammar.test.mjs", "view-refusals.test.mjs", "view-value.test.mjs", "view-render.test.mjs", "view-conformance.test.mjs", "view-tsx-parity.test.mjs"],
+        about: "the view language: what level 1 admits and refuses, level 2 against a value, the reference render against tsc's emit, the TSX type-check, LITERAL text against tsc's emit, the iteration cap, the worker's compile and ml.view from code, and the `| view:` embed that finds, checks and draws a compiled view",
+        files: ["view-grammar.test.mjs", "view-refusals.test.mjs", "view-value.test.mjs", "view-render.test.mjs", "view-conformance.test.mjs", "view-tsx-parity.test.mjs", "view-item-cap.test.mjs", "view-compile-worker.test.mjs", "view-from-code.test.mjs", "view-embed.test.mjs"],
     },
     // Secrets (SECRET_HANDLES.md, site-access.md): the registry of values held as secrets, the scrub that keeps them out
     // of what a page or the model reads, as each crossing applies it and over a ranged read, and the input that takes one.
     secrets: {
         about: "secrets: the registry, the scrub at each crossing, the length-preserving mask, and the secret input",
-        files: ["secret-registry.test.mjs", "secret-scan-reference.test.mjs", "secret-scrub-crossings.test.mjs", "secret-input.test.mjs", "secret-mask.test.mjs", "code-reads-fakes.test.mjs"],
+        files: ["secret-registry.test.mjs", "secret-scan-reference.test.mjs", "secret-scrub-crossings.test.mjs", "secret-input.test.mjs", "secret-mask.test.mjs", "code-reads-fakes.test.mjs", "scrub-clip-sites.test.mjs", "scrub-clip-worker.test.mjs"],
     },
     // `/files` (FILE_ATTACHMENTS.md, "`/files/` read by range, and `ml.fs`"): the ranged reader over the shelf, the
     // offscreen document's source for it, the synchronous channel Python's mount is served over, and the mount itself.
