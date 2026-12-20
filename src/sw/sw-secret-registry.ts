@@ -2,7 +2,7 @@
 
 import { defineState } from "../state-registry";
 import { recordHousekeeping } from "./sw-housekeeping";
-import { entryRefusal, registrySubs, type RegistryEntry, type RegistrySub } from "../secret-registry";
+import { entryRefusal, markerCut, registrySubs, scrubRegistry, type RegistryEntry, type RegistrySub } from "../secret-registry";
 
 /** The `chrome.storage.local` key the entries live under: never sync, never a key of `MlConfig`, never in `GET_CONFIG`
  *  or a backup (MODEL_SETTINGS.md, "Not settings, never writable"). */
@@ -108,6 +108,24 @@ if (typeof chrome !== "undefined") {
  */
 export function registrySubsNow(): readonly RegistrySub[] {
     return subs;
+}
+
+/**
+ * A page's text that a worker check rewrites (folds, collapses, trims) and cuts before the scrub a tool's result crosses
+ * after it returns: every registered value replaced by its marker FIRST, from one read of the registry, then `rewrite`,
+ * then cut to at most `cap` characters, never inside a marker (one straddling `cap` is dropped whole). The later scrub
+ * matches a value as it was registered, so a value the rewrite changed or the cap split would pass it; a marker holds
+ * no character these rewrites change. With nothing registered, and before the registry's first read (which starts
+ * when this module loads and which a run's first model call awaits), nothing is masked: the rewrite and the cap.
+ * @param raw the page's text
+ * @param rewrite the site's own rewrite, run on the masked text
+ * @param cap the most characters kept
+ * @returns the masked, rewritten and cut text
+ */
+export function maskThenCut(raw: string, rewrite: (s: string) => string, cap: number): string {
+    if (!ready) void registryReady().catch(() => { /* read again by the first crossing that awaits it */ });
+    const s = rewrite(scrubRegistry(raw, subs).text);
+    return s.slice(0, markerCut(s, cap));
 }
 
 /**

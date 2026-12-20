@@ -9,7 +9,7 @@
 // Two regressions live here permanently, both found by running this and neither visible from a unit
 // test: Ctrl+Enter on macOS, and characters landing in the order they were typed.
 import { expect, test } from "./fake-log-fixture.mjs";
-import { configureExtension, launchExtension, inShell, waitInShell, approveOrigin } from "./harness.mjs";
+import { configureExtension, launchExtension, inShell, waitInShell, approveOrigin, fillCodeMirror } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -217,7 +217,7 @@ test("python bench: a traceback frame shows its line in the editor, and follows 
         // The preference is off by default, so no gutter yet.
         await expect(frame.locator(".bench-code .cm-lineNumbers")).toHaveCount(0);
 
-        await content.fill("def inner():\n    return 1 / 0\nx = 1\ninner()");
+        await fillCodeMirror(content, "def inner():\n    return 1 / 0\nx = 1\ninner()");
         await runBench(frame);
         await expect(frame.locator(".bench-outbody")).toContainText("ZeroDivisionError");
 
@@ -238,7 +238,7 @@ test("python bench: a traceback frame shows its line in the editor, and follows 
         await expect(frame.locator(".bench-code .cm-line.cline-pulse")).toHaveText("inner()");
 
         // Two lines added ABOVE after the run: the mark and the jump follow the line to its new number.
-        await content.fill("# first\n# second\ndef inner():\n    return 1 / 0\nx = 1\ninner()");
+        await fillCodeMirror(content, "# first\n# second\ndef inner():\n    return 1 / 0\nx = 1\ninner()");
         await expect(fail).toHaveText("    return 1 / 0");
         await expect(frame.locator(".bench-code .cm-ml-fail-lno")).toHaveText("4");
         await frame.locator(".bench-outbody .tb-fail .tb-line").click();
@@ -246,7 +246,7 @@ test("python bench: a traceback frame shows its line in the editor, and follows 
 
         // The failing line itself EDITED: it is no longer the line that failed, so nothing is marked and the
         // frame says why instead of pulsing whatever now sits at that number.
-        await content.fill("# first\n# second\ndef inner():\n    return 1 / 1\nx = 1\ninner()");
+        await fillCodeMirror(content, "# first\n# second\ndef inner():\n    return 1 / 1\nx = 1\ninner()");
         await expect(fail).toHaveCount(0);
         // …but the GUTTER stays until the next run: dropping it with the mark shifted every line sideways under
         // the cursor that was fixing the failure.
@@ -269,7 +269,7 @@ test("python bench: the line-number preference draws the editor's gutter", async
         await ext.sw.evaluate(() => chrome.storage.local.set({ ml_debug_codelines: true }));
         const { frame } = await openBench(fake, ext);
         await frame.locator(".bench-code .cm-editor").waitFor({ timeout: 15000 });
-        await frame.locator(".bench-code .cm-content").fill("a = 1\nb = 2\nc = 3");
+        await fillCodeMirror(frame.locator(".bench-code .cm-content"), "a = 1\nb = 2\nc = 3");
         await expect(frame.locator(".bench-code .cm-lineNumbers")).toHaveCount(1);
         await expect(frame.locator(".bench-code .cm-lineNumbers .cm-gutterElement", { hasText: /^3$/ })).toHaveCount(1);
     } finally {
@@ -290,13 +290,13 @@ test("python bench: a sympy return is typeset and a PIL image is drawn, as in th
         await frame.locator(".bench-code .cm-editor").waitFor({ timeout: 15000 });
         const content = frame.locator(".bench-code .cm-content");
 
-        await content.fill("import sympy as sp\nx = sp.symbols('x')\nsp.integrate(sp.exp(-x**2), (x, -sp.oo, sp.oo))");
+        await fillCodeMirror(content, "import sympy as sp\nx = sp.symbols('x')\nsp.integrate(sp.exp(-x**2), (x, -sp.oo, sp.oo))");
         await runBench(frame);
         await expect(frame.locator(".bench-tab.on")).toHaveText("value (LaTeX)");
         await expect(frame.locator(".bench-outbody .katex").first()).toBeVisible();
         await expect(frame.locator(".bench-outbody"), "typeset, not the raw source").not.toContainText("\\sqrt");
 
-        await content.fill("import numpy as np\nfrom PIL import Image\nImage.fromarray(np.zeros((8, 12, 3), dtype='uint8'))");
+        await fillCodeMirror(content, "import numpy as np\nfrom PIL import Image\nImage.fromarray(np.zeros((8, 12, 3), dtype='uint8'))");
         await runBench(frame);
         await expect(frame.locator(".bench-tab.on")).toHaveText("image");
         const src = await frame.locator(".bench-outbody img").first().getAttribute("src");

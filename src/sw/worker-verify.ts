@@ -14,6 +14,7 @@ import { captureVerify, captureVerifyElement } from "../tools/builtin-tools";
 import { GEO_MAX, TEXT_CAPS } from "./geometry-check";
 import { onWorkerHost, workerVisionHost, type WorkerVisionHostOpts } from "./worker-vision-host";
 import { ensureRunState, spendDelta, workerSpend } from "./worker-tools";
+import { maskThenCut } from "./sw-secret-registry";
 
 /** The note for a request the worker would not read. Never says what was wrong: that is the page's to learn. */
 export const VERIFY_REFUSED = "\n\n(The page's request for the verify was malformed, so no verify was taken. Look at the page to see the result.)";
@@ -48,7 +49,7 @@ const indexOf = (args: Record<string, unknown>): number => (Number.isInteger(arg
  * The verify a page asked for after one of its tool calls, rebuilt, or null when the call may not have one or the
  * request is malformed. Only a click, type or wait the model asked to verify may have one, of the kind that tool makes;
  * an element is the call's own selector and index (the page names no other element), with no backtick, control or
- * format character and at most 1000 long, as geometry-check holds a selector; its line is folded and cut to 200; every
+ * format character and at most 1000 long, as geometry-check holds a selector; its line has its registered values masked, then is folded and cut to 200, never inside a marker; every
  * coordinate is finite and clamped; any other field is dropped.
  * @param raw the page's `verifyRequest`
  * @param call the tool call it answers: its name and the model's arguments
@@ -74,7 +75,7 @@ export function checkVerifyRequest(raw: unknown, call: { name: string; args: Rec
         const index = r.index === undefined ? 0 : r.index;
         if (index !== indexOf(call.args)) no();
         if (r.line !== undefined && typeof r.line !== "string") no();
-        const line = typeof r.line === "string" ? r.line.replace(CONTROL, " ").slice(0, TEXT_CAPS.line) : undefined;
+        const line = typeof r.line === "string" ? maskThenCut(r.line, (s) => s.replace(CONTROL, " "), TEXT_CAPS.line) : undefined;
         return { kind: "element", selector: selector as string, ...(index ? { index: index as number } : {}), ...(line ? { line } : {}), ...(r.center !== undefined ? { center: point(r.center) } : {}) };
     } catch (e) { if (e instanceof Malformed) return null; throw e; }
 }

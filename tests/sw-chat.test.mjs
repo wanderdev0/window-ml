@@ -1065,3 +1065,23 @@ test("a failed turn that made no call saves nothing, as before", T, async () => 
     await until(() => w.of("chat-error").length === 1, "the failed turn");
     assert.equal(w.stored.has(hash), false);
 });
+
+test("a page cut at the budget never ends inside a registered value: the cut is the scrub's, so no part of the value reaches the model", T, async () => {
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const { forPerson } = await import("../src/sw/sw-scrub.ts");
+    const VALUE = "§¶¤¦©®°±µ§¶¤¦©®°";
+    // No context is reported, so the turn's budget is FILE_INLINE_MAX; page 3 is read alone, so its room is the whole budget.
+    // The value starts 8 characters before that budget: a cut at the budget would leave its first 8 characters in the text.
+    const page = "x".repeat(FILE_INLINE_MAX - 8) + VALUE + "y".repeat(40);
+    const doc = HELD_DOC();
+    doc.pages[2].text = page;
+    _setRegistryForTest([{ name: "TOKEN", value: VALUE }]);
+    try {
+        const w = toolWorld({ doc, script: [said("", readCall({ file: "paper.pdf", pages: "3" })), said("done")], scrubResult: async (t) => forPerson(t) });
+        await startBackgroundChat({ text: "", files: [PDF] });
+        await until(() => w.of("chat-result").length === 1, "the turn");
+        const msg = toolMsgs(w.calls[1])[0].content;
+        assert.match(msg, /page 3 is cut here/, "the page was cut");
+        for (const ch of new Set(VALUE)) assert.ok(!msg.includes(ch), `no character of the value (${ch}) in what the model reads`);
+    } finally { _setRegistryForTest([]); }
+});

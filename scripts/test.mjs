@@ -11,6 +11,8 @@
 //   node scripts/test.mjs --timings      # per-file durations, slowest first
 //   node scripts/test.mjs --timings-baseline  # rewrite tests/test-times-baseline.json from this machine's history
 //   node scripts/test.mjs --jobs 1       # one file at a time, for when a failure might be interference
+//   node scripts/test.mjs --shard=1/3    # one CI unit shard: the time-balanced slice of the whole suite (or a genre)
+//   node scripts/test.mjs --times-out=<path>  # also write this run's per-test timings ({file,name,ms}) to <path>
 //
 // GENRES ARE EXPLICIT, and `core` is DERIVED — everything no other genre claims. That direction matters:
 // a new test file lands in `core` and runs by default rather than falling out of every bucket and being
@@ -26,6 +28,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { stalenessReport } from "./check-dist-fresh.mjs";
 import { askedFrom, shouldArm } from "./test-live-arm.mjs";
 import { ALL, GENRES } from "./test-genres.mjs";
+import { loadWeights, parseShard, partition, slimTimings } from "./test-shards.mjs";
 import { acquire } from "./test-slot.mjs";
 import { watchRunner } from "./watch-runner.mjs";
 import { baselineCount, baselineRefusal, buildBaseline, finishRun, parseRun, readBaseline, readHistory } from "./test-times.mjs";
@@ -51,6 +54,23 @@ if (missing.length) {
 }
 
 const args = process.argv.slice(2);
+// `--shard=i/n` picks the i-th shard of the run's file list (ALL, or the genres named), partitioned by time in
+// scripts/test-shards.mjs. `--times-out=<path>` writes the run's leaf tests as `{file,name,ms}` lines (repo-relative
+// path) for the weights refresh; nothing else goes in the file.
+let SHARD = null;
+if (args.includes("--shard") || args.some((a) => a.startsWith("--shard="))) {
+    const raw = args.find((a) => a.startsWith("--shard="));
+    if (!raw) { console.error("scripts/test.mjs: --shard needs a value, as --shard=i/n (for example --shard=1/3)."); process.exit(1); }
+    try { SHARD = parseShard(raw.slice("--shard=".length)); } catch (e) { console.error(`scripts/test.mjs: ${e.message}`); process.exit(1); }
+    if (args.includes("--files")) { console.error("scripts/test.mjs: --shard cannot be combined with --files (the shards split the whole suite or a genre)."); process.exit(1); }
+}
+if (args.includes("--times-out") || args.some((a) => a.startsWith("--times-out=") && !a.slice("--times-out=".length))) {
+    console.error("scripts/test.mjs: --times-out needs a path, as --times-out=<path>."); process.exit(1);
+}
+const TIMES_OUT = (() => {
+    const raw = args.find((a) => a.startsWith("--times-out="));
+    return raw ? path.resolve(process.cwd(), raw.slice("--times-out=".length)) : null;
+})();
 if (args.includes("--list")) {
     for (const [name, g] of Object.entries(GENRES)) {
         console.log(`\n${name} — ${g.about}  (${g.files.length} files)`);
@@ -256,11 +276,16 @@ function runFiles(list) {
     const timings = () => {
         if (!rfile) return;
         try {
+            const text = readFileSync(rfile, "utf8");
+            // The `--times-out` file (CI uploads it for the shard weights): one line per leaf test, `{file, name, ms}`
+            // with the file repo-relative — no environment, header, machine name or reporter flags.
+            if (TIMES_OUT) {
+                try { writeFileSync(TIMES_OUT, slimTimings(text, ROOT)); } catch { /* the timing file is an artifact, never a reason to fail the run */ }
+            }
             let head = "";
             try { head = spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout.trim(); } catch { /* no git */ }
-            const reporterText = readFileSync(rfile, "utf8");
-            finishRun({ reporterText, root: ROOT, genreOf, head });
-            flakeHint(reporterText);
+            finishRun({ reporterText: text, root: ROOT, genreOf, head });
+            flakeHint(text);
         } catch { /* advice only */ }
         try { rmSync(tdir, { recursive: true, force: true }); } catch { /* left in tmp */ }
     };
@@ -294,9 +319,14 @@ for (const n of names) {
         process.exit(1);
     }
 }
-const files = names.length
+let files = names.length
     ? [...new Set(names.flatMap((n) => GENRES[n].files))].sort()
     : ALL;
-console.log(`${names.length ? names.join(" + ") : "all"} — ${files.length} file(s), ${JOBS} at a time\n`);
+let label = names.length ? names.join(" + ") : "all";
+if (SHARD) {
+    files = partition(files, SHARD.total, loadWeights())[SHARD.index - 1];
+    label += ` shard ${SHARD.index}/${SHARD.total}`;
+}
+console.log(`${label} — ${files.length} file(s), ${JOBS} at a time\n`);
 runFiles(files);
 }

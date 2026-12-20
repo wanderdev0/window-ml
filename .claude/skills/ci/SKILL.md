@@ -198,7 +198,9 @@ the job's own work, and the arithmetic is written beside the caps in tests.yml. 
 
 | Job | Catches |
 | --- | --- |
-| `test (node 26)` | `npm run typecheck` + the whole fast suite, including real-CPython tests when the pyodide wheels cache hits |
+| `unit (N/3)` | one time-balanced third of the fast suite (`npm test -- --shard=N/3`, `scripts/test-shards.mjs`), including real-CPython tests when the pyodide wheels cache hits. Read the failing SHARD's log |
+| `unit (isolated bundle)` | `npm run typecheck` once + the tools' suites against injected-isolated.js |
+| `test (node 26)` | the gate over the unit work: green only when every unit shard and `unit (isolated bundle)` reported success (a failed, cancelled or skipped one fails it on a code change). Its own log says which result it saw |
 | `build` | that `dist/` still builds, and uploads a loadable extension |
 | `e2e (N/3)` | the built extension in a real Chromium — navigation, the SW lifecycle, layout, anything jsdom cannot represent. One third of the suite each (`--shard=N/3`); read the failing SHARD's log, not the `e2e` job's |
 | `e2e` | the three shards' verdict in one check: red if any shard was not green. Its own log only says which result it saw |
