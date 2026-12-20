@@ -200,12 +200,11 @@ sendUnhostedTaskAsksTo((runId, ev) => {
  * never to the page's window (content.ts keeps `ML_DEBUG_TO_PAGE` for the extension's own shell).
  * @param runId the run
  * @param o what this turn knows: its routing, whether nobody is attached, the tab it runs on (the run's tab now is read at
- *   each event), the site that started it, whether it replays across pages, and whether the worker built it; `code` is the cell a step ran by offset seq,
- *   this turn's steps only, so a task detached in an earlier turn has none and its asks no site
+ *   each event), the site that started it, whether it replays across pages, and whether the worker built it
  */
-function hostRunTaskAsks(runId: string, o: { code?: (seq: number) => string | undefined; routing: "ui" | "both" | "external"; unattended: boolean; tabId: number; origin?: string; crossPage: boolean; byWorker: () => boolean }): void {
+function hostRunTaskAsks(runId: string, o: { routing: "ui" | "both" | "external"; unattended: boolean; tabId: number; origin?: string; crossPage: boolean; byWorker: () => boolean }): void {
     taskAskHosts.set(runId, hostTaskAsks({
-        runId, routing: o.routing, unattended: o.unattended, keep: forStored, ...(o.code ? { code: o.code } : {}),
+        runId, routing: o.routing, unattended: o.unattended, keep: forStored,
         emit: (ev, live) => {
             const tabId = bgRuns.get(runId)?.tabId ?? o.tabId;
             const event = { ...ev, id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 } };
@@ -1222,7 +1221,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         });
         unhostAsks = () => { unhostTurnAsks(); if (stepsByRun.get(runId) === stepsOf) stepsByRun.delete(runId); };
         // Its detached tasks' asks: hosted once for the run's life, not for this turn.
-        hostRunTaskAsks(runId, { code: (seq) => cellCodeOf(lastStepEv.get(seq - seqBase)), routing: p.approvalRouting || "ui", unattended: !!p.unattended, tabId, ...(site ? { origin: site.origin } : {}), crossPage: p.crossPage !== false, byWorker });
+        hostRunTaskAsks(runId, { routing: p.approvalRouting || "ui", unattended: !!p.unattended, tabId, ...(site ? { origin: site.origin } : {}), crossPage: p.crossPage !== false, byWorker });
         // Arrivals (nav-arrival.ts, docs/spec/POLICIES.md "judged on arrival"): every page the tab commits while this turn
         // runs is judged as the `fetch` consumer in its interactive mode, before the run re-adopts there. A hold is answered
         // by the person on a card raised under the step running then, or under the next call's step if none is.

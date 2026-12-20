@@ -116,8 +116,18 @@ export interface TaskSpec {
     /** What a call of the task that needs approval does (the detaching call's `on_ask`): `refuse` refuses it without a
      *  card; anything else asks. Kept only as `refuse`. */
     onAsk?: unknown;
+    /** The code of the python_exec cell, as the executor ran it (nothing for any other executor): what a task ask's call
+     *  site is checked against (`askSiteIn`), kept on the row so it outlives the turn and a worker restart. Kept only as a
+     *  string of at most {@link CELL_MAX} UTF-16 code units, else dropped. Display only, and never in a model view. */
+    cell?: string;
     exec: TaskExecutor;
 }
+
+/** The longest {@link TaskSpec.cell} a row keeps: 64 KiB counted in UTF-16 code units (`String.length`), not bytes. */
+export const CELL_MAX = 65536;
+
+/** A cell as a row may keep it: a string within {@link CELL_MAX}, else nothing. */
+const cellOf = (v: unknown): string | undefined => (typeof v === "string" && v.length <= CELL_MAX ? v : undefined);
 
 /** What the person's Stop really does to a task (the task list's words for each are the chat page's). */
 export type TaskStopCost = "kills-process" | "may-reset-python" | "aborts-request" | "stops-waiting";
@@ -135,6 +145,8 @@ export interface StoredTask {
     v: 1; id: string; tool: string; startedMs: number; leaseMs: number; expectMs: number | null; status: TaskStatus;
     result: string | null; text: string | null; delivered: boolean; endedMs?: number; code: number | null;
     value?: string; chars?: number; image?: string; ref?: TaskRef;
+    /** {@link TaskSpec.cell}: absent on a row stored before it, and on any but a python_exec cell's. */
+    cell?: string;
     /** The stored whole was kept as JSON (TaskOutcome.kind). Absent on a row stored before it: its pointer is text. */
     kind?: "json";
     /** Where the scrubs cut in `text` (Task.cuts). Absent on a row stored before they were kept: its text draws no pill. */
@@ -445,10 +457,10 @@ export function closeTurnTasks(runId: string): void {
  */
 export function detachTask(runId: string, spec: TaskSpec): string {
     const id = `t${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`;
-    const { what, onAsk, ...rest } = spec;
+    const { what, onAsk, cell, ...rest } = spec;
     // The step it was detached from, by the numbers the turn's step event carries, while that step is this turn's.
     const at = rest.step !== undefined ? stepsByRun.get(runId)?.(rest.step) : undefined;
-    const t: Task = { ...rest, ...(onAsk === "refuse" ? { onAsk: "refuse" as const } : {}), ...(at ? { stepNo: at.step, localStep: at.localStep } : {}),
+    const t: Task = { ...rest, ...(cellOf(cell) !== undefined ? { cell: cellOf(cell) } : {}), ...(onAsk === "refuse" ? { onAsk: "refuse" as const } : {}), ...(at ? { stepNo: at.step, localStep: at.localStep } : {}),
         id, status: "running", result: null, text: null, delivered: false, code: null };
     let mine = tasks.get(runId);
     if (!mine) tasks.set(runId, (mine = new Map()));
@@ -517,7 +529,7 @@ function rowOf(t: Task): StoredTask {
         v: 1, id: t.id, tool: t.tool, startedMs: t.startedMs, leaseMs: t.leaseMs, expectMs: t.expectMs, status: t.status,
         result: t.result, text: t.text, delivered: t.delivered, ...(t.endedMs !== undefined ? { endedMs: t.endedMs } : {}), code: t.code,
         ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.kind ? { kind: t.kind } : {}), ...(t.image ? { image: t.image } : {}),
-        ...(t.ref ? { ref: t.ref } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
+        ...(t.ref ? { ref: t.ref } : {}), ...(t.cell !== undefined ? { cell: t.cell } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
         ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.stepNo !== undefined ? { stepNo: t.stepNo } : {}),
         ...(t.localStep !== undefined ? { localStep: t.localStep } : {}), ...(t.title ? { title: t.title } : {}),
         ...(t.stopCost ? { stopCost: t.stopCost } : {}), ...(t.personStopped ? { personStopped: true as const } : {}),
@@ -721,6 +733,7 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
         const base = { id: r.id, tool: r.tool, startedMs: Number(r.startedMs) || now, leaseMs: Number(r.leaseMs) || 0, expectMs: r.expectMs ?? null, status: r.status, result: r.result ?? null, text: r.text ?? null,
             delivered: r.delivered === true, ...(r.endedMs !== undefined ? { endedMs: r.endedMs } : {}), code: r.code ?? null,
             ...(r.value ? { value: r.value } : {}), ...(r.chars !== undefined ? { chars: r.chars } : {}), ...(r.kind === "json" ? { kind: "json" as const } : {}), ...(r.image ? { image: r.image } : {}), ...(r.ref ? { ref: r.ref } : {}),
+            ...(cellOf(r.cell) !== undefined ? { cell: cellOf(r.cell) } : {}),
             ...(typeof r.releasedAt === "number" ? { releasedAt: r.releasedAt } : {}), ...(storedCuts(r.cuts).length ? { cuts: storedCuts(r.cuts) } : {}),
             // The task list's fields (absent on a row stored before it): each kept only in the shape it was written in.
             ...(typeof r.summary === "string" && r.summary ? { summary: r.summary.slice(0, SUMMARY_MAX) } : {}),

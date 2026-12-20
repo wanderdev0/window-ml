@@ -62,7 +62,7 @@ function run({ runId = `run-site-${++n}`, asks = first } = {}) {
 function task(runId, cell) {
     let end;
     const settled = new Promise((r) => { end = r; });
-    const id = detachTask(runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 4, ...(cell !== undefined ? { cell } : {}),
+    const id = detachTask(runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 4, what: "import os", ...(cell !== undefined ? { cell } : {}),
         ref: { kind: "py", cell: `cell-${++n}`, capMs: 3_600_000 },
         exec: { pageBound: false, turnBound: false, cancel: async () => { end({ status: "cancelled", text: "cancelled", result: null }); return { confirmed: true, text: "cancelled" }; }, tail: () => "", tailAbsent: "", settled } });
     return { id, end };
@@ -154,7 +154,7 @@ test("a task whose cell is another cell's code never takes a site that fits only
 test("a task detached with no cell (any other executor) has no site, and the call is asked as it was", async () => {
     const c = run();
     try {
-        const t = await raised(c, { ...GOOD, call: "ml.fetch" }, undefined);
+        const t = await raised(c, { ...GOOD, call: "ml.fetch" }, undefined, task(c.runId));
         assert.ok(t.ask && t.key, "positive control: the card shows");
         assert.equal("site" in t.ask, false);
         assert.equal("cell" in taskRowsOf(c.runId).find((r) => r.id === t.id), false, "no cell on its row");
@@ -350,6 +350,7 @@ test("the model reads no site and no cell: ml.current.tasks, the task's list and
             assert.equal(got.includes(MARKER), false, `task ${op} carries no cell`);
         }
         await settle(c, t);
+        await flush();
         assert.equal(taskRowsOf(c.runId).find((r) => r.id === t.id).summary, "import os", "the summary line is the cell's first line, as before");
         t.end({ status: "done", text: "ok", result: null });
         await flush();

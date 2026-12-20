@@ -327,9 +327,6 @@ export interface TaskAskRun {
     waitMs?: number;
     /** The stored scrub, as {@link AskRun.keep}. */
     keep?<T>(value: T): Promise<T>;
-    /** The code of the cell step `seq` ran (the OFFSET seq the task's row keeps), which a call's site is checked against
-     *  ({@link askSiteIn}); undefined when the step has none or it is not held. The site is display only. */
-    code?: (seq: number) => string | undefined;
 }
 
 /** One task's asks: whether one is showing, the ones queued behind it, whether the person denied the rest, how many it
@@ -468,8 +465,8 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     if (!run.unattended && st.count >= MAX_ASKS_PER_STEP) return Promise.resolve(pastLimit(run, st, runId, seq, task.id, ask.kind, raisedAt));
     const id = `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
     const step = row.stepNo ?? seq;
-    // Where the cell paused, kept only when it is a call of the asking member in THIS task's cell code. Display only.
-    const site = askSiteIn(run.code?.(seq), ask.site);
+    // Where the cell paused, kept only when it is a call of the asking member in the cell code THIS task's row keeps. Display only.
+    const site = askSiteIn(row.cell, ask.site);
     const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(site ? { site } : {}),
         ...(run.routing === "external" ? { external: true as const } : {}),
         task: { id: task.id, seq, step, localStep: row.localStep ?? seq, detachedAt: row.startedMs + row.leaseMs }, expiresAt };

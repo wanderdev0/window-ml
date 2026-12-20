@@ -1628,8 +1628,9 @@ the model reads changes for it.
   stored. Notifications carry nothing beyond what NOTIFICATIONS.md allows.
 - **`site` is display only.** The `site` field on a task ask is display only, as item I of the card's plan rules it:
   no decision reads it.
-  A task ask carries its call's `site` for display only, kept when the worker's own record of the task's cell code accepts
-  it (`askSiteIn`, through `TaskAskRun.code`), as an attached step's ask keeps it; with no such code it carries none.
+  A task ask carries its call's `site` for display only, kept when `askSiteIn` accepts it against the cell code the task's
+  row keeps (`cell`, at most 64 KiB of UTF-16 units, set at detach for a python_exec cell, stored with the row, never in a
+  model view), as an attached step's ask keeps it; with no such code, or a row stored before the field, it carries none.
 - **Upgrade.** A task row and saved step events written before slice 1 (no `task`, `by`, `rest` or `taskEnd`; no
   wire client or seq in the row) read under slice 1 as they read today: a running task with no waiting ask, and asks
   drawn as attached asks.
