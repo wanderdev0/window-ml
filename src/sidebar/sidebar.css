@@ -4806,6 +4806,15 @@ button.chat-chip.on { background: var(--accent); color: var(--accent-fg); }
 /* The session summary: a page in a card, whose resources tab draws the device's resource panel and a usage chart.
    At the `wide` 520px those were squashed; this is the width they were drawn for. */
 .chat-dialog.wide:has(> .sum-page) { width: min(760px, 100%); }
+/* The summary card does not scroll itself: its page does, inside the card's padding and rounded edge, so the bar is drawn
+   in the frame (a bar on the card sat on its border and corner radius). The thumb is the panel's own scrollbar pattern. */
+.chat-dialog.wide:has(> .sum-page) { padding: 0; overflow: hidden; }
+.chat-dialog > .sum-page { max-height: calc(100dvh - 34px); overflow-y: auto; overscroll-behavior: contain; padding: 20px 10px 16px 20px; box-sizing: border-box; }
+.chat-dialog > .sum-page::-webkit-scrollbar { width: 10px; }
+.chat-dialog > .sum-page::-webkit-scrollbar-track { background: transparent; margin: 14px 0; }
+.chat-dialog > .sum-page::-webkit-scrollbar-thumb { background: var(--panel-2); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+.chat-dialog > .sum-page::-webkit-scrollbar-thumb:hover { background: var(--panel-2-hover); background-clip: padding-box; }
+@supports not selector(::-webkit-scrollbar) { .chat-dialog > .sum-page { scrollbar-width: thin; scrollbar-color: var(--panel-2) transparent; } }
 .chat-dialog:focus { outline: none; }
 .chat-dialog h2 { margin: 0 0 8px; font-size: 1.12em; font-weight: 600; }
 /* A dialog's heading with a control beside it (the resume dialog's info button). */
@@ -5037,7 +5046,8 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .sum-head { display: flex; align-items: flex-start; gap: 8px; }
 .sum-head .sum-title { flex: 1; min-width: 0; }
 /* `.sum-close`: the X that closes the summary dialog, at the top right of its title row. */
-.sum-close { flex: none; margin: -4px -6px 0 0; }
+.sum-close { flex: none; width: 32px; height: 32px; margin: -6px -8px 0 0; }
+.sum-close svg { width: 20px; height: 20px; }
 /* `.sum-hash`: the session's id under its title on the summary page, dim and monospace, with its copy button beside it. */
 .sum-hash { display: flex; align-items: center; gap: 4px; color: var(--fg-faint); font-family: var(--mono, ui-monospace, monospace); font-size: .85em; }
 .sum-hash .icon-btn { font-family: inherit; }
@@ -5077,11 +5087,12 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .sum-sw-prompt { background: var(--accent); border-radius: 50%; }
 /* `.sum-sw-completion`: the usage chart tooltip's swatch for completion tokens: the mark's own diamond and colour (with `.tc-sw`). */
 .sum-sw-completion { background: var(--warn); transform: rotate(45deg) scale(.85); }
-.sum-chart svg { width: 100%; height: auto; display: block; }
+/* The SVG is drawn 1:1 at the figure's measured width (session-resources.tsx), so its text is never scaled with the dialog. */
+.sum-chart svg { display: block; max-width: 100%; }
 /* `.sum-grid`: a gridline of the usage chart, recessive. */
 .sum-grid { stroke: var(--border); stroke-width: 1; }
 /* `.sum-axis`: an axis label of the usage chart, in the muted ink. */
-.sum-axis { fill: var(--fg-faint); font-size: 9px; }
+.sum-axis { fill: var(--fg-faint); font-size: 11px; }
 /* `.sum-m-prompt`: the usage chart's prompt mark, a circle. */
 .sum-m-prompt { fill: var(--accent); stroke: var(--bg); stroke-width: 1.5; }
 /* `.sum-m-completion`: the usage chart's completion mark, a diamond. */

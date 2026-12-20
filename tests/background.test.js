@@ -5398,6 +5398,17 @@ test("FETCH_URL: a hop to another site that the tab already approved is followed
     assert.ok(fetchedUrls(bg).slice(before).includes(approvedUrl), "the approved target was requested");
 });
 
+test("POLICIES add: an extension page may add a `page` policy, a page may not, and an unknown consumer is still refused", async () => {
+    const bg = loadBackground({});
+    const ext = { url: "chrome-extension://test/sidebar.html" };
+    const add = (consumer, from) => bg.send({ type: "POLICIES", payload: { op: "add", consumer, effect: "deny", source: '(c) => c.tool === "add"', label: "never add" } }, from);
+    const done = await add("page", ext);
+    assert.ok(!done.error, done.error);
+    assert.deepEqual(done.data.global.map((p) => p.consumer), ["page"]);
+    assert.ok((await add("page", { tab: { id: 3, url: "https://shop.example/" }, url: "https://shop.example/" })).error, "a page's own add is refused");
+    assert.ok((await add("files", ext)).error, "a consumer outside the picker is still refused");
+});
+
 for (const effect of ["deny", "ask"])
 test(`FETCH_URL: a hop to a URL the tab approved is refused, its target never requested, once ${effect === "ask" ? "an" : "a"} ${effect} policy withdraws that approval (as a direct fetch of it is)`, async () => {
     const { bg, approvedUrl } = await approvedHopWorker();
