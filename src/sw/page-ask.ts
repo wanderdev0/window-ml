@@ -8,6 +8,7 @@ import { fakeValue, type FakedForm } from "../secret-fake";
 import { isBuiltinTool } from "../tools/tool-registry";
 import type { AskWhy } from "../contract";
 import type { PageAskFacts } from "../page-ask";
+import { pageRuleSource } from "../page-rule-source";
 import { pageToolDescriptor } from "./page-descriptor";
 import type { PageTools } from "./page-tools-read";
 
@@ -57,9 +58,11 @@ export async function pageAskFacts(pageTools: PageTools, tool: string, args: unk
         secrets.push({ name: f.name, fake: f.fake });
     }
     const descriptor = await pageToolDescriptor(held);
+    // A rule whose source `pageRuleSource` refuses (a control or format character, an over-long name) is left out, so the card has no link and no draft; the rest of the card is the same.
+    const rule = descriptor !== null ? { consumer: "page" as const, origin, tool, descriptor } : null;
     return {
         origin, tool, builtinName: isBuiltinTool(tool) || opts.isServerTool?.(tool) === true, args: shown, secrets,
         ...(judgement?.askWhy ? { why: { ...judgement.askWhy } } : {}),
-        ...(descriptor !== null ? { rule: { consumer: "page" as const, origin, tool, descriptor } } : {}),
+        ...(rule && pageRuleSource(rule) !== null ? { rule } : {}),
     };
 }
