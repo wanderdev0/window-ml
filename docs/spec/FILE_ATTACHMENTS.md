@@ -1496,10 +1496,13 @@ at cell start against the file at cell end.
   cell first touched them.
 - A hidden path is no part of the line, and nothing the line says depends on the size, order or existence of a path
   hidden as its bytes left it: at the drop the store keeps no before copy of such a path and counts none of its bytes;
-  at the close a path the rule hides now is left out before anything is read. A path hidden as its bytes left it but
-  visible at the close reads `no earlier copy`. One limit: a file visible as its bytes left it and hidden at the close
-  has no entry at all, though the cell changed it, and its kept copy still counts toward the cell's 8 MiB, so a
-  visible file may read the budget reason when the visible files alone fit. A hidden file's size is no secret from
+  at the close a path the rule hides now is left out before anything is read. The rule and the secrets are those at
+  the END of the close's reads: a file hidden at any point up to the end of them has no entry, and a value registered
+  at any point up to then is masked (the rows are masked with the forms from before the reads and after them). A path
+  hidden as its bytes left it but visible at the close reads `no earlier copy`. One limit: a file visible as its bytes
+  left it and hidden at the close, or during its reads, has no entry at all, though the cell changed it, and its kept
+  copy (or the bytes read before it was hidden) still counts toward the cell's 8 MiB, so a visible file may read the
+  budget reason when the visible files alone fit. A hidden file's size is no secret from
   the model (a listing shows it, with `hidden: true`), so this discloses nothing the listing does not.
 - A file whose only change is a registered secret value reads as edited, as the change is found on the real bytes;
   the value itself never shows, since both sides are masked before they are diffed.
@@ -1523,7 +1526,8 @@ at cell start against the file at cell end.
 - Two stated limits. The rows are a snapshot of what was visible at the close: a file a rule hides after the cell
   keeps the rows it was stored with, and no reader filters them again. A leased cell that detached past its lease
   has no rows: its step closed with the detach text, and the late result carries the line in its task's text only.
-- The chat page does not draw the row in this slice.
+- The extension's chat page draws the row through the transcript's shared step view; a session read through a hub
+  has none (the wire strips `edits`).
 
 **To measure first** (the Pyodide lane, through the coordinator): route A's Stop latency during a blocked read, the
 cost of one round trip, an `os.walk` and an `import` over a mounted real workspace, opening a file of several GB
