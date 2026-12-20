@@ -536,7 +536,7 @@ const KEY = (runId: string): string => `ml_tasks:${runId}`;
  * is not stored, and an ask after a read-back shows no site. A cold registry cannot be checked, so it stores nothing.
  * @param cell the cell's code
  */
-function storableCell(cell: string): boolean {
+export function storableCell(cell: string): boolean {
     return registryIsReady() && scrubRegistry(cell, registrySubsNow()).text === cell;
 }
 

@@ -1631,10 +1631,12 @@ the model reads changes for it.
   A task ask carries its call's `site` for display only, kept when `askSiteIn` accepts it against the cell code the task's
   row keeps (`cell`, at most 64 KiB of UTF-16 units, set at detach for a python_exec cell, stored with the row, never in a
   model view), as an attached step's ask keeps it; with no such code, or a row stored before the field, it carries none.
-  The code is stored only while the task runs, and only when the registry has been read and finds no registered value
-  in it; a cell it withholds stays in memory, so an ask after an eviction shows no site. When storage refuses the table
-  with its cells, the write is retried once without them (logged `persist-failed` / `quota-cells-dropped`), and an ask
-  raised from a table read back after that shows no site. An ask already waiting keeps the `site` its stored record holds.
+  The code is stored only while the task runs, and only when the registry has been read and finds no registered value in
+  it; a cell it withholds stays in memory, and its asks show no site at all (the offsets are the raw cell's, the copy a
+  card boxes them in may differ in length), nor does an ask raised while the registry is cold. When storage refuses the
+  table with its cells, the write is retried once without them (logged `persist-failed` / `quota-cells-dropped`), and an
+  ask raised from a table read back after that shows no site. An ask already waiting keeps the `site` its stored record
+  holds.
 - **Upgrade.** A task row and saved step events written before slice 1 (no `task`, `by`, `rest` or `taskEnd`; no
   wire client or seq in the row) read under slice 1 as they read today: a running task with no waiting ask, and asks
   drawn as attached asks.
