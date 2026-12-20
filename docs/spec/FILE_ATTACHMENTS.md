@@ -1496,16 +1496,38 @@ at cell start against the file at cell end.
   cell first touched them.
 - A hidden path is no part of the line, and nothing the line says depends on the size, order or existence of a path
   hidden as its bytes left it: at the drop the store keeps no before copy of such a path and counts none of its bytes;
-  at the close a path the rule hides now is left out before anything is read. A path hidden as its bytes left it but
-  visible at the close reads `no earlier copy`. One limit: a file visible as its bytes left it and hidden at the close
-  has no entry at all, though the cell changed it, and its kept copy still counts toward the cell's 8 MiB, so a
-  visible file may read the budget reason when the visible files alone fit. A hidden file's size is no secret from
+  at the close a path the rule hides now is left out before anything is read. The rule and the secrets are those at
+  the END of the close's reads: a file hidden at any point up to the end of them has no entry, and a value registered
+  at any point up to then is masked (the rows are masked with the forms from before the reads and after them). A path
+  hidden as its bytes left it but visible at the close reads `no earlier copy`. One limit: a file visible as its bytes
+  left it and hidden at the close, or during its reads, has no entry at all, though the cell changed it, and its kept
+  copy (or the bytes read before it was hidden) still counts toward the cell's 8 MiB, so a visible file may read the
+  budget reason when the visible files alone fit. A hidden file's size is no secret from
   the model (a listing shows it, with `hidden: true`), so this discloses nothing the listing does not.
 - A file whose only change is a registered secret value reads as edited, as the change is found on the real bytes;
   the value itself never shows, since both sides are masked before they are diffed.
-- The person gets a collapsed `edited 2 files` row on the step that opens to the diff, in the sidebar and both
-  exports. A binary file, one past a cap below, or one another open cell also wrote ("also changed by another cell")
-  shows its size before and after and that it changed, no diff and no hash.
+- The person gets a collapsed `edited 2 files` row under the step's Out that opens to each file's diff, in the sidebar
+  and both exports. Built (slice 3, `step-edits.ts`, `step-edits-row.tsx`): the rows ride the stored step as its own
+  optional field `edits`, absent when the cell changed nothing, never in the result. A file shown by its sizes only
+  says so and why, no diff and no hash; one another writer touched reads `also changed outside this cell`, the model
+  line's words. The cut is made once, when the step is stored, in masked-path order: at most 128 KiB of rows per step
+  (the UTF-8 bytes of their JSON, `STEP_EDITS_ROWS_MAX_BYTES`) and 2000 rows (`STEP_EDITS_ROWS_MAX`); a file whose
+  rows would cross either reads `diff too long to keep` with its sizes, and a later file that fits still keeps its
+  rows. At most 10 files keep their rows (`STEP_EDITS_ROW_FILES_MAX`), and 100 entries are stored
+  (`STEP_EDITS_ENTRIES_MAX`), the rest a count, `and N more`. The cut's time is spent once, in the worker as the
+  cell's result is shaped, before the step is stored: it serialises each file's rows to count their bytes, so it grows
+  with what the close handed over (under 0.04 ms for an ordinary edit, 1 to 12 ms for ten files of 400 long differing
+  lines; `notebooks/cell-edits/`). No reader pays it again.
+- Where the rows go. A model reads only the `[files:]` line, never the rows. A page gets nothing of `edits`: a page's
+  own event has the field removed where it is admitted (`event-admission.ts`), and a page's debug dump
+  (`ml.__events()`) strips it. A hub's wire strips it, live and in a backfill. This browser's session store, archive,
+  backup and sync folder keep it, as they keep the rest of the step. Diffs are not searchable in this slice: the
+  archive's search text skips a step's `edits`.
+- Two stated limits. The rows are a snapshot of what was visible at the close: a file a rule hides after the cell
+  keeps the rows it was stored with, and no reader filters them again. A leased cell that detached past its lease
+  has no rows: its step closed with the detach text, and the late result carries the line in its task's text only.
+- The extension's chat page draws the row through the transcript's shared step view; a session read through a hub
+  has none (the wire strips `edits`).
 
 #### Opening a changed file from its edits row (proposed 2026-12-20, Shane; NOT BUILT)
 

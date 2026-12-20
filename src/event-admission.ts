@@ -44,18 +44,21 @@ export function withoutPageWhy<T>(ev: T): T {
     return { ...rest, ...(Array.isArray(rest.asks) ? { asks: rest.asks.map((a) => { if (!a || typeof a !== "object") return a; const { why: _y, ...r } = a as { why?: unknown }; return r; }) } : {}) } as T;
 }
 
-/** A PAGE's event with the scrub's cuts removed (a step's `redactions` and `strippedInside`, a turn's `display.cuts`): only the worker's scrub says where it cut, and a view
- *  draws a pill there, so a page that could supply one could dress its own `[REDACTED:<NAME>]` as the extension's
- *  (SECRET_HANDLES.md, "Where the scrub cut"). A step's `views` goes too: only the worker's run host records a compiled
- *  view, and a page that could supply one could have its own text drawn with the copied-value mark
- *  (PROVENANCE_TEMPLATES.md, "State"). A copy when anything is removed; the event is untouched. */
+/** A PAGE's event with what only the worker may write removed: the scrub's cuts (a step's `redactions` and
+ *  `strippedInside`, a turn's `display.cuts`), a python_exec step's `edits` and a step's `views`. Only the worker's scrub
+ *  says where it cut, and a view draws a pill there, so a page that could supply one could dress its own
+ *  `[REDACTED:<NAME>]` as the extension's (SECRET_HANDLES.md, "Where the scrub cut"). Only the worker's close says what
+ *  a cell changed, and the sidebar draws `edits` as the extension's diff of the person's own files, so a page that could
+ *  supply one could dress its own diff as the extension's (FILE_ATTACHMENTS.md, "A cell's edits as diffs"). Only the
+ *  worker's run host records a compiled view, and a page that could supply one could have its own text drawn with the
+ *  copied-value mark (PROVENANCE_TEMPLATES.md, "State"). A copy when anything is removed; the event is untouched. */
 export function withoutPageCuts<T>(ev: T): T {
-    const e = ev as { redactions?: unknown; strippedInside?: unknown; views?: unknown; display?: unknown } | null;
+    const e = ev as { redactions?: unknown; strippedInside?: unknown; edits?: unknown; views?: unknown; display?: unknown } | null;
     if (!e || typeof e !== "object") return ev;
     const d = e.display as { cuts?: unknown } | null | undefined;
     const displayCut = !!d && typeof d === "object" && "cuts" in d;
-    if (!("redactions" in e) && !("strippedInside" in e) && !("views" in e) && !displayCut) return ev;
-    const { redactions: _r, strippedInside: _s, views: _v, ...rest } = e;
+    if (!("redactions" in e) && !("strippedInside" in e) && !("edits" in e) && !("views" in e) && !displayCut) return ev;
+    const { redactions: _r, strippedInside: _s, edits: _e, views: _v, ...rest } = e;
     if (displayCut) { const { cuts: _c, ...dr } = d!; (rest as { display?: unknown }).display = dr; }
     return rest as T;
 }
