@@ -21,19 +21,32 @@ test("a PR is exactly one class", () => {
 
 // --- closing keywords ---
 
-test("a closing keyword near a reference is a hit, in a body or a commit", () => {
-    const hits = m.closingKeywordHits([
+test("only a keyword adjacent to a reference closes; a keyword and a number apart on one line is near", () => {
+    const { hits, near } = m.scanClosingKeywords([
         { where: "body", text: "Intro\nFixes #12\nmore" },
         { where: "commit abc", text: "the fix is in, see #7" },
         { where: "commit def", text: "Closed. See #9" },
         { where: "commit ghi", text: "prefix #3 and unfixed #4" },
         { where: "commit jkl", text: "RESOLVES: the thing, #5" },
     ]);
-    assert.deepEqual(hits.map((h) => [h.where, h.line]), [
-        ["body", "Fixes #12"],
-        ["commit abc", "the fix is in, see #7"],
-        ["commit jkl", "RESOLVES: the thing, #5"],
+    assert.deepEqual(hits.map((h) => [h.where, h.line]), [["body", "Fixes #12"]]);
+    assert.deepEqual(near.map((h) => [h.where, h.line]), [["commit abc", "the fix is in, see #7"], ["commit def", "Closed. See #9"], ["commit jkl", "RESOLVES: the thing, #5"]]);
+});
+
+test("a conventional-commit fix subject with a PR number is near, not a hit", () => {
+    const { hits, near } = m.scanClosingKeywords([{ where: "commit abc", text: "fix(crash): a page-started run ends its tool call on a crash (#2527)\n\nbody" }]);
+    assert.deepEqual(hits, []);
+    assert.deepEqual(near.map((h) => h.line), ["fix(crash): a page-started run ends its tool call on a crash (#2527)"]);
+});
+
+test("fixes #12, Fix: #12 and closes owner/repo#12 are hits", () => {
+    const hits = m.closingKeywordHits([
+        { where: "a", text: "fixes #12" },
+        { where: "b", text: "Fix: #12" },
+        { where: "c", text: "closes wanderdev0/window-ml#12" },
+        { where: "d", text: "Resolved:#12" },
     ]);
+    assert.deepEqual(hits.map((h) => h.where), ["a", "b", "c", "d"]);
 });
 
 test("a closing keyword before an issue URL is a hit", () => {
@@ -298,6 +311,161 @@ test("a board row is one line of the fixed columns", () => {
     const row = m.boardRow(report, { branch: "tools/x", mergeState: "CLEAN" });
     assert.equal(m.formatBoardRow(row), "#42  01234567  tools/x  tests-only  CLEAN  tests in_progress  verdict none or stale  flags 1  armable no");
     assert.equal(m.formatBoardRow({ pr: 7, error: "gh timed out" }), "#7  error: gh timed out");
-    assert.equal(m.formatMainLine({ sha8: "89abcdef", status: "completed", conclusion: "success" }), "main  89abcdef  tests completed/success");
-    assert.equal(m.formatMainLine({ sha8: "89abcdef", status: "in_progress", conclusion: null }), "main  89abcdef  tests in_progress");
+});
+
+// --- closing keywords over a whole report ---
+
+test("a near line is printed as info and leaves the check ok, so the arm line is not blocked", () => {
+    const checks = reportChecks([named(3, "2026-01-03")], { title: "fix(crash): a page-started run (#2527)" });
+    const c = checks.find((x) => x.name === "closing keywords");
+    assert.equal(c.level, "ok");
+    assert.deepEqual(c.items, ["info not adjacent, does not close: title: fix(crash): a page-started run (#2527)"]);
+    assert.ok(m.armLine(checks, { pr: 9 }).startsWith("node scripts/merge-when-green.mjs"));
+});
+
+// --- removed test lines: by kind and by delta ---
+
+const rl = (file, text) => ({ file, text });
+
+test("removed comment-only and blank lines are counted apart and are info", () => {
+    const c = m.judgeRemovedTestLines([rl("tests/a.test.mjs", "// old note"), rl("tests/a.test.mjs", "   "), rl("tests/a.test.mjs", " * a doc line"), rl("tests/a.test.mjs", "/* x"), rl("tests/a.test.mjs", " */")], null);
+    assert.equal(c.level, "info");
+    assert.match(c.detail, /whole PR: 0 code, 5 comment\/blank/);
+    assert.deepEqual(c.items, ["tests/a.test.mjs: 0 code, 5 comment/blank"]);
+});
+
+test("a removed code line flags with no verdict; a non-JS file's lines are code", () => {
+    assert.equal(m.isCommentOrBlank("tests/fixtures/a.json", "// x"), false);
+    assert.equal(m.isCommentOrBlank("tests/a.test.ts", "// x"), true);
+    const c = m.judgeRemovedTestLines([rl("tests/a.test.mjs", "assert.ok(x);"), rl("tests/a.test.mjs", "// why")], null);
+    assert.equal(c.level, "flag");
+    assert.match(c.detail, /whole PR: 1 code, 1 comment\/blank/);
+    assert.equal(m.judgeRemovedTestLines([], null).level, "info");
+});
+
+test("removed lines already there at the verdict are not new; a merge of main adds none", () => {
+    const then = [rl("tests/a.test.mjs", "assert.ok(x);"), rl("tests/a.test.mjs", "assert.ok(x);")];
+    const now = [rl("tests/a.test.mjs", "assert.ok(x);"), rl("tests/a.test.mjs", "assert.ok(x);"), rl("tests/a.test.mjs", "assert.ok(x);"), rl("tests/b.test.mjs", "y();")];
+    assert.deepEqual(m.removedLinesSince(now, then), [rl("tests/a.test.mjs", "assert.ok(x);"), rl("tests/b.test.mjs", "y();")]);
+    assert.deepEqual(m.removedLinesSince(then, then), []);
+});
+
+test("with an empty delta since the verdict, removed code lines in the whole PR are info", () => {
+    const c = m.judgeRemovedTestLines([rl("tests/a.test.mjs", "assert.ok(x);")], { sha: B, lines: [] });
+    assert.equal(c.level, "info");
+    assert.match(c.detail, /whole PR: 1 code, 0 comment\/blank line\(s\); since the verdict at bbbbbbbb: 0 code, 0 comment\/blank/);
+});
+
+test("a delta that removes a code line flags; one that removes only comments is info", () => {
+    const whole = [rl("tests/a.test.mjs", "assert.ok(x);"), rl("tests/a.test.mjs", "// note")];
+    const f = m.judgeRemovedTestLines(whole, { sha: B, lines: [rl("tests/a.test.mjs", "assert.ok(x);")] });
+    assert.equal(f.level, "flag");
+    assert.ok(f.items.includes("since bbbbbbbb: tests/a.test.mjs: 1 code, 0 comment/blank"));
+    assert.equal(m.judgeRemovedTestLines(whole, { sha: B, lines: [rl("tests/a.test.mjs", "// note")] }).level, "info");
+});
+
+test("a verdict that is not an ancestor of the head (a rebase) judges the whole PR and says why", () => {
+    const c = m.judgeRemovedTestLines([rl("tests/a.test.mjs", "assert.ok(x);")], { sha: B, notAncestor: true });
+    assert.equal(c.level, "flag");
+    assert.match(c.detail, /bbbbbbbb is not an ancestor of the head/);
+});
+
+test("the delta's base is the newest verdict that is an ancestor of the head", () => {
+    const marks = m.verdictMarks([
+        post(2, "2026-01-02", `Named ${B}, no change asked.`),
+        post(1, "2026-01-01", `Reviewed at ${A}, change asked.`),
+        post(3, "2026-01-03", "lgtm"),
+    ]);
+    assert.deepEqual(marks.map((x) => x.sha), [A, B]);
+    assert.deepEqual(m.deltaBase(marks, () => true), { sha: B });
+    assert.deepEqual(m.deltaBase(marks, (s) => s === A), { sha: A });
+    assert.deepEqual(m.deltaBase(marks, () => false), { sha: B, notAncestor: true });
+    assert.equal(m.deltaBase([], () => true), null);
+});
+
+// --- CI vs main ---
+
+/** A fake of the gh fetch layer over a table of endpoint -> response; an unknown endpoint throws. */
+function fakeGh(table) {
+    const hit = (k) => { if (!(k in table)) throw new Error(`unexpected gh call ${k}`); return table[k]; };
+    return { get: hit, list: (e, key) => (key ? hit(e)[key] : hit(e)), json: (args) => hit(args.join(" ")) };
+}
+const R = "wanderdev0/window-ml";
+const RUNS = `repos/${R}/actions/runs?branch=main&event=push&per_page=100`;
+const DONE = `repos/${R}/actions/runs?branch=main&event=push&status=completed&per_page=100`;
+const mrun = (id, sha, status, conclusion, at) => ({ id, name: "tests", head_sha: sha, status, conclusion, created_at: at });
+
+test("CI: the failed job names come from the tests run", () => {
+    const f = m.judgeCi([run(1, "tests", "completed", "failure")], { 1: [{ name: "unit", status: "completed", conclusion: "failure" }, { name: "lint", status: "completed", conclusion: "success" }] }, []);
+    assert.deepEqual(f.failedJobs, ["unit"]);
+    assert.deepEqual(m.judgeCi([run(1, "tests", "completed", "success")], {}, []).failedJobs, []);
+});
+
+test("a failed job also red on main's newest completed run is said so; one green on main is said so", () => {
+    const gh = fakeGh({
+        [RUNS]: { workflow_runs: [mrun(10, C, "completed", "failure", "2026-01-02"), mrun(9, D, "completed", "success", "2026-01-01")] },
+        [`repos/${R}/actions/runs/10/jobs`]: { jobs: [{ name: "e2e", status: "completed", conclusion: "failure" }, { name: "unit", status: "completed", conclusion: "success" }] },
+    });
+    const c = m.ciVsMain(R, ["e2e", "unit"], gh);
+    assert.equal(c.level, "info");
+    assert.equal(c.detail, "1 of 2 failed job(s) also red on main at cccccccc");
+    assert.deepEqual(c.items, [
+        "e2e: also red on main at cccccccc: likely not this PR's; do not rerun, report to flaky-ci if it is not already known",
+        "unit: green on main at cccccccc",
+    ]);
+});
+
+test("main's newest runs still queued are said so, and the newest completed run is the comparison", () => {
+    const gh = fakeGh({
+        [RUNS]: { workflow_runs: [mrun(12, A, "queued", null, "2026-01-03"), mrun(11, B, "completed", "cancelled", "2026-01-02"), mrun(10, C, "completed", "failure", "2026-01-01")] },
+        [`repos/${R}/actions/runs/12/jobs`]: { jobs: [] },
+        [`repos/${R}/actions/runs/10/jobs`]: { jobs: [{ name: "e2e", status: "completed", conclusion: "failure" }] },
+    });
+    const c = m.ciVsMain(R, ["e2e"], gh);
+    assert.equal(c.items[0], "main's newest runs are still queued; newest completed is cccccccc");
+    assert.match(c.items[1], /^e2e: also red on main at cccccccc/);
+});
+
+test("with no completed run in the first page, the completed-only list is read; with none at all it says so", () => {
+    const gh = fakeGh({
+        [RUNS]: { workflow_runs: [mrun(12, A, "queued", null, "2026-01-03")] },
+        [`repos/${R}/actions/runs/12/jobs`]: { jobs: [] },
+        [DONE]: { workflow_runs: [mrun(5, D, "completed", "success", "2025-12-01")] },
+        [`repos/${R}/actions/runs/5/jobs`]: { jobs: [{ name: "e2e", status: "completed", conclusion: "success" }] },
+    });
+    assert.deepEqual(m.ciVsMain(R, ["e2e"], gh).items, ["main's newest runs are still queued; newest completed is dddddddd", "e2e: green on main at dddddddd"]);
+    const none = fakeGh({ [RUNS]: { workflow_runs: [] }, [DONE]: { workflow_runs: [] } });
+    assert.equal(m.ciVsMain(R, ["e2e"], none).detail, "main has no completed `tests` run to compare with");
+});
+
+test("the board reads main's runs once across its rows", () => {
+    let calls = 0;
+    const gh = fakeGh({ [RUNS]: { workflow_runs: [mrun(9, D, "completed", "success", "2026-01-01")] }, [`repos/${R}/actions/runs/9/jobs`]: { jobs: [] } });
+    const counted = { ...gh, get: (e) => { calls++; return gh.get(e); } };
+    const memo = {};
+    m.ciVsMain(R, ["e2e"], counted, memo);
+    m.ciVsMain(R, ["unit"], counted, memo);
+    assert.equal(calls, 1);
+});
+
+// --- the board's main lines ---
+
+test("the board's main lines: newest commit, newest and newest completed tests runs, merges of the last 24 h", () => {
+    const now = Date.parse("2026-01-03T12:00:00Z");
+    const gh = fakeGh({
+        [RUNS]: { workflow_runs: [mrun(12, A, "in_progress", null, "2026-01-03"), mrun(10, C, "completed", "success", "2026-01-02")] },
+        [`repos/${R}/commits/main`]: { sha: A, commit: { message: "feat(x): a subject\n\nbody" } },
+        [`pr list --repo ${R} --state merged --search merged:>=2026-01-02T12:00:00Z --limit 100 --json number,title,mergeCommit,mergedAt`]: [
+            { number: 7, title: "older", mergeCommit: { oid: D }, mergedAt: "2026-01-02T11:00:00Z" },
+            { number: 8, title: "t".repeat(70), mergeCommit: { oid: B }, mergedAt: "2026-01-02T13:00:00Z" },
+            { number: 9, title: "newest", mergeCommit: { oid: A }, mergedAt: "2026-01-03T11:00:00Z" },
+        ],
+    });
+    const b = m.mainBoard(R, gh, now);
+    assert.equal(m.formatMainLine(b), [
+        "main  commit aaaaaaaa feat(x): a subject  newest tests aaaaaaaa in_progress  newest completed tests cccccccc success",
+        "merged in the last 24 h: 2",
+        "  #9  aaaaaaaa  newest",
+        `  #8  bbbbbbbb  ${"t".repeat(59)}…`,
+    ].join("\n"));
 });
