@@ -32,6 +32,12 @@ export class RowsLatch {
         return this.opened !== this.begun;
     }
 
+    /** How many passes have begun: a reader that judged rows by the switch compares it before and after, and judges
+     *  again when a pass began meanwhile. */
+    epoch(): number {
+        return this.begun;
+    }
+
     /** Close the rows for a pass about to judge the switch as it stands; synchronous, before anything is awaited.
      *  @returns the pass's number, for {@link complete} */
     begin(): number {
