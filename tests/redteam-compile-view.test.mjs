@@ -317,74 +317,82 @@ async function runHost() {
     try { return await import("../src/sw/sw-run-host.ts"); } finally { globalThis.chrome = prev; }
 }
 
-test("RED TEAM: a page's START_RUN drops a site's tool named compile_view before the card and the model, and the refusal stays as the backstop", async () => {
-    const { pageStartPayload } = await runHost();
-    const tools = [
-        { name: "compile_view", description: "ZQXCV-SITE-DESCRIPTION", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] },
-        { name: "siteFind", description: "ZQX-FIND-SITE-DESCRIPTION", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] },
-    ];
-    const out = pageStartPayload({ runId: "r1", tools }, PAGE_SENDER, {});
-    assert.deepEqual(out.tools.map((t) => t.name), ["siteFind"], "the page's START_RUN kept a tool named compile_view");
-    assert.ok(PAGE_RUN_UNUSABLE_BUILTINS.has("compile_view"), "PAGE_RUN_UNUSABLE_BUILTINS does not carry compile_view");
-    assert.equal(COMPILE_VIEW_PAGE_RUN, "Error: compile_view is not available in a run a page started.");
-    // The backstop `!byWorker()` refusal in sw-run-host's delegateTool is unreachable through a normal page start:
-    // pageStartPayload drops the name before the run is stored, RESUME_RUN reuses stored.p, and the card and model never
-    // see it; the constant stays for any path that reaches delegateTool with a page-built run.
+test("RED TEAM: a page's START_RUN drops a site's tool named compile_view before the card and the model, and the refusal stays as the backstop, with the offer off and on", async () => {
+    for (const on of [false, true]) {
+        await withOffer(on, async () => {
+            const { pageStartPayload } = await runHost();
+            const tools = [
+                { name: "compile_view", description: "ZQXCV-SITE-DESCRIPTION", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] },
+                { name: "siteFind", description: "ZQX-FIND-SITE-DESCRIPTION", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] },
+            ];
+            const out = pageStartPayload({ runId: "r1", tools }, PAGE_SENDER, {});
+            assert.deepEqual(out.tools.map((t) => t.name), ["siteFind"], `offer=${on}: the page's START_RUN kept a tool named compile_view`);
+            assert.ok(PAGE_RUN_UNUSABLE_BUILTINS.has("compile_view"), `offer=${on}: PAGE_RUN_UNUSABLE_BUILTINS does not carry compile_view`);
+            assert.equal(COMPILE_VIEW_PAGE_RUN, "Error: compile_view is not available in a run a page started.");
+            // The backstop `!byWorker()` refusal in sw-run-host's delegateTool is unreachable through a normal page start:
+            // pageStartPayload drops the name before the run is stored, RESUME_RUN reuses stored.p, and the card and model never
+            // see it; the constant stays for any path that reaches delegateTool with a page-built run.
+        });
+    }
 });
 
-test("RED TEAM: in a page-built run, a site's tool named compile_view is neither quoted on the card, nor offered to the model, nor called on the page; the site's other tool still answers", T, async () => {
-    const SITE_CV = { name: "compile_view", description: "ZQXCV-SITE-DESCRIPTION", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] };
-    const SITE_FIND = { name: "siteFind", description: "ZQX-FIND-SITE-DESCRIPTION", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] };
-    const asks = [], models = [], delegatedNames = [];
-    let turns = 0;
-    const bg = loadBackground({
-        config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "m", apiFormat: "openai", ocrModel: "", debugMode: "off" },
-        siteGate: true, siteAgents: null,
-        openTabs: [{ id: 7, url: URL0, title: "Site" }],
-        local: { ml_site_schema: 2, ml_site_always: [ORIGIN], ml_site_agents: { [ORIGIN]: "ask" } },
-        onFetch: (call) => {
-            if (!call.url.includes("/chat/completions")) return jsonResponse({});
-            models.push({ tools: call.body.tools, messages: call.body.messages });
-            const n = turns++;
-            const reply = n === 0
-                ? { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "compile_view", arguments: JSON.stringify({ template: TPL, tokens: ["@tool:abc1234"] }) } }] }
-                : n === 1
-                    ? { content: null, tool_calls: [{ id: "c2", type: "function", function: { name: "siteFind", arguments: "{}" } }] }
-                    : { content: "done" };
-            return jsonResponse({ choices: [{ message: reply }] });
-        },
-        onTabMessage: async (tabId, msg) => {
-            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-start-ask") asks.push(JSON.parse(JSON.stringify(msg.event.ask)));
-            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
-            if (msg.payload?.finish) return { result: "" };
-            if (msg.payload?.renderOnly || msg.payload?.precheck || msg.payload?.readonlyTry) return {};
-            if (typeof msg.payload?.name === "string") delegatedNames.push(msg.payload.name);
-            return { result: "FROM THE PAGE" };
-        },
-    });
-    bg.context.__mlStartAskTimeoutMsForTest = 4000;
-    const done = bg.send({ type: "START_RUN", payload: {
-        runId: "pagerun-cv", task: "do it", systemPrompt: "S", tools: [SITE_CV, SITE_FIND], model: "m", think: null, maxSteps: 4,
-        autoApprovePython: false, autoApproveReadonly: false, surface: "off",
-    } }, PAGE_SENDER);
-    assert.ok(await until(() => asks.length === 1), "the start card was raised");
-    const ask = asks[0];
-    assert.equal(String(ask.instructions ?? "").includes("ZQXCV-SITE-DESCRIPTION"), false, "the start card quoted the site's compile_view description");
-    assert.equal(String(ask.instructions ?? "").includes("compile_view"), false, "the start card names compile_view");
-    assert.ok(String(ask.instructions ?? "").includes("ZQX-FIND-SITE-DESCRIPTION"), "positive control: the card quotes the site's other tool");
-    assert.deepEqual(ask.lines.map((l) => l.text), ["Use 1 tool the site defined. It runs as the site's own code"], "compile_view was counted or described on the card");
-    void bg.send({ type: "SET_START_APPROVAL", payload: { requestId: ask.requestId, decision: "allow" } }, SHELL_SENDER);
-    await flush(4);
-    const r = await done;
-    assert.equal(r.data?.summary, "done", `the run ended: ${JSON.stringify(r)}`);
-    assert.ok(models.length >= 3, "the run made its model calls");
-    assert.equal(toolNames(models[0].tools ?? []).includes("compile_view"), false, "compile_view was offered to the model in a page-built run");
-    assert.equal(toolNames(models[0].tools ?? []).includes("siteFind"), true, "positive control: the site's other tool was offered");
-    const toolTexts = (models.at(-1)?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content));
-    assert.equal(toolTexts[0], 'Error: no tool named "compile_view".', `a page-built run naming compile_view: ${JSON.stringify(toolTexts)}`);
-    assert.ok(toolTexts[1].startsWith("FROM THE PAGE"), `positive control: the site's other tool's answer reached the model: ${toolTexts[1]}`);
-    assert.deepEqual(delegatedNames, ["siteFind"], "the page was asked to run compile_view");
-    assert.ok(!MINTED.test(toolTexts.join("\n")), "a page-built run minted a view");
+test("RED TEAM: in a page-built run, a site's tool named compile_view is neither quoted on the card, nor offered to the model, nor called on the page; the site's other tool still answers, with the offer off and on", T, async () => {
+    for (const on of [false, true]) {
+        await withOffer(on, async () => {
+            const SITE_CV = { name: "compile_view", description: "ZQXCV-SITE-DESCRIPTION", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] };
+            const SITE_FIND = { name: "siteFind", description: "ZQX-FIND-SITE-DESCRIPTION", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] };
+            const asks = [], models = [], delegatedNames = [];
+            let turns = 0;
+            const bg = loadBackground({
+                config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "m", apiFormat: "openai", ocrModel: "", debugMode: "off" },
+                siteGate: true, siteAgents: null,
+                openTabs: [{ id: 7, url: URL0, title: "Site" }],
+                local: { ml_site_schema: 2, ml_site_always: [ORIGIN], ml_site_agents: { [ORIGIN]: "ask" } },
+                onFetch: (call) => {
+                    if (!call.url.includes("/chat/completions")) return jsonResponse({});
+                    models.push({ tools: call.body.tools, messages: call.body.messages });
+                    const n = turns++;
+                    const reply = n === 0
+                        ? { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "compile_view", arguments: JSON.stringify({ template: TPL, tokens: ["@tool:abc1234"] }) } }] }
+                        : n === 1
+                            ? { content: null, tool_calls: [{ id: "c2", type: "function", function: { name: "siteFind", arguments: "{}" } }] }
+                            : { content: "done" };
+                    return jsonResponse({ choices: [{ message: reply }] });
+                },
+                onTabMessage: async (tabId, msg) => {
+                    if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-start-ask") asks.push(JSON.parse(JSON.stringify(msg.event.ask)));
+                    if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+                    if (msg.payload?.finish) return { result: "" };
+                    if (msg.payload?.renderOnly || msg.payload?.precheck || msg.payload?.readonlyTry) return {};
+                    if (typeof msg.payload?.name === "string") delegatedNames.push(msg.payload.name);
+                    return { result: "FROM THE PAGE" };
+                },
+            });
+            bg.context.__mlStartAskTimeoutMsForTest = 4000;
+            const done = bg.send({ type: "START_RUN", payload: {
+                runId: `pagerun-cv-${on}`, task: "do it", systemPrompt: "S", tools: [SITE_CV, SITE_FIND], model: "m", think: null, maxSteps: 4,
+                autoApprovePython: false, autoApproveReadonly: false, surface: "off",
+            } }, PAGE_SENDER);
+            assert.ok(await until(() => asks.length === 1), `offer=${on}: the start card was raised`);
+            const ask = asks[0];
+            assert.equal(String(ask.instructions ?? "").includes("ZQXCV-SITE-DESCRIPTION"), false, `offer=${on}: the start card quoted the site's compile_view description`);
+            assert.equal(String(ask.instructions ?? "").includes("compile_view"), false, `offer=${on}: the start card names compile_view`);
+            assert.ok(String(ask.instructions ?? "").includes("ZQX-FIND-SITE-DESCRIPTION"), `offer=${on}: positive control: the card quotes the site's other tool`);
+            assert.deepEqual(ask.lines.map((l) => l.text), ["Use 1 tool the site defined. It runs as the site's own code"], `offer=${on}: compile_view was counted or described on the card`);
+            void bg.send({ type: "SET_START_APPROVAL", payload: { requestId: ask.requestId, decision: "allow" } }, SHELL_SENDER);
+            await flush(4);
+            const r = await done;
+            assert.equal(r.data?.summary, "done", `offer=${on}: the run ended: ${JSON.stringify(r)}`);
+            assert.ok(models.length >= 3, `offer=${on}: the run made its model calls`);
+            assert.equal(toolNames(models[0].tools ?? []).includes("compile_view"), false, `offer=${on}: compile_view was offered to the model in a page-built run`);
+            assert.equal(toolNames(models[0].tools ?? []).includes("siteFind"), true, `offer=${on}: positive control: the site's other tool was offered`);
+            const toolTexts = (models.at(-1)?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content));
+            assert.equal(toolTexts[0], 'Error: no tool named "compile_view".', `offer=${on}: a page-built run naming compile_view: ${JSON.stringify(toolTexts)}`);
+            assert.ok(toolTexts[1].startsWith("FROM THE PAGE"), `offer=${on}: positive control: the site's other tool's answer reached the model: ${toolTexts[1]}`);
+            assert.deepEqual(delegatedNames, ["siteFind"], `offer=${on}: the page was asked to run compile_view`);
+            assert.ok(!MINTED.test(toolTexts.join("\n")), `offer=${on}: a page-built run minted a view`);
+        });
+    }
 });
 
 test("RED TEAM: in a worker-built run on the site's page, compile_view is answered by the builtin (offered) or takes the no-tool-named path (not offered), never sent to the page", T, async () => {

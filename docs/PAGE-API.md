@@ -113,6 +113,12 @@ Under rules of their own:
   card with the site's task in its own words, and nothing runs until they allow it; the model reads every turn the site
   sends as the site's, never as the person's. A page may always cancel its own run. `ml.agent({ host: "page" })` runs
   the loop in the page instead, which is plain `window.ml` use: no agent level needed, and no server tools.
+- `ml.offerTools(tools)` offers tools to a run the person starts on this page: each `{ name, capabilities,
+  description?, parameters?, summary? }` (`requiresApproval` is accepted and ignored). It resolves `{ offered: n }`.
+  Each call replaces the last offer; `[]` withdraws it, and a refused offer clears it. The offer is held for this
+  document only, top frame only, and nothing is sent to the extension's worker until a person starts a run. With the
+  setting "Survey the page from code instead of tools" on, a run the person starts stores the offer; nothing in this
+  build calls the tools.
 - `pythonExec`, a Google Sheet read, `execServerTool` and a reserved-element click are refused as direct page calls.
   They run through a run's tool that the person approves, or on a site that approves its own actions.
 
@@ -134,6 +140,7 @@ page gets only `The request failed.`
 | Agents denied for the site | `Refused: <origin> is not allowed to start agents.` |
 | The person declined the start card | `Refused: the person declined to start this agent. Nothing ran.` |
 | `ml.fetch` of another origin | `Refused: "<url>" hasn't been approved for fetching on this page. ...` |
+| `ml.offerTools` with a bad offer | `ml.offerTools refused: <field path, index and bound>.`, e.g. `ml.offerTools refused: tools[3].name repeats tools[0].name.` |
 | `pythonExec`, read-only code | `Refused: Python from a page needs approval on this page. ...` |
 | `pythonExec`, any other code | `Refused: Python outside the read-only dialect needs approval on this page. ...` |
 
