@@ -535,3 +535,38 @@ test("noTabExec's cuts: its scrub and the loop's hook both cut (a registered val
     assert.equal(recs[0].reason, "registered-secret");
     assert.ok(!String(recs[0].key).includes(CELL_SECRET) && !String(recs[0].key).includes("first-half-q8x7\nsecond-half-z3k9"), `the key carries neither registered value: ${recs[0].key}`);
 }));
+
+// --- guard: no-tab exec's console and value reach the model with no fragment of a registered value ---
+
+// A value made of characters no filler, header or marker holds: any of them in the model's text is a fragment of it.
+const FRAG_VALUE = "§¶¤¦©®°±µ§¶¤¦©®°";
+const FRAG_ALPHABET = "§¶¤¦©®°±µ";
+const hasFragment = (text) => [...text].some((c) => FRAG_ALPHABET.includes(c));
+const FRAG_REG = { local: { ml_secret_registry: [{ name: "FRAG", value: FRAG_VALUE }] } };
+const capped = (js, maxChars) => ({ name: "exec", args: { js, maxChars } });
+
+test("guard: a registered value inside ONE console entry that straddles a small maxChars cap leaves no fragment in the model's result", T, () => withBoot({ ...FRAG_REG, gates: ALWAYS, sandbox: () => ({ ok: true, value: "done", logs: [{ text: `${"a".repeat(50)}${FRAG_VALUE}${"b".repeat(300)}` }], droppedLogChars: 0, broken: false }) }, async (env) => {
+    const r = await env.start("probe", [capped(OUTSIDE, 60)]);
+    await r.wait();
+    assert.equal(env.jsRuns.length, 1, "control: the cell ran in the sandbox");
+    const out = r.results()[0] ?? "";
+    assert.ok(out.includes("a".repeat(40)), `control: the entry's head reached the model: ${out}`);
+    assert.ok(out.includes("[first 60 of ") && !out.includes("b".repeat(100)), `control: the cap clipped the entry: ${out}`);
+    assert.ok(!hasFragment(out), `no character of the registered value is in the model's text: ${out}`);
+}));
+
+// --- guard: the JS_RUN of a no-tab cell carries no ml.current and no page URL ---
+
+test("guard: a no-tab exec's JS_RUN has exactly the keys type/run/script/wire, no current, and no URL anywhere in it", T, () => {
+    const msgs = [];
+    return withBoot({ gates: ALWAYS, sandbox: (msg) => { msgs.push(structuredClone(msg)); return ok(); } }, async (env) => {
+        const r = await env.start("probe", [], { onTab: true });
+        await r.turn([exec(OUTSIDE)]);
+        await r.wait();
+        assert.equal(msgs.length, 1, "control: the cell ran in the sandbox");
+        assert.deepEqual(Object.keys(msgs[0]).sort(), ["run", "script", "type", "wire"]);
+        assert.deepEqual(Object.keys(msgs[0].wire), ["client"]);
+        const text = JSON.stringify(msgs[0]);
+        assert.ok(!text.includes("http") && !text.includes("site.example"), `no URL, not even the former tab's: ${text}`);
+    });
+});

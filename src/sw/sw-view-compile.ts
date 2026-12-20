@@ -11,13 +11,15 @@
 
 import type { TokenValue } from "../pointers/token-pipe";
 import { isTokenShape } from "../pointers/token-id";
-import { toolToken } from "../util";
 import { checkTemplate } from "../view/view-compile";
 import { checkAgainst } from "../view/view-value";
 import { errorLine } from "../view/view-outline";
-import { VIEW_MAX_ERRORS, type ViewError } from "../view/view-node";
-import type { ViewCompileResult, ViewCompiled, ViewNotCompiled } from "../contract/contract-view";
+import { VIEW_MAX_CHARS, VIEW_MAX_ERRORS, type ViewError } from "../view/view-node";
+import type { ViewCompileResult, ViewCompiled, ViewNotCompiled, ViewRecord } from "../contract/contract-view";
 import { fakeValue, FakedKeysClash, type FakedForm } from "../secret-fake";
+import { type ViewMint, viewId } from "../view/view-id";
+/** Re-exported where PR 4 and its red-team rows import it from; the id itself is pure and lives in view-id.ts. */
+export { viewId, type ViewMint };
 
 /** What the worker reads a handle through: the run's own pointers, and the stored values the run holds. */
 export interface HeldValues {
@@ -33,29 +35,7 @@ export interface HeldValues {
 /** Why a compile is withheld when the registered secrets cannot be read. */
 export const VIEW_FORMS_UNREADABLE = "the registered secrets could not be read, so this compile is withheld";
 
-/** Where a view is minted: the run's hash, the step's sequence number, and the call's place within the step's cell. */
-export interface ViewMint {
-    runHash: string;
-    seq: number;
-    /** The call's index within the cell, 0 for the first, so two calls in one cell differ; 0 for the tool. */
-    n: number;
-}
-
 const HANDLE = /^@tool:(\S+)$/;
-
-/**
- * The view id for a mint: deterministic from the run's hash, the step's seq, the call's index in the cell and the
- * compile's content (the template and the handle), under a salt of its own so it is never a pointer's id. The same
- * compile at the same place mints the same id, so a replay still resolves; a different template or handle there mints
- * a different one, so one id never names two views (short of a collision in the 6-hex id, a pointer id's risk too).
- * @param {ViewMint} m Where the view is minted.
- * @param {string} template The TSX text compiled.
- * @param {string} handle The handle as the run wrote it.
- * @returns {string} `@view:<id>`.
- */
-export function viewId(m: ViewMint, template: string, handle: string): string {
-    return `@view:${toolToken(`${m.runHash}:view:${m.seq}:${JSON.stringify([template, handle])}`, m.n)}`;
-}
 
 /** The one text for a handle the run does not hold, whatever the reason. */
 export function unknownHandle(handle: string): string {
@@ -161,7 +141,29 @@ export function heldValues(store: PointerStore, readStored: (key: string) => Pro
  * @param {HeldValues} held The run's held values.
  * @returns {(template: string, handle: string) => Promise<ViewCompileResult>} The exec's compile.
  */
-export function viewCallFor(at: { runHash: string; seq: number }, held: HeldValues): (template: string, handle: string) => Promise<ViewCompileResult> {
+export function viewCallFor(at: { runHash: string; seq: number }, held: HeldValues, minted?: (r: ViewCompileResult, template: string, handle: string, n: number) => void): (template: string, handle: string) => Promise<ViewCompileResult> {
     let n = 0;
-    return (template, handle) => compileView(template, handle, { runHash: at.runHash, seq: at.seq, n: n++ }, held);
+    return async (template, handle) => {
+        const k = n++;
+        const r = await compileView(template, handle, { runHash: at.runHash, seq: at.seq, n: k }, held);
+        minted?.(r, template, handle, k);
+        return r;
+    };
+}
+
+/**
+ * The saved record of a view a step compiled, or null: none for a refused compile, and none for a template or handle
+ * the secret scrub would change, so the record never holds a registered value the step's own text would not show (the
+ * embed then draws as plain output). Docs/spec/PROVENANCE_TEMPLATES.md, "State".
+ * @param {ViewCompileResult} r The compile's result.
+ * @param {string} template The template as compiled.
+ * @param {string} handle The handle as compiled.
+ * @param {number} n The call's place within the step.
+ * @param {(text: string) => Promise<{ changed: boolean }>} scrub The scrub at the crossing into model context (sw-scrub.ts `forModel`).
+ * @returns {Promise<ViewRecord | null>} The record.
+ */
+export async function viewRecordOf(r: ViewCompileResult, template: string, handle: string, n: number, scrub: (text: string) => Promise<{ changed: boolean }>): Promise<ViewRecord | null> {
+    if (!compiled(r) || template.length > VIEW_MAX_CHARS) return null;
+    if ((await scrub(template)).changed || (await scrub(handle)).changed) return null;
+    return { view: r.view, template, handle, n };
 }
