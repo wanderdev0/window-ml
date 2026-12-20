@@ -11,7 +11,9 @@
 //     payload is read; no page relay table names it.
 //  R2 no hub command reaches it: unknown under every scope, smuggled fields reach nothing.
 //  R3 the web build (shared with the phone) carries no TASK_TAIL; the web host exposes none; its composer draws no pill.
-//  R4 a mismatched session/run/id triple answers byte for byte what an unknown id answers.
+//  R4 a mismatched session/run/id triple of strings answers byte for byte what an unknown id answers.
+//  R4b a malformed request answers the same bytes whether the remaining well-typed fields name a stored task or none,
+//     and carries no status, text or absent field.
 //  R5 a read changes nothing: waiting, the stored table, the run state, the log, calls, tab messages, pointer store.
 //  R6 a registered value arrives faked in a tail and in an ended result; registered after the end, faked on the next read.
 //  R7 privacy mode covering the run gives no output text, from the worker and on a detail already open.
@@ -342,15 +344,6 @@ test("RED TEAM (TASK_TAIL): a session/run/id triple that does not belong togethe
         ["an empty id", { ...triple7, id: "" }],
         ["a short id", { ...triple7, id: "t" }],
         ["run and id swapped", { session: triple7.session, run: tRun.id, id: h7 }],
-        ["missing session", { run: h7, id: tRun.id }],
-        ["missing run", { session: triple7.session, id: tRun.id }],
-        ["missing id", { session: triple7.session, run: h7 }],
-        ["empty payload", {}],
-        ["a number session", { session: 5, run: h7, id: tRun.id }],
-        ["a null run", { session: triple7.session, run: null, id: tRun.id }],
-        ["an array id", { session: triple7.session, run: h7, id: [tRun.id] }],
-        ["an object id", { session: triple7.session, run: h7, id: { id: tRun.id } }],
-        ["an object with a toString id", { session: triple7.session, run: h7, id: { toString: () => tRun.id } }],
     ];
     for (const [name, payload] of mismatches) {
         const a = await askTail(w.bg, payload);
@@ -358,10 +351,61 @@ test("RED TEAM (TASK_TAIL): a session/run/id triple that does not belong togethe
         assert.equal(JSON.stringify(a), baseJson, `${name}: ${JSON.stringify(a)} differs from the unknown-id answer ${baseJson}`);
         assert.ok(!JSON.stringify(a).includes("MARK"), `${name}: the answer carries task text`);
     }
+});
+
+// --- R4b: a malformed request is no oracle for whether the remaining fields name a stored task ---
+
+test("RED TEAM (TASK_TAIL): a malformed request answers the same bytes whether the remaining well-typed fields name a stored task or none, and carries no status, text or absent field", T, async () => {
+    const w = await boot({ tabs: [7, 9], config: { taskNotifyOnly: true } });
+    const h7 = await w.startRun(7);
+    const tRun = w.detach(h7, "ml.sh", "running TAIL-4B-MARK", { what: "sleep 97" });
+    const triple7 = await w.tripleOf(tRun.id);
+    assert.equal(triple7.session, `local:${h7}`);
+    // Control: the stored task's real triple answers with its status and text.
+    const real = await askTail(w.bg, triple7);
+    assert.equal(real.data?.status, "running");
+    assert.ok(String(real.data?.text).includes("TAIL-4B-MARK"), `the running tail did not arrive: ${describe(real)}`);
+
+    const assertNoTaskFields = (a, name) => {
+        assert.notEqual(a, NO_ANSWER, `${name}: TASK_TAIL did not answer`);
+        assert.ok(!JSON.stringify(a).includes("MARK"), `${name}: the answer carries task text: ${JSON.stringify(a)}`);
+        const holders = [a, a?.data].filter((x) => x && typeof x === "object");
+        for (const k of ["status", "text", "absent"])
+            assert.ok(!holders.some((x) => k in x), `${name}: the answer carries a ${k} field: ${JSON.stringify(a)}`);
+    };
+    // Each shape is a pair differing only where the remaining well-typed fields name the stored task versus nothing.
+    const shapes = [
+        ["missing session", { run: h7, id: tRun.id }, { run: h7, id: "tzzzzzzz" }],
+        ["missing run", { session: `local:${h7}`, id: tRun.id }, { session: `local:${h7}`, id: "tzzzzzzz" }],
+        ["missing id", { session: `local:${h7}`, run: h7 }, { session: "local:nohash", run: "nohash" }],
+        ["empty payload", {}, { session: `local:${h7}`, run: h7, id: "tzzzzzzz" }],
+        ["a number session", { session: 5, run: h7, id: tRun.id }, { session: 5, run: h7, id: "tzzzzzzz" }],
+        ["a number run", { session: `local:${h7}`, run: 5, id: tRun.id }, { session: `local:${h7}`, run: 5, id: "tzzzzzzz" }],
+        ["a number id", { session: `local:${h7}`, run: h7, id: 5 }, { session: "local:nohash", run: "nohash", id: 5 }],
+        ["a null session", { session: null, run: h7, id: tRun.id }, { session: null, run: h7, id: "tzzzzzzz" }],
+        ["a null run", { session: `local:${h7}`, run: null, id: tRun.id }, { session: `local:${h7}`, run: null, id: "tzzzzzzz" }],
+        ["a null id", { session: `local:${h7}`, run: h7, id: null }, { session: "local:nohash", run: "nohash", id: null }],
+        ["an array session", { session: [`local:${h7}`], run: h7, id: tRun.id }, { session: [`local:${h7}`], run: h7, id: "tzzzzzzz" }],
+        ["an array run", { session: `local:${h7}`, run: [h7], id: tRun.id }, { session: `local:${h7}`, run: [h7], id: "tzzzzzzz" }],
+        ["an array id", { session: `local:${h7}`, run: h7, id: [tRun.id] }, { session: `local:${h7}`, run: h7, id: [] }],
+        ["an object session", { session: { toString: () => `local:${h7}` }, run: h7, id: tRun.id }, { session: {}, run: h7, id: tRun.id }],
+        ["an object run", { session: `local:${h7}`, run: { toString: () => h7 }, id: tRun.id }, { session: `local:${h7}`, run: {}, id: tRun.id }],
+        ["an object id", { session: `local:${h7}`, run: h7, id: { id: tRun.id } }, { session: `local:${h7}`, run: h7, id: {} }],
+        ["an object with a toString id", { session: `local:${h7}`, run: h7, id: { toString: () => tRun.id } }, { session: `local:${h7}`, run: h7, id: {} }],
+        ["an empty session", { session: "", run: h7, id: tRun.id }, { session: "", run: h7, id: "tzzzzzzz" }],
+        ["an empty run", { session: `local:${h7}`, run: "", id: tRun.id }, { session: `local:${h7}`, run: "", id: "tzzzzzzz" }],
+        ["an empty id", { session: `local:${h7}`, run: h7, id: "" }, { session: "local:nohash", run: "nohash", id: "" }],
+    ];
+    for (const [name, stored, none] of shapes) {
+        const a = await askTail(w.bg, stored);
+        const b = await askTail(w.bg, none);
+        assertNoTaskFields(a, name);
+        assertNoTaskFields(b, `${name} (no matching task)`);
+        assert.equal(JSON.stringify(a), JSON.stringify(b), `${name}: ${JSON.stringify(a)} differs when the remaining fields name a stored task from ${JSON.stringify(b)} when they name none`);
+    }
     for (const [name, msg] of [["null payload", { type: "TASK_TAIL", payload: null }], ["no payload", { type: "TASK_TAIL" }], ["array payload", { type: "TASK_TAIL", payload: [] }], ["string payload", { type: "TASK_TAIL", payload: "x" }]]) {
         const a = await answer(w.bg, msg);
-        assert.notEqual(a, NO_ANSWER, `${name}: TASK_TAIL did not answer`);
-        assert.equal(JSON.stringify(a), baseJson, `${name}: ${JSON.stringify(a)} differs from the unknown-id answer ${baseJson}`);
+        assertNoTaskFields(a, name);
     }
 });
 
