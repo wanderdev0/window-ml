@@ -82,14 +82,14 @@ export function classifyFiles(names) {
     return "product";
 }
 
-/** Walk a unified diff and call `onLine(file, "+"|"-", text)` for each added or removed line inside a hunk. */
+/** Walk a unified diff and call `onLine(file, "+"|"-", text, hunk)` for each added or removed line inside a hunk; `hunk` counts the hunks from 1. */
 function eachChangedLine(diff, onLine) {
-    let file = "", inHunk = false;
+    let file = "", inHunk = false, hunk = 0;
     for (const line of diff.split("\n")) {
         if (line.startsWith("diff --git ")) { inHunk = false; file = line.slice(line.lastIndexOf(" b/") + 3); continue; }
-        if (line.startsWith("@@")) { inHunk = true; continue; }
+        if (line.startsWith("@@")) { inHunk = true; hunk++; continue; }
         if (!inHunk) continue;
-        if (line[0] === "+" || line[0] === "-") onLine(file, line[0], line.slice(1));
+        if (line[0] === "+" || line[0] === "-") onLine(file, line[0], line.slice(1), hunk);
     }
 }
 
@@ -111,12 +111,20 @@ export function removedLineCounts(diff) {
 }
 
 /**
- * Removed lines of a diff, each with its file.
- * @returns {{file: string, text: string}[]}
+ * Removed lines of a diff, each with its file and whether it is a comment or blank (`comment`), judged with the
+ * block-comment state carried across that hunk's removed lines; each hunk starts outside a block.
+ * @returns {{file: string, text: string, comment: boolean}[]}
  */
 export function removedLines(diff) {
     const out = [];
-    eachChangedLine(diff, (file, sign, text) => { if (sign === "-") out.push({ file, text }); });
+    let hunk = null, inBlock = false;
+    eachChangedLine(diff, (file, sign, text, h) => {
+        if (sign !== "-") return;
+        if (h !== hunk) { hunk = h; inBlock = false; }
+        const k = commentScan(file, text, inBlock);
+        inBlock = k.inBlock;
+        out.push({ file, text, comment: k.comment });
+    });
     return out;
 }
 
@@ -134,20 +142,56 @@ export function removedLinesSince(now, then) {
     });
 }
 
-/** Whether a removed line of a test file is a comment or blank: in a JS/TS file, empty after trimming or starting `//`, `/*`, `*` (so `*\/` too). Any other file's lines are code. */
-export function isCommentOrBlank(file, text) {
-    if (!/\.(?:[cm]?[jt]sx?)$/.test(file)) return false;
-    const t = text.trim();
-    return t === "" || t.startsWith("//") || t.startsWith("/*") || t.startsWith("*");
+/**
+ * One line of a JS/TS file against the block-comment state before it: whether it is a comment or blank, and whether a
+ * `/* … *\/` block is open after it. Inside a block a line is comment up to its `*\/`; outside one a line is comment when
+ * empty, led by `//`, or led by `/*` with nothing but further comments after the block closes. Anything else, a `*` line
+ * outside a block included (`  * 1024);`, `*gen() {`, a hunk that starts inside a block), is code. Any other file's
+ * lines are code.
+ * @returns {{comment: boolean, inBlock: boolean}}
+ */
+function commentScan(file, text, inBlock) {
+    if (!/\.(?:[cm]?[jt]sx?)$/.test(file)) return { comment: false, inBlock: false };
+    let rest = text.trim();
+    for (;;) {
+        if (inBlock) {
+            const end = rest.indexOf("*/");
+            if (end < 0) return { comment: true, inBlock: true };
+            rest = rest.slice(end + 2).trim();
+            inBlock = false;
+        } else if (rest === "" || rest.startsWith("//")) return { comment: true, inBlock: false };
+        else if (rest.startsWith("/*")) { rest = rest.slice(2); inBlock = true; }
+        else return { comment: false, inBlock: false };
+    }
 }
 
-/** Removed lines per file split by kind, as `{file: {code, comment}}`, and the totals. */
+/**
+ * Whether a removed line of a test file is a comment or blank, given whether a block comment is open before it
+ * (`commentScan`); with no state given, outside a block, so a `*`-led line is code.
+ */
+export function isCommentOrBlank(file, text, inBlock = false) {
+    return commentScan(file, text, inBlock).comment;
+}
+
+/**
+ * Removed lines per file split by kind, as `{file: {code, comment}}`, and the totals. A line carrying `comment` (from
+ * `removedLines`) is taken at its word; one without is judged with the block state carried along consecutive lines of
+ * the same file in the list.
+ */
 function byKind(lines) {
     const files = {};
-    let code = 0, comment = 0;
+    let code = 0, comment = 0, prev = null, inBlock = false;
     for (const l of lines) {
         const f = (files[l.file] ||= { code: 0, comment: 0 });
-        if (isCommentOrBlank(l.file, l.text)) { f.comment++; comment++; } else { f.code++; code++; }
+        let isComment = l.comment;
+        if (typeof isComment !== "boolean") {
+            if (l.file !== prev) inBlock = false;
+            const k = commentScan(l.file, l.text, inBlock);
+            inBlock = k.inBlock;
+            isComment = k.comment;
+        }
+        prev = l.file;
+        if (isComment) { f.comment++; comment++; } else { f.code++; code++; }
     }
     return { files, code, comment };
 }

@@ -328,7 +328,7 @@ test("a near line is printed as info and leaves the check ok, so the arm line is
 const rl = (file, text) => ({ file, text });
 
 test("removed comment-only and blank lines are counted apart and are info", () => {
-    const c = m.judgeRemovedTestLines([rl("tests/a.test.mjs", "// old note"), rl("tests/a.test.mjs", "   "), rl("tests/a.test.mjs", " * a doc line"), rl("tests/a.test.mjs", "/* x"), rl("tests/a.test.mjs", " */")], null);
+    const c = m.judgeRemovedTestLines([rl("tests/a.test.mjs", "// old note"), rl("tests/a.test.mjs", "   "), rl("tests/a.test.mjs", "/* x"), rl("tests/a.test.mjs", " * a doc line"), rl("tests/a.test.mjs", " */")], null);
     assert.equal(c.level, "info");
     assert.match(c.detail, /whole PR: 0 code, 5 comment\/blank/);
     assert.deepEqual(c.items, ["tests/a.test.mjs: 0 code, 5 comment/blank"]);
@@ -341,6 +341,28 @@ test("a removed code line flags with no verdict; a non-JS file's lines are code"
     assert.equal(c.level, "flag");
     assert.match(c.detail, /whole PR: 1 code, 1 comment\/blank/);
     assert.equal(m.judgeRemovedTestLines([], null).level, "info");
+});
+
+test("a removed line led by `*` or `/*` outside a block comment is code", () => {
+    assert.equal(m.isCommentOrBlank("tests/a.test.mjs", "  * 1024);"), false);
+    assert.equal(m.isCommentOrBlank("tests/a.test.mjs", "  *gen() {"), false);
+    assert.equal(m.isCommentOrBlank("tests/a.test.mjs", "/* x */ assert.ok(a);"), false);
+    assert.equal(m.isCommentOrBlank("tests/a.test.mjs", "/* x */"), true);
+    assert.equal(m.isCommentOrBlank("tests/a.test.mjs", "/* x"), true);
+    assert.equal(m.judgeRemovedTestLines([rl("tests/a.test.mjs", "    * 2);")], null).level, "flag");
+});
+
+test("a removed JSDoc block is comment; a hunk that starts inside a block counts its `*` lines as code", () => {
+    const doc = ["diff --git a/tests/a.test.mjs b/tests/a.test.mjs", "--- a/tests/a.test.mjs", "+++ b/tests/a.test.mjs",
+        "@@ -1,5 +0,0 @@", "-/**", "- * What this is for.", "- *", "- * @param {string} x", "- */"].join("\n");
+    const c = m.judgeRemovedTestLines(m.removedLines(doc), null);
+    assert.equal(c.level, "info");
+    assert.match(c.detail, /whole PR: 0 code, 5 comment\/blank/);
+    const mid = ["diff --git a/tests/a.test.mjs b/tests/a.test.mjs", "--- a/tests/a.test.mjs", "+++ b/tests/a.test.mjs",
+        "@@ -1 +0,0 @@", "-/*", "@@ -9,2 +8,0 @@", "-  * 1024);", "- */"].join("\n");
+    const k = m.judgeRemovedTestLines(m.removedLines(mid), null);
+    assert.equal(k.level, "flag");
+    assert.match(k.detail, /whole PR: 2 code, 1 comment\/blank/);
 });
 
 test("removed lines already there at the verdict are not new; a merge of main adds none", () => {
