@@ -88,6 +88,21 @@ test("a page that stops reading is skipped until it drains, then sent the newest
 
 // --- the page itself ---
 
+/** An element that would load something from elsewhere: a script or stylesheet by URL, or a remote image. */
+const LOADS_FROM_ELSEWHERE = /<script[^>]+src=|<link[^>]+href=|<img[^>]+src="?https?:/i;
+
+/** The page with every inline script's BODY removed and its opening tag kept, so a `<script src=…>` is still seen. */
+const elementsOnly = (html) => html.replace(/(<script\b[^>]*>)[\s\S]*?<\/script>/gi, "$1</script>");
+
+test("the element check still fails a real stylesheet link or script src outside any script body, and ignores the same text inside one", () => {
+    const page = (body) => `<!doctype html><html><head>${body}</head><body></body></html>`;
+    assert.match(elementsOnly(page(`<link rel="stylesheet" href="https://cdn.example/x.css">`)), LOADS_FROM_ELSEWHERE);
+    assert.match(elementsOnly(page(`<script src="https://cdn.example/x.js"></script>`)), LOADS_FROM_ELSEWHERE);
+    assert.match(elementsOnly(page(`<script>const a = 1;</script><LINK href="https://cdn.example/x.css">`)), LOADS_FROM_ELSEWHERE);
+    assert.match(elementsOnly(page(`<script type="module" src="./x.js">ignored</script>`)), LOADS_FROM_ELSEWHERE);
+    assert.doesNotMatch(elementsOnly(page(`<script>const ex = "<Link href={h.url}>{h.name}</Link>";</script>`)), LOADS_FROM_ELSEWHERE);
+});
+
 test("the page is self-contained — no CDN and no external file; its script is bundled from source in memory", async () => {
     const { sweep } = await fixture();
     const d = await startDashboard({ artifactRoot: sweep });
@@ -100,7 +115,9 @@ test("the page is self-contained — no CDN and no external file; its script is 
         // text it only ever prints; what would fetch is an element pointing elsewhere. The memory chart brings the panel's
         // store, whose default config names the local OpenWebUI it would talk to, and PapaParse's credit link: neither is
         // fetched by this page, which talks only to its own server.)
-        assert.doesNotMatch(html, /<script[^>]+src=|<link[^>]+href=|<img[^>]+src="?https?:/i, "nothing is loaded from elsewhere");
+        // The element check reads the page with its script BODIES removed: the bundled source carries model-read text
+        // such as the View component Link's example `<Link href={h.url}>…`, which is a string, not an element.
+        assert.doesNotMatch(elementsOnly(html), LOADS_FROM_ELSEWHERE, "nothing is loaded from elsewhere");
         const named = /https?:\/\/www\.w3\.org\/[\w/.-]*|https:\/\/github\.com\/highlightjs\/highlight\.js\/[\w/.-]*|http:\/\/localhost:3000\/api\/chat\/completions|https:\/\/github\.com\/mholt\/PapaParse\b/g;
         assert.doesNotMatch(html.replace(named, ""), /https?:\/\/(?!127\.0\.0\.1)/, "no other URL at all");
     } finally { await d.stop(); }

@@ -16,6 +16,9 @@ import { errorLine } from "./view-outline";
 import { renderView, type Drawn } from "./view-render";
 import { VIEW_EMBEDS_PER_ANSWER } from "./view-node";
 
+/** The most views one answer draws, re-exported where the embed code and its tests have always read it. */
+export { VIEW_EMBEDS_PER_ANSWER };
+
 /** The longest reason a fallback line quotes from a check error, in UTF-16 code units: an error names key names, and a
  *  value's keys are a page's text. */
 export const VIEW_WHY_MAX_CHARS = 200;
