@@ -239,14 +239,14 @@ function flagKinds(spec: FlagSpec | PrimarySpec): ("runner" | "writes" | "networ
     return [...new Set(out)];
 }
 
-/** Every string constant a tree names, on any field: the cells a spelling of a flag can fall in. */
+/** Every string constant a tree names, on any field, an `under` atom's also as the prefix it tests (with its `/`): the cells a spelling of a flag can fall in. */
 function stringConstants(tree: PolicyTree): string[] {
     const out = new Set<string>();
     for (const a of atomList(tree)) {
         if ((a.op === "is") && typeof a.value === "string") out.add(a.value);
         if (a.op === "oneOf") for (const v of a.values) if (typeof v === "string") out.add(v);
         if (a.op === "startsWith") for (const v of a.values) out.add(v);
-        if (a.op === "under") out.add(a.value);
+        if (a.op === "under") { out.add(a.value); out.add(a.value + "/"); }
     }
     return [...out];
 }
