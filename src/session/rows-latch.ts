@@ -5,7 +5,7 @@
 import type { SessionSummary } from "./session-host";
 
 /**
- * A row as it leaves while the latch is set: the shape `SessionIndex.withholdPages` gives a covered row, for every row
+ * A row as it leaves while the latch is set or the mask holds it: no page, the one shape a hidden row has, for every row
  * that names a page. `page` keeps only its `tabId` (an empty `url`, no `title`) and `currentPage` goes. The row gains no
  * field, so a reader cannot tell a closed row from a withheld one.
  * @param row the row as the index holds it
@@ -71,10 +71,40 @@ export class RowsLatch {
 }
 
 /**
+ * Which rows privacy mode hides while the switch covers their page: a set of session hashes the pass begun last judged
+ * covered, applied as each row LEAVES the worker. Nothing stored changes and the index keeps every page, so when the
+ * cover ends the next pass's set no longer holds the row and it is sent again naming its page.
+ */
+export class RowsMask {
+    private hashes = new Set<string>();   // state: plumbing — rebuilt by every pass from the switch; a new worker's start pass builds it before any row leaves open
+
+    /**
+     * Replace the set with what a pass judged covered.
+     * @param hashes the covered sessions
+     * @returns whether the set changed
+     */
+    set(hashes: Iterable<string>): boolean {
+        const next = new Set(hashes);
+        const same = next.size === this.hashes.size && [...next].every((h) => this.hashes.has(h));
+        this.hashes = next;
+        return !same;
+    }
+
+    /**
+     * A row as it may leave: with no page while its session is in the set (the shape a closed row has), else as it is.
+     * @param row the row as the index holds it
+     * @returns the row to send
+     */
+    shown<T extends SessionSummary>(row: T): T {
+        return this.hashes.has(row.id.hash) ? closedRow(row) : row;
+    }
+}
+
+/**
  * The row an archive move stores (its summary leaves the worker's memory for good): never one naming a page the latch is
  * holding back, and never a wait that does not end. While the latch is closed the move waits for the pass in flight, at
  * most `boundMs`; still closed then, the row is stored closed. Open, the row takes its page from the index's copy, which
- * the pass has withheld when it covers it.
+ * keeps its page while the mask hides it: an archived row is judged when the archive is read (archived-rows.ts).
  * @param summary the row the store is moving
  * @param deps the latch, the pass in flight (or a new one), the index's copy, and the bound
  * @returns the summary to store

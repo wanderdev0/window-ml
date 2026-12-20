@@ -194,15 +194,47 @@ Order of work, one PR each:
 
 ### Files tab
 
-Owned by files-host, after its scrub chain (#1948 and what it releases). On main, `/files/` is partly built: the
-ranged reader's read side and Python's mount (#2048, #2058, #2026); no write, no quota and no `ml.fs` yet
-(`FILE_ATTACHMENTS.md`, its status line).
+Owned by calm-chat-motion (moved from files-host by the coordinator, 2026-12-20). **Proposed, not built.** The tab
+holds no file tree: the files panel is where files are browsed. It holds what the person can act on, in numbers, and
+the way to the panel. Today it reads "This session's files. There is no file store yet." (`session-summary.tsx`).
 
-| Field | Status | Source today | Gap |
-| --- | --- | --- | --- |
-| Count and list | partial | `run.files` (`sw-runs.ts`), `chat.files` (`sw-chat.ts`), local | The `/files/` store (files-host). |
-| Bytes against the quota | need | Only the global `valueStoreBudgetMB`, `sessionStoreBudgetMB` | Per-session quota (files-host; over quota refuses new writes, ruling 48). |
-| What the archive leaves out by size | need | — | Ruling 47 (files-host, archive). |
+| Row | Shown when | Literal |
+| --- | --- | --- |
+| Count | always | `<n> files: <a> attached, <r> made by runs` (`1 file`; `1 attached` and `1 made by runs` stay as they are) |
+| Run-made files against the quota | always, with a bar | `Files made by runs use <x> of <quota>` (`formatBytes`; the quota is `filesQuotaMB`) |
+| Attachments' size | always | `Attached files use <y>` (`formatBytes`; this session's attachments, each distinct file once; no denominator, and no browser-wide figure) |
+| Over the quota | used ≥ quota | `Runs can't write files until you delete some.` |
+| Hidden | hidden > 0, on this browser only | `<h> hidden from the model` (`1 hidden from the model`) |
+| Empty | no files | `No files yet.` |
+| The way in | always | a button, `Open in Files`, which opens the files panel at `/files/` (ml-fs's go-to signal, `FILE_ATTACHMENTS.md`, "Opening a changed file from its edits row") |
+
+What the archive leaves out by size (ruling 47) draws nothing until that ruling is built.
+
+**`files.stats { session }`**, a new view-scope session-contract command, is the tab's one source. It answers
+`{ attached: { count, bytes }, agent: { count, bytes }, quotaBytes, hidden? }` (`attached.bytes` counts each
+distinct blob once): counts and bytes only, never a name,
+a path or a file's own size. Attachments do not count against the quota (`FILE_ATTACHMENTS.md`, "Writes").
+
+Who may send it, and what each gets:
+
+- This browser's extension pages (`from.via === "this browser"`, the `ml-sessions` port): all fields.
+- A hub device holding `view`: every field but `hidden`; a hub device never gets `hidden`. The hidden count stays on this browser
+  because hiding rules match stored paths and a hub client is shown names only (`files.list`'s `detail`); a
+  count is small, but it says a session holds something the person chose to keep from the model, which is theirs.
+- A hub device without `view`: refused by the scope check, as every command is.
+- No page, content script, model tool, `ml.fs` member or link reaches it; it is not in `HANDLE_MAP`.
+- An unknown session, or one on another runtime: `not-found`, `no such session on this browser`, byte-identical to
+  `files.list`'s answer, so the two commands cannot be told apart to probe which sessions exist.
+- A session with no file store on its runtime: `unsupported`, `this runtime lists no files`, as `files.list` answers.
+
+**Privacy mode** covers it no more than `files.list` and `files.thumbnail` (FILE_THUMBNAILS.md, Shane, 2026-12-14):
+the numbers are about the person's own session files, with no tab and no run. A session whose row the switch covers
+answers the same numbers, since they name no page.
+
+**Red-team properties** (rows written by a red-team session, through the coordinator, before the build merges): no
+name, path or per-file size in any answer, however the session's files are named; no `hidden` to a hub sender at any
+scope; an unknown, archived-elsewhere and other-runtime session refused with the same bytes; no page-started message
+or model call reaches it.
 
 ### Access tab
 
@@ -232,6 +264,9 @@ The tab reads `services().tasks()` (`{ rows, at }`) and keeps the rows whose `ow
 whose services have no `tasks` member is a runtime that does not report tasks: the tab says "This runtime does not
 report background tasks." in one line, under "What a missing value draws", and nothing polls. A runtime that reports
 none says "No background tasks in this session." While the tab is visible it asks again every 2 s.
+
+The composer's tasks pill opens this tab, and a row opens in place to show the task's output (decided 2026-12-20, not
+built): `CHAT_PAGE.md`, "The tasks pill and a task's detail".
 
 | Field | Status | Source | Gap |
 | --- | --- | --- | --- |
@@ -285,7 +320,7 @@ Ruled by the coordinator (2026-11-18):
 3. Gallery entries for the hover card and the summary tab against data that exists, then the shell (frame, header, tab
    strip, phone overlay, the "..." entry) with summary and access mounted (small-fixes).
 4. The resources tab (small-fixes).
-5. The files tab (files-host).
+5. The files tab (calm-chat-motion; `files.stats`, proposed 2026-12-20).
 6. Fields marked "need", each by its owning lane (session-store resumed 2026-11-19); until built they draw nothing.
 
 ## Ruled questions
