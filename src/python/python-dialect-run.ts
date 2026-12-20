@@ -149,9 +149,15 @@ def _ml_inside_run(_src, _g):
     # Decimal arithmetic sets the thread context's sticky flags (Inexact, Rounded) from C, a write the ownership check
     # never sees, so a later cell would read what an inside cell computed. The context's flags and traps are put back
     # as they were, whatever the run did; its other fields an inside cell cannot set (the context is never owned).
-    import decimal as _dc, os as _os
+    # The two are recorded in the slot first (CTX_HEAL) and cleared only once both are back, so a put-back cut short is
+    # finished by the next cell's wrapper before anything of that cell runs.
+    import decimal as _dc, os as _os, sys as _sys, types as _ty
     _ctx = _dc.getcontext()
     _flags, _traps = dict(_ctx.flags), dict(_ctx.traps)
+    _slot = _sys.modules.get("_ml_ctx_slot")
+    if type(_slot) is not _ty.ModuleType:
+        _slot = _sys.modules["_ml_ctx_slot"] = _ty.ModuleType("_ml_ctx_slot")
+    _slot.saved = (_flags, _traps)
     # The os subset writes two things outside the namespace: the working directory and the environment. A refused
     # cell's are put back, so its approved rerun starts from what was there.
     _cwd, _environ = _os.getcwd(), dict(_os.environ)
@@ -171,6 +177,7 @@ def _ml_inside_run(_src, _g):
                 _ctx.flags[_s] = _on
             for _s, _on in _traps.items():
                 _ctx.traps[_s] = _on
+            _slot.saved = None
     except (_r.NotInDialect, SystemError) as _e:
         # SystemError: the undo log did not replay cleanly, so nothing about the run is trusted.
         _msg = str(_e) or type(_e).__name__
@@ -205,6 +212,47 @@ def _ml_inside_run(_src, _g):
     for _k in [_k for _k in _g if _keep(_k) and _k not in _ns]:
         del _g[_k]
     return _v
+`;
+
+/**
+ * The first thing every cell's wrapper runs inside its try, on the full path and inside, before any of the cell's code:
+ * finish a put-back of the decimal context an inside
+ * run recorded in the slot (`sys.modules["_ml_ctx_slot"].saved`, its flags and traps) and did not clear. Written into each
+ * wrapper's source, never called through the slot, so nothing a cell leaves there runs. The slot is cleared only after
+ * both are put back. A slot of the wrong type or a record of the wrong shape (a full cell can write anything there) puts
+ * the stock context back (no flag set; InvalidOperation, DivisionByZero and Overflow trapped) and an empty slot in its
+ * place. With no slot (the stock core, or a worker that never ran a cell inside) it does nothing. An interrupt during it
+ * is the cell's error (the cell never runs), and the slot, still holding the record, is finished by the next cell's.
+ */
+export const CTX_HEAL = /* python */ `
+def _ml_ctx_heal():
+    import sys as _sys, types as _ty
+    _slot = _sys.modules.get("_ml_ctx_slot")
+    if _slot is None:
+        return
+    _saved = vars(_slot).get("saved") if type(_slot) is _ty.ModuleType else False
+    if _saved is None:
+        return
+    import decimal as _dc
+    _ctx = _dc.getcontext()
+    try:
+        _sigs = set(_ctx.flags)
+        _ok = (type(_saved) is tuple and len(_saved) == 2
+               and all(type(_d) is dict and set(_d) == _sigs and all(type(_v) is bool for _v in _d.values()) for _d in _saved))
+    except Exception:
+        _ok = False
+    if not _ok:
+        _stock = (_dc.InvalidOperation, _dc.DivisionByZero, _dc.Overflow)
+        _saved = ({_s: False for _s in _ctx.flags}, {_s: _s in _stock for _s in _ctx.traps})
+    for _s, _on in _saved[0].items():
+        _ctx.flags[_s] = _on
+    for _s, _on in _saved[1].items():
+        _ctx.traps[_s] = _on
+    if type(_slot) is _ty.ModuleType:
+        _slot.saved = None
+    else:
+        _sys.modules["_ml_ctx_slot"] = _ty.ModuleType("_ml_ctx_slot")
+        _sys.modules["_ml_ctx_slot"].saved = None
 `;
 
 /** The lifted leaves that write the file or buffer one parameter names, as [module, kind, method, parameter]: refused
@@ -304,6 +352,10 @@ def _ml_dialect_setup(_files):
     _restricted.reset()
     # What the gate admitted, kept for a library's shape rule: it judges imports by exactly these tables.
     import sys, types
+    # The decimal context's put-back record, empty until an inside run fills it (CTX_HEAL).
+    if "_ml_ctx_slot" not in sys.modules:
+        sys.modules["_ml_ctx_slot"] = types.ModuleType("_ml_ctx_slot")
+        sys.modules["_ml_ctx_slot"].saved = None
     _done = restricted.load_manifests(_dir)
     sys.modules.setdefault("_ml_libraries", types.SimpleNamespace(pins={})).admitted = _done["modules"]
     return (_ml_stdlib(_restricted, restricted, json.loads(_files["manifest-stdlib.json"]))

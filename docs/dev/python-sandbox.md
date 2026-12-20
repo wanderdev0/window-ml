@@ -342,6 +342,9 @@ worker drives with `autoApprovePython` on:
    A bare trailing expression gets `return ` spliced in at its own column, so the value matches the full path. Decimal
    arithmetic sets the thread context's sticky flags from C, which no ownership check sees, so the context's flags and
    traps are put back after the run, refused or not, and a later cell never reads what an inside cell computed. The
+   put-back is recorded first in a private slot (`sys.modules["_ml_ctx_slot"]`) and cleared last, and every cell's
+   wrapper begins by finishing one it finds recorded (`CTX_HEAL`), so the rule holds whatever interrupts the cell
+   (`tests/python-ctx-slot.test.mjs`). The
    working directory and the environment are put back when the cell is refused, so its approved rerun starts from
    what was there; a cell that finishes keeps what it changed.
 4. If it finishes, its bindings are copied back, except a builtin's name or one starting with `_`, and only if every
