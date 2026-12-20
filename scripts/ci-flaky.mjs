@@ -3,15 +3,16 @@
 //
 //   node scripts/ci-flaky.mjs '<title regex>' [--runs N] [--json]   the history of every test whose title matches
 //   node scripts/ci-flaky.mjs --pr <number> [--runs N] [--json]     each test that failed in the PR's CI, against main
+//   add --cache <dir> to keep the downloaded logs (a scratchpad folder) for the next call
 //
 // Reads the `tests` workflow's push runs on main: each e2e shard job (`e2e (N/3)`, Playwright's list reporter) and the
-// unit job (`test (node 26)`, node:test's spec reporter). Job logs never change once a job has finished, so they are
-// cached by job id under ~/.cache/window-ml-ci-flaky/. Needs the `gh` CLI, logged in. A test that no log in the window
+// unit jobs (`unit (N/3)` and `unit (isolated bundle)`; `test (node 26)` before the unit suite was sharded), node:test's
+// spec reporter. Read-only against GitHub. It writes nothing unless given a cache folder (`--cache <dir>` or
+// CI_FLAKY_CACHE), where finished job logs are kept by job id, since they never change. Needs the `gh` CLI, logged in. A test that no log in the window
 // lists is reported as unknown: main never ran it (a test added on a branch), which is not the same as "not flaky".
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
@@ -19,7 +20,7 @@ import zlib from "node:zlib";
 const REPO = "wanderdev0/window-ml";
 const WORKFLOW = "tests";
 const E2E_JOB = /^e2e \(\d+\/\d+\)$/;
-const UNIT_JOB = /^test \(node \d+\)$/;
+const UNIT_JOB = /^(unit \(.+\)|test \(node \d+\))$/;
 
 // --- parsing one job's log: text in, records out ---
 
@@ -237,15 +238,18 @@ function gh(args) {
     return r.stdout;
 }
 
-const CACHE = process.env.CI_FLAKY_CACHE || path.join(os.homedir(), ".cache", "window-ml-ci-flaky");
+/** The folder finished job logs are kept in, or null: nothing is written unless one is named. */
+let CACHE = process.env.CI_FLAKY_CACHE || null;
 
-/** A finished job's log, from the cache by job id or from GitHub (and then cached, gzipped). */
+/** A finished job's log, from the cache by job id when there is one, else from GitHub (and then cached, gzipped). */
 function jobLog(jobId) {
-    const f = path.join(CACHE, `${jobId}.log.gz`);
-    if (existsSync(f)) return zlib.gunzipSync(readFileSync(f)).toString("utf8");
+    const f = CACHE && path.join(CACHE, `${jobId}.log.gz`);
+    if (f && existsSync(f)) return zlib.gunzipSync(readFileSync(f)).toString("utf8");
     const text = gh(["api", "--allow-escape-sequences", `repos/${REPO}/actions/jobs/${jobId}/logs`]);
-    mkdirSync(CACHE, { recursive: true });
-    writeFileSync(f, zlib.gzipSync(text));
+    if (f) {
+        mkdirSync(CACHE, { recursive: true });
+        writeFileSync(f, zlib.gzipSync(text));
+    }
     return text;
 }
 
@@ -299,7 +303,9 @@ async function main(argv) {
     if (json) args.splice(args.indexOf("--json"), 1);
     const runsN = Number(take("--runs") ?? 30);
     const pr = take("--pr");
-    if (!pr && !args.length) { console.error("usage: node scripts/ci-flaky.mjs '<title regex>' | --pr <number> [--runs N] [--json]"); process.exit(2); }
+    const cache = take("--cache");
+    if (cache) CACHE = path.resolve(cache);
+    if (!pr && !args.length) { console.error("usage: node scripts/ci-flaky.mjs '<title regex>' | --pr <number> [--runs N] [--cache <dir>] [--json]"); process.exit(2); }
     const main_ = loadMain(runsN);
     process.stderr.write("\n");
     if (pr) {

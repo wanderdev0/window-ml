@@ -6,14 +6,17 @@ description: Say whether a failing test is a known flake on main, from the last 
 # ci-flaky: is this failure a known flake?
 
 `scripts/ci-flaky.mjs` reads the job logs of the last N finished `tests` runs on main (push events): every `e2e (N/3)` shard
-(Playwright list reporter) and `test (node 26)` (node:test). Needs `gh`, logged in. Logs are immutable, so they are cached by job id
-in `~/.cache/window-ml-ci-flaky/` (override: `CI_FLAKY_CACHE`); the first scan of 30 runs downloads about 120 logs, later ones are local.
+(Playwright list reporter) and every unit job, `unit (N/3)` and `unit (isolated bundle)` (node:test; `test (node 26)` in runs from
+before the unit suite was sharded). Needs `gh`, logged in. Read-only against GitHub, and it writes nothing unless you name a cache
+folder: `--cache <your scratchpad>/ci-flaky` (or `CI_FLAKY_CACHE`) keeps the logs by job id, which never change, so a second
+scan is local. A scan of 30 runs downloads about 150 logs.
 
 ```bash
 node scripts/ci-flaky.mjs 'DOM-quiet settle'          # the history of every test whose `file › title` matches (case-insensitive regex)
 node scripts/ci-flaky.mjs --runs 60 'offerTools'      # a longer window (default 30)
 node scripts/ci-flaky.mjs --pr 2542                   # each test that failed in the PR's CI, with a one-line verdict against main
 node scripts/ci-flaky.mjs --json '<regex>'            # machine output
+node scripts/ci-flaky.mjs --cache <scratchpad>/ci-flaky '<regex>'   # keep the logs for the next call
 ```
 
 Per test it prints in how many runs the log listed it, in how many it failed on every attempt, and in how many it was flaky
