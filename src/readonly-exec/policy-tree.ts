@@ -208,8 +208,14 @@ export function renderPredicate(tree: PolicyTree, consumer: LiftConsumer): strin
 function fieldWords(path: TreeField): string {
     const rest = path[0] === "@" ? path.slice(1) : path;
     if (rest.length === 0) return "it";
-    return rest.map((s, i) => (typeof s === "number" ? `[${s}]` : (i ? "." : "") + s)).join("");
+    return rest.map((s, i) => (typeof s === "number" ? `[${s}]` : WORD.test(s) ? (i ? "." : "") + s : `[${data(s)}]`)).join("");
 }
+
+/** A name the sentence prints as a word: a field, an effect or a kind the lifter makes. Any other is quoted as data. */
+const WORD = /^[A-Za-z][A-Za-z0-9_-]*$/;
+
+/** A name as a word when it is one, else quoted as data. */
+const word = (s: string): string => (WORD.test(s) ? s : data(s));
 
 /** What one element of a list is called. */
 function elementWords(list: TreeField): string {
@@ -217,7 +223,7 @@ function elementWords(list: TreeField): string {
         argv: "argument", paths: "path", secrets: "secret", "env.set": "variable set", "effects.pairs": "effect",
         "effects.reads": "resource read", "effects.writes": "resource written",
     };
-    return names[list.join(".")] ?? `entry of ${list.join(".")}`;
+    return names[list.join(".")] ?? `entry of ${fieldWords(list)}`;
 }
 
 /** A constant as quoted data on one line: JSON, with the two line separators JSON leaves raw escaped too. */
@@ -258,7 +264,7 @@ function say(t: PolicyTree, nested: boolean): string {
             if (t.test.op === "all" && t.test.of.length === 0) return t.op === "some" ? `there is some ${noun}` : `every ${noun} has: anything`;
             return `${t.op === "some" ? "some" : "every"} ${noun} has: ${say(t.test, true)}`;
         }
-        case "has": return `its effects include ${t.effect}${t.kind === undefined ? "" : ` on ${t.kind}`}`;
+        case "has": return `its effects include ${word(t.effect)}${t.kind === undefined ? "" : ` on ${word(t.kind)}`}`;
         case "uses": return `it uses the secret ${data(t.name)}`;
         case "unknown": return "its effects are unknown";
         default: return `an unknown node`;
