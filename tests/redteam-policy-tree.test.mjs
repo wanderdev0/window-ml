@@ -4,9 +4,21 @@
 // a null read; renderSentence stays one line with every constant quoted as data; deriveBreadth never understates a
 // dimension or a runner/writes/network/path-flag warning; programPin never holds for a put or an open program; past the
 // atom cap nothing is derived.
+//
+// Breadth shapes probed and holding (no red row): bare and separate-value flags, repeated flags, flags after `--` (an
+// operand to describeCall) and a flag token given as another flag's value (not parsed as a flag; breadth may overstate);
+// optionalValue warning flags (none in the shipped manifests; bare form warns, exact =value is R1 for stored manifests);
+// find primaries (exact only; no cluster or attached spellings); a program reached as ./git, /opt/bin/git or by
+// program.path alone (basename manifest resolution; existing E4 row), argv[0] and program.path naming different
+// programs (both warn, overstatement allowed), a direct script argv[0] and wrapper programs with no manifest (unannotated
+// by design; R8 asks the breadth to say so); paths through relative, parent, prefix or symlink-name facts (574
+// every/some negation combinations over cells found no understated dimension or warning); and the breadth dimensions
+// over negated every/some, nested negations, length tests, two programs, free argv positions, startsWith/includes
+// fragments, and false/true trees (the cell oracle).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 
 const { liftPolicy, CONSUMER_FIELDS } = await import("../src/readonly-exec/policy-lift.ts");
 const { renderPredicate, renderSentence, treeVerdict, evalTree } = await import("../src/readonly-exec/policy-tree.ts");
@@ -324,6 +336,111 @@ test("a program pinned to an entrypoint script manifest gets every flag warning 
         }
     }
     assert.deepEqual(failures, [], "deriveBreadth's warnings lack the flag warnings of the manifestFor a real call picks");
+});
+
+// --- deriveBreadth's flag warnings cover every flag spelling describeCall accepts (R1-R8) ---
+
+/** A closed tree pinning exactly `argv`, with paths and cwd safe so a missing flag warning is the only gap. */
+const closedTreeSource = (argv) => `(c) => ${argv.map((a, i) => `c.argv[${i}] === ${JSON.stringify(a)}`).join(" && ")} && c.argv.length === ${argv.length} && c.cwd.inRoot && c.paths.every((p) => p.inRoot && !p.secret)`;
+
+/** The flag warnings of a closed tree pinning `argv`, as "kind:under/flag". */
+const flagWarningsFor = (argv, manifests = SHIPPED_MANIFESTS) => deriveBreadth(lift(closedTreeSource(argv)), manifests).warnings
+    .filter((w) => "flag" in w).map((w) => `${w.kind}:${w.under.join("/")}:${w.flag}`).sort();
+
+/** Assert every expected warning is present (extra warnings are allowed: breadth may overstate). */
+const assertFlagWarnings = (cases, manifests = SHIPPED_MANIFESTS) => {
+    const missing = [];
+    for (const [label, argv, expected] of cases) {
+        const got = flagWarningsFor(argv, manifests);
+        for (const want of expected) if (!got.includes(want)) missing.push(`${label}: missing ${want} (got ${JSON.stringify(got)})`);
+    }
+    assert.deepEqual(missing, [], "deriveBreadth's flag warnings miss a spelling describeCall parses");
+};
+
+test("R1 a closed tree naming a long --flag=value token warns of that flag", () => {
+    assertFlagWarnings([
+        ["git diff --output=/x", ["git", "diff", "--output=/x"], ["writes:diff:--output", "path-flag:diff:--output"]],
+        ["git --config-env=GIT_EDITOR=cat", ["git", "--config-env=GIT_EDITOR=cat"], ["runner::--config-env"]],
+        ["rg --pre=cmd", ["rg", "--pre=cmd"], ["runner::--pre"]],
+        ["gh api --input=/x", ["gh", "api", "--input=/x"], ["network:api:--input", "path-flag:api:--input"]],
+    ]);
+});
+
+test("R2 a closed tree naming a short flag with its value attached warns of that flag", () => {
+    assertFlagWarnings([
+        ["git -ccore.pager=cat", ["git", "-ccore.pager=cat"], ["runner::-c"]],
+        ["gh api -Hfoo", ["gh", "api", "-Hfoo"], ["network:api:-H"]],
+        ["gh api -XPOST", ["gh", "api", "-XPOST"], ["network:api:-X"]],
+    ]);
+});
+
+test("R3 a closed tree naming a cluster of short flags warns of the warnings inside it", () => {
+    assertFlagWarnings([
+        ["rg -iz pat", ["rg", "-iz", "pat"], ["runner::-z"]],
+        ["rg -zi pat", ["rg", "-zi", "pat"], ["runner::-z"]],
+    ]);
+});
+
+test("R4 a tree whose argv startsWith a flag and a concrete value warns of that flag", () => {
+    const src = `(c) => c.argv[0] === "git" && c.argv.length === 3 && c.argv[1] === "diff" && c.argv[2].startsWith("--output=/x") && c.cwd.inRoot && c.paths.every((p) => p.inRoot && !p.secret)`;
+    const got = deriveBreadth(lift(src), SHIPPED_MANIFESTS).warnings.filter((w) => "flag" in w).map((w) => `${w.kind}:${w.under.join("/")}:${w.flag}`);
+    for (const want of ["writes:diff:--output", "path-flag:diff:--output"]) assert.ok(got.includes(want), `missing ${want} (got ${JSON.stringify(got)})`);
+});
+
+test("R5 a global option before a subcommand does not hide the subcommand's flag warnings", () => {
+    assertFlagWarnings([
+        ["git -C /w diff --ext-diff", ["git", "-C", "/w", "diff", "--ext-diff"], ["runner:diff:--ext-diff"]],
+        ["git --no-pager diff --ext-diff", ["git", "--no-pager", "diff", "--ext-diff"], ["runner:diff:--ext-diff"]],
+        ["git -C /w push -u", ["git", "-C", "/w", "push", "-u"], ["writes:push:-u"]],
+    ]);
+});
+
+test("R6 a manifest's flavour-overlay flags warn from a tree that pins them", () => {
+    const sedManifest = JSON.parse(fs.readFileSync(new URL("../src/shell/manifests/sed.json", import.meta.url), "utf8"));
+    assertFlagWarnings([
+        ["sed -i (gnu)", ["sed", "-i", "s/a/b/", "f.txt"], ["writes::-i"]],
+        ["sed --in-place (gnu)", ["sed", "--in-place", "s/a/b/", "f.txt"], ["writes::--in-place"]],
+        ["sed -I '' (bsd)", ["sed", "-I", "", "s/a/b/", "f.txt"], ["writes::-I"]],
+    ], { sed: sedManifest });
+});
+
+test("R7 a subcommand of an entrypoint manifest warns its flags despite the pinned script at argv[1]", () => {
+    const ep = {
+        program: "node",
+        entrypoint: { path: "scripts/tool.mjs", sha256: "0".repeat(64) },
+        okCodes: [0], echoes: false,
+        command: {
+            effects: ["read"], paths: "none", flags: {},
+            subcommands: { run: { effects: ["read"], paths: "none", flags: { "-w": { effects: ["write"], valueIsPath: "write" }, "-r": { runner: true } } } },
+        },
+    };
+    const bin = { program: "node", version: { range: "*", args: [], pattern: "" }, okCodes: [0], echoes: false, command: { effects: ["read"], paths: "none", flags: { "-b": { runner: true } } } };
+    const manifests = { "node scripts/tool.mjs": ep, node: bin };
+    for (const argv of [["node", "scripts/tool.mjs", "run", "-w", "/x"], ["node", "scripts/tool.mjs", "run", "-r"]]) {
+        assert.equal(manifestFor(argv, { cwd: "/w", roots: ["/w"] }, [ep, bin]), ep, `${argv.join(" ")} is described by the entrypoint manifest`);
+    }
+    assertFlagWarnings([
+        ["entrypoint subcommand -w", ["node", "scripts/tool.mjs", "run", "-w", "/x"], ["writes:run:-w", "path-flag:run:-w"]],
+        ["entrypoint subcommand -r", ["node", "scripts/tool.mjs", "run", "-r"], ["runner:run:-r"]],
+    ], manifests);
+});
+
+test("R8 a tree pinned to a program with no manifest says its effects are unannotated in its breadth", () => {
+    const cases = [
+        ["env", ["env", "git", "diff", "--output=/x"]],
+        ["sh -c", ["sh", "-c", "git diff --output=/x"]],
+        ["xargs", ["xargs", "rm"]],
+        ["unannotated script", ["scripts/tool.mjs", "run", "-w", "/x"]],
+    ];
+    const marksUnannotated = (b) => b.warnings.some((w) => ["unannotated", "no-manifest", "unknown-program", "unknown"].includes(w.kind))
+        || ["annotated", "described", "hasManifest"].some((k) => Object.hasOwn(b, k) && b[k] === false)
+        || Object.values(b).some((v) => v === "unannotated" || v === "no-manifest" || v === "unknown");
+    const silent = [];
+    for (const [label, argv] of cases) {
+        const b = deriveBreadth(lift(closedTreeSource(argv)), SHIPPED_MANIFESTS);
+        if (!marksUnannotated(b)) silent.push(`${label}: breadth carries no unannotated/unknown marker: ${JSON.stringify(b)}`);
+    }
+    assert.deepEqual(silent, [], "empty warnings on a program no manifest describes read as narrow; the breadth must say the program is unannotated");
 });
 
 // --- programPin never holds for a put or an open program ---
