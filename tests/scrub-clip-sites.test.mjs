@@ -292,6 +292,10 @@ test("10: a registered value ending in a line break, at the end of the stdout, i
     const out = plainOut({ ok: true, stdout: `key ${VALUE_END_NL}`, value: 1 }, cut);
     assert.ok(!leaks(out), `the value is masked whole: ${JSON.stringify(out)}`);
     assert.ok(out.includes("[REDACTED:SEC_END_NL]"), JSON.stringify(out));
+    // A value ending in a CRLF: the line break the formatter writes after the stdout does not complete it, so a trim
+    // that cut its CRLF off would leave all of it but those two characters unmasked.
+    const crlf = plainOut({ ok: true, stdout: `key ${VALUE_END_CRLF}`, value: 1 }, cut);
+    assert.ok(!leaks(crlf) && crlf.includes("[REDACTED:SEC_END_CRLF]"), `the CRLF-ended value is masked whole: ${JSON.stringify(crlf)}`);
     assert.ok(plainOut({ ok: true, stdout: "hello\n", value: 1 }, cut).startsWith("stdout:\nhello\n\n1\n"), "a stdout ending in a line break is followed by one blank line, as before");
     assert.ok(plainOut({ ok: true, stdout: "hello", value: 1 }, cut).startsWith("stdout:\nhello\n\n1\n"), "one not ending in one gets the break");
 });
