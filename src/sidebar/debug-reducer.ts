@@ -428,9 +428,11 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
     if (ev.kind === "agent-stream") {
         const s = sessionMap.get(key);
         if (!s) return;
-        // A straggler from the turn that already ended (its step at or before the end) re-opens nothing, as a step does
-        // not (run-seal.ts): it would strand the session on running, and the index does not re-open on it either.
-        if (!stepReopens({ ended: !!s.ended, endedStep: s.endedStep ?? -1, endedTs: s.endedTs }, { step: ev.step, ts: ev.ts })) return;
+        // A straggler from the turn that already ended re-opens nothing: it would strand the session on running, and the
+        // index does not re-open on it either. Its stamp decides (at or before the end's), not its step: the final
+        // answer's own stream comes a step above the end, and a stream stamped after the end is new whatever its step.
+        // Only with no end stamp does the step decide, as for a step (run-seal.ts).
+        if (s.ended && (s.endedTs != null ? ev.ts <= s.endedTs : (ev.step || 0) <= (s.endedStep ?? -1))) return;
         s.liveLast = undefined;
         s.liveStream = { step: ev.step, localStep: ev.localStep, reasoning: ev.reasoning, content: ev.content, ...(ev.tokens != null ? { tokens: ev.tokens } : {}), ...(ev.reasoningTokens != null ? { reasoningTokens: ev.reasoningTokens } : {}), ...(ev.elided ? { elided: ev.elided } : {}), ...(ev.calls?.length ? { calls: ev.calls } : {}) };
         s.status = "pending"; s.ended = false; s.lastTs = ev.ts; rev.value++;

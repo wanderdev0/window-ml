@@ -140,3 +140,15 @@ test("a live output delta between the two copies of one turn's end does not sepa
     finish(h, 1_020);
     assert.equal(answersOf(h).length, 1);
 });
+
+test("a stream stamped after the end re-opens the session even at the ended step: its stamp, not its step, marks it new", () => {
+    sessionMap.clear();
+    const h = "5ea20011";
+    begin(h, 1_000);
+    finish(h, 1_010, { steps: 9 });
+    // The chat page's detailed view draws the call of a stream like this one (chat-web.spec.mjs).
+    onDebug({ kind: "agent-stream", id: h, ts: 1_020, save: false, session: { hash: h, turn: 9 }, step: 9, calls: [{ index: 0, name: "answer", args: "{", chars: 1 }] });
+    const s = sessionMap.get(h);
+    assert.equal(s?.ended, false);
+    assert.equal(s?.liveStream?.calls?.[0]?.name, "answer");
+});
