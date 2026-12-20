@@ -10,7 +10,8 @@
 //  R1 every sender shape gets the same accept-or-refuse answer as TASK_LIST; every refused shape is refused before its
 //     payload is read; no page relay table names it.
 //  R2 no hub command reaches it: unknown under every scope, smuggled fields reach nothing.
-//  R3 the web build (shared with the phone) carries no TASK_TAIL; the web host exposes none; its composer draws no pill.
+//  R3 the web, hub client and native embed bundles carry no TASK_TAIL; the hub client and native embed entries install
+//     services with no tasks member and draw no pill.
 //  R4 a mismatched session/run/id triple of strings answers byte for byte what an unknown id answers.
 //  R4b a malformed request answers the same bytes whether the remaining well-typed fields name a stored task or none,
 //     and carries no status, text or absent field.
@@ -21,7 +22,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { webBuildOptions, chromeRefs } from "../scripts/build-web.mjs";
 import { HUB, LIVE, device, hex, poll, startHub } from "./fixtures/hub-harness.mjs";
@@ -269,45 +270,29 @@ test("RED TEAM (TASK_TAIL): no hub command reaches it — the type is no command
 
 // --- R3 (worker and build side): the web build has no TASK_TAIL, the web host exposes none ---
 
-test("RED TEAM (TASK_TAIL): the web build (shared with the phone) names no TASK_TAIL, and the web host's services expose none", async () => {
-    const dir = new URL("../src/chat/", import.meta.url);
-    const files = readdirSync(dir, { recursive: true }).map(String).filter((f) => /\.(ts|tsx)$/.test(f));
-    assert.ok(files.length > 50, `control: the scan lists the chat page's files (${files.length})`);
-    const quoted = /(["'`])TASK_TAIL\1/;
-    const hits = files.filter((f) => quoted.test(readFileSync(new URL(f, dir), "utf8")));
-    assert.deepEqual(hits, [], "a file the web build and phone share spells the TASK_TAIL message");
-    assert.ok(quoted.test(readFileSync(new URL("../src/sidebar/task-feed-client.ts", import.meta.url), "utf8")), "control: the scan finds the quoted TASK_TAIL message in the sidebar's feed client");
-
+test("RED TEAM (TASK_TAIL): the web, hub client and native embed bundles name no TASK_TAIL; both hub entries install hostServices with no readings and draw no pill", async () => {
+    const abs = (rel) => fileURLToPath(new URL(rel, import.meta.url));
+    // Built bundles, not source text: the demo page, the standalone hub client and the phone's embed app.
     const r = await esbuild.build({ ...webBuildOptions("/tmp/unused"), write: false, logLevel: "silent" });
-    const js = r.outputFiles.find((f) => f.path.endsWith("chat.js"));
-    assert.ok(js && js.text.length > 100_000, "control: built the whole page, not an empty shell");
-    assert.deepEqual(chromeRefs(js.text), [], "control: the web build references no chrome.*");
-    assert.equal(js.text.includes("TASK_TAIL"), false, "the web build's JS names TASK_TAIL");
+    for (const name of ["chat.js", "client.js"]) {
+        const js = r.outputFiles.find((f) => f.path.endsWith(`/${name}`));
+        assert.ok(js && js.text.length > 100_000, `control: built ${name}, the whole page and not an empty shell`);
+        assert.deepEqual(chromeRefs(js.text), [], `control: ${name} references no chrome.*`);
+        assert.equal(js.text.includes("TASK_TAIL"), false, `${name} names TASK_TAIL`);
+    }
+    const nb = await esbuild.build({
+        ...webBuildOptions("/tmp/unused"), entryPoints: { app: abs("../src/chat/native-embed-app.tsx") }, write: false, logLevel: "silent",
+        define: { __BUNDLE__: JSON.stringify("test") },
+    });
+    const njs = nb.outputFiles.find((f) => f.path.endsWith(".js"));
+    assert.ok(njs && njs.text.length > 100_000, "control: built the native embed app, not an empty shell");
+    assert.equal(njs.text.includes("TASK_TAIL"), false, "the native embed bundle names TASK_TAIL");
 
     const { hostServices } = await import("../src/chat/host-services.ts");
     const { webPlatform } = await import("../src/chat/platform.ts");
-    // The two entries that draw the shared chat page with no extension or hub client: client.tsx calls
-    // hostServices(store, platform) and native-embed.tsx hostServices(store, nativePlatform), neither with readings.
-    // Count top-level arguments of every hostServices(...) call in the entry: only web.tsx (the demo) passes readings.
-    const argCount = (src, at) => {
-        let depth = 0, commas = 0, i = at;
-        for (; i < src.length; i++) {
-            const ch = src[i];
-            if ("([{".includes(ch)) depth++;
-            else if (")]}".includes(ch)) { if (depth === 0) break; depth--; }
-            else if (ch === "," && depth === 0) commas++;
-        }
-        return commas + (src.slice(at, i).trim().endsWith(",") ? 0 : 1);
-    };
-    const callArgCounts = (rel) => {
-        const src = readFileSync(new URL(rel, import.meta.url), "utf8");
-        const counts = [];
-        for (const m of src.matchAll(/hostServices\(/g)) counts.push(argCount(src.slice(m.index + "hostServices(".length), 0));
-        return counts;
-    };
-    assert.deepEqual(callArgCounts("../src/chat/client.tsx"), [2], "client.tsx must call hostServices with no readings");
-    assert.deepEqual(callArgCounts("../src/chat/native-embed.tsx"), [2], "native-embed.tsx must call hostServices with no readings");
-    assert.ok(callArgCounts("../src/chat/web.tsx").includes(3), "control: web.tsx is the one entry that passes readings");
+    const { FakeHost } = await import("../src/chat/fake-host.ts");
+    const { showsTasksPill } = await import("../src/chat/session-summary.tsx");
+    const summary = { id: { runtime: "local", hash: "aaaa0001" }, kind: "agent", status: "idle", background: { running: 2, waiting: 1 } };
 
     const plat = { kind: "web", prefs: { get: () => undefined, set() {} }, openImage() {}, openLink() {}, saveFile() {}, copyText: async () => true };
     for (const [name, platform] of [["webPlatform (client.tsx)", { ...webPlatform }], ["native (native-embed.tsx)", { ...webPlatform, kind: "native" }], ["plain web stub", plat]]) {
@@ -323,6 +308,85 @@ test("RED TEAM (TASK_TAIL): the web build (shared with the phone) names no TASK_
     assert.equal(typeof withTasks.tasks, "function", "control: readings.tasks wires tasks");
     assert.equal(typeof withTasks.cancelTask, "function", "control: readings.tasks wires cancelTask");
     assert.equal(withTasks.taskTail ?? null, null, "control: readings.tasks without tail wires no taskTail");
+
+    // native-embed.tsx, run as the page: runEmbed(host, ...) installs its services and posts to the app.
+    const { runEmbed } = await import("../src/chat/native-embed.tsx");
+    const { calm } = await import("../src/chat/view-mode.tsx");
+    const hadAel = typeof globalThis.addEventListener === "function";
+    const prevAel = globalThis.addEventListener;
+    const prevCalm = calm.value;
+    const realSetInterval = globalThis.setInterval;
+    globalThis.setInterval = () => 0;   // runEmbed's hourly certificate read is not this row's subject and would hold the loop open
+    if (!hadAel) { globalThis.addEventListener = win.addEventListener.bind(win); globalThis.removeEventListener = win.removeEventListener.bind(win); }
+    try {
+        const posted = (globalThis.__nativeOut ?? []).length;
+        runEmbed(new FakeHost({ runtimes: [] }), { account: null, bundle: "test" });
+        await settle(50);
+        const svc = services.services();
+        // UNAVAILABLE (before any install) has no tasks key; hostServices always writes one, null without readings.
+        assert.ok("tasks" in svc, "control: runEmbed installed hostServices' output");
+        assert.ok("taskTail" in svc, "control: runEmbed installed hostServices' output (taskTail key)");
+        assert.equal(svc.tasks, null, "the native embed's installed services expose tasks");
+        assert.equal(svc.cancelTask, null, "the native embed's installed services expose cancelTask");
+        assert.equal(svc.taskTail, null, "the native embed's installed services expose taskTail");
+        assert.equal(svc.tasksRuntime, null, "the native embed's installed services expose tasksRuntime");
+        assert.equal(showsTasksPill(summary), false, "the native embed's services show a tasks pill");
+        assert.ok((globalThis.__nativeOut ?? []).length > posted, "control: runEmbed posted its state to the app");
+    } finally {
+        globalThis.setInterval = realSetInterval;
+        if (!hadAel) { delete globalThis.addEventListener; delete globalThis.removeEventListener; }
+        else { globalThis.addEventListener = prevAel; }
+        calm.value = prevCalm;
+        delete globalThis.__nativeOut;
+        const r0 = root(); r0.replaceChildren(); r0._children = null;
+        services.installServices(ext);
+    }
+
+    // client.tsx, built in memory with its hub connection stubbed to an account and auto-renew stubbed to nothing:
+    // main() installs hostServices(store, platform) and draws the page over a fake host.
+    const plugin = {
+        name: "redteam-client-seam",
+        setup(b) {
+            b.onResolve({ filter: /^\.\/client-host$/ }, (a) => { if (a.importer.endsWith("/src/chat/client.tsx")) return { path: "client-host-stub", namespace: "redteam-seam" }; });
+            b.onResolve({ filter: /^\.\/auto-renew$/ }, (a) => { if (a.importer.endsWith("/src/chat/client.tsx")) return { path: "auto-renew-stub", namespace: "redteam-seam" }; });
+            b.onLoad({ filter: /.*/, namespace: "redteam-seam" }, (a) => {
+                if (a.path === "client-host-stub") return {
+                    contents: `import { FakeHost } from ${JSON.stringify(abs("../src/chat/fake-host.ts"))};
+export async function openClientHost() { globalThis.__rtR3ClientHost = true; return { ring: {}, me: { membership: { hubUrl: "https://hub.example" } }, host: new FakeHost({ runtimes: [] }) }; }`,
+                    resolveDir: fileURLToPath(new URL("..", import.meta.url)), loader: "js",
+                };
+                return { contents: `export function startAutoRenew() { return () => {}; }`, resolveDir: fileURLToPath(new URL("..", import.meta.url)), loader: "js" };
+            });
+        },
+    };
+    const cr = await esbuild.build({
+        absWorkingDir: abs(".."), bundle: true, format: "esm", target: ["chrome114", "safari16"], jsx: "automatic", jsxImportSource: "preact",
+        loader: { ".css": "text" }, minify: false, logLevel: "silent", write: false, plugins: [plugin],
+        stdin: { contents: `import ${JSON.stringify(abs("../src/chat/client.tsx"))};\nexport { services } from ${JSON.stringify(abs("../src/sidebar/services.ts"))};\nexport { render } from "preact";\n`, resolveDir: abs(".."), loader: "js" },
+    });
+    globalThis.location = win.location;
+    globalThis.addEventListener = win.addEventListener.bind(win);
+    globalThis.removeEventListener = win.removeEventListener.bind(win);
+    const mod = await import("data:text/javascript;base64," + Buffer.from(cr.outputFiles[0].text).toString("base64"));
+    try {
+        const deadline = Date.now() + 3000;
+        while (!(globalThis.__rtR3ClientHost && "tasks" in mod.services()) && Date.now() < deadline) await settle(10);
+        assert.ok(globalThis.__rtR3ClientHost, "control: client.tsx's main ran and asked the stub for the host");
+        const svc = mod.services();
+        assert.ok("tasks" in svc, "control: client.tsx installed hostServices' output");
+        assert.ok("taskTail" in svc, "control: client.tsx installed hostServices' output (taskTail key)");
+        assert.equal(svc.tasks, null, "the hub client's installed services expose tasks");
+        assert.equal(svc.cancelTask, null, "the hub client's installed services expose cancelTask");
+        assert.equal(svc.taskTail, null, "the hub client's installed services expose taskTail");
+        assert.equal(svc.tasksRuntime, null, "the hub client's installed services expose tasksRuntime");
+        services.installServices(svc);
+        assert.equal(showsTasksPill(summary), false, "the hub client's services show a tasks pill");
+        await settle(20);
+    } finally {
+        mod.render(null, root());
+        services.installServices(ext);
+        delete globalThis.__rtR3ClientHost;
+    }
 });
 
 // --- R4: the mismatched triple ---
@@ -405,7 +469,6 @@ test("RED TEAM (TASK_TAIL): a malformed request answers the same bytes whether t
         ["missing session", { run: h7, id: tRun.id }, { run: h7, id: "tzzzzzzz" }],
         ["missing run", { session: `local:${h7}`, id: tRun.id }, { session: `local:${h7}`, id: "tzzzzzzz" }],
         ["missing id", { session: `local:${h7}`, run: h7 }, { session: "local:nohash", run: "nohash" }],
-        ["empty payload", {}, { session: `local:${h7}`, run: h7, id: "tzzzzzzz" }],
         ["a number session", { session: 5, run: h7, id: tRun.id }, { session: 5, run: h7, id: "tzzzzzzz" }],
         ["a number run", { session: `local:${h7}`, run: 5, id: tRun.id }, { session: `local:${h7}`, run: 5, id: "tzzzzzzz" }],
         ["a number id", { session: `local:${h7}`, run: h7, id: 5 }, { session: "local:nohash", run: "nohash", id: 5 }],
@@ -430,7 +493,7 @@ test("RED TEAM (TASK_TAIL): a malformed request answers the same bytes whether t
         assertNoTaskFields(b, `${name} (no matching task)`);
         assert.equal(JSON.stringify(a), JSON.stringify(b), `${name}: ${JSON.stringify(a)} differs when the remaining fields name a stored task from ${JSON.stringify(b)} when they name none`);
     }
-    for (const [name, msg] of [["null payload", { type: "TASK_TAIL", payload: null }], ["no payload", { type: "TASK_TAIL" }], ["array payload", { type: "TASK_TAIL", payload: [] }], ["string payload", { type: "TASK_TAIL", payload: "x" }]]) {
+    for (const [name, msg] of [["empty payload", { type: "TASK_TAIL", payload: {} }], ["null payload", { type: "TASK_TAIL", payload: null }], ["no payload", { type: "TASK_TAIL" }], ["array payload", { type: "TASK_TAIL", payload: [] }], ["string payload", { type: "TASK_TAIL", payload: "x" }]]) {
         const a = await answer(w.bg, msg);
         assertNoTaskFields(a, name);
     }
