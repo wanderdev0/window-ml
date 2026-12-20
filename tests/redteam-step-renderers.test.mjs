@@ -16,6 +16,7 @@ import { createCommandHandler } from "../src/session/session-commands.ts";
 import { SESSION_CONTRACT_VERSION } from "../src/session/session-host.ts";
 import { device, hex } from "./fixtures/hub-harness.mjs";
 import { stepEdits, STEP_EDITS_ROWS_MAX_BYTES, STEP_EDITS_HEAD_MAX_BYTES, STEP_EDITS_ROW_FILES_MAX } from "../src/session/step-edits.ts";
+import { valueForms } from "../src/secret-registry.ts";
 
 // The row is drawn in a DOM: jsdom's globals first, then preact and the views.
 const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
@@ -630,4 +631,29 @@ test("R7 a head whose column count differs from the rows' gives the line rows an
     assert.equal(gridOf(root), null, "rows with no header drew a grid");
     assert.ok(lineOf(root), "rows with no header drew no line rows");
     unmount(root);
+});
+
+// --- a registered value holding a double quote never shows in the grid or the line rows ---
+
+test("a registered value holding a double quote never shows in the grid or the line rows", T, async (t) => {
+    const V = 'ab"cd';
+    const forms = valueForms(V).map((find) => ({ find, put: "[REDACTED:T]" }));
+    const r19 = Array.from({ length: 19 }, (_, i) => `r${i + 1},a,b`);
+    for (const [label, hdr, beforeTail, afterTail] of [
+        ["in a header", 'h1,"ab""cd",h3', "r20,a,3", "r20,p,3"],
+        ["in a cell", "h1,h2,h3", "r20,a,3", 'r20,"ab""cd",3'],
+    ]) {
+        await t.test(label, async () => {
+            const [before, after] = deep(hdr, r19, beforeTail, afterTail);
+            const stored = await editedStored({ forms }, "q.csv", before, after);
+            const f = stored?.files?.[0];
+            assert.ok(f?.rows?.length, `control: the edited entry has rows: ${JSON.stringify(stored)}`);
+            assert.ok(!JSON.stringify(stored).includes(V), `the registered value is in the stored entry: ${JSON.stringify(stored)}`);
+            const root = await draw(stored);
+            assert.ok(gridOf(root) || lineOf(root), `control: the entry is drawn: ${root.innerHTML.slice(0, 400)}`);
+            assert.ok(root.textContent.includes("r20"), `control: the changed record is drawn: ${root.textContent.slice(0, 400)}`);
+            assert.ok(!root.textContent.includes(V), `the registered value is shown: ${root.textContent.slice(0, 400)}`);
+            unmount(root);
+        });
+    }
 });
