@@ -285,17 +285,44 @@ test("RED TEAM (TASK_TAIL): the web build (shared with the phone) names no TASK_
     assert.equal(js.text.includes("TASK_TAIL"), false, "the web build's JS names TASK_TAIL");
 
     const { hostServices } = await import("../src/chat/host-services.ts");
-    const plat = { kind: "web", prefs: { get: () => undefined, set() {} }, openImage() {}, saveFile() {}, copyText: async () => true };
-    const web = hostServices({}, plat);
-    assert.equal(web.tasks ?? null, null, "the web host exposes tasks");
-    assert.equal(web.cancelTask ?? null, null, "the web host exposes cancelTask");
-    assert.equal(web.taskTail ?? null, null, "the web host exposes taskTail");
-    assert.equal(web.tasksRuntime ?? null, null, "the web host exposes tasksRuntime");
-    // Control: the readings the extension's chat page passes are what wires the tasks member.
+    const { webPlatform } = await import("../src/chat/platform.ts");
+    // The two entries that draw the shared chat page with no extension or hub client: client.tsx calls
+    // hostServices(store, platform) and native-embed.tsx hostServices(store, nativePlatform), neither with readings.
+    // Count top-level arguments of every hostServices(...) call in the entry: only web.tsx (the demo) passes readings.
+    const argCount = (src, at) => {
+        let depth = 0, commas = 0, i = at;
+        for (; i < src.length; i++) {
+            const ch = src[i];
+            if ("([{".includes(ch)) depth++;
+            else if (")]}".includes(ch)) { if (depth === 0) break; depth--; }
+            else if (ch === "," && depth === 0) commas++;
+        }
+        return commas + (src.slice(at, i).trim().endsWith(",") ? 0 : 1);
+    };
+    const callArgCounts = (rel) => {
+        const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+        const counts = [];
+        for (const m of src.matchAll(/hostServices\(/g)) counts.push(argCount(src.slice(m.index + "hostServices(".length), 0));
+        return counts;
+    };
+    assert.deepEqual(callArgCounts("../src/chat/client.tsx"), [2], "client.tsx must call hostServices with no readings");
+    assert.deepEqual(callArgCounts("../src/chat/native-embed.tsx"), [2], "native-embed.tsx must call hostServices with no readings");
+    assert.ok(callArgCounts("../src/chat/web.tsx").includes(3), "control: web.tsx is the one entry that passes readings");
+
+    const plat = { kind: "web", prefs: { get: () => undefined, set() {} }, openImage() {}, openLink() {}, saveFile() {}, copyText: async () => true };
+    for (const [name, platform] of [["webPlatform (client.tsx)", { ...webPlatform }], ["native (native-embed.tsx)", { ...webPlatform, kind: "native" }], ["plain web stub", plat]]) {
+        const web = hostServices({}, platform);
+        assert.equal(web.tasks ?? null, null, `${name}: hostServices exposes tasks`);
+        assert.equal(web.cancelTask ?? null, null, `${name}: hostServices exposes cancelTask`);
+        assert.equal(web.taskTail ?? null, null, `${name}: hostServices exposes taskTail`);
+        assert.equal(web.tasksRuntime ?? null, null, `${name}: hostServices exposes tasksRuntime`);
+    }
+    // Control: the readings the demo entry passes are what wires the tasks member.
     const fx = { runtime: "local", list: async () => ({ rows: [], at: 0 }), cancel: async () => ({ confirmed: true }) };
     const withTasks = hostServices({}, plat, { tasks: fx });
     assert.equal(typeof withTasks.tasks, "function", "control: readings.tasks wires tasks");
     assert.equal(typeof withTasks.cancelTask, "function", "control: readings.tasks wires cancelTask");
+    assert.equal(withTasks.taskTail ?? null, null, "control: readings.tasks without tail wires no taskTail");
 });
 
 // --- R4: the mismatched triple ---
@@ -579,7 +606,7 @@ const { h, render } = require("preact");
 const services = await import("../src/sidebar/services.ts");
 const ext = (await import("../src/sidebar/services-ext.ts")).extensionServices;
 const L = await import("../src/chat/task-list.tsx");
-const { SessionTasksPill } = await import("../src/chat/session-summary.tsx");
+const { SessionTasksPill, showsTasksPill } = await import("../src/chat/session-summary.tsx");
 const { Composer } = await import("../src/sidebar/transcript/composer.tsx");
 
 const root = () => document.getElementById("root");
@@ -609,15 +636,42 @@ function taskServices(rows, tail) {
     return { calls, setTail: (t) => { tailAnswer = t; }, setRows: (r) => { feedRows = r; } };
 }
 
-test("RED TEAM (TASK_TAIL): the composer draws no pill on a surface without a tasks member, and the extension's surface draws the session's counts in its tools row", () => {
+test("RED TEAM (TASK_TAIL): the composer draws no pill on a surface without a tasks member, and the extension's surface draws the session's counts in its tools row", async () => {
     const summary = (background) => ({ id: { runtime: "local", hash: "aaaa0001" }, kind: "agent", status: "idle", background });
     const sess = { hash: "local:aaaa0001", kind: "agent", status: "idle", model: "m", tag: "session", createdTs: 0, lastTs: 0, config: {}, turns: [] };
-    const draw = (background) => mount(h(Composer, { s: sess, tools: h(SessionTasksPill, { s: summary(background) }) }));
+    // As chat-app.tsx: the pill is chosen by showsTasksPill and drawn through SessionTasksPill.
+    const draw = (background) => { const s = summary(background); return mount(h(Composer, { s: sess, tools: showsTasksPill(s) ? h(SessionTasksPill, { s }) : null })); };
     try {
         services.installServices({ ...ext, tasks: null, cancelTask: null, taskTail: null });
         assert.equal(draw({ running: 2, waiting: 0 }).querySelector(".tasks-pill"), null, "a surface with no tasks member drew a pill");
         services.installServices({ ...ext, tasks: undefined, cancelTask: null });
         assert.equal(draw({ running: 2, waiting: 0 }).querySelector(".tasks-pill"), null, "a surface with tasks undefined drew a pill");
+
+        // client.tsx and native-embed.tsx install hostServices(store, platform) with no readings: no pill on either path.
+        const { hostServices } = await import("../src/chat/host-services.ts");
+        const { webPlatform } = await import("../src/chat/platform.ts");
+        for (const [name, platform] of [["client.tsx path (webPlatform)", webPlatform], ["native-embed.tsx path (kind native)", { ...webPlatform, kind: "native" }]]) {
+            const hs = hostServices({}, platform);
+            services.installServices(hs);
+            assert.equal(hs.tasks ?? null, null, `${name}: installs a tasks member`);
+            assert.equal(hs.taskTail ?? null, null, `${name}: installs a taskTail member`);
+            assert.equal(draw({ running: 2, waiting: 1 }).querySelector(".tasks-pill"), null, `${name}: the composer drew a pill`);
+        }
+        // The demo host's fixture tail answers from its rows and sends no message to any worker.
+        const { fixtureTaskService } = await import("../src/chat/task-fixture.ts");
+        const fixture = fixtureTaskService("local", [taskRow()]);
+        const sent = [];
+        const origSend = chrome.runtime.sendMessage;
+        chrome.runtime.sendMessage = (m, cb) => { sent.push(m); cb?.({ error: "no worker in this test" }); };
+        try {
+            services.installServices(hostServices({}, webPlatform, { tasks: { runtime: fixture.runtime, list: fixture.list, cancel: fixture.cancel, tail: fixture.tail } }));
+            const ans = await services.services().taskTail("local:aaaa0001", "aaaa0001", "t-one");
+            assert.equal(ans?.status, "running", `the demo host's fixture tail did not answer its row: ${JSON.stringify(ans)}`);
+            assert.equal(fixture.tailCalls.length, 1, "the fixture did not record the tail ask");
+            assert.deepEqual(sent, [], "the demo host's fixture tail sent a message to a worker");
+        } finally {
+            chrome.runtime.sendMessage = origSend;
+        }
 
         const hh = taskServices([], { status: "done", text: "" });
         let el = draw({ running: 2, waiting: 0 });
