@@ -282,6 +282,45 @@ test("loose: a clip's cut moves off a span longer than any form, read on the who
     assert.equal(R.scrubClip(raw, raw.length, "head", [], PW(), false, true).text, "a".repeat(10) + "[REDACTED:PW]" + "b".repeat(10));
 });
 
+test("loose: each whitespace character JS \\s holds beyond the ASCII space splits a value and is still one marker", () => {
+    for (const ws of ["\v", "\f", " ", " ", " ", " ", " ", " ", " ", " ", " ", "　", "﻿"]) {
+        const r = R.scrubAll(`a hunter2-${ws}swordfish b`, [], PW(), false, true);
+        assert.equal(r.text, "a [REDACTED:PW] b", JSON.stringify(ws));
+        assert.equal(r.spread, 1, JSON.stringify(ws));
+    }
+});
+
+test("loose: a registered value that holds whitespace is matched through its whitespace-free core", () => {
+    const subs = subsOf(e("SPACED", "hunter2 swordfish"));
+    for (const t of ["hunter2swordfish", "hunter2\n\tswordfish", "hunter2 swordfish"]) assert.equal(R.scrubAll(`a ${t} b`, [], subs, false, true).text, "a [REDACTED:SPACED] b", JSON.stringify(t));
+});
+
+test("loose: a core of exactly 8 characters is matched loose; a core of 7 keeps the exact match", () => {
+    assert.equal(R.scrubAll("x abcdefgh y", [], subsOf(e("EIGHT", "abcd efgh")), false, true).text, "x [REDACTED:EIGHT] y");
+    assert.equal(R.scrubAll("x abcdefg y", [], subsOf(e("SEVEN", "abc defg")), false, true).text, "x abcdefg y");
+});
+
+test("loose: a span found only loose before an exact hit is counted as spread, the exact one not", () => {
+    const r = R.scrubAll("a hunter2- swordfish b hunter2-swordfish c", [], PW(), false, true);
+    assert.equal(r.text, "a [REDACTED:PW] b [REDACTED:PW] c");
+    assert.equal(r.spread, 1);
+});
+
+test("loose: a hit never starts, ends or lies inside a marker the scrub writes, spaced ones included; a second scrub changes nothing", () => {
+    const markers = [...SCRUB.SHOWN_MARKERS.filter((m) => m !== "[REDACTED"), "[REDACTED]", "[REDACTED:OTHER]"];
+    for (const m of markers) {
+        const bare = m.replace(/\s/g, "");
+        const inner = bare.slice(1, -1).padEnd(8, "Q");
+        const entries = [e("INNER", inner), e("ENDS", `zzzzzzzz${bare.slice(0, 4)}`), e("STARTS", `${bare.slice(-4)}yyyyyyyy`)];
+        const subs = subsOf(...entries);
+        const text = `zzzzzzzz ${m}yyyyyyyy and hunter2- swordfish`;
+        const once = R.scrubAll(text, [], [...subs, ...PW()], false, true);
+        assert.ok(once.text.includes(m), `${m}: ${once.text}`);
+        assert.equal(once.text, `zzzzzzzz ${m}yyyyyyyy and [REDACTED:PW]`, m);
+        assert.equal(R.scrubAll(once.text, [], [...subs, ...PW()], false, true).text, once.text, `${m}: a second scrub`);
+    }
+});
+
 // --- raw bytes ---
 
 test("scrubBytes: a match among non-UTF-8 bytes", () => {
