@@ -10,18 +10,26 @@ node scripts/pr-intake.mjs 2564 [--session <id>] [--json]   # one line per check
 node scripts/pr-intake.mjs --all [--json]                   # the board: a row per open PR, then main's latest `tests` push run
 ```
 
-Exit 0 when every check is `ok` or `info`, 1 when any is `flag`, 2 on a tool error (`--all` exits 0 unless a tool error).
-Read-only and stateless: it posts nothing, merges nothing, writes no file or log. It fetches the PR head and main into
-`refs/pr-intake/<n>` and `refs/pr-intake/base-<n>`, deletes them when that PR's checks end (also on failure; check with
+Exit 0 when every check is `ok` or `info`, 1 when any is `flag`, 2 on a tool error (`--all` exits 0, or 2 when any row
+is a tool error). Read-only and stateless: it posts nothing, merges nothing, writes no file or log. It fetches the PR
+head and main into `refs/pr-intake/<n>` and `refs/pr-intake/base-<n>` with `--refmap=` and `--no-write-fetch-head`, so
+`origin/main` and `FETCH_HEAD` do not move; it deletes both refs when that PR's checks end (also on failure; check with
 `git for-each-ref refs/pr-intake`), and gives every child a 60 s timeout.
 
-What it settles for you: the closing-keyword hits (each is a reason to READ the text: GitHub closes only when the keyword
-is adjacent to the reference), a `agent-post` footer, files only the owner merges (`.github/workflows/`,
-`merge-when-green.mjs`), removed test files and lines, merge commits that carry a conflict edit, a conflict with main,
-`ForTest` hooks added to `src`, red-team files touched, and the VERDICT: the latest post saying `Named <sha>, no change
-asked.` or `Reviewed at <sha>, change asked.` (the sha may be in backticks), `ok` only at the head or behind clean merges of
-main alone. The last line is the `merge-when-green` arm line, or `not armable: <checks>`. It passes every comment id as
-`--read`: that says you READ them, so read them first (`merge-when-green` skill).
+What it settles for you: the closing-keyword hits in the title, the body and each commit message, `#<n>` or an issue
+URL (each is a reason to READ the text: GitHub closes only when the keyword is adjacent to the reference), a
+`agent-post` footer, files only the owner merges (`.github/workflows/`, `merge-when-green.mjs`), removed test files
+(a test file renamed to a non-test name counts) and removed test lines (renames off), merge commits that carry a
+conflict edit, a conflict with main, `ForTest` hooks added to `src`, red-team files touched, and the VERDICT: the latest
+post whose FIRST line says `Named <sha>, no change asked.` or `Reviewed at <sha>, change asked.` (the sha may be in
+backticks), `ok` only at the head or behind merges that are clean AND of main (the second parent is on main).
+
+The last line is the `merge-when-green` arm line, or `not armable: <checks>`: it needs `state`, `closing keywords`,
+`hand-merge files`, `deleted tests`, `verdict`, `posts after the naming` and `CI` all `ok`. Its `--read` lists the
+posts created up to and including the naming (the naming supersedes them, an earlier change asked included); a post
+or inline review comment created after the naming is flagged `post after the naming: <id>`, is never in `--read`,
+and blocks the arm line: read it, then name again. `--read` says you READ them, so read them first (`merge-when-green`
+skill).
 
 The board's columns: number, head sha8, branch, class, mergeStateStatus, the head's `tests` state, verdict (`named`,
 `change asked`, `none or stale`), count of flags, armable. It runs one PR at a time (about 15 API calls each).

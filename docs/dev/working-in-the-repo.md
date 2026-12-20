@@ -735,5 +735,8 @@ again before a merge is armed, and prints one `ok|flag|info` line each: state, c
 footer, the file class, files merged by hand, removed tests, merge commits that carry a conflict edit, conflict with
 main, `ForTest` hooks, removed test lines, red-team files, the posts and the verdict among them, CI, and the arm line.
 `--all` is the board of every open PR. It is read-only and stateless (the only write is a temporary `refs/pr-intake/`
-ref, deleted at exit). It judges against its own fetch of main, so `origin/main` is not moved. The verdict is read from
-text (`Named <sha>, no change asked.`), so a post phrased otherwise is no verdict. `pr-intake` skill.
+ref, deleted at exit). It judges against its own fetch of main, fetched with `--refmap=` and `--no-write-fetch-head`,
+so `origin/main` and `FETCH_HEAD` are not moved. The verdict is read from a post's first line (`Named <sha>, no change
+asked.`), so a post phrased otherwise, or quoting the phrase further down, is no verdict. The arm line's `--read` lists
+only the posts up to the naming; a post after it is flagged and blocks the arm line, as does a closing-keyword hit.
+`pr-intake` skill.

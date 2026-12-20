@@ -7,13 +7,14 @@
 //
 //   node scripts/pr-intake.mjs 2564                  # the report; exit 0 all ok/info, 1 any flag, 2 a tool error
 //   node scripts/pr-intake.mjs 2564 --json           # the same as one object {pr, head, class, checks, armLine}
-//   node scripts/pr-intake.mjs --all [--json]        # the BOARD: one row per open PR, then one line for main; exit 0 (2 on a tool error)
+//   node scripts/pr-intake.mjs --all [--json]        # the BOARD: one row per open PR, then one line for main; exit 0, 2 when any row is a tool error
 //   … --repo owner/name                              # default wanderdev0/window-ml
 //   … --session <id>                                 # your session id, filled into the arm line
 //
 // READ-ONLY and stateless: it calls `gh` and `git`, posts nothing, merges nothing, writes no log and no file; GitHub is
 // the only source. It fetches the PR head and main into `refs/pr-intake/<n>` and `refs/pr-intake/base-<n>`, and deletes
-// both when that PR's checks end, on failure too; the checks use that copy of main, so `origin/main` is never moved.
+// both when that PR's checks end, on failure too; the checks use that copy of main, and the fetch passes `--refmap=` and
+// `--no-write-fetch-head`, so `origin/main` and `FETCH_HEAD` are never moved.
 // Every child gets a 60 s timeout. The decisions live in exported functions over plain data (tests/pr-intake.test.mjs);
 // the `gh`/`git` calls are the thin layer at the bottom.
 
@@ -35,15 +36,16 @@ function check(name, level, detail, items = []) {
 }
 
 /**
- * Closing keywords: every match of a close/fix/resolve word followed, in the same sentence, by `#<digit>`, with the
- * line it starts on. GitHub closes only when the keyword is adjacent to the reference, so a hit is a reason to read.
- * @param {{where: string, text: string}[]} texts the PR body and each commit message
+ * Closing keywords: every match of a close/fix/resolve word followed, in the same sentence, by `#<digit>` or by an
+ * issue URL (`https://github.com/<owner>/<repo>/issues/<n>`), with the line it starts on. GitHub closes only when the
+ * keyword is adjacent to the reference, so a hit is a reason to read.
+ * @param {{where: string, text: string}[]} texts the PR title, the body and each commit message
  * @returns {{where: string, line: string}[]}
  */
 export function closingKeywordHits(texts) {
     const hits = [];
     for (const { where, text } of texts) {
-        const re = /\b(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\b[^.]*#[0-9]/gi;
+        const re = /\b(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\b(?:[^.]*#[0-9]|[^.]*https?:\/\/github\.com\/[^\s/]+\/[^\s/]+\/issues\/[0-9])/gi;
         let m;
         while ((m = re.exec(text || ""))) {
             const start = text.lastIndexOf("\n", m.index) + 1;
@@ -98,23 +100,25 @@ export function removedLineCounts(diff) {
     return counts;
 }
 
-// The sha may sit in backticks: the posts written in practice put it there.
-const NAMED = /Named `?([0-9a-f]{40})`?, no change asked\./;
-const ASKED = /Reviewed at `?([0-9a-f]{40})`?, change asked\./;
+// The sha may sit in backticks: the posts written in practice put it there. Both are read from the post's FIRST line
+// only: a later line that quotes or requests the phrase is not a verdict.
+const NAMED = /^Named `?([0-9a-f]{40})`?, no change asked\./;
+const ASKED = /^Reviewed at `?([0-9a-f]{40})`?, change asked\./;
 
 /**
- * The verdict among the posts: the LATEST (by created_at) post that names a head or asks for a change. `ok` when it is a
- * "Named" at the current head, or at a commit such that every PR commit after it is a clean merge of main.
+ * The verdict among the posts: the LATEST (by created_at) post whose first line names a head or asks for a change. `ok`
+ * when it is a "Named" at the current head, or at a commit such that every PR commit after it is a clean merge of main.
  * @param {{id: string|number, created_at: string, body?: string}[]} comments every post on the PR
- * @param {{sha: string, parents: number, clean?: boolean}[]} commits the PR's commits in order, `clean` for a merge
+ * @param {{sha: string, parents: number, clean?: boolean, ofMain?: boolean}[]} commits the PR's commits in order;
+ *   for a merge, `clean` when its tree is the merge of its parents and `ofMain` when its second parent is on main
  * @param {string} head the full head sha
  * @returns {{level: "ok"|"flag", state: "named"|"change asked"|"none or stale", detail: string, id?: string|number}}
  */
 export function resolveVerdict(comments, commits, head) {
     const marks = [];
     for (const c of comments) {
-        const body = c.body || "";
-        const n = NAMED.exec(body), a = ASKED.exec(body);
+        const first = (c.body || "").split("\n")[0].trim();
+        const n = NAMED.exec(first), a = ASKED.exec(first);
         if (n) marks.push({ c, kind: "named", sha: n[1] });
         else if (a) marks.push({ c, kind: "asked", sha: a[1] });
     }
@@ -128,12 +132,28 @@ export function resolveVerdict(comments, commits, head) {
     const at = commits.findIndex((c) => c.sha === last.sha);
     if (at < 0) return { level: "flag", state: none, id, detail: `named ${last.sha.slice(0, 8)} (post ${id}) is stale: not a commit of this PR` };
     const after = commits.slice(at + 1);
-    const bad = after.find((c) => !(c.parents >= 2 && c.clean === true));
+    const bad = after.find((c) => !(c.parents >= 2 && c.clean === true && c.ofMain === true));
     if (bad) {
-        const why = bad.parents >= 2 ? "a merge that carries a conflict edit" : "a commit that is not a merge of main";
+        const why = bad.parents < 2 ? "a commit that is not a merge of main"
+            : bad.clean !== true ? "a merge that carries a conflict edit" : "a merge of a branch other than main";
         return { level: "flag", state: none, id, detail: `named ${last.sha.slice(0, 8)} (post ${id}) is stale: ${bad.sha.slice(0, 8)} after it is ${why}` };
     }
     return { level: "ok", state: "named", id, detail: `named ${last.sha.slice(0, 8)} (post ${id}); ${after.length} clean merge(s) of main since` };
+}
+
+/**
+ * The posts on either side of a naming: `read` the ids created up to and including the verdict post (the naming
+ * supersedes them), `after` the ids created after it, which the naming did not see.
+ * @param {{id: string|number, created_at: string}[]} comments every post and inline review comment on the PR
+ * @param {string|number} verdictId the naming post's id
+ * @returns {{read: (string|number)[], after: (string|number)[]}}
+ */
+export function postsAroundNaming(comments, verdictId) {
+    const v = comments.find((c) => c.id === verdictId);
+    if (!v) return { read: [], after: [] };
+    const read = [], after = [];
+    for (const c of comments) (c.id !== verdictId && c.created_at > v.created_at ? after : read).push(c.id);
+    return { read, after };
 }
 
 /**
@@ -171,14 +191,16 @@ export function judgeCi(runs, jobsByRun, labels) {
 }
 
 /**
- * The line a merge is armed with, or why it cannot be.
- * @param {{name: string, level: string}[]} checks every check
- * @param {{pr: number, session?: string, readIds: (string|number)[]}} o
+ * The line a merge is armed with, or why it cannot be. Its `--read` is the `read` list of the `posts after the naming`
+ * check: the posts up to and including the naming, never one after it.
+ * @param {{name: string, level: string, read?: (string|number)[]}[]} checks every check
+ * @param {{pr: number, session?: string}} o
  */
-export function armLine(checks, { pr, session, readIds }) {
-    const needed = ["state", "hand-merge files", "deleted tests", "verdict", "CI"];
+export function armLine(checks, { pr, session }) {
+    const needed = ["state", "closing keywords", "hand-merge files", "deleted tests", "verdict", "posts after the naming", "CI"];
     const failing = needed.filter((n) => (checks.find((c) => c.name === n) || {}).level !== "ok");
     if (failing.length) return `not armable: ${failing.join(", ")}`;
+    const readIds = (checks.find((c) => c.name === "posts after the naming") || {}).read || [];
     const read = readIds.length ? ` --read ${readIds.join(",")}` : "";
     return `node scripts/merge-when-green.mjs ${pr} --wait --merge --session ${session || "<session id>"}${read}`;
 }
@@ -186,6 +208,28 @@ export function armLine(checks, { pr, session, readIds }) {
 /** The exit code of a finished report: 1 when any check flags, else 0 (2 is a tool error, decided by the caller). */
 export function exitCode(checks) {
     return checks.some((c) => c.level === "flag") ? 1 : 0;
+}
+
+/** The board's exit code: 2 when any row is a tool error, else 0. */
+export function boardExitCode(rows) {
+    return rows.some((r) => r.error) ? 2 : 0;
+}
+
+/** A test or spec file the PR removes, or renames to a name the runner does not pick up. */
+export function deletedTestFiles(files) {
+    const isTest = (f) => /\.(test|spec)\./.test(f || "");
+    return files.filter((f) => (f.status === "removed" && isTest(f.filename)) || (f.status === "renamed" && isTest(f.previous_filename) && !isTest(f.filename)))
+        .map((f) => (f.status === "renamed" ? `${f.previous_filename} -> ${f.filename}` : f.filename));
+}
+
+/** The `git fetch` arguments for PR `n`'s head and main into the two temporary refs, moving no remote-tracking ref and no FETCH_HEAD. */
+export function fetchArgs(remote, n) {
+    return ["fetch", "--no-tags", "--quiet", "--refmap=", "--no-write-fetch-head", remote, `+refs/pull/${n}/head:refs/pr-intake/${n}`, `+refs/heads/main:refs/pr-intake/base-${n}`];
+}
+
+/** The `git diff` arguments for the PR's changes under `dir`, with renames off so a renamed file shows its removed lines. */
+export function prDiffArgs(baseRef, headRef, dir) {
+    return ["diff", "-U0", "--no-renames", `${baseRef}...${headRef}`, "--", dir];
 }
 
 /** The report as text: one `level  name: detail` line per check, its items indented, then the arm line. */
@@ -233,7 +277,8 @@ function firstLine(body, n = 110) {
 
 /**
  * Every check that does not need git, plus the git ones handed in as `gitInfo`, in report order.
- * @param {object} gitInfo `{commitChecks, clean}`: the checks from the git layer in order, and merge sha to cleanliness
+ * @param {object} gitInfo `{commitChecks, clean, ofMain}`: the checks from the git layer in order; merge sha to
+ *   cleanliness, and merge sha to whether its second parent is on main
  */
 export function buildChecks(pr, commits, files, comments, ci, gitInfo) {
     const labels = pr.labels.map((l) => l.name);
@@ -247,7 +292,7 @@ export function buildChecks(pr, commits, files, comments, ci, gitInfo) {
     checks.push(check("state", why.length ? "flag" : "ok",
         `#${pr.number} ${pr.state} head ${pr.headRefOid} branch ${pr.headRefName} "${pr.title}" labels [${labels.join(", ")}] mergeStateStatus ${pr.mergeStateStatus}${why.length ? "; " + why.join("; ") : ""}`));
 
-    const texts = [{ where: "body", text: pr.body }, ...commits.map((c) => ({ where: `commit ${c.sha.slice(0, 8)}`, text: c.message }))];
+    const texts = [{ where: "title", text: pr.title }, { where: "body", text: pr.body }, ...commits.map((c) => ({ where: `commit ${c.sha.slice(0, 8)}`, text: c.message }))];
     const hits = closingKeywordHits(texts);
     checks.push(check("closing keywords", hits.length ? "flag" : "ok",
         hits.length ? "read each hit: GitHub closes only when the keyword is adjacent to the reference" : "none",
@@ -262,14 +307,18 @@ export function buildChecks(pr, commits, files, comments, ci, gitInfo) {
     const hand = files.filter((f) => f.filename.startsWith(".github/workflows/") || f.filename === "scripts/merge-when-green.mjs").map((f) => f.filename);
     checks.push(check("hand-merge files", hand.length ? "flag" : "ok", hand.length ? "merged by hand by the repo owner" : "none", hand));
 
-    const gone = files.filter((f) => /\.(test|spec)\./.test(f.filename) && f.status === "removed").map((f) => f.filename);
-    checks.push(check("deleted tests", gone.length ? "flag" : "ok", gone.length ? "a test or spec file is removed" : "none", gone));
+    const gone = deletedTestFiles(files);
+    checks.push(check("deleted tests", gone.length ? "flag" : "ok", gone.length ? "a test or spec file is removed, or renamed to a non-test name" : "none", gone));
 
     checks.push(...gitInfo.commitChecks);
 
     checks.push(check("comments", "info", `${comments.length} post(s)`, comments.map((c) => `${c.id}  ${c.created_at}  ${c.kind}  ${firstLine(c.body)}`)));
-    const v = resolveVerdict(comments, commits.map((c) => ({ sha: c.sha, parents: c.parents, clean: gitInfo.clean[c.sha] })), pr.headRefOid);
+    const v = resolveVerdict(comments, commits.map((c) => ({ sha: c.sha, parents: c.parents, clean: gitInfo.clean[c.sha], ofMain: (gitInfo.ofMain || {})[c.sha] })), pr.headRefOid);
     checks.push({ ...check("verdict", v.level, v.detail), state: v.state });
+    if (v.state === "named") {
+        const { read, after } = postsAroundNaming(comments, v.id);
+        checks.push({ ...check("posts after the naming", after.length ? "flag" : "ok", after.length ? "the naming did not see these: read them, then name again" : "none", after.map((id) => `post after the naming: ${id}`)), read });
+    } else checks.push({ ...check("posts after the naming", "info", "no naming"), read: [] });
     checks.push(ci);
     return checks;
 }
@@ -321,19 +370,20 @@ function intake(n, repo, session) {
     let gitInfo, note = "";
     try {
         const remote = run("git", ["remote", "get-url", "origin"]).out.trim().includes(repo) ? "origin" : `https://github.com/${repo}.git`;
-        run("git", ["fetch", "--no-tags", "--quiet", remote, `+refs/pull/${n}/head:${headRef}`, `+refs/heads/main:${baseRef}`]);
+        run("git", fetchArgs(remote, n));
         const fetched = run("git", ["rev-parse", headRef]).out.trim();
         if (fetched !== head) note = `note: the fetched head ${fetched} differs from the API's ${head}; the git checks read the fetched one`;
         const g = (...a) => run("git", a).out;
 
-        const clean = {}, items = [];
+        const clean = {}, ofMain = {}, items = [];
         let level = "ok";
         for (const c of commits) {
             let line = `${c.sha.slice(0, 8)}  ${c.parents} parent(s)  ${c.subject}`;
             if (c.parents >= 2) {
                 const mt = run("git", ["merge-tree", "--write-tree", `${c.sha}^1`, `${c.sha}^2`], { okStatus: [0, 1] });
                 clean[c.sha] = mt.out.split("\n")[0].trim() === g("rev-parse", `${c.sha}^{tree}`).trim();
-                if (clean[c.sha]) line += "  ok clean merge";
+                ofMain[c.sha] = run("git", ["merge-base", "--is-ancestor", `${c.sha}^2`, baseRef], { okStatus: [0, 1] }).status === 0;
+                if (clean[c.sha]) line += ofMain[c.sha] ? "  ok clean merge of main" : "  clean merge of a branch other than main";
                 else {
                     level = "flag";
                     const named = run("git", ["merge-tree", "--write-tree", "--name-only", `${c.sha}^1`, `${c.sha}^2`], { okStatus: [0, 1] }).out;
@@ -347,10 +397,10 @@ function intake(n, repo, session) {
         const mt = run("git", ["merge-tree", "--write-tree", "--name-only", baseRef, headRef], { okStatus: [0, 1] });
         commitChecks.push(mt.status === 0 ? check("conflict with main", "ok", "merges cleanly into main") : check("conflict with main", "flag", "conflicts with main", conflictNames(mt.out)));
 
-        const hooks = addedLinesMatching(g("diff", "-U0", `${baseRef}...${headRef}`, "--", "src"), /ForTest/);
+        const hooks = addedLinesMatching(g(...prDiffArgs(baseRef, headRef, "src")), /ForTest/);
         commitChecks.push(check("test hooks", hooks.length ? "flag" : "ok", hooks.length ? "an added src line mentions `ForTest`" : "none", hooks.map((h) => `${h.file}: ${h.text}`)));
 
-        const rem = Object.entries(removedLineCounts(g("diff", "-U0", `${baseRef}...${headRef}`, "--", "tests")));
+        const rem = Object.entries(removedLineCounts(g(...prDiffArgs(baseRef, headRef, "tests"))));
         commitChecks.push(check("removed test lines", rem.length ? "flag" : "info", rem.length ? "each removed line must be accounted for" : "none", rem.map(([f, k]) => `${f}: ${k}`)));
 
         const rt = files.map((f) => f.filename).filter((f) => /^tests\/redteam/.test(f) || f === "tests/e2e/site-access.spec.mjs");
@@ -360,7 +410,7 @@ function intake(n, repo, session) {
             for (const l of g("log", "--format=%h %s", `${baseRef}..${headRef}`, "--", f).trim().split("\n").filter(Boolean)) rtItems.push(`  ${l}`);
         }
         commitChecks.push(check("red-team files", rt.length ? "flag" : "ok", rt.length ? "notice: a red-team file changed" : "none", rtItems));
-        gitInfo = { commitChecks, clean };
+        gitInfo = { commitChecks, clean, ofMain };
     } finally {
         cleanup();
         process.off("SIGINT", onSig);
@@ -368,7 +418,7 @@ function intake(n, repo, session) {
     }
     const checks = buildChecks(pr, commits, files, comments, ci, gitInfo);
     if (note) checks[0].items.push(note);
-    const arm = armLine(checks, { pr: pr.number, session, readIds: comments.map((c) => c.id) });
+    const arm = armLine(checks, { pr: pr.number, session });
     return { pr: pr.number, head, class: classifyFiles(files.map((f) => f.filename)), checks, armLine: arm, _branch: pr.headRefName, _mergeState: pr.mergeStateStatus };
 }
 
@@ -425,6 +475,7 @@ function main() {
         if (o.all) {
             const b = board(o.repo, o.session);
             console.log(o.json ? JSON.stringify(b, null, 2) : [...b.rows.map(formatBoardRow), formatMainLine(b.main)].join("\n"));
+            process.exitCode = boardExitCode(b.rows);
             return;
         }
         const { _branch, _mergeState, ...r } = intake(o.pr, o.repo, o.session);

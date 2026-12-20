@@ -1,5 +1,5 @@
 // pr-intake.test.mjs — the decisions of scripts/pr-intake.mjs over plain data: file class, closing keywords, the verdict
-// among posts, CI state, the arm line, the exit code and the board row. No gh, no git.
+// among posts, CI state, the arm line, the exit code and the board row; and the git arguments as plain lists. No gh, no git.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -36,11 +36,19 @@ test("a closing keyword near a reference is a hit, in a body or a commit", () =>
     ]);
 });
 
+test("a closing keyword before an issue URL is a hit", () => {
+    const hits = m.closingKeywordHits([
+        { where: "body", text: "Intro\nFixes https://github.com/wanderdev0/window-ml/issues/12\nmore" },
+        { where: "commit abc", text: "see https://github.com/wanderdev0/window-ml/issues/12 for context" },
+    ]);
+    assert.deepEqual(hits.map((h) => [h.where, h.line]), [["body", "Fixes https://github.com/wanderdev0/window-ml/issues/12"]]);
+});
+
 // --- the verdict ---
 
 const post = (id, created_at, body) => ({ id, created_at, body });
 const plain = (sha) => ({ sha, parents: 1 });
-const merge = (sha, clean) => ({ sha, parents: 2, clean });
+const merge = (sha, clean, ofMain = true) => ({ sha, parents: 2, clean, ofMain });
 
 test("a verdict naming the head is ok", () => {
     const v = m.resolveVerdict([post(1, "2026-01-01", `Named ${B}, no change asked.`)], [plain(A), plain(B)], B);
@@ -56,6 +64,12 @@ test("a sha in backticks is read as the sha", () => {
 test("a verdict one clean merge behind the head is ok", () => {
     const v = m.resolveVerdict([post(1, "2026-01-01", `Named ${B}, no change asked.`)], [plain(A), plain(B), merge(C, true)], C);
     assert.equal(v.level, "ok");
+});
+
+test("a verdict behind a clean merge of a branch other than main is flagged", () => {
+    const v = m.resolveVerdict([post(1, "2026-01-01", `Named ${B}, no change asked.`)], [plain(A), plain(B), merge(C, true, false)], C);
+    assert.equal(v.level, "flag");
+    assert.match(v.detail, /a branch other than main/);
 });
 
 test("a verdict behind a merge that carries a conflict edit is flagged", () => {
@@ -88,6 +102,20 @@ test("a naming after a change asked is the verdict, and the latest by time wins 
     assert.equal(v.level, "ok");
 });
 
+test("a change asked whose later line quotes the naming phrase is a change asked", () => {
+    const v = m.resolveVerdict([post(1, "2026-01-01", `Reviewed at ${B}, change asked.\n\n1. My earlier \`Named ${B}, no change asked.\` above is withdrawn.`)], [plain(A), plain(B)], B);
+    assert.equal(v.state, "change asked");
+});
+
+test("a lane's reply that quotes the change asked and requests the naming phrase is no verdict", () => {
+    const v = m.resolveVerdict([
+        post(1, "2026-01-01", `Reviewed at ${A}, change asked.`),
+        post(2, "2026-01-02", `> Reviewed at ${A}, change asked.\n\nFixed at ${B}. Please post \`Named ${B}, no change asked.\` if it holds.`),
+    ], [plain(A), plain(B)], B);
+    assert.equal(v.level, "flag");
+    assert.equal(v.state, "change asked");
+});
+
 test("no comments, or a named sha that is not on the PR, is flagged", () => {
     assert.equal(m.resolveVerdict([], [plain(A)], A).level, "flag");
     assert.equal(m.resolveVerdict([post(1, "2026-01-01", "looks fine")], [plain(A)], A).state, "none or stale");
@@ -105,6 +133,13 @@ test("CI: success is ok, pending is info, failure is flag and names the jobs", (
     assert.equal(f.level, "flag");
     assert.ok(f.items.some((i) => i.includes("unit")));
     assert.ok(!f.items.some((i) => i.includes("lint")));
+});
+
+test("CI: the newest tests run for the head decides, not the oldest", () => {
+    const older = { ...run(1, "tests", "completed", "success"), created_at: "2026-01-01T00:00:00Z" };
+    const newer = { ...run(2, "tests", "completed", "failure"), created_at: "2026-01-02T00:00:00Z" };
+    assert.equal(m.judgeCi([older, newer], {}, []).level, "flag");
+    assert.equal(m.judgeCi([newer, older], {}, []).level, "flag");
 });
 
 test("CI: a run listed queued whose jobs run is in progress", () => {
@@ -129,20 +164,111 @@ test("added and removed lines are read inside hunks only", () => {
     assert.deepEqual(m.removedLineCounts("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- dashed\n+new"), { x: 1 });
 });
 
+test("the PR diff turns renames off, so a renamed test file shows its removed lines", () => {
+    assert.deepEqual(m.prDiffArgs("refs/b", "refs/h", "tests"), ["diff", "-U0", "--no-renames", "refs/b...refs/h", "--", "tests"]);
+});
+
+// --- git fetch ---
+
+test("the fetch moves no remote-tracking ref and no FETCH_HEAD", () => {
+    const a = m.fetchArgs("origin", 7);
+    assert.ok(a.includes("--refmap="));
+    assert.ok(a.includes("--no-write-fetch-head"));
+    assert.ok(a.indexOf("--refmap=") < a.indexOf("origin") && a.indexOf("--no-write-fetch-head") < a.indexOf("origin"));
+    assert.deepEqual(a.slice(a.indexOf("origin") + 1), ["+refs/pull/7/head:refs/pr-intake/7", "+refs/heads/main:refs/pr-intake/base-7"]);
+});
+
+// --- deleted tests ---
+
+test("a test file removed, or renamed to a non-test name, is a deleted test", () => {
+    assert.deepEqual(m.deletedTestFiles([
+        { filename: "tests/a.test.mjs", status: "removed" },
+        { filename: "tests/x.mjs", status: "renamed", previous_filename: "tests/x.test.mjs" },
+        { filename: "tests/y2.test.mjs", status: "renamed", previous_filename: "tests/y.test.mjs" },
+        { filename: "tests/helper.mjs", status: "removed" },
+        { filename: "src/b.ts", status: "renamed", previous_filename: "src/a.ts" },
+    ]), ["tests/a.test.mjs", "tests/x.test.mjs -> tests/x.mjs"]);
+});
+
 // --- the arm line and the exit code ---
 
 const ok = (name) => ({ name, level: "ok" });
-const allOk = ["state", "hand-merge files", "deleted tests", "verdict", "CI"].map(ok);
+const NEEDED = ["state", "closing keywords", "hand-merge files", "deleted tests", "verdict", "posts after the naming", "CI"];
+const allOk = NEEDED.map((n) => (n === "posts after the naming" ? { ...ok(n), read: [11, 22, 33] } : ok(n)));
+const failingOnly = (name) => allOk.map((c) => (c.name === name ? { ...c, level: "flag" } : c));
 
-test("the arm line lists every comment id, or names what fails", () => {
-    assert.equal(m.armLine(allOk, { pr: 5, session: "s1", readIds: [11, 22, 33] }), "node scripts/merge-when-green.mjs 5 --wait --merge --session s1 --read 11,22,33");
+test("the arm line reads its --read from the naming check, or names what fails", () => {
+    assert.equal(m.armLine(allOk, { pr: 5, session: "s1" }), "node scripts/merge-when-green.mjs 5 --wait --merge --session s1 --read 11,22,33");
     const bad = allOk.map((c) => (c.name === "verdict" || c.name === "CI" ? { ...c, level: "flag" } : c));
-    assert.equal(m.armLine(bad, { pr: 5, readIds: [] }), "not armable: verdict, CI");
+    assert.equal(m.armLine(bad, { pr: 5 }), "not armable: verdict, CI");
+});
+
+test("the arm line with only state failing is not armable", () => {
+    assert.equal(m.armLine(failingOnly("state"), { pr: 5 }), "not armable: state");
+});
+
+test("the arm line with only hand-merge files failing is not armable", () => {
+    assert.equal(m.armLine(failingOnly("hand-merge files"), { pr: 5 }), "not armable: hand-merge files");
+});
+
+test("the arm line with only deleted tests failing is not armable", () => {
+    assert.equal(m.armLine(failingOnly("deleted tests"), { pr: 5 }), "not armable: deleted tests");
+});
+
+test("the arm line with only a closing-keyword hit is not armable", () => {
+    assert.equal(m.armLine(failingOnly("closing keywords"), { pr: 5 }), "not armable: closing keywords");
+});
+
+// --- the arm line over a whole report ---
+
+const H = "e".repeat(40);
+/** A report's checks for a PR at head H with every other check passing, over `comments`. */
+function reportChecks(comments, prOver = {}) {
+    const pr = { number: 9, state: "OPEN", headRefOid: H, headRefName: "x", title: "feat: x", labels: [{ name: "@core" }], mergeStateStatus: "CLEAN", body: "text\n<!-- agent-post: x -->", ...prOver };
+    const ci = m.judgeCi([run(1, "tests", "completed", "success")], {}, []);
+    return m.buildChecks(pr, [{ sha: H, parents: 1, message: "feat: x" }], [{ filename: "src/a.ts", status: "modified", additions: 1, deletions: 0 }], comments, ci, { commitChecks: [], clean: {}, ofMain: {} });
+}
+const named = (id, at) => ({ id, created_at: at, body: `Named ${H}, no change asked.`, kind: "issue" });
+
+test("an earlier change-asked post is in --read: the naming supersedes it", () => {
+    const checks = reportChecks([
+        { id: 1, created_at: "2026-01-01", body: `Reviewed at ${A}, change asked.`, kind: "issue" },
+        { id: 2, created_at: "2026-01-02", body: "fixed", kind: "issue" },
+        named(3, "2026-01-03"),
+    ]);
+    assert.equal(m.armLine(checks, { pr: 9, session: "s" }), "node scripts/merge-when-green.mjs 9 --wait --merge --session s --read 1,2,3");
+});
+
+test("a post or inline comment after the naming is flagged, kept out of --read, and blocks the arm line", () => {
+    const checks = reportChecks([
+        { id: 1, created_at: "2026-01-01", body: `Reviewed at ${A}, change asked.`, kind: "issue" },
+        named(3, "2026-01-03"),
+        { id: 4, created_at: "2026-01-04", body: "one question", kind: "issue" },
+        { id: 5, created_at: "2026-01-05", body: "inline", kind: "review-comment" },
+    ]);
+    const c = checks.find((x) => x.name === "posts after the naming");
+    assert.equal(c.level, "flag");
+    assert.deepEqual(c.items, ["post after the naming: 4", "post after the naming: 5"]);
+    assert.deepEqual(c.read, [1, 3]);
+    assert.equal(m.armLine(checks, { pr: 9 }), "not armable: posts after the naming");
+});
+
+test("a closing keyword in the title is a hit and blocks the arm line", () => {
+    const checks = reportChecks([named(3, "2026-01-03")], { title: "fix: the thing, closes #12" });
+    const c = checks.find((x) => x.name === "closing keywords");
+    assert.equal(c.level, "flag");
+    assert.deepEqual(c.items, ["title: fix: the thing, closes #12"]);
+    assert.equal(m.armLine(checks, { pr: 9 }), "not armable: closing keywords");
 });
 
 test("exit code is 1 when any check flags, else 0", () => {
     assert.equal(m.exitCode([ok("a"), { name: "b", level: "info" }]), 0);
     assert.equal(m.exitCode([ok("a"), { name: "b", level: "flag" }]), 1);
+});
+
+test("the board exits 2 when any row is a tool error, else 0", () => {
+    assert.equal(m.boardExitCode([{ pr: 1, flags: 3 }, { pr: 2, flags: 0 }]), 0);
+    assert.equal(m.boardExitCode([{ pr: 1, flags: 0 }, { pr: 2, error: "gh timed out" }]), 2);
 });
 
 // --- the board ---
