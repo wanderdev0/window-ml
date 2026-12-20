@@ -1135,7 +1135,7 @@ function SelfApprovalList() {
 // --- the policy page: every policy, one line each, editable and deletable (docs/dev/policies.md) ---
 
 /** A stored policy as the worker's `POLICIES` answer carries it (`StoredPolicy`, src/sw/sw-policies.ts; worker code, so not imported here). */
-interface PolicyRecord { id: string; scope: "global" | "run"; consumer: "fetch" | "sh" | "act" | "setting" | "files"; effect: "allow" | "deny" | "ask" | "hide" | "show"; source: string; label: string; origin: "person" | "card" | "proposed"; created: number }
+interface PolicyRecord { id: string; scope: "global" | "run"; consumer: "fetch" | "sh" | "act" | "setting" | "files" | "page"; effect: "allow" | "deny" | "ask" | "hide" | "show"; source: string; label: string; origin: "person" | "card" | "proposed"; created: number }
 /** What the worker's `POLICIES` answers (`policyView`, src/sw/sw-policies.ts). */
 interface PolicyView { global: PolicyRecord[]; runs: { hash: string; policies: PolicyRecord[] }[]; builtin: { label: string; source: string }; broken: Record<string, string> }
 /** The effect a selector's value names; anything else is `allow`, the policy page's default. */
@@ -1281,7 +1281,7 @@ function Policies() {
     const [view, setView] = usePolicies();
     const [err, setErr] = useState("");
     const [effect, setEffect] = useState<PolicyRecord["effect"]>("allow");
-    const [consumer, setConsumer] = useState<"fetch" | "sh" | "setting">("fetch");
+    const [consumer, setConsumer] = useState<"fetch" | "sh" | "setting" | "page">("fetch");
     const [label, setLabel] = useState("");
     const [source, setSource] = useState(POLICY_STARTER);
     const [hideEffect, setHideEffect] = useState<HideRuleEffect>("hide");
@@ -1327,10 +1327,11 @@ function Policies() {
                     <option value="ask">asks</option>
                     <option value="deny">refuses</option>
                 </select>
-                <select aria-label="New policy consumer" value={consumer} onChange={(e: any) => setConsumer(e.target.value === "sh" || e.target.value === "setting" ? e.target.value : "fetch")}>
+                <select aria-label="New policy consumer" value={consumer} onChange={(e: any) => setConsumer(e.target.value === "sh" || e.target.value === "setting" || e.target.value === "page" ? e.target.value : "fetch")}>
                     <option value="fetch">fetches</option>
                     <option value="sh">shell calls</option>
                     <option value="setting">setting changes</option>
+                    <option value="page">page tools</option>
                 </select>
                 <input class="perm-input" type="text" placeholder="Label" aria-label="New policy label" value={label} onInput={(e: any) => setLabel(e.target.value)} />
                 <textarea class="pol-source-input" aria-label="New policy source" rows={3} spellcheck={false} value={source} onInput={(e: any) => setSource(e.target.value)} />

@@ -85,8 +85,9 @@ export function totalsLines(t: UsageTotals): TotalsLine[] {
     return out;
 }
 
-/** The chart's viewBox: the SVG scales uniformly from it, and the reading box is laid over the plot in percent of it. */
-const VB_W = 320, VB_H = 130;
+/** The chart's box: `VB_W` until the figure is measured, then its real width (the viewBox is drawn 1:1, so the axis text keeps
+ *  its CSS size at any width); `VB_H` is its fixed height. The reading box is laid over the plot in percent of it. */
+const VB_W = 320, VB_H = 150;
 
 /** One model call on the chart. */
 export interface ChartPoint { ts: number; prompt: number; completion: number; /** reported cache hits; absent when the call did not say */ cached?: number }
@@ -190,7 +191,18 @@ export function UsageChartView({ points, view: given }: { points: ChartPoint[]; 
     const own = useRef<ChartView | null>(null);
     const view = given ?? (own.current ??= createChartView());
     const zoom = view.zoom.value;
-    const c = usageChart(points, VB_W, VB_H, zoom);
+    const frame = useRef<HTMLDivElement>(null);
+    const [vbW, setVbW] = useState(VB_W);
+    useEffect(() => {
+        const el = frame.current;
+        if (!el || typeof ResizeObserver === "undefined") return;
+        const measure = () => { const w = Math.round(el.clientWidth); if (w >= 200) setVbW(Math.min(w, 1400)); };
+        measure();
+        const ro = new ResizeObserver(measure);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
+    const c = usageChart(points, vbW, VB_H, zoom);
     const ax = c.axis === "time" ? usageAxis(points.map((p) => p.ts)) : null;
     const span = c.plot.r - c.plot.l;
     const longSpan = ax != null && ax.t1 - ax.t0 > 20 * 3_600_000;
@@ -250,8 +262,8 @@ export function UsageChartView({ points, view: given }: { points: ChartPoint[]; 
     const pct = (v: number, of: number) => `${(v / of) * 100}%`;
     return (
         <figure class="sum-chart">
-            <div class="sum-chart-box">
-                <svg viewBox={`0 0 ${VB_W} ${VB_H}`} aria-hidden="true">
+            <div class="sum-chart-box" ref={frame}>
+                <svg viewBox={`0 0 ${vbW} ${VB_H}`} width={vbW} height={VB_H} aria-hidden="true">
                     {c.yTicks.map((t) => (
                         <g key={t.v}>
                             <line class="sum-grid" x1={c.plot.l} x2={c.plot.r} y1={t.y} y2={t.y} />
@@ -266,8 +278,8 @@ export function UsageChartView({ points, view: given }: { points: ChartPoint[]; 
                         const m = c.marks[k];
                         return (
                             <g key={m.i}>
-                                <circle class="sum-m-prompt" cx={m.x} cy={m.yPrompt} r="3.5" />
-                                <path class="sum-m-completion" d={`M${m.x} ${m.yCompletion - 4.5} l4.5 4.5 l-4.5 4.5 l-4.5 -4.5 z`} />
+                                <circle class="sum-m-prompt" cx={m.x} cy={m.yPrompt} r="4.5" />
+                                <path class="sum-m-completion" d={`M${m.x} ${m.yCompletion - 5.5} l5.5 5.5 l-5.5 5.5 l-5.5 -5.5 z`} />
                             </g>
                         );
                     })}
@@ -276,7 +288,7 @@ export function UsageChartView({ points, view: given }: { points: ChartPoint[]; 
                 <div class="sum-plot" ref={box} tabIndex={0} role="img" aria-label={label}
                     {...handlers} onPointerMove={onMove} onPointerLeave={() => { clearGapTip(); handlers.onPointerLeave(); }} onKeyDown={onKey}
                     {...(zoomable ? { onPointerDown: (e: PointerEvent) => { handlers.onPointerDown(e); startBrush([], view, timeAtBox)(e); }, onWheel } : {})}
-                    style={{ left: pct(c.plot.l, VB_W), width: pct(span, VB_W), top: pct(c.plot.t, VB_H), height: pct(c.plot.b - c.plot.t, VB_H) }}>
+                    style={{ left: pct(c.plot.l, vbW), width: pct(span, vbW), top: pct(c.plot.t, VB_H), height: pct(c.plot.b - c.plot.t, VB_H) }}>
                     {c.gaps.map((g, i) => {
                         const wPx = g.x1 - g.x0, text = idleLabel(g.idleMs);
                         return <div class="sum-gap" key={i} data-idle={g.idleMs} style={{ left: pct(g.x0 - c.plot.l, span), width: pct(wPx, span) }}>{wPx >= text.length * 5 ? <span>{text}</span> : null}</div>;
