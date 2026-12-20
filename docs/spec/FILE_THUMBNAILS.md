@@ -259,7 +259,9 @@ Against a hostile RUNTIME (the chat page's side; a runtime is untrusted input, S
   ASK; the runtime decides by magic bytes whether to draw. The list and the tree draw no thumbnails in this spec.
 - **Lazily.** A tile asks when it comes within one row of the visible part of the grid (an `IntersectionObserver` on the
   tile, rooted at the grid's scroll box) **(proposed)**. Requests that have not been sent are dropped when their tile
-  leaves view; one already sent is let finish and fills the cache.
+  leaves view; one already sent is let finish and fills the cache, unless its path is no longer in the listing or
+  is now marked hidden or masked there, when its answer is discarded and never cached ("What the panel may ask for",
+  below).
 - **Four at a time per runtime** (proposed), the figure `file.put` sends unanswered (`FILE_PUT_WINDOW`,
   `src/hub/file-frame.ts:14`). Over the hub every command waits up to `COMMAND_TIMEOUT_MS`, 30 s
   (`src/chat/hub-connection.ts:28`); a timed-out tile keeps its icon and is not asked again until the folder is opened
@@ -303,13 +305,15 @@ what the listing no longer allows.
   (FILE_MANAGE.md, "A deleted attachment that history still shows").
 - **A file renamed or moved.** The key holds the path, so the new path misses the cache and asks again; the old entry is
   dropped when its folder is listed again without it.
-- **A masked file.** Masking replaces secret text with fakes (SECRET_HANDLES.md); the formats a thumbnail draws are
-  raster images, which it does not rewrite, so the panel adds no rule of its own. (unchecked: whether an image file
-  can carry a registered secret's bytes that the content view would fake; slice 1's server has no masking branch, read
-  `files-thumb-serve.ts` before the build relies on it.)
+- **A masked file.** The panel does not ask for an entry the listing marks masked; the kind icon stays.
+- **A late answer.** An answer that arrives for a path the listing no longer shows, or now marks hidden or masked, is
+  discarded and never cached.
+- **The person's own action.** A hide, rename or delete the person makes in the panel drops that path's picture and
+  cache entry on the action's answer, not at the next listing.
 - **Red-team properties added for slice 2:** (a) no request names a path absent from the current listing or marked
-  hidden there; (b) no picture is drawn on a tile whose entry is hidden, after a hide made while the panel was open;
-  (c) after a delete, no picture of that file is drawn anywhere in the panel or the transcript.
+  hidden or masked there; (b) no picture is drawn on a tile whose entry is hidden, after a hide made while the panel was open;
+  (c) after a delete, no picture of that file is drawn anywhere in the panel or the transcript; (d) a
+  request in flight when its file is hidden or deleted draws nothing and leaves nothing in the cache.
 
 ## The hub
 
