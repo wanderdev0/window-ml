@@ -131,7 +131,13 @@ The rule:
 1. Every held send gets an `idem` key (16 random bytes, base64url) when it is held, stored with it, and sent as the
    command's `idempotencyKey` on `session.send`, `chat.start` and `agent.start`.
 2. An answer that says the message did NOT arrive (`invalid`, `forbidden`, `not-found`, `unsupported`, `conflict`,
-   `failed`) puts the text back in the box as today.
+   `failed`) puts the text back in the box as today. On the runtime, `unavailable` is either: given BEFORE the command
+   was handed on (no tab, the tab closed, the secret store unreadable, too many keyed commands in flight) it did not
+   arrive; given AFTER (the page did not answer, the hand-off threw) it may have. The runtime tells them apart by where
+   the answer was given, never by the code (item 5). The limit: a throw inside the hand-off before the send (the tab
+   gone while its origin is read) is counted as handed on, so a repeat under the same key gets the remembered
+   `unavailable` and a new send under a new key runs (tests/send-dedupe-sent.test.mjs, "a throw inside the hand-off
+   before the send").
 3. An answer that says it MAY have arrived (a timeout, `unavailable` after the command was sent, `aborted`), or a held
    send found after a crash, is NOT merged into the box. It stays as a held chip above the composer: "Not confirmed",
    with Send again (same `idem`), Edit (moves the text into the box; a new send gets a new key) and Discard.
@@ -150,9 +156,15 @@ The rule:
    - never reaches a log line, an export, a model-read value, a hub message or a page;
    - has an IN-FLIGHT entry, written before the command runs: a repeat that arrives while the first is still running
      waits for the first's result and does not run a second time;
-   - is capped PER PRINCIPAL (count and age), so one principal's keys never evict another's;
+   - is capped PER PRINCIPAL (count and age), so one principal's keys never evict another's; an entry is never
+     evicted before it has a result: with the cap's worth of a principal's entries all in flight, its next keyed command
+     is refused `unavailable` (not run, nothing stored), and other principals are unaffected;
    - binds a key to its command type and session: the same key on another type (a `session.send` key on `agent.start`)
-     or into another session is a new command, run as such.
+     or into another session is a new command, run as such;
+   - remembers an answer by whether the command was handed on, not by its code: for the deduped commands only, the
+     handler marks each answer it gives after the hand-off (`handedOn`, an internal mark that is not on the wire and not stored), and a marked answer is
+     kept, so a repeat under the key gets the same answer and the handler does not run; an unmarked `unavailable` is
+     forgotten and a retry runs. `aborted` stays the caller's own signal (SESSION_CONTRACT.md), never this.
    Each of these is a row. The red-team pass for PR 4 is by window-ml-redteam-e4, its row list to the coordinator
    first, the rows live before the merge; this lane does not write them.
 
@@ -182,9 +194,13 @@ that types, attaches a photo, kills the app and relaunches (run:android-flows, o
    stored shape. run:android-flows. Sonnet-able.
 2. The marker (G1), both lists, after Shane picks the look.
 3. Phone photos (G2), after Shane's answer, in the cache directory (see "OS backups"). run:android-flows.
-4. The runtime's dedupe table plus the chip (G6), with e4's red-team rows. run:android-flows.
+4. G6, in two halves, by the coordinator's ruling of 2026-12-19:
+   - 4a. The runtime's dedupe table (`send-dedupe.ts`), with e4's red-team rows. Runtime only, and inert until 4b: no
+     client sends `idempotencyKey` before it. May open before 2 and 3, since it shares no code with them.
+   - 4b. The clients' keys, the outcome table, arrival by transcript order, and the chip, on the chat page and the
+     phone. After 2 and 3. run:android-flows.
 
-Every PR that changes what the phone does carries `run:android-flows`; one PR open at a time, in this order.
+Every PR that changes what the phone does carries `run:android-flows`; one PR open at a time, in this order (4a excepted).
 
 ## Out of scope
 

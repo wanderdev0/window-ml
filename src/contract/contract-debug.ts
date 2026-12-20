@@ -369,6 +369,10 @@ export interface DebugAgentStep extends DebugBase {
      *  cell's edits as diffs"), cut once when the step is stored. Only the worker writes it; a page's event has it removed
      *  (event-admission.ts), a hub's wire and a page's dump never carry it, and no model reads it. */
     edits?: import("../session/step-edits").StepEdits;
+    /** The views this step compiled (`compile_view`, or `ml.view.compile` in its cell): written by the worker's run host
+     *  only, removed from a page's events (event-admission.ts), and drawn by a `| view:` embed only when the id is what
+     *  `viewId` mints from the record (docs/spec/PROVENANCE_TEMPLATES.md, "State"). */
+    views?: import("./contract-view").ViewRecord[];
     /** LIVE partial output streamed by the tool as it runs (`ctx.stream` — console.log / print), for the
      *  in-flight Jupyter-style Out. A delta emit carries ONLY `{ step, seq, streamOutput }` (no `tool`) so the
      *  reducer patches it additively onto the pending row; the DONE (with `result`) supersedes it. */
@@ -589,6 +593,12 @@ export interface DebugAgentTasks extends DebugBase { kind: "agent-tasks"; backgr
 /** One state of a detached task's ask (ASYNC_CALLS.md, "Where a task ask is stored"): each state is its own event, and the latest for an `ask.id` stands. Worker-only: a page that could write one could draw a card the worker never raised, or show a task's ask answered when the person never answered it. */
 export interface DebugAgentTaskAsk extends DebugBase { kind: "agent-task-ask"; ask: StepAsk & { task: NonNullable<StepAsk["task"]> } }
 
+/** Whether the session's last turn ended on a page crash on this surface's tab (`SessionSummary.crashed`), for the line
+ *  and the Reload under its answer: `crashed: true` names the tab, `false` clears it (the next turn, a move, a load
+ *  commit). Worker-only, through the DevTools and side-panel feed alone: never a page's window, the session index or the
+ *  exports. Sent again from the summary on each feed's init, since it is not kept. */
+export interface DebugAgentCrashed extends DebugBase { kind: "agent-crashed"; crashed: boolean; tabId?: number; }
+
 /** One quiet line in a run's step list, written by the worker: a start a page this run opened asked for (Q17). */
 export interface DebugAgentNote extends DebugBase { kind: "agent-note"; text: string; site?: string; }
 
@@ -597,7 +607,7 @@ export interface DebugAgentNote extends DebugBase { kind: "agent-note"; text: st
  *  since a page may never write one (event-admission.ts). The session index keeps `agent-site`, `agent-site-say`,
  *  `agent-task-say` and `agent-notice-say`, and the exports carry the three says; the rest are live notices for the
  *  surfaces that show the run. */
-export type SiteRunEvent = DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentNote;
+export type SiteRunEvent = DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentNote | DebugAgentCrashed;
 
 /** Window-bus envelopes between the core (main world) and the sidebar. */
 export interface MlDebugMessage { __mlDebug: MlDebugEvent; }

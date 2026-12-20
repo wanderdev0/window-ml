@@ -102,6 +102,7 @@ window.addEventListener("message", (e: MessageEvent) => {
     if (d.__mlSidebarApp === "pointerIn") return;
     if (d.__mlSidebarApp === "ready") {
         ready = true;
+        frame.contentWindow?.postMessage({ __mlSidebarTab: tabId }, "*");   // the inspected tab: the crash note is drawn only for it
         frame.contentWindow?.postMessage({ __mlSidebarOpen: true }, "*");   // the panel is always "open"
         for (const evt of queue.splice(0)) frame.contentWindow?.postMessage({ __mlDebug: evt }, "*");
         return;

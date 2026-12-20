@@ -14,11 +14,11 @@
 
 /** One piece of a split answer: literal markdown, or a resolved-later token reference. `embed` = image form
  *  (`![…]`, expand in place); else the link form (`[…]`, a clickable jump to the output). */
-import { TOKEN_HEX_SRC, TOOL_NAME_SRC, isTokenShape } from "./token-id";
+import { TOKEN_HEX_SRC, TOOL_NAME_SRC, isTokenShape, isTokenValid } from "./token-id";
 
 export type AnswerSegment =
     | { kind: "prose"; text: string }
-    | { kind: "token"; embed: boolean; label: string; id: string; slot: "in" | "out"; fmt?: string };
+    | { kind: "token"; embed: boolean; label: string; id: string; slot: "in" | "out"; fmt?: string; view?: string };
 
 // The shape treated as a token: an OPTIONAL leading `!` (embed) + `[label](@tool:<id>[:in|:out][ | <fmt>])`. The id
 // is EITHER a 6-hex minted token (util.toolToken) OR a TOOL-NAME ALIAS (`python_exec`, `exec`, …) the model wrote
@@ -27,8 +27,14 @@ export type AnswerSegment =
 // token ONLY when a caller-supplied `isAlias(name)` confirms that tool actually ran (else it's ordinary markdown,
 // left as prose — the grammar gate). A bare `@tool:`, a normal link, etc. never match. `g` for matchAll; built
 // fresh each call so no shared lastIndex state.
-const tokenLinkRe = (): RegExp => new RegExp(`(!?)\\[([^\\]]*)\\]\\(@tool:(${TOKEN_HEX_SRC}|${TOOL_NAME_SRC})(?::(in|out))?(?:\\s*\\|\\s*([a-z][a-z0-9]*))?\\)`, "g");
+// The cast is one lowercase word, or `view:<id>` naming a compiled view (docs/spec/PROVENANCE_TEMPLATES.md,
+// "Applying a compiled view"): a view id has a pointer id's shape, and the form counts only as an EMBED of an
+// output by its minted id (`![caption](@tool:<id> | view:<id>)`). Any other spelling of it stays prose.
+const tokenLinkRe = (): RegExp => new RegExp(`(!?)\\[([^\\]]*)\\]\\(@tool:(${TOKEN_HEX_SRC}|${TOOL_NAME_SRC})(?::(in|out))?(?:\\s*\\|\\s*(?:view:(${TOKEN_HEX_SRC})|([a-z][a-z0-9]*)))?\\)`, "g");
 const isHex6 = (s: string): boolean => isTokenShape(s);
+/** Whether a match wrote `| view:` in a form that is not a view embed, and so is no token at all. */
+const badViewForm = (m: RegExpMatchArray): boolean =>
+    m[5] !== undefined && (m[1] !== "!" || m[4] === "in" || !isHex6(m[3]) || !isTokenValid(m[5]));
 
 /** The character ranges of markdown CODE — fenced blocks and inline `` ` `` spans.
  *
@@ -88,7 +94,10 @@ export function splitAnswer(md: string, isAlias?: (name: string) => boolean): An
     const code = codeRanges(md);
     let last = 0;
     for (const m of md.matchAll(tokenLinkRe())) {
-        const [full, bang, label, id, slot, fmt] = m;
+        const [full, bang, label, id, slot, view, fmt] = m;
+        // A view embed names the output by its minted id, as an embed of its result, and the view by a well-formed id:
+        // anything else written with `| view:` is not a token (an alias, `:in`, the link form, a bad check character).
+        if (badViewForm(m)) continue;
         // A non-hex id is only a token when the caller confirms it's a real tool that ran — otherwise leave the
         // whole span as ordinary markdown (don't advance `last`, so it flows into the surrounding prose verbatim).
         if (!isHex6(id) && !(isAlias?.(id))) continue;
@@ -96,7 +105,7 @@ export function splitAnswer(md: string, isAlias?: (name: string) => boolean): An
         if (inCode(code, m.index ?? 0)) continue;
         const at = m.index ?? 0;
         if (at > last) out.push({ kind: "prose", text: md.slice(last, at) });
-        out.push({ kind: "token", embed: bang === "!", label: label || "", id, slot: (slot as "in" | "out") || "out", ...(fmt ? { fmt } : {}) });
+        out.push({ kind: "token", embed: bang === "!", label: label || "", id, slot: (slot as "in" | "out") || "out", ...(fmt ? { fmt } : {}), ...(view ? { view } : {}) });
         last = at + full.length;
     }
     if (last < md.length) out.push({ kind: "prose", text: md.slice(last) });
@@ -116,7 +125,7 @@ export function tokenIdsIn(md: string): Set<string> {
     const code = codeRanges(md || "");
     // Same code exclusion as `splitAnswer`, or a citation that is only MENTIONED would still dedup the
     // bottom-of-answer render — removing an output on the strength of a mention that never showed it.
-    for (const m of (md || "").matchAll(tokenLinkRe())) if (!inCode(code, m.index ?? 0)) ids.add(m[3]);
+    for (const m of (md || "").matchAll(tokenLinkRe())) if (!inCode(code, m.index ?? 0) && !badViewForm(m)) ids.add(m[3]);
     return ids;
 }
 
@@ -175,6 +184,6 @@ export function answerWithoutShown(
             const step = resolve(seg.id);
             return step == null || !shown.has(step);
         })
-        .map(seg => (seg.kind === "prose" ? seg.text : `${seg.embed ? "!" : ""}[${seg.label}](@tool:${seg.id}:${seg.slot}${seg.fmt ? ` | ${seg.fmt}` : ""})`))
+        .map(seg => (seg.kind === "prose" ? seg.text : `${seg.embed ? "!" : ""}[${seg.label}](@tool:${seg.id}:${seg.slot}${seg.view ? ` | view:${seg.view}` : seg.fmt ? ` | ${seg.fmt}` : ""})`))
         .join("");
 }

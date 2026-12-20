@@ -1167,6 +1167,34 @@
           "description": "The person's rows of what a python_exec cell changed under `/files/agent/`, as the step stored them: each file's masked path (relative to `/files/`), its change, its sizes in bytes, and either its diff rows or why it shows sizes only (`stat`: the close's reason, `long` past the step's byte or row bound, `many` past the files that keep rows), and `more`, how many further files the cell changed. Paths and rows are masked as `/files` shows them, and a file hidden later keeps the rows it was stored with. The model never read these: it read the `[files:]` line at the end of modelResult (or `result`). Absent when the cell changed nothing, and in exports of steps stored before it was recorded (2026-12-19).",
           "$ref": "#/$defs/StepEdits"
         },
+        "views": {
+          "description": "The views this step compiled (`compile_view`, or `ml.view.compile` in its cell), as the worker's run host recorded them: the view id, the template and the handle as compiled, and the call's place within the step (0 for `compile_view`). Only for a template the secret scrub leaves unchanged. A `| view:` embed draws the view only when `view` is the id minted from the run's hash, the step's seq, `n`, the template and the handle. Absent when the step compiled none, and in exports of steps stored before it was recorded (2026-12-19).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "view": {
+                "type": "string"
+              },
+              "template": {
+                "type": "string"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "n": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "view",
+              "template",
+              "handle",
+              "n"
+            ],
+            "additionalProperties": true
+          }
+        },
         "streamOutput": {
           "description": "Output the tool streamed as it worked, when it streamed.",
           "type": "string"
