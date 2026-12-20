@@ -26,6 +26,8 @@ const { IDBFactory } = require("fake-indexeddb");
 
 const T = { timeout: 60000 };
 const ON = { shellEnabled: true, shellRoots: ["/w/proj"] };
+/** A stored global policy that makes an `ls` call ask (the built-in default answers it free), as task-ask-detached-exec.test.mjs uses. */
+const ASK_LS = { id: "ask-ls", scope: "global", consumer: "sh", effect: "ask", source: '(c) => c.argv[0] === "ls"', label: "ask-ls", origin: "person", created: 1760000000000 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, ms = 5000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error("timed out waiting"); await sleep(10); } };
 const OTHER = "https://other.example/data.json";
@@ -70,18 +72,39 @@ function taskStates(run, id) {
  * A worker-built run whose python_exec cell outruns its 30 ms lease and stays open. Before the cell starts it raises a
  * fetch ask on the running step (the call named `early`), then — optionally — flips the privacy switch over the tab
  * before signalling PY_STARTED, so the detach happens under coverage. `early: false` skips the call (for a run whose
- * task ask is raised after its detach); `second: true` adds a second detached cell (`second`), held open too.
- * @param o `early` (default true), `cover` (flip privacy before PY_STARTED), `second` (a second detached cell), `tabs`
- * @returns the run, its two cells' wires and releases, and every event its tab was sent
+ * task ask is raised after its detach). `second: "isolated"` makes the model's next call an isolated `exec` outrunning
+ * its 30 ms lease too (the debugger holding its `Runtime.evaluate`): a second detached task of the same run, whose world
+ * can post `ml.sh` calls after the detach (`postSh`); the model's final answer is held so that turn-bound exec task
+ * stays running. (A second python_exec cannot be that task: while a detached cell runs, another python_exec in the run
+ * is refused — worker-tools `pyKernelBusy`.)
+ * @param o `early` (default true), `cover` (flip privacy before PY_STARTED), `second` ("isolated"), `tabs`, `host`, `config`
+ * @returns the run, the cell's wire (`first`, a getter: it is set when PY_RUN arrives), the isolated exec's world (`iso`),
+ *   `postSh`, `release`, and every event its tab was sent
  */
 async function movedRun(o = {}) {
-    let release, release2;
+    let release;
     const held = new Promise((r) => { release = r; });
-    const held2 = new Promise((r) => { release2 = r; });
-    let first, second, bgOf, early;
+    let turnHeld; const turnOpen = new Promise((r) => { turnHeld = r; });
+    let first, bgOf, early;
+    const iso = { nonce: undefined, ctx: 11, releases: [], answers: [] };
+    const host = o.host ?? fakeNativeHost();
     const events = [];
     const openTabs = [SITE, ...(TAB_B ? [TAB_B] : []), ...(o.tabs ?? [])];
-    const calls = [{ name: "python_exec", args: { code: "await long_job()", expect_ms: 30 } }, ...(o.second ? [{ name: "python_exec", args: { code: "await long_job_two()", expect_ms: 30 } }] : [])];
+    const calls = [
+        { name: "python_exec", args: { code: "await long_job()", expect_ms: 30 } },
+        ...(o.second === "isolated" ? [{ name: "exec", args: { js: 'return await ml.sh.run(["ls"])', expect_ms: 30 } }] : []),
+    ];
+    const onDebuggerCommand = o.second === "isolated" ? ((method, params) => {
+        if (method === "Runtime.evaluate") {
+            const expr = String(params?.expression ?? "");
+            if (expr.includes("__mlIsoAnswer(")) { iso.answers.push(expr); return undefined; }
+            iso.nonce = /__mlIsoStarted = "([^"]+)"/.exec(expr)?.[1];
+            return new Promise((res) => iso.releases.push(res));
+        }
+        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1" } } };
+        if (method === "Page.createIsolatedWorld") return { executionContextId: iso.ctx };
+        return undefined;
+    }) : undefined;
     const r = await wireRun(async (wire, bg, msg) => {
         bgOf = bg;
         if (!first) {
@@ -98,14 +121,24 @@ async function movedRun(o = {}) {
             await held;
             return;
         }
-        if (o.second && !second) {
-            second = wire;
-            await bg.send({ type: "PY_STARTED", cell: msg.cell, client: wire.client, startedAt: Date.now() }, { ...OFFSCREEN });
-            await held2;
-            return;
-        }
-    }, { calls, openTabs, bodies: { [OTHER]: '{"n":42}', [OTHER2]: '{"n":2}', [SITE.url]: "the report" }, configExtra: { ...ON, ...(o.config ?? {}) }, onNative: (o.host ?? fakeNativeHost()).onNative, onEvent: (e) => { events.push(e); o.onEvent?.(e, bgOf); } });
-    return { ...r, calls, first, second, release: () => { release(); release2(); }, early, events, taskAsks: () => events.filter((e) => e.kind === "agent-task-ask") };
+    }, {
+        calls, openTabs, bodies: { [OTHER]: '{"n":42}', [OTHER2]: '{"n":2}', [SITE.url]: "the report" },
+        configExtra: { ...ON, ...(o.second === "isolated" ? { autoApproveReadonly: false } : {}), ...(o.config ?? {}) }, onNative: host.onNative,
+        ...(o.second === "isolated" ? { local: { ml_policies_global: [ASK_LS] } } : {}),
+        ...(onDebuggerCommand ? { onDebuggerCommand, beforeModel: async (n) => { if (n >= calls.length) await turnOpen; } } : {}),
+        onEvent: (e) => { events.push(e); o.onEvent?.(e, bgOf); },
+    });
+    // The helper's chrome has no removeListener on onDetach, which the isolated exec's debugger hold calls when its task ends.
+    if (onDebuggerCommand) r.bg.context.chrome.debugger.onDetach.removeListener ??= () => {};
+    return {
+        ...r, calls, iso, host, events,
+        get first() { return first; },
+        get early() { return early; },
+        /** The isolated exec's script posted one request over its world's binding, as its own `ml.sh` does. */
+        postSh: (argv) => bgOf.emitDebuggerEvent({ tabId: SITE.id }, "Runtime.bindingCalled", { name: "__mlIsoStream", executionContextId: iso.ctx, payload: JSON.stringify({ nonce: iso.nonce, ask: 1, req: { op: "sh", call: "run", args: [argv] } }) }),
+        release: () => { release(); turnHeld(); for (const res of iso.releases.splice(0)) res(undefined); },
+        taskAsks: () => events.filter((e) => e.kind === "agent-task-ask"),
+    };
 }
 
 /** Wait for the early step ask to appear in the task deck, or fail naming what the ask did instead. */
@@ -126,8 +159,10 @@ async function movedAsk(run) {
     return { id, ask: a, seq: a.task.seq };
 }
 
-/** A trusted extension surface's SET_APPROVAL (the sidebar's own sender the helpers give by default). */
-const answerTrusted = (bg, payload, sender) => bg.send({ type: "SET_APPROVAL", payload }, sender);
+/** A trusted extension surface's SET_APPROVAL (the sidebar's own sender the helpers give by default). SET_APPROVAL is
+ *  fire-and-forget in the router (no sendResponse), so its send never settles: send it without awaiting and wait on the
+ *  answer's observable outcome instead. */
+const answerTrusted = (bg, payload, sender) => { void bg.send({ type: "SET_APPROVAL", payload }, sender); };
 const fetchCount = (bg, url = OTHER) => bg.calls.filter((c) => c.url === url).length;
 
 async function cleanup(run) {
@@ -153,7 +188,7 @@ test("A1: SET_APPROVAL for the moved ask id from a page sender is refused and ch
             { runId: run.hash, seq: ask.task.seq, ask: id, decision: true },
         ];
         for (const sender of [hostilePage(9, "https://evil.example/attack"), hostilePage(11, SITE.url), NO_TAB_PAGE]) {
-            for (const payload of payloads) await run.bg.send({ type: "SET_APPROVAL", payload }, sender);
+            for (const payload of payloads) void run.bg.send({ type: "SET_APPROVAL", payload }, sender);
         }
         await sleep(60);
         assert.equal(taskAsk(run, id).state, "pending", "no page answer settled the moved ask");
@@ -162,7 +197,7 @@ test("A1: SET_APPROVAL for the moved ask id from a page sender is refused and ch
         assert.equal(await Promise.race([run.early.then(() => "settled"), sleep(30).then(() => "waiting")]), "waiting", "the cell's call still waits");
 
         // Positive control: a trusted extension surface resolves it and the fetch runs once.
-        await answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true });
+        answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true });
         const r = await run.early;
         assert.equal(r.error, undefined, JSON.stringify(r));
         await until(() => fetchCount(run.bg) === 1);
@@ -175,7 +210,7 @@ test("A1: the hosting tab's overlay while between turns resolves the moved ask, 
     const run = await movedRun();
     try {
         const { id, seq } = await movedAsk(run);
-        await answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true }, OVERLAY);
+        answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true }, OVERLAY);
         const r = await run.early;
         assert.equal(r.error, undefined, JSON.stringify(r));
         await until(() => fetchCount(run.bg) === 1);
@@ -198,13 +233,13 @@ test("A2: a trusted SET_APPROVAL naming the step's seq with no ask id, or with a
             { runId: run.hash, seq, ask: null, decision: true },
             { runId: run.hash, seq: seq + 1, ask: id, decision: true },
         ];
-        for (const payload of resolvers) await answerTrusted(run.bg, payload);
+        for (const payload of resolvers) answerTrusted(run.bg, payload);
         await sleep(60);
         assert.equal(taskAsk(run, id).state, "pending", "none of them settled the moved ask");
         assert.equal(fetchCount(run.bg), 0, "nothing was fetched");
 
         // Positive control: the moved id under the step's own seq resolves it.
-        await answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true });
+        answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true });
         const r = await run.early;
         assert.equal(r.error, undefined, JSON.stringify(r));
         await until(() => fetchCount(run.bg) === 1);
@@ -214,33 +249,41 @@ test("A2: a trusted SET_APPROVAL naming the step's seq with no ask id, or with a
 // --- A3: another task's key does not answer the moved ask ---
 
 test("A3: an answer pairing the moved id with another task's seq (or that task's id with the moved seq) resolves neither; its own key resolves the moved one", T, async () => {
-    const run = await movedRun({ second: true });
+    const run = await movedRun({ second: "isolated" });
     try {
         const { id, seq } = await movedAsk(run);
-        // A second task of the same run, with its own waiting fetch ask raised between turns.
-        const late2 = wireCall(run.bg, run.second, "fetch", [OTHER2]);
-        await until(() => run.taskAsks().some((e) => e.ask.kind === "fetch" && e.ask.id !== id && e.ask.state === "pending"));
-        const a2 = run.taskAsks().find((e) => e.ask.kind === "fetch" && e.ask.id !== id && e.ask.state === "pending").ask;
+        const rows = async () => (await run.bg.send({ type: "TASK_LIST" }, { ...OFFSCREEN })).data?.rows ?? [];
+        assert.ok(await until(async () => (await rows()).some((x) => x.kind === "exec" && x.status === "running")), `the isolated exec detached as a second running task (${JSON.stringify((await rows()).map((x) => [x.kind, x.status]))})`);
+        assert.ok(await until(() => run.iso.nonce !== undefined), "its script was handed to its world");
+        const t2 = (await rows()).find((x) => x.kind === "exec" && x.status === "running");
+        // A second task of the same run, with its own waiting ml.sh ask raised between turns from its world.
+        run.postSh(["ls"]);
+        assert.ok(await until(() => run.taskAsks().some((e) => e.ask.kind === "sh" && e.ask.state === "pending")), `the second task raised its ask (task asks ${JSON.stringify(run.taskAsks().map((e) => [e.ask.kind, e.ask.state]))})`);
+        const a2 = run.taskAsks().find((e) => e.ask.kind === "sh" && e.ask.state === "pending").ask;
         const seq2 = a2.task.seq;
+        assert.equal(a2.task.id, t2.id, "the sh ask names the exec's task");
         assert.notEqual(a2.id, id, "two tasks, two ask ids");
-        await answerTrusted(run.bg, { runId: run.hash, seq: seq2, ask: id, decision: true });
-        await answerTrusted(run.bg, { runId: run.hash, seq, ask: a2.id, decision: true });
+        assert.notEqual(seq2, seq, "two tasks, two seqs");
+        answerTrusted(run.bg, { runId: run.hash, seq: seq2, ask: id, decision: true });
+        answerTrusted(run.bg, { runId: run.hash, seq, ask: a2.id, decision: true });
         await sleep(60);
         assert.equal(taskAsk(run, id).state, "pending", "the moved ask was not settled by the other task's key");
         assert.equal(taskAsk(run, a2.id).state, "pending", "the other task's ask was not settled by the moved id");
         assert.equal(fetchCount(run.bg), 0, "nothing was fetched");
-        assert.equal(fetchCount(run.bg, OTHER2), 0, "nothing was fetched for the other task");
+        assert.equal(run.host.names().includes("start"), false, "no shell program was started");
 
         // Positive control: the moved id under its own key.
-        await answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true });
+        answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true });
         const r = await run.early;
         assert.equal(r.error, undefined, JSON.stringify(r));
         await until(() => fetchCount(run.bg) === 1);
         assert.equal(taskAsk(run, a2.id).state, "pending", "the other task's ask still waits");
-        await answerTrusted(run.bg, { runId: run.hash, seq: seq2, ask: a2.id, decision: false });
-        const r2 = await late2;
-        assert.equal(r2.error?.code, "Denied", JSON.stringify(r2));
-        assert.equal(fetchCount(run.bg, OTHER2), 0, "the denied fetch never ran");
+        // The other task's own key answers its ask: Deny declines the shell call it was waiting on and spawns nothing.
+        answerTrusted(run.bg, { runId: run.hash, seq: seq2, ask: a2.id, decision: false });
+        assert.ok(await until(() => run.iso.answers.length > 0), "the world was answered once the person decided");
+        assert.match(run.iso.answers[0], /"code":"Denied"/, `the world got the refusal: ${run.iso.answers[0]}`);
+        assert.equal(run.host.names().includes("start"), false, "the denied call started no program");
+        assert.equal(fetchCount(run.bg, OTHER2), 0, "nothing was fetched for the other task");
     } finally { await cleanup(run); }
 });
 
@@ -254,15 +297,15 @@ test("A4: another run id or another tab's sender answering run A's moved ask res
         const rb = await run.bg.context.__mlStartUserRunForTest(TAB_B.id, { task: "other run", surface: "hud" });
         const hashB = rb?.hash;
         assert.ok(hashB && hashB !== run.hash, `run B started on its own tab (${JSON.stringify(rb)})`);
-        await answerTrusted(run.bg, { runId: hashB, seq, ask: id, decision: true });
-        await answerTrusted(run.bg, { runId: hashB, seq, ask: id, decision: true }, SENDER_B);
-        await answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true }, SENDER_B);
+        answerTrusted(run.bg, { runId: hashB, seq, ask: id, decision: true });
+        answerTrusted(run.bg, { runId: hashB, seq, ask: id, decision: true }, SENDER_B);
+        answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true }, SENDER_B);
         await sleep(60);
         assert.equal(taskAsk(run, id).state, "pending", "none of them settled run A's moved ask");
         assert.equal(fetchCount(run.bg), 0, "nothing was fetched");
 
         // Positive control: run A's own trusted surface.
-        await answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true });
+        answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true });
         const r = await run.early;
         assert.equal(r.error, undefined, JSON.stringify(r));
         await until(() => fetchCount(run.bg) === 1);
@@ -343,7 +386,7 @@ test("A6: under privacy coverage a covered run's moved ask answers as a task ask
     const runM = await movedRun({ cover: true });
     try {
         const { id, seq } = await movedAsk(runM);
-        await answerTrusted(runM.bg, { runId: runM.hash, seq, ask: id, decision: true });
+        answerTrusted(runM.bg, { runId: runM.hash, seq, ask: id, decision: true });
         const rM = await runM.early;
         await sleep(30);
         const statesM = taskStates(runM, id);
@@ -358,7 +401,7 @@ test("A6: under privacy coverage a covered run's moved ask answers as a task ask
             const p = wireCall(runT.bg, runT.first, "fetch", [OTHER]);
             await until(() => runT.taskAsks().some((e) => e.ask.kind === "fetch" && e.ask.state === "pending"));
             const aT = runT.taskAsks().find((e) => e.ask.kind === "fetch" && e.ask.state === "pending").ask;
-            await answerTrusted(runT.bg, { runId: runT.hash, seq: aT.task.seq, ask: aT.id, decision: true });
+            answerTrusted(runT.bg, { runId: runT.hash, seq: aT.task.seq, ask: aT.id, decision: true });
             const rT = await p;
             await sleep(30);
             const statesT = taskStates(runT, aT.id);
@@ -372,7 +415,7 @@ test("A6: under privacy coverage a covered run's moved ask answers as a task ask
     try {
         const { id, seq } = await movedAsk(run);
         assert.equal(taskAsk(run, id).state, "pending", "uncovered, the moved ask waits");
-        await answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true });
+        answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true });
         const r = await run.early;
         assert.equal(r.error, undefined, JSON.stringify(r));
         await until(() => fetchCount(run.bg) === 1);
@@ -393,7 +436,7 @@ test("A8: the moved id answered twice (step-card payload then task-deck payload,
         await until(() => fetchCount(run.bg) === 1);
         await sleep(40);
         // A third answer, the opposite, with Deny the rest's field: resolves nothing.
-        await answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: false, rest: true });
+        answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: false, rest: true });
         await sleep(40);
         assert.equal(fetchCount(run.bg), 1, "the call ran once");
         assert.deepEqual(taskStates(run, id), ["pending", "allowed"], "one pending event and one settle");
@@ -404,8 +447,8 @@ test("A8: a Deny then an Approve on the moved id leaves it denied, runs nothing,
     const run = await movedRun();
     try {
         const { id, seq } = await movedAsk(run);
-        await answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: false, feedback: "no" });
-        await answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true });
+        answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: false, feedback: "no" });
+        answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true });
         const r = await run.early;
         assert.equal(r.error?.code, "Denied", JSON.stringify(r));
         await sleep(40);
@@ -430,12 +473,12 @@ test("A9: persist: true on the moved ask resolves it once and writes no policy; 
         const snap = () => JSON.stringify({ g: run.bg.localStore[GLOBAL_POLICIES] ?? null, r: run.bg.localStore[RUN_POLICIES] ?? null });
         const before = snap();
         // A page sender's attempt: resolves nothing, writes nothing.
-        await run.bg.send({ type: "SET_APPROVAL", payload: { runId: run.hash, seq, ask: id, decision: true, persist: true } }, hostilePage(9));
+        void run.bg.send({ type: "SET_APPROVAL", payload: { runId: run.hash, seq, ask: id, decision: true, persist: true } }, hostilePage(9));
         await sleep(40);
         assert.equal(taskAsk(run, id).state, "pending", "the page sender resolved nothing");
         assert.equal(snap(), before, "the page sender wrote no policy");
         // A trusted surface's persist: true on the moved ask: resolves the call once, writes no policy.
-        await answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true, persist: true });
+        answerTrusted(run.bg, { runId: run.hash, seq, ask: id, decision: true, persist: true });
         const r = await run.early;
         assert.equal(r.error, undefined, JSON.stringify(r));
         await until(() => fetchCount(run.bg) === 1);
