@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { launchExtension, configureExtension, waitForMl, pageSessionKeyOf, watchSessionEvents } from "./harness.mjs";
+import { launchExtension, configureExtension, waitForMl, pageSessionKeyOf, watchSessionEvents, fillCodeMirror } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
 
@@ -773,17 +773,17 @@ test("the run state panel shows the LIVE turn: what it was asked, the gate it wa
         // Its input is the bench's code editor (CodeMirror): Enter runs, and the entries tab takes over to show the answer.
         const consoleInput = panel.locator(".rstate-code .cm-content");
         await expect(panel.getByRole("tab", { name: "state" })).toHaveAttribute("aria-selected", "true");
-        await consoleInput.fill("let n = 0; for (const m of ml.current.messages) { console.log(m.role); n++ } n === ml.current.messages.length");
+        await fillCodeMirror(consoleInput, "let n = 0; for (const m of ml.current.messages) { console.log(m.role); n++ } n === ml.current.messages.length");
         await consoleInput.press("Enter");
         await expect(panel.getByRole("tab", { name: "entries" })).toHaveAttribute("aria-selected", "true");
         const ran = panel.locator(".rstate-console-entry").last();
         await expect(ran.locator(".rstate-console-log").first()).toHaveText(/system|user/);
         await expect(ran).toContainText("true");
-        await consoleInput.fill("inspector.grants.turn.origins.push('https://evil.test')");
+        await fillCodeMirror(consoleInput, "inspector.grants.turn.origins.push('https://evil.test')");
         await consoleInput.press("Enter");
         await expect(panel.locator(".rstate-console-entry").last().locator(".rstate-watch-err")).toContainText(/push/);
         // Shift+Enter is a new line, not a run; the same completion as the watch input, in the editor, taken with Tab.
-        await consoleInput.fill("");
+        await fillCodeMirror(consoleInput, "");
         await consoleInput.pressSequentially("ml.current.mes");
         // The list opens with no row chosen (`selectOnOpen: false`), so wait for the row itself, not a selected one; Tab takes it
         // even while the list is re-asking after the last key (cm-editor.ts), which an earlier run lost as an indent.
@@ -801,7 +801,7 @@ test("the run state panel shows the LIVE turn: what it was asked, the gate it wa
         await expect(panel.locator(".rstate-console-entry")).toHaveCount(3);
         await expect(panel.locator(".rstate-console-entry").last()).toContainText("ml.current.messages");
         await expect(play).toBeDisabled();
-        await consoleInput.fill("1 + 1");
+        await fillCodeMirror(consoleInput, "1 + 1");
         await consoleInput.press("Control+Enter");
         await expect(panel.locator(".rstate-console-entry")).toHaveCount(4);
         // The state list is the other tab.
