@@ -72,7 +72,8 @@ export function newPolicyRouteOf(facts: { rule?: unknown } | null | undefined): 
  * @param why the ask's own reason, when the facts hold none (the phone's copy)
  */
 export function pageCardLines(facts: Record<string, unknown> | null | undefined, why?: Pick<AskWhy, "line" | "detail">): PageCardLine[] {
-    const f = facts ?? {};
+    // Facts that are not an object (a string, a number, a symbol) give no rows: nothing here throws.
+    const f = (facts !== null && typeof facts === "object" ? facts : {}) as Record<string, unknown>;
     const out: PageCardLine[] = [];
     if (isStr(f.origin)) out.push({ key: "origin", parts: [ours("Offered by the page at "), theirs(f.origin)] });
     if (isStr(f.tool)) out.push({ key: "tool", parts: [theirs(f.tool), ours(", written by the page")] });
