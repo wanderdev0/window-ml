@@ -246,6 +246,17 @@ test("empty: a later event that forms the session clears it, and a session that 
     assert.equal(two.store.empty.value.has(KEY), false);
 });
 
+test("empty: a live event after `backfilled` that forms nothing leaves the session empty", (t) => {
+    const { host, store } = world(t);
+    store.open(KEY);
+    const l = host.subs[0].listener;
+    l(ev(1, orphanResult));
+    l({ ...backfilled, cursor: 1 });
+    l(ev(2, { ...orphanResult, id: "c2", ts: 2500 }));
+    assert.equal(sessionMap.has(KEY), false, "a second orphan result forms no session either");
+    assert.equal(store.empty.value.has(KEY), true, "only an event that forms the session clears the mark");
+});
+
 test("empty: a reset or the session going takes it back", (t) => {
     const { host, store } = world(t);
     store.open(KEY);
