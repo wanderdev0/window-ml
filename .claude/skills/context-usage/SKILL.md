@@ -40,8 +40,14 @@ context: 186,426 tokens of 1,000,000 (19%) · model <model> · as of 07:49:56Z (
   only the summary, not that). The baseline is MEASURED, never a constant: the median over the project folder's
   transcripts modified in the last `--days` (14), at most `--max-files` (40) of them, streamed line by line. Each
   file's points are cached in the OS temp dir (`context-usage-baseline-<slug>.json`, keyed by path + size + mtime; safe
-  to delete), so only a changed file is rescanned; a cold scan takes seconds, a warm one rescans only live sessions.
+  to delete); a cold scan takes seconds, a warm one rescans only changed files.
   `--json` carries `compaction`, `baseline` and `justCompacted`; `--baseline` prints median, mean, min, max, count.
+- **The default call is bounded; only `--baseline` scans.** A hook may run it on every tool call with a short timeout,
+  so the default call (with or without `--json`) reads the session's transcript from the TAIL only, never more than
+  32 MiB whatever the file size, and takes the last compaction boundary found in that window (a boundary further back
+  is not shown, and `count` counts only what the window held). Its baseline comes from the cache as it is, stale
+  entries included, and it never opens another transcript: with no cache, or an unreadable one, the line has no
+  baseline part (`baseline: null`). Run `--baseline` now and then to scan the project folder and refresh the cache.
 - Exit 1 with one line on stderr when no transcript or no usage line is found. It never prints transcript content.
 
 Use it when deciding whether to write `tmp/CHECKPOINT.md` or ask for a compaction, not on every turn.

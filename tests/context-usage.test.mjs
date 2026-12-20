@@ -452,6 +452,10 @@ test("the line and --json carry the compaction, the baseline and the verdict; --
     utimesSync(join(fx.dir, "a.jsonl"), nowS, nowS);
     const env = { CONTEXT_USAGE_CACHE_DIR: join(fx.root, "nocache") };
     mkdirSync(env.CONTEXT_USAGE_CACHE_DIR);
+    const bare = cli(fx, ["--session", "a", "--limit", "1000000"], env);
+    assert.equal(bare.status, 0, bare.stderr);
+    assert.doesNotMatch(bare.stdout, /post-compaction median/, "the default call never scans: with no cache there is no baseline");
+    assert.equal(cli(fx, ["--baseline", "--days", "100000"], env).status, 0, "--baseline fills the cache the default call reads");
     const out = cli(fx, ["--session", "a", "--limit", "1000000"], env);
     assert.equal(out.status, 0, out.stderr);
     assert.match(out.stdout, /last compacted .* ago at 150,001 tokens → 65,001 after · post-compaction median 65k over 1 compactions, 14 d · just compacted: not a compaction point \(finished a task\? add one line to tmp\/CHECKPOINT\.md\) · session a/);
@@ -580,9 +584,152 @@ test("count is the deduped number of compactions, and the baseline drops a point
     utimesSync(join(fx.dir, "a.jsonl"), nowS, nowS);
     const env = { CONTEXT_USAGE_CACHE_DIR: join(fx.root, "nocache") };
     mkdirSync(env.CONTEXT_USAGE_CACHE_DIR);
+    assert.equal(cli(fx, ["--baseline", "--days", "30"], env).status, 0, "the default call reads the cache --baseline filled");
     const j = JSON.parse(cli(fx, ["--session", "a", "--json", "--days", "30"], env).stdout);
     assert.equal(j.compaction.count, 2, "three boundary lines, two distinct");
     assert.equal(j.baseline.count, 1, "the January boundary is outside 30 days");
     assert.equal(j.baseline.median, 60001);
     rmSync(fx.root, { recursive: true });
+});
+
+// --- context-usage: the default call is bounded: the tail and the cached baseline, no scan ---
+
+const MIB = 1 << 20;
+
+/** A transcript of `mib` MiB of filler lines with `head` lines first and `tail` lines last; `padLines` filler lines of
+ *  1 MiB sit between, and `late` lines sit that many MiB before the end of the filler. */
+function bigTranscript(file, { head = [], tail = [], mib = 44, lateMib = null, late = [] }) {
+    const filler = JSON.stringify({ type: "user", pad: "p".repeat(MIB - 40) });
+    const parts = [...head];
+    for (let i = 0; i < mib; i++) {
+        if (lateMib != null && i === mib - lateMib) parts.push(...late);
+        parts.push(filler);
+    }
+    parts.push(...tail);
+    writeFileSync(file, parts.join("\n") + "\n");
+}
+
+/** run() in-process in the fixture's cwd, recording every transcript read as {file: bytes}. */
+function counted(fx, args, cacheDir) {
+    /** @type {Record<string, number>} */
+    const reads = {};
+    const r = mod.run(args, { cwd: fx.cwd, env: { CLAUDE_CONFIG_DIR: fx.cfg, CLAUDE_CONTEXT_LIMIT: "" }, cacheDir, onRead: (f, n) => { reads[f] = (reads[f] || 0) + n; } });
+    return { r, reads, total: Object.values(reads).reduce((a, b) => a + b, 0) };
+}
+
+/** A project folder with a session `big` (a transcript past the read cap) and two small neighbours that hold compactions. */
+function boundedFixture(bigOpts) {
+    const mk = (post, u) => [boundary("2026-12-19T08:00:00.000Z", 1, "auto", u), line(0, post, 0)];
+    const fx = fixture({ n1: mk(60000, "n1"), n2: mk(80000, "n2") });
+    const nowS = Date.now() / 1000;
+    for (const id of ["n1", "n2"]) utimesSync(join(fx.dir, `${id}.jsonl`), nowS - 60, nowS - 60);
+    const big = join(fx.dir, "big.jsonl");
+    bigTranscript(big, bigOpts);
+    utimesSync(big, nowS, nowS);
+    return { ...fx, big, cacheDir: join(fx.root, "cache") };
+}
+
+test("the default call reads the transcript from the tail only: the bytes read are capped whatever the file size", () => {
+    const b1 = boundary("2026-12-19T09:00:00.000Z", 150000, "auto", "last");
+    // the boundary is 10 MiB from the end: past the first 4 MiB window, inside the cap
+    const fx = boundedFixture({ lateMib: 10, late: [b1, line(1, 60000, 0)], tail: [line(1, 70000, 0)] });
+    try {
+        mkdirSync(fx.cacheDir);
+        assert.ok(statSync(fx.big).size > 40 * MIB, "the fixture is larger than the cap");
+        const { r, reads, total } = counted(fx, ["--session", "big"], fx.cacheDir);
+        assert.equal(r.ok, true);
+        assert.equal(r.result.tokens, 70001);
+        assert.equal(r.result.compaction.postTokens, 60001, "the boundary inside the tail window is found");
+        assert.deepEqual(Object.keys(reads), [fx.big]);
+        assert.ok(total <= 36 * MIB, `read ${total} bytes of a ${statSync(fx.big).size} byte file`);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("a boundary inside the first window costs one 4 MiB read", () => {
+    const fx = boundedFixture({ tail: [boundary("2026-12-19T09:00:00.000Z", 150000, "auto", "last"), line(1, 60000, 0)] });
+    try {
+        mkdirSync(fx.cacheDir);
+        const { r, total } = counted(fx, ["--session", "big"], fx.cacheDir);
+        assert.equal(r.result.compaction.postTokens, 60001);
+        assert.ok(total <= 4 * MIB, `read ${total} bytes`);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("a boundary beyond the cap is not found: no compaction part, and nothing further is read", () => {
+    const fx = boundedFixture({ head: [boundary("2026-12-19T09:00:00.000Z", 150000, "auto", "far"), line(1, 60000, 0)], tail: [line(1, 70000, 0)] });
+    try {
+        mkdirSync(fx.cacheDir);
+        const size = statSync(fx.big).size;
+        assert.ok(size > 36 * MIB);
+        const { r, total } = counted(fx, ["--session", "big", "--limit", "1000000"], fx.cacheDir);
+        assert.equal(r.ok, true);
+        assert.equal(r.result.compaction, null);
+        assert.equal(r.result.justCompacted, false);
+        assert.equal(r.result.baseline, null);
+        assert.ok(total <= 36 * MIB, `read ${total} bytes of ${size}`);
+        assert.doesNotMatch(mod.formatLine(r.result), /last compacted/);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("the default call opens no other transcript, with a cache or without, and --baseline is the one that scans", () => {
+    const fx = boundedFixture({ tail: [boundary("2026-12-19T09:00:00.000Z", 150000, "auto", "last"), line(1, 60000, 0)] });
+    try {
+        mkdirSync(fx.cacheDir);
+        for (const args of [["--session", "big"], ["--session", "big", "--json"]]) {
+            const cold = counted(fx, args, fx.cacheDir);
+            assert.deepEqual(Object.keys(cold.reads), [fx.big], "no cache: no scan of n1, n2 or anything else");
+        }
+        const scan = counted(fx, ["--baseline", "--days", "100000"], fx.cacheDir);
+        assert.ok(scan.reads[join(fx.dir, "n1.jsonl")] > 0 && scan.reads[join(fx.dir, "n2.jsonl")] > 0, "--baseline reads the neighbours");
+        const warm = counted(fx, ["--session", "big", "--days", "100000"], fx.cacheDir);
+        assert.deepEqual(Object.keys(warm.reads), [fx.big], "a cache: still only the session's own tail");
+        assert.equal(warm.r.result.baseline.count, 3, "n1, n2 and the session's own boundary, all from the cache");
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("a missing, corrupt or unreadable cache: the line prints with no baseline, exit 0, and no scan", () => {
+    const fx = fixture({ a: [boundary("2026-12-19T08:00:00.000Z", 150001, "auto", "u1"), line(1, 60000, 5000), line(1, 70000, 0)], b: [boundary("2026-12-19T08:00:00.000Z", 1, "auto", "u2"), line(0, 50000, 0)] });
+    try {
+        const nowS = Date.now() / 1000;
+        utimesSync(join(fx.dir, "a.jsonl"), nowS, nowS);
+        utimesSync(join(fx.dir, "b.jsonl"), nowS - 60, nowS - 60);
+        const corrupt = join(fx.root, "corrupt");
+        mkdirSync(corrupt);
+        writeFileSync(mod.cachePath(mod.projectSlug(fx.cwd), corrupt), "{not json");
+        const asFolder = join(fx.root, "folder");
+        mkdirSync(asFolder);
+        mkdirSync(mod.cachePath(mod.projectSlug(fx.cwd), asFolder));
+        for (const dir of [join(fx.root, "missing"), corrupt, asFolder]) {
+            const { r, reads } = counted(fx, ["--session", "a"], dir);
+            assert.equal(r.ok, true, dir);
+            assert.deepEqual(Object.keys(reads), [join(fx.dir, "a.jsonl")], `${dir}: no scan`);
+            assert.equal(r.result.baseline, null);
+            assert.match(mod.formatLine(r.result), /last compacted/);
+            assert.doesNotMatch(mod.formatLine(r.result), /post-compaction median/);
+            assert.equal(r.result.justCompacted, true, "the verdict still comes from the session's own post size");
+            const cli1 = cli(fx, ["--session", "a", "--json"], { CONTEXT_USAGE_CACHE_DIR: dir });
+            assert.equal(cli1.status, 0, cli1.stderr);
+            assert.equal(JSON.parse(cli1.stdout).baseline, null);
+        }
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("a cached file that changed since is still used by the default call, and no verdict without a post size or a baseline", () => {
+    const now = Date.now();
+    const nowS = now / 1000;
+    const fx = fixture({ a: [line(1, 60000, 0)], n: [boundary("2026-12-19T08:00:00.000Z", 1, "auto", "u1"), line(0, 60000, 0)] });
+    try {
+        utimesSync(join(fx.dir, "a.jsonl"), nowS, nowS);
+        utimesSync(join(fx.dir, "n.jsonl"), nowS - 60, nowS - 60);
+        const cacheDir = join(fx.root, "cache");
+        mkdirSync(cacheDir);
+        assert.equal(counted(fx, ["--baseline", "--days", "100000"], cacheDir).r.ok, true);
+        writeFileSync(join(fx.dir, "n.jsonl"), "x".repeat(10) + "\n");
+        utimesSync(join(fx.dir, "n.jsonl"), nowS - 30, nowS - 30);
+        const { r, reads } = counted(fx, ["--session", "a", "--days", "100000"], cacheDir);
+        assert.deepEqual(Object.keys(reads), [join(fx.dir, "a.jsonl")], "the changed file is not rescanned");
+        assert.equal(r.result.compaction, null, "no compaction of its own: no compaction part");
+        assert.equal(r.result.baseline, null, "and no baseline part either");
+        assert.equal(r.result.justCompacted, false);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
 });

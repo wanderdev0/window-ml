@@ -12,14 +12,20 @@
 // --limit or CLAUDE_CONTEXT_LIMIT, and without one the line carries no percentage. The size comes from the tail of the
 // file only (transcripts reach hundreds of MB), and no transcript content is ever printed.
 //
+// The default call (a hook runs it on every tool call, with a 5 s timeout) is BOUNDED: it reads the session's transcript
+// from the tail only, never more than 32 MiB whatever the file size, and finds the last compaction boundary in that
+// window (none in it: no compaction part). Its baseline comes from the CACHE only; with no cache there is no baseline,
+// and it never scans another transcript. Only `--baseline` scans and refreshes the cache.
+//
 // Compaction. Each compaction writes a `system`/`compact_boundary` line; the size right after it is the usage of the
 // FIRST non-sidechain assistant line that follows (`compactMetadata.postTokens` is only the summary, not that). A
 // session that has compacted gets "last compacted <age> ago at N tokens -> M after", the baseline below, and, when its
 // size is within 15k of its own post-compaction size (or of the baseline median when that is unknown) and under 100k,
 // "just compacted: not a compaction point (finished a task? add one line to tmp/CHECKPOINT.md)". The baseline is the median post-compaction size over the project's
 // transcripts modified in the last --days (14) days, at most --max-files (40) of them, MEASURED, never a constant. Files
-// are streamed line by line; each file's compaction points are cached in the OS temp dir by path + size + mtime, so only
-// a changed file is rescanned (the cache is disposable). `--baseline` prints only the baseline.
+// are streamed line by line by `--baseline`; each file's compaction points are cached in the OS temp dir by path + size
+// + mtime, so only a changed file is rescanned (the cache is disposable). The default call reads that cache as it is,
+// stale entries included. `--baseline` is the scan: it prints only the baseline and refreshes the cache.
 //
 //   node scripts/context-usage.mjs --baseline [--days 14] [--max-files 40] [--json]
 //
@@ -31,7 +37,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const FIRST_TAIL = 4 * 1024 * 1024;
-const MAX_TAIL = 256 * 1024 * 1024;
+/** The most of a transcript the default call ever reads, whatever its size. */
+const TAIL_CAP = 32 * 1024 * 1024;
 
 /** The Claude Code config folder: CLAUDE_CONFIG_DIR when set, else ~/.claude.
  *  @param {Record<string,string|undefined>} [env] */
@@ -117,9 +124,12 @@ const JUST_COMPACTED_MARGIN = 15_000;
 const JUST_COMPACTED_BELOW = 100_000;
 const CACHE_VERSION = 2;
 
+/** Called with a transcript's path and the bytes of each read of it (a test's counter).
+ *  @typedef {(file: string, bytes: number) => void} OnRead */
+
 /** Call `fn(line)` for each line of a file, reading it in 1 MiB chunks so a file of any size is never held whole.
- *  @param {string} file @param {(line: string) => void} fn */
-export function eachLine(file, fn) {
+ *  @param {string} file @param {(line: string) => void} fn @param {OnRead} [onRead] */
+export function eachLine(file, fn, onRead) {
     const fd = fs.openSync(file, "r");
     try {
         const buf = Buffer.alloc(1 << 20);
@@ -128,6 +138,7 @@ export function eachLine(file, fn) {
         for (;;) {
             const n = fs.readSync(fd, buf, 0, buf.length, null);
             if (n === 0) break;
+            if (onRead) onRead(file, n);
             let from = 0;
             for (;;) {
                 const nl = buf.indexOf(10, from);
@@ -149,15 +160,22 @@ export function eachLine(file, fn) {
  *  assistant line after it (`postTokens`, null while none follows; `gap` is how many lines after the boundary it was). A
  *  resumed session copies its history, so the same boundary (`uuid`) can occur in several files: see `dedupePoints`. A
  *  cheap substring test runs before any JSON.parse.
- *  @param {string} file
+ *  @param {string} file @param {OnRead} [onRead]
  *  @returns {CompactionPoint[]} */
-export function compactionPoints(file) {
+export function compactionPoints(file, onRead) {
+    return pointsOf((fn) => eachLine(file, fn, onRead));
+}
+
+/** The compaction points of the lines `each` feeds to its callback, in file order.
+ *  @param {(fn: (line: string) => void) => void} each
+ *  @returns {CompactionPoint[]} */
+function pointsOf(each) {
     /** @type {CompactionPoint[]} */
     const points = [];
     /** @type {CompactionPoint|null} */
     let open = null;
     let gap = 0;
-    eachLine(file, (line) => {
+    each((line) => {
         gap++;
         if (line.includes('"compact_boundary"')) {
             let o;
@@ -231,19 +249,19 @@ export function cachePath(slug, cacheDir = os.tmpdir()) {
 }
 
 /** The compaction points of a file through the cache: reused when path + size + mtime match, rescanned otherwise.
- *  @param {string} file @param {Record<string, any>} files the cache's `files` map, updated in place
+ *  @param {string} file @param {Record<string, any>} files the cache's `files` map, updated in place @param {OnRead} [onRead]
  *  @returns {{points: ReturnType<typeof compactionPoints>, hit: boolean}} */
-function cachedPoints(file, files) {
+function cachedPoints(file, files, onRead) {
     const st = fs.statSync(file);
     const e = files[file];
     if (e && e.size === st.size && e.mtimeMs === st.mtimeMs && Array.isArray(e.points)) return { points: e.points, hit: true };
-    const points = compactionPoints(file);
+    const points = compactionPoints(file, onRead);
     files[file] = { size: st.size, mtimeMs: st.mtimeMs, points };
     return { points, hit: false };
 }
 
 /** The post-compaction baseline over a project folder's recent transcripts, or null when no compaction has a size yet.
- *  @param {string} dir @param {{days?: number, maxFiles?: number, now?: number, cacheDir?: string, collect?: Map<string, CompactionPoint[]>}} [opt] collect, when given, is filled with each scanned file's own points */
+ *  @param {string} dir @param {{days?: number, maxFiles?: number, now?: number, cacheDir?: string, collect?: Map<string, CompactionPoint[]>, onRead?: OnRead}} [opt] collect, when given, is filled with each scanned file's own points. This is the SCAN: it reads every recent transcript it has no fresh cache entry for. The default call uses `cachedBaselineFor`. */
 export function baselineFor(dir, opt = {}) {
     const days = opt.days ?? 14;
     const maxFiles = opt.maxFiles ?? 40;
@@ -262,18 +280,49 @@ export function baselineFor(dir, opt = {}) {
     let rescanned = 0;
     for (const t of recent) {
         let r;
-        try { r = cachedPoints(t.file, files); } catch { continue; }
+        try { r = cachedPoints(t.file, files, opt.onRead); } catch { continue; }
         if (!r.hit) rescanned++;
         all.push(...r.points);
         if (opt.collect) opt.collect.set(t.file, r.points);
     }
+    if (rescanned) {
+        try { fs.writeFileSync(cacheFile, JSON.stringify({ version: CACHE_VERSION, files })); } catch { /* the cache is optional */ }
+    }
+    return summarize(all, since, recent.length, rescanned, days);
+}
+
+/** The baseline from the cache ALONE: no transcript is opened and nothing is written. A file whose size or mtime
+ *  changed since it was cached still counts, with the points it had. Null when there is no cache, it is corrupt or
+ *  unreadable, or it holds no measured size.
+ *  @param {string} dir @param {{days?: number, maxFiles?: number, now?: number, cacheDir?: string}} [opt] */
+export function cachedBaselineFor(dir, opt = {}) {
+    const days = opt.days ?? 14;
+    const maxFiles = opt.maxFiles ?? 40;
+    const now = opt.now ?? Date.now();
+    /** @type {Record<string, any>} */
+    let files;
+    try {
+        const c = JSON.parse(fs.readFileSync(cachePath(path.basename(dir), opt.cacheDir), "utf8"));
+        if (!c || c.version !== CACHE_VERSION || !c.files || typeof c.files !== "object") return null;
+        files = c.files;
+    } catch { return null; }
+    const recent = listTranscripts(dir).filter((t) => now - t.mtimeMs <= days * 86400_000).slice(0, maxFiles);
+    /** @type {CompactionPoint[]} */
+    const all = [];
+    for (const t of recent) {
+        const e = files[t.file];
+        if (e && Array.isArray(e.points)) all.push(...e.points);
+    }
+    return summarize(all, now - days * 86400_000, recent.length, 0, days);
+}
+
+/** The baseline figures over points: deduped, measured, and not older than `since` (a point with no timestamp stays).
+ *  @param {CompactionPoint[]} all @param {number} since @param {number} files @param {number} rescanned @param {number} days */
+function summarize(all, since, files, rescanned, days) {
     const sizes = dedupePoints(all).filter((p) => {
         const ts = p.timestamp ? Date.parse(p.timestamp) : NaN;
         return p.postTokens != null && (Number.isNaN(ts) || ts >= since);
     }).map((p) => /** @type {number} */ (p.postTokens));
-    if (rescanned) {
-        try { fs.writeFileSync(cacheFile, JSON.stringify({ version: CACHE_VERSION, files })); } catch { /* the cache is optional */ }
-    }
     if (!sizes.length) return null;
     return {
         median: /** @type {number} */ (median(sizes)),
@@ -281,7 +330,7 @@ export function baselineFor(dir, opt = {}) {
         min: Math.min(...sizes),
         max: Math.max(...sizes),
         count: sizes.length,
-        files: recent.length,
+        files,
         rescanned,
         days,
     };
@@ -309,14 +358,15 @@ export function baselineText(b) {
 }
 
 /** Read the last `bytes` of a file as text, dropping the first line when the read began mid-file.
- *  @param {string} file @param {number} bytes */
-export function readTail(file, bytes) {
+ *  @param {string} file @param {number} bytes @param {OnRead} [onRead] */
+export function readTail(file, bytes, onRead) {
     const fd = fs.openSync(file, "r");
     try {
         const size = fs.fstatSync(fd).size;
         const start = Math.max(0, size - bytes);
         const buf = Buffer.alloc(size - start);
         fs.readSync(fd, buf, 0, buf.length, start);
+        if (onRead) onRead(file, buf.length);
         const text = buf.toString("utf8");
         if (start === 0) return text;
         const nl = text.indexOf("\n");
@@ -324,15 +374,30 @@ export function readTail(file, bytes) {
     } finally { fs.closeSync(fd); }
 }
 
-/** The last usage in a transcript file, reading a growing tail until one is found or the whole file was read.
- *  @param {string} file */
-export function usageFromFile(file) {
+/** The last usage and the last compaction boundary of a transcript, from a growing tail: 4 MiB, then up to TAIL_CAP,
+ *  stopping at the first window that holds both, at the whole file, or at the cap. Never more than 2 reads, never more
+ *  than 36 MiB. A boundary beyond the window is not found (`points` is empty), and nothing further is read.
+ *  @param {string} file @param {OnRead} [onRead]
+ *  @returns {{usage: ReturnType<typeof lastUsage>, points: CompactionPoint[]}} */
+export function tailFacts(file, onRead) {
     const size = fs.statSync(file).size;
-    for (let bytes = FIRST_TAIL; ; bytes *= 4) {
-        const u = lastUsage(readTail(file, bytes));
-        if (u) return u;
-        if (bytes >= size || bytes >= MAX_TAIL) return null;
+    /** @type {ReturnType<typeof lastUsage>} */
+    let usage = null;
+    /** @type {CompactionPoint[]} */
+    let points = [];
+    for (const bytes of [FIRST_TAIL, TAIL_CAP]) {
+        const text = readTail(file, bytes, onRead);
+        usage = usage || lastUsage(text);
+        points = pointsOf((fn) => text.split("\n").forEach(fn));
+        if ((usage && points.length) || bytes >= size) break;
     }
+    return { usage, points };
+}
+
+/** The last usage in a transcript file, reading a growing tail until one is found, the whole file was read, or the cap.
+ *  @param {string} file @param {OnRead} [onRead] */
+export function usageFromFile(file, onRead) {
+    return tailFacts(file, onRead).usage;
 }
 
 /** A number with thousands separators.
@@ -398,7 +463,7 @@ export function parseLimit(s) {
 }
 
 /** Work out the result for a command line: `{ok:true, result}` or `{ok:false, code, reason}`.
- *  @param {string[]} argv @param {{cwd?: string, env?: Record<string,string|undefined>, now?: number, cacheDir?: string}} [ctx] */
+ *  @param {string[]} argv @param {{cwd?: string, env?: Record<string,string|undefined>, now?: number, cacheDir?: string, onRead?: OnRead}} [ctx] onRead sees every read of a transcript */
 export function run(argv, ctx = {}) {
     const env = ctx.env || process.env;
     const cwd = ctx.cwd || process.cwd();
@@ -457,18 +522,15 @@ export function run(argv, ctx = {}) {
     }
     if (o.baseline) {
         if (!projDir) return { ok: false, code: 1, reason: "no project folder to read a baseline from" };
-        const baseline = baselineFor(projDir, { days, maxFiles, now, cacheDir });
+        const baseline = baselineFor(projDir, { days, maxFiles, now, cacheDir, onRead: ctx.onRead });
         if (!baseline) return { ok: false, code: 1, reason: `no compaction with a measured size in the last ${days} d in ${path.basename(projDir)}` };
         return { ok: true, result: { baselineOnly: true, ...baseline } };
     }
-    const u = usageFromFile(file);
+    const { usage: u, points } = tailFacts(file, ctx.onRead);
     if (!u) return { ok: false, code: 1, reason: `no usage line in ${path.basename(file)}` };
     const id = path.basename(file, ".jsonl");
-    /** @type {Map<string, CompactionPoint[]>} */
-    const collect = new Map();
     let baseline = null;
-    if (projDir) { try { baseline = baselineFor(projDir, { days, maxFiles, now, cacheDir, collect }); } catch { baseline = null; } }
-    const points = collect.get(file) || compactionPoints(file);
+    if (projDir) { try { baseline = cachedBaselineFor(projDir, { days, maxFiles, now, cacheDir }); } catch { baseline = null; } }
     const last = newestPoint(points);
     if (!last) baseline = null;
     const lastTs = last && last.timestamp ? Date.parse(last.timestamp) : NaN;
