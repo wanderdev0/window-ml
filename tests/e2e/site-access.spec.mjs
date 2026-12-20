@@ -2262,7 +2262,7 @@ test.describe("@security ml.offerTools (page-offer-tools PR A)", () => {
     const nm = `e2e_${Math.random().toString(36).slice(2, 10)}`;
     const toolObj = { name: nm, description: `Describes ${nm}.`, parameters: { type: "object", properties: {} }, summary: `Summary of ${nm}.`, capabilities: [] };
     /** The run's stored pageTools, read out of the worker's local storage while the run is held in flight. */
-    const snapshotTools = (ext, hash) => ext.sw.evaluate(async (h) => (await chrome.storage.local.get(`ml_bgrun_${h}`))?.p?.pageTools ?? null, hash);
+    const snapshotTools = (ext, hash) => ext.sw.evaluate(async (h) => { const k = `ml_bgrun_${h}`; return (await chrome.storage.local.get(k))?.[k]?.p?.pageTools ?? null; }, hash);
     /** A model turn held open long enough to read the run's snapshot: a streamed pause mid-answer. */
     const heldScript = () => [{ content: "ok", emit: [{ kind: "answer", text: "o" }, { kind: "pause", ms: 3000 }, { kind: "answer", text: "k" }] }];
     /** Poll the worker's storage until the run's pageTools is there; returns the last value read. */
@@ -2320,14 +2320,17 @@ test.describe("@security ml.offerTools (page-offer-tools PR A)", () => {
             expect(await mlKeys(inner), "a same-origin iframe got a window.ml of its own").toBe("undefined");
             const viaParent = await inner.evaluate((t) => /** @type {any} */ (window).parent.ml.offerTools([t]), toolObj);
             expect(viaParent, "parent.ml.offerTools from a same-origin iframe").toEqual({ offered: 1 });
-            // A person's run on the tab reads the set the iframe offered through the top document's member.
+            // A person's run on the tab reads the set the iframe offered through the top document's member. The run is
+            // held at its click approval gate (the heldRun pattern) for the rest of the test: a model turn returns at
+            // once in this harness, so a pause inside it never holds the run open, and the run's stored snapshot is
+            // only readable while the run is in flight.
             const idx = await sessions(ext);
-            fake.setScript(heldScript());
+            fake.setScript([{ tool: "click", args: { selector: "#f" } }, { content: "ok" }]);
             const hash = await userStartsRun(ext, idx, same, "read the page");
+            await expect.poll(() => idx.status(hash), { timeout: 15000, message: "the run's gate" }).toBe("waiting");
             const pt = await pulled(ext, hash);
             expect(pt?.origin, "the run's pageTools origin").toBe(topOrigin);
             expect((pt?.tools ?? []).map((t) => t.name), "the run did not get the iframe's offer").toEqual([nm]);
-            await idx.settled(hash);
 
             // The cross-origin iframe: no window.ml at all, and the top document still holds nothing of its own.
             const cross = await open(ext, site.url("approved.test", `/frame?src=${encodeURIComponent(site.url("evil.test", "/inner"))}`));
