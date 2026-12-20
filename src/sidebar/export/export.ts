@@ -753,6 +753,7 @@ export const ASK_NOTE: Record<import("../../contract").AskState, string> = {
     unattended: "refused: nobody to ask in this run (never ran)",
     ended: "the turn ended while waiting (never ran)",
     limit: "refused: the step had asked too often (never ran)",
+    moved: "moved to its task when the cell detached; the answer, if any, is on the task's ask",
 };
 
 /**

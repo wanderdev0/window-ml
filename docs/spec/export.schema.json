@@ -3101,7 +3101,8 @@
                 "timeout",
                 "unattended",
                 "ended",
-                "limit"
+                "limit",
+                "moved"
               ]
             },
             {

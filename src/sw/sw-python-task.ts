@@ -8,6 +8,7 @@
 // task. A cancel is the cell's interrupt first and its sandbox's kill only when the interrupt does not land, and says
 // which; a Stop of the run cancels an attached cell the same way.
 
+import { moveStepAsks } from "./sw-asks";
 import { detachTask, firstLine, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, wakeLead, wakesOnFinish, type TaskRehydrator, type TaskOutcome, type TailAnswer, type TaskExecutor } from "./sw-tasks";
 import { cancelPyCell, heldPyResult, onPyCellStarted, PY_RESULT_LOST, tailPyCell } from "./sw-python";
 import { plainPyOutcome } from "./sw-python-late";
@@ -222,6 +223,8 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
                 tail: pyTail(o.cell),
                 tailAbsent: "", settled,
             } });
+            // What the cell is waiting on the person for goes on waiting as the task's, before the step's DONE.
+            if (o.seq !== undefined) moveStepAsks(o.runId, o.seq, task);
             holdKernel(o.runId, task, settled);
             o.onDetach?.(task);
             recordRunLog(o.runId, { subsystem: "python", kind: "detached", reason: o.expectMs !== null ? "expected" : "default", ms: leaseMs, detail: { ...(o.seq !== undefined ? { seq: o.seq } : {}), id: task, leaseMs, ...(o.expectMs !== null ? { expectMs: o.expectMs } : {}) } });
