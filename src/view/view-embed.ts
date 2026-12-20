@@ -14,11 +14,7 @@ import { viewId } from "./view-id";
 import { checkAgainst } from "./view-value";
 import { errorLine } from "./view-outline";
 import { renderView, type Drawn } from "./view-render";
-
-/** How many `| view:` embeds one answer draws as views; past it, each further one is drawn as plain output. Bounds what
- *  one answer costs to draw: each view draws at most `VIEW_MAX_ITEMS` items per iteration, about 800 elements for a
- *  list of links. PROVISIONAL, with its measurement in the spec's "Caps". */
-export const VIEW_EMBEDS_PER_ANSWER = 10;
+import { VIEW_EMBEDS_PER_ANSWER } from "./view-node";
 
 /** The longest reason a fallback line quotes from a check error, in UTF-16 code units: an error names key names, and a
  *  value's keys are a page's text. */

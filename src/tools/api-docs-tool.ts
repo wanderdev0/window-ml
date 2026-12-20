@@ -20,7 +20,8 @@ import { browserInfo } from "../util";
 import { errText } from "../dom/dom";
 import { runPipe, pipeHint, PIPE_REF } from "../pointers/text-pipe";
 import { toolDetailsSection } from "./tool-details";
-import { queryApiDocs, isDefaultQuery, withoutMembers, type ApiDocsQuery } from "./api-docs-query";
+import { queryApiDocs, isDefaultQuery, withoutMembers, type ApiDocsQuery, type EnvSection } from "./api-docs-query";
+import { VIEW_COMPONENTS, VIEW_DOCUMENTED } from "../view/view-node";
 import { hiddenMlMembers } from "../ml/ml-member-tools";
 import { secretsSectionInBuild, SECRETS_GLOSS } from "./secrets-docs-arm";
 import { DEFAULT_CONFIG, PANEL_LAYOUT, SETTING_PLACES, publicConfig } from "../contract/contract-config";
@@ -243,6 +244,25 @@ export function viewsSection(hasTool: (n: string) => boolean): string {
         "compile_view, or ml.view.compile in an exec. The language: agent_api_docs({ tool: \"compile_view\" })."].join("\n");
 }
 
+/** The gloss each `View component` section carries (never printed: the sections are unlisted). */
+export const VIEW_COMPONENT_GLOSS = "one component of the view language";
+
+/**
+ * The `View component <Name>` sections, one per documented component (PROVENANCE_TEMPLATES.md, slice 1), generated
+ * from the `doc` and `example` of its spec, for a run that has `compile_view`; none for one that does not. Served by
+ * search and pipe and deduplicated by name like every env section; left out of the default view's list, since
+ * compile_view's reference points at them with one search.
+ * @param hasTool whether the run has a tool by that name
+ * @returns one env section per documented component, in vocabulary order, or none without the tool
+ */
+export function viewComponentSections(hasTool: (n: string) => boolean): EnvSection[] {
+    if (!hasTool("compile_view")) return [];
+    return VIEW_DOCUMENTED.map((n) => {
+        const c = VIEW_COMPONENTS[n];
+        return { name: `View component ${n}`, body: `## View component ${n}\n${c.doc}\nExample: ${c.example}`, gloss: VIEW_COMPONENT_GLOSS, unlisted: true };
+    });
+}
+
 /**
  * The "sign-in prompts" section of agent_api_docs: the worked example for a detached call whose output asks the person to
  * sign in (a device-flow login), written once for every executor that detaches. Each detached text points here
@@ -364,6 +384,7 @@ export function apiDocsTool(define: typeof defineTool, src: DocsSource): MlTool 
                     { name: "Sign-in prompts", body: signInPromptsSection(), gloss: "how to show a sign-in prompt" },
                     // Only for a run that has compile_view: empty, so dropped, in one that does not.
                     { name: "Views", body: viewsSection((n) => !!ctx?.hasTool?.(n)), gloss: VIEWS_GLOSS },
+                    ...viewComponentSections((n) => !!ctx?.hasTool?.(n)),
                     // Only in a bench variant (secrets-docs-arm.ts): empty, so dropped, in what ships.
                     { name: "Secrets", body: secretsSectionInBuild(), gloss: SECRETS_GLOSS },
                 ].filter(e => e.body)

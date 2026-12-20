@@ -3,7 +3,8 @@
 // the bottom-of-answer Result / Feedback / Reused blocks. Extracted from app.tsx; sits above ./render-panel.
 import { withoutModelNotes } from "./model-notes";
 import { ViewDrawn, ViewFallback } from "./view-drawn";
-import { drawViewEmbed, findViewRecord, viewNotInSession, viewPastCap, VIEW_EMBEDS_PER_ANSWER, type EmbedDraw } from "../../view/view-embed";
+import { drawViewEmbed, findViewRecord, viewNotInSession, viewPastCap, type EmbedDraw } from "../../view/view-embed";
+import { VIEW_EMBEDS_PER_ANSWER } from "../../view/view-node";
 import type { ComponentChildren } from "preact";
 import { h } from "preact";
 import { useRef, useState } from "preact/hooks";

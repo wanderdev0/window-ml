@@ -930,7 +930,7 @@ taken in document order, the first parent's items before the second's. The rules
   some.
 - An array named from `data` inside an iteration is one place, drawn the same in every repetition.
 
-`VIEW_EMBEDS_PER_ANSWER` (`src/view/view-embed.ts`) bounds what one answer costs to draw: past 10 `| view:` embeds,
+`VIEW_EMBEDS_PER_ANSWER` (`src/view/view-node.ts`) bounds what one answer costs to draw: past 10 `| view:` embeds,
 each further one draws as plain output with a line saying so (`tests/sidebar-view-embed.test.js`). Measured on
 2026-12-19 (arm64, node 26, jsdom, a 200-item list of links, medians of 7): one embed is about 805 elements and 50 KB
 of HTML, 0.5 ms to check and render and about 4.5 ms to draw, all linear in the count; a 1,000-item value costs the

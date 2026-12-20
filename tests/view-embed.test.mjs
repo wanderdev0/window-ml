@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 const { splitAnswer, tokenIdsIn } = await import("../src/pointers/answer-tokens.ts");
 const { toolToken } = await import("../src/util.ts");
 const { viewId } = await import("../src/view/view-id.ts");
-const { findViewRecord, drawViewEmbed, viewNotInSession, viewPastCap, VIEW_EMBEDS_PER_ANSWER, VIEW_WHY_MAX_CHARS } = await import("../src/view/view-embed.ts");
+const { findViewRecord, drawViewEmbed, viewNotInSession, viewPastCap, VIEW_WHY_MAX_CHARS } = await import("../src/view/view-embed.ts");
+const { VIEW_EMBEDS_PER_ANSWER } = await import("../src/view/view-node.ts");
 const { withoutPageCuts, withoutPageWhy } = await import("../src/event-admission.ts");
 const { VIEW_DOCS_EXAMPLE } = await import("../src/tools/tool-details.ts");
 

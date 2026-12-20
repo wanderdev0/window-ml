@@ -95,7 +95,7 @@ test("a later output that does not fit, and a saved copy that is not one JSON va
 test("past VIEW_EMBEDS_PER_ANSWER, each further embed draws as plain output with the cap's line", async () => {
     const r = await record(2);
     const id = r.view.slice(6);
-    const { VIEW_EMBEDS_PER_ANSWER } = await import("../src/view/view-embed.ts");
+    const { VIEW_EMBEDS_PER_ANSWER } = await import("../src/view/view-node.ts");
     const n = VIEW_EMBEDS_PER_ANSWER + 2;
     const w = await viewRun(Array.from({ length: n }, (_, i) => `![h${i}](@tool:${OUT} | view:${id})`).join("\n\n"), { views: [r] });
     const a = answerEl(w);
