@@ -130,8 +130,8 @@ reported at all — the ruleset waits on it forever. Both look like "nothing ran
 status name tells them apart.
 
 **Do not run it in the foreground and wait.** Use `run_in_background: true` and carry on; the result
-arrives as a task notification. The e2e suite runs as three shards (`e2e (1/3)` … `e2e (3/3)`, each with 3 workers) plus an `e2e` job that is
-green only when all three are; a full run is about 6 minutes, the slowest shard still being the long pole.
+arrives as a task notification. The e2e suite runs as four shards (`e2e (1/4)` … `e2e (4/4)`, each with 3 workers) plus an `e2e` job that is
+green only when all four are; a full run is about 10 minutes, the slowest shard still being the long pole.
 
 **And having backgrounded it, do not then poll its output file.** `until [ -s "$OUT" ]; do sleep 20;
 done` is a foreground wait wearing a disguise, and it is the commoner mistake by far — it happens
@@ -202,8 +202,8 @@ the job's own work, and the arithmetic is written beside the caps in tests.yml. 
 | `unit (isolated bundle)` | `npm run typecheck` once + the tools' suites against injected-isolated.js |
 | `test (node 26)` | the gate over the unit work: green only when every unit shard and `unit (isolated bundle)` reported success (a failed, cancelled or skipped one fails it on a code change). Its own log says which result it saw |
 | `build` | that `dist/` still builds, and uploads a loadable extension |
-| `e2e (N/3)` | the built extension in a real Chromium — navigation, the SW lifecycle, layout, anything jsdom cannot represent. One third of the suite each (`--shard=N/3`); read the failing SHARD's log, not the `e2e` job's |
-| `e2e` | the three shards' verdict in one check: red if any shard was not green. Its own log only says which result it saw |
+| `e2e (N/4)` | the built extension in a real Chromium — navigation, the SW lifecycle, layout, anything jsdom cannot represent. One quarter of the suite each (`--shard=N/4`); read the failing SHARD's log, not the `e2e` job's |
+| `e2e` | the four shards' verdict in one check: red if any shard was not green. Its own log only says which result it saw |
 | `e2e-real-model` | non-blocking, on demand / nightly only — a free hosted model, never a gate |
 
 ## When an e2e shard fails: read what the page showed
