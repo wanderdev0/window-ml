@@ -159,8 +159,11 @@ def _ml_inside_run(_src, _g):
         _slot = _sys.modules["_ml_ctx_slot"] = _ty.ModuleType("_ml_ctx_slot")
     _slot.saved = (_flags, _traps)
     # The os subset writes two things outside the namespace: the working directory and the environment. A refused
-    # cell's are put back, so its approved rerun starts from what was there.
+    # cell's are put back, so its approved rerun starts from what was there. They are recorded in the slot before the
+    # run (CTX_HEAL) and cleared once the put-back is complete or the cell is kept, so a refusal cut short anywhere
+    # before that is put back by the next cell's wrapper.
     _cwd, _environ = _os.getcwd(), dict(_os.environ)
+    _slot.put_back = (_cwd, _environ)
     def _put_back():
         try:
             _os.chdir(_cwd)
@@ -169,6 +172,7 @@ def _ml_inside_run(_src, _g):
         for _k in [_k for _k in _os.environ if _k not in _environ]:
             del _os.environ[_k]
         _os.environ.update(_environ)
+        _slot.put_back = None
     try:
         try:
             _v = _rs.run_cell(_ml_trailing_return(_src), _ns, frozenset(${JSON.stringify(nodes)}))
@@ -194,6 +198,10 @@ def _ml_inside_run(_src, _g):
         _ml_not_in_dialect = _msg
         _put_back()
         return None
+    except BaseException:
+        # An ordinary error, or an interrupt of the run itself: the cell keeps what it changed, as a finished one does.
+        _slot.put_back = None
+        raise
     # A finished run's new bindings, and its value, must be DATA: a function, class or generator it made carries a body
     # the gate never ran, and a builtin it captured (f = open) is a call the gate refused, either of which a later
     # full-path cell would run ungated. Anything not shown to be data puts the cell outside, so it asks. The one
@@ -206,6 +214,7 @@ def _ml_inside_run(_src, _g):
         _ml_not_in_dialect = _bad
         _put_back()
         return None
+    _slot.put_back = None
     for _k, _x in _ns.items():
         if _keep(_k) and (_k not in _g or _g[_k] is not _x):
             _g[_k] = _x
@@ -224,6 +233,10 @@ def _ml_inside_run(_src, _g):
  * place, as does a record whose put-back raises. Keys are matched to the signals by identity, never by == or hash. With no
  * slot (the stock core, or a worker that never ran a cell inside) it does nothing. An interrupt during it
  * is the cell's error (the cell never runs), and the slot, still holding the record, is finished by the next cell's.
+ * First it finishes the same way a refused inside cell's put-back of the working directory and the environment
+ * (`put_back`, `(cwd, environ)`), recorded before the run and cleared once complete or once the cell is kept: a
+ * record of exactly `(str, {str: str})` is put back, any other is dropped, and so is one whose put-back raises (what it
+ * put back stays); a directory that is gone is skipped and the environment still put back.
  */
 export const CTX_HEAL = /* python */ `
 def _ml_ctx_heal():
@@ -231,6 +244,25 @@ def _ml_ctx_heal():
     _slot = _sys.modules.get("_ml_ctx_slot")
     if _slot is None:
         return
+    _pb = vars(_slot).get("put_back") if type(_slot) is _ty.ModuleType else None
+    if _pb is not None:
+        # Exactly (str, {str: str}), so nothing a full cell leaves there runs; any other record is dropped unread.
+        if (type(_pb) is tuple and len(_pb) == 2 and type(_pb[0]) is str and type(_pb[1]) is dict
+                and all(type(_k) is str and type(_v) is str for _k, _v in _pb[1].items())):
+            # A put-back that raises (a NUL, "A=B" or "" as a key: only a full cell writes one) is dropped with what
+            # it put back left in place, so it never wedges the cells after it; an interrupt leaves the record.
+            try:
+                import os as _os
+                try:
+                    _os.chdir(_pb[0])
+                except OSError:
+                    pass
+                for _k in [_k for _k in _os.environ if _k not in _pb[1]]:
+                    del _os.environ[_k]
+                _os.environ.update(_pb[1])
+            except Exception:
+                pass
+        _slot.put_back = None
     _saved = vars(_slot).get("saved") if type(_slot) is _ty.ModuleType else False
     if _saved is None:
         return

@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { splitAnswer, tokenIdsIn } = await import("../src/pointers/answer-tokens.ts");
+const { splitAnswer, tokenIdsIn, answerWithoutShown } = await import("../src/pointers/answer-tokens.ts");
 const { toolToken } = await import("../src/util.ts");
 const { viewId } = await import("../src/view/view-id.ts");
 const { findViewRecord, drawViewEmbed, viewNotInSession, viewPastCap, VIEW_WHY_MAX_CHARS } = await import("../src/view/view-embed.ts");
@@ -65,6 +65,48 @@ test("a view embed inside code is being explained, not drawn", () => {
     for (const md of ["`![x](@tool:" + H + " | view:" + v + ")`", "```\n![x](@tool:" + H + " | view:" + v + ")\n```"]) {
         assert.ok(splitAnswer(md).every((s) => s.kind === "prose"), md);
     }
+});
+
+// --- the grammar of the bare form `![caption](@view:<id>)`: an embed of a well-formed view id, or prose ---
+
+test("BARE: `![caption](@view:<id>)` is one embed token carrying the view and no output id; it names no output for the dedup", () => {
+    const v = hex(record(COMPILE_STEP));
+    const segs = splitAnswer(`Hotels:\n\n![the hotels](@view:${v})\n`);
+    const tok = segs.find((s) => s.kind === "token");
+    assert.deepEqual(tok, { kind: "token", embed: true, label: "the hotels", id: "", slot: "out", view: v, bare: true });
+    assert.deepEqual(segs.filter((s) => s.kind === "prose").map((s) => s.text), ["Hotels:\n\n", "\n"]);
+    assert.equal(tokenIdsIn(`![x](@view:${v})`).size, 0);
+    // Beside the pipe form, both are tokens, in order.
+    const both = splitAnswer(`![a](@view:${v}) and ![b](@tool:${H} | view:${v})`).filter((s) => s.kind === "token");
+    assert.deepEqual(both.map((t) => [t.bare ?? false, t.id, t.view]), [[true, "", v], [false, H, v]]);
+    // The answer-set dedup keeps a bare embed as written.
+    assert.equal(answerWithoutShown(`![a](@view:${v})`, `![b](@tool:${H})`, (id) => id), `![a](@view:${v})`);
+});
+
+test("BARE: every other spelling stays prose: the link form, a bad check character, a slot, a pipe, the mixed form, a short or long id, case", () => {
+    const v = hex(record(COMPILE_STEP));
+    const badCheck = v.slice(0, 6) + (v[6] === "0" ? "1" : "0");
+    const forms = [
+        `[link](@view:${v})`,
+        `![bad](@view:${badCheck})`,
+        `![slot](@view:${v}:out)`,
+        `![pipe](@view:${v} | raw)`,
+        `![mixed](@view:${v} | view:${v})`,
+        `![short](@view:${v.slice(0, 6)})`,
+        `![long](@view:${v}0)`,
+        `![case](@VIEW:${v})`,
+        `![space](@view: ${v})`,
+        `![lookalike](@viеw:${v})`,
+    ];
+    for (const md of forms) assert.ok(splitAnswer(md).every((s) => s.kind === "prose"), `stays prose: ${md}`);
+    // Positive control: the same id in the bare form is a token.
+    assert.ok(splitAnswer(`![ok](@view:${v})`).some((s) => s.kind === "token"));
+});
+
+test("BARE: inside a code span, a fence or a link's text the form is being mentioned, and stays prose", () => {
+    const v = hex(record(COMPILE_STEP));
+    for (const md of ["`![x](@view:" + v + ")`", "```\n![x](@view:" + v + ")\n```", `[see ![x](@view:${v}) here](https://example.com)`, `[![x](@view:${v})](https://example.com)`])
+        assert.ok(splitAnswer(md).every((s) => s.kind === "prose"), md);
 });
 
 // --- finding the view: the step's record, and only when the id is what it mints ---
@@ -263,4 +305,35 @@ test("the JSON export carries a step's views as recorded, and no `views` key on 
     const out = sessionToJson({ ...base, steps: [{ ...step, views: [r] }] });
     assert.deepEqual(JSON.parse(JSON.stringify(out)).session.steps[0].views, [r]);
     assert.doesNotMatch(JSON.stringify(sessionToJson({ ...base, steps: [step] })), /"views"/);
+});
+
+test("the JSON export of an exec step whose view draws from its Out copy keeps the result the model read, the cut", async () => {
+    await import("./stub-css.mjs");
+    const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
+    const { clipOut } = await import("../src/dom/dom.ts");
+    const value = JSON.stringify({ hotels: Array.from({ length: 12 }, (_, i) => ({ name: `Hotel ${i}`, price: i, url: `https://example.com/${i}` })) });
+    const cut = clipOut(value, 500);
+    const r = record(COMPILE_STEP);
+    const base = { hash: RUN, model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "done", config: { system: "s", tools: [] }, turns: [], task: "t" };
+    const steps = [{ step: 1, seq: HANDLE_STEP, tool: "exec", token: H, result: cut, renderOut: { type: "exec-out", value, valueSeen: 500 } }, { step: 2, seq: COMPILE_STEP, tool: "compile_view", result: "compiled", views: [r] }];
+    const out = JSON.parse(JSON.stringify(sessionToJson({ ...base, steps, answer: `![h](@view:${hex(r)})` })));
+    assert.ok(value.length > 500 && cut.length < value.length);
+    assert.equal(out.session.steps[0].result, cut, "the model's copy, unchanged");
+});
+
+test("the Markdown export draws a bare `@view:` embed as the output its record names, and says so for an id the run did not mint", async () => {
+    await import("./stub-css.mjs");
+    const { serializeSession } = await import("../src/sidebar/export/export.ts");
+    const r = record(COMPILE_STEP);
+    const forged = toolToken("forged", 3);
+    const base = { hash: RUN, model: "m", tag: "session", kind: "agent", createdTs: 1, lastTs: 2, status: "done", config: { system: "s", tools: [] }, turns: [], task: "t" };
+    const steps = [{ step: 1, seq: HANDLE_STEP, tool: "fetch_url", token: H, result: JSON.stringify(VALUE) }, { step: 2, seq: COMPILE_STEP, tool: "compile_view", result: "compiled", views: [r] }];
+    const { md } = serializeSession({ ...base, steps, summary: `Here:\n\n![h](@view:${hex(r)})\n\n![f](@view:${forged})` });
+    assert.match(md, /Ambra/, "the record's output is exported");
+    assert.ok(md.includes(`⟨${viewNotInSession(forged)}⟩`), "the forged id is named as not in this session");
+    assert.ok(!md.includes("⟨unresolved @tool:⟩"), "no empty unresolved citation");
+    // A session keyed `runtime:hash`: the record is found under the run's own hash, the part after the last colon.
+    const prefixed = serializeSession({ ...base, hash: `local:${RUN}`, steps, summary: `Here:\n\n![h](@view:${hex(r)})` }).md;
+    assert.match(prefixed, /Ambra/, "the record's output is exported under a prefixed session key");
+    assert.ok(!prefixed.includes("is not in this session"));
 });

@@ -181,6 +181,22 @@ test("the reference points at the sections by the search they answer, and the ca
     assert.equal(VIEW_DOCUMENTED.filter((n) => all.includes(`## View component ${n}`)).length, 6, "the search it names finds all six");
 });
 
+// --- a tool asked for as a member: pointed at its own reference ---
+
+test("MEMBERS REDIRECT: `members: [\"compile_view\"]` in a run that has it names the tool's reference; a tool the run lacks is still Not found", async () => {
+    const t = docs();
+    const held = await t.run({ members: ["compile_view"] }, ctx(WITH));
+    assert.ok(held.includes('> compile_view is a tool, not an ml member: agent_api_docs({ tool: "compile_view" })'), held);
+    assert.ok(!held.includes("Not found"), held);
+    const lacking = await t.run({ members: ["compile_view"] }, ctx(WITHOUT));
+    assert.match(lacking, /> Not found: compile_view\./);
+    assert.ok(!lacking.includes("is a tool, not an ml member"));
+    // Any tool of the run, by its name, with the name in both places; a real member beside it is still expanded.
+    const both = await t.run({ members: ["agent_api_docs", "fetch"] }, ctx(WITH));
+    assert.ok(both.includes('> agent_api_docs is a tool, not an ml member: agent_api_docs({ tool: "agent_api_docs" })'));
+    assert.ok(both.includes("## `ml.fetch`"), "the member is expanded as before");
+});
+
 // --- Image: not in the language at this head ---
 
 test("no model-read view text names Image or src: the reference, the Views section, its gloss, the six sections, the tool's own texts", () => {

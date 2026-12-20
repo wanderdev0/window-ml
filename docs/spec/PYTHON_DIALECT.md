@@ -485,6 +485,12 @@ put-back of its flags and traps is recorded in a private slot no cell inside can
 cell's wrapper before any of that cell's code runs. A Python snapshot or image of the interpreter, when one is built,
 is taken only while that slot is empty.
 
+**A refused inside cell's working directory and environment never reach the next cell, whatever interrupts the
+cell.** They are recorded in the decimal context's slot (`sys.modules["_ml_ctx_slot"]`) before the cell runs and cleared once they are put back or the cell is
+kept (it finished, or it raised an ordinary error); the next cell's wrapper, full or inside, the approved rerun
+included, finishes a put-back it finds recorded before any of that cell's code runs. A Python snapshot or image of the
+interpreter, when one is built, is taken only while both records are empty.
+
 **JS values reach Python the same way.** No `vars` parameter: `ml.state` read from Python through the callback, by
 copy, is the bridge, and a value too large to copy crosses as a pointer. One rule for every crossing: JSON or Arrow by
 copy, or a pointer, never a proxy. The run's namespace, seen from the worker, is a map from name to HANDLE, each pointing
