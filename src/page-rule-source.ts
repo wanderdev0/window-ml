@@ -12,6 +12,9 @@ export interface PolicyDraft { consumer: "page"; effect: "allow"; source: string
 /** A string as a source literal: `JSON.stringify`, so a quote, a backslash or a line break is escaped and nothing the page chose ends the literal. A character the policy dialect does not read back from the escape JSON writes for it (a control character) is caught by {@link pageRuleSource}'s own check, which then gives no source. */
 const literal = (s: string): string => JSON.stringify(s);
 
+/** A character that breaks or hides a line in a source the person must read: a C0 control (a newline included), DEL, a C1 control, U+2028 and U+2029. A literal holding one gets no generated source. */
+const BREAKS_A_LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
 /** Whether a string is an origin as the browser writes one: a scheme, a host and a port, with no path, query, user or opaque `null`. */
 function isOrigin(s: unknown): s is string {
     if (typeof s !== "string" || s === "null") return false;
@@ -30,6 +33,7 @@ const probe = (origin: string, tool: string, descriptor: string): Record<string,
  */
 export function pageRuleSource(rule: Partial<PageRule> | null | undefined): string | null {
     const { origin, tool, descriptor } = rule ?? {};
+    if ([origin, tool, descriptor].some((v) => typeof v === "string" && BREAKS_A_LINE.test(v))) return null;
     if (!isOrigin(origin) || typeof tool !== "string" || !tool || typeof descriptor !== "string" || !/^[0-9a-f]{64}$/.test(descriptor)) return null;
     const source = `(c) => c.kind === "page" && c.origin === ${literal(origin)} && c.tool === ${literal(tool)} && c.descriptor === ${literal(descriptor)}`;
     if (source.length > POLICY_SOURCE_MAX) return null;
