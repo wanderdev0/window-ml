@@ -131,8 +131,8 @@ test("the warnings name each runner, writing, network and path flag the tree lea
     // A flag excluded by the tree is not warned about.
     const noC = kinds('(c) => c.argv[0] === "git" && !c.argv.some((a) => a.startsWith("-c"))');
     assert.ok(!has(noC, "runner", "-c"), "git -c is excluded");
-    // A program no manifest knows has no flags to warn about, only its paths.
-    assert.deepEqual(kinds('(c) => c.argv[0] === "nosuchprog" && c.paths.every((p) => p.inRoot && !p.secret) && c.cwd.inRoot'), []);
+    // A program no manifest knows has no flags to warn about: the one warning says its effects are unannotated.
+    assert.deepEqual(kinds('(c) => c.argv[0] === "nosuchprog" && c.paths.every((p) => p.inRoot && !p.secret) && c.cwd.inRoot'), [{ kind: "unannotated", program: "nosuchprog" }]);
 });
 
 test("the warnings carry only the manifest's flag names and the tree's own program constants", () => {
