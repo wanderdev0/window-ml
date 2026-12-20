@@ -296,3 +296,14 @@ export interface PkgRow {
 export type PkgCard =
     | { ok: true; files: PkgRow[]; loaded: string[]; totalBytes: number }
     | { ok: false; reason: VerdictReason; at: string };
+
+/**
+ * The fuller copy of a python or exec Out render that an `@tool:` pointer keeps beside the model's clipped result:
+ * `capture`, else `stdout`, else an exec's returned `value`. The one precedence the pointer's store and a view embed's
+ * draw both read, so a view compiled over a pointer is checked against the same text when it is drawn.
+ * @param r the step's Out render
+ * @returns the fuller copy, or undefined when the render has none
+ */
+export function fullerOutCopy(r: RenderDescriptor | undefined): string | undefined {
+    return (r?.type === "python-out" || r?.type === "exec-out") ? (r.capture ?? r.stdout ?? (r.type === "exec-out" ? r.value : undefined)) : undefined;
+}

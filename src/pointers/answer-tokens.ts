@@ -18,7 +18,7 @@ import { TOKEN_HEX_SRC, TOOL_NAME_SRC, isTokenShape, isTokenValid } from "./toke
 
 export type AnswerSegment =
     | { kind: "prose"; text: string }
-    | { kind: "token"; embed: boolean; label: string; id: string; slot: "in" | "out"; fmt?: string; view?: string };
+    | { kind: "token"; embed: boolean; label: string; id: string; slot: "in" | "out"; fmt?: string; view?: string; bare?: true };
 
 // The shape treated as a token: an OPTIONAL leading `!` (embed) + `[label](@tool:<id>[:in|:out][ | <fmt>])`. The id
 // is EITHER a 6-hex minted token (util.toolToken) OR a TOOL-NAME ALIAS (`python_exec`, `exec`, …) the model wrote
@@ -30,11 +30,16 @@ export type AnswerSegment =
 // The cast is one lowercase word, or `view:<id>` naming a compiled view (docs/spec/PROVENANCE_TEMPLATES.md,
 // "Applying a compiled view"): a view id has a pointer id's shape, and the form counts only as an EMBED of an
 // output by its minted id (`![caption](@tool:<id> | view:<id>)`). Any other spelling of it stays prose.
-const tokenLinkRe = (): RegExp => new RegExp(`(!?)\\[([^\\]]*)\\]\\(@tool:(${TOKEN_HEX_SRC}|${TOOL_NAME_SRC})(?::(in|out))?(?:\\s*\\|\\s*(?:view:(${TOKEN_HEX_SRC})|([a-z][a-z0-9]*)))?\\)`, "g");
+// The BARE view form `![caption](@view:<id>)` (group 7) names a compiled view alone: the surface finds the view's record
+// in this run and draws it over the output the record names (a segment with `bare`, and no `id` of its own). Only as
+// an embed, with a well-formed id and nothing after it; the link form, a pipe or a slot stays prose.
+const tokenLinkRe = (): RegExp => new RegExp(`(!?)\\[([^\\]]*)\\]\\((?:@tool:(${TOKEN_HEX_SRC}|${TOOL_NAME_SRC})(?::(in|out))?(?:\\s*\\|\\s*(?:view:(${TOKEN_HEX_SRC})|([a-z][a-z0-9]*)))?|@view:(${TOKEN_HEX_SRC}))\\)`, "g");
 const isHex6 = (s: string): boolean => isTokenShape(s);
 /** Whether a match wrote `| view:` in a form that is not a view embed, and so is no token at all. */
 const badViewForm = (m: RegExpMatchArray): boolean =>
     m[5] !== undefined && (m[1] !== "!" || m[4] === "in" || !isHex6(m[3]) || !isTokenValid(m[5]));
+/** Whether a match is the bare view form written as one: an embed with a well-formed view id. */
+const bareView = (m: RegExpMatchArray): boolean => m[7] !== undefined && m[1] === "!" && isTokenValid(m[7]);
 
 /** The character ranges of markdown CODE — fenced blocks and inline `` ` `` spans.
  *
@@ -94,7 +99,16 @@ export function splitAnswer(md: string, isAlias?: (name: string) => boolean): An
     const code = codeRanges(md);
     let last = 0;
     for (const m of md.matchAll(tokenLinkRe())) {
-        const [full, bang, label, id, slot, view, fmt] = m;
+        const [full, bang, label, id, slot, view, fmt, bare] = m;
+        const at = m.index ?? 0;
+        if (bare !== undefined) {
+            // The bare form: an embed of a well-formed view id, outside code, or prose.
+            if (!bareView(m) || inCode(code, at)) continue;
+            if (at > last) out.push({ kind: "prose", text: md.slice(last, at) });
+            out.push({ kind: "token", embed: true, label: label || "", id: "", slot: "out", view: bare, bare: true });
+            last = at + full.length;
+            continue;
+        }
         // A view embed names the output by its minted id, as an embed of its result, and the view by a well-formed id:
         // anything else written with `| view:` is not a token (an alias, `:in`, the link form, a bad check character).
         if (badViewForm(m)) continue;
@@ -102,8 +116,7 @@ export function splitAnswer(md: string, isAlias?: (name: string) => boolean): An
         // whole span as ordinary markdown (don't advance `last`, so it flows into the surrounding prose verbatim).
         if (!isHex6(id) && !(isAlias?.(id))) continue;
         // Inside code it is being explained, not cited. Same non-advance of `last`, so it stays verbatim.
-        if (inCode(code, m.index ?? 0)) continue;
-        const at = m.index ?? 0;
+        if (inCode(code, at)) continue;
         if (at > last) out.push({ kind: "prose", text: md.slice(last, at) });
         out.push({ kind: "token", embed: bang === "!", label: label || "", id, slot: (slot as "in" | "out") || "out", ...(fmt ? { fmt } : {}), ...(view ? { view } : {}) });
         last = at + full.length;
@@ -125,7 +138,8 @@ export function tokenIdsIn(md: string): Set<string> {
     const code = codeRanges(md || "");
     // Same code exclusion as `splitAnswer`, or a citation that is only MENTIONED would still dedup the
     // bottom-of-answer render — removing an output on the strength of a mention that never showed it.
-    for (const m of (md || "").matchAll(tokenLinkRe())) if (!inCode(code, m.index ?? 0) && !badViewForm(m)) ids.add(m[3]);
+    // The bare view form names no output id of its own: its record does, and only the surface reads records.
+    for (const m of (md || "").matchAll(tokenLinkRe())) if (m[3] !== undefined && !inCode(code, m.index ?? 0) && !badViewForm(m)) ids.add(m[3]);
     return ids;
 }
 
@@ -180,10 +194,10 @@ export function answerWithoutShown(
     if (!shown.size) return answerMd;
     return splitAnswer(answerMd, isAlias)
         .filter(seg => {
-            if (seg.kind !== "token") return true;
+            if (seg.kind !== "token" || seg.bare) return true;
             const step = resolve(seg.id);
             return step == null || !shown.has(step);
         })
-        .map(seg => (seg.kind === "prose" ? seg.text : `${seg.embed ? "!" : ""}[${seg.label}](@tool:${seg.id}:${seg.slot}${seg.view ? ` | view:${seg.view}` : seg.fmt ? ` | ${seg.fmt}` : ""})`))
+        .map(seg => (seg.kind === "prose" ? seg.text : seg.bare ? `![${seg.label}](@view:${seg.view})` : `${seg.embed ? "!" : ""}[${seg.label}](@tool:${seg.id}:${seg.slot}${seg.view ? ` | view:${seg.view}` : seg.fmt ? ` | ${seg.fmt}` : ""})`))
         .join("");
 }
