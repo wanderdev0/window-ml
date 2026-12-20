@@ -501,7 +501,9 @@ session's counts: "1 task" or "N tasks" while any runs (`background.running`), w
 or "N results waiting" when none runs and results wait to be read (`background.waiting`). The count is this session's;
 the rail's button keeps the runtime's sum. A click opens the session's information overlay on its Tasks tab, the
 overlay every surface already has (`SessionSummaryDialog`, opened as the row menu's Summary item opens it); no new
-overlay. A surface with no `tasks` member draws no pill: the phone, and the web build's host. No new colours or icons.
+overlay. A surface with no `tasks` member draws no pill: the phone and the hub client. The web build's demo host
+(`web.tsx`, `demoHost`) may carry a fixture `tasks` member, `taskTail` included, for developing and testing the list; the
+hub client and any non-demo web host carry no `tasks` member and no `taskTail`. No new colours or icons.
 
 **One row, two places.** The Tasks tab and the `#/tasks` page draw the same row (`TaskRowView`) with the same Stop; the
 detail below is part of that row, so both have it. There is one row implementation. `#/tasks` stays the full page across
@@ -543,8 +545,8 @@ and in an ended result arrives faked; a read leaves `waiting`, the read mark, th
 were; the poll stops on close, on hide and on the task's end; no address opens a detail; gallery entries (the pill's
 states, a detail running, ended and absent); one e2e in `tests/e2e/chat-tasks.spec.mjs` (pill, overlay, detail with a
 fake `ml.sh` task's lines arriving). e4's rows: a page-sent `TASK_TAIL` from an approved and an unapproved origin and from a
-tab-hosted sender is refused; a hub or remote command cannot reach it; the web build has no `TASK_TAIL` and no pill; the
-mismatched triple; no side effect; a covered run's task follows the feed's privacy rule.
+tab-hosted sender is refused; a hub or remote command cannot reach it; the web bundle has no `TASK_TAIL` message and the hub client draws no
+pill; the mismatched triple; no side effect; a covered run's task follows the feed's privacy rule.
 
 **Not in this page.** The Python kernel's row and stopping the kernel (the async lane's step 5); the link text
 `prompts.ts` gives the model for a task; hub tasks; the task mark opening the summary's tasks tab (`SESSION_SUMMARY.md`,
