@@ -487,16 +487,17 @@ test("with no completed run in the first page, the completed-only list is read; 
     assert.equal(m.ciVsMain(R, ["e2e"], none).detail, "main has no completed `tests` run to compare with");
 });
 
-test("a job cancelled on main is not red on main: it is its own item, with no rerun advice", () => {
+test("a job cancelled on main is not red on main: it is its own item, with no rerun advice; one timed out is red", () => {
     const gh = fakeGh({
         [RUNS]: { workflow_runs: [mrun(10, C, "completed", "failure", "2026-01-02")] },
-        [`repos/${R}/actions/runs/10/jobs`]: { jobs: [{ name: "e2e", status: "completed", conclusion: "cancelled" }, { name: "unit", status: "completed", conclusion: "failure" }] },
+        [`repos/${R}/actions/runs/10/jobs`]: { jobs: [{ name: "e2e", status: "completed", conclusion: "cancelled" }, { name: "unit", status: "completed", conclusion: "failure" }, { name: "python", status: "completed", conclusion: "timed_out" }] },
     });
-    const c = m.ciVsMain(R, ["e2e", "unit"], gh);
-    assert.equal(c.detail, "1 of 2 failed job(s) also red on main at cccccccc");
+    const c = m.ciVsMain(R, ["e2e", "unit", "python"], gh);
+    assert.equal(c.detail, "2 of 3 failed job(s) also red on main at cccccccc");
     assert.equal(c.items[0], "e2e: cancelled on main at cccccccc: main's run does not say whether it fails there");
     assert.ok(!/rerun/.test(c.items[0]));
     assert.match(c.items[1], /^unit: also red on main at cccccccc/);
+    assert.match(c.items[2], /^python: also red on main at cccccccc/);
 });
 
 // --- CI vs main: main's run against the PR's merge base ---
