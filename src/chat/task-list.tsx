@@ -7,6 +7,7 @@
 // link. A link here only opens a view; only Stop and Stop all cancel, and only on a click.
 
 import { signal } from "@preact/signals";
+import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { SessionKey, SessionSummary } from "../session/session-host";
 import { services } from "../sidebar/services";
@@ -14,14 +15,14 @@ import { cursorTipOn, cursorTipPlain, Dot, Stamp } from "../sidebar/ui-kit";
 import { fmtDur } from "../sidebar/timestamps";
 import { truncate } from "../sidebar/format";
 import { Dialog } from "../sidebar/dialog";
-import { IconDevice, IconStop } from "../sidebar/icons";
+import { IconChevron, IconDevice, IconStop } from "../sidebar/icons";
 import type { ChatStore } from "./chat-store";
 import { mainView, openSession as showSession, useEscapeCloses } from "./nav";
 import { SheetHead } from "./settings-page";
 import {
     filterTasks, groupTasks, LIFETIME_WORDS, NOT_CONFIRMED, OTHER_RUNTIMES, otherRuntimeTasks,
     stillRunning, STOP_COST_WORDS, stopAllPlan, stopAllReport, stopAllWords, TASK_STATUSES, taskDot,
-    taskElapsedMs, taskOwnerText, taskStatusText, taskToolName, type StopAllPlan, type TaskStatusName,
+    taskElapsedMs, taskOwnerText, taskStatusText, taskToolName, tasksPillWords, type StopAllPlan, type TaskStatusName,
 } from "./task-rows";
 import { type TaskFeed, type TaskRow } from "../contract/contract-debug";
 
@@ -109,10 +110,25 @@ const rowKey = (r: Pick<TaskRow, "owner" | "id">) => `${r.owner.session}\n${r.ow
  * One background task as a row: its tool, what it runs, where it stands, when it started and for how long, which run and
  * step it belongs to, and Stop while it runs.
  * @gallery {"row":{"id":"t3","kind":"sh","lifetime":"survives","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000}
+ * @gallery detail running, text {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "text", "text": "> app@1.4.0 build\n> vite build\nvite v5.4.2 building for production...\ntransforming (212) src/main.tsx\n✓ 214 modules transformed.\nrendering chunks...\ndist/index.html                   0.46 kB │ gzip:  0.30 kB\ndist/assets/index-Bq3x9.css      11.82 kB │ gzip:  3.02 kB\ndist/assets/vendor-Ck2d1.js     142.07 kB │ gzip: 45.88 kB\ndist/assets/index-D81fa.js      318.55 kB │ gzip: 98.40 kB\ncomputing gzip size...\nbuilt in 4.91s\nwatching for file changes...\nchange detected: src/App.tsx\nrebuilt in 0.38s"}}
+ * @gallery detail done, exit 0 {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"done","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"end":{"ms":1795100061000,"code":0},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "text", "text": "> app@1.4.0 build\n> vite build\nvite v5.4.2 building for production...\ntransforming (212) src/main.tsx\n✓ 214 modules transformed.\nrendering chunks...\ndist/index.html                   0.46 kB │ gzip:  0.30 kB\ndist/assets/index-Bq3x9.css      11.82 kB │ gzip:  3.02 kB\ndist/assets/vendor-Ck2d1.js     142.07 kB │ gzip: 45.88 kB\ndist/assets/index-D81fa.js      318.55 kB │ gzip: 98.40 kB\ncomputing gzip size...\nbuilt in 4.91s\nwatching for file changes...\nchange detected: src/App.tsx\nrebuilt in 0.38s"}}
+ * @gallery detail failed, exit 2 {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"failed","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"end":{"ms":1795100008000,"code":2},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "text", "text": "> app@1.4.0 build\n> vite build\nerror during build:\nError: Could not resolve \"./Missing\" from \"src/App.tsx\"\n    at error (node_modules/rollup/dist/shared/rollup.js:2010:30)\nnpm ERR! Lifecycle script `build` failed with error: exit 2"}}
+ * @gallery detail absent {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "absent", "sentence": "No output yet: the task has printed nothing."}}
+ * @gallery detail loading {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "loading"}}
+ * @gallery detail error, retrying {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "error", "retrying": true}}
+ * @gallery detail error, final {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"done","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"end":{"ms":1795100061000,"code":0},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "error", "retrying": false}}
+ * @gallery detail waiting {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"done","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"end":{"ms":1795100061000,"code":0},"waiting":true,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "text", "text": "> app@1.4.0 build\n> vite build\nvite v5.4.2 building for production...\ntransforming (212) src/main.tsx\n✓ 214 modules transformed.\nrendering chunks...\ndist/index.html                   0.46 kB │ gzip:  0.30 kB\ndist/assets/index-Bq3x9.css      11.82 kB │ gzip:  3.02 kB\ndist/assets/vendor-Ck2d1.js     142.07 kB │ gzip: 45.88 kB\ndist/assets/index-D81fa.js      318.55 kB │ gzip: 98.40 kB\ncomputing gzip size...\nbuilt in 4.91s\nwatching for file changes...\nchange detected: src/App.tsx\nrebuilt in 0.38s"}}
+ * @gallery closed, with a toggle {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":false}
  * @group chat
  */
-export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, onStop, onOpenSession }: {
+export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, onStop, onOpenSession, open = false, onToggle, output }: {
     row: TaskRow; now: number; skewMs?: number; unconfirmed?: boolean;
+    /** the detail below the row is open; drawn only with `onToggle` */
+    open?: boolean;
+    /** opens or closes the detail; absent, the row has no disclosure and no detail */
+    onToggle?: () => void;
+    /** what the detail's output box says; absent, it reads as loading */
+    output?: TaskOutputState;
     onStop?: (r: TaskRow) => void;
     /** opens the owning session; absent where the session is not listed (a link opens only a listed one) */
     onOpenSession?: () => void;
@@ -122,7 +138,11 @@ export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, onStop,
     const tool = taskToolName(r.kind);
     const owner = taskOwnerText(r.owner);
     return (
-        <li class={`task-row st-${r.status}`} data-task={r.id}>
+        <li class={`task-row st-${r.status}${onToggle && open ? " task-open" : ""}`} data-task={r.id}>
+            {onToggle
+                ? <button type="button" class={`tt hbtn task-disc${open ? " open" : ""}`} aria-expanded={open} aria-label={open ? TASK_HIDE_OUTPUT : TASK_SHOW_OUTPUT}
+                    {...(open ? cursorTipOn("Hide this task's output") : cursorTipOn("Show this task's output"))} onClick={onToggle}><IconChevron /></button>
+                : null}
             <Dot status={dot.status} warn={dot.warn} />
             <span class="task-tool" {...cursorTipPlain(LIFETIME_WORDS[r.lifetime])}>{tool}</span>
             {/* MODEL-WRITTEN: a text node, never HTML or a link (task-rows.ts, `summary`). */}
@@ -140,7 +160,72 @@ export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, onStop,
                 ? <button type="button" class="tt hbtn task-stop" aria-label={`Stop ${tool}`} aria-description={STOP_COST_WORDS[r.stopCost]}
                     {...cursorTipPlain(`Stop. ${STOP_COST_WORDS[r.stopCost]}`)} onClick={() => onStop(row)}><IconStop /></button>
                 : null}
+            {onToggle && open ? <TaskDetail row={r} now={now} skewMs={skewMs} output={output ?? { kind: "loading" }} /> : null}
         </li>
+    );
+}
+
+/** The disclosure's tip and name on a closed row. */
+const TASK_SHOW_OUTPUT = "Show this task's output";
+/** The disclosure's tip and name on an open row. */
+const TASK_HIDE_OUTPUT = "Hide this task's output";
+
+/** What a task's output box holds: still being read, the text, the executor's own sentence for no text, or a failed read. */
+export type TaskOutputState =
+    | { kind: "loading" }
+    | { kind: "text"; text: string }
+    | { kind: "absent"; sentence: string }
+    | { kind: "error"; retrying: boolean };
+
+/** The output box's words for the states that carry none of their own. */
+const OUTPUT_WORDS = { loading: "Reading output…", errorRetrying: "Could not read the output; trying again.", error: "Could not read the output." };
+
+/**
+ * A task's detail, under its row: the row's fields with labels, then its output, never an empty box. Labels are ours;
+ * everything that came from outside (output, the absent sentence, the run's words) is a text node, never markup.
+ */
+function TaskDetail({ row: r, now, skewMs, output }: { row: TaskRow; now: number; skewMs: number; output: TaskOutputState }) {
+    const running = r.status === "running";
+    const field = (label: string, value: ComponentChildren) => <><dt>{label}</dt><dd>{value}</dd></>;
+    return (
+        <div class="task-detail">
+            <dl class="task-fields">
+                {field("Started", <Stamp ts={r.startedMs + skewMs} />)}
+                {field(running ? "Elapsed" : "Ran for", fmtDur(taskElapsedMs(r, now, skewMs)))}
+                {field("Run", taskOwnerText(r.owner))}
+                {field("Lifetime", LIFETIME_WORDS[r.lifetime])}
+                {running ? field("If stopped", STOP_COST_WORDS[r.stopCost]) : null}
+                {r.end && r.end.code != null ? field("Exit code", String(r.end.code)) : null}
+            </dl>
+            {r.waiting ? <span class="task-mark task-waiting">Result not read yet</span> : null}
+            <h4 class="task-detail-h">Output</h4>
+            {output.kind === "text"
+                ? <pre class="task-out">{output.text}</pre>
+                : <p class="task-out task-out-note">{output.kind === "loading" ? OUTPUT_WORDS.loading
+                    : output.kind === "absent" ? output.sentence
+                    : output.retrying ? OUTPUT_WORDS.errorRetrying : OUTPUT_WORDS.error}</p>}
+        </div>
+    );
+}
+
+/**
+ * The tasks pill, as the composer's tools row draws it: this session's background count in words (`tasksPillWords`) with
+ * the status dot while any runs. Nothing when the session has neither running nor waiting tasks. A click calls `onOpen`.
+ * @gallery 1 task {"running":1,"waiting":0}
+ * @gallery 3 tasks {"running":3,"waiting":0}
+ * @gallery 1 result waiting {"running":0,"waiting":1}
+ * @gallery 2 results waiting {"running":0,"waiting":2}
+ * @gallery running beats waiting {"running":2,"waiting":4}
+ * @group chat
+ */
+export function TasksPill({ running, waiting, onOpen }: { running: number; waiting: number; onOpen: () => void }) {
+    const w = tasksPillWords({ running, waiting });
+    if (!w) return null;
+    return (
+        <button type="button" class="tp-pill tasks-pill" onClick={onOpen}>
+            {w.running ? <Dot status="pending" /> : null}
+            <span class="tp-pill-text">{w.text}</span>
+        </button>
     );
 }
 
