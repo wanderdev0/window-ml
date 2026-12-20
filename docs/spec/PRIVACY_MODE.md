@@ -252,27 +252,28 @@ client, and the saved row is stored. Judged by the worker's own switch at the mo
   no address: the row of a worker-hosted run on that tab names no current page, and reads "address not known", as a move
   onto a covered tab already does (`onTab` with an empty page). A switch that cannot be read counts as covered.
 - **A tab that becomes covered** (each change of the switch, `onPrivacyChange`): every session on it, worker-hosted or
-  page-hosted, by its row's tab or the tab the index binds it to, loses `page.url`, `page.title` and `currentPage` (`SessionIndex.withholdPages`); the
-  row keeps its tab. The new row is sent, so every client's copy, a hub client's included, is replaced, and a saved row
-  is rewritten. With "this tab", a row whose page or current page is a URL the switch holds (by hash) is cleared too,
-  whatever tab it names. With "all tabs", only rows on a tab are cleared. A stated limit: a row with no tab keeps the
-  page it started on, which does not mean that page is covered.
-- **Nothing comes back** when the cover ends: the row names no page until the next navigation report names one.
-- **The URLs taken out of a row** stay in worker memory only (`withheld`), as pages the run is recorded at for
-  `runCovered` (above, rule 2), so clearing the row does not uncover the run; a move clears them.
-- **A restarted worker** clears every restored row that names a covered page before it lists any (what the code before
-  this stored included), and rewrites it.
+  page-hosted, by its row's tab or the tab the index binds it to, is sent with no `page.url`, `page.title` or
+  `currentPage` in every row that leaves the worker, for as long as the switch covers it (`RowsMask`, rows-latch.ts);
+  the row keeps its tab. Every row is sent again at once, so every client's copy, a hub client's included, is
+  replaced. With "this tab", so is a row whose page or current page is a URL the switch holds (by hash), whatever tab
+  it names. With "all tabs", so is every row, on a tab or not. Nothing stored changes: the index and the saved row keep
+  the page, so the run's own judge (`runCovered`, above, rule 2) still reads where the run was.
+- **When the cover ends**, every row is sent again naming its page. A page a covered tab moved to while covered was
+  never recorded (above), and a row an older version of the extension rewrote stays with no page.
+- **A restarted worker** lists no row naming a page until its start pass has judged the switch over the rows it
+  restored. Nothing stored is rewritten. A switch that cannot be read counts as "all tabs", so every row is sent with no page.
 - **While a pass is running, no row names a page** (`rows-latch.ts`): from each change of the switch, and from a worker's
-  start, until the pass begun last has withheld the covered rows, every row that leaves the worker (a panel's snapshot,
+  start, until the pass begun last has judged the covered rows, every row that leaves the worker (a panel's snapshot,
   a push, the hub's list and its publisher, `sessions.list`, bring-here, a resume note, an archive move) has the shape a
-  withheld row has, and setting the latch sends every row again so. A pass that fails leaves it so until a later trigger's
+  hidden row has, and setting the latch sends every row again so. A pass that fails leaves it so until a later trigger's
   pass ends well. A person sees every row as "address not known" for that time, about one frame at the index's 300 rows.
 - **An archived row** (the session archive, `archived-rows.ts`) is judged by the switch as it stands each time it is
   read, as a row with no tab is: with "this tab", a row whose page or current page is a URL the switch holds (by hash)
   is listed naming no page, and a search leaves it out, row and snippet, so no word it holds finds it. With "all tabs",
-  as for a live row with no tab, an archived row keeps the page it names. A session brought back from the archive (an
-  unarchive, a resume of an archived session) is judged by a pass before its row is sent. The archive's own record is
-  not rewritten.
+  so is every archived row that names a page. A session brought back from the archive (an unarchive, a resume of an
+  archived session) is judged by a pass before its row is sent. The archive's own record is not rewritten. A stated
+  limit: an archived row is judged by the URL it names, so a row hidden only because its tab was covered, naming a page
+  the switch does not hold, names that page once archived, after the next pass.
 - **Not changed, a stated limit:** a saved session's events keep its start event (`pageUrl`, `pageTitle`), and a held
   run's snapshot (`ml_bgrun_*`) keeps `p.pageUrl`. These were recorded before the cover; when the tab is covered while
   still on that page (the one the run started on, or the one a held run last moved to), they name the covered page, in

@@ -1,8 +1,8 @@
 // privacy-archived-rows-sw.test.mjs — privacy mode over the session ARCHIVE (docs/spec/PRIVACY_MODE.md, "Session rows"),
 // through the real sw-sessions.ts over a mocked chrome and the real archive database (src/archive/db.ts) in memory: an
 // archived row names no page the switch covers, in a list or a search, and a session brought back from the archive
-// leaves the worker withheld. The archive holds what the code before this wrote (a row naming its page, covered
-// later); nothing stored is rewritten. The live rows: tests/privacy-rows-latch-sw.test.mjs.
+// leaves the worker masked. The archive holds a row naming its page (covered later, or moved there while masked: a move
+// stores the index's page); nothing stored is rewritten. The live rows: tests/privacy-rows-latch-sw.test.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, webcrypto } from "node:crypto";
@@ -19,7 +19,14 @@ const sqlite3 = await init();
 const adb = wasmDb(new sqlite3.oo1.DB(":memory:"));
 migrate(adb);
 /** The archive worker's answers, as `run(req)` gives them (archive-worker.ts), for the ops the session store sends. */
+const puts = [], putWaiters = [];   // every archive move's summary, as the store sent it to the archive
 const archiveOps = {
+    put: async (a) => {
+        writeSession(adb, await prepareSession(a.input), a.archivedTs);
+        puts.push(structuredClone(a.input.summary));
+        for (const w of [...putWaiters]) if (w.hash === a.input.summary.id.hash) { putWaiters.splice(putWaiters.indexOf(w), 1); w.done(); }
+        return true;
+    },
     list: (a) => listArchived(adb, a),
     read: (a) => readArchived(adb, a.hash),
     remove: (a) => removeArchived(adb, a.hash),
@@ -73,7 +80,7 @@ Object.defineProperty(globalThis, "crypto", { configurable: true, value: {
 } });
 
 const P = await import("../src/sw/sw-privacy.ts");
-const { sessionServer, runSessionCommand, sessionsLoaded, localRuntimeId, configureSessionCommands } = await import("../src/sw/sw-sessions.ts");
+const { sessionServer, sessionStore, keepSession, runSessionCommand, sessionsLoaded, localRuntimeId, configureSessionCommands } = await import("../src/sw/sw-sessions.ts");
 // The command handler, as background.ts installs it; no row here starts, steers or adopts a run.
 const noRun = () => { throw new Error("not in this test"); };
 configureSessionCommands({ steer: noRun, cancelRun: noRun, resolveApproval: noRun, setRunModel: noRun, forgetRun: noRun, startUserRun: noRun, userRunAction: noRun, adoptOnTab: noRun });
@@ -98,12 +105,19 @@ sessionServer.watch({ index: (u) => {
     upserts.push(structuredClone(u.session));
     for (const w of [...waiters]) if (w.ok(u.session)) { waiters.splice(waiters.indexOf(w), 1); w.done(); }
 }, stream: () => {} });
-/** Resolve when the pass has withheld `hash` in the index and sent it: an event, never a count of ticks. One that never
- *  comes FAILS the row after 5 s (a bound on failure, not a wait for success). */
-const withheldSent = (hash) => new Promise((done, fail) => {
-    const bound = setTimeout(() => fail(new Error(`${hash} was never withheld and sent`)), 5_000);
-    waiters.push({ ok: (s) => s.id.hash === hash && sessionServer.index.get(hash)?.page?.url === "", done: () => { clearTimeout(bound); done(); } });
+/** Resolve when `ok` matches an upsert: an event, never a count of ticks. One that never comes FAILS the row after 5 s
+ *  (a bound on failure, not a wait for success). */
+const upsert = (ok, what) => new Promise((done, fail) => {
+    const bound = setTimeout(() => fail(new Error(`${what} never came`)), 5_000);
+    waiters.push({ ok, done: () => { clearTimeout(bound); done(); } });
 });
+/** A live control on tab 79, which no switch here covers: once a pass has installed its mask and the rows open, it is
+ *  sent naming its page. The event a row waits on for "the pass has ended". */
+const CONTROL = "ctl00079";
+sessionServer.ingest({ kind: "agent", id: CONTROL, ts: Date.now(), save: false, session: { hash: CONTROL, turn: 0 }, task: "t", model: "m", maxSteps: 9, config: null }, { tabId: 79, trusted: true, page: { url: Y, title: "Open doc" } });
+const passEnded = (what) => upsert((s) => s.id.hash === CONTROL && s.page?.url === Y, what);
+/** Settle the switch, and wait until its pass has ended (the control sent open). */
+const settled = async (v) => { const ended = passEnded("the pass for the new switch ending"); await settle(v); await ended; };
 /** `p`, or a failure naming `what` after 5 s (a bound on failure, not a wait for success). */
 const within = (p, what) => new Promise((done, fail) => {
     const bound = setTimeout(() => fail(new Error(`${what} never happened`)), 5_000);
@@ -192,10 +206,9 @@ test("a live search finds no session by the title of a page the switch covers; a
     await settle(OFF);
     sessionServer.ingest({ kind: "agent", id: "liv00001", ts: 1, save: false, session: { hash: "liv00001", turn: 0 }, task: "t", model: "m", maxSteps: 9, config: null }, { tabId: 77, trusted: true, page: { url: X, title: "Vault login" } });
     sessionServer.ingest({ kind: "agent", id: "liv00002", ts: 1, save: false, session: { hash: "liv00002", turn: 0 }, task: "t", model: "m", maxSteps: 9, config: null }, { tabId: 78, trusted: true, page: { url: Y, title: "Open doc" } });
-    const withheld = withheldSent("liv00001");
-    await settle(covering(X));
-    await withheld;
+    await settled(covering(X));
     await drained();
+    assert.equal(sessionServer.index.get("liv00001").page.title, "Vault login", "the fixture: the index keeps the page's title");
     const hit = await cmd({ type: "sessions.search", query: "vault" });
     assert.equal(hit.data.sessions.some((s) => s.id.hash === "liv00001"), false, "the covered live session is not found by its page's title");
     const ctl = await cmd({ type: "sessions.search", query: "open doc" });
@@ -205,23 +218,121 @@ test("a live search finds no session by the title of a page the switch covers; a
 // --- a session brought back from the archive ---
 
 for (const how of ["session.unarchive", "session.resume"]) {
-    test(`${how} of an archived session whose page the switch covers sends no row naming it, to any sink, and the index holds it withheld`, async () => {
+    test(`${how} of an archived session whose page the switch covers sends no row naming it, to any sink, and the index keeps its page masked`, async () => {
         const hash = how === "session.unarchive" ? "arc00031" : "arc00032";
         await archived(hash, 4_000, X, "a narwhal surfaced");
-        await settle(covering(X));
+        await settled(covering(X));
         const from = upserts.length;
-        const withheld = withheldSent(hash);
+        const ended = passEnded(`the pass ${how} starts ending`);
         const r = await cmd({ type: how, session: { runtime: localRuntimeId(), hash }, ...(how === "session.resume" ? { target: { kind: "none" } } : {}) });
         assert.ok(sessionServer.index.get(hash), `the fixture: ${how} brought it back (${JSON.stringify(r)})`);
-        await withheld;
+        await ended;
         await drained();   // the pass has ended, and the rows it opened were sent again
         const sent = upserts.slice(from).filter((u) => u.id.hash === hash);
         assert.ok(sent.length > 0, "the row was sent");
         assert.equal(names(sent, [X]), false, "no upsert of the brought-back row names the covered page");
         assert.equal(names([...pub.rows.values()].filter((s) => s.id.hash === hash), [X]), false, "nor does the hub's publisher hold it");
-        assert.equal(names([sessionServer.index.get(hash)], [X]), false, "the index holds it withheld");
+        assert.equal(sessionServer.index.get(hash).page.url, X, "the index keeps its page: nothing is rewritten");
+        assert.equal(names(sessionServer.shownList().filter((s) => s.id.hash === hash), [X]), false, "the mask hides it as it leaves");
     });
 }
+
+// --- "all tabs" over the archive ---
+
+test("\"all tabs\": an archived row is listed with no page while on, and names it again when off", async () => {
+    await archived("arc00041", 5_000, Y, "a tapir in the archive");
+    await settle({ all: true, tabs: [], urls: {}, pending: [] });
+    const on = await cmd({ type: "sessions.list", archived: true });
+    const row = on.data.sessions.find((s) => s.id.hash === "arc00041");
+    assert.ok(row, "listed");
+    assert.equal(row.page?.url ?? "", "", "no page under all tabs, though the switch holds no URL");
+    assert.equal(row.currentPage, undefined);
+    assert.equal(row.page?.title, undefined);
+    await settle(OFF);
+    const off = await cmd({ type: "sessions.list", archived: true });
+    assert.equal(off.data.sessions.find((s) => s.id.hash === "arc00041")?.page?.url, Y, "off: the stored row names its page");
+});
+
+test("\"all tabs\": an archived row with no page address and a current page (started covered, navigated while off) names neither while on", async () => {
+    const Z = "https://fifth.example/after";
+    const hash = "arc00061", lastTs = 7_000;
+    const summary = { id: { runtime: "local", hash }, kind: "agent", status: "done", task: `task ${hash}`, createdTs: lastTs - 10, lastTs, pendingApprovals: 0, saved: true,
+        page: { url: "", tabId: 5 }, currentPage: { url: Z } };
+    const events = [
+        { kind: "agent", id: hash, ts: lastTs - 10, session: { hash, turn: 0 }, task: `task ${hash}` },
+        { kind: "agent-result", id: hash, ts: lastTs, session: { hash, turn: 0 }, summary: "done", steps: 1, hitCap: false },
+    ];
+    writeSession(adb, await prepareSession({ summary, events, history: { kind: "agent", messages: [{ role: "user", content: "hi" }] }, bytes: 999 }), lastTs + 1);
+    await settle(OFF);
+    const off = (await cmd({ type: "sessions.list", archived: true })).data.sessions.find((s) => s.id.hash === hash);
+    assert.equal(off?.currentPage?.url, Z, "the fixture: with the switch off the row names only its current page");
+    assert.equal(off.page?.url, "");
+    await settle({ all: true, tabs: [], urls: {}, pending: [] });
+    const on = (await cmd({ type: "sessions.list", archived: true })).data.sessions.find((s) => s.id.hash === hash);
+    assert.ok(on, "listed");
+    assert.equal(names([on], [Z]), false, `no page and no current page under all tabs: ${JSON.stringify(on)}`);
+    assert.equal(on.currentPage, undefined);
+    await settle(OFF);
+});
+
+// --- an archive move while a row is masked ---
+
+/**
+ * Save a live session on `tabId` at `url`, cover it with `cover`, wait for the pass, then
+ * move it to the archive the way the store's retention does. Returns what the archive stored and what a list shows.
+ */
+async function moveWhileMasked(hash, tabId, url, cover) {
+    await settled(OFF);
+    sessionServer.ingest({ kind: "agent", id: hash, ts: 1, save: false, session: { hash, turn: 0 }, task: "t", model: "m", maxSteps: 9, config: null }, { tabId, trusted: true, page: { url, title: url === X ? "Vault login" : "Open doc" } });
+    // Ended, so the store does not hold it as running.
+    sessionServer.ingest({ kind: "agent-result", id: hash, ts: 2, save: false, session: { hash, turn: 0 }, summary: "done", steps: 1, hitCap: false }, { tabId, trusted: true });
+    keepSession(hash);
+    await sessionStore.flush();
+    await settled(cover);
+    assert.equal(sessionServer.shownList().find((s) => s.id.hash === hash).page.url, "", "the fixture: masked while live");
+    const put = new Promise((done, fail) => {
+        const bound = setTimeout(() => fail(new Error(`${hash} was never moved to the archive`)), 5_000);
+        putWaiters.push({ hash, done: () => { clearTimeout(bound); done(); } });
+    });
+    // Two days on, by the store's clock (it reads Date.now): the session has been idle past a one-day retention.
+    const realNow = Date.now;
+    Date.now = () => realNow() + 2 * 24 * 60 * 60 * 1000;
+    try {
+        await chrome.storage.sync.set({ sessionRetentionDays: 1 });
+        await put;
+    } finally { Date.now = realNow; await chrome.storage.sync.set({ sessionRetentionDays: 0 }); }
+    const listed = await cmd({ type: "sessions.list", archived: true });
+    return { stored: readArchived(adb, hash).summary, put: puts.filter((p) => p.id.hash === hash).at(-1), shown: listed.data.sessions.find((s) => s.id.hash === hash) };
+}
+
+test("an archive move while the row is masked stores the index's page (the archive's own row names it), and the read rule hides it in a list", async () => {
+    const { stored, put, shown } = await moveWhileMasked("mov00001", 76, X, covering(X));
+    assert.equal(put.page.url, X, "the move sent the archive the index's page, not the hidden shape");
+    assert.equal(stored.page.url, X, "the archive's own row names it");
+    assert.ok(shown, "listed among the archived");
+    assert.equal(names([shown], [X]), false, "a list of the archive hides it: the switch holds its URL");
+    assert.equal(sessionServer.index.get("mov00001") ?? null, null, "the fixture: it left the live index");
+    // Judged again with the row gone from the index, so the mask no longer holds it: the archive's read rule alone.
+    await settled(covering(X));
+    const again = await cmd({ type: "sessions.list", archived: true });
+    assert.equal(names(again.data.sessions.filter((s) => s.id.hash === "mov00001"), [X]), false, "hidden by the archive's read rule, the mask aside");
+    await settle(OFF);
+    const off = await cmd({ type: "sessions.list", archived: true });
+    assert.equal(off.data.sessions.find((s) => s.id.hash === "mov00001")?.page?.url, X, "off: it names its page");
+});
+
+test("the stated limit: a row hidden only because its TAB is covered (\"this tab\" holding another URL) names its page once archived", async () => {
+    // Tab 77 is covered and holds X's hash; the row on it names Y. Live it is hidden by its tab; archived, it has no tab
+    // and is judged by the URL it names, which the switch does not hold.
+    const { stored } = await moveWhileMasked("mov00002", 77, Y, covering(X));
+    assert.equal(stored.page.url, Y);
+    // The mask the last pass installed still holds the hash until a pass runs without the row in the index (an archived
+    // row goes through the same send-time mask): the next pass, the same switch judged again.
+    await settled(covering(X));
+    const listed = await cmd({ type: "sessions.list", archived: true });
+    assert.equal(listed.data.sessions.find((s) => s.id.hash === "mov00002")?.page?.url, Y, "listed from the archive naming its page, while the switch still covers its old tab");
+    await settle(OFF);
+});
 
 // --- the switch as the archive is read ---
 
