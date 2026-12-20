@@ -54,6 +54,7 @@ import { isNoTab, NO_TAB_NAV_CLAUSE, noTabExecClause } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
 import { shownUrl } from "./sw-privacy";
 import { placementRefusal } from "./sw-privacy";
+import { readPageTools } from "./page-tools-read";
 import { PlacementRefused } from "../privacy-placement";
 
 /** Whether a run the worker builds offers `python_install`. On since the install step (docs/plan/repl/PACKAGES_INSTALL.md,
@@ -161,12 +162,15 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     const starting = beginStart(runId, tabId);
     let cfg: Awaited<ReturnType<typeof getConfig>>;
     let adopted: Awaited<ReturnType<typeof adoptOnTab>>;
+    let pageTools: Awaited<ReturnType<typeof readPageTools>> = null;
     try {
         // No tab: no page to adopt, and the model is told it has none (`NO_TAB_CONTEXT`).
         // Its `exec` is the worker's read-only survey, or the JS sandbox once the person approves (JS_SANDBOX.md, "The text").
         const execClause = names.includes("exec") ? noTabExecClause({ sh: shellOn, python: names.includes("python_exec"), ar: !!asm.autoRO }) : "";
         adopted = isNoTab(tabId) ? { pageInfo: NO_TAB_CONTEXT + execClause + (names.includes("navigate") ? NO_TAB_NAV_CLAUSE : "") } : await adoptOnTab(tabId, runId, rebuild);
         if (adopted.error) throw new Error(`The run could not start on this page: ${adopted.error}.`);
+        // What the page offers, read once, here, and only with the function surface on (docs/spec/FUNCTION_SURFACE.md).
+        if (functionSurface && !isNoTab(tabId)) pageTools = await readPageTools(runId, tabId);
         cfg = await getConfig();
         if (starting.signal.aborted) throw new Error("Cancelled before the run started.");
     } catch (e) {
@@ -191,6 +195,7 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
         startedBy: "person",
         // The switch as this run was assembled with it: the live setting can end the member, never add it (sw-runs.ts).
         ...(functionSurface ? { functionSurface: true } : {}),
+        ...(pageTools ? { pageTools } : {}),
     };
     if (opts.keep) keepSession(runId);
     // The run's result reaches every surface through its own lifecycle events (`builtBy: "worker"`), so nobody

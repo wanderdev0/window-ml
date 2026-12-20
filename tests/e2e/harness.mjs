@@ -559,6 +559,21 @@ export async function clickInShell(page, which, selector, { timeout = 15000, but
 }
 
 /**
+ * Replace a CodeMirror editor's whole document, the way a person does: focus the editor, select all through
+ * CodeMirror's own key binding (so the editor's state selection is the full range, not only the DOM selection a plain
+ * `.fill()` leaves), then insert the text. A plain `.fill()` on a blurred or focus-pending editor can have its DOM
+ * selection collapsed by a pending CodeMirror dispatch before the insert lands, appending instead of replacing.
+ * @param {import("@playwright/test").Locator} content the editor's `.cm-content` locator (may live in a frame)
+ * @param {string} text the new document text
+ */
+export async function fillCodeMirror(content, text) {
+    await content.focus();
+    await content.press("ControlOrMeta+a");
+    if (text) await content.page().keyboard.insertText(text);
+    else await content.page().keyboard.press("Delete");
+}
+
+/**
  * HEAR EVERY `__mlDebug` EVENT injected.js SENDS the content scripts of `page`'s top frame, on every document it loads:
  * the page's own run and chat events, in any debug mode, before the shell decides what to draw. It replaces the window
  * listener specs used before SITE_PRESENCE step 2b; the page channel (`page-channel.ts`) carries nothing on the window.

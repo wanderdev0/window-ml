@@ -9,6 +9,7 @@ import { gateOpen, gateState, setGate, setAsk, gateAsks, whenOpen, whenDecided, 
 import { listenForPage, toPage, onPage, offPage, rearmForPage, type ChannelMessage } from "./page-channel";
 import { watchGestures, hasPageGesture } from "./page-gesture";
 import { checkReadPlan } from "./table/table-plan";
+import { offerToolsError } from "./sw/run-payload-check";
 
 // Before injected.js runs (a registered page script runs right after this, at document_start): take the port it hands
 // over (page-channel.ts). Nothing between us and the page script crosses the page's window.
@@ -39,6 +40,26 @@ const SHUT_MSG = "Error: the extension's page script is not in this page.";
 const PAGE_SCRIPT_MISSING_MS = 1500;
 /** What waits for injected's hello in this document. */
 const onAlive: (() => void)[] = [];
+
+/** The fields of an offered tool a run is given (docs/spec/FUNCTION_SURFACE.md, "Page-offered tools"); nothing else is held. */
+const OFFER_HELD = ["name", "description", "parameters", "summary", "capabilities"] as const;
+/** The tools this document offers (`ml.offerTools`), as the last offer that passed the check left them; a new document
+ *  starts with none, a same-document navigation keeps them. Read by the worker once, at a person-started run's start. */
+let offeredTools: Record<string, unknown>[] = [];   // state: plumbing
+/** Set once the worker hides this page (`PRESENCE_HIDE`): what it held is dropped and a later offer is not answered. */
+let offersShut = false;   // state: plumbing
+
+/**
+ * Hold what the page offers, or clear the held set when the check refuses it.
+ * @param tools the offer as the page posted it
+ * @returns what the page's `ml.offerTools` resolves with, or the check's sentence
+ */
+function holdOffer(tools: unknown): { result: { offered: number } } | { error: string } {
+    const why = offerToolsError(tools);
+    if (why) { offeredTools = []; return { error: why }; }
+    offeredTools = (tools as Record<string, unknown>[]).map((t) => Object.fromEntries(OFFER_HELD.filter((k) => t[k] !== undefined).map((k) => [k, t[k]])));
+    return { result: { offered: offeredTools.length } };
+}
 
 interface BgResponse { data?: unknown; sources?: unknown; model?: unknown; reasoning?: unknown; usage?: unknown; messages?: unknown; stepCount?: unknown; seqCount?: unknown; error?: string; }
 
@@ -130,10 +151,13 @@ function onWorkerMessage(message: PageMessage & { event?: unknown }, _sender: ch
     if (message && message.type === "PRESENCE_ASK") { setAsk(true); sendResponse(true); return undefined; }
     // The worker says this page's origin is hidden now (unmarked, the setting turned off, or denied): a stub it loaded with
     // keeps its `window.ml`, but nothing it posts is relayed any more.
-    if (message && message.type === "PRESENCE_HIDE") { setAsk(false); sendResponse(true); return undefined; }
+    if (message && message.type === "PRESENCE_HIDE") { setAsk(false); offersShut = true; offeredTools = []; sendResponse(true); return undefined; }
     // The worker is about to put injected.js in (sw-presence.ts injectPageScripts): a port the page handed over before
     // is dropped, and the next one taken (page-channel.ts).
     if (message && message.type === "PAGE_PORT_ARM") { rearmForPage(); sendResponse(true); return undefined; }
+    // The worker assembling a person-started run on this document (sw-run-start.ts): what the page offers, or nothing
+    // while the gate is not open. The worker checks the answer again.
+    if (message && message.type === "PAGE_TOOLS_READ") { sendResponse({ tools: gateOpen() ? offeredTools : [] }); return undefined; }
     if (message && message.type === "PRESENCE_OPEN") { setVisible(); setGate(true); sendResponse(true); return undefined; }
     // A debug event from a background-hosted run is the SHELL's (sidebar/shell.ts receives ML_DEBUG_TO_PAGE itself). It
     // is not re-posted on the page window: this used to, and the page read every step of every run that reached the
@@ -330,6 +354,8 @@ function onPageMessage(data: PageMessage): void {
         return;
     }
     if (data.type === "REQUEST_ACCESS_REQUEST") { requestAccessFromPage(requestId, data.payload); return; }
+    // `ml.offerTools`: answered here, never relayed; the worker reads the held set when a person starts a run.
+    if (data.type === "OFFER_TOOLS_REQUEST") { if (offersShut) return; toPage({ type: "OFFER_TOOLS_RESPONSE", requestId, ...holdOffer((data.payload as { tools?: unknown } | undefined)?.tools) }); return; }
     // 3. Forward to the background worker (to bypass CORS).
     const entry = HANDLE_MAP[data.type as PageRequestType];
     if (!entry) return;

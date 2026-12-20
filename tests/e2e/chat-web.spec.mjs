@@ -5265,3 +5265,48 @@ test("a detached task's ask on the chat page draws Approve and Deny and no Deny-
     expect(errors, "no page errors").toEqual([]);
     await page.close();
 });
+
+// --- a python_exec step's "edited N files" row on the chat page (FILE_ATTACHMENTS.md, "A cell's edits as diffs") ---
+// The chat page renders the transcript through the panel's own step view (DetailView → ToolStep → StepEditsRow), so a step
+// carrying `edits` draws the row here as in the sidebar. The fake host hands the store what a LOCAL reader gets, `edits`
+// kept (step-edits-hub.test.mjs, its CONTROL row); a hub's wire strips the field, live and in a backfill (the same file's
+// rows), so a step read through a hub arrives without it and draws no row.
+
+/** A python_exec step on the pointers session, as stored: `edits` given, or none (what a hub's wire delivers). */
+async function emitEditsStep(page, seq, edits) {
+    await page.evaluate(([k, seq, edits]) => {
+        const hash = k.split(":")[1], code = "df.to_csv('/files/agent/fares.csv')";
+        globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-edits${seq}`, ts: Date.now(), save: true, session: { hash, turn: 2 }, step: seq, seq, tool: "python_exec", approval: "sandbox", toolMs: 900,
+            arguments: { code }, result: "[files: edited '/files/agent/fares.csv' (+2 -1)]", renderIn: { type: "python-in", mode: "script", code },
+            ...(edits ? { edits } : {}) });
+    }, [POINTERS, seq, edits]);
+}
+const EDITS = { files: [{ path: "agent/fares.csv", change: "edited", before: 61, after: 75, rows: [
+    { kind: "same", text: "airline,price", a: 1, b: 1 }, { kind: "del", text: "TP,118", a: 2 }, { kind: "add", text: "TP,112", b: 2 }, { kind: "add", text: "HV,96", b: 3 }] }] };
+
+for (const calm of [true, false]) {
+    const view = calm ? "calm view" : "full view";
+    test(`edits row, ${view}: a step carrying \`edits\` draws "edited 1 file", which opens to the file's diff`, async () => {
+        const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`, { ...ORDINARY_FOLD, "view.calm": calm });
+        await emitEditsStep(page, 701, EDITS);
+        const step = page.locator('[data-astep-seq="701"]');
+        await step.locator(".astep-head").click();
+        const row = step.locator(".stedits");
+        await expect(row.locator(".stedits-head")).toHaveText("edited 1 file");
+        await row.locator(".stedits-head").click();
+        await expect(row.locator(".stedits-path")).toHaveText(["agent/fares.csv"]);
+        await expect(row).toContainText("TP,112");
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+    test(`edits row, ${view}: a step as a hub delivers it (no \`edits\`) draws no row, and its [files:] line still shows`, async () => {
+        const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`, { ...ORDINARY_FOLD, "view.calm": calm });
+        await emitEditsStep(page, 702, null);
+        const step = page.locator('[data-astep-seq="702"]');
+        await step.locator(".astep-head").click();
+        await expect(step).toContainText("[files: edited '/files/agent/fares.csv' (+2 -1)]");
+        await expect(step.locator(".stedits")).toHaveCount(0);
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+}

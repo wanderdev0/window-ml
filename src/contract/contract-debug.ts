@@ -365,6 +365,10 @@ export interface DebugAgentStep extends DebugBase {
      *  line of names beside the output, never in its text. Same trust as `redactions` (SECRET_HANDLES.md, "Where no
      *  position can be carried"). */
     strippedInside?: Record<string, number>;
+    /** The person's rows of what a python_exec cell changed under `/files/agent/` (step-edits.ts; FILE_ATTACHMENTS.md, "A
+     *  cell's edits as diffs"), cut once when the step is stored. Only the worker writes it; a page's event has it removed
+     *  (event-admission.ts), a hub's wire and a page's dump never carry it, and no model reads it. */
+    edits?: import("../session/step-edits").StepEdits;
     /** The views this step compiled (`compile_view`, or `ml.view.compile` in its cell): written by the worker's run host
      *  only, removed from a page's events (event-admission.ts), and drawn by a `| view:` embed only when the id is what
      *  `viewId` mints from the record (docs/spec/PROVENANCE_TEMPLATES.md, "State"). */

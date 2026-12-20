@@ -56,6 +56,7 @@ import { liveCallView } from "./live-call-view";
 import { isRefusedPkgCard } from "../card/pkg-card-view";
 import { filesRuleAnswers } from "../card/files-rule-card-view";
 export { JsonNode, JtKey, jtPreview, type JsonSchemaNode } from "./json-tree";
+import { StepEditsRow } from "./step-edits-row";
 import { RenderPanel, OutputCell, SeenSplit, PlainOutput, StrippedInside, RanFor, RunningFor, inLineMap, type CodeCtx } from "./render-panel";
 import { ReplyBubble } from "./reply";
 import { noteLiveAnswer } from "./streaming-md";
@@ -663,6 +664,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {st.resumeResult ? <ResumeResultMark /> : null}
                     {st.neverStarted?.length ? <NeverStartedLine names={st.neverStarted} /> : null}
                     {inFlight ? null : <StrippedInside counts={st.strippedInside} />}
+                    {inFlight ? null : <StepEditsRow edits={st.edits} />}
                     {st.feedback ? <FeedbackBlock fb={st.feedback} /> : null}
                     {/* The step's POINTER, when the run minted one — a first-class handle the model reads its
                         own outputs back through and can cite in an answer, which until now existed only in
