@@ -41,6 +41,7 @@ import type { PersistGrant, ReusedGrant, ShCallSpan } from "./contract/contract-
 import type { RenderDescriptor, ToolFeedback } from "./contract/contract-render";
 import type { SubcallUsage, DebugAgentConfig, DebugSessionConfig, StepAsk, AskWhy } from "./contract/contract-debug";
 import type { CellFacts } from "./agent/cell-facts";
+import type { StepEdits } from "./session/step-edits";
 import type { PromptDisplay } from "./contract/contract-run";
 
 /** Bumped only on a BREAKING change. Adding an optional field is not breaking. */
@@ -392,6 +393,14 @@ export interface ExportStep {
      *  `result`, so it can name a secret `result` does not show. Absent when none was, and in exports of steps stored
      *  before it was recorded (2026-11-29). */
     strippedInside?: Record<string, number>;
+    /** The person's rows of what a python_exec cell changed under `/files/agent/`, as the step stored them: each file's
+     *  masked path (relative to `/files/`), its change, its sizes in bytes, and either its diff rows or why it shows sizes
+     *  only (`stat`: the close's reason, `long` past the step's byte or row bound, `many` past the files that keep rows),
+     *  and `more`, how many further files the cell changed. Paths and rows are masked as `/files` shows them, and a file
+     *  hidden later keeps the rows it was stored with. The model never read these: it read the `[files:]` line at the end of
+     *  {@link ExportStep.modelResult} (or `result`). Absent when the cell changed nothing, and in exports of steps stored
+     *  before it was recorded (2026-12-19). */
+    edits?: StepEdits;
     /** The views this step compiled (`compile_view`, or `ml.view.compile` in its cell), as the worker's run host recorded
      *  them: the view id, the template and the handle as compiled, and the call's place within the step (0 for
      *  `compile_view`). Only for a template the secret scrub leaves unchanged. A `| view:` embed draws the view only when

@@ -90,6 +90,12 @@ export function highlight(code: string, lang?: string): string {
     } catch { return escapeHtml(code); }
 }
 
+/** `lang` when the highlighter knows it, else "text" (escaped, never auto-detected): for text whose language is only
+ *  guessed from a file's name, where auto-detection would run over every row. */
+export function languageOrText(lang: string | undefined): string {
+    return lang && hljs.getLanguage(lang) ? lang : "text";
+}
+
 // Reflow cramped/minified JS for display (the model's exec source, mostly).
 // Best-effort: on any parse trouble, fall back to the original text unchanged.
 export function beautifyJs(code: string): string {
