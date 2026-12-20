@@ -224,3 +224,25 @@ test("bring-here offers a held run on a covered tab with no URL; a held run on a
         assert.equal(by.brg00002, `${Y}#now`, "control: the uncovered run is offered where it is now");
     } finally { for (const h of ["brg00001", "brg00002"]) { bgRuns.delete(h); runRebuilds.delete(h); } }
 });
+
+test("bring-here offers a SETTLED held run on a covered tab with no URL, never the page URL its held run kept", async () => {
+    await settle(OFF);
+    workerRun("brg00003", 67, X);
+    workerRun("brg00004", 68, Y);   // the control: settled on a tab the switch never covers
+    const ended = (h) => upsert((s) => s.id.hash === h && s.status !== "running");
+    const both = Promise.all([ended("brg00003"), ended("brg00004")]);
+    for (const h of ["brg00003", "brg00004"]) sessionServer.ingest({ kind: "agent-result", id: h, ts: 3, save: false, session: { hash: h, turn: 0 }, summary: "done", steps: 1, hitCap: false }, { trusted: true });
+    await within(both, "both runs settling");
+    // held in memory between turns, with the page URL the run kept, and no rebuild: the settled branch, not the running one
+    for (const [h, t, u] of [["brg00003", 67, X], ["brg00004", 68, Y]]) bgRuns.set(h, { p: { pageUrl: u, tools: [], builtBy: "worker" }, tabId: t, messages: [] });
+    try {
+        const done = upsert((s) => s.id.hash === "brg00003" && s.page?.url === "");
+        await settle({ all: false, tabs: [67], urls: {}, pending: [] });
+        await done;
+        const offered = bringableSessions(99, "https://elsewhere.example/");
+        const by = Object.fromEntries(offered.map((s) => [s.hash, s]));
+        assert.ok(by.brg00003 && !by.brg00003.running && by.brg00003.held, "the covered run is offered, settled and held");
+        assert.equal(by.brg00003.url, "", "the covered run's page is not offered, though its held run kept the URL");
+        assert.equal(by.brg00004?.url, Y, "control: the uncovered settled run is offered with its page");
+    } finally { for (const h of ["brg00003", "brg00004"]) bgRuns.delete(h); }
+});
