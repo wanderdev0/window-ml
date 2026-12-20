@@ -102,7 +102,7 @@ export const UNKNOWN_TASK = "UnknownTask";
  * @returns whether the stop is confirmed, or why nothing was stopped
  */
 export async function personCancel(payload: unknown): Promise<{ confirmed: boolean; error?: string }> {
-    const p = (payload && typeof payload === "object" ? payload : {}) as { session?: unknown; run?: unknown; id?: unknown };
+    const p = (payload ?? {}) as { session?: unknown; run?: unknown; id?: unknown };
     if (typeof p.session !== "string" || typeof p.run !== "string" || typeof p.id !== "string") return { confirmed: false, error: "session, run and id must be strings" };
     const at = p.session.lastIndexOf(":");
     const runtime = p.session.slice(0, at), hash = p.session.slice(at + 1);
@@ -121,8 +121,7 @@ export async function personCancel(payload: unknown): Promise<{ confirmed: boole
  */
 export async function personTail(payload: unknown): Promise<TaskTailAnswer | { error: string }> {
     const p = (payload ?? {}) as { session?: unknown; run?: unknown; id?: unknown };
-    // A malformed payload answers as an unknown id does, byte for byte: one answer for every triple that names no task.
-    if (typeof p.session !== "string" || typeof p.run !== "string" || typeof p.id !== "string") return { error: UNKNOWN_TASK };
+    if (typeof p.session !== "string" || typeof p.run !== "string" || typeof p.id !== "string") return { error: "session, run and id must be strings" };
     const at = p.session.lastIndexOf(":");
     const runtime = p.session.slice(0, at), hash = p.session.slice(at + 1);
     if (at < 1 || !isLocal(runtime) || hash !== p.run) return { error: UNKNOWN_TASK };
