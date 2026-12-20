@@ -493,6 +493,52 @@ function checkScript(argv: readonly string[], lang: "sed" | "awk", operands: num
     if (why) unknown(why);
 }
 
+/** One flag an argv token carries: its value when the token holds it (`at` says how), or `next` when the value is the
+ *  following argument. */
+export type TokenFlag = { name: string; spec: FlagSpec; value?: string; at?: { split: "=" } | { attached: true }; next?: true };
+
+/**
+ * The flags one option token carries under a command's flag grammar (not `find`'s), in the order they are read:
+ * `--f`, `--f=v`, a whole single-dash name (`-C`, `-name`), and a cluster of one-letter flags whose last may take the
+ * rest of the token as its value (`-iz`, `-fPATH`). `unknown` says why reading stopped, when it did. The one reader of
+ * a token's flags: `describeCall` applies what it returns, and sh-breadth.ts asks it which spellings carry a flag.
+ */
+export function tokenFlags(cmd: CommandSpec, a: string): { flags: TokenFlag[]; unknown?: string } {
+    const flags: TokenFlag[] = [];
+    if (a.startsWith("--")) {
+        const eq = a.indexOf("=");
+        const name = eq < 0 ? a : a.slice(0, eq);
+        const f = cmd.flags[name];
+        if (!f) return { flags, unknown: `flag ${name} is not in the manifest` };
+        if (f.value) flags.push(eq >= 0 ? { name, spec: f, value: a.slice(eq + 1), at: { split: "=" } } : { name, spec: f, next: true });
+        else if (eq >= 0) {
+            if (!f.optionalValue) return { flags, unknown: `${name} takes no value` };
+            flags.push({ name, spec: f, value: a.slice(eq + 1) });
+        } else flags.push({ name, spec: f });
+        return { flags };
+    }
+    // A single-dash flag: a whole name first (`-C`, `-name`), then a cluster of one-letter flags.
+    const whole = cmd.flags[a];
+    if (whole) {
+        flags.push(whole.attachedValue ? { name: a, spec: whole, value: "" } : whole.value ? { name: a, spec: whole, next: true } : { name: a, spec: whole });
+        return { flags };
+    }
+    const letters = a.slice(1);
+    for (let j = 0; j < letters.length; j++) {
+        const name = `-${letters[j]}`;
+        const f = cmd.flags[name];
+        if (!f) return { flags, unknown: `flag ${name}${letters.length > 1 ? ` (in ${a})` : ""} is not in the manifest` };
+        if (j > 0 && !cmd.clusters) return { flags, unknown: `${a}: this command's short flags do not combine` };
+        if (f.attachedValue) { flags.push({ name, spec: f, value: letters.slice(j + 1) }); break; }
+        if (f.value) {
+            flags.push(j + 1 < letters.length ? { name, spec: f, value: letters.slice(j + 1), at: { attached: true } } : { name, spec: f, next: true });
+            break;
+        }
+        flags.push({ name, spec: f });
+    }
+    return { flags };
+}
+
 /** Options-then-operands. Returns the operand indices, the path start a flag set, the values of `script` flags, and the
  *  index of a subcommand name when the command has subcommands and one was reached before any operand. */
 function parseOptions(argv: readonly string[], start: number, cmd: CommandSpec & { stop?: boolean }, d: CallDescription, terms: Terms,
@@ -555,46 +601,13 @@ function parseOptions(argv: readonly string[], start: number, cmd: CommandSpec &
             continue;
         }
         if (cmd.numericFlag && /^-\d+$/.test(a)) continue;
-        if (a.startsWith("--")) {
-            const eq = a.indexOf("=");
-            const name = eq < 0 ? a : a.slice(0, eq);
-            const f = cmd.flags[name];
-            if (!f) { unknown(`flag ${name} is not in the manifest`); continue; }
-            if (f.value) {
-                if (eq >= 0) apply(name, f, { arg: i, split: "=" }, a.slice(eq + 1));
-                else if (i + 1 < argv.length) { apply(name, f, { arg: i + 1 }, argv[i + 1]); i++; }
-                else unknown(`${name} needs a value`);
-            } else if (eq >= 0) {
-                if (f.optionalValue) apply(name, f, null, a.slice(eq + 1));
-                else unknown(`${name} takes no value`);
-            } else apply(name, f, null);
-            continue;
+        const read = tokenFlags(cmd, a);
+        for (const t of read.flags) {
+            if (!t.next) apply(t.name, t.spec, t.at ? { arg: i, ...t.at } : null, t.value);
+            else if (i + 1 < argv.length) { apply(t.name, t.spec, { arg: i + 1 }, argv[i + 1]); i++; }
+            else unknown(`${t.name} needs a value`);
         }
-        // A single-dash flag: a whole name first (`-C`, `-name`), then a cluster of one-letter flags.
-        const whole = cmd.flags[a];
-        if (whole) {
-            if (whole.attachedValue) apply(a, whole, null, "");
-            else if (whole.value) {
-                if (i + 1 < argv.length) { apply(a, whole, { arg: i + 1 }, argv[i + 1]); i++; }
-                else unknown(`${a} needs a value`);
-            } else apply(a, whole, null);
-            continue;
-        }
-        const letters = a.slice(1);
-        for (let j = 0; j < letters.length; j++) {
-            const name = `-${letters[j]}`;
-            const f = cmd.flags[name];
-            if (!f) { unknown(`flag ${name}${letters.length > 1 ? ` (in ${a})` : ""} is not in the manifest`); break; }
-            if (j > 0 && !cmd.clusters) { unknown(`${a}: this command's short flags do not combine`); break; }
-            if (f.attachedValue) { apply(name, f, null, letters.slice(j + 1)); break; }
-            if (f.value) {
-                if (j + 1 < letters.length) apply(name, f, { arg: i, attached: true }, letters.slice(j + 1));
-                else if (i + 1 < argv.length) { apply(name, f, { arg: i + 1 }, argv[i + 1]); i++; }
-                else unknown(`${name} needs a value`);
-                break;
-            }
-            apply(name, f, null);
-        }
+        if (read.unknown) unknown(read.unknown);
     }
     return { operands, pathsFrom, scripts };
 }

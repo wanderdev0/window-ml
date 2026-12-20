@@ -9,7 +9,7 @@
 
 import { CONSUMER_FIELDS, type FieldType, type PolicyTree, type TreeField } from "../readonly-exec/policy-lift";
 import { typeAt } from "../readonly-exec/policy-tree";
-import type { CommandSpec, FlagSpec, PrimarySpec, ProgramManifest } from "./program-manifest";
+import { tokenFlags, type CommandSpec, type FlagSpec, type PrimarySpec, type ProgramManifest } from "./program-manifest";
 import { candidateManifests } from "./sh-call";
 
 /** Past this many atoms a tree's breadth is not derived and its proposal is refused (the plan's cap). */
@@ -237,6 +237,39 @@ function flagKinds(spec: FlagSpec | PrimarySpec): ("runner" | "writes" | "networ
     return [...new Set(out)];
 }
 
+/** Every string constant a tree names, on any field: the cells a spelling of a flag can fall in. */
+function stringConstants(tree: PolicyTree): string[] {
+    const out = new Set<string>();
+    for (const a of atomList(tree)) {
+        if ((a.op === "is") && typeof a.value === "string") out.add(a.value);
+        if (a.op === "oneOf") for (const v of a.values) if (typeof v === "string") out.add(v);
+        if (a.op === "startsWith") for (const v of a.values) out.add(v);
+        if (a.op === "under") out.add(a.value);
+    }
+    return [...out];
+}
+
+/**
+ * The argv tokens to try for one flag: each one `tokenFlags`, the reader describeCall applies, reads as carrying it.
+ * Tried are the flag bare, with a value after `=` or attached, inside a two-letter cluster with each other one-letter
+ * flag, and each string constant of the tree with those endings, so a spelling the tree singles out is tried too.
+ * The tree's atoms test a string only by equality and prefix; past a single-dash constant longer than two characters
+ * on a command whose short flags combine, a longer cluster may fall in a cell none of these does, and the answer is
+ * `"undecided"` (the flag warns). `find`'s primaries and leading flags are read only whole.
+ */
+function spellings(tree: PolicyTree, cmd: CommandSpec, flag: string): string[] | "undecided" {
+    if (cmd.syntax === "find") return [flag];
+    const short = /^-[^-]$/.test(flag);
+    const letters = Object.keys(cmd.flags ?? {}).filter((k) => /^-[^-]$/.test(k)).map((k) => k[1]);
+    const consts = stringConstants(tree);
+    if (short && cmd.clusters && consts.some((c) => c.length > 2 && c[0] === "-" && c[1] !== "-")) return "undecided";
+    const endings = ["", FRESH, ...(short ? [flag[1], flag[1] + FRESH] : [])];
+    const tries = new Set<string>([flag, `${flag}=${FRESH}`, flag + FRESH]);
+    if (short && cmd.clusters) for (const b of letters) { tries.add(`-${b}${flag[1]}`); tries.add(`${flag}${b}`); tries.add(`-${b}${flag[1]}${FRESH}`); }
+    for (const c of consts) for (const e of endings) tries.add(c + e);
+    return [...tries].filter((t) => t.startsWith("-") && tokenFlags(cmd, t).flags.some((x) => x.name === flag));
+}
+
 /** The warnings for one admitted program's flags, walking the subcommands the tree may admit. */
 function flagWarnings(tree: PolicyTree, program: string, cmd: CommandSpec, under: string[], base: Env, reach: number, out: BreadthWarning[]): void {
     const tokens: [string, FlagSpec | PrimarySpec][] = [...Object.entries(cmd.flags ?? {}), ...Object.entries(cmd.primaries ?? {})];
@@ -244,8 +277,8 @@ function flagWarnings(tree: PolicyTree, program: string, cmd: CommandSpec, under
     for (const [flag, spec] of tokens) {
         const kinds = flagKinds(spec);
         if (!kinds.length) continue;
-        const forms = (spec as FlagSpec).value || (spec as FlagSpec).optionalValue ? [flag, `${flag}=${FRESH}`] : [flag];
-        const admitted = forms.some((form) => {
+        const forms = spellings(tree, cmd, flag);
+        const admitted = forms === "undecided" || forms.some((form) => {
             const witness: Witness = { list: keyOf(["argv"]), elem: form };
             for (let k = depth; k <= reach + 1; k++) if (may(tree, fix(base, [[["argv", k], form]], { witness }))) return true;
             return false;
