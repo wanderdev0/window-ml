@@ -126,13 +126,50 @@ test("an allow or a deny of another consumer named after the tool never matches 
     });
 });
 
-test("null facts (a hash or a clone that failed) ask, and never allow, whatever policy is stored", async () => {
+test("facts that could not be made whole (no descriptor, args that cannot be cloned) never allow, whatever policy is stored", async () => {
+    const cyc = {}; cyc.self = cyc;
     await withPolicy({ consumer: "page", effect: "allow", source: "(c) => true", label: "all" }, () => {
         assert.equal(P.pageToolPolicy("h-old", null).decision, "ask");
+        assert.equal(P.pageToolPolicy("h-old", facts(ORIGIN, "add", "ab", cyc)).decision, "ask", "args that cannot be cloned");
+        assert.equal(P.pageToolPolicy("h-old", facts(ORIGIN, "add", null)).decision, "ask", "no descriptor");
     });
+});
+
+test("partial facts keep what is known and leave out what is not", () => {
     const cyc = {}; cyc.self = cyc;
-    assert.equal(facts(ORIGIN, "add", "ab", cyc), null, "arguments that cannot be cloned give no facts");
-    assert.equal(facts(ORIGIN, "add", null), null, "no descriptor gives no facts");
+    assert.deepEqual({ ...facts(ORIGIN, "add", null, { a: 1 }) }, { kind: "page", origin: ORIGIN, tool: "add", args: { a: 1 }, effects: "unknown" });
+    assert.deepEqual({ ...facts(ORIGIN, "add", "ab", cyc) }, { kind: "page", origin: ORIGIN, tool: "add", descriptor: "ab", effects: "unknown" });
+    assert.deepEqual({ ...facts(ORIGIN, "add", null, cyc) }, { kind: "page", origin: ORIGIN, tool: "add", effects: "unknown" });
+});
+
+// --- a deny still answers when the facts are partial: the origin and the tool are known ---
+
+const PART = { null_descriptor: () => facts(ORIGIN, "rm", null, {}), uncloneable_args: () => { const c = {}; c.self = c; return facts(ORIGIN, "rm", "ab".repeat(32), c); } };
+const DENY_RM = `(c) => c.kind === "page" && c.origin === ${JSON.stringify(ORIGIN)} && c.tool === "rm"`;
+
+for (const [what, make] of Object.entries(PART))
+test(`a deny on origin and tool still refuses when the facts are partial (${what})`, async () => {
+    await withPolicy({ consumer: "page", effect: "deny", source: DENY_RM, label: "never rm" }, () => {
+        const r = P.pageToolPolicy("h-old", make());
+        assert.equal(r.decision, "deny");
+        assert.equal(r.text, R.policyRefusal("never rm", `the call to the page tool "rm"`));
+    });
+});
+
+test("a deny that reads the descriptor asks when the descriptor is missing: the policy breaks on it, and a broken deny asks", async () => {
+    await withPolicy({ consumer: "page", effect: "deny", source: `(c) => c.tool === "rm" && c.descriptor === ${JSON.stringify("ab".repeat(32))}`, label: "never that rm" }, () => {
+        assert.equal(P.pageToolPolicy("h-old", facts(ORIGIN, "rm", null)).decision, "ask");
+        assert.equal(P.pageToolPolicy("h-old", facts(ORIGIN, "rm", "ab".repeat(32))).decision, "deny", "and it denies on whole facts");
+    });
+});
+
+test("an allow answers ask on partial facts, and a deny beside it still wins", async () => {
+    await withPolicy({ consumer: "page", effect: "allow", source: "(c) => true", label: "all" }, async () => {
+        for (const make of Object.values(PART)) assert.equal(P.pageToolPolicy("h-old", make()).decision, "ask");
+        await withPolicy({ consumer: "page", effect: "deny", source: DENY_RM, label: "never rm" }, () => {
+            for (const make of Object.values(PART)) assert.equal(P.pageToolPolicy("h-old", make()).decision, "deny");
+        });
+    });
 });
 
 test("the built-in free tier never allows a page call", async () => {
