@@ -5318,10 +5318,10 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
     });
 }
 
-test("at 320px with a long task id in the subline, the header text and the subline do not overlap the count and its arrows", async () => {
+test("at 320px the header text and the subline do not overlap the count and its arrows", async () => {
     const { page, errors } = await open({ width: 320, height: 700 }, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
-    await raiseDeckAsk(page, 1, "a-very-long-task-label-" + "x".repeat(60));
-    await raiseDeckAsk(page, 2, "another-very-long-task-label-" + "y".repeat(60));
+    await raiseDeckAsk(page, 1);
+    await raiseDeckAsk(page, 2);
     await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
     await page.waitForTimeout(500);
     const boxes = await page.evaluate(() => {
@@ -5333,8 +5333,10 @@ test("at 320px with a long task id in the subline, the header text and the subli
         const sub = document.querySelector(".task-ask-card .task-ask-sub");
         const srg = document.createRange(); srg.selectNodeContents(sub);
         const subLines = [...srg.getClientRects()].map((b) => ({ l: b.left, t: b.top, r: b.right, b: b.bottom }));
-        return { lines: lines.concat(subLines), nav: r(document.querySelector(".task-ask-deck-nav")), count: r(document.querySelector(".task-ask-deck-count")) };
+        return { subText: sub.textContent, lines: lines.concat(subLines), nav: r(document.querySelector(".task-ask-deck-nav")), count: r(document.querySelector(".task-ask-deck-count")) };
     });
+    // The subline names the step and the time, not the task id (the id never reaches the card), so the subline is the longest text beside the nav.
+    expect(boxes.subText, "the subline was drawn").toContain("Detached from step 2 at");
     expect(boxes.lines.length, "the header has text boxes").toBeGreaterThan(0);
     for (const n of [boxes.count, boxes.nav]) for (const t of boxes.lines) {
         const overlap = t.l < n.r && n.l < t.r && t.t < n.b && n.t < t.b;
