@@ -5546,8 +5546,8 @@ const showVision = (call) => (call.url === "http://host/ollama/api/show" ? jsonR
 const showNoVision = (call) => (call.url === "http://host/ollama/api/show" ? jsonResponse({ capabilities: ["completion"] }) : null);
 const HINT = { session: "wml-nullimgsess" };
 
-/** Sends one message through FETCH_LLM in `format`; answers the wire body of the chat request (and the bg). */
-async function sendImages(format, images, { vision = true, hint } = {}) {
+/** Sends one message through FETCH_LLM in `format` (with no `images` key when `noKey`); answers the wire body of the chat request (and the bg). */
+async function sendImages(format, images, { vision = true, hint, noKey = false } = {}) {
     let wire;
     const bg = loadBackground({
         config: format === "ollama" ? baseConfig({ apiFormat: "ollama", chatUrl: "http://host/ollama/api/chat" }) : baseConfig(),
@@ -5558,7 +5558,7 @@ async function sendImages(format, images, { vision = true, hint } = {}) {
             return jsonResponse(format === "ollama" ? { message: { content: "ok" } } : { choices: [{ message: { content: "ok" } }] });
         },
     });
-    const res = await bg.send({ type: "FETCH_LLM", payload: { messages: [{ role: "user", content: "look", images }], ...(hint ? { hint } : {}) } });
+    const res = await bg.send({ type: "FETCH_LLM", payload: { messages: [noKey ? { role: "user", content: "look" } : { role: "user", content: "look", images }], ...(hint ? { hint } : {}) } });
     return { res, wire, bg };
 }
 
@@ -5579,8 +5579,8 @@ for (const format of ["openai", "ollama"]) {
         assert.deepEqual(wire, [{ role: "user", content: "look" }]);
     });
 
-    test(`FETCH_LLM ${format}: a string with no comma, a non-data string, a number and an object are dropped`, async () => {
-        const { res, wire } = await sendImages(format, ["data:image/png;base64", "https://x.example/a.png", 7, { url: IMG }, IMG]);
+    test(`FETCH_LLM ${format}: a string with no comma, a non-data string with a comma, a number and an object are dropped`, async () => {
+        const { res, wire } = await sendImages(format, ["data:image/png;base64", "https://x.example/a,b.png", 7, { url: IMG }, IMG]);
         assert.equal(res.data, "ok");
         assert.deepEqual(wire, [format === "ollama"
             ? { role: "user", content: "look", images: ["AAA"] }
@@ -5592,6 +5592,20 @@ for (const format of ["openai", "ollama"]) {
         assert.equal(res.data, "ok");
         assert.deepEqual(wire, [{ role: "user", content: "look" }]);
         assert.deepEqual((await llmNotes(bg, "nullimgsess")).map((e) => e.detail), [{ dropped: 1, format }]);
+    });
+
+    test(`FETCH_LLM ${format}: images: null is dropped as one entry`, async () => {
+        const { res, wire, bg } = await sendImages(format, null, { vision: false, hint: HINT });
+        assert.equal(res.data, "ok");
+        assert.deepEqual(wire, [{ role: "user", content: "look" }]);
+        assert.deepEqual((await llmNotes(bg, "nullimgsess")).map((e) => e.detail), [{ dropped: 1, format }]);
+    });
+
+    test(`FETCH_LLM ${format}: a message with no images key goes out unchanged, with no note`, async () => {
+        const { res, wire, bg } = await sendImages(format, undefined, { noKey: true, hint: HINT });
+        assert.equal(res.data, "ok");
+        assert.deepEqual(wire, [{ role: "user", content: "look" }]);
+        assert.deepEqual(await llmNotes(bg, "nullimgsess"), []);
     });
 
     test(`FETCH_LLM ${format}: a dropped entry writes one run-log note with the count and format only; none when nothing dropped`, async () => {
