@@ -79,7 +79,7 @@ import { autoApprovePython } from "../agent/auto-approve";
 import { pyMediaFor, workerAnswerMedia } from "./worker-media";
 import { applyLiveMove, moveAfterTurn, takeMovedNote, type LiveTurn } from "./move-run";
 import { onSessionRelease, WORKER_ONLY_TOOLS, PAGE_RUN_UNUSABLE_BUILTINS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, stepsByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
-import { historiesWritten, ingestSessionEvent, pageMayClaim, refilePageStart, runOriginOf, saveRunHistory, senderPage, sessionServer } from "./sw-sessions";
+import { historiesWritten, ingestSessionEvent, pageMayClaim, refilePageStart, runOriginOf, saveRunHistory, senderPage, sessionServer, sessionsLoaded } from "./sw-sessions";
 import { pageParentKey } from "../session/page-session-key";
 import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
@@ -185,10 +185,13 @@ onSessionRelease((runId) => {
 
 // A settle with no host (a new worker's, before any turn: a release, a row ended on its read-back) ends the old worker's
 // card in the session index only: no tab, no panel, no replay. A session the index no longer lists (deleted) is not made
-// again, and the event names no tab and no hosting, so the row keeps its page and who hosts it.
+// again, and the event names no tab and no hosting, so the row keeps its page and who hosts it. The index is read only once
+// this worker has restored it (`sessionsLoaded`, which never rejects): before then a listed session reads as not listed.
 sendUnhostedTaskAsksTo((runId, ev) => {
-    if (!sessionServer.index.get(runId)) return;
-    ingestSessionEvent({ ...ev, id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 } }, { trusted: true, hosts: false });
+    void sessionsLoaded.then(() => {
+        if (!sessionServer.index.get(runId)) return;
+        ingestSessionEvent({ ...ev, id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 } }, { trusted: true, hosts: false });
+    }).catch(() => { /* a surface's failure loses its own event: the record is already written */ });
 });
 
 /**
