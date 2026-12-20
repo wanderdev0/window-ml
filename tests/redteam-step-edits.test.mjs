@@ -335,14 +335,24 @@ test("R5 a page cannot read, overwrite, start, resume or steer a worker-run sess
     const gotExt = await bg.send({ type: "GET_SESSION", payload: { hash } }, EXT);
     assert.ok(JSON.stringify(gotExt?.data).includes(CANARY), `control: an extension page reads the stored session and its edits (${JSON.stringify(gotExt).slice(0, 200)})`);
 
-    // Write: the page's save lands under its origin's key only; the person's record is unchanged.
-    const forged = { ...fixture, summary: "FORGED-BY-PAGE", steps: [] };
+    // Write: the page's save lands under its origin's key only; the person's record is unchanged. A page's save is a
+    // chat record (stored-session-shape.ts, #2550): its messages list is required, and only the chat's own fields are
+    // stored (a summary and steps are not among them).
+    const forged = { hash, messages: [{ role: "user", content: "FORGED-BY-PAGE" }], model: "m", save: true };
     const saved = await bg.send({ type: "SAVE_SESSION", payload: { hash, session: forged } }, SITE_PAGE);
     assert.equal(saved?.data, true, `control: the page's save was accepted into its own namespace (${JSON.stringify(saved)})`);
     assert.equal(bg.localStore[`ml_session_${hash}`]?.summary, "PERSON-SUMMARY", "a page's SAVE_SESSION overwrote the worker-run session under its raw hash");
     assert.ok(JSON.stringify(bg.localStore[`ml_session_${pageKey(SITE_ORIGIN, hash)}`]).includes("FORGED-BY-PAGE"), "control: the page's save went under its origin's key");
     const gotPage2 = await bg.send({ type: "GET_SESSION", payload: { hash } }, SITE_PAGE);
-    assert.equal(gotPage2?.data?.summary, "FORGED-BY-PAGE", "control: the page reads back its own save");
+    assert.equal(gotPage2?.data?.messages?.[0]?.content, "FORGED-BY-PAGE", "control: the page reads back its own save");
+    // An agent-shaped record (no messages list) is refused from a page and leaves the person's record unchanged.
+    const agentShaped = { ...fixture, summary: "FORGED-AGENT-BY-PAGE", steps: [] };
+    const refused = await bg.send({ type: "SAVE_SESSION", payload: { hash, session: agentShaped } }, SITE_PAGE);
+    assert.deepEqual(
+        { error: refused?.error, person: JSON.parse(JSON.stringify(bg.localStore[`ml_session_${hash}`] ?? null)) },
+        { error: "Refused: a saved session's messages must be a list.", person: fixture },
+        `an agent-shaped save from the page was not refused or changed the person's record (${JSON.stringify(refused)})`,
+    );
 
     // Resume, start and steer: all refused for a page naming the worker's run.
     const started = await bg.send({ type: "START_RUN", payload: { runId: hash, task: "t", systemPrompt: "s", tools: [], model: "m", think: null, maxSteps: 2, surface: "off" } }, SITE_PAGE);
