@@ -38,16 +38,17 @@ function check(name, level, detail, items = []) {
 
 const CLOSE_WORD = "close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved";
 const ISSUE_URL = "https?:\\/\\/github\\.com\\/[^\\s/]+\\/[^\\s/]+\\/issues\\/[0-9]+";
-// What GitHub itself closes on: the keyword, an optional colon, whitespace (a newline too), then `#N`, `owner/repo#N`
-// or an issue URL. Run over a whole text, so the whitespace may span lines.
+// What GitHub closes on: the keyword, an optional colon, whitespace, then `#N`, `owner/repo#N` or an issue URL. Run over
+// a whole text, so the whitespace may span a line break: whether GitHub closes across one is unverified, and it is
+// matched as the safe side (a false hit costs one listed line at arming, a miss closes an issue).
 const CLOSES = new RegExp(`\\b(?:${CLOSE_WORD})(?::\\s*|\\s+)(?:#[0-9]+|[\\w.-]+\\/[\\w.-]+#[0-9]+|${ISSUE_URL})`, "gi");
 // A keyword and a number on the same line that are not adjacent: shown, never a flag.
 const NEAR = new RegExp(`\\b(?:${CLOSE_WORD})\\b.*(?:#[0-9]|${ISSUE_URL})`, "i");
 
 /**
  * Closing keywords: `hits` are the spans GitHub closes on (a close/fix/resolve word, an optional colon, whitespace,
- * then `#N`, `owner/repo#N` or an issue URL), matched over the whole text so `Fixes\n#12` is one, each reported as the
- * trimmed lines it covers joined by a space; `near` are the other lines holding such a word and a number on one line,
+ * then `#N`, `owner/repo#N` or an issue URL), matched over the whole text so `Fixes\n#12` is one too (unverified as
+ * GitHub's behaviour, matched as the safe side), each reported as the trimmed lines it covers joined by a space; `near` are the other lines holding such a word and a number on one line,
  * which do not close.
  * @param {{where: string, text: string}[]} texts the PR title, the body and each commit message
  * @returns {{hits: {where: string, line: string}[], near: {where: string, line: string}[]}}

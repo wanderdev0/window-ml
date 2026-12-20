@@ -57,7 +57,7 @@ test("a closing keyword before an issue URL is a hit", () => {
     assert.deepEqual(hits.map((h) => [h.where, h.line]), [["body", "Fixes https://github.com/wanderdev0/window-ml/issues/12"]]);
 });
 
-test("a keyword and a reference on consecutive lines close, as GitHub reads the whitespace between them", () => {
+test("a keyword and a reference on consecutive lines are a hit: unverified as GitHub's behaviour, matched as the safe side", () => {
     const { hits, near } = m.scanClosingKeywords([
         { where: "body", text: "Intro\nFixes\n#12\nmore" },
         { where: "commit abc", text: "Fixes\n  #12" },

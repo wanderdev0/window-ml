@@ -26,7 +26,8 @@ The newer lines:
 
 - `closing keywords` flags only what GitHub closes on: close/fix/resolve and their forms, an optional colon, whitespace,
   then `#N`, `owner/repo#N` or an issue URL; a keyword and a number apart on one line (a `fix(x): … (#2527)` subject)
-  is listed as `info not adjacent, does not close` and leaves the check `ok`.
+  is listed as `info not adjacent, does not close` and leaves the check `ok`. A line break between the keyword and the
+  reference is flagged too: whether GitHub closes across one is unverified, so it is matched as the safe side.
 - `removed test lines` counts code lines and comment-or-blank lines apart (JS/TS: empty, led by `//`, inside a
   `/* … */` block tracked across the hunk, or led by `/*` with nothing after its closing `*/`; a `*` line outside a
   block, as in a hunk that starts mid-block, is code); comment-only removals never flag.
