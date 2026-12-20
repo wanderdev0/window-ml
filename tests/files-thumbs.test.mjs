@@ -4,7 +4,7 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import {
-    mayAskThumbnail, listedFiles, checkThumbnail, thumbKey, ThumbCache, ThumbLoader, THUMB_WINDOW, THUMB_CACHE_ENTRIES,
+    mayAskThumbnail, listedFiles, checkThumbnail, thumbKey, ThumbCache, ThumbLoader, THUMB_WINDOW, THUMB_CACHE_ENTRIES, THUMB_URL_MAX,
 } from "../src/chat/files-thumbs.ts";
 import { fakePng } from "../src/chat/fake-png.ts";
 
@@ -74,6 +74,39 @@ test("an answer's image must be a png, jpeg or webp data URL of clean base64", (
 test("an image past 64 KiB of characters is not drawn", () => {
     const big = `data:image/png;base64,${"A".repeat(64 * 1024 + 100)}`;
     assert.equal(checkThumbnail(ans(big)), null);
+});
+
+test("an image past 64 KiB of characters with a valid header is not drawn, and the bound is on the characters", () => {
+    const head = Uint8Array.from(atob(PNG.split(",")[1]), (c) => c.charCodeAt(0));
+    const bytes = new Uint8Array(48 * 1024 + 201); bytes.set(head);   // a real header, then zeros: past the 64 KiB of characters the URL may take
+    let bin = ""; for (const b of bytes) bin += String.fromCharCode(b);
+    const b64 = btoa(bin);
+    assert.ok(b64.length + 22 > THUMB_URL_MAX && b64.length % 4 === 0);
+    assert.equal(checkThumbnail(ans(`data:image/png;base64,${b64}`)), null);
+    assert.ok(checkThumbnail(ans(PNG)), "the same header, small, is drawn");
+});
+
+test("a gif or bmp header under a png data URL is not drawn: the mime is not what is checked alone", () => {
+    const url = (s) => `data:image/png;base64,${btoa(s)}`;
+    const gif = "GIF89a" + "\x20\x00\x20\x00" + "\x00".repeat(10);
+    const bmp = "BM" + "\x00".repeat(12) + "\x28\x00\x00\x00\x20\x00\x00\x00\x20\x00\x00\x00" + "\x00".repeat(8);
+    assert.equal(checkThumbnail(ans(url(gif))), null, "gif header");
+    assert.equal(checkThumbnail(ans(url(bmp))), null, "bmp header");
+});
+
+test("base64 whose `=` padding was stripped is not drawn", () => {
+    const raw = Uint8Array.from(atob(PNG.split(",")[1]), (c) => c.charCodeAt(0));
+    let seen = 0;
+    for (let extra = 0; extra < 6; extra++) {
+        const bytes = new Uint8Array(raw.length + extra); bytes.set(raw);
+        let bin = ""; for (const b of bytes) bin += String.fromCharCode(b);
+        const full = btoa(bin), bare = full.replace(/=+$/, "");
+        if (bare === full) continue;
+        seen++;
+        assert.ok(checkThumbnail(ans(`data:image/png;base64,${full}`)), `padded, ${extra} extra bytes`);
+        assert.equal(checkThumbnail(ans(`data:image/png;base64,${bare}`)), null, `unpadded, length % 4 = ${bare.length % 4}`);
+    }
+    assert.ok(seen >= 2, "both padding widths were tried");
 });
 
 test("an image whose own header claims more than 160 px a side is not drawn, whatever the answer's width and height say", () => {

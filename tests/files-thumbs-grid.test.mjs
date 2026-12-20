@@ -15,7 +15,12 @@ Object.assign(globalThis, { window: dom.window, document: dom.window.document, g
 // The page's image decoding and viewport watching, as a test drives them: a decode the test settles, and every tile reported in view.
 const decodes = [];
 let decodeMode = "ok";
-dom.window.HTMLImageElement.prototype.decode = function () { decodes.push(this.getAttribute("src")); return decodeMode === "ok" ? Promise.resolve() : Promise.reject(new Error("bad")); };
+const held = [];   // decodeMode "hold": the decodes the test has not settled yet, each `{ ok, fail }`
+dom.window.HTMLImageElement.prototype.decode = function () {
+    decodes.push(this.getAttribute("src"));
+    if (decodeMode === "hold") return new Promise((ok, fail) => held.push({ ok, fail }));
+    return decodeMode === "ok" ? Promise.resolve() : Promise.reject(new Error("bad"));
+};
 globalThis.IntersectionObserver = class { constructor(cb) { this.cb = cb; } observe(el) { queueMicrotask(() => this.cb([{ target: el, isIntersecting: true }])); } disconnect() {} };
 const { h, render } = createRequire(import.meta.url)("preact");
 const flush = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -31,7 +36,7 @@ const file = (name, over = {}) => ({ name, size: 100, mtimeMs: 1795100000000, ..
 
 let host, store, root;
 async function setup(children, opts = {}) {
-    decodeMode = "ok"; decodes.length = 0;
+    decodeMode = "ok"; decodes.length = 0; held.length = 0;
     host = new FakeHost({ runtimes: [runtime], sessions: [{ summary }], ...opts });
     host.setFiles(KEY, [{ name: "agent", children }]);
     store = new ChatStore(host);
@@ -77,6 +82,41 @@ test("the icon stays until the decode resolves, and stays for good when it fails
     assert.equal(tile("a.png").querySelector("img"), null);
     assert.equal(root.querySelector("[role=alert]"), null);
     assert.equal(store.notices?.value?.length ?? 0, 0);
+});
+
+test("a tile is the icon, with no picture, while its decode is pending, and the picture once it resolves", async () => {
+    await setup([]);
+    decodeMode = "hold";
+    host.setFiles(KEY, [{ name: "agent", children: [file("a.png")] }]);
+    await relist();
+    assert.equal(asked().length > 0, true, "the picture was fetched");
+    assert.equal(held.length, 1, "and its decode is out");
+    assert.equal(state("a.png"), "icon");
+    assert.equal(tile("a.png").querySelector("img"), null);
+    assert.ok(tile("a.png").querySelector(".fp-kind-icon"), "the icon stays under it");
+    held[0].ok(); await flush(10);
+    assert.equal(state("a.png"), "drawn");
+    assert.ok(tile("a.png").querySelector("img.fp-thumb"));
+});
+
+test("a failed decode is held as a refusal: a relist and a fresh render of the grid do not decode it again", async () => {
+    await setup([]);
+    decodeMode = "fail";
+    host.setFiles(KEY, [{ name: "agent", children: [file("a.png")] }]);
+    await relist();
+    assert.equal(state("a.png"), "icon");
+    const n = decodes.length, m = asked().length;
+    assert.ok(n > 0);
+    await relist();
+    // leave the folder and come back: the tile is drawn afresh, and what the cache holds decides whether it decodes again
+    root.querySelector(".fp-up").dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+    await frame(); await flush(20);
+    assert.equal(tile("a.png"), undefined, "out of the folder");
+    [...root.querySelectorAll(".fp-tile")].find((t) => t.textContent.includes("agent")).dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+    await frame(); await flush(30);
+    assert.equal(state("a.png"), "icon");
+    assert.equal(decodes.length, n, "decoded once, not again");
+    assert.equal(asked().length, m, "and not asked for again");
 });
 
 test("a refused or failed file keeps its icon with no message, and is not asked again on a later render", async () => {
@@ -174,4 +214,22 @@ test("only the grid asks: the list and the tree draw no picture and send no comm
     setFilesMode("tree"); await flush(20);
     assert.equal(root.querySelector("img.fp-thumb"), null);
     assert.equal(asked().length, n);
+});
+
+// --- a one-file handle folder under attached/ is drawn as its file, and its picture asked for by the file's path ---
+
+test("a handle folder's one image file is asked for under the handle folder's path, and its tile draws", async () => {
+    await setup([]);
+    host.setFiles(KEY, [{ name: "attached", readonly: true, children: [{ name: "3fa91c2", readonly: true, children: [{ name: "photo.png", size: 100, readonly: true }] }] }, { name: "agent", children: [] }]);
+    store.filesChanged(KEY, { dirs: [""] }); await frame(); await flush(30);
+    // back to the root of the files, then into attached/
+    const up = [...root.querySelectorAll("button, [role=button]")].find((b) => /up|root|files/i.test(b.getAttribute("aria-label") ?? "") );
+    if (up) { up.dispatchEvent(new dom.window.Event("click", { bubbles: true })); await frame(); await flush(20); }
+    const go = [...root.querySelectorAll(".fp-tile")].find((t) => t.textContent.includes("attached"));
+    assert.ok(go, "the root is shown: " + root.textContent.slice(0, 200));
+    go.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+    await frame(); await flush(30);
+    assert.deepEqual(asked(), ["attached/3fa91c2/photo.png"]);
+    assert.equal(state("photo.png"), "drawn");
+    assert.ok(tile("photo.png").querySelector("img.fp-thumb"));
 });
