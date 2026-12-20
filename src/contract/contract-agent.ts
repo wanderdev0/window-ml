@@ -103,6 +103,10 @@ export interface ToolResult {
      *  (sign-in piece 1)"). The value is the key a later byte-identical result reuses the same pointer under (the task's id). The
      *  loop honours it only for a builtin the worker runs, and the run host only off an envelope the worker made itself. */
     cite?: string;
+    /** The person's rows of what a python_exec cell changed under `/files/agent/`, for the step's `edits` field (FILE_ATTACHMENTS.md,
+     *  "A cell's edits as diffs"). Read only off a result the worker made itself; the model reads the `[files:]` line in
+     *  `content`, never these. */
+    edits?: import("../session/step-edits").StepEdits;
 }
 
 /** What a page asks the worker to picture after an action, as plain data: the area around a point (the element's
@@ -400,6 +404,8 @@ export interface AgentResult {
     hitCap?: boolean;
     /** the caller aborted via opts.signal (partial transcript preserved) */
     cancelled?: boolean;
+    /** the page in the run's tab crashed under one of its tools, which ended the turn: reload the tab or move the run */
+    pageCrashed?: boolean;
     /** the run's session hash — pass to ml.agent(task, { resume }) to continue it */
     hash: string;
     /** Structured, ready-to-use JS data for every tool output the model surfaced in its final answer (cited

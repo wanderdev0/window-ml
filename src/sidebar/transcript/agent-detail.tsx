@@ -41,6 +41,7 @@ import type { PauseSite } from "../code-block";
 import { AskList, pausedSites } from "./ask-card";
 import { TaskAskStepLines } from "./task-ask-card";
 import { TaskAskDeck } from "./task-ask-deck";
+import { CrashedTurnEnd } from "./crash-note";
 import { ShCalls } from "./sh-calls";
 import { CALL_TITLE } from "../../tools/tool-params";
 import { justArrived, liveHandoff } from "./just-arrived";
@@ -55,6 +56,7 @@ import { liveCallView } from "./live-call-view";
 import { isRefusedPkgCard } from "../card/pkg-card-view";
 import { filesRuleAnswers } from "../card/files-rule-card-view";
 export { JsonNode, JtKey, jtPreview, type JsonSchemaNode } from "./json-tree";
+import { StepEditsRow } from "./step-edits-row";
 import { RenderPanel, OutputCell, SeenSplit, PlainOutput, StrippedInside, RanFor, RunningFor, inLineMap, type CodeCtx } from "./render-panel";
 import { ReplyBubble } from "./reply";
 import { noteLiveAnswer } from "./streaming-md";
@@ -662,6 +664,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {st.resumeResult ? <ResumeResultMark /> : null}
                     {st.neverStarted?.length ? <NeverStartedLine names={st.neverStarted} /> : null}
                     {inFlight ? null : <StrippedInside counts={st.strippedInside} />}
+                    {inFlight ? null : <StepEditsRow edits={st.edits} />}
                     {st.feedback ? <FeedbackBlock fb={st.feedback} /> : null}
                     {/* The step's POINTER, when the run minted one — a first-class handle the model reads its
                         own outputs back through and can cite in an answer, which until now existed only in
@@ -1202,6 +1205,7 @@ export function AgentRunView({ s }: { s: Session }) {
             {s.status === "pending" && !runLive
                 ? <div class="arun-cut">This run was interrupted. It never reported how it ended, so what is above is everything it got through.</div>
                 : null}
+            <CrashedTurnEnd s={s} />
             <PendingSlot on={s.status === "pending" && runLive} s={s} />
         </>
     );

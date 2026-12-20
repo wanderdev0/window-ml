@@ -322,14 +322,6 @@ export class SessionServer {
         return rows;
     }
 
-    /** Privacy mode covers the page a session is on: its row stops naming the page (`SessionIndex.withholdPages`), and the
-     *  new row is sent, so every client's copy, a hub client's included, is replaced. */
-    withholdPages(hash: string): SessionSummary | null {
-        const row = this.index.withholdPages(hash);
-        if (row) this.broadcastIndex({ type: "upsert", session: row });
-        return row;
-    }
-
     /** A session the client asked to keep (`ephemeral` absent on the command that started it). Returns the events it
      *  had already emitted before it could be marked, which the caller saves; nothing when it was already marked. */
     markSaved(hash: string): MlDebugEvent[] {
@@ -363,6 +355,14 @@ export class SessionServer {
     /** Set a session's background-task marker and tell every client. Returns the new row, or null when nothing changed. */
     background(hash: string, bg: TaskBackground | null): SessionSummary | null {
         const row = this.index.setBackground(hash, bg);
+        if (row) this.broadcastIndex({ type: "upsert", session: row });
+        return row;
+    }
+
+    /** Set or clear the tab a page crash ended a session's last turn on, and tell every client. Returns the new row, or
+     *  null when nothing changed. */
+    crashed(hash: string, crashed: { tabId: number } | null): SessionSummary | null {
+        const row = this.index.setCrashed(hash, crashed);
         if (row) this.broadcastIndex({ type: "upsert", session: row });
         return row;
     }

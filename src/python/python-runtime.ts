@@ -6,7 +6,7 @@
 import { PY_PRELUDE_IMPORTS } from "./python-env";
 import { ML_FACADE, ML_FACADE_NAMES } from "./ml-facade";
 import { OUTPUT_CEILING } from "../agent/output-clip";
-import { insideDefs, INSIDE_CELL } from "./python-dialect-run";
+import { insideDefs, INSIDE_CELL, CTX_HEAL } from "./python-dialect-run";
 import { cellBoundary } from "./cell-gate";
 import { spendSweep } from "./spend-queue";
 
@@ -528,7 +528,7 @@ const FULL_CELL = /* python */ `
  *   `"wrapper"` (the full worker, and a test with no lockdown) keeps the cancel in this script
  */
 export const wrapUserScript = (code: string, persist: boolean | "run" = false, inside: { nodes: string[] } | null = null, cancel: "wrapper" | "host" = "wrapper"): string => /* python */ `
-# Open the cell gate's window before anything of the cell's runs: what crosses to JavaScript from here on is the cell's.
+${CTX_HEAL}# Open the cell gate's window before anything of the cell's runs: what crosses to JavaScript from here on is the cell's.
 _ml_cell_begin()
 result = None
 _ml_src = ${JSON.stringify(code)}${inside ? insideDefs(inside.nodes) : ""}
@@ -565,6 +565,7 @@ _err = None
 _ml_ret_latex = False
 with _ml_redir_out(_out), _ml_redir_err(_out):
     try:
+        _ml_ctx_heal()
 ${inside ? INSIDE_CELL : FULL_CELL}        if _ret is not None:
             result = _ret
     except BaseException:

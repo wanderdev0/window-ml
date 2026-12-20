@@ -7,6 +7,7 @@
 // docs/spec/PROMPT_BUDGET.md, step 3.
 
 import type { MlTool } from "../contract/contract-agent";
+import { VIEW_EMBEDS_PER_ANSWER } from "../view/view-node";
 
 /** `python_exec`'s `ml.table` and `cast` texts in full: its MECHANICS, served by {@link TOOL_DETAILS}. The
  *  schema carries {@link PYTHON}, the triggers (docs/spec/PROMPT_BUDGET.md, round 3: measured on five models). */
@@ -258,13 +259,18 @@ export const TOOL_DETAILS: Readonly<Record<string, string>> = {
         "A view is a TSX arrow function over ONE JSON tool output: ({ data }) => <Stack>...</Stack>. Each {chain} draws a " +
         "value the extension copies from that output and marks as copied; text you write draws unmarked. Learn the " +
         "output's shape first: dereference({ token: \"@tool:<id>\", pipe: \"schema\" }).",
-        "Components: Stack, Row, Text, List with Li, Link href={chain}, Image src={chain} alt=\"...\". Any other tag is an " +
-        "error that names what is admitted. Iterate with {data.items.map(x => <Li key={x.id}>{x.name}</Li>)} inside " +
-        "Stack or List; a long list draws its first part and says \"n of N\".",
+        "Components: Stack, Row, Text, List with Li, Link href={chain}; each is described in agent_api_docs({ search: " +
+        "\"View component\" }). Any other tag is an error that names what is admitted. Iterate with " +
+        "{data.items.map(x => <Li key={x.id}>{x.name}</Li>)} inside Stack or List; a long list draws its first part and " +
+        "says \"n of N\".",
         "A slot is a member chain only: {data.a.b}, {x.price}, {data.a?.b}. Refused: arithmetic, calls other than .map, " +
-        "template strings, spreads, style, className and on* attributes. href and src take one chain or one http(s) string.",
+        "template strings, spreads, style, className and on* attributes. href takes one chain or one http(s) string.",
         "The answer names the view, the shape it requires and what it draws, or each error with its line and column. It " +
         "never shows a value.",
+        "To show it, write ![caption](@tool:<id> | view:<view-id>) in your answer, with the handle it was compiled for or a " +
+        "later output of the same shape. The person sees the values drawn and marked as copied; where a view cannot be " +
+        "drawn, the output is shown as itself with a line saying why. " +
+        `At most ${VIEW_EMBEDS_PER_ANSWER} views draw in one answer.`,
         `Example: compile_view({ template: ${JSON.stringify(VIEW_DOCS_EXAMPLE.bad)}, tokens: [\"@tool:3c9e41a\"] }) answers\n` +
         `${VIEW_DOCS_EXAMPLE.badAnswer}\nWith h.url it answers\n${VIEW_DOCS_EXAMPLE.goodAnswer}`,
         "ml.view.compile(template, \"@tool:<id>\") does the same from an exec and returns these facts as fields; this tool " +

@@ -1,0 +1,96 @@
+---
+name: pr-intake
+description: The fixed checklist for a PR head, run as one read-only report (state, closing keywords, footer, file class, hand-merge files, removed tests, conflict-edit merges, conflict with main, ForTest hooks, red-team files, posts and verdict, CI and whether its red jobs are red on main too, the arm line), and a board of every open PR and of main's merges. Use before reporting a PR head, before naming a reviewer, and before arming a merge.
+---
+
+# pr-intake: the dozen `gh`/`git` checks on a PR head, as one report
+
+```bash
+node scripts/pr-intake.mjs 2564 [--session <id>] [--json]   # one line per check: ok|flag|info  <name>: <detail>
+node scripts/pr-intake.mjs --all [--json]                   # the board: a row per open PR, then main's lines
+```
+
+Exit 0 when every check is `ok` or `info`, 1 when any is `flag`, 2 on a tool error (`--all` exits 0, or 2 when any row
+is a tool error). Read-only and stateless: it posts nothing, merges nothing, writes no file or log. It fetches the PR
+head and main into `refs/pr-intake/<n>` and `refs/pr-intake/base-<n>` with `--refmap=` and `--no-write-fetch-head`, so
+`origin/main` and `FETCH_HEAD` do not move; it deletes both refs when that PR's checks end (also on failure; check with
+`git for-each-ref refs/pr-intake`), and gives every child a 60 s timeout.
+
+What it settles for you: a `agent-post` footer, files only the owner merges (`.github/workflows/`,
+`merge-when-green.mjs`), removed test files (a test file renamed to a non-test name counts), merge commits that carry a
+conflict edit, a conflict with main, `ForTest` hooks added to `src`, red-team files touched, and the VERDICT: the latest
+post whose FIRST line says `Named <sha>, no change asked.` or `Reviewed at <sha>, change asked.` (the sha may be in
+backticks), `ok` only at the head or behind merges that are clean AND of main (the second parent is on main).
+
+The newer lines:
+
+- `closing keywords` flags only what GitHub closes on: close/fix/resolve and their forms, an optional colon, whitespace,
+  then `#N`, `owner/repo#N` or an issue URL; a keyword and a number apart on one line (a `fix(x): … (#2527)` subject)
+  is listed as `info not adjacent, does not close` and leaves the check `ok`. A line break between the keyword and the
+  reference is flagged too: whether GitHub closes across one is unverified, so it is matched as the safe side.
+- `removed test lines` counts code lines and comment-or-blank lines apart (JS/TS: empty, led by `//`, inside a
+  `/* … */` block tracked across the hunk, or led by `/*` with nothing after its closing `*/`; a `*` line outside a
+  block, as in a hunk that starts mid-block, is code); comment-only removals never flag.
+- `removed test lines` also counts the removals new since the newest verdict whose sha is an ancestor of the head, and
+  then flags only when that delta removes code; the whole-PR count stays as info, and a verdict that is not an
+  ancestor (a rebase) is said so and the whole PR is judged.
+- `CI vs main`, printed when the `tests` run has failed jobs, says per job whether it is also red on main's newest
+  completed `tests` run (`also red on main at <sha8>` for `failure` or `timed_out`, `green on main at <sha8>`, or
+  `cancelled on main`, which settles nothing), and when main's newest runs are still queued it says so and names the
+  newest completed one. When that run is not at or after the PR's merge base it says so, and a job red there is
+  `not settled`, never `also red on main`; when the merge base cannot be read it says so and makes no such statement.
+- The board ends with main: the newest commit, the newest and newest completed `tests` runs, and every PR merged in the
+  last 24 hours (number, merge sha8, title).
+
+The last line is the `merge-when-green` arm line, or `not armable: <checks>`: it needs `state`, `closing keywords`,
+`hand-merge files`, `deleted tests`, `verdict`, `posts after the naming` and `CI` all `ok`. Its `--read` lists the
+posts created up to and including the naming (the naming supersedes them, an earlier change asked included); a post
+or inline review comment created after the naming is flagged `post after the naming: <id>`, is never in `--read`,
+and blocks the arm line: read it, then name again. `--read` says you READ them, so read them first (`merge-when-green`
+skill).
+
+The board's row columns: number, head sha8, branch, class, mergeStateStatus, the head's `tests` state, verdict (`named`,
+`change asked`, `none or stale`), count of flags, armable. It runs one PR at a time (about 15 API calls each).
+
+The decisions are exported functions over plain data, tested in `tests/pr-intake.test.mjs`; the `gh`/`git` layer is thin.
+
+## Who a head goes to
+
+A lane merges main, then runs `node scripts/pr-intake.mjs <pr>` on every new head.
+
+When the report holds nothing open except the verdict and CI, the head goes straight to a reviewer session with the
+report pasted: a re-review to the reviewer who asked, a first review to any idle reviewer. A reviewer refuses a head
+sent without a report.
+
+The reviewer posts its verdict as the first line of its comment (`Named <full sha>, no change asked.` or `Reviewed at
+<full sha>, change asked.`) and tells the lane.
+
+After a naming the lane runs the script again and arms the merge with exactly the arm line it prints. After the merge
+the lane sends the coordinator one line: the PR number and the merge sha.
+
+No stop at the coordinator is needed for:
+
+- a repeat of the `removed test lines` flag when the delta since the last verdict is empty (the check is then info);
+- a clean merge of main on a named head: it keeps the naming and needs no re-review. The lane merges main LAST and arms
+  on the merge head's green CI.
+
+CI trouble goes to the flaky-ci session (address `window-ml-flaky-ci`), not to the coordinator, with the run id, the
+job and the failing row: a flake (failed once, passed on rerun), a failed job also red on main (that is not the lane's
+second red), a red the lane cannot place in its own diff, a second red, and stuck or queued runners. flaky-ci brings the
+coordinator only what needs a ruling: who may edit a red-team row, two merged PRs that collide and need an owner, a
+security row failing.
+
+These go to the coordinator FIRST, not to a reviewer:
+
+- a new builtin tool, `ml.*` member, message type or execution surface (it needs a red-team pass);
+- any text a model or a person reads;
+- every spec, plan or notebook PR;
+- anything under a private finding;
+- any flag the script raises other than verdict and CI (a hand-merge file, a deleted test, a new test hook, a builder
+  edit in a red-team file, a merge with a conflict edit, a closing-keyword hit, a post after the naming);
+- a flipped row assertion;
+- a host-repo or fork PR;
+- any case where the script is wrong, crashes or leaves a mechanical step to a person.
+
+Reviewers send the coordinator no routine verdict line. A reviewer tells the coordinator only: a security gap, a
+disputed finding, a third return of the same PR, a wrong script report.

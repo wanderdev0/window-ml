@@ -185,6 +185,8 @@ test("the cap and the placeholder are named exports of python-env", () => {
     assert.equal(typeof env.PY_VAR_REPR_MAX, "number");
     assert.ok(Number.isInteger(env.PY_VAR_REPR_MAX) && env.PY_VAR_REPR_MAX > 8);
     assert.equal(typeof env.PY_VAR_REPR_FAILED, "string");
+    // The grace is time a hostile repr runs unchecked after its deadline: kept short, and raising it is a decision made here.
+    assert.ok(env.PY_VAR_REPR_GRACE_MS > 0 && env.PY_VAR_REPR_GRACE_MS <= 10, `PY_VAR_REPR_GRACE_MS: ${env.PY_VAR_REPR_GRACE_MS}`);
 });
 
 test("the length cap: exactly the cap is shown whole, one more is cut with the ellipsis", { skip, timeout: 180000 }, async () => {
@@ -221,14 +223,106 @@ test("a __repr__ that loops is stopped under the time bound and shows the placeh
     assert.ok(Date.now() - t0 < 5000, `the loop ended at its deadline, not waited out: ${Date.now() - t0} ms`);
 });
 
-test("a __repr__ that catches the timeout exception in a loop is still ended", { skip, timeout: 180000 }, async () => {
+test("a __repr__ that catches the timeout exception in a loop is still ended, and its except did catch it", { skip, timeout: 180000 }, async () => {
+    // The loop is in a method the __repr__ calls, so the except is in the CALLER's frame, which the core's stop reaches as
+    // CPython means it to; the same except in the loop's own frame is the row below.
     const t0 = Date.now();
-    const r = await bench("after = 1\n" + LIBCLASS("Stubborn", "    def __repr__(self):\n        try:\n            while True: pass\n        except BaseException: pass\n        while True:\n            try:\n                while True: pass\n            except BaseException: pass\n") + "st = _g['Stubborn']()");
+    const r = await bench("after = 1\n" + LIBCLASS("Stubborn", "    caught = 0\n    @staticmethod\n    def spin():\n        while True: pass\n    def __repr__(self):\n        while True:\n            try:\n                self.spin()\n            except BaseException:\n                type(self).caught += 1\n") + "st = _g['Stubborn']()");
     assert.equal(r.ok, true, JSON.stringify(r));
     const v = byName(r);
     assert.deepEqual({ type: v.st.type, repr: v.st.repr }, { type: "Stubborn", repr: PY_VAR_REPR_FAILED });
     assert.equal(v.after.repr, "1");
     assert.ok(Date.now() - t0 < 5000, `ended near its deadline: ${Date.now() - t0} ms`);
+    const n = await bench("print('CAUGHT', type(st).caught)");
+    assert.match(n.stdout, /CAUGHT [1-9]/, "it ended though its except caught the stop: " + JSON.stringify(n));
+    await reset();
+});
+
+// CPython gh-152375 (fixed upstream in 3.14.7, carried by the restricted fork since c582a1f3): a sys.monitoring JUMP
+// callback's raise skipped every handler in the frame where the loop jumped (except, a with's exit, finally), so the
+// stop reached only the caller. Each row below was red on a core without the fix.
+
+test("a __repr__'s own except, in the frame whose loop the stop cut, runs", { skip, timeout: 180000 }, async () => {
+    const r = await bench(LIBCLASS("Own", "    caught = 0\n    def __repr__(self):\n        try:\n            while True: pass\n        except BaseException:\n            type(self).caught += 1\n            raise\n") + "own = _g['Own']()");
+    assert.equal(byName(r).own.repr, PY_VAR_REPR_FAILED, "positive control: it was cut");
+    const n = await bench("del own\nprint('CAUGHT', _g['Own'].caught)");
+    try { assert.match(n.stdout, /CAUGHT [1-9]/, JSON.stringify(n)); } finally { await reset(); }
+});
+
+// --- a repr cut at its deadline: the person's cleanup still runs ---
+// Past the deadline the bound raises once and then holds off for PY_VAR_REPR_GRACE_MS, so a `finally` or a context manager's exit
+// inside the person's __repr__ puts back what it changed before the next cell reads it. The class is the person's: LIBCLASS
+// defines it in a module dict so the dialect sees an ordinary instance.
+
+/**
+ * Keep one object whose __repr__ runs `body` (indented 8) and loops inside it, with `res` (a name the setup bound) as its `self.res`;
+ * return the next cell's answer, after the listing that cut it.
+ */
+async function cutInside(setup, body, next, res = "None") {
+    await reset();
+    try {
+        const listed = await bench(setup + "\n" + LIBCLASS("Cut", "    def __repr__(self):\n" + body + "\n") + `cut = _g['Cut']()\ncut.res = ${res}`);
+        assert.equal(listed.ok, true, JSON.stringify(listed));
+        assert.equal(byName(listed).cut.repr, PY_VAR_REPR_FAILED, "positive control: the repr was cut at its deadline");
+        return await bench("del cut\n" + next); // its listing would draw `cut` again, and block on a lock left held
+    } finally { await reset(); } // the object would be cut again in every later listing
+}
+
+test("a pandas option_context inside a cut repr is restored: display.max_colwidth reads 10 after the listing", { skip, timeout: 180000 }, async () => {
+    // The context manager is kept alive: an abandoned @contextmanager generator's finally runs when GC closes it, which would
+    // restore the option without the `with`'s exit ever running.
+    const r = await cutInside("import pandas as pd\npd.set_option('display.max_colwidth', 10)",
+        "        import pandas as pd\n        cm = pd.option_context('display.max_colwidth', 7)\n        type(self).keep = cm\n        with cm:\n            while True: pass",
+        "print('WIDTH', pd.get_option('display.max_colwidth'))");
+    assert.match(r.stdout, /WIDTH 10\b/, JSON.stringify(r));
+});
+
+test("a DataFrame whose own repr is cut at its deadline leaves pandas' display options as they were", { skip, timeout: 180000 }, async () => {
+    await reset();
+    try {
+        const listed = await bench("import pandas as pd\npd.set_option('display.max_rows', 50000)\npd.set_option('display.max_colwidth', 10)\nframe = pd.DataFrame({'a': range(50000)})");
+        assert.equal(listed.ok, true, JSON.stringify(listed));
+        assert.equal(byName(listed).frame.repr, PY_VAR_REPR_FAILED, "positive control: its repr was cut");
+        const r = await bench("print('OPTS', pd.get_option('display.max_colwidth'), pd.get_option('display.max_rows'))");
+        assert.match(r.stdout, /OPTS 10 50000\b/, JSON.stringify(r));
+    } finally {
+        // pandas' options outlive a reset: left at 50000 rows, a later row's 1000-row frame is drawn whole, not summarised.
+        await bench("import pandas as pd\npd.reset_option('display.max_rows')\npd.reset_option('display.max_colwidth')");
+        await reset();
+    }
+});
+
+test("a threading.Lock held by `with` inside a cut repr is released: the next cell acquires it", { skip, timeout: 180000 }, async () => {
+    const r = await cutInside("import threading\nL = threading.Lock()",
+        "        with self.res:\n            while True: pass",
+        "print('GOT', L.acquire(blocking=False))", "L");
+    assert.match(r.stdout, /GOT True/, JSON.stringify(r));
+});
+
+test("a threading.Semaphore held by `with` inside a cut repr is released (its exit is Python, not C): the next cell acquires it", { skip, timeout: 180000 }, async () => {
+    const r = await cutInside("import threading\nS = threading.Semaphore(1)",
+        "        with self.res:\n            while True: pass",
+        // Its acquire takes the Condition's lock first, which a skipped exit can leave held: ask without blocking, or a cell waits forever.
+        "print('GOT', not S._cond._lock.locked() and S.acquire(blocking=False))", "S");
+    assert.match(r.stdout, /GOT True/, JSON.stringify(r));
+});
+
+test("a redirect_stdout inside a cut repr is undone: a value listed after it is drawn under the stdout one listed before it was", { skip, timeout: 180000 }, async () => {
+    // Each cell installs its own stdout, so a redirect left set reaches only the rest of the same listing: `a_before`
+    // sorts before `cut` and `later` after it, and each records the stdout it was drawn under.
+    await reset();
+    try {
+        const classes = "class Cut:\n    def __repr__(self):\n        import contextlib, io\n        with contextlib.redirect_stdout(io.StringIO()):\n            while True: pass\n" +
+            "class Seen:\n    seen = []\n    def __repr__(self):\n        import sys\n        type(self).seen.append(type(sys.stdout).__name__)\n        return 'seen'\n";
+        const listed = await bench(`import types as _t\n_g = _t.ModuleType('libmod').__dict__\nexec(${JSON.stringify(classes)}, _g)\na_before = _g['Seen']()\ncut = _g['Cut']()\nlater = _g['Seen']()`);
+        assert.equal(listed.ok, true, JSON.stringify(listed));
+        const v = byName(listed);
+        assert.deepEqual([v.a_before.repr, v.cut.repr, v.later.repr], ["seen", PY_VAR_REPR_FAILED, "seen"], "positive control: cut at its deadline, and both others drawn");
+        const r = await bench("del a_before, cut, later\nprint('SEEN', *_g['Seen'].seen)");
+        const m = /SEEN (\S+) (\S+)/.exec(r.stdout);
+        assert.ok(m, JSON.stringify(r));
+        assert.equal(m[2], m[1], "the value after the cut one was drawn under the listing's stdout, not the cut repr's StringIO");
+    } finally { await reset(); }
 });
 
 // --- the person's own classes: drawn by their __repr__, as Jupyter does, once per drawn element ---
@@ -282,11 +376,17 @@ test("a container of ten million items is drawn within the bound, element by ele
 });
 
 test("numpy and pandas are drawn by their own summarising repr, within the cap", { skip, timeout: 180000 }, async () => {
+    // The first pandas DataFrame repr in a Python process imports its formatter modules (cold median 13.7 ms against
+    // 2.1 ms warm); under CI load that passes PY_VAR_REPR_MS. Pay it in a plain cell, outside the listing's deadline.
+    const w = await cell("import pandas as pd\nrepr(pd.DataFrame({'x': [1]}))");
+    assert.equal(w.ok, true, JSON.stringify(w));
     const tStart = Date.now();
     const tBench = Date.now();
-    const r = await bench("import numpy as np, pandas as pd\ngrid = np.arange(24).reshape(4, 6)\nbig = np.zeros(10**7)\nframe = pd.DataFrame({'a': range(1000), 'b': range(1000)})");
+    const r = await bench("import numpy as np, pandas as pd\ngrid = np.arange(24).reshape(4, 6)\nbig = np.zeros(10**7)\nframe = pd.DataFrame({'a': range(1000), 'b': range(1000)})\nprint('ROWS', pd.get_option('display.max_rows'))");
     const benchMs = Date.now() - tBench;
     assert.equal(r.ok, true, JSON.stringify(r));
+    // An earlier row that raised max_rows and left it would have this frame drawn whole, past its deadline on a slow machine.
+    assert.match(r.stdout, /ROWS 60\b/, "pandas' display.max_rows is its default here");
     const v = byName(r);
     assert.match(v.grid.repr, /^array\(\[\[ ?0, +1, /);
     assert.match(v.big.repr, /^array\(\[0\., +0\./);

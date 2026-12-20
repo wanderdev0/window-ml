@@ -5,11 +5,14 @@
 // module (panel.html loads only once its panel is selected), then, INSIDE the panel.html of the DevTools window whose
 // `chrome.devtools.inspectedWindow.tabId` is the page's tab, open a SECOND `ml-devtools` port (same document, same worker
 // path as the real panel's) and stamp every message it receives. A worker-hosted run then crashes the tab as its first call is served:
-// the call meets the dead renderer and the model answers, so the worker emits events for the tab AFTER the crash.
+// the call meets the dead renderer and the turn ends on it (#2501), so the worker emits events for the tab AFTER the crash.
 //
 // OBSERVED (headless, 2026-12-19, four runs): from Playwright's `crash` event, 6-7 messages before and 3-4 after (all
 // `__mlDebug`, within 14 ms: the crashed call's result and the answer), logged only; from the second model call, the PINNED
 // anchor (step 4), 1 `__mlDebug` (the answer) in the last two runs. `disconnected` false; panel.html still listed; `1+1` is 2.
+// Since #2501 a crash ends the turn, so the model is not asked again: the pinned anchor is now the crashed call's DONE
+// event on the panel's port. (The turn's result does not arrive there: a page-started run's caller in the page fans it,
+// and that page is dead.) Observed then (headless, 2026-12-19): 7 messages before the crash event, 1 after (that DONE event).
 // So the DevTools panel is a surface the crash offer can reach: it outlives the renderer, and the worker's events for the tab
 // still arrive on its port.
 
@@ -94,39 +97,41 @@ test("D1. a renderer crash: the DevTools panel for that tab survives, and its ml
     const panelWs = mine.webSocketDebuggerUrl;
 
     // 2. a second ml-devtools port, inside that panel.html
-    const opened = await cdpEval(panelWs, `(() => { const p = globalThis.__crashProbe = { msgs: [], disconnected: false }; const port = chrome.runtime.connect({ name: "ml-devtools" }); port.onMessage.addListener((m) => p.msgs.push({ at: Date.now(), debug: !!m.__mlDebug, replay: Array.isArray(m.replay) })); port.onDisconnect.addListener(() => { p.disconnected = true; }); port.postMessage({ type: "ml-devtools-init", tabId: ${tabId} }); return true; })()`);
+    const opened = await cdpEval(panelWs, `(() => { const p = globalThis.__crashProbe = { msgs: [], disconnected: false }; const port = chrome.runtime.connect({ name: "ml-devtools" }); port.onMessage.addListener((m) => p.msgs.push({ at: Date.now(), debug: !!m.__mlDebug, replay: Array.isArray(m.replay), kind: m.__mlDebug?.kind ?? null, summary: m.__mlDebug?.summary ?? null, tool: m.__mlDebug?.tool ?? null, text: m.__mlDebug?.tool && !m.__mlDebug.pending && m.__mlDebug.result != null ? String(m.__mlDebug.modelResult ?? m.__mlDebug.result) : null })); port.onDisconnect.addListener(() => { p.disconnected = true; }); port.postMessage({ type: "ml-devtools-init", tabId: ${tabId} }); return true; })()`);
     expect(opened.value, "the probe port opened inside panel.html").toBe(true);
 
     // 3. a worker-hosted run: the tab crashes as the model's first call is served (as page-health C1 does), the call
-    // meets the dead renderer, the model is asked again and answers. "After the crash" is timed from Playwright's own
-    // `crash` event, so no event the worker sent before the renderer died is counted.
-    const stamps = [];
+    // meets the dead renderer, and the turn ends on it (#2501). "After the crash" is timed from Playwright's own `crash`
+    // event, so no event the worker sent before the renderer died is counted.
+    const before0 = fake.calls().length;
     let crashedAt = 0;
     page.once("crash", () => { crashedAt = Date.now(); });
     fake.setScript([
         () => {
-            stamps.push(Date.now());
             page.context().newCDPSession(page).then((cdp) => { cdp.send("Page.crash").catch(() => {}); });   // never answers: the renderer dies
             return { tool: "pageInfo", args: {} };
         },
-        () => { stamps.push(Date.now()); return { content: "run went on" }; },
+        () => ({ content: "run went on" }),
     ]);
     page.evaluate(() => { window.ml.agent("Read the page.", { env: false, approvalRouting: "external" }).catch(() => {}); return true; }).catch(() => {});
+    const read = async () => { const v = (await cdpEval(panelWs, "JSON.stringify(globalThis.__crashProbe)")).value; return v ? JSON.parse(v) : null; };
+    const ended = (p) => (p?.msgs ?? []).find((m) => m.tool === "pageInfo" && m.text != null);
     const deadline = Date.now() + 45_000;
-    while (stamps.length < 2 && Date.now() < deadline) await sleep(250);
-    await sleep(3000);   // the answer's events arrive, the ring batches
-    expect(stamps.length, "the model was asked again after the crash (the run went on)").toBe(2);
+    let parsed = await read();
+    while (!ended(parsed) && Date.now() < deadline) { await sleep(250); parsed = await read(); }
+    await sleep(3000);   // a model call the crash should prevent would come here; the ring batches
+    parsed = await read();
     expect(crashedAt, "Playwright saw the renderer crash").toBeGreaterThan(0);
-    const toolText = (fake.calls().at(-1)?.messages || []).filter((m) => m.role === "tool").map((m) => typeof m.content === "string" ? m.content : JSON.stringify(m.content)).join("\n");
-    expect(toolText, "the call met the crashed page, so the events after it are post-crash").toMatch(/crash/i);
+    const result = ended(parsed);
+    expect(result, "the crashed call's DONE event reached the panel's port").toBeTruthy();
+    expect(result.text, "the call met the crashed page, so its DONE event was sent after the crash").toMatch(/crash/i);
+    expect(fake.calls().length - before0, "the model was not asked again after the crash").toBe(1);
 
     // 4. measure
-    const probe = (await cdpEval(panelWs, "JSON.stringify(globalThis.__crashProbe)")).value;
-    const parsed = probe ? JSON.parse(probe) : null;
-    // The PIN is causal: the model is asked again (stamps[1]) only after the call met the dead renderer, so every event at
-    // or after that stamp was sent after the crash. The crash-event split below is the measurement, logged, NOT pinned: it is
-    // stamped in node when Playwright delivers the event, which a slow runner can deliver after the worker's last event.
-    const afterAsk = (parsed?.msgs ?? []).filter((m) => m.at >= stamps[1]);
+    // The PIN is causal: the call's DONE event is sent only after the call met the dead renderer, so it was sent after the
+    // crash. The crash-event split below is the measurement, logged, NOT pinned: it is stamped in
+    // node when Playwright delivers the event, which a slow runner can deliver after the worker's last event.
+    const afterAsk = (parsed?.msgs ?? []).filter((m) => m.at >= result.at);
     const after = (parsed?.msgs ?? []).filter((m) => m.at >= crashedAt);
     const before = (parsed?.msgs ?? []).filter((m) => m.at < crashedAt);
     const alive = await cdpEval(panelWs, "1+1");
@@ -136,6 +141,7 @@ test("D1. a renderer crash: the DevTools panel for that tab survives, and its ml
     expect(stillListed, "(a) the panel.html target is still listed after the crash").toBe(true);
     expect(alive.value, "(a) the panel still evaluates 1+1").toBe(2);
     expect(parsed?.disconnected, "(b) the panel's ml-devtools port was not disconnected by the crash").toBe(false);
-    expect(afterAsk.filter((m) => m.debug).length, "(b) events reach the panel's port after the model is asked again, which follows the crash").toBeGreaterThan(0);
+    expect(afterAsk.filter((m) => m.debug).length, "(b) events reach the panel's port after the crash: the crashed call's result").toBeGreaterThan(0);
+    expect((parsed?.msgs ?? []).filter((m) => m.kind === "agent-result").map((m) => m.summary), "(c) exactly one result reached the panel's port, the worker's, with the crash summary (#2527)").toEqual(["The page in this run's tab crashed, so the turn ended."]);
     await page.close({ runBeforeUnload: false }).catch(() => {});
 });

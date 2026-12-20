@@ -68,7 +68,7 @@ function block(r, v, depth) {
     if (k < 0.3 || depth > 2) return `<Text>${cells(r, chain)}</Text>`;
     if (k < 0.4) return `<Link href={data.link}>${cells(r, chain, false)}</Link>`;
     if (k < 0.45) return `<Link href="https://lit.example/a">${pick(r, WORDS)}</Link>`;
-    if (k < 0.5) return `<Image src={data.photo} alt="${pick(r, ["a photo", "x &amp; y", "café"])}" />`;
+    if (k < 0.5) return `<Text>${pick(r, ["a photo", "x &amp; y", "café"])}</Text>`;
     if (k < 0.65) return `<List>{data.items.map(item => <Li>${cells(r, () => pick(r, ["item.name", "item.price", "data.region"]))}</Li>)}</List>`;
     if (k < 0.72) return `<List><Li>${cells(r, chain)}</Li><Li>${pick(r, WORDS)}</Li></List>`;
     if (k < 0.8) return `<Stack>{data.items.map((item, i) => <Row key={i}><Link href={item.url}>{item.name}</Link><List>{item.tags.map(t => <Li>{t}</Li>)}</List></Row>)}</Stack>`;

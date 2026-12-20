@@ -559,6 +559,21 @@ export async function clickInShell(page, which, selector, { timeout = 15000, but
 }
 
 /**
+ * Replace a CodeMirror editor's whole document, the way a person does: focus the editor, select all through
+ * CodeMirror's own key binding (so the editor's state selection is the full range, not only the DOM selection a plain
+ * `.fill()` leaves), then insert the text. A plain `.fill()` on a blurred or focus-pending editor can have its DOM
+ * selection collapsed by a pending CodeMirror dispatch before the insert lands, appending instead of replacing.
+ * @param {import("@playwright/test").Locator} content the editor's `.cm-content` locator (may live in a frame)
+ * @param {string} text the new document text
+ */
+export async function fillCodeMirror(content, text) {
+    await content.focus();
+    await content.press("ControlOrMeta+a");
+    if (text) await content.page().keyboard.insertText(text);
+    else await content.page().keyboard.press("Delete");
+}
+
+/**
  * HEAR EVERY `__mlDebug` EVENT injected.js SENDS the content scripts of `page`'s top frame, on every document it loads:
  * the page's own run and chat events, in any debug mode, before the shell decides what to draw. It replaces the window
  * listener specs used before SITE_PRESENCE step 2b; the page channel (`page-channel.ts`) carries nothing on the window.
@@ -916,7 +931,8 @@ export async function narrateDone(/** @type {any} */ page, /** @type {string} */
 
 /**
  * Answer every pending approval gate for `tool` with yes, until stopped. Python no longer auto-approves while no cell is
- * known to be inside the dialect (agent/python-dialect.ts), so a spec that only needs the run to GO asks for this.
+ * known to be inside the dialect (agent/python-dialect.ts), so a spec that only needs the run to GO asks for this. A
+ * detached task's ask for any other tool is answered no, so none waits its five minutes for a click nobody makes.
  * @param {any} ext the launched extension
  * @param {string} [tool] the tool whose gates to approve
  * @returns {() => void} stops the loop
@@ -926,8 +942,8 @@ export function approveGates(ext, tool = "python_exec") {
     (async () => {
         while (on) {
             try {
-                const keys = await ext.sw.evaluate((/** @type {string} */ t) => ((/** @type {any} */ (globalThis)).__mlApprovals?.list?.() || []).filter((/** @type {any} */ g) => String(g.tool) === t).map((/** @type {any} */ g) => g.key), tool);
-                for (const k of keys) await ext.sw.evaluate((/** @type {string} */ key) => (/** @type {any} */ (globalThis)).__mlApprovals.resolve(key, true), k);
+                const gates = await ext.sw.evaluate((/** @type {string} */ t) => ((/** @type {any} */ (globalThis)).__mlApprovals?.list?.() || []).filter((/** @type {any} */ g) => String(g.tool) === t || !!g.task).map((/** @type {any} */ g) => ({ key: g.key, yes: String(g.tool) === t })), tool);
+                for (const g of gates) await ext.sw.evaluate((/** @type {{ key: string, yes: boolean }} */ a) => (/** @type {any} */ (globalThis)).__mlApprovals.resolve(a.key, a.yes), g);
             } catch { /* the worker is restarting or the browser closed */ }
             await new Promise((r) => setTimeout(r, 250));
         }

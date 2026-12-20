@@ -55,6 +55,9 @@ export interface SidebarServices {
      *  ruling 31); resolves once it is written. Only the extension's own frames have it: absent, the card draws the two
      *  answers only (the chat page and the phone). */
     revealsAllow?(program: string): Promise<void>;
+    /** Reload the page of a session's crashed tab (the crash note's button): the worker does it, on the tab it knows the
+     *  run is on. Only the extension's frames have it; an `error` is the worker's text, drawn beside the button. */
+    reloadCrashed?(hash: string): Promise<{ ok: true } | { error: string }>;
     /** A message to a session: steers a running agent, or starts its next turn. Resolves when the host knows whether it
      *  was taken, so the composer can put the text back on a failure (drafts.ts); never rejects. `progress` hears how
      *  far each file's upload has got, on a surface that sends files ahead in chunks (the hub); others never call it. */
@@ -75,6 +78,9 @@ export interface SidebarServices {
     acceptsFiles(session: string): boolean;
     /** Does that runtime read a PDF sent with a message (`capabilities.attachPdf`)? Read during render. */
     acceptsPdf(session: string): boolean;
+    /** Does this host carry a "Deny the rest" answer (`rest: true`) to the worker? Absent means no: the deck then draws
+     *  no rest answer, since a host that drops the field would send a plain deny under that label. Read during render. */
+    answersRest?(session: string): boolean;
     cancelSession(session: string): void;
     /** continue a run stopped at its step cap, or retry a failed one. `maxSteps` is a budget chosen for this
      *  continuation; omitted keeps the run's own. A retry never carries one — it is the same turn again. */

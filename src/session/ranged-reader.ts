@@ -700,12 +700,20 @@ export class RangedReader {
                 cells.delete(scope);
                 // The rows go however the close ends: a read, a mask or a rule that fails drops them all the same.
                 try {
-                    const inputs = await cellSides(await agent.cellRead(s, scope));
                     const forms = await formsNow(s);
-                    // The hide rule now, not as it stood at the writes: a path hidden since is left out whole.
-                    const hidden = new Set<string>();
-                    for (const i of inputs) if (await isHidden(s, i.path)) hidden.add(i.path);
-                    return cellEdits(inputs, { forms, hidden: (p) => hidden.has(p) });
+                    // The hide rule now, not as it stood at the writes: a path hidden since is left out whole, BEFORE
+                    // the sides are read, so it is never read and spends none of the budget.
+                    const rows: CellTouched[] = [];
+                    for (const r of await agent.cellRead(s, scope)) if (!(await isHidden(s, `agent/${r.path}`))) rows.push(r);
+                    // The reads take time, and the rule and the secrets can change during them. A row the rule hides by
+                    // the time its sides would be read is not read (`cellSides` asks again); one it hides by the last
+                    // read is left out after it; and the rows are masked with every form known before OR after the
+                    // reads, so a secret registered during them is masked and one removed during them still is.
+                    const inputs = await cellSides(rows, (p) => maskName(p, forms), (p) => isHidden(s, p));
+                    const late = await formsNow(s);
+                    const shown: EditInput[] = [];
+                    for (const inp of inputs) if (!(await isHidden(s, inp.path))) shown.push(inp);
+                    return cellEdits(shown, { forms: late === forms ? forms : [...forms, ...late], hidden: () => false });
                 } finally {
                     await agent.cellDrop(s, scope).catch(() => { /* the next document's start drops them */ });
                 }
@@ -725,17 +733,26 @@ export class RangedReader {
 }
 
 /**
- * A scope's touched files as the cell's edits read them, within {@link BEFORE_CELL_MAX} across both sides: in path order,
- * a file whose sides fit what is left is read whole; past it both its sides are `budget`, and a side over
- * {@link BEFORE_FILE_MAX}, or a before side whose copy was not kept, is not read. Paths become relative to `/files/`.
+ * A scope's touched files as the cell's edits read them, within {@link BEFORE_CELL_MAX} across both sides: in the order
+ * of their MASKED paths (`key`), ties in the order the cell first touched them, never the real path's, which would let a
+ * hidden part of a name decide which file pays. A file whose sides fit what is left is read whole; past it both its
+ * sides are `budget`, and a side over {@link BEFORE_FILE_MAX}, or a before side whose copy was not kept, is not read.
+ * The caller has already left out every row the hide rule hid when the close began; `hiddenNow` is asked again for
+ * each row just before its sides would be read, and a row it hides is left out unread, spending none of the budget.
+ * Paths become relative to `/files/`.
  * @param rows what the store's `cellRead` returned
+ * @param key a path relative to `/files/` as a listing shows it (masked)
+ * @param hiddenNow the live hide rule, for a path relative to `/files/`
  */
-async function cellSides(rows: readonly CellTouched[]): Promise<EditInput[]> {
+async function cellSides(rows: readonly CellTouched[], key: (path: string) => string, hiddenNow: (path: string) => Promise<boolean>): Promise<EditInput[]> {
     let left = BEFORE_CELL_MAX;
     const out: EditInput[] = [];
-    /** Why a side cannot be read, if it cannot: too large, or a before copy dropped past the cell's total. */
-    const why = (x: CellSide): EditSide["why"] => !x.existed ? undefined : x.size > BEFORE_FILE_MAX ? "large" : !x.blob ? "budget" : undefined;
-    for (const r of [...rows].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
+    /** Why a side cannot be read, if it cannot: too large, a before copy not kept as its path was hidden, or one dropped
+     *  past the cell's total. */
+    const why = (x: CellSide): EditSide["why"] => !x.existed ? undefined : x.size > BEFORE_FILE_MAX ? "large" : !x.blob ? (x.nocopy ? "nocopy" : "budget") : undefined;
+    const keyed = [...rows].sort((a, b) => a.seq - b.seq).map((r) => ({ r, k: key(`agent/${r.path}`) }));
+    for (const { r } of keyed.sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0))) {
+        if (await hiddenNow(`agent/${r.path}`)) continue;
         const wb = why(r.before), wa = why(r.after);
         const need = (r.before.blob && !wb ? r.before.blob.size : 0) + (r.after.blob && !wa ? r.after.blob.size : 0);
         const fits = !wb && !wa && need <= left;

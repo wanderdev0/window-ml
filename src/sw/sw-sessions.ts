@@ -21,12 +21,14 @@ import { tabReadyFailure } from "./tab-ready";
 import { browserInfo, withinMs } from "../util";
 import { SessionIndex, type IngestSource } from "../session/session-index";
 import { SESSIONS_PORT, SessionServer } from "../session/session-server";
+import { RowsLatch, RowsMask, archivedSummary } from "../session/rows-latch";
+import { archivedPage } from "../session/archived-rows";
 import { NS_DROPPED_NAMES_MAX, STORE_MAX_SESSIONS, SessionStore, indexedDbBackend, type SessionHistory, type WriteFailure } from "../session/session-store";
 import { AGENT_START_PAGE, DEFAULT_CONFIG, modelFilterAllows } from "../contract/contract-config";
 import type { NeutralMessage } from "../contract/contract-chat";
 import { cleanTitle, titleMessages } from "../session/session-title";
-import { defineState } from "../state-registry";
 import { bindTaskRows, refreshTaskRow, syncTaskRows } from "./sw-task-rows";
+import { bindCrashRows } from "./sw-crash-rows";
 import { bindTaskFeed } from "./sw-task-feed";
 import { bindRunRows } from "./run-covered";
 import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
@@ -38,6 +40,8 @@ import { fileChunks } from "./sw-file-chunks";
 import { fetchLLM, streamLLM, streamAgentTurn, getConfig, listAvailableModels, modelCapabilities, modelCapabilitiesBatch, residentContextLength } from "./sw-llm";
 import { forModel, forModelMessages, forTurn, redactedNote, forRow, forRowText, forStored } from "./sw-scrub";
 import { workerMl } from "./worker-ml";
+import { createSendDedupe, type DedupeTable } from "../session/send-dedupe";
+import { defineState } from "../state-registry";
 import { ocrRequest } from "../ml/ml-vision";
 import { planImages } from "../image-gate";
 import { ensureOffscreen, forgetOffscreen, isOffscreenSender } from "./sw-offscreen";
@@ -272,9 +276,21 @@ export function runSessionCommand(command: Command, from: CommandFrom): Promise<
     return runCommand(command, from);
 }
 
+/** Where the dedupe table is kept: session storage, so a repeat after a worker eviction still finds the first try. */
+const DEDUPE_STORAGE_KEY = "ml_send_dedupe";
+defineState({
+    id: "commands.dedupe", scope: "browser", realm: "worker", audience: "never", lostOn: ["browser-restart"],
+    describe: "The idempotency keys of the sends and starts each device made in the last fifteen minutes, with the first answer to each, so a retry is answered and not run twice. Never the message.",
+});
+const dedupe = createSendDedupe({
+    get: async () => (await chrome.storage.session.get(DEDUPE_STORAGE_KEY))?.[DEDUPE_STORAGE_KEY] as DedupeTable | undefined,
+    set: (table) => chrome.storage.session.set({ [DEDUPE_STORAGE_KEY]: table }),
+});
+
 async function runCommand(command: Command, from: CommandFrom = THIS_BROWSER): Promise<CommandResult<CommandType>> {
-    if (!handler) return { ok: false, error: { code: "unavailable", message: "the extension's worker is still starting" } };
-    return handler(command, from);
+    const h = handler;
+    if (!h) return { ok: false, error: { code: "unavailable", message: "the extension's worker is still starting" } };
+    return dedupe(command, from, () => h(command, from));
 }
 
 const tabInfo = (t: chrome.tabs.Tab): TabInfo | null =>
@@ -391,13 +407,19 @@ export function configureSessionCommands(run: RunDeps): void {
         // does not already say.
         describe: () => { const { kind, contractVersion, capabilities } = localRuntime(); return { kind, contractVersion, capabilities }; },
         index: sessionServer.index,
-        shownRow: forRow,
+        shownRow: shownRow,
         removeFromIndex: (id) => { sessionServer.remove(id); },
         listTabs: listTabsForPicker,
         listTabGroups,
         listArchived: async (o) => {
             if (!archiveOn) return [];
-            const rows = await archiveCall<{ summary: SessionSummary; snippet?: string }[]>("list", o);
+            // Privacy mode: an archived row names no page the switch covers, and a search leaves such a row out
+            // (archived-rows.ts). The archive's own record is not rewritten.
+            const rows = await archivedPage(o, {
+                read: (a) => archiveCall<{ summary: SessionSummary; snippet?: string }[]>("list", a),
+                covered: async (row) => noTabRowCovered(row, await privacyState()),
+                epoch: () => rowsLatch.epoch(),
+            });
             return rows.map((r) => ({ summary: r.summary, ...(r.snippet ? { snippet: r.snippet } : {}) }));
         },
         unarchive: unarchiveSession,
@@ -742,7 +764,9 @@ export const sessionStore = (() => {
             archive: {
                 enabled: () => archiveOn,
                 move: async (row, events, history) => {
-                    await archiveCall<boolean>("put", { input: { summary: row.summary, events, history, split: row.split, bytes: row.bytes, folder: row.folder ?? null }, archivedTs: Date.now() });
+                    // The latch's row, never one naming a page a pass has yet to judge (rows-latch.ts `archivedSummary`).
+                    const summary = await archivedSummary(row.summary, { latch: rowsLatch, settled: () => rowsPassInFlight ?? startRowsPass() ?? Promise.resolve(), held: (h) => sessionServer.index.get(h) ?? undefined, boundMs: ARCHIVE_PASS_WAIT_MS });
+                    await archiveCall<boolean>("put", { input: { summary, events, history, split: row.split, bytes: row.bytes, folder: row.folder ?? null }, archivedTs: Date.now() });
                     scheduleFolderSync();
                 },
             },
@@ -835,12 +859,36 @@ async function readKept(hash: string): Promise<MlDebugEvent[]> {
     return Promise.all((await sessionStore!.read(hash)).map((ev) => keptEvent(ev)));
 }
 
+/**
+ * Privacy mode's latch over every row that leaves (rows-latch.ts, PRIVACY_MODE.md "Session rows"): set from this worker's
+ * start and at each change of the switch, open once the pass begun last has withheld every covered row.
+ */
+const rowsLatch = new RowsLatch();   // state: plumbing — this worker's start closes it; a pass it reads the switch for opens it
+/** The rows privacy mode hides while the switch covers their page, as the pass begun last judged them (rows-latch.ts). */
+const rowsMask = new RowsMask();
+/** The pass withholding covered rows that is running now, if one is: a retry waits for it rather than starting another. */
+let rowsPassInFlight: Promise<boolean> | null = null;   // state: plumbing — the pass running now
+/** Whether this worker's start pass has ended (well or not): a retry before then would judge a half-restored index. */
+let rowsStartEnded = false;   // state: plumbing — this worker's start, once
+
+/**
+ * A row as every page and sink is sent it: with no page while the mask holds it or the latch is closed (a retry of the
+ * pass is started then, when none is running), and through the by-value scrub (SECRET_HANDLES.md, "A session row leaves
+ * the worker scrubbed").
+ * @param row the row as the index holds it
+ * @returns the row to send
+ */
+function shownRow<T extends SessionSummary>(row: T): T {
+    if (rowsLatch.closed()) void Promise.resolve().then(retryRowsPass);
+    return forRow(rowsLatch.shown(rowsMask.shown(row)));
+}
+
 /** The index and its server, for this worker's life. */
 export const sessionServer = new SessionServer(new SessionIndex({ runtime: localRuntimeId(), spawn, onPageTab: noteRowTab }), {
     runtime: localRuntime,
     command: runCommand,
-    // Every row leaves through the by-value scrub (SECRET_HANDLES.md, "A session row leaves the worker scrubbed").
-    row: forRow,
+    // Every row leaves through the latch and the by-value scrub.
+    row: shownRow,
     ...(sessionStore ? {
         stored: readKept,
         // Only a kept session's events are stored, so only they have a position `session.backfill` can page from.
@@ -848,6 +896,7 @@ export const sessionServer = new SessionServer(new SessionIndex({ runtime: local
 });
 
 bindTaskRows(sessionServer);
+bindCrashRows(sessionServer);
 bindTaskFeed(sessionServer, localRuntimeId, isLocalRuntime);
 bindRunRows(sessionServer);
 // A row withheld before the registry's first read, or sent before a value was registered, is sent again scrubbed.
@@ -899,10 +948,15 @@ if (sessionStore) {
             // A row keeps a tab id only when this browser session gave that row that tab (row-tabs.ts), and that tab is open.
             const own = keepOwnTabs(rows, await rowTabsNow());
             const restored = sessionServer.index.restore(own.map((r) => ({ summary: r.summary, count: r.count })), openTabs);
-            // A row naming a page privacy mode covers (one an older worker stored, a covered tab's current page) is
-            // cleared before the list is sent. A switch that cannot be read clears every row on a tab.
-            await privacyState().catch(() => ({ all: true, tabs: [], urls: {}, pending: [] })).then((s) => withholdCoveredRows(s, false)).catch(() => undefined);
+            // A row naming a page privacy mode covers is hidden as it leaves (the mask), never rewritten: rows leave
+            // closed until this pass has judged the switch over the restored rows. A pass that fails leaves them closed
+            // for the next trigger; a switch that cannot be read reads as "all tabs", which hides every row's page.
+            const pass = rowsLatch.begin();
+            const covered = await privacyState().then((s) => coveredRowHashes(s)).catch(() => null);
+            if (covered && pass === rowsLatch.epoch()) rowsMask.set(covered);
+            const resend = covered != null && rowsLatch.complete(pass);
             sessionServer.restored(restored.map((r) => sessionServer.index.get(r.id.hash) ?? r));
+            if (resend) sessionServer.reshow();
             // A page's own run (never saved, so no row lists it) live when the browser restarted: nobody can reach it, and its
             // snapshot holds page content, so it is deleted (TABLESS_RUN.md, "A run live when the browser restarted").
             void hydrationDone.then(() => { for (const [runId, held] of [...bgRuns]) if (held.restarted && !sessionServer.index.get(runId)?.saved) dropUnlistedRestart(runId); });
@@ -1245,7 +1299,11 @@ export async function unarchiveSession(hash: string): Promise<boolean | "live"> 
     // An archived session has no live tab behind it: whatever id its row kept names another tab now, or none. Its row on
     // disk still names it, so this browser session's record for it goes too: a later restore voids that id.
     noteRowTab(got.summary.id.hash, undefined);
-    sessionServer.restored(sessionServer.index.restore([{ summary: got.summary, count: got.events.length }], new Set()));
+    const back = sessionServer.index.restore([{ summary: got.summary, count: got.events.length }], new Set());
+    // Privacy mode: a pass judges the row brought back before anything sends it. The latch closes here, in this tick, so
+    // the row leaves with no page until the pass has withheld a covered one (rows-latch.ts).
+    void rowsPass();
+    sessionServer.restored(back);
     await archiveCall("remove", { hash }).catch(() => { /* in both until the next archive: harmless */ });
     scheduleFolderSync();
     return true;
@@ -1328,38 +1386,80 @@ export function sessionPageMoved(tabId: number, url: string): void {
 
 /**
  * The sessions whose rows name a page privacy mode covers under `s` (PRIVACY_MODE.md, "Session rows"): a session on a
- * covered tab (its row's `page.tabId`, or the tab the index binds it to), and with "this tab" a row whose page or
- * current page is a URL the switch holds (`urlCovered`, by hash, bound or pending), whatever tab it names. With "all
- * tabs" only rows on a tab: a row with no tab names where it was, not a page it is on.
+ * covered tab (its row's `page.tabId`, or the tab the index binds it to), and a row covered by its URL alone
+ * ({@link noTabRowCovered}): with "this tab" a URL the switch holds, with "all tabs" any page it names.
  * @param s the switch
  * @returns the session hashes
  */
 async function coveredRowHashes(s: PrivacyState): Promise<string[]> {
     const out: string[] = [];
-    const byUrl = !s.all && (Object.keys(s.urls).length > 0 || s.pending.length > 0);
     for (const row of sessionServer.index.list()) {
         const tabs = [row.page?.tabId, sessionServer.index.binding(row.id.hash)?.tabId].filter((t): t is number => t != null);
-        if (tabs.some((t) => coveredBy(s, t))) { out.push(row.id.hash); continue; }
-        if (!byUrl) continue;
-        for (const url of [row.page?.url, row.currentPage?.url]) if (url && await urlCovered(url)) { out.push(row.id.hash); break; }
+        if (tabs.some((t) => coveredBy(s, t)) || await noTabRowCovered(row, s)) out.push(row.id.hash);
     }
     return out;
 }
 
 /**
- * Take a covered page out of every row that names one (`withholdPages`), sending each changed row (`send`) and writing a
- * saved one, so a hub client's copy and the store's are replaced. Run at each change of the switch and on the list a
- * restarted worker restores (what the code before this stored included).
+ * Whether a row names a page the switch `s` covers by its URL alone, as a row with no live tab is judged (an archived
+ * one included): with "all tabs", any page or current page it names; with "this tab", a page or current page that is a
+ * URL the switch holds (`urlCovered`, by hash, bound or pending).
+ * @param row the row
  * @param s the switch
- * @param send whether to send the changed rows now (false while restoring: the restored list is sent after)
+ * @returns whether to withhold its page
  */
-async function withholdCoveredRows(s: PrivacyState, send: boolean): Promise<void> {
-    for (const hash of await coveredRowHashes(s)) {
-        const row = send ? sessionServer.withholdPages(hash) : sessionServer.index.withholdPages(hash);
-        if (row?.saved) sessionStore?.putSummary(row);
-    }
+async function noTabRowCovered(row: SessionSummary, s: PrivacyState): Promise<boolean> {
+    if (s.all) return !!(row.page?.url || row.currentPage?.url);
+    if (Object.keys(s.urls).length === 0 && s.pending.length === 0) return false;
+    for (const url of [row.page?.url, row.currentPage?.url]) if (url && await urlCovered(url)) return true;
+    return false;
 }
-onPrivacyChange((s) => { void withholdCoveredRows(s, true).catch(() => undefined); });
+
+/** How long an archive move waits for the pass in flight before it stores the row closed. */
+const ARCHIVE_PASS_WAIT_MS = 5_000;
+
+/**
+ * Run a pass over every row for the switch `s` (read afresh when absent): the latch closes at once, synchronously, and
+ * when it was open every row is sent again closed, so no copy a page or a hub's publisher holds names a page the pass
+ * has yet to judge. Ending well as the pass begun last, it installs the rows it judged covered as the mask, the latch
+ * opens, and every row is sent again as it may now be: a row whose cover ended names its page. Nothing stored changes.
+ * A pass that fails leaves the latch closed; the next trigger tries again.
+ * @param s the switch, as a change reported it
+ * @returns whether the rows are open after it
+ */
+function rowsPass(s?: PrivacyState): Promise<boolean> {
+    const wasOpen = !rowsLatch.closed();
+    const pass = rowsLatch.begin();
+    if (wasOpen) sessionServer.reshow();
+    const run = (async () => coveredRowHashes(s ?? await privacyState()))()
+        .then((covered) => {
+            // Installed, completed and sent in one step: a pass that is not the one begun last installs nothing.
+            const changed = pass === rowsLatch.epoch() && rowsMask.set(covered);
+            if (rowsLatch.complete(pass) || (changed && !rowsLatch.closed())) sessionServer.reshow();
+            return !rowsLatch.closed();
+        }, () => !rowsLatch.closed());
+    rowsPassInFlight = run;
+    void run.finally(() => { if (rowsPassInFlight === run) rowsPassInFlight = null; });
+    return run;
+}
+
+/** A retry of the pass, when rows are closed after the start with none running: the pass, or null when none starts. */
+function startRowsPass(): Promise<boolean> | null {
+    if (!rowsStartEnded || !rowsLatch.closed() || rowsPassInFlight) return null;
+    return rowsPass();
+}
+
+/** {@link startRowsPass}, as a trigger calls it (a row sent closed, the registry read). */
+function retryRowsPass(): void {
+    void startRowsPass();
+}
+
+onPrivacyChange((s) => { void rowsPass(s); });
+// The start's pass, or none when there is no store: either way, a retry is allowed from here on.
+void sessionsLoaded.finally(() => {
+    rowsStartEnded = true;
+    if (!sessionStore) void rowsPass(); else retryRowsPass();
+});
 
 /**
  * A tab's document went away (`tabs.onRemoved`, `onReplaced`, a navigation that ends a page's run): the rows it changed

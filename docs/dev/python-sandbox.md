@@ -342,6 +342,9 @@ worker drives with `autoApprovePython` on:
    A bare trailing expression gets `return ` spliced in at its own column, so the value matches the full path. Decimal
    arithmetic sets the thread context's sticky flags from C, which no ownership check sees, so the context's flags and
    traps are put back after the run, refused or not, and a later cell never reads what an inside cell computed. The
+   put-back is recorded first in a private slot (`sys.modules["_ml_ctx_slot"]`) and cleared last, and every cell's
+   wrapper begins by finishing one it finds recorded (`CTX_HEAL`), so the rule holds whatever interrupts the cell
+   (`tests/python-ctx-slot.test.mjs`). The
    working directory and the environment are put back when the cell is refused, so its approved rerun starts from
    what was there; a cell that finishes keeps what it changed.
 4. If it finishes, its bindings are copied back, except a builtin's name or one starting with `_`, and only if every
@@ -656,8 +659,17 @@ so a person's own `__repr__` runs once per drawn element and numpy and pandas su
 globals dict (nothing bound in the namespace, `_` untouched), and only for the bench's own persistent namespace: a run's cell reports
 `{ name, type }` and `offscreen.ts` keeps exactly that in `runNsVars`, so no value reaches the state inspector or the model. A `__repr__`
 that raises, or that outlasts `PY_VAR_REPR_MS` (`PY_VAR_REPR_TOTAL_MS` for the listing), shows `PY_VAR_REPR_FAILED`. The bound is
-`sys.monitoring` on calls and loop jumps, which keeps raising once past the deadline, so a `__repr__` that swallows the exception in a loop
-ends too. The tool id (3, else 4; 4 is the cancel's spend, `lockdown.ts`) is taken and freed in a `finally`, and with neither free every value is the placeholder. THE LIMIT THAT REMAINS: a single call into C is not interruptible (a `__repr__` of the person's or a library's that builds one
+`sys.monitoring` on calls and loop jumps. Past the deadline it raises ONCE, then raises nothing for `PY_VAR_REPR_GRACE_MS` (10 ms, counted
+against the listing's total), then raises on every event, so a `__repr__` that swallows the exception in a loop ends too. The grace is for
+the person's cleanup that runs OUTSIDE the frame the stop cut: an `except` or `finally` in a caller, and a generator's `finally` run when the
+abandoned generator is closed (a pandas `option_context` puts the option back that way). Before the grace the bound raised inside that
+cleanup too, and the option stayed changed for the next cell. Such cleanups measure in microseconds in the worker; the 10 ms is headroom for
+a pause. A value whose deadline fired is the placeholder even if its `__repr__` returned in the grace. Two limits remain. A cleanup slower
+than the grace can still be cut. And until the core carries the upstream fix for CPython gh-152375 (in 3.14.7; the core is 3.14.2), a stop
+raised at a loop jump SKIPS EVERY HANDLER IN THAT LOOP'S OWN FRAME (its `except`, its `with` exits, its `finally`): a `with lock:` around
+the loop is never released, so a later bench cell that acquires the lock, or a later listing that draws the object again, blocks forever; a
+`threading.Semaphore` is left with its internal lock held the same way, and `redirect_stdout` is not undone. The rows are `todo` in
+`tests/python-bench-values.test.mjs`, flipped by the pin bump that brings the change. The tool id (3, else 4; 4 is the cancel's spend, `lockdown.ts`) is taken and freed in a `finally`, and with neither free every value is the placeholder. THE LIMIT THAT REMAINS: a single call into C is not interruptible (a `__repr__` of the person's or a library's that builds one
 enormous string inside one C call, or `repr()` of a set grown to millions and emptied, which scans its table), and the walk calls the
 person's `__iter__`/`__len__`/`__getitem__` on a subclass that keeps a builtin container's repr. The panel draws it as a text node.
 An `ml` answer's value is whatever the cell holds (the fake for a registered secret, `SECRET_HANDLES.md`) and a secret handle's repr is

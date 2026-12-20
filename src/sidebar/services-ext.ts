@@ -80,6 +80,8 @@ export const extensionServices: SidebarServices = {
     // a page's, which frames no file.
     acceptsFiles: (hash) => sessionMap.get(hash)?.kind === "agent",
     acceptsPdf: (hash) => sessionMap.get(hash)?.kind === "agent",
+    // The panel's approval message forwards `rest` (answerApproval above).
+    answersRest: () => true,
     sendToSession: async (hash, text, images, files, _progress, asIs) => { toHost({ __mlSidebarApp: "sessionSend", hash, text, images, ...(files?.length ? { files } : {}), ...(asIs?.length ? { asIs } : {}) }); return { ok: true }; },
     // This frame is an extension page, so the worker answers it (SCAN_TURN is an extension sender's only).
     scanTurn: (texts) => askScan(texts),
@@ -104,6 +106,11 @@ export const extensionServices: SidebarServices = {
     // Straight to the worker, which answers only an extension frame on the run's own tab.
     detachRun: (hash) => new Promise((resolve) => {
         try { chrome.runtime.sendMessage({ type: "DETACH_RUN", payload: { runId: hash } }, (resp: { data?: unknown; error?: string } | undefined) => resolve(resp?.data ? { ok: true, ...(typeof (resp.data as { queued?: unknown }).queued === "string" ? { queued: (resp.data as { queued: string }).queued } : {}) } : { error: resp?.error || "The session was not detached." })); }
+        catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }
+    }),
+    // Straight to the worker, which reloads the tab the run is crashed on.
+    reloadCrashed: (hash) => new Promise((resolve) => {
+        try { chrome.runtime.sendMessage({ type: "RELOAD_CRASHED", payload: { session: hash } }, (resp: { data?: { ok?: boolean }; error?: string } | undefined) => { void chrome.runtime.lastError; resolve(resp?.data?.ok ? { ok: true } : { error: resp?.error || "The page was not reloaded." }); }); }
         catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }
     }),
     stillLive: () => true,   // this panel is attached to the tab that holds the run; its reduction IS the runtime's

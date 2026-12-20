@@ -406,6 +406,8 @@ export function envelopeFrom(tool: MlTool, args: Record<string, unknown>, env: A
         ...(env.redactions?.length ? { redactions: env.redactions } : {}),
         ...(env.scrubbed ? { scrubbed: env.scrubbed } : {}),
         ...(typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}),
+        // The person's rows of a cell's edits: read by the host only off an envelope the worker made itself.
+        ...(env.edits ? { edits: env.edits } : {}),
     };
 }
 

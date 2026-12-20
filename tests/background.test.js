@@ -5237,7 +5237,7 @@ test("PYTHON_PREWARM starts Pyodide in the offscreen document and logs it only w
 // start out of the ring — a late DevTools panel had nowhere to put the steps, and `ml.__events()` dumped no run at all.
 test("debug ring: streamed deltas are coalesced per step, so a long streamed run keeps its start event", async () => {
     const bg = loadBackground({ onFetch: () => jsonResponse({}) });
-    const sender = { tab: { id: 12, url: "https://site.example/" } };
+    const sender = { tab: { id: 12, url: "https://site.example/" }, origin: "https://site.example" };
     // Fire-and-forget, like the content script: ML_DEBUG_EVENT never answers, so its promise never settles. Relaying is synchronous.
     const send = (event) => { void bg.send({ type: "ML_DEBUG_EVENT", event }, sender); };
     await send({ kind: "agent", id: "r1", ts: 1, session: { hash: "r1", turn: 0 }, task: "t" });
@@ -5539,3 +5539,80 @@ test("USER_FOCUS says where the user is relative to the sender's tab, never name
     const off = loadBackground({ config: { ...baseConfig(), agentSeesFocus: false }, focusedWindow: () => win });
     assert.equal((await off.send({ type: "USER_FOCUS", payload: { hash: "abc12345" } }, { tab: { id: 7 } })).data, null);
 });
+
+// --- an image entry that is not a data URL never reaches the wire ---
+
+const showVision = (call) => (call.url === "http://host/ollama/api/show" ? jsonResponse({ capabilities: ["completion", "vision"] }) : null);
+const showNoVision = (call) => (call.url === "http://host/ollama/api/show" ? jsonResponse({ capabilities: ["completion"] }) : null);
+const HINT = { session: "wml-nullimgsess" };
+
+/** Sends one message through FETCH_LLM in `format` (with no `images` key when `noKey`); answers the wire body of the chat request (and the bg). */
+async function sendImages(format, images, { vision = true, hint, noKey = false } = {}) {
+    let wire;
+    const bg = loadBackground({
+        config: format === "ollama" ? baseConfig({ apiFormat: "ollama", chatUrl: "http://host/ollama/api/chat" }) : baseConfig(),
+        onFetch: (call) => {
+            const shown = (vision ? showVision : showNoVision)(call);
+            if (shown) return shown;
+            wire = call.body.messages;
+            return jsonResponse(format === "ollama" ? { message: { content: "ok" } } : { choices: [{ message: { content: "ok" } }] });
+        },
+    });
+    const res = await bg.send({ type: "FETCH_LLM", payload: { messages: [noKey ? { role: "user", content: "look" } : { role: "user", content: "look", images }], ...(hint ? { hint } : {}) } });
+    return { res, wire, bg };
+}
+
+const llmNotes = async (bg, run) => (await bg.send({ type: "DUMP_RUN_LOG", payload: { run } }, { url: "chrome-extension://test/popup.html" })).data.events.filter((e) => e.subsystem === "llm");
+
+for (const format of ["openai", "ollama"]) {
+    test(`FETCH_LLM ${format}: [null, dataURL] sends exactly the one image`, async () => {
+        const { res, wire } = await sendImages(format, [null, IMG]);
+        assert.equal(res.data, "ok");
+        assert.deepEqual(wire, [format === "ollama"
+            ? { role: "user", content: "look", images: ["AAA"] }
+            : { role: "user", content: [{ type: "text", text: "look" }, { type: "image_url", image_url: { url: IMG } }] }]);
+    });
+
+    test(`FETCH_LLM ${format}: [null] alone is plain text, and no vision refusal`, async () => {
+        const { res, wire } = await sendImages(format, [null], { vision: false });
+        assert.equal(res.error, undefined);
+        assert.deepEqual(wire, [{ role: "user", content: "look" }]);
+    });
+
+    test(`FETCH_LLM ${format}: a string with no comma, a non-data string with a comma, a number and an object are dropped`, async () => {
+        const { res, wire } = await sendImages(format, ["data:image/png;base64", "https://x.example/a,b.png", 7, { url: IMG }, IMG]);
+        assert.equal(res.data, "ok");
+        assert.deepEqual(wire, [format === "ollama"
+            ? { role: "user", content: "look", images: ["AAA"] }
+            : { role: "user", content: [{ type: "text", text: "look" }, { type: "image_url", image_url: { url: IMG } }] }]);
+    });
+
+    test(`FETCH_LLM ${format}: an images value that is not a list is dropped whole, as one entry`, async () => {
+        const { res, wire, bg } = await sendImages(format, IMG, { hint: HINT });
+        assert.equal(res.data, "ok");
+        assert.deepEqual(wire, [{ role: "user", content: "look" }]);
+        assert.deepEqual((await llmNotes(bg, "nullimgsess")).map((e) => e.detail), [{ dropped: 1, format }]);
+    });
+
+    test(`FETCH_LLM ${format}: images: null is dropped as one entry`, async () => {
+        const { res, wire, bg } = await sendImages(format, null, { vision: false, hint: HINT });
+        assert.equal(res.data, "ok");
+        assert.deepEqual(wire, [{ role: "user", content: "look" }]);
+        assert.deepEqual((await llmNotes(bg, "nullimgsess")).map((e) => e.detail), [{ dropped: 1, format }]);
+    });
+
+    test(`FETCH_LLM ${format}: a message with no images key goes out unchanged, with no note`, async () => {
+        const { res, wire, bg } = await sendImages(format, undefined, { noKey: true, hint: HINT });
+        assert.equal(res.data, "ok");
+        assert.deepEqual(wire, [{ role: "user", content: "look" }]);
+        assert.deepEqual(await llmNotes(bg, "nullimgsess"), []);
+    });
+
+    test(`FETCH_LLM ${format}: a dropped entry writes one run-log note with the count and format only; none when nothing dropped`, async () => {
+        const { bg } = await sendImages(format, [null, 7, IMG], { hint: HINT });
+        assert.deepEqual((await llmNotes(bg, "nullimgsess")).map((e) => ({ level: e.level, kind: e.kind, detail: e.detail })),
+            [{ level: "warn", kind: "image-dropped", detail: { dropped: 2, format } }]);
+        const clean = await sendImages(format, [IMG], { hint: { session: "wml-cleansess" } });
+        assert.deepEqual(await llmNotes(clean.bg, "cleansess"), []);
+    });
+}

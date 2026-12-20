@@ -4,13 +4,14 @@
 // a closed tab fails as `gone`, anything else silent is given up after PAGE_SILENCE_CAP_MS (240 s). Three kinds of
 // unhealthy page fell through that net: a page whose main thread SPINS, a page that NEVER FINISHES LOADING, and a
 // renderer that CRASHES. Each row below asserts what a person would want (the tool fails in well under the cap, with a
-// cause the model can act on, and the run goes on). They landed as `test.fail()` rows (#1703) and pass since the fix
+// cause the model can act on, and the run goes on; after a crash, the turn ends instead: MOVE_RUN.md, "A crash ends the
+// turn"). They landed as `test.fail()` rows (#1703) and pass since the fix
 // (crashed, busy and a stalled navigate told apart in delegate-send.ts, page-reachable.ts and sw-run-host.ts); each
 // keeps its BEFORE THE FIX note of what it measured then.
 
 import { test, expect } from "./fake-log-fixture.mjs";
 import { createServer } from "node:http";
-import { launchExtension, configureExtension, waitForMl, approveOrigin } from "./harness.mjs";
+import { launchExtension, configureExtension, waitForMl, approveOrigin, watchRunEvents } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 
 const PROBE = !!process.env.PAGE_HEALTH_PROBE;   // print what each row measured
@@ -192,34 +193,82 @@ test("B2. a navigation that never commits: navigate says the page did not load, 
 
 const crash = async (page) => { const cdp = await page.context().newCDPSession(page); await cdp.send("Page.crash").catch(() => {}); };
 
-test("C1. a crash BETWEEN calls: the next tool says the page crashed, `unreachable` is recorded as crashed, the run goes on", async () => {
+/**
+ * Run one scripted agent run on `page` whose first tool call meets a renderer `crash` (when the model's first turn is
+ * served, or `after` ms later with `during`), followed by a `pageInfo` the crash should keep from being sent. A crash
+ * ends the turn after its step (crash-latch.ts), so no later model call carries the result: what the model read, and
+ * when, come from the crashed call's DONE event on the run's own event port (`watchRunEvents`). The turn's result comes
+ * from the worker: the page-started run's caller died with the page, so the worker fans it (#2527), and `results` holds
+ * every agent-result summary the port heard. `elapsedMs` is from serving the first turn to the crashed
+ * call's result, null when none came inside PROMPT_MS.
+ */
+async function measureCrash(page, { tool, args, during = false, after = 1500 }) {
+    const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url?.startsWith(u))?.id, new URL(page.url()).origin);
+    await configureExtension(ext.sw, { debugMode: "devtools", agentHudInDevtools: false });
+    /** @type {{ at: number, ev: any }[]} */
+    const events = [];
+    const watch = await watchRunEvents(ext, page, (ev) => events.push({ at: Date.now(), ev }));
+    const before = fake.calls().length;
+    let servedAt = 0;
+    fake.setScript([
+        () => {
+            servedAt = Date.now();
+            if (during) setTimeout(() => crash(page), after); else void crash(page);
+            return { tool, args };
+        },
+        () => ({ tool: "pageInfo", args: {} }),
+        () => ({ content: "run went on" }),
+    ]);
+    page.evaluate(() => { window.ml.agent("Read the page.", { env: false, approvalRouting: "external" }).catch(() => {}); return true; }).catch(() => {});
+    const finished = () => events.filter((e) => e.ev?.tool && !e.ev.pending && e.ev.result != null);
+    const deadline = Date.now() + PROMPT_MS;
+    while (!finished().some((e) => e.ev.tool === tool) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, 3000));   // the ring batches its writes; a model call or a send the crash should prevent would come here
+    const done = finished();
+    const first = done.find((e) => e.ev.tool === tool);
+    const out = {
+        elapsedMs: first && servedAt ? first.at - servedAt : null,
+        text: first ? String(first.ev.modelResult ?? first.ev.result) : "",
+        tools: done.map((e) => e.ev.tool),
+        records: await pageRecords(tabId),
+        modelCalls: fake.calls().length - before,
+        results: events.filter((e) => e.ev?.kind === "agent-result").map((e) => e.ev.summary),
+    };
+    if (PROBE) console.log("PAGE-HEALTH " + JSON.stringify(out));
+    await watch.close().catch(() => {});
+    return out;
+}
+
+/** What C1 and C2 both assert once the crashed call has answered: the cause, the record, and the turn ended after it. */
+function expectCrashEndedTurn(r, tool) {
+    expect(r.elapsedMs, "the crashed call answered").not.toBeNull();
+    expect(r.elapsedMs, "a dead renderer is known within a probe or two, not after the 15 s navigation barrier").toBeLessThan(10_000);
+    expect(r.text).toMatch(/crash/i);
+    expect(r.records.find((x) => x.kind === "unreachable")?.reason).toBe("crashed");
+    expect(r.modelCalls, "the model was not asked again").toBe(1);
+    expect(r.tools, "the pageInfo after the crash was not sent").toEqual([tool]);
+    expect(r.results, "exactly one result reached the run's port, the worker's, with the crash summary").toEqual(["The page in this run's tab crashed, so the turn ended."]);
+}
+
+test("C1. a crash BETWEEN calls: the next tool says the page crashed, `unreachable` is recorded as crashed, the turn ends", async () => {
     // BEFORE THE FIX: sendMessage to the dead renderer rejects at once ("Could not establish connection. Receiving end does not exist."; the tab
     // reads status "unloaded", discarded false). sw-run-host.ts:1277 takes that for a NAVIGATION: it waits the 15 s barrier and tells the
     // model "The page navigated while running "pageInfo" ... The new page is still loading — wait, then look." (15.3 s). Every later
-    // call pays the same 15 s. No page/* record is written. The run goes on.
+    // call pays the same 15 s. No page/* record is written. The run goes on. Since #2501 the turn ends after the crash's step.
     const page = await ext.context.newPage();
     await page.goto(site.url + "/");
     await waitForMl(page);
-    const r = await measure(page, { tool: "pageInfo", args: {}, breakIt: (p) => crash(p), then: [{ tool: "pageInfo", args: {} }] });
-    expect(r.elapsedMs[0]).not.toBeNull();
-    expect(r.elapsedMs[0], "a dead renderer is known within a probe or two, not after the 15 s navigation barrier").toBeLessThan(10_000);
-    expect(r.texts[0] ?? "").toMatch(/crash/i);
-    expect(r.records.find((x) => x.kind === "unreachable")?.reason).toBe("crashed");
-    expect(r.ended, "the model was asked again").toBe(true);
+    expectCrashEndedTurn(await measureCrash(page, { tool: "pageInfo", args: {} }), "pageInfo");
     await page.close({ runBeforeUnload: false }).catch(() => {});
 });
 
-test("C2. a crash MID-CALL: the outstanding tool says the page crashed, `unreachable` is recorded as crashed, the run goes on", async () => {
+test("C2. a crash MID-CALL: the outstanding tool says the page crashed, `unreachable` is recorded as crashed, the turn ends", async () => {
     // BEFORE THE FIX: the outstanding `wait` ends when the channel closes and gets the same "The page navigated while running "wait" ..." text
-    // (1.5 s to the crash plus the 15 s barrier = 16.7 s); the next call pays another 15 s. No page/* record is written.
+    // (1.5 s to the crash plus the 15 s barrier = 16.7 s); the next call pays another 15 s. No page/* record is written. Since #2501 the
+    // turn ends after the crash's step.
     const page = await ext.context.newPage();
     await page.goto(site.url + "/");
     await waitForMl(page);
-    const r = await measure(page, { tool: "wait", args: { ms: 30000 }, during: true, breakIt: (p) => crash(p), then: [{ tool: "pageInfo", args: {} }] });
-    expect(r.elapsedMs[0]).not.toBeNull();
-    expect(r.elapsedMs[0], "a dead renderer is known within a probe or two, not after the 15 s navigation barrier").toBeLessThan(10_000);
-    expect(r.texts[0] ?? "").toMatch(/crash/i);
-    expect(r.records.find((x) => x.kind === "unreachable")?.reason).toBe("crashed");
-    expect(r.ended, "the model was asked again").toBe(true);
+    expectCrashEndedTurn(await measureCrash(page, { tool: "wait", args: { ms: 30000 }, during: true }), "wait");
     await page.close({ runBeforeUnload: false }).catch(() => {});
 });

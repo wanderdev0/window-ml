@@ -164,7 +164,7 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
             }
             if (tableNote) tableNote += "\n";
             // How a cell's answer becomes what the model reads: the call's own return, and a detached cell's late result.
-            const format = async (r: PyExecResult, verify: boolean): Promise<string | ToolResult> => {
+            const formatBody = async (r: PyExecResult, verify: boolean): Promise<string | ToolResult> => {
                 // Cap stdout/value/error fed back to the model so a runaway result (e.g. a
                 // string-concat blowup) can't flood the context — with a "[+N truncated]" note.
                 // Past the ceiling the model is told AFTER its clip, and the panel's last line says the same (output-clip.ts).
@@ -304,6 +304,14 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                 if (parts.latex) return done(`${pre}${text}`, parts);
                 return done(`${pre}${text}${castHint}${nullWarn}`, valueOut(v));
             };
+            // The cell's edits to the session's files (FILE_ATTACHMENTS.md, "A cell's edits as diffs"): one line the worker
+            // built from the masked edits, at the end of whatever the cell's answer reads as, on every path.
+            const format = async (r: PyExecResult, verify: boolean): Promise<string | ToolResult> => {
+                const out = await formatBody(r, verify);
+                const line = (r as { filesLine?: unknown }).filesLine;
+                if (typeof line !== "string" || !line) return out;
+                return typeof out === "string" ? `${out}\n\n${line}` : { ...out, content: `${out.content}\n\n${line}` };
+            };
             // A worker-hosted run's cell may DETACH past its lease (sw-python-task.ts): its result then comes back later,
             // through this same formatter, as a task's text, with what the step would have kept: the fuller capture a pointer
             // holds (the task table stores it when the text was cut) and the figure. `verify` is not run on a late result:
@@ -323,7 +331,11 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                 ...(late ? { late, ...(typeof expect_ms === "number" ? { expectMs: expect_ms } : {}) } : {}) } as Parameters<MlApi["pythonExec"]>[1]);
             const detached = (r as { detached?: { text: string; redactions?: import("../secret-registry").RedactionCut[] } }).detached;
             if (detached) return detached.redactions?.length ? { content: detached.text, redactions: detached.redactions } : detached.text;
-            return format(r, verify);
+            const out = await format(r, verify);
+            // The person's rows of the cell's edits, for the step's `edits` field (never in `content`: the model reads the line).
+            const edits = (r as { stepEdits?: import("../session/step-edits").StepEdits }).stepEdits;
+            if (!edits) return out;
+            return typeof out === "string" ? { content: out, edits } : { ...out, edits };
         },
     });
 };

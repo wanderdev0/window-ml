@@ -11,8 +11,78 @@ import { isNoTab } from "./no-tab";
 // this, it's always mounted) — and fan out to any connected panel for that tab.
 const devtoolsPorts = new Map<number, Set<chrome.runtime.Port>>();
 
-/** Each inspected tab's replay ring: the debug events a DevTools panel would have missed by opening mid-run. */
-export const debugBuffer = new Map<number, unknown[]>();
+/** Who wrote a ring entry, stamped when it enters: a page (the frame's origin as the browser stamped the message,
+ *  {@link UNMATCHED_ORIGIN} when it had none usable), or the worker. */
+export type DebugWriter = { page: string } | { worker: true };
+
+/** The worker's stamp. */
+export const BY_WORKER: DebugWriter = Object.freeze({ worker: true as const });
+
+/** The stamp of a page message whose sender had no usable origin (absent, or opaque "null"): no reader's origin equals it. */
+export const UNMATCHED_ORIGIN = "";
+
+/** One ring entry: the event as buffered, and who wrote it. A reader unwraps it; the stamp leaves the worker for no one. */
+export interface DebugEntry { event: unknown; by: DebugWriter }
+
+/** Each inspected tab's replay ring: the debug events a DevTools panel would have missed by opening mid-run, each with
+ *  who wrote it. In worker memory only. */
+export const debugBuffer = new Map<number, DebugEntry[]>();
+
+/**
+ * The stamp for an event a page sent: the sending frame's origin, as the browser stamped it on the message.
+ * @param origin `sender.origin`
+ * @returns the page stamp, matching no reader when the origin is absent or opaque
+ */
+export function pageWriter(origin: unknown): DebugWriter {
+    return { page: usableOrigin(origin) ?? UNMATCHED_ORIGIN };
+}
+
+/** An origin a stamp or a reader may use: a non-empty string other than the opaque "null". */
+function usableOrigin(origin: unknown): string | undefined {
+    return typeof origin === "string" && origin !== "" && origin !== "null" ? origin : undefined;
+}
+
+/** Who is asking for a tab's ring from a page: the tab and the asking frame's origin (`sender.origin`). */
+export interface PageReader { tabId: number; origin: unknown }
+
+/** What {@link pageMayRead} needs to judge a worker-written entry at answer time. */
+export interface WorkerEntryFacts {
+    /** The entry's session hash, or undefined when it names none. */
+    hash: string | undefined;
+    /** The live page-built record for that hash, or undefined when there is none (or it could not be read). */
+    builder: { tabId: number; origin: string } | undefined;
+    /** Whether the hash is a run the worker built, now. */
+    workerRun: boolean;
+}
+
+/**
+ * Whether a page may read one ring entry. A page reads what a frame of its own origin wrote, and what the worker wrote
+ * for a session that a page of its origin built on its tab, judged from the live page-built record. Anything else,
+ * an entry with no stamp included, is not the page's.
+ * @param entry the ring entry
+ * @param reader the asking tab and frame origin
+ * @param worker the facts for a worker-written entry; consulted only for one
+ * @returns true when the page may read it
+ */
+export function pageMayRead(entry: unknown, reader: PageReader, worker: (event: unknown) => WorkerEntryFacts): boolean {
+    const origin = usableOrigin(reader.origin);
+    if (origin === undefined) return false;
+    const by = (entry as DebugEntry | null)?.by as Partial<{ page: unknown; worker: unknown }> | undefined;
+    if (!by || typeof by !== "object") return false;
+    if (typeof by.page === "string") return by.page === origin;
+    if (by.worker !== true) return false;
+    const f = worker((entry as DebugEntry).event);
+    return f.hash !== undefined && !f.workerRun && f.builder !== undefined && f.builder.tabId === reader.tabId && f.builder.origin === origin;
+}
+
+/**
+ * A tab's ring as the events alone, for a surface of the extension's own (the DevTools panel, the side panel).
+ * @param tabId the inspected tab
+ * @returns the buffered events, oldest first
+ */
+export function ringEvents(tabId: number): unknown[] {
+    return (debugBuffer.get(tabId) || []).map((e) => e.event);
+}
 
 const DEBUG_BUFFER_CAP = 500;   // drop-oldest ring; screenshots are big, so keep it modest
 
@@ -23,11 +93,12 @@ const COALESCED_DEBUG_KINDS = new Set(["agent-stream", "agent-turn"]);
 /**
  * Buffer one debug event for an inspected tab and push it to every DevTools panel connected to that tab.
  * @param tabId the inspected tab
+ * @param by who wrote it: {@link pageWriter} for a page's message, {@link BY_WORKER} for the worker's own
  * @param event what a connected panel is sent now
  * @param buffered what the ring keeps, when it differs: a step whose waiting ask's raw facts only a live card may show
  *  is kept as its scrubbed copy (sw-asks.ts), so a panel opened later, or after the ask settled, replays none
  */
-export function relayDebugEvent(tabId: number, event: unknown, buffered: unknown = event): void {
+export function relayDebugEvent(tabId: number, by: DebugWriter, event: unknown, buffered: unknown = event): void {
     if (isNoTab(tabId)) return;   // no tab, so no DevTools panel of a tab to relay to, and no ring every such run would share
     let buf = debugBuffer.get(tabId);
     if (!buf) { buf = []; debugBuffer.set(tabId, buf); }
@@ -37,15 +108,35 @@ export function relayDebugEvent(tabId: number, event: unknown, buffered: unknown
     const ev = event as { kind?: string; step?: number; session?: { hash?: string } } | null;
     if (ev?.kind && COALESCED_DEBUG_KINDS.has(ev.kind)) {
         for (let i = buf.length - 1; i >= 0; i--) {
-            const o = buf[i] as { kind?: string; step?: number; session?: { hash?: string } };
+            const o = buf[i].event as { kind?: string; step?: number; session?: { hash?: string } } | null;
             if (o?.kind === ev.kind && o.step === ev.step && o.session?.hash === ev.session?.hash) { buf.splice(i, 1); break; }
         }
     }
-    buf.push(buffered);
+    buf.push({ event: buffered, by });
     if (buf.length > DEBUG_BUFFER_CAP) buf.splice(0, buf.length - DEBUG_BUFFER_CAP);
     const ports = devtoolsPorts.get(tabId);
     if (ports) for (const p of ports) { try { p.postMessage({ __mlDebug: event }); } catch { /* port closing */ } }
 }
+
+/**
+ * Post one event to a tab's open DevTools and side panels only: kept in no ring, so no replay hands it on and a panel
+ * that connects later gets the state from {@link setFeedInitEvents}'s reader instead (an `agent-crashed`).
+ * @param tabId the tab
+ * @param event the event
+ */
+export function postToFeedPorts(tabId: number, event: unknown): void {
+    const ports = devtoolsPorts.get(tabId);
+    if (ports) for (const p of ports) { try { p.postMessage({ __mlDebug: event }); } catch { /* port closing */ } }
+}
+
+let feedInitEvents: ((tabId: number) => unknown[]) | null = null;   // state: plumbing
+
+/**
+ * Set what a panel connecting to a tab is sent after the ring's replay: events built from state held elsewhere (the
+ * session rows' `crashed`, sw-crash-rows.ts), never kept in the ring.
+ * @param f the reader, or null
+ */
+export function setFeedInitEvents(f: ((tabId: number) => unknown[]) | null): void { feedInitEvents = f; }
 
 // A fresh page mount (shell remount → ML_DEBUG_RESET) clears the buffer AND tells any
 // connected panel to drop its stale sessions — the panel's app outlives a page reload, so
@@ -92,7 +183,8 @@ export function serveDevtoolsPort(port: chrome.runtime.Port): void {
             let set = devtoolsPorts.get(tid);
             if (!set) { set = new Set(); devtoolsPorts.set(tid, set); }
             set.add(port);
-            port.postMessage({ replay: debugBuffer.get(tid) || [] });   // catch a late-opened panel up
+            port.postMessage({ replay: ringEvents(tid) });   // catch a late-opened panel up
+            for (const ev of feedInitEvents?.(tid) ?? []) { try { port.postMessage({ __mlDebug: ev }); } catch { /* port closing */ } }
         }
     });
     port.onDisconnect.addListener(() => {

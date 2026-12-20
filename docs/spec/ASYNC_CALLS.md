@@ -1474,6 +1474,88 @@ that one, and Deny the rest on one task leaves the other task's waiting ask aski
 An Approve that arrives after the ask settled runs nothing: `SET_APPROVAL` for a settled or unknown ask id is refused
 and changes nothing.
 
+### What a detached cell can still ask for (DECIDED 2026-12-20, not built)
+
+**Status: DECIDED, not built.** Two gaps the wiring left, found by e4's rows on #2549: an ask the cell raised before it
+detached, and an `ml.sh` call it makes between turns. Shane decided the first (the ask moves to the deck) and that a
+Stop ends the turn, never background work; the coordinator ruled the rest. The async lane builds both, (A) first, each
+after e4's row list is with the coordinator; for both, e4's rows are live before the build PR merges ((A) changes who can
+answer an ask and under which key, (B) is a shell call with no turn live). No model-read text changes in either: every
+answer a cell's call gets is one that exists today.
+
+#### (A) An ask still waiting when its cell detaches moves to the deck
+
+Today the ask was raised under the step (`raiseKept`, `sw-asks.ts`), and the cell's call waits on it. After the detach,
+inside the turn, an Approve finds no running step and ends `ended` with `STEP_NOT_RUNNING`, so the call is not made,
+while a Deny keeps its outcome; at the turn's end, `hostAsks`' settle ends it with "the run's turn ended before anyone
+answered". A cell blocked on an approval is refused although the person never said no.
+
+The change:
+1. **At the detach** of a `python_exec` or isolated-world `exec` cell, in the worker and before the step's DONE, every
+   waiting ask of that step's seq is handed to the task's asks. A step is one call, so its asks are that cell's (a
+   change to concurrent rounds would key this by call). A detach that fails midway leaves the ask with the step: it is
+   never in both places and never in neither.
+2. **The same ask id carries over**, so a click on the step's card that lands after the move resolves the task ask. The
+   move keeps the answerer check the step ask had: the same sender class, run and session.
+3. **The step's copy settles as `moved`**, a new `AskState`, stored and exported (both exports and `run.json`'s schema
+   carry it), drawn without buttons as moved to the task. A step ask written by older code reads back and draws as
+   before (an upgrade row). The raw view shows what the model's call got, as now.
+4. **It is registered as a raised task ask is**: its key, its ender, `pendingApprovals` with the same consumer and facts
+   (so `rejudgePending` re-judges it), the task row's `askWaiting`, and an `agent-task-ask` event. `expiresAt` is its
+   call's arrival plus `ASK_WAIT_MS`: the five minutes count from the arrival, never from the move. One whose five
+   minutes ran out at the instant of the move settles `timeout` with the existing "nobody answered in time".
+5. **The decision order runs at the move** ("The order a task's call is decided in"): a policy that now decides it
+   settles it; `on_ask: "refuse"` refuses it, and the step's copy then shows `OPTION_REFUSED`, not a bare `moved`. Deny
+   the rest cannot be set yet, the task being new.
+6. **It counts** toward the task's 64 and the run's 8; a move past the 8 settles `limit` with `WAITING_REFUSED`. Several
+   asks of one step (Python's `asyncio`) move in the order they were raised: the first shows, the rest queue behind it.
+7. Asks of a step that did not detach still end at the turn's end, as today. "After a worker eviction" applies to a
+   moved ask unchanged.
+
+Rows owed: an Approve before and after the move each run the call once; an Approve racing the move runs it exactly once
+or is refused with `OPTION_REFUSED`, never both and never neither; a Deny after the move; the five minutes from the
+arrival, and ended at the instant of the move; the turn's end leaves it waiting; a policy added after the move settles
+it; `on_ask` refuse at the move; the 8 at the move; two asks of one `asyncio` step; an eviction after the move (the
+restart text, `ask-lost`); a step that did not detach; the upgrade row. e4's rows: `SET_APPROVAL` for the moved id from a
+page sender, naming the step's seq, another task or another run, is refused; a page-built run's ask never moves (it has
+no task asks); a covered (privacy) run's moved ask follows the task-ask rule; a detach failing midway.
+
+#### (B) `ml.sh` from a detached cell between turns; a Stop ends only the turn
+
+Today `ml.sh` is a member of a cell's realm only while the run's TURN controller exists (`shContextFor`,
+`sw-ml-wire.ts`). So between turns a detached cell's `ml.sh.run` answers Absent, with no card and no policy; inside the
+turn the call's signal is the turn's, so a Stop aborts a detached cell's nested `ml.sh` call, against "Stop: kept as it
+is"; and `put`'s origin is read from the turn's record, gone between turns.
+
+The change, for a client the detach marked (its task set by worker code at the detach) only; an unmarked client is
+unchanged:
+1. **Its member needs the run hosting its task asks and the task row `running`**, not the turn's controller. Its ask is
+   already the task's (the deck, the decision order, `on_ask`). The mark fails closed: after a worker eviction, or for a
+   row that is not `running`, the client is unmarked and has no `ml.sh` between turns. A second cell of the run that is
+   not detached never inherits it; a client marked for task T has no shell once T has ended.
+2. **Everything the turn used to prove is read again at the call**, from worker state: the shell Settings switch and the
+   host connection, the run's runtime capability, the session the host's namespace comes from, the attached roots. Off
+   or gone, the call gets the existing Absent, refusal or host error.
+3. **Its signal is the task's**: the task's end (a cancel from the task tool or the task list, the run's end, a page
+   change, the cell's own end) aborts it, a Stop never does.
+4. **`put`'s origin is the one the task's turn started from**, stored on the task row at the detach (a new field,
+   worker-written from the turn's record, never from the request; declared in the state registry from its first
+   commit). Remote means what it means inside a turn: that record says the turn was started from another device, and
+   `put` refuses with `PUT_REMOTE`; a row with no stored origin (written by older code) refuses, as an unknown origin
+   does today.
+5. A nested `ml.sh` call never detaches itself (`lease: false`): it runs to its own cap under the cell's task.
+6. Scrub and secrets as inside a turn: a registered value is faked to the cell and scrubbed from the output, and `put`
+   after approval is the only crossing. A nested ask counts toward the task's 64 and the run's 8. A call a policy allows
+   between turns runs with no card, as `ml.fetch` does, and is written to the run log, so the person can see afterwards
+   that it ran.
+
+Rows owed: between turns a call shows a card in the deck and runs on Approve; a policy allows one with no card (and its
+run-log record); `on_ask` refuse; a Stop leaves a nested call running, a task cancel and the run's end abort it; the shell
+switched off, and the host gone, between turns; after an eviction and for an ended row, no `ml.sh`; `put` with a remote
+and with no stored origin. e4's rows (a new execution surface: a shell call with no turn live): a page cannot mark a
+client; a marked client of another run cannot reach this run's shell; the task's end ends the shell; an undetached
+second cell has none; the origin and the task id are never taken from the cell's message.
+
 ### After a worker eviction
 
 A call that waits on an ask is never held apart from its message: no production `ml` member defines a wire `gate`
@@ -1672,6 +1754,9 @@ A run's waiting task asks are ONE container at the bottom of the run, not a list
   swipe (one card per gesture). An arrival is announced to screen readers without moving focus.
 - The subline's "step {localStep}" is a link that reveals the detaching step through `task.step`; answers key on
   `task.seq`.
+- The rest answer is drawn only where the surface's host carries `rest` to the worker: the sidebar and the DevTools
+  panel draw it; the chat page, in the extension or on the web, draws Approve and Deny alone until slice 2c gives
+  `approval.answer` a `rest` field.
 - Asks from a step still running stay drawn inside that step (the attached ask card), never in the deck.
 - With the chat page (2c), not here: the touch swipe on the phone, and the calm view's arrival animation in `mobile/`.
 

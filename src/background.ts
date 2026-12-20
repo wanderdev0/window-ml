@@ -4,6 +4,7 @@
 // shared contract types.
 import { inTabOrder, pageHashFor, tabOriginOf, WORKER_RUN_REFUSED } from "./sw/page-session-map";
 import { mapPageEvent, pageSessionKey } from "./session/page-session-key";
+import { storedSessionOf } from "./session/stored-session-shape";
 import { HASH_RE } from "./contract/contract-run";
 import { PageGone, forgetPageBuilt, forgetPageBuiltTab, movePageBuiltTab, notePageBuilt, pageBuilder } from "./sw/page-route";
 import { dropAllLocalTools, localToolTexts } from "./sw/sw-local-tools";
@@ -52,6 +53,7 @@ import { costCalls } from "./sw/sw-prices";
 import { sessionFakeForms } from "./sw/sw-fake-key";   // code reads a stored table faked (ruling 133)
 import { PendingApprovalDescriptor, pendingApprovals, externallyResolvable, externalApprovals, resolveApproval, fetchConsent, credFetchGrants, senderTrust, serverToolKey, tabGrants } from "./sw/sw-consent";
 import { syncPresence, isVisible, presence, injectRunTools, injectPageScripts, SITE_REQUESTS_KEY } from "./sw/sw-presence";
+import { reloadCrashed } from "./sw/sw-crash-reload";   // the Reload beside a turn a page crash ended
 import { isExtensionSender, senderFacts, editSiteAccess, pageRefusal, agentRefusal, readSiteLists, selfApprovalFacts, senderSelfApproves, siteLevels, siteSchemaReady, upgradeNotice, dismissUpgradeNotice } from "./sw/sw-site-access";
 import { policiesReady, forgetRunPolicies, addGlobalPolicy, editPolicy, removePolicy, policyView, sessionPolicies, removeFromSession, isFilesRule } from "./sw/sw-policies";
 import { POLICY_LABEL_MAX, POLICY_SOURCE_MAX } from "./sw/policy-valid";
@@ -63,13 +65,13 @@ import { bringableSessions, bringHere } from "./sw/bring-here";
 import { detachRun } from "./sw/move-run";
 import { __resetBrowserSessionForTest } from "./sw/browser-session";
 import { __resetRowTabsForTest } from "./sw/row-tabs";
-import { isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, reconcileTabPins, startingControllers, abortStart, startingOwnedBy } from "./sw/sw-runs";
+import { isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, senderHostsRunBetweenTurns, reconcileTabPins, startingControllers, abortStart, startingOwnedBy } from "./sw/sw-runs";
 import { personCancel, taskFeed } from "./sw/sw-task-feed";
 import { cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome } from "./sw/sw-tasks";
 import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from "./sw/sw-task-rows";
 import { onTabClosed, releaseAtOf, restoreReleases } from "./sw/sw-release";
 import { moveTabKey } from "./sw/tab-replaced";
-import { relayDebugEvent, resetDebug, debugBuffer, serveDevtoolsPort } from "./sw/sw-debug";   // the DevTools panel's copy of the page debug stream
+import { relayDebugEvent, resetDebug, debugBuffer, serveDevtoolsPort, pageWriter, pageMayRead, type WorkerEntryFacts } from "./sw/sw-debug";   // the DevTools panel's copy of the page debug stream
 import { startBackgroundRun, delegateStreams, hostRun } from "./sw/sw-run-host";
 import { pageInject } from "./sw/sw-page-turn";
 import { approvalFor, approvalsReady, navigationSettled, configureStartApproval, dropRevoked, openedByRun, claimPersonTurn, personClaimed, recordNotStarted, resolveStart, cancelStarts, cancelAllStarts, waitingStarts } from "./sw/sw-start-approval";
@@ -91,6 +93,7 @@ import { pythonPrewarm, pythonExec, pythonInterrupt, relayPyStdout, deletePython
 import { focusLineFor } from "./sw/sw-focus";
 import { chatHashFor, openChatPage } from "./sw/sw-open-chat";
 import { eventSession, pageMayWrite, withoutPageWhy, WORKER_ONLY_KINDS, type WorkerClaim } from "./event-admission";   // what a page may add to a session the worker speaks for
+import { withoutStepEdits } from "./session/step-edits";   // a page's dump carries no step's `edits`
 import { fetchUrlFor, pageFetchCaller } from "./sw/sw-fetch-url";
 import { watchRedirects } from "./sw/sw-redirects";
 import { fetchImageDataUrl } from "./sw/sw-image-fetch";
@@ -478,7 +481,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         const claim = workerClaimOf(message.event);
         if (sender.tab?.id != null && pageMayWrite(message.event?.kind, claim)) {
             const ev = withoutPageWhy(message.event);
-            relayDebugEvent(sender.tab.id, ev);
+            relayDebugEvent(sender.tab.id, pageWriter(sender.origin), ev);
             indexPageEvent(ev, claim, sender);
         }
         return;
@@ -614,7 +617,11 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         // A content script answers only for the run ITS tab hosts. The overlay on another tab can be shown a run's id
         // by that tab's page (an event under a session the worker never spoke for there), and a person's click on it
         // must not reach the real gate elsewhere. The DevTools panel is an extension page (no `sender.tab`).
-        if (!senderOwnsRun(sender, p?.runId)) return;
+        // Between turns no inbox names the run's tab, and a detached cell's ask still waits there: that tab's overlay
+        // may answer it, a task ask only, while no inbox exists (`senderHostsRunBetweenTurns`). The task check is redundant
+        // today: a non-task approval waits only inside a turn's step loop (a step gate; a nested ask needs a running step), while the inbox exists.
+        const between = (): boolean => { const k = p ? approvalKey(p.runId, p.seq, p.ask) : null; return !!k && !!pendingApprovals.get(k)?.descriptor.task && senderHostsRunBetweenTurns(sender, p.runId); };
+        if (!senderOwnsRun(sender, p?.runId) && !between()) return;
         // A nested ask is named by its id beside the seq; a malformed one names no gate, not even the step's own.
         const key = approvalKey(p.runId, p.seq, p.ask);
         if (key) resolveApproval(key, p.decision ? { approved: true, source: "user", persist: p.persist, ...(p.files !== undefined ? { files: p.files } : {}) } : { approved: false, feedback: p.feedback, source: "user", ...(p.rest === true ? { rest: true } : {}) });
@@ -1508,7 +1515,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
                 capturedAt: Date.now(),
                 tabId: tabId ?? null,
                 // Nor a start card's notice: it names the ask a decision is keyed by, which is the person's to answer.
-                debug: tabId != null ? (debugBuffer.get(tabId) || []).filter((ev) => workerClaimOf(ev) !== "owns" && !WORKER_ONLY_KINDS.has((ev as { kind?: string })?.kind as SiteRunEvent["kind"])) : [],
+                // Nor a step's `edits`, the person's diff rows of their files (step-edits.ts): a page gets nothing of them.
+                debug: tabId != null ? (await pageDebugDump(tabId, sender.origin)).map(withoutStepEdits) : [],
                 frames: recentFrames(),
                 stream: resourceStreamStatus(),
                 ps: await listLoadedModels().catch(() => null),
@@ -1541,6 +1549,11 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         // `probe` (the installer guide's "Check again") says hello to the host whatever the settings say; nothing more.
         const probe = (message.payload as { probe?: unknown } | undefined)?.probe === true;
         (probe ? probeShell() : refresh ? refreshShell() : shellStatusRead()).then((data) => sendResponse({ data }), (e) => sendResponse({ error: String((e as Error)?.message || e) }));
+        return true;
+
+    } else if (message.type === "RELOAD_CRASHED") {
+        // The Reload beside a turn a page crash ended (sw-crash-reload.ts): the handler checks the sender and the session.
+        reloadCrashed(message.payload, sender).then(sendResponse, (e) => sendResponse({ error: String((e as Error)?.message || e) }));
         return true;
 
     } else if (message.type === "SESSION_TITLE") {
@@ -1705,8 +1718,12 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         if (typeof hash !== "string" || !HASH_RE.test(hash)) { sendResponse({ error: SESSION_HASH_REFUSED }); return; }
         const key = storedSessionKey(sender, hash);
         if ("refused" in key) { sendResponse({ error: key.refused }); return; }
+        // The record is REBUILT from its own fields, each checked: a page never stores a key the worker reads back as
+        // its own (a chat's held files, its scrub line, its tool sequence), and a field that does not check refuses the save.
+        const shaped = storedSessionOf(hash, session);
+        if ("refused" in shaped) { sendResponse({ error: shaped.refused }); return; }
         key.key
-            .then((k) => saveChatSession(k, session))
+            .then((k) => saveChatSession(k, shaped.session))
             .then(() => sendResponse({ data: true }))
             .catch(err => sendResponse({ error: err.message }));
         return true;
@@ -1821,6 +1838,29 @@ configureSessionCommands({
         deleteRun(hash); forgetRunModel(hash); forgetRunPolicies(hash); void forgetPageBuilt(hash);
     },
 });
+
+/**
+ * A tab's debug ring as a page may read it (`ml.__events()`): what a frame of the asking origin wrote, and what the
+ * worker wrote for a session a page of that origin built on this tab, judged from the live page-built record. A record
+ * that cannot be read answers nothing, and the worker's claim and worker-only kinds are left out as before.
+ * @param tabId the asking tab
+ * @param origin the asking frame's origin, as the browser stamped the message (`sender.origin`)
+ * @returns the events, oldest first
+ */
+async function pageDebugDump(tabId: number, origin: unknown): Promise<unknown[]> {
+    const ring = debugBuffer.get(tabId) || [];
+    const hashes = new Set<string>();
+    for (const e of ring) if ("worker" in e.by) { const h = eventSession(e.event); if (h) hashes.add(h); }
+    const builders = new Map<string, { tabId: number; origin: string } | undefined>();
+    for (const h of hashes) builders.set(h, await pageBuilder(h).catch(() => undefined));
+    const facts = (ev: unknown): WorkerEntryFacts => {
+        const hash = eventSession(ev);
+        return { hash, builder: hash ? builders.get(hash) : undefined, workerRun: isWorkerRun(hash) };
+    };
+    return ring.filter((e) => pageMayRead(e, { tabId, origin }, facts)
+        && workerClaimOf(e.event) !== "owns" && !WORKER_ONLY_KINDS.has((e.event as { kind?: string })?.kind as SiteRunEvent["kind"]))
+        .map((e) => e.event);
+}
 
 chrome.runtime.onConnect.addListener(serveDevtoolsPort);
 chrome.runtime.onConnect.addListener(servePanelPort);

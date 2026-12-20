@@ -14,6 +14,7 @@ import { DEFAULT_GROUNDING_RANGE } from "../contract/contract-render";
 import { truncate, errText, elLine, queryAll, selectorError, isElement, viewportRect, firstHopSealed, clickSelector } from "../dom/dom";
 import { accessibleName } from "../dom/a11y";
 import { formatLegend, foldDelimiters, type Box as LegendBox } from "../dom/legend";
+import { markerCut } from "../secret-registry";
 
 import { citeParam } from "./tool-params";
 import { LOCATE } from "./tool-details";
@@ -353,6 +354,14 @@ export type GroundCache = { nums: number[] | null; square: string; prompt: strin
 // by this sub-call + shown in the sidebar (via the `render` envelope) — it never
 // enters the driver's history, so a text-only driver can still use it. Returns the
 // chosen element's selector (stateless currency) for click/type/answer.
+
+/** A text cut for a result as `truncate` cuts it (whitespace folded, trimmed, at most `n` characters and "…"), never
+ *  inside a `[REDACTED:<NAME>]` marker the worker's mask wrote: one straddling `n` is dropped whole (`markerCut`). */
+const clipText = (s: string, n: number): string => { s = s.replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, markerCut(s, n)) + "…" : s; };
+/** A reader's reply quoted back in a result, at most `n` characters: its registered values masked first when the
+ *  worker runs the tool (`ToolContext.mask`), so the whitespace fold and the cut cannot change or split one. */
+const quoteReply = async (ans: string, ctx: ToolContext | undefined, n = 40): Promise<string> => clipText(ctx?.mask ? (await ctx.mask(ans)).text : ans, n);
+
 export const buildLocateTool = (ml: MlApi, { model = null, groundingModel = null, groundingRange = DEFAULT_GROUNDING_RANGE, maxTokens = 64, memory = null, host = null, groundCache = new Map<string, GroundCache | null>() }: { model?: string | null; groundingModel?: string | null; groundingRange?: number; maxTokens?: number; memory?: VisionMemory | null; host?: VisionHost | null; groundCache?: Map<string, GroundCache | null> } = {}): MlTool => {
     // The page's host unless one is given, made when the tool RUNS (see buildLookTool).
     const hostOf = (): VisionHost => host || pageVisionHost(ml, memory);
@@ -361,7 +370,7 @@ export const buildLocateTool = (ml: MlApi, { model = null, groundingModel = null
     // run's per-document cache (worker-locate.ts). A `margin` retry reuses the cached coords + prompt/image and re-runs
     // only the cheap DOM sweep: no 2nd VLM call.
     const listOf = (marks: { id: number; role: string; name: string; selector: string }[]) =>
-        marks.map(m => `#${m.id} [${m.role}] ${m.name ? `"${foldDelimiters(truncate(m.name, 50), MARK_DELIMS)}"` : "(no accessible name)"} → ${m.selector}`).join("\n");
+        marks.map(m => `#${m.id} [${m.role}] ${m.name ? `"${foldDelimiters(clipText(m.name, 50), MARK_DELIMS)}"` : "(no accessible name)"} → ${m.selector}`).join("\n");
     return ml.defineTool({
         name: "locate",
         summary: "Finds an on-screen element by describing how it looks.",
@@ -718,7 +727,7 @@ export const buildLocateTool = (ml: MlApi, { model = null, groundingModel = null
                         ? ` You already cropped to "${regionName}" — the target may be elsewhere; try the opposite side or another region.`
                         : ` If the scene is too dense to pick one cell, narrow by rough position FIRST: region: "left"/"right"/"top"/"bottom"/a corner/"center" (unsure? guess a side, try the opposite on a miss) — the grid then runs inside just that area.`;
                     const alt = `${groundingModel ? " Or strategy 'grid-grounding'." : ""}${base < 8 ? " Or raise gridSize for finer cells." : ""}`;
-                    return { content: `The model matched no grid cell for "${description}"${scopeNote} (replied "${truncate(ans, 40)}").${steer} Or refine the description / switch to 'marks'.${alt}`, render: gridResult([{ label: cellLabel("no cell matched"), prompt: gprompt, output: ans, image: gridded }]) };
+                    return { content: `The model matched no grid cell for "${description}"${scopeNote} (replied "${await quoteReply(ans, ctx)}").${steer} Or refine the description / switch to 'marks'.${alt}`, render: gridResult([{ label: cellLabel("no cell matched"), prompt: gprompt, output: ans, image: gridded }]) };
                 }
                 const valid = validateCells(sel, cols, rows);
                 if (!valid.ok) {
@@ -806,7 +815,7 @@ export const buildLocateTool = (ml: MlApi, { model = null, groundingModel = null
                 if (!chosen) {
                     // NONE from the hand-off means the target isn't among this cell's elements
                     // → the CELL was likely wrong. Do NOT zoom into it (futile); re-pick or switch.
-                    return { content: `None of ${cellNote}'s ${found.length} candidates matched "${description}" (model replied "${truncate(answer, 40)}") — the target is probably NOT in that cell, so do NOT zoom into it. Re-run grid for a fresh cell pick (optionally a larger gridSize), or switch to strategy 'marks'. You can also look() at these to double-check:\n${listOf(marks)}`, ...elementsOf(found.slice(0, 50)), render: gridResult([cellStep, { label: somLabel(found.length), note: handoffNote, prompt: somPrompt, output: answer, rawImage: raw, image: raw }]) };
+                    return { content: `None of ${cellNote}'s ${found.length} candidates matched "${description}" (model replied "${await quoteReply(answer, ctx)}") — the target is probably NOT in that cell, so do NOT zoom into it. Re-run grid for a fresh cell pick (optionally a larger gridSize), or switch to strategy 'marks'. You can also look() at these to double-check:\n${listOf(marks)}`, ...elementsOf(found.slice(0, 50)), render: gridResult([cellStep, { label: somLabel(found.length), note: handoffNote, prompt: somPrompt, output: answer, rawImage: raw, image: raw }]) };
                 }
                 const pk = `#${chosen.id} ${pickedStr(chosen)}`;   // the badge the model chose
                 const viz = await highlightPick(raw, chosen, rectOf(cellBox));
@@ -1026,7 +1035,7 @@ export const buildLocateTool = (ml: MlApi, { model = null, groundingModel = null
             const marksResult = (extra: { picked?: string; pickedBy?: "model" | "snap" } = {}) =>
                 ({ type: "locate" as const, mode: "marks" as const, model: String(somReader || "default"), substeps: [...priorSubsteps, marksStep], ...extra });
             if (!chosen) {
-                return { content: `${prefix}No badge matched "${description}" (model replied "${truncate(answer, 40)}"). Candidates:\n${listOf(marks)}${densityWarn}`, ...elementsOf(cands.slice(0, 50)), render: marksResult() };
+                return { content: `${prefix}No badge matched "${description}" (model replied "${await quoteReply(answer, ctx)}"). Candidates:\n${listOf(marks)}${densityWarn}`, ...elementsOf(cands.slice(0, 50)), render: marksResult() };
             }
             return {
                 content: `${prefix}Matched "${description}" → #${chosen.id} ${pickedStr(chosen)}\n${actHint}\n\nAll candidates:\n${listOf(marks)}${densityWarn}`,

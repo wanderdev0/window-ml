@@ -316,7 +316,7 @@ test("task await that runs out says so in the model's own case and leaves the ca
     const host = slowHost();
     liveRun("run-await-out");
     const r = await shRun(ctxFor("run-await-out"), [["ls"], { expectMs: 30 }]);
-    assert.match(await taskAction("run-await-out", { op: "await", id: r.task, timeout_ms: 40 }), /still running after \d+ s; you expected it within 0 s more\. Investigate the stall/);
+    assert.match(await taskAction("run-await-out", { op: "await", id: r.task, timeout_ms: 40 }), /^task \S+ is still running, \d+ s after it started; you expected it within 0 s more\. Investigate the stall/);
     assert.ok(!host.names().includes("cancel"), "an await that runs out cancelled the call");
     const [row] = (await withTasks(snap(), "run-await-out")).tasks.rows;
     assert.equal(row[3], "running");
@@ -597,6 +597,32 @@ test("task is a builtin the worker runs, offered nothing outside the run: not ga
     const t = builtinTool("task");
     assert.ok(t, "not in the registry");
     assert.deepEqual({ gated: t.gated, citable: t.citable, realm: t.realm, cardLine: t.cardLine }, { gated: false, citable: false, realm: "worker", cardLine: null });
+});
+
+/** A registered value whose characters no header or filler holds: any of them in a masked tail is a fragment. */
+const CUT_ALPHABET = "§¶¤¦©®°±µ";
+const CUT_VALUE = "§¶¤¦©®°±µ§¶¤¦©®°";
+const cutLeaks = (t) => [...t].some((c) => CUT_ALPHABET.includes(c));
+
+test("task tail on a shell call cuts where it splits no registered value, at the asked tail's 8 KiB", T, async () => {
+    const { IDBFactory } = (await import("node:module")).createRequire(import.meta.url)("fake-indexeddb");
+    globalThis.indexedDB = new IDBFactory();
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const { forPerson } = await import("../src/sw/sw-scrub.ts");
+    _setRegistryForTest([{ name: "CUT_SEC", value: CUT_VALUE }]);
+    try {
+        for (const d of [1, 8, CUT_VALUE.length - 1]) {
+            const runId = `run-peek-cutat-${d}`;
+            // One line: the 8192-character cap's window starts `d` characters into the value.
+            const out = `${"a".repeat(9000)}${CUT_VALUE}${"b".repeat(8192 - CUT_VALUE.length + d)}\n`;
+            const { host, task } = await detachedPeeking(runId, () => peekOf(out));
+            try {
+                const t = forPerson(textOf(await taskAction(runId, { op: "tail", id: task, lines: 1 })));
+                assert.ok(!cutLeaks(t), `d=${d}: the tail carries no fragment: ${JSON.stringify(t.slice(0, 120))}`);
+                assert.match(t, /b{20}/, "the tail is there");
+            } finally { host.finish(); await endTasks(runId); }
+        }
+    } finally { _setRegistryForTest([]); delete globalThis.indexedDB; }
 });
 
 // --- the turn's end leaves a task running; session release and archive end it (rule 4b) ---

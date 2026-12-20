@@ -10,7 +10,7 @@
  * @param {number} elapsedS whole seconds since the task started
  * @returns {string}
  */
-export const awaitCutHead = (id, elapsedS) => `task ${id} is still running after ${elapsedS} s; an await waits at most 150 s, so this one stopped there. `;
+export const awaitCutHead = (id, elapsedS) => `task ${id} is still running, ${elapsedS} s after it started; an await waits at most 150 s, so this one stopped there. `;
 
 /** The ending for each case: the task ends with the answer (an exec), its finish starts the next turn, or neither. */
 export const AWAIT_CUT_ENDINGS = {

@@ -20,19 +20,23 @@ export const DATA_URL = "https://data.example/report.csv";
 
 /**
  * Run a worker-built run whose python_exec cell plays `cell`.
- * @param cell `(wire, bg) => Promise<void>`: the cell's body, given the PY_RUN's `wire` and the worker
- * @param opts `body`: what fetch_url reads at `url` (or `bodies`, by URL); `mode`: python_exec's mode; `files`: what the
+ * @param cell `(wire, bg, msg) => Promise<void>`: the cell's body, given the PY_RUN's `wire`, the worker and the PY_RUN
+ *   itself (its `cell` id is what a leased cell's PY_STARTED names)
+ * @param opts `pyAnswer(msg)`: what the offscreen document answers the PY_RUN with (default a value "cell ran"); `body`: what fetch_url reads at `url` (or `bodies`, by URL); `mode`: python_exec's mode; `files`: what the
  *   person attached (a run that holds them as `@file:` pointers); `siteGate: false`
  *   approves every page; `calls`: the model's tool calls in order, in place of fetch_url then python_exec; `local` seeds
  *   `chrome.storage.local` (e.g. `ml_site_selfapprove` so a page-started PYTHON_EXEC is allowed to run); `store`: give
  *   the worker a value store (a `fake-indexeddb` database), with `budgetMB` as its budget; `idb` shares one store across
  *   two `wireRun`s (a cross-run read); `pageAnswer` is what the page's `RUN_TOOL_IN_PAGE` answers; `configExtra` goes
  *   over the config (ml.sh's settings), `onNative` is a fake process host (tests/fake-native-host.mjs), and
- *   `onStep(bg, event)` sees each step event on the run's tab (a nested ask arrives this way)
+ *   `onStep(bg, event)` sees each step event on the run's tab (a nested ask arrives this way); `beforeModel(n, bg)` is
+ *   awaited before the model's `n`th answer (from 0), so the turn stays live while it runs; `respond(fetchCall)` answers
+ *   a fetch first when it returns a response (a server's tool endpoints); `openTabs` is the browser's tab list, which a
+ *   row may empty to close the run's tab; `keep` saves the session, so a second worker over the same `idb` lists it
  * @returns the worker, the PY_RUN messages, the tool results the model was last handed, every model call's messages in
  *   order (`asked`), and the run's hash
  */
-export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n", bodies = {}, mode = "readonly", url = DATA_URL, siteGate = true, calls: script, local, store = false, budgetMB, idb, pageAnswer, configExtra = {}, onNative, onStep, dialectInside, onPyDelete, files, onEvent } = {}) {
+export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n", bodies = {}, mode = "readonly", url = DATA_URL, siteGate = true, calls: script, local, store = false, budgetMB, idb, pageAnswer, configExtra = {}, onNative, onStep, dialectInside, onPyDelete, files, onEvent, beforeModel, respond, openTabs = [SITE], keep = false, pyAnswer } = {}) {
     let turns = 0;
     const pyRuns = [];
     const calls = script ?? [
@@ -42,17 +46,20 @@ export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n
     const toolResults = [];
     const asked = [];
     const bg = loadBackground({
-        config: { ...config, ...(budgetMB == null ? {} : { valueStoreBudgetMB: budgetMB }), ...configExtra }, siteGate, openTabs: [SITE], local,
+        config: { ...config, ...(budgetMB == null ? {} : { valueStoreBudgetMB: budgetMB }), ...configExtra }, siteGate, openTabs, local,
         ...(onNative ? { onNative } : {}),
         ...(dialectInside ? { dialectInside } : {}),
         ...(onPyDelete ? { onPyDelete } : {}),
         ...(store || idb ? { indexedDB: idb ?? new IDBFactory() } : {}),
-        onFetch: (c) => {
+        onFetch: async (c) => {
+            const own = respond ? await respond(c) : undefined;
+            if (own) return own;
             if (c.url in bodies) return new Response(bodies[c.url], { status: 200, headers: { "content-type": "text/plain" } });
             if (c.url === url) return new Response(body, { status: 200, headers: { "content-type": "text/plain" } });
             if (/\/(api|v1)\/models$/.test(c.url)) return jsonResponse({ data: [{ id: "default-model" }, { id: "other-model" }] });
             if (!c.url.includes("/chat/completions")) return jsonResponse({});
             const n = turns++;
+            if (beforeModel) await beforeModel(n, bg);
             asked.push(plain(c.body?.messages ?? []));
             toolResults.splice(0, Infinity, ...(c.body?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)));
             return n < calls.length
@@ -62,8 +69,8 @@ export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n
         onPyRun: async (msg) => {
             if (msg.type !== "PY_RUN") return { ok: true, prewarm: "started" };
             pyRuns.push(plain(msg));
-            await cell(plain(msg.wire), bg);
-            return { ok: true, value: "cell ran", stdout: "" };
+            await cell(plain(msg.wire), bg, plain(msg));
+            return pyAnswer ? pyAnswer(plain(msg)) : { ok: true, value: "cell ran", stdout: "" };
         },
         onTabMessage: async (_t, msg) => {
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
@@ -74,7 +81,7 @@ export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n
             return pageAnswer ? await pageAnswer(msg, bg) : { result: "" };
         },
     });
-    const { hash } = await bg.context.__mlStartUserRunForTest(SITE.id, { task: "read the report", surface: "hud", ...(files ? { files } : {}) });
+    const { hash } = await bg.context.__mlStartUserRunForTest(SITE.id, { task: "read the report", surface: "hud", ...(files ? { files } : {}) }, keep ? { keep: true } : undefined);
     for (let i = 0; i < 3000 && turns <= calls.length; i++) await tick();
     await new Promise((r) => setTimeout(r, 20));
     return { bg, pyRuns, toolResults, asked, hash };

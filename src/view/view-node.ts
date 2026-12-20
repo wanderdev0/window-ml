@@ -46,18 +46,54 @@ export interface ComponentSpec {
     attrs: Record<string, "url" | "image" | "literal">;
     /** The attributes it cannot draw without. */
     required: string[];
+    /** What a model reads about it in its `View component <Name>` docs section (agent_api_docs, `viewComponentSections`);
+     *  absent for a component not in the language yet. Only a documented component compiles ({@link VIEW_DOCUMENTED}). */
+    doc?: string;
+    /** The section's example, one that compiles as served (tests/view-docs.test.mjs). */
+    example?: string;
 }
 
 /** SLICE 1's components, by name: the closed vocabulary a template's capitalised tags are checked against. */
 export const VIEW_COMPONENTS: Readonly<Record<string, ComponentSpec>> = Object.freeze({
-    Stack: { children: "blocks", iterates: true, attrs: {}, required: [] },
-    Row: { children: "blocks", iterates: false, attrs: {}, required: [] },
-    Text: { children: "cells", iterates: false, attrs: {}, required: [] },
-    List: { children: "items", iterates: true, attrs: {}, required: [] },
-    Li: { children: "cells", iterates: false, attrs: {}, required: [] },
-    Link: { children: "cells", iterates: false, attrs: { href: "url" }, required: ["href"] },
+    Stack: {
+        children: "blocks", iterates: true, attrs: {}, required: [],
+        doc: "Stack: blocks one under another. Children: Stack, Row, Text, List, Link, or a .map that returns them.",
+        example: "<Stack><Text>{data.name}</Text><List>{data.items.map(x => <Li key={x.id}>{x.name}</Li>)}</List></Stack>",
+    },
+    Row: {
+        children: "blocks", iterates: false, attrs: {}, required: [],
+        doc: "Row: blocks side by side. Children: Stack, Row, Text, List, Link; no .map.",
+        example: "<Row><Text>{h.name}</Text><Text>{h.price}</Text></Row>",
+    },
+    Text: {
+        children: "cells", iterates: false, attrs: {}, required: [],
+        doc: "Text: one paragraph of your words, {chain} slots and <Link>; each slot draws a string, a number, a boolean or null.",
+        example: "<Text>Price: {h.price}</Text>",
+    },
+    List: {
+        children: "items", iterates: true, attrs: {}, required: [],
+        doc: "List: a bulleted list. Children: Li, or a .map that returns Li; a long list draws its first part and says \"n of N\".",
+        example: "<List>{data.items.map(x => <Li key={x.id}>{x.name}</Li>)}</List>",
+    },
+    Li: {
+        children: "cells", iterates: false, attrs: {}, required: [],
+        doc: "Li: one item of a List: your words, {chain} slots and <Link>.",
+        example: "<Li key={x.id}>{x.name}</Li>",
+    },
+    Link: {
+        children: "cells", iterates: false, attrs: { href: "url" }, required: ["href"],
+        doc: "Link href={chain}: a link; href is one chain or one http(s) string, required; its text is your words and {chain} slots.",
+        example: "<Link href={h.url}>{h.name}</Link>",
+    },
+    // Not documented, so not compiled, until the photo rule lands (the spec's "A photo in the data"): its spec stays for
+    // that rule. A view record an older build compiled with Image is recompiled when drawn, so it shows as plain output
+    // with the fallback line until then.
     Image: { children: "none", iterates: false, attrs: { src: "image", alt: "literal" }, required: ["src"] },
 });
+
+/** The components a template may use: the documented ones, in vocabulary order. Every compile error that lists the
+ *  components lists these, so documenting a component (Image, with the photo rule) changes this one place. */
+export const VIEW_DOCUMENTED: readonly string[] = Object.freeze(Object.keys(VIEW_COMPONENTS).filter((n) => !!VIEW_COMPONENTS[n].doc));
 
 /** The components of later slices, with the slice that brings each: named in the error instead of "unknown". */
 export const VIEW_LATER_COMPONENTS: Readonly<Record<string, string>> = Object.freeze({
@@ -172,3 +208,8 @@ export interface Level1 {
     /** The outline of what it draws; present when there were no errors. */
     draws?: string;
 }
+
+/** How many `| view:` embeds one answer draws as views; past it, each further one is drawn as plain output. Bounds what
+ *  one answer costs to draw: each view draws at most `VIEW_MAX_ITEMS` items per iteration, about 800 elements for a
+ *  list of links. PROVISIONAL, with its measurement in the spec's "Caps". */
+export const VIEW_EMBEDS_PER_ANSWER = 10;

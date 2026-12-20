@@ -9,6 +9,7 @@ import { attr } from "../attached-files";
 import { escapePageText, pageRanges } from "../pdf/pdf-frame";
 import type { PdfDoc } from "../pdf/pdf-read";
 import { PIPE_PAGES_MAX, pageSpans } from "../pointers/text-pipe";
+import type { RawCut } from "../dom/dom";
 
 /** The tool's name, as the model calls it. */
 export const READ_PAGES = "read_pages";
@@ -57,9 +58,10 @@ export function offersReadPages(files: readonly ReadableFile[]): boolean {
  * @param files the PDFs the chat can read, in the order they were sent
  * @param args the call's arguments as the model wrote them
  * @param budget the characters of page text one call returns (`pdfTextBudget`)
+ * @param clip where a page past the budget is cut (the scrub's `cutSnapshot`), so the cut never splits a registered value
  * @returns the text the model reads
  */
-export async function readPages(files: readonly ReadableFile[], args: unknown, budget: number): Promise<string> {
+export async function readPages(files: readonly ReadableFile[], args: unknown, budget: number, clip?: RawCut): Promise<string> {
     const a = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
     const name = typeof a.file === "string" ? a.file.trim() : "";
     const raw = typeof a.pages === "string" ? a.pages : typeof a.pages === "number" ? String(a.pages) : "";
@@ -88,8 +90,10 @@ export async function readPages(files: readonly ReadableFile[], args: unknown, b
             // The first page asked for, alone past what one call returns, comes cut rather than not at all: named, it
             // could never be read by any call.
             if (parts.length || past.length || room <= 0) { past.push(n); continue; }
-            cut = `(page ${n} is cut here: its text runs past what one call returns, ${room} of ${text.length} characters)`;
-            text = text.slice(0, room);
+            // Cut where the scrub after this tool says (sw-chat.ts `scrubResult`), so a registered value is never split.
+            const to = clip ? clip(text, room, "head") : room;
+            cut = `(page ${n} is cut here: its text runs past what one call returns, ${to} of ${text.length} characters)`;
+            text = text.slice(0, to);
         }
         room -= text.length;
         const lines = [text, cut];

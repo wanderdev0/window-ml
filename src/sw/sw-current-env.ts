@@ -11,6 +11,8 @@ import type { CurrentEnv, CurrentSnapshot, ExecWhere } from "../agent/current-co
 import { runCovered } from "./run-covered";
 import { isNoTab } from "./no-tab";
 import { tabNow } from "./top-frame";
+import { cutSnapshot } from "./sw-scrub";
+import type { RawCut } from "../dom/dom";
 
 /** One script for each thing routing tells apart: it reads neither, `ml.current`, or a pointer (execNames). */
 const PROBES = { readsNeither: "document.title", readsCurrent: "ml.current.run.step", readsPointer: "ml.dereference('x')" } as const;
@@ -39,9 +41,9 @@ export async function currentEnv(tabId: number, readonlyAutoApprove: boolean, pa
     if (tab && tab.url && await runCovered(runId, tabId, [tab.url])) tab = null;
     const url = tab ? (tab.url || tabPageUrl.get(tabId) || "") : "";
     const config = await getConfig();
-    const [approved, isolation] = await Promise.all([pageApproved(url), isolationAvailable(!!config.cdp)]);
+    const [approved, isolation, cut] = await Promise.all([pageApproved(url), isolationAvailable(!!config.cdp), cutSnapshot()]);
     // A run a page started runs its exec in that page's world, whatever the default: neither wrong there nor the page's to learn.
-    return envOf(url, approved, isolation, readonlyAutoApprove, pageBuilt ? "page" : defaultExecWorld(config.execDefaultWorld));
+    return envOf(url, approved, isolation, readonlyAutoApprove, pageBuilt ? "page" : defaultExecWorld(config.execDefaultWorld), cut ?? undefined);
 }
 
 /**
@@ -51,13 +53,14 @@ export async function currentEnv(tabId: number, readonlyAutoApprove: boolean, pa
  * @param isolation what the browser offers
  * @param readonlyAutoApprove the run's `autoApproveReadonly`
  * @param defaultWorld where an exec that names no `world` runs (the column is for such an exec)
+ * @param cut where a long URL is cut (the scrub's `cutSnapshot`), so the cut never splits a registered value it holds
  */
-export function envOf(url: string, approved: boolean, isolation: { userScripts: boolean; cdp: boolean }, readonlyAutoApprove: boolean, defaultWorld: ExecWorld = "page"): CurrentEnv {
+export function envOf(url: string, approved: boolean, isolation: { userScripts: boolean; cdp: boolean }, readonlyAutoApprove: boolean, defaultWorld: ExecWorld = "page", cut?: RawCut): CurrentEnv {
     const route = (js: string) => whereOf(routeExec(js, approved, isolation, { defaultWorld }));
     return {
         // The page controls its URL (pushState makes it megabytes): a long one is cut, so it cannot push ml.current
         // over what an approved exec is sent (EXEC_CURRENT_CHARS). Approval was decided on the whole URL above.
-        page: { url: url.length > MAX_URL ? `${url.slice(0, MAX_URL)}…` : url, approved },
+        page: { url: url.length > MAX_URL ? `${url.slice(0, cut ? cut(url, MAX_URL, "head") : MAX_URL)}…` : url, approved },
         isolation: { ...isolation },
         exec: { readsNeither: route(PROBES.readsNeither), readsCurrent: route(PROBES.readsCurrent), readsPointer: route(PROBES.readsPointer) },
         readonlyAutoApprove,

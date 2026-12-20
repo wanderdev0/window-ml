@@ -30,7 +30,7 @@ export const ACCEPTED = [
   <Stack>
     {data.hotels.map((h, i) => (
       <Row key={i}>
-        <Image src={h.photo} alt="Hotel photo" />
+        <Link href={h.photo}>Hotel photo</Link>
         <Stack>
           <Link href={h.url}>{h.name}</Link>
           <Text>{h.area}</Text>
@@ -42,7 +42,7 @@ export const ACCEPTED = [
 )`,
         value: { hotels: [{ name: "Casa Azul", area: "Alfama", price: 89, rating: 4.6, reviews: 312, url: "https://hotels.example/casa-azul", photo: "https://hotels.example/img/casa-azul.jpg" }] },
         requires: "{ hotels: { photo: url, url: url, name: scalar, area: scalar, price: scalar, rating: scalar, reviews: scalar }[] }",
-        draws: "Stack[Row per data.hotels: [Image(h.photo); Stack[Link(h.url)[h.name]; Text[h.area]; Text[h.price, lit, h.rating, lit, h.reviews, lit]]]]",
+        draws: "Stack[Row per data.hotels: [Link(h.photo)[lit]; Stack[Link(h.url)[h.name]; Text[h.area]; Text[h.price, lit, h.rating, lit, h.reviews, lit]]]]",
     },
     {
         name: "an optional chain",
@@ -121,10 +121,10 @@ export const ACCEPTED = [
     },
     {
         name: "a link from the data with no children",
-        template: `({ data }) => <Stack><Link href={data.home} /><Image src={data.logo} /></Stack>`,
+        template: `({ data }) => <Stack><Link href={data.home} /><Link href={data.logo} /></Stack>`,
         value: { home: "https://a.example/", logo: "https://a.example/logo.png" },
         requires: "{ home: url, logo: url }",
-        draws: "Stack[Link(data.home); Image(data.logo)]",
+        draws: "Stack[Link(data.home); Link(data.logo)]",
     },
     {
         name: "the same path read as a value and as a URL",

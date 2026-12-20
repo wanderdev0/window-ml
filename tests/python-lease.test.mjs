@@ -58,6 +58,9 @@ const { resetStateRegistry } = await import("../src/state-registry.ts");
 const { runControllers, runInboxes } = await import("../src/sw/sw-runs.ts");
 const { runLog } = await import("../src/sw/sw-run-log.ts");
 const { ringAppend, PY_LEASE_MS, PY_LEASE_MAX_MS, PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS } = await import("../src/python/py-lease.ts");
+const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+const { forPerson } = await import("../src/sw/sw-scrub.ts");
+const { OUTPUT_CAP } = await import("../src/contract/contract-pointers.ts");
 
 const OFFSCREEN = { id: EXT, url: `chrome-extension://${EXT}/offscreen.html` };
 const TASK_ID = /^t[0-9a-f]{6}$/;
@@ -531,6 +534,34 @@ test("task tail on a cell the offscreen document no longer runs answers 'It has 
     await done(c);
 });
 
+/** A registered value whose characters no header or filler holds: any of them in a masked tail is a fragment. */
+const CUT_ALPHABET = "§¶¤¦©®°±µ";
+const CUT_VALUE = "§¶¤¦©®°±µ§¶¤¦©®°";
+const cutLeaks = (t) => [...t].some((c) => CUT_ALPHABET.includes(c));
+
+test("a detached cell's tails cut where they split no registered value: the detached answer's at 500 characters and `task tail`'s at 8 KiB", T, async () => {
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const { forPerson } = await import("../src/sw/sw-scrub.ts");
+    _setRegistryForTest([{ name: "CUT_SEC", value: CUT_VALUE }]);
+    try {
+        for (const d of [1, 8, CUT_VALUE.length - 1]) {
+            // One line each: the cap's window starts `d` characters into the value.
+            tailAnswer = { running: true, text: `${"a".repeat(600)}${CUT_VALUE}${"b".repeat(500 - CUT_VALUE.length + d)}\n` };
+            const c = await detached();
+            try {
+                const told = forPerson(c.r.text);
+                assert.ok(!cutLeaks(told), `d=${d}: the detached answer's tail carries no fragment: ${JSON.stringify(told.slice(-120))}`);
+                assert.match(told, /b{20}/, "the detached answer has a tail");
+                tailAnswer = { running: true, text: `${"a".repeat(9000)}${CUT_VALUE}${"b".repeat(8192 - CUT_VALUE.length + d)}\n` };
+                const a = await taskAction(c.runId, { op: "tail", id: c.r.id, lines: 1 });
+                const tailed = forPerson(a.content);
+                assert.ok(!cutLeaks(tailed), `d=${d}: task tail carries no fragment: ${JSON.stringify(tailed.slice(0, 120))}`);
+                assert.match(tailed, /b{20}/, "the tail is there");
+            } finally { tailAnswer = { running: true, text: "" }; await done(c); }
+        }
+    } finally { _setRegistryForTest([]); tailAnswer = { running: true, text: "" }; }
+});
+
 // --- Stop and the turn's end ---
 
 test("a Stop while the cell is attached sends PY_CANCEL for it", T, async () => {
@@ -608,7 +639,7 @@ test("pyTailText: an empty ring, fewer lines than asked, more than asked, and a 
     assert.equal(pyTailText("", 5, 100).text, "stdout: nothing printed yet");
     assert.equal(pyTailText("a\nb\n", 5, 100).text, "stdout (2 lines so far):\na\nb");
     assert.equal(pyTailText("a\nb\nc\nd", 2, 100).text, "stdout (last 2 lines so far):\nc\nd");
-    assert.equal(pyTailText("a\r\nb\r\n", 5, 100).text, "stdout (2 lines so far):\na\nb");
+    assert.equal(pyTailText("a\r\nb\r\n", 5, 100).text, "stdout (2 lines so far):\na\r\nb", "a CRLF line keeps its carriage return: the scrub after the tail must see a value with a CRLF inside it whole");
     assert.equal(pyTailText("a\nb", 0, 100).text, "stdout (last 1 lines so far):\nb", "lines below 1 read as 1");
     const cut = pyTailText("first\n" + "x".repeat(50), 5, 10);
     assert.equal(cut.cut, true);
@@ -1019,6 +1050,49 @@ test("hydrate: a running py row is attached again with the kernel locked, cancel
     assert.equal(pyKernelBusy(c.runId), null);
     resultAnswer = { result: null }; tailAnswer = { running: true, text: "" };
     await done(c);
+});
+
+// A registered value the plain formatter's output cap would split (sw-python-late.ts `plainPyOutcome`), through both
+// workers that format a held result: PY_DONE's (sw-python.ts `pythonDone`) and the attach's (sw-python-task.ts
+// `probePyCell`, from `hydrateTasks`). The row's text, masked, carries no character of it.
+const LATE_VALUE = "§¶¤¦©®°±µ§¶¤¦©®°";
+const lateLeaks = (text) => [...text].some((ch) => "§¶¤¦©®°±µ".includes(ch));
+const straddling = (d) => `${"a".repeat(OUTPUT_CAP.python_exec.default - d)}${LATE_VALUE}${"b".repeat(40)}`;
+
+test("EVICTION: PY_DONE's plain formatting cuts off whole a registered value its output cap would split", T, async () => {
+    _setRegistryForTest([{ name: "LATE_SEC", value: LATE_VALUE }]);
+    try {
+        for (const d of [1, 7, LATE_VALUE.length - 1]) {
+            const c = await detached();
+            runControllers.delete(c.runId); runInboxes.delete(c.runId);
+            evict();
+            resultAnswer = { result: { ok: true, stdout: straddling(d), value: 1 } };
+            await pythonDone({ type: "PY_DONE", cell: c.id, run: c.runId, ok: true, bytes: 9 }, OFFSCREEN);
+            await until(() => stored(c.runId)?.[0]?.status === "done");
+            const text = forPerson(stored(c.runId)[0].text);
+            assert.ok(!lateLeaks(text), `d=${d}: no fragment: ${JSON.stringify(text.slice(1960, 2060))}`);
+            assert.match(text, /\(formatted after the service worker restarted/);
+            await done(c);
+        }
+    } finally { resultAnswer = { result: null }; _setRegistryForTest([]); }
+});
+
+test("hydrate: the attach's plain formatting cuts off whole a registered value its output cap would split", T, async () => {
+    _setRegistryForTest([{ name: "LATE_SEC", value: LATE_VALUE }]);
+    try {
+        for (const d of [1, 7, LATE_VALUE.length - 1]) {
+            const c = await detached();
+            runControllers.delete(c.runId); runInboxes.delete(c.runId);
+            evict();
+            tailAnswer = { running: false };
+            resultAnswer = { result: { ok: true, stdout: "", value: straddling(d) } };
+            await hydrateTasks(c.runId);
+            await until(() => stored(c.runId)?.[0]?.status === "done");
+            const text = forPerson(stored(c.runId)[0].text);
+            assert.ok(!lateLeaks(text), `d=${d}: no fragment: ${JSON.stringify(text.slice(1960, 2060))}`);
+            await done(c);
+        }
+    } finally { resultAnswer = { result: null }; tailAnswer = { running: true, text: "" }; _setRegistryForTest([]); }
 });
 
 test("hydrate: a cell that ended while no worker listened is settled at attach from the held result: parked, kernel free, PY_TAIL then PY_RESULT asked once", T, async () => {

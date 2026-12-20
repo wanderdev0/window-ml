@@ -12,8 +12,6 @@ import {
 import { formatKeyList, outlineOf, requiresOf, stepsKey } from "./view-outline";
 import { isHttpUrl } from "./view-compile";
 
-const SLICE6 = " (slice 6 draws it as COMPUTED)";
-
 /** One place a chain's root stands: the value there, and where it came from (`item 3 of data.items`), for an error. */
 interface Binding { v: unknown; where: string }
 
@@ -87,7 +85,7 @@ function resolveFrom(b: Binding, chain: Chain): Resolved {
                 if (p.key >= cur.length) return mayLack ? { ok: true, absent: true } : { ok: false, why: `${path} has ${cur.length} item${cur.length === 1 ? "" : "s"}; ${step} is past the end` };
                 cur = cur[p.key];
             } else if (p.key === "length") {
-                return { ok: false, why: `${step} is not in the view language; it counts the items${SLICE6}` };
+                return { ok: false, why: `${step} is not in the view language; it counts the items` };
             } else return { ok: false, why: `${path} is an array; it has no key ${JSON.stringify(p.key)}` };
         } else if (isPlainObject(cur)) {
             const key = String(p.key);

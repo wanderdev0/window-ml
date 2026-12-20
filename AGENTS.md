@@ -240,6 +240,7 @@ reply:** `notebooks/<topic>/`, run with `node scripts/nb.mjs`. `docs/dev/noteboo
 - **Every `npm test`, genre, `npm run coverage` and `npm run test:e2e` run queues machine-wide through `scripts/test-slot.mjs`** (at most three at once under a memory budget, workers from free memory; `submit`/`wait` to not block; non-test work: `--kind batch`; the `test-slot` skill). A direct `node --test` does not, and neither does a clone that has not pulled it: a copy below the queue's script-version floor refuses to submit (merge main, then retry; `raise-floor` is the owner's step after a version bump), and one whose copy predates 2026-11-22 still reaps the shared queue under its own locale and frees live slots (the skill's "The limit"). Check `pgrep -f 'node --import tsx --test'` before starting either. **Give up a waiting run with `node scripts/test-slot.mjs cancel <ticket>`, never `pkill`, `killall` or `kill` by pattern, and never a direct run to skip the wait.** → working-in-the-repo.md
 - **Tests: `npm test`** (`node:test`, real files in `node:vm` with mocked `chrome`). A new primitive gets a test in
   `tests/background.test.js` and `tests/relay.test.js`.
+- **CI runs the unit suite as three time-balanced shards**: `node scripts/test.mjs --shard=i/3` (`scripts/test-shards.mjs`, weights in `tests/test-shard-weights.json`, unlisted files take `default`; refresh with `build <unit-times-*.jsonl>`). The required `test (node 26)` check is the gate job. → working-in-the-repo.md
 - **RULE — scratch output (a saved diff, a probe, a detached run's log, a review draft, a CI artifact) goes in YOUR
   SESSION'S SCRATCHPAD**, the path the system prompt states, never `/tmp`: a read there prompts the user; the
   scratchpad does not. → working-in-the-repo.md
@@ -285,6 +286,8 @@ CPython), which a green local `npm test` is not. Why each of these: `docs/dev/wo
   end with `> *Drafted by <harness> · work: <slug> · session <id8> · <model>*` and `<!-- agent-post: harness=… work=…
   session=<full id> model=… -->`; the work slug is session-mail's name for your work. Not in commits.
 - **Merge your own PR with `node scripts/merge-when-green.mjs <pr> --wait --merge --session <id>`** (the skill).
+- **A PR head's checklist in one read-only report: `node scripts/pr-intake.mjs <pr>`** (`--all`: the board); the `pr-intake` skill.
+- **A CI test failed: is it a known flake on main? `node scripts/ci-flaky.mjs '<title regex>'` or `--pr <n>`** (reads recent main logs; the `ci-flaky` skill). A failing local `npm test` prints the command per failure.
 - **The `ci` skill is the playbook**; **the `background-work` skill** runs anything slow without blocking on it.
 
 ## Forked backends (patched servers)

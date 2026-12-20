@@ -28,7 +28,7 @@ import { noteAskOutcome, raiseAsk } from "./sw-asks";
 import { recordRunLog } from "./sw-run-log";
 import { MAX_DETAIL_STRING } from "../log/housekeeping";
 import { ASKED_TAIL_CHARS, PEEK_DEFAULT_BYTES, peekBytesFor, peekDetail } from "../shell/sh-tail";
-import { configSecrets, forModel, headCut } from "./sw-scrub";
+import { configSecrets, cutSnapshot, forModel, headCut } from "./sw-scrub";
 import { registryReady, registrySubsNow } from "./sw-secret-registry";
 import { cutsInJson, margin, scrubRange, shiftCuts, type RedactionCut, type RegistrySub } from "../secret-registry";
 import { holdOutput, shellHost, ShellUnavailable, withShell, type ShellHost } from "./sw-shell";
@@ -59,6 +59,9 @@ export interface ShCallContext {
     /** Where in the cell's code this call was made, for the ask it raises (`AskSite`): display only, set per call by
      *  `shMember` from the checked request. */
     site?: import("../ask-site").SiteOfCall;
+    /** The call comes from a detached task's code: the task, as the worker marked the code at the detach, and when the
+     *  call reached the worker. Its ask is that task's (sw-asks.ts `AskRequest.task`). Set by worker code only. */
+    task?: { id: string; arrivedAt: number };
 }
 
 /** What a call answers the script: its value, or the error it throws, with the `ml` wire's code. */
@@ -295,8 +298,10 @@ export async function shRun(ctx: ShCallContext, args: readonly unknown[]): Promi
 async function peekTail(h: ShellHost, id: string, lines: number, asked: boolean): Promise<string | TailAnswer> {
     try {
         const p = await h.client.peek(id, asked ? peekBytesFor(lines) : PEEK_DEFAULT_BYTES);
-        if (!asked) return peekDetail(p, lines).text;
-        const d = peekDetail(p, lines, ASKED_TAIL_CHARS);
+        // Cut where it splits no secret (`cutSnapshot`; none read, at the cap): the caller masks the text, and `whole` below.
+        const cut = (await cutSnapshot()) ?? undefined;
+        if (!asked) return peekDetail(p, lines, undefined, cut).text;
+        const d = peekDetail(p, lines, ASKED_TAIL_CHARS, cut);
         if (!d.cut) return { text: d.text };
         // Scrubbed before it is stored: a pointer's value is read back as it was kept.
         const whole = (await forModel(d.whole)).text;
@@ -514,7 +519,7 @@ export async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: stri
     // A call that asks only because its program reveals other processes says so, and its card offers "Always allow".
     const why = askWhyOf(j) ?? revealsAskWhy(j, ctx.runId, "sh", asPolicyFacts(f), f.placement);
     if (why) recordRunLog(ctx.runId, { subsystem: "policy", kind: why.cause === BROKEN_POLICY_CAUSE ? BROKEN_POLICY_CAUSE : askedByPolicy(why) ? "ask" : why.cause === REVEALS_CAUSE ? "reveals" : "lapsed", reason: why.cause, detail: { tool: "sh", policy: why.policy ?? "" } });
-    const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "sh", consumer: "sh", facts: asPolicyFacts(f), placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}) });
+    const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "sh", consumer: "sh", facts: asPolicyFacts(f), placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
     if (!o.allowed) return { refused: `ml.sh: ${o.state === "denied" ? "the person declined" : o.note || o.state}${o.state === "denied" && o.note ? ` (${o.note})` : ""}${why ? `. ${why.detail}` : ""}` };
     return { by: "person", waitedMs: o.waitedMs, ...(o.askId ? { askId: o.askId } : {}) };
 }
@@ -855,7 +860,7 @@ export async function decidePut(ctx: ShCallContext, f: PutFacts): Promise<{ by: 
         return { by: `policy "${policy}"`, policy };
     }
     const why = askWhyOf(j);
-    const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "put", consumer: "sh", facts: c, placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}) });
+    const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "put", consumer: "sh", facts: c, placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
     if (!o.allowed) return { refused: `ml.sh.put: ${o.state === "denied" ? "the person declined" : o.note || o.state}${o.state === "denied" && o.note ? ` (${o.note})` : ""}; nothing was written` };
     // Judged again: a deny saved while the card waited still holds.
     const again = judgeCall(ctx.runId, "sh", c, f.placement);

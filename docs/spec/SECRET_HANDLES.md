@@ -41,7 +41,7 @@ differs by platform. A call run `host-plain` is bound by nothing.
 | Credential directories (`.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.password-store`, Keychains, `.config/gh`, `.config/gcloud`) | not a default of the browser copy | unreadable at any depth | masked under `$HOME` only |
 | `*.pem`, `id_*` and other secret-looking names inside a root | readable | READABLE; `rg pattern .` reads `root/key.pem` | the same |
 | A path a `hide` policy matches | held like a dotenv file; built (#2088) | read and write denied, by a rule after the template allow; built (window-ml-host#58, released in 0.11.0, and #2155) | resolved against the tree when the call starts and each match masked, so a file made later is readable to that call; past 256 matches the spawn fails; built, as for macOS |
-| A path a `show` policy matches | released, readable and writable | released by an allow after the denies, never over a credential directory; built, as above. A linked template (`.env` a symlink or hardlink to `.env.example`) was a DEFECT at host main 4e900a9d (the move-run lane's finding, 2026-11-29, checked by the coordinator): `show .env.example` released the template, which POLICIES.md, "Hiding files", refuses. Repaired on window-ml-host's main by its #63 (193ff160, 2026-12-01), not yet released: such a `show` is not applied unless every name reaching that file is shown, it is reported in `unappliedShows`, and the call still runs | not masked; built, as above. A linked template had the same DEFECT, here a read through `.env` reaching the unmasked template; repaired by the same #63. A GAP that remains on Linux: a call can rename or remove a held-name link in a writable root, and the template reads as ordinary from the next call on (that call's own read is refused); window-ml-host#64 |
+| A path a `show` policy matches | released, readable and writable | released by an allow after the denies, never over a credential directory; built, as above. A linked template (`.env` a symlink or hardlink to `.env.example`) was a DEFECT at host main 4e900a9d (the move-run lane's finding, 2026-11-29, checked by the coordinator): `show .env.example` released the template, which POLICIES.md, "Hiding files", refuses. Repaired on window-ml-host's main by its #63 (193ff160, 2026-12-01), released in 0.12.0: such a `show` is not applied unless every name reaching that file is shown, it is reported in `unappliedShows`, and the call still runs | not masked; built, as above. A linked template had the same DEFECT, here a read through `.env` reaching the unmasked template; repaired by the same #63. On Linux a call can rename or remove a held-name link in a writable root; the template stays held while the host's record of it lasts (window-ml-host#80, released in 0.13.1; docs/SANDBOX.md there). On Linux a `show` under a hidden directory is not released: the directory is masked whole, so the shown file reads only on macOS. |
 | A held path NAMED in a call's marked path argument | not applicable | the call asks; approved, that path's READ is re-allowed for that call, and nothing else | the call asks; approved, the path is readable. Two DEFECTS at host 0.10.0 (the files-host lane's reading of `src/sandbox.rs`, 2026-11-24; the second checked by the coordinator): a named file at a root's top is also WRITABLE, and a named file under a credential directory unmasks the WHOLE directory for that call (`~/.ssh/id_ed25519.pub` named, the private key readable). Both are repaired on window-ml-host's main by its #59 (50430e62, 2026-11-24): a named secret opens only itself, for reading only. Released in 0.11.0 |
 
 - **A hidden file's NAME is listed everywhere, and its content nowhere.** That is Shane's position (2026-11-24): the
@@ -1704,6 +1704,9 @@ variable outside SHELL.md's FREE list does not get the `show`: it asks. SHELL.md
   read fails.
 - A hard link to a masked file under another name reads the real values (the red team's shape D on window-ml-host#59),
   as before this ruling.
+- A hard link that already existed, under a name no rule holds, to a dotenv file the default holds reads the file when
+  the link or the file is below a root's top, on both platforms; at a root's top such a link is held with the file
+  (window-ml-host's docs/SANDBOX.md). A call cannot make one.
 - A secret outside a masked file (a container's environment, an application's database) is covered only when its value
   is also in a masked file under the call's roots, or registered.
 - A value's length is shown.
@@ -2096,9 +2099,9 @@ The rule: mask the source whole before any transform.
   (ruling 133), not masked.
 - **Fails closed.** Secrets that cannot be read give forModel's failure sentence as the result: no stage runs, no view
   is minted, nothing goes to the value store.
-- **The record.** A piped result has no `redactions` (its markers were there before the pipe). It carries `scrubbed`:
-  the names and counts the mask took from the source and `key`, forPerson of the raw source, for the call's one
-  `tool/scrubbed` record. A forged marker in the source counts nothing.
+- **The record.** A dereference or fetch_url result read through the mask has no `redactions` (its markers were there
+  before any pipe or cut). It carries `scrubbed`: the names and counts the mask took from the source and `key`,
+  forPerson of the raw source, for the call's one `tool/scrubbed` record. A forged marker in the source counts nothing.
 - **The count line** is kept, worded as before: the markers of each name in the piped output, each at most what the
   mask took from the source (`shownCounts`), so a stage that repeats a marker does not raise it and a name with no
   marker left has no line. Limit: a source holding a real value and a forged marker of the same name, piped down to the
@@ -2106,6 +2109,8 @@ The rule: mask the source whole before any transform.
 - **Left as they were:** the two pipes that run in the page, `verifyPipe` (run-delegation.ts, over the destination
   page's Markdown) and `sampleText`'s `pipe` (tools.ts, over the sampled lines). Each reads the page's own text and
   is scrubbed after the pipe.
-- **Known limit, until the size-header PR:** the dereference header ("N chars", the MORE line) and the unpiped cut
-  line ("@tool:… holds N chars of this output") still count the raw source's length, not the masked one's.
+- **Every count is over the masked text.** A dereference's header ("N chars / M lines"), its MORE line, the cut and
+  its note, and every line a range reads are counted over the one masked text, piped or not, and fetch_url's
+  `textChars` is the masked length. An unpiped read is masked the same way: it fails closed as a pipe does and carries
+  `scrubbed`, not `redactions`. The stored value stays raw; a read for code still gets its fakes (ruling 133).
 - **Rows:** `tests/scrub-pipe-mask.test.mjs`.

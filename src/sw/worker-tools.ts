@@ -34,8 +34,12 @@ import type { RunDeref } from "./worker-readonly-ml";
 import type { FileResolution } from "../pointers/file-pointer";
 import { FILE_PREFIX } from "../pointers/token-prefixes";
 import { googleSheetCsvUrl, googleSheetId, isCurrentPage, typeFromExtension } from "../dom/dom";
+import { cellEditsLine } from "./sw-cell-edits-line";
 import { runPython } from "./sw-python";
+import type { CellEdits } from "../session/cell-edits";
+import { stepEdits } from "../session/step-edits";
 import { leaseCell, pyKernelBusy, type PyDetached } from "./sw-python-task";
+import { markWireTask } from "./ml-wire-serve";
 import { workerVisionChat } from "./worker-vision";
 import { fetchSheetCsv } from "./sw-fetch";
 import { tableFromDelimited } from "../table/table-data";
@@ -609,6 +613,8 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     // The person's cap on a detached task (DevTools Settings), read at the call and sent with the cell.
     const detachedMaxMs = leased ? await detachedCapMs() : undefined;
     let attached = true;
+    // The cell's wire client, marked as the task's at the detach: its later asks are the task's, not the step's.
+    let wireHandle: string | undefined;
     const onStdout = opts.onStdout && ((chunk: string, ts?: number) => { if (attached) opts.onStdout!(chunk, ts); });
     // The call's own grant, kept: the facts of its cell land on it, and a late answer's on a grant no step reads any more.
     const pyCall = ctx.pyCall;
@@ -618,12 +624,12 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         ownSurface: false, tabId: ctx.tabId, disclose: false,
         // A run with no tab is on no page: the site it was on lends the cell no trust.
         untrusted: async () => isNoTab(ctx.tabId) || (await senderTrust({ tab: { id: ctx.tabId, url: ctx.tabUrl() } as chrome.tabs.Tab, url: ctx.tabUrl() })) === "untrusted",
-        pyCodeOk: (c) => ctx.pyCall?.code === c, runGated: true,
+        pyCodeOk: (c) => ctx.pyCall?.code === c, runGated: true, edits: true,
         wireRun: ctx.runId, tabUrl: ctx.tabUrl, ...(ctx.pyCall?.step ? { wireStep: ctx.pyCall.step } : {}),
         ...(onStdout ? { stream: onStdout } : {}),
         ...(ctx.pyCall?.inside ? { inside: true } : {}),
         ...(ctx.pyCall?.bridges ? { bridges: true } : {}),
-        ...(leased ? { cell: requestId, detachedMaxMs } : {}),
+        ...(leased ? { cell: requestId, detachedMaxMs, onWire: (h: string) => { wireHandle = h; } } : {}),
         ...(pyCall ? { onCellFacts: (f: { wire: { member: string; calls: number }[]; markSet: boolean }) => { pyCall.facts = { ...pyCall.facts, wire: f.wire, ...(f.markSet ? { markSet: true } : {}) }; } } : {}),
     });
     // What the cell answered, as the tool reads it. A late one's (once detached) is read with the call's grant gone, so
@@ -632,7 +638,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     if (!leased) return shape(await call);
     const expectMs = typeof opts.expectMs === "number" && Number.isFinite(opts.expectMs) && opts.expectMs > 0 ? Math.floor(opts.expectMs) : null;
     const late = opts.late!;
-    const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(pyCall?.step ? { seq: pyCall.step.seq } : {}), expectMs, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: () => { attached = false; },
+    const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(pyCall?.step ? { seq: pyCall.step.seq } : {}), expectMs, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: (task) => { attached = false; if (wireHandle) markWireTask(wireHandle, task); },
         late: async (x) => { let res: Record<string, unknown>; try { res = shape(x); } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null }; } return late(res); } });
     return (r as PyDetached).detached ? r as PyDetached : shape(r as Awaited<typeof call>);
 }
@@ -645,8 +651,15 @@ function pythonShape(r: { data?: unknown; error?: string }, pyCall: RunCtx["pyCa
     // Whether the worker the inside try reached carried the outside mark: the class of the cell's worker (ruling 102).
     if (pyCall?.inside && r.data) pyCall.facts = { ...pyCall.facts, workerKnown: true, markedWorker: (r.data as { marked?: unknown }).marked === true };
     if (pyCall?.inside && typeof outside === "string") { pyCall.refused = outside; throw new Error(`Not in the Python dialect: ${outside}`); }
-    const res = r.data as { table?: { columns: string[]; rows: unknown[][] }; valueKey?: string } & Record<string, unknown>;
+    const { edits, ...res } = (r.data ?? {}) as { table?: { columns: string[]; rows: unknown[][] }; valueKey?: string; edits?: CellEdits } & Record<string, unknown>;
     const extra: Record<string, unknown> = {};
+    // The cell's edits reach the model only as their line (masked paths, counts from the fakes); the rows stay out.
+    const filesLine = cellEditsLine(edits);
+    if (filesLine) extra.filesLine = filesLine;
+    // The person's rows of them, cut once here for the step's `edits` field; the tool puts them on the attached result
+    // only (a late result's task text carries the line alone).
+    const forStep = stepEdits(edits);
+    if (forStep) extra.stepEdits = forStep;
     // What the sandbox saw, the crop transform a cast projects through, and the document a cast mints its token in.
     if (shot) { extra.inputImage = shot.image; extra.imageDocument = shot.documentId; if (shot.imageBox) extra.imageBox = shot.imageBox; }
     if (res?.table) extra.resultTable = { ...res.table, ...(res.valueKey ? { value: res.valueKey } : {}) };
