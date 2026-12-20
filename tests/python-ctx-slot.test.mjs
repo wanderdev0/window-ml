@@ -338,6 +338,14 @@ test("ADVERSARIAL: garbage a full cell writes into the slot breaks no later cell
         assert.ok(fired, g);
         await assertBaseline(`${g}, then an interrupted put-back`);
     }
+    // A record the heal refuses resets the context to stock: flags cleared AND traps stock, from a context that is neither.
+    const DIRTY = `c.traps[decimal.Inexact] = True\nc.flags[decimal.Rounded] = True`;
+    for (const g of [`s.saved = 5`, `s.saved = ({}, {})`, `s.saved = [dict(c.flags), dict(c.traps)]`]) {
+        await cell(BASELINE, true);
+        const w = await cell(`import sys, decimal\nc = decimal.getcontext()\ns = sys.modules["_ml_ctx_slot"]\n${DIRTY}\n${g}\n1`, true);
+        assert.ok("value" in w, `${g} over a dirty context: ${JSON.stringify(w)}`);
+        await assertBaseline(`${g} over a dirty context`);
+    }
 });
 
 test("ADVERSARIAL: a non-module slot is never read, and the next cell puts an empty module slot in its place", { timeout: 60000 }, async (t) => {
