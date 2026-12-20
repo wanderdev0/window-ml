@@ -80,16 +80,19 @@ test("open state survives a reload: the remembered key is read back, and a chang
     assert.equal(filesOpen.value, false);
 });
 
-test("an attach moves the count and does not open the panel", async () => {
+test("the button draws no number; an attach moves the count in its label and does not open the panel", async () => {
     await setup(TREE);
     loadFilesOpen(prefs());
     render(h(FilesButton, { store, sessionKey: KEY }), root);
     await flush();
-    assert.equal(root.querySelector(".chat-files-n").textContent, "4");
+    const btn = () => root.querySelector(".chat-files-btn");
+    assert.equal(btn().textContent, "", "no number is drawn on the button");
+    assert.equal(btn().getAttribute("aria-label"), "4 files");
     host.setFiles(KEY, [TREE[0].children ? dir("attached", [...TREE[0].children, file("new.txt")]) : TREE[0], TREE[1]]);
     store.filesChanged(KEY);
     await flush();
-    assert.equal(root.querySelector(".chat-files-n").textContent, "5", "the count moved");
+    assert.equal(btn().getAttribute("aria-label"), "5 files", "the count moved");
+    assert.equal(btn().textContent, "");
     assert.equal(filesOpen.value, false, "and the panel stayed shut");
     assert.equal(root.querySelector(".chat-files-btn").getAttribute("aria-expanded"), "false");
 });
