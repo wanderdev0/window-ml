@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { IDBFactory, IDBKeyRange } = require("fake-indexeddb");
 
-// --- a mocked chrome, a stored row, and a withhold that fails while the start runs ---
+// --- a mocked chrome, a stored row, and a judge that fails while the start runs ---
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
@@ -35,18 +35,24 @@ const row = (hash, url) => ({ id: { runtime: "local", hash }, kind: "agent", sta
 const seed = new SessionStore(indexedDbBackend());
 await seed.restoreSession(row("stf00001", SITE), [], null, Date.now());
 await seed.restoreSession(row("stf00002", OPEN), [], null, Date.now());
+// The start pass reads each restored row's binding (coveredRowHashes): failing there fails the pass, nothing else.
 let failing = true;
-const realWithhold = SessionIndex.prototype.withholdPages;
-SessionIndex.prototype.withholdPages = function (hash) { if (failing) throw new Error("the start pass failed"); return realWithhold.call(this, hash); };
+const realBinding = SessionIndex.prototype.binding;
+SessionIndex.prototype.binding = function (hash) { if (failing) throw new Error("the start pass failed"); return realBinding.call(this, hash); };
 
 const { sessionServer, sessionsLoaded } = await import("../src/sw/sw-sessions.ts");
+// A sink attached before the start has restored anything: every row the start sends, as a hub's publisher is sent it.
+const sent = [];
+sessionServer.watch({ index: (u) => { if (u.type === "upsert") sent.push(structuredClone(u.session)); }, stream: () => {} });
 await sessionsLoaded;
 
 // --- the start pass fails ---
 
 test("a worker whose start pass fails sends its restored rows with no page; a later trigger's pass that ends well opens them", async () => {
     const held = sessionServer.index.get("stf00001");
-    assert.equal(held?.page?.url, SITE, "the fixture: restored, and not withheld (the pass failed)");
+    assert.equal(held?.page?.url, SITE, "the fixture: restored (the index keeps every page)");
+    assert.ok(sent.some((r) => r.id.hash === "stf00001"), "the fixture: the restore sent the rows");
+    assert.equal(sent.some((r) => r.page?.url || r.currentPage), false, "every row the failed start sent named no page");
     const shown = Object.fromEntries(sessionServer.shownList().map((r) => [r.id.hash, r]));
     assert.equal(shown.stf00001.page.url, "", "the covered row leaves closed");
     assert.equal(shown.stf00002.page.url, "", "closed for every row: no pass has judged the switch");
@@ -57,6 +63,8 @@ test("a worker whose start pass fails sends its restored rows with no page; a la
     });
     sessionServer.shownList();   // a row sent while closed: the trigger that retries the pass
     await opened;
-    assert.equal(sessionServer.index.get("stf00001").page.url, "", "the pass that ended well withheld the covered row");
+    assert.equal(sessionServer.index.get("stf00001").page.url, SITE, "the index keeps the covered row's page");
+    assert.equal(sessionServer.shownList().find((r) => r.id.hash === "stf00001").page.url, "", "the pass that ended well masks the covered row");
+    assert.equal(sent.some((r) => r.id.hash === "stf00001" && (r.page?.url || r.currentPage)), false, "no row the sink was ever sent names the covered page");
     assert.equal(sessionServer.shownList().find((r) => r.id.hash === "stf00002").page.url, OPEN, "the control names its page");
 });

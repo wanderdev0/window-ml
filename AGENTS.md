@@ -287,6 +287,7 @@ CPython), which a green local `npm test` is not. Why each of these: `docs/dev/wo
   session=<full id> model=… -->`; the work slug is session-mail's name for your work. Not in commits.
 - **Merge your own PR with `node scripts/merge-when-green.mjs <pr> --wait --merge --session <id>`** (the skill).
 - **A PR head's checklist in one read-only report: `node scripts/pr-intake.mjs <pr>`** (`--all`: the board); the `pr-intake` skill.
+- **A CI test failed: is it a known flake on main? `node scripts/ci-flaky.mjs '<title regex>'` or `--pr <n>`** (reads recent main logs; the `ci-flaky` skill). A failing local `npm test` prints the command per failure.
 - **The `ci` skill is the playbook**; **the `background-work` skill** runs anything slow without blocking on it.
 
 ## Forked backends (patched servers)

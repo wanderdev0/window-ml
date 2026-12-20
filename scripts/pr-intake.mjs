@@ -3,11 +3,12 @@
 // head is checked the same dozen ways before a reviewer is named and again before a merge is armed: state, closing
 // keywords, the agent-post footer, the file class, files only the owner merges, removed tests, merge commits that carry
 // a conflict edit, a conflict with main, `ForTest` hooks in src, removed test lines, red-team files, the posts and the
-// verdict among them, CI. Those are deterministic, so this runs them and prints one line per check.
+// verdict among them, CI, and for a red `tests` run whether its failed jobs are red on main too. Those are deterministic,
+// so this runs them and prints one line per check.
 //
 //   node scripts/pr-intake.mjs 2564                  # the report; exit 0 all ok/info, 1 any flag, 2 a tool error
 //   node scripts/pr-intake.mjs 2564 --json           # the same as one object {pr, head, class, checks, armLine}
-//   node scripts/pr-intake.mjs --all [--json]        # the BOARD: one row per open PR, then one line for main; exit 0, 2 when any row is a tool error
+//   node scripts/pr-intake.mjs --all [--json]        # the BOARD: one row per open PR, then main's lines; exit 0, 2 when any row is a tool error
 //   … --repo owner/name                              # default wanderdev0/window-ml
 //   … --session <id>                                 # your session id, filled into the arm line
 //
@@ -16,7 +17,7 @@
 // both when that PR's checks end, on failure too; the checks use that copy of main, and the fetch passes `--refmap=` and
 // `--no-write-fetch-head`, so `origin/main` and `FETCH_HEAD` are never moved.
 // Every child gets a 60 s timeout. The decisions live in exported functions over plain data (tests/pr-intake.test.mjs);
-// the `gh`/`git` calls are the thin layer at the bottom.
+// the `gh`/`git` calls are the thin layer at the bottom, and the main-side reads take the `gh` layer as an argument.
 
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -35,26 +36,46 @@ function check(name, level, detail, items = []) {
     return { name, level, detail, items };
 }
 
+const CLOSE_WORD = "close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved";
+const ISSUE_URL = "https?:\\/\\/github\\.com\\/[^\\s/]+\\/[^\\s/]+\\/issues\\/[0-9]+";
+// What GitHub closes on: the keyword, an optional colon, whitespace, then `#N`, `owner/repo#N` or an issue URL. Run over
+// a whole text, so the whitespace may span a line break: whether GitHub closes across one is unverified, and it is
+// matched as the safe side (a false hit costs one listed line at arming, a miss closes an issue).
+const CLOSES = new RegExp(`\\b(?:${CLOSE_WORD})(?::\\s*|\\s+)(?:#[0-9]+|[\\w.-]+\\/[\\w.-]+#[0-9]+|${ISSUE_URL})`, "gi");
+// A keyword and a number on the same line that are not adjacent: shown, never a flag.
+const NEAR = new RegExp(`\\b(?:${CLOSE_WORD})\\b.*(?:#[0-9]|${ISSUE_URL})`, "i");
+
 /**
- * Closing keywords: every match of a close/fix/resolve word followed, in the same sentence, by `#<digit>` or by an
- * issue URL (`https://github.com/<owner>/<repo>/issues/<n>`), with the line it starts on. GitHub closes only when the
- * keyword is adjacent to the reference, so a hit is a reason to read.
+ * Closing keywords: `hits` are the spans GitHub closes on (a close/fix/resolve word, an optional colon, whitespace,
+ * then `#N`, `owner/repo#N` or an issue URL), matched over the whole text so `Fixes\n#12` is one too (unverified as
+ * GitHub's behaviour, matched as the safe side), each reported as the trimmed lines it covers joined by a space; `near` are the other lines holding such a word and a number on one line,
+ * which do not close.
  * @param {{where: string, text: string}[]} texts the PR title, the body and each commit message
- * @returns {{where: string, line: string}[]}
+ * @returns {{hits: {where: string, line: string}[], near: {where: string, line: string}[]}}
  */
-export function closingKeywordHits(texts) {
-    const hits = [];
+export function scanClosingKeywords(texts) {
+    const hits = [], near = [];
     for (const { where, text } of texts) {
-        const re = /\b(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\b(?:[^.]*#[0-9]|[^.]*https?:\/\/github\.com\/[^\s/]+\/[^\s/]+\/issues\/[0-9])/gi;
-        let m;
-        while ((m = re.exec(text || ""))) {
-            const start = text.lastIndexOf("\n", m.index) + 1;
-            let end = text.indexOf("\n", m.index);
-            if (end < 0) end = text.length;
-            hits.push({ where, line: text.slice(start, end).trim() });
+        const lines = (text || "").split("\n");
+        const starts = [];
+        let at = 0;
+        for (const l of lines) { starts.push(at); at += l.length + 1; }
+        const lineOf = (offset) => { let i = 0; while (i + 1 < starts.length && starts[i + 1] <= offset) i++; return i; };
+        const inHit = new Set();
+        for (const mt of (text || "").matchAll(CLOSES)) {
+            const first = lineOf(mt.index), last = lineOf(mt.index + mt[0].length - 1);
+            if (inHit.has(first)) continue;
+            for (let i = first; i <= last; i++) inHit.add(i);
+            hits.push({ where, line: lines.slice(first, last + 1).map((l) => l.trim()).filter(Boolean).join(" ") });
         }
+        lines.forEach((raw, i) => { if (!inHit.has(i) && NEAR.test(raw.trim())) near.push({ where, line: raw.trim() }); });
     }
-    return hits;
+    return { hits, near };
+}
+
+/** The lines GitHub closes an issue on (`scanClosingKeywords`'s `hits`). */
+export function closingKeywordHits(texts) {
+    return scanClosingKeywords(texts).hits;
 }
 
 /**
@@ -72,14 +93,17 @@ export function classifyFiles(names) {
     return "product";
 }
 
-/** Walk a unified diff and call `onLine(file, "+"|"-", text)` for each added or removed line inside a hunk. */
-function eachChangedLine(diff, onLine) {
-    let file = "", inHunk = false;
+/**
+ * Walk a unified diff and call `onLine(file, "+"|"-"|" ", text, hunk)` for each added, removed or unchanged (context)
+ * line inside a hunk; `hunk` counts the hunks from 1.
+ */
+function eachHunkLine(diff, onLine) {
+    let file = "", inHunk = false, hunk = 0;
     for (const line of diff.split("\n")) {
         if (line.startsWith("diff --git ")) { inHunk = false; file = line.slice(line.lastIndexOf(" b/") + 3); continue; }
-        if (line.startsWith("@@")) { inHunk = true; continue; }
+        if (line.startsWith("@@")) { inHunk = true; hunk++; continue; }
         if (!inHunk) continue;
-        if (line[0] === "+" || line[0] === "-") onLine(file, line[0], line.slice(1));
+        if (line[0] === "+" || line[0] === "-" || line[0] === " ") onLine(file, line[0], line.slice(1), hunk);
     }
 }
 
@@ -89,21 +113,162 @@ function eachChangedLine(diff, onLine) {
  */
 export function addedLinesMatching(diff, re) {
     const out = [];
-    eachChangedLine(diff, (file, sign, text) => { if (sign === "+" && re.test(text)) out.push({ file, text: text.trim() }); });
+    eachHunkLine(diff, (file, sign, text) => { if (sign === "+" && re.test(text)) out.push({ file, text: text.trim() }); });
     return out;
 }
 
 /** Removed lines per file of a diff, as `{file: count}` (only files with at least one). */
 export function removedLineCounts(diff) {
     const counts = {};
-    eachChangedLine(diff, (file, sign) => { if (sign === "-") counts[file] = (counts[file] || 0) + 1; });
+    eachHunkLine(diff, (file, sign) => { if (sign === "-") counts[file] = (counts[file] || 0) + 1; });
     return counts;
+}
+
+/**
+ * Removed lines of a diff, each with its file and whether it is a comment or blank (`comment`), judged with the
+ * block-comment state carried across every old-side line of that hunk (removed and context lines alike, so a block
+ * that opens or closes on an unchanged line is seen); each hunk starts outside a block.
+ * @returns {{file: string, text: string, comment: boolean}[]}
+ */
+export function removedLines(diff) {
+    const out = [];
+    let hunk = null, inBlock = false;
+    eachHunkLine(diff, (file, sign, text, h) => {
+        if (sign === "+") return;
+        if (h !== hunk) { hunk = h; inBlock = false; }
+        const k = commentScan(file, text, inBlock);
+        inBlock = k.inBlock;
+        if (sign === "-") out.push({ file, text, comment: k.comment });
+    });
+    return out;
+}
+
+/**
+ * The removed lines of the PR now that it did not remove at an earlier head: `now` less `then`, as multisets of
+ * (file, text). Both are whole-PR diffs against main, so a merge of main between the two adds nothing here.
+ */
+export function removedLinesSince(now, then) {
+    const left = new Map();
+    for (const l of then) { const k = `${l.file}\0${l.text}`; left.set(k, (left.get(k) || 0) + 1); }
+    return now.filter((l) => {
+        const k = `${l.file}\0${l.text}`, n = left.get(k) || 0;
+        if (n) left.set(k, n - 1);
+        return !n;
+    });
+}
+
+/**
+ * One line of a JS/TS file against the block-comment state before it: whether it is a comment or blank, and whether a
+ * `/* … *\/` block is open after it. Inside a block a line is comment up to its `*\/`; outside one a line is comment when
+ * empty, led by `//`, or led by `/*` with nothing but further comments after the block closes. Anything else, a `*` line
+ * outside a block included (`  * 1024);`, `*gen() {`, a hunk that starts inside a block), is code. Any other file's
+ * lines are code.
+ * @returns {{comment: boolean, inBlock: boolean}}
+ */
+function commentScan(file, text, inBlock) {
+    if (!/\.(?:[cm]?[jt]sx?)$/.test(file)) return { comment: false, inBlock: false };
+    let rest = text.trim();
+    for (;;) {
+        if (inBlock) {
+            const end = rest.indexOf("*/");
+            if (end < 0) return { comment: true, inBlock: true };
+            rest = rest.slice(end + 2).trim();
+            inBlock = false;
+        } else if (rest === "" || rest.startsWith("//")) return { comment: true, inBlock: false };
+        else if (rest.startsWith("/*")) { rest = rest.slice(2); inBlock = true; }
+        else return { comment: false, inBlock: false };
+    }
+}
+
+/**
+ * Whether a removed line of a test file is a comment or blank, given whether a block comment is open before it
+ * (`commentScan`); with no state given, outside a block, so a `*`-led line is code.
+ */
+export function isCommentOrBlank(file, text, inBlock = false) {
+    return commentScan(file, text, inBlock).comment;
+}
+
+/**
+ * Removed lines per file split by kind, as `{file: {code, comment}}`, and the totals. A line carrying `comment` (from
+ * `removedLines`) is taken at its word; one without is judged with the block state carried along consecutive lines of
+ * the same file in the list.
+ */
+function byKind(lines) {
+    const files = {};
+    let code = 0, comment = 0, prev = null, inBlock = false;
+    for (const l of lines) {
+        const f = (files[l.file] ||= { code: 0, comment: 0 });
+        let isComment = l.comment;
+        if (typeof isComment !== "boolean") {
+            if (l.file !== prev) inBlock = false;
+            const k = commentScan(l.file, l.text, inBlock);
+            inBlock = k.inBlock;
+            isComment = k.comment;
+        }
+        prev = l.file;
+        if (isComment) { f.comment++; comment++; } else { f.code++; code++; }
+    }
+    return { files, code, comment };
+}
+
+/**
+ * The newest verdict whose sha is an ancestor of the head, as the base of the removed-lines delta.
+ * @param {{sha: string}[]} marks the verdict posts, oldest first (`verdictMarks`)
+ * @param {(sha: string) => boolean} isAncestor whether `sha` is an ancestor of the head (the head itself included)
+ * @returns {{sha: string, notAncestor?: true}|null} null with no verdict; `notAncestor` when no verdict's sha is one (a rebase)
+ */
+export function deltaBase(marks, isAncestor) {
+    if (!marks.length) return null;
+    for (let i = marks.length - 1; i >= 0; i--) if (isAncestor(marks[i].sha)) return { sha: marks[i].sha };
+    return { sha: marks[marks.length - 1].sha, notAncestor: true };
+}
+
+/**
+ * The `removed test lines` check. Lines that are comments or blank are counted apart and never flag. With a delta (the
+ * removed lines new since the newest verdict that is an ancestor of the head) only the delta's code lines flag; the
+ * whole PR's counts are info. With no verdict, or one whose sha is not an ancestor (a rebase), the whole PR's code
+ * lines flag.
+ * @param {{file: string, text: string}[]} whole the PR's removed lines under `tests/`
+ * @param {{sha: string, lines?: {file: string, text: string}[], notAncestor?: true}|null} delta
+ */
+export function judgeRemovedTestLines(whole, delta) {
+    const w = byKind(whole);
+    const items = Object.entries(w.files).map(([f, k]) => `${f}: ${k.code} code, ${k.comment} comment/blank`);
+    if (!whole.length) return check("removed test lines", "info", "none");
+    const parts = [`whole PR: ${w.code} code, ${w.comment} comment/blank line(s)`];
+    let flag = w.code > 0;
+    if (delta && delta.lines) {
+        const d = byKind(delta.lines);
+        flag = d.code > 0;
+        parts.push(`since the verdict at ${delta.sha.slice(0, 8)}: ${d.code} code, ${d.comment} comment/blank`);
+        for (const [f, k] of Object.entries(d.files)) items.push(`since ${delta.sha.slice(0, 8)}: ${f}: ${k.code} code, ${k.comment} comment/blank`);
+    } else if (delta && delta.notAncestor) {
+        parts.push(`the verdict at ${delta.sha.slice(0, 8)} is not an ancestor of the head (a rebase?), so the whole PR is judged`);
+    }
+    parts.push(flag ? "each removed code line must be accounted for" : "no code line to account for");
+    return check("removed test lines", flag ? "flag" : "info", parts.join("; "), items);
 }
 
 // The sha may sit in backticks: the posts written in practice put it there. Both are read from the post's FIRST line
 // only: a later line that quotes or requests the phrase is not a verdict.
 const NAMED = /^Named `?([0-9a-f]{40})`?, no change asked\./;
 const ASKED = /^Reviewed at `?([0-9a-f]{40})`?, change asked\./;
+
+/**
+ * Every post whose first line is a verdict, oldest first by created_at.
+ * @param {{created_at: string, body?: string}[]} comments
+ * @returns {{c: object, kind: "named"|"asked", sha: string}[]}
+ */
+export function verdictMarks(comments) {
+    const marks = [];
+    for (const c of comments) {
+        const first = (c.body || "").split("\n")[0].trim();
+        const n = NAMED.exec(first), a = ASKED.exec(first);
+        if (n) marks.push({ c, kind: "named", sha: n[1] });
+        else if (a) marks.push({ c, kind: "asked", sha: a[1] });
+    }
+    return marks.sort((x, y) => (x.c.created_at < y.c.created_at ? -1 : x.c.created_at > y.c.created_at ? 1 : 0));
+}
 
 /**
  * The verdict among the posts: the LATEST (by created_at) post whose first line names a head or asks for a change. `ok`
@@ -115,16 +280,9 @@ const ASKED = /^Reviewed at `?([0-9a-f]{40})`?, change asked\./;
  * @returns {{level: "ok"|"flag", state: "named"|"change asked"|"none or stale", detail: string, id?: string|number}}
  */
 export function resolveVerdict(comments, commits, head) {
-    const marks = [];
-    for (const c of comments) {
-        const first = (c.body || "").split("\n")[0].trim();
-        const n = NAMED.exec(first), a = ASKED.exec(first);
-        if (n) marks.push({ c, kind: "named", sha: n[1] });
-        else if (a) marks.push({ c, kind: "asked", sha: a[1] });
-    }
+    const marks = verdictMarks(comments);
     const none = "none or stale";
     if (!marks.length) return { level: "flag", state: none, detail: "no verdict: no post says `Named <sha>, no change asked.` or `Reviewed at <sha>, change asked.`" };
-    marks.sort((x, y) => (x.c.created_at < y.c.created_at ? -1 : x.c.created_at > y.c.created_at ? 1 : 0));
     const last = marks[marks.length - 1];
     const id = last.c.id;
     if (last.kind === "asked") return { level: "flag", state: "change asked", id, detail: `change asked at ${last.sha.slice(0, 8)} (post ${id}) is the latest verdict` };
@@ -166,8 +324,9 @@ function workflowState(name, runs, jobsByRun) {
     const jobs = jobsByRun[String(run.id)] || [];
     if (run.status === "completed") {
         if (run.conclusion === "success") return { level: "ok", text: `\`${name}\` completed with success`, state: "success", notGreen: [] };
-        const notGreen = jobs.filter((j) => j.conclusion !== "success" && j.conclusion !== "skipped").map((j) => `${j.name}: ${j.status}/${j.conclusion}`);
-        return { level: "flag", text: `\`${name}\` completed ${run.conclusion}`, state: String(run.conclusion), notGreen };
+        const bad = jobs.filter((j) => j.conclusion !== "success" && j.conclusion !== "skipped");
+        const notGreen = bad.map((j) => `${j.name}: ${j.status}/${j.conclusion}`);
+        return { level: "flag", text: `\`${name}\` completed ${run.conclusion}`, state: String(run.conclusion), notGreen, failedJobs: bad.map((j) => j.name) };
     }
     const live = jobs.some((j) => j.status === "in_progress" || j.status === "completed");
     const state = run.status === "queued" && live ? "in_progress" : run.status;
@@ -187,7 +346,94 @@ export function judgeCi(runs, jobsByRun, labels) {
     if (labels.includes("run:android-flows")) parts.push(workflowState("android-flows", runs, jobsByRun));
     for (const p of parts) for (const b of p.notGreen) items.push(`  not green: ${b}`);
     const level = parts.some((p) => p.level === "flag") ? "flag" : parts.some((p) => p.level === "info") ? "info" : "ok";
-    return { ...check("CI", level, parts.map((p) => p.text).join("; "), items), state: parts[0].state };
+    return { ...check("CI", level, parts.map((p) => p.text).join("; "), items), state: parts[0].state, failedJobs: parts[0].failedJobs || [] };
+}
+
+/** A job conclusion on main that is red: a real failure. `cancelled` is not (a fail-fast sibling stops it), nor anything unfinished. */
+const redOnMain = (c) => c === "failure" || c === "timed_out";
+/** A main run that settles a comparison: completed with success or a real failure, not cancelled by a newer push. */
+const settles = (r) => r.status === "completed" && ["success", "failure", "timed_out"].includes(r.conclusion);
+
+/**
+ * Main's `tests` push runs: the newest (whatever its state) and the newest that completed with success or failure.
+ * @param {string} repo
+ * @param {{get: (endpoint: string) => any, list: (endpoint: string, key?: string) => any[]}} gh the fetch layer
+ * @returns {{newest: {id: number, sha: string, status: string, conclusion: string|null}|null, completed: {id: number, sha: string, conclusion: string}|null}}
+ */
+export function mainCi(repo, gh) {
+    const pick = (r) => ({ id: r.id, sha: r.head_sha, status: r.status, conclusion: r.conclusion });
+    const newestFirst = (a, b) => String(b.created_at).localeCompare(String(a.created_at)) || b.id - a.id;
+    const runs = (gh.get(`repos/${repo}/actions/runs?branch=main&event=push&per_page=100`).workflow_runs || []).filter((r) => r.name === "tests").sort(newestFirst);
+    let done = runs.find(settles);
+    if (!done) done = (gh.get(`repos/${repo}/actions/runs?branch=main&event=push&status=completed&per_page=100`).workflow_runs || []).filter((r) => r.name === "tests" && settles(r)).sort(newestFirst)[0];
+    const newest = runs[0] ? pick(runs[0]) : null;
+    if (newest && newest.status === "queued" && gh.list(`repos/${repo}/actions/runs/${newest.id}/jobs`, "jobs").some((j) => j.status === "in_progress" || j.status === "completed")) newest.status = "in_progress";
+    return { newest, completed: done ? pick(done) : null };
+}
+
+/**
+ * The `CI vs main` check, for a PR whose `tests` run has failed jobs: per failed job, whether the same job also failed
+ * on main's newest completed run (job names only, no logs). Only `failure` and `timed_out` are red on main; a job
+ * `cancelled` there is its own item. When main's run is not at or after the PR's merge base, a job red there is not
+ * settled as also red: main may have fixed it before the PR branched.
+ * @param {string[]} failed the PR's failed job names
+ * @param {{newest: object|null, completed: {sha: string}|null}} main from `mainCi`
+ * @param {{name: string, conclusion: string|null}[]} mainJobs the jobs of `main.completed`
+ * @param {{sha: string, atOrAfter: boolean}|{unread: true}|null} [base] the PR's merge base with main and whether
+ *   `main.completed.sha` is at or after it (`mergeBaseOf`); `unread` when the compare read failed, which is said and
+ *   otherwise treated as absent; absent, no such statement is made
+ */
+export function compareWithMain(failed, main, mainJobs, base = null) {
+    if (!main.completed) return check("CI vs main", "info", "main has no completed `tests` run to compare with");
+    const at = main.completed.sha.slice(0, 8);
+    const items = [];
+    if (main.newest && main.newest.status !== "completed") items.push(`main's newest runs are still ${main.newest.status === "queued" ? "queued" : "in progress"}; newest completed is ${at}`);
+    if (base && base.unread) items.push(`this PR's merge base with main could not be read: whether main's run ${at} is at or after it is unknown`);
+    const before = base && !base.unread && !base.atOrAfter;
+    if (before) items.push(`main's newest completed run ${at} is not at or after this PR's merge base ${base.sha.slice(0, 8)}: a failure there may have been fixed before the PR branched`);
+    let red = 0;
+    for (const name of failed) {
+        const j = mainJobs.find((x) => x.name === name);
+        if (j && redOnMain(j.conclusion) && before) { red++; items.push(`${name}: red on main at ${at}, a run not at or after this PR's merge base: not settled whether it is this PR's`); }
+        else if (j && redOnMain(j.conclusion)) { red++; items.push(`${name}: also red on main at ${at}: likely not this PR's; do not rerun, report to flaky-ci if it is not already known`); }
+        else if (j && j.conclusion === "success") items.push(`${name}: green on main at ${at}`);
+        else if (j && j.conclusion === "cancelled") items.push(`${name}: cancelled on main at ${at}: main's run does not say whether it fails there`);
+        else items.push(`${name}: ${j ? j.conclusion || j.status : "no such job"} on main at ${at}`);
+    }
+    const detail = before
+        ? `${red} of ${failed.length} failed job(s) red on main at ${at}, a run not at or after this PR's merge base ${base.sha.slice(0, 8)}`
+        : `${red} of ${failed.length} failed job(s) also red on main at ${at}`;
+    return check("CI vs main", "info", detail, items);
+}
+
+/**
+ * The PR head's merge base with main, and whether `sha` (a main commit) is at or after it, over the `gh` fetch layer:
+ * the compare API's `merge_base_commit` for `main...head`, then the status of `base...sha` (`ahead` or `identical`).
+ * @param {{get: (endpoint: string) => any}} gh the fetch layer
+ * @returns {{sha: string, atOrAfter: boolean}} throws a ToolError when a compare read gives no merge base or no status
+ */
+export function mergeBaseOf(repo, head, sha, gh) {
+    const b = ((gh.get(`repos/${repo}/compare/main...${head}`) || {}).merge_base_commit || {}).sha;
+    if (!b) throw new ToolError(`compare main...${head.slice(0, 8)} gave no merge base`);
+    if (b === sha) return { sha: b, atOrAfter: true };
+    const s = (gh.get(`repos/${repo}/compare/${b}...${sha}`) || {}).status;
+    if (!s) throw new ToolError(`compare ${b.slice(0, 8)}...${sha.slice(0, 8)} gave no status`);
+    return { sha: b, atOrAfter: s === "ahead" || s === "identical" };
+}
+
+/**
+ * The board's line for main: the newest commit, the newest and newest completed `tests` runs, the PRs merged in the
+ * 24 hours before `now`.
+ * @param {{get: Function, list: Function, json: (args: string[]) => any}} gh the fetch layer
+ */
+export function mainBoard(repo, gh, now = Date.now()) {
+    const ci = mainCi(repo, gh);
+    const c = gh.get(`repos/${repo}/commits/main`);
+    const since = new Date(now - 24 * 3600 * 1000).toISOString().replace(/\.[0-9]+Z$/, "Z");
+    const merged = gh.json(["pr", "list", "--repo", repo, "--state", "merged", "--search", `merged:>=${since}`, "--limit", "100", "--json", "number,title,mergeCommit,mergedAt"])
+        .filter((p) => p.mergedAt >= since).sort((a, b) => b.mergedAt.localeCompare(a.mergedAt))
+        .map((p) => ({ number: p.number, sha8: ((p.mergeCommit || {}).oid || "?").slice(0, 8), title: cut(p.title, 60) }));
+    return { head: { sha8: c.sha.slice(0, 8), subject: cut(c.commit.message.split("\n")[0], 60) }, newest: ci.newest, completed: ci.completed, merged };
 }
 
 /**
@@ -263,16 +509,23 @@ export function formatBoardRow(row) {
     return `#${row.pr}  ${row.head}  ${row.branch}  ${row.class}  ${row.mergeState}  tests ${row.tests}  verdict ${row.verdict}  flags ${row.flags}  armable ${row.armable ? "yes" : "no"}`;
 }
 
-/** The board's last line: main's latest push `tests` run. */
+/** The board's last lines, from `mainBoard`: main's newest commit and `tests` runs, then the PRs merged in the last 24 hours. */
 export function formatMainLine(m) {
-    if (!m) return "main  no `tests` push run found";
-    return `main  ${m.sha8}  tests ${m.status}${m.conclusion ? "/" + m.conclusion : ""}`;
+    const newest = m.newest ? `newest tests ${m.newest.sha.slice(0, 8)} ${m.newest.status}${m.newest.conclusion ? "/" + m.newest.conclusion : ""}` : "no `tests` push run found";
+    const done = m.completed ? `newest completed tests ${m.completed.sha.slice(0, 8)} ${m.completed.conclusion}` : "no completed `tests` run";
+    const out = [`main  commit ${m.head.sha8} ${m.head.subject}  ${newest}  ${done}`, `merged in the last 24 h: ${m.merged.length}`];
+    for (const p of m.merged) out.push(`  #${p.number}  ${p.sha8}  ${p.title}`);
+    return out.join("\n");
+}
+
+/** `s` cut to `n` characters, an ellipsis last when cut. */
+function cut(s, n) {
+    return s.length > n ? s.slice(0, n - 1) + "…" : s;
 }
 
 /** First line of a post body cut to `n` characters. */
 function firstLine(body, n = 110) {
-    const l = (body || "").split("\n")[0].trim();
-    return l.length > n ? l.slice(0, n - 1) + "…" : l;
+    return cut((body || "").split("\n")[0].trim(), n);
 }
 
 /**
@@ -293,10 +546,10 @@ export function buildChecks(pr, commits, files, comments, ci, gitInfo) {
         `#${pr.number} ${pr.state} head ${pr.headRefOid} branch ${pr.headRefName} "${pr.title}" labels [${labels.join(", ")}] mergeStateStatus ${pr.mergeStateStatus}${why.length ? "; " + why.join("; ") : ""}`));
 
     const texts = [{ where: "title", text: pr.title }, { where: "body", text: pr.body }, ...commits.map((c) => ({ where: `commit ${c.sha.slice(0, 8)}`, text: c.message }))];
-    const hits = closingKeywordHits(texts);
+    const { hits, near } = scanClosingKeywords(texts);
     checks.push(check("closing keywords", hits.length ? "flag" : "ok",
-        hits.length ? "read each hit: GitHub closes only when the keyword is adjacent to the reference" : "none",
-        hits.map((h) => `${h.where}: ${h.line}`)));
+        hits.length ? "GitHub closes the referenced issue on merge: reword each hit" : near.length ? `none closes; ${near.length} keyword-and-number line(s), not adjacent` : "none",
+        [...hits.map((h) => `${h.where}: ${h.line}`), ...near.map((h) => `info not adjacent, does not close: ${h.where}: ${h.line}`)]));
 
     const footer = /^<!-- agent-post:/m.test(pr.body || "");
     checks.push(check("footer", footer ? "ok" : "flag", footer ? "agent-post marker present" : "the body has no line starting `<!-- agent-post:`"));
@@ -339,6 +592,13 @@ function ghList(endpoint, key) {
     return JSON.parse(out || "[]").flatMap((p) => (key ? p[key] : p));
 }
 
+/** The `gh` fetch layer the main-side functions take, so tests can hand in a fake: one page, every page, a `gh` command's JSON. */
+const GH = {
+    get: (endpoint) => JSON.parse(run("gh", ["api", endpoint]).out || "null"),
+    list: ghList,
+    json: (args) => JSON.parse(run("gh", args).out || "null"),
+};
+
 /** The names a `merge-tree --name-only` output lists after its first line, up to the blank line. */
 function conflictNames(out) {
     const names = out.split("\n").slice(1);
@@ -346,8 +606,27 @@ function conflictNames(out) {
     return names.slice(0, stop < 0 ? undefined : stop);
 }
 
+/**
+ * The `CI vs main` check over the fetch layer: main's runs and the newest completed run's jobs, read once per `memo`
+ * (the board shares one across its rows). With the PR's `head`, also whether that run is at or after the PR's merge
+ * base (`mergeBaseOf`, two compare reads per PR, not shared); a compare read that fails or comes back empty leaves the
+ * base unknown and says so, never failing the report over this info-only check.
+ */
+export function ciVsMain(repo, failed, gh = GH, memo = {}, head = "") {
+    if (!memo.main) {
+        const main = mainCi(repo, gh);
+        memo.main = { main, jobs: main.completed ? gh.list(`repos/${repo}/actions/runs/${main.completed.id}/jobs`, "jobs") : [] };
+    }
+    const done = memo.main.main.completed;
+    let base = null;
+    if (head && done) {
+        try { base = mergeBaseOf(repo, head, done.sha, gh); } catch { base = { unread: true }; }
+    }
+    return compareWithMain(failed, memo.main.main, memo.main.jobs, base);
+}
+
 /** The GitHub half and the git half of one PR's checks, in a report. Its temporary refs are deleted before it returns. */
-function intake(n, repo, session) {
+function intake(n, repo, session, gh = GH, memo = {}) {
     const pr = JSON.parse(run("gh", ["pr", "view", String(n), "--repo", repo, "--json", "number,state,headRefOid,headRefName,title,labels,mergeStateStatus,body"]).out);
     const head = pr.headRefOid;
     const files = ghList(`repos/${repo}/pulls/${n}/files`);
@@ -400,8 +679,11 @@ function intake(n, repo, session) {
         const hooks = addedLinesMatching(g(...prDiffArgs(baseRef, headRef, "src")), /ForTest/);
         commitChecks.push(check("test hooks", hooks.length ? "flag" : "ok", hooks.length ? "an added src line mentions `ForTest`" : "none", hooks.map((h) => `${h.file}: ${h.text}`)));
 
-        const rem = Object.entries(removedLineCounts(g(...prDiffArgs(baseRef, headRef, "tests"))));
-        commitChecks.push(check("removed test lines", rem.length ? "flag" : "info", rem.length ? "each removed line must be accounted for" : "none", rem.map(([f, k]) => `${f}: ${k}`)));
+        const whole = removedLines(g(...prDiffArgs(baseRef, headRef, "tests")));
+        const isAncestor = (sha) => run("git", ["merge-base", "--is-ancestor", sha, headRef], { okStatus: [0, 1, 128] }).status === 0;
+        const base = whole.length ? deltaBase(verdictMarks(comments), isAncestor) : null;
+        const delta = base && !base.notAncestor ? { sha: base.sha, lines: removedLinesSince(whole, removedLines(g(...prDiffArgs(baseRef, base.sha, "tests")))) } : base;
+        commitChecks.push(judgeRemovedTestLines(whole, delta));
 
         const rt = files.map((f) => f.filename).filter((f) => /^tests\/redteam/.test(f) || f === "tests/e2e/site-access.spec.mjs");
         const rtItems = [];
@@ -418,38 +700,35 @@ function intake(n, repo, session) {
     }
     const checks = buildChecks(pr, commits, files, comments, ci, gitInfo);
     if (note) checks[0].items.push(note);
+    return finishReport(pr, files, checks, ci, { repo, session, gh, memo });
+}
+
+/**
+ * The end of one PR's report once its checks are built: the `CI vs main` check when the head's `tests` run has failed
+ * jobs, read against the PR head's merge base (`pr.headRefOid`), then the arm line.
+ * @param {{number: number, headRefOid: string, headRefName: string, mergeStateStatus: string}} pr the PR as `gh pr view` gives it
+ * @param {{repo: string, session?: string, gh?: object, memo?: object}} o the fetch layer and the board's shared memo
+ */
+export function finishReport(pr, files, checks, ci, { repo, session, gh = GH, memo = {} }) {
+    if (ci.failedJobs.length) checks.push(ciVsMain(repo, ci.failedJobs, gh, memo, pr.headRefOid));
     const arm = armLine(checks, { pr: pr.number, session });
-    return { pr: pr.number, head, class: classifyFiles(files.map((f) => f.filename)), checks, armLine: arm, _branch: pr.headRefName, _mergeState: pr.mergeStateStatus };
+    return { pr: pr.number, head: pr.headRefOid, class: classifyFiles(files.map((f) => f.filename)), checks, armLine: arm, _branch: pr.headRefName, _mergeState: pr.mergeStateStatus };
 }
 
-/** Main's latest `tests` push run: sha8, status, conclusion; read from its jobs when the list says queued. */
-function mainRun(repo) {
-    const runs = ghList(`repos/${repo}/actions/runs?branch=main&event=push&per_page=30`, "workflow_runs").filter((r) => r.name === "tests");
-    runs.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-    const r = runs[0];
-    if (!r) return null;
-    let status = r.status;
-    if (status === "queued") {
-        const jobs = ghList(`repos/${repo}/actions/runs/${r.id}/jobs`, "jobs");
-        if (jobs.some((j) => j.status === "in_progress" || j.status === "completed")) status = "in_progress";
-    }
-    return { sha8: r.head_sha.slice(0, 8), status, conclusion: r.conclusion };
-}
-
-/** The board: a row per open PR (one PR's fetches at a time), then main's line. */
+/** The board: a row per open PR (one PR's fetches at a time), then main's lines. */
 function board(repo, session) {
     const nums = JSON.parse(run("gh", ["pr", "list", "--repo", repo, "--state", "open", "--limit", "200", "--json", "number"]).out).map((p) => p.number).sort((a, b) => a - b);
-    const rows = [];
+    const rows = [], memo = {};
     for (const n of nums) {
         try {
-            const r = intake(n, repo, session);
+            const r = intake(n, repo, session, GH, memo);
             rows.push(boardRow(r, { branch: r._branch, mergeState: r._mergeState }));
         } catch (e) {
             if (!(e instanceof ToolError)) throw e;
             rows.push({ pr: n, error: e.message });
         }
     }
-    return { rows, main: mainRun(repo) };
+    return { rows, main: mainBoard(repo, GH) };
 }
 
 /** Parse argv into `{pr, repo, json, session, all}`; throws a ToolError on a missing or unknown argument. */
