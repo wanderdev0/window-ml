@@ -50,7 +50,7 @@ test("own keys only: __proto__, constructor and prototype are keys only where th
 });
 
 test("an array takes an index below its length and nothing else: .length is computation (slice 6)", () => {
-    bad(T("{data.items.length}"), { items: [1, 2] }, /^data\.items\.length is not in the view language; it counts the items \(slice 6 draws it as COMPUTED\)$/);
+    bad(T("{data.items.length}"), { items: [1, 2] }, /^data\.items\.length is not in the view language; it counts the items/);
     bad(T("{data.items.size}"), { items: [] }, /^data\.items is an array; it has no key "size"$/);
     bad(T("{data.s.length}"), { s: "abc" }, /^data\.s is a string; it has no key "length"$/);
 });
@@ -85,14 +85,11 @@ test(".map needs an array, and every item is checked; the error names the first 
     bad(N, { groups: [{ xs: [{ v: 1 }] }, { xs: [{ v: 2 }, {}] }] }, /^x has no key "v"; no keys \(in item 1 of g\.xs in item 1 of data\.groups\)$/);
 });
 
-test("href needs an http(s) URL string; src an http(s) URL or a data:image URL", () => {
+test("href needs an http(s) URL string (an Image src is not compiled until Image is documented)", () => {
     const L = '({ data }) => <Link href={data.u}>go</Link>';
     ok(L, { u: "https://a.example/x" });
     for (const u of ["javascript:alert(1)", "ftp://a.example", "/rel", "data:text/html,x"]) bad(L, { u }, /^data\.u is a string that is not an http\(s\) URL; href needs one$/, u);
     bad(L, { u: 3 }, /^data\.u is a number; href needs an http\(s\) URL$/);
-    const I = '({ data }) => <Image src={data.p} alt="a" />';
-    for (const p of ["https://a.example/p.png", "data:image/png;base64,AAAA", "data:image/svg+xml,<svg/>"]) ok(I, { p }, p);
-    for (const p of ["javascript:x", "data:text/html,x", "file:///etc/passwd"]) bad(I, { p }, /neither an http\(s\) URL nor a data:image URL/, p);
 });
 
 test("an inline link's href is held to the same rule as a top-level Link's, and the outline names it inside its Text", () => {
@@ -161,7 +158,7 @@ test("no error carries a value of the output: only kinds, key names (capped), co
     const value = { s: V, n: 9876543, o: { k: V }, a: [V, V], u: `https://${V}.example`, deep: { list: [{ x: V }] } };
     const templates = [
         T("{data.o}"), T("{data.a}"), T("{data.s.x}"), T("{data.n.x}"), T("{data.a[5]}"), T("{data.a.length}"),
-        '({ data }) => <Link href={data.s}>a</Link>', '({ data }) => <Image src={data.s} alt="a" />',
+        '({ data }) => <Link href={data.s}>a</Link>',
         "({ data }) => <List>{data.s.map(x => <Li>{x}</Li>)}</List>",
         "({ data }) => <List>{data.deep.list.map(x => <Li>{x.y}</Li>)}</List>",
         T("{data.o.missing}"), T("{data.missing}"),

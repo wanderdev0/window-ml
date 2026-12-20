@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 const { splitAnswer, tokenIdsIn } = await import("../src/pointers/answer-tokens.ts");
 const { toolToken } = await import("../src/util.ts");
 const { viewId } = await import("../src/view/view-id.ts");
-const { findViewRecord, drawViewEmbed, viewNotInSession, viewPastCap, VIEW_EMBEDS_PER_ANSWER, VIEW_WHY_MAX_CHARS } = await import("../src/view/view-embed.ts");
+const { findViewRecord, drawViewEmbed, viewNotInSession, viewPastCap, VIEW_WHY_MAX_CHARS } = await import("../src/view/view-embed.ts");
+const { VIEW_EMBEDS_PER_ANSWER } = await import("../src/view/view-node.ts");
 const { withoutPageCuts, withoutPageWhy } = await import("../src/event-admission.ts");
 const { VIEW_DOCS_EXAMPLE } = await import("../src/tools/tool-details.ts");
 
@@ -190,6 +191,19 @@ test("a template this version no longer compiles is drawn as plain output", () =
     assert.equal(out.why, `view ${bad.view} does not compile in this version, shown as plain output`);
 });
 
+// --- upgrade: a record an older build compiled with Image ---
+
+test("UPGRADE: a view record an older build compiled with Image (before Image left the language) draws as plain output with the line, and loads nothing", () => {
+    // The record as the build at cbb5d32e wrote it: that build admitted Image, so compile_view or ml.view.compile minted
+    // this record for this template. This version does not compile Image until the photo rule documents it.
+    const OLD = "({ data }) => <Stack><Text>{data.name}</Text><Image src={data.photo} alt=\"Photo\" /></Stack>";
+    const old = record(COMPILE_STEP, 0, OLD);
+    assert.ok(findViewRecord(steps(old), RUN, hex(old)), "the record is still found by its recomputed id");
+    const out = drawViewEmbed(old, hex(old), JSON.stringify({ name: "Ambra", photo: "https://example.com/p.jpg" }));
+    assert.equal(out.why, `view ${old.view} does not compile in this version, shown as plain output`);
+    assert.ok(!("drawn" in out), "nothing is drawn from it, so no src is loaded");
+});
+
 test("past VIEW_EMBEDS_PER_ANSWER the line says so", () => {
     assert.equal(VIEW_EMBEDS_PER_ANSWER, 10);
     assert.equal(viewPastCap("a59a260"), "this answer embeds more than 10 views, so view @view:a59a260 is shown as plain output");
@@ -215,8 +229,6 @@ test("EVERY check error kind the line can quote carries a path, a kind and key n
         ["a slot draws a scalar", T("<Text>{data.o}</Text>"), { o: { a: SECRET, b: FRAME } }, /data\.o is an object; a slot draws/],
         ["href: a string that is no URL", T("<Link href={data.u}>x</Link>"), { u: `ftp://${SECRET}` }, /data\.u is a string that is not an http\(s\) URL/],
         ["href: not a string", T("<Link href={data.u}>x</Link>"), { u: [SECRET] }, /data\.u is an array; href needs an http\(s\) URL/],
-        ["src: a string that is no image", T("<Image src={data.u} alt=\"x\" />"), { u: FRAME }, /data\.u is a string that is neither an http\(s\) URL nor a data:image URL/],
-        ["src: not a string", T("<Image src={data.u} alt=\"x\" />"), { u: { s: SECRET } }, /data\.u is an object; src needs an image URL/],
         ["inside a .map: where it stands", T("{data.items.map(h => <Text key={h.n}>{h.n}</Text>)}"), { items: [{ n: SECRET }, { m: FRAME }] }, /h has no key "n"; .*m.* \(in item 1 of data\.items\)/],
     ];
     for (const [kind, template, value, words] of kinds) {
