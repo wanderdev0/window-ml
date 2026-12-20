@@ -301,6 +301,58 @@ test("upgrade: a stored row naming a page the switch covers is cleared before a 
 
 test("upgrade, a switch that cannot be read at the restart: the row is cleared as for \"all tabs\", before it is listed", T, () => upgrade({ all: "yes", tabs: [7] }));
 
+// --- a worker's start: rows leave closed until its own pass has ended ---
+
+test("a new worker over a stored row naming a covered page lists it with no page while its pass is held, then withheld", T, async () => {
+    const { IDBFactory } = require("fake-indexeddb");
+    const { createHash, webcrypto } = require("node:crypto");
+    const indexedDB = new IDBFactory();
+    // The worker before: evicted mid-pass, so its stored row still names the page the switch covers now.
+    const first = await live({ indexedDB });
+    assert.ok(await until(() => first.row()?.page?.url === SITE));
+    await first.nav(SECRET, 2);
+    for (let i = 0; i < 60 && !/SECRET123/.test(JSON.stringify(await storedRow(indexedDB, first.hash))); i++) await tick();
+    assert.match(JSON.stringify(await storedRow(indexedDB, first.hash)), /SECRET123/, "the fixture: the stored row names the page");
+    first.release();
+    // The new worker: "this tab" holding SECRET's URL (by hash, on another tab), so its start pass must digest; every
+    // digest waits on a gate the row lets go only after it has read what a page and the hub are sent.
+    const salt = "0123456789abcdef0123456789abcdef0123";
+    const local = { ...structuredClone(first.bg.localStore), privacyModeSalt: salt,
+        privacyMode: { all: false, tabs: [9], urls: { 9: createHash("sha256").update(`${salt}\n${SECRET}`).digest("hex") }, pending: [] } };
+    for (const k of Object.keys(local)) if (k.startsWith("ml_bgrun_")) delete local[k];
+    let open;
+    const gate = new Promise((r) => { open = r; });
+    let digests = 0;
+    const real = globalThis.crypto;
+    Object.defineProperty(globalThis, "crypto", { configurable: true, value: { subtle: { digest: async (a, d) => { digests++; await gate; return webcrypto.subtle.digest(a, d); } }, getRandomValues: (a) => webcrypto.getRandomValues(a), randomUUID: () => webcrypto.randomUUID() } });
+    let bg;
+    try {
+        bg = loadBackground({ indexedDB, local, session: { ...structuredClone(first.bg.sessionStore ?? {}), privacyModeSession: true },
+            config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off" },
+            openTabs: [{ id: 7, windowId: 3, active: true, url: SECRET, title: "Bank" }], onFetch: async () => jsonResponse({}) });
+    } finally { Object.defineProperty(globalThis, "crypto", { configurable: true, value: real }); }
+    const sent = (port) => port.messages.filter((m) => m.type === "index").flatMap((m) => (m.update.type === "snapshot" ? m.update.sessions : m.update.type === "upsert" ? [m.update.session] : [])).filter((s) => s.id.hash === first.hash);
+    try {
+        // Restored into the index, the pass waiting on its digest: a panel's snapshot, asked again until it lists the row.
+        let port, rows = [];
+        for (let i = 0; i < 200 && !rows.length; i++) {
+            port = bg.connect("ml-sessions", { url: "chrome-extension://test/sidebar/chat.html" });
+            port.send({ type: "sessions" });
+            await tick();
+            rows = sent(port);
+        }
+        assert.ok(rows.length > 0, "the restored row is listed while the pass is held");
+        assert.ok(digests > 0, "the fixture: the start pass is waiting on a digest");
+        assert.doesNotMatch(JSON.stringify(rows), /bank\.example|SECRET123|site\.example/, "listed with no page while its pass is held");
+    } finally { open(); }
+    const port = bg.connect("ml-sessions", { url: "chrome-extension://test/sidebar/chat.html" });
+    port.send({ type: "sessions" });
+    assert.ok(await until(() => sent(port).length > 0));
+    assert.doesNotMatch(JSON.stringify(sent(port)), /SECRET123/, "after the pass: withheld");
+    for (let i = 0; i < 60 && /SECRET123/.test(JSON.stringify(await storedRow(indexedDB, first.hash))); i++) await tick();
+    assert.doesNotMatch(JSON.stringify(await storedRow(indexedDB, first.hash)), /SECRET123/, "the stored row is rewritten");
+});
+
 /** The stored row of a saved session (tests/no-tab-run.test.mjs `storedRow`). */
 async function storedRow(idb, hash) {
     if (!(await idb.databases()).some((d) => d.name === "ml-saved-sessions")) return null;
