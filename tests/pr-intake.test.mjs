@@ -204,7 +204,7 @@ test("test hooks: a diff with no hook name added flags nothing (the default)", (
 });
 
 test("test hooks: a new hook name in a product file is listed with its file", () => {
-    assert.deepEqual(m.newTestHookNames(hookDiff({ "src/a.ts": ["+export function resetForTest() {}"] })), [{ name: "resetForTest", file: "src/a.ts" }]);
+    assert.deepEqual(m.newTestHookNames(hookDiff({ "src/a.ts": ["+export function resetForTest() {}"] })), [{ name: "resetForTest", file: "src/a.ts", excess: 1 }]);
 });
 
 test("test hooks: a hook removed in one product file and added in another is a move, not new", () => {
@@ -226,7 +226,7 @@ test("test hooks: two names added and one removed lists exactly the two", () => 
         "src/a.ts": ["-export function oldForTest() {}", "+export function aForTest() {}"],
         "src/b.ts": ["+export const bForTest = 1;"],
     });
-    assert.deepEqual(m.newTestHookNames(diff), [{ name: "aForTest", file: "src/a.ts" }, { name: "bForTest", file: "src/b.ts" }]);
+    assert.deepEqual(m.newTestHookNames(diff), [{ name: "aForTest", file: "src/a.ts", excess: 1 }, { name: "bForTest", file: "src/b.ts", excess: 1 }]);
 });
 
 test("test hooks: a name added only in a test file is not a product hook", () => {
@@ -235,11 +235,35 @@ test("test hooks: a name added only in a test file is not a product hook", () =>
 
 test("test hooks: a name that is a prefix or a superstring of another is its own identifier", () => {
     const longer = hookDiff({ "src/a.ts": ["-export function fooForTest() {}", "+export function fooForTesting() {}"] });
-    assert.deepEqual(m.newTestHookNames(longer), [{ name: "fooForTesting", file: "src/a.ts" }]);
+    assert.deepEqual(m.newTestHookNames(longer), [{ name: "fooForTesting", file: "src/a.ts", excess: 1 }]);
     const prefixed = hookDiff({ "src/a.ts": ["-export function resetForTest() {}", "+export function xresetForTest() {}"] });
-    assert.deepEqual(m.newTestHookNames(prefixed), [{ name: "xresetForTest", file: "src/a.ts" }]);
+    assert.deepEqual(m.newTestHookNames(prefixed), [{ name: "xresetForTest", file: "src/a.ts", excess: 1 }]);
     const shorter = hookDiff({ "src/a.ts": ["-export function xresetForTest() {}", "+export function resetForTest() {}"] });
-    assert.deepEqual(m.newTestHookNames(shorter), [{ name: "resetForTest", file: "src/a.ts" }]);
+    assert.deepEqual(m.newTestHookNames(shorter), [{ name: "resetForTest", file: "src/a.ts", excess: 1 }]);
+});
+
+test("test hooks: a hook's line rewritten in place plus a new call of it in another product file is flagged", () => {
+    const diff = hookDiff({
+        "src/a.ts": ["-export function __mlEvictForTest(t) { evict(t); }", "+export function __mlEvictForTest(t) { evict(t, true); }"],
+        "src/sw/b.ts": ["+__mlEvictForTest(tab);"],
+    });
+    assert.deepEqual(m.newTestHookNames(diff), [{ name: "__mlEvictForTest", file: "src/a.ts", excess: 1 }, { name: "__mlEvictForTest", file: "src/sw/b.ts", excess: 1 }]);
+});
+
+test("test hooks: a hook removed from one product file and added to two others is flagged", () => {
+    const diff = hookDiff({
+        "src/a.ts": ["-export function resetForTest() {}"],
+        "src/b.ts": ["+export function resetForTest() {}"],
+        "src/c.ts": ["+import { resetForTest } from \"./b\";"],
+    });
+    assert.deepEqual(m.newTestHookNames(diff), [{ name: "resetForTest", file: "src/b.ts", excess: 1 }, { name: "resetForTest", file: "src/c.ts", excess: 1 }]);
+});
+
+test("test hooks: a line carrying a name twice counts it twice", () => {
+    const twice = hookDiff({ "src/a.ts": ["-export const setForTest = 1;", "+export const setForTest = (v) => setForTest(v);"] });
+    assert.deepEqual(m.newTestHookNames(twice), [{ name: "setForTest", file: "src/a.ts", excess: 1 }]);
+    const both = hookDiff({ "src/a.ts": ["-export const setForTest = (v) => setForTest(v);", "+export const setForTest = (v) => setForTest(v ?? 0);"] });
+    assert.deepEqual(m.newTestHookNames(both), []);
 });
 
 test("the PR diff turns renames off, so a renamed test file shows its removed lines", () => {
