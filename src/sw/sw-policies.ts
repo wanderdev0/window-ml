@@ -387,10 +387,13 @@ const DEFAULT_PROBES: Partial<Record<PolicyConsumer, () => { effects: EffectsDat
     page: () => pageToolFacts("https://probe.invalid", "probe", "0".repeat(64), null),
 };
 
-/** What the default row of a consumer says: `ask` when its probe call is never freed (what {@link judgeCall} answers a call no policy matches), `allow` otherwise and for a consumer with no probe. */
-function defaultEffectOf(consumer: string): PolicyEffect {
+/** The words of the default row of a consumer whose calls the free tier never frees. Its script is, as the built-in's is, the condition under which a call runs without asking: here, never. */
+const NEVER_FREE_ROW = Object.freeze({ label: "Built-in: a call to a tool a page offers asks", source: "(c) => false" });
+
+/** What the default row of a consumer says: `ask`, with its own words, when its probe call is never freed (what {@link judgeCall} answers a call no policy matches); `allow` with the built-in words otherwise and for a consumer with no probe. */
+function defaultRowOf(consumer: string): { effect: PolicyEffect; label?: string; source?: string } {
     const probe = DEFAULT_PROBES[consumer as PolicyConsumer]?.();
-    return probe && !builtinFrees(probe.effects) ? "ask" : "allow";
+    return probe && !builtinFrees(probe.effects) ? { effect: "ask", ...NEVER_FREE_ROW } : { effect: "allow" };
 }
 
 /**
@@ -406,7 +409,7 @@ export function sessionPolicies(hash: string, platform?: string): { rows: Policy
     // Unlike every other consumer, the four `files` defaults are shown in every session with no rule stored: they hold
     // files whether or not anyone wrote a rule, and a person reads here what is hidden (POLICIES.md, "Hiding files").
     const g = viewed(globals, "global"), s = viewed(session, "session");
-    return { rows: [...effectiveRows(input(scripts(globals)), input(scripts(session)), BUILTIN_POLICY, defaultEffectOf), ...filesViewRows(g, s, platform)], builtin: BUILTIN_POLICY };
+    return { rows: [...effectiveRows(input(scripts(globals)), input(scripts(session)), BUILTIN_POLICY, defaultRowOf), ...filesViewRows(g, s, platform)], builtin: BUILTIN_POLICY };
 }
 
 /** A list's `files` rules as the hide rule reads them, tagged with their layer. */
