@@ -117,6 +117,33 @@ export function addedLinesMatching(diff, re) {
     return out;
 }
 
+// A test hook's name: a whole identifier with `ForTest` in it (`resetForTest`, `fooForTesting`), never part of a longer one.
+const HOOK_NAME = /(?<![\w$])[\w$]*ForTest[\w$]*/g;
+
+/**
+ * The test hook names a diff adds MORE occurrences of to product files (`src/`) than it removes: every occurrence on
+ * an added line counts one up and every occurrence on a removed line one down (a line naming it twice counts twice),
+ * over every product file of the diff, so a pure move or an in-place rewrite of a hook's line nets zero, and a removal
+ * goes below it. A flagged name comes once per product file whose added lines carry it, with `excess`, how many more
+ * occurrences were added than removed across the diff; sorted by name then file.
+ * @param {string} diff a unified diff
+ * @param {(file: string) => boolean} [isProduct] which files are product files
+ * @returns {{name: string, file: string, excess: number}[]}
+ */
+export function newTestHookNames(diff, isProduct = (f) => f.startsWith("src/")) {
+    const net = new Map(), files = new Map();
+    eachHunkLine(diff, (file, sign, text) => {
+        if (sign === " " || !isProduct(file)) return;
+        for (const [name] of text.matchAll(HOOK_NAME)) {
+            net.set(name, (net.get(name) || 0) + (sign === "+" ? 1 : -1));
+            if (sign === "+") (files.get(name) || files.set(name, new Set()).get(name)).add(file);
+        }
+    });
+    const out = [];
+    for (const [name, excess] of net) if (excess > 0) for (const file of files.get(name)) out.push({ name, file, excess });
+    return out.sort((a, b) => a.name.localeCompare(b.name) || a.file.localeCompare(b.file));
+}
+
 /** Removed lines per file of a diff, as `{file: count}` (only files with at least one). */
 export function removedLineCounts(diff) {
     const counts = {};
@@ -676,8 +703,8 @@ function intake(n, repo, session, gh = GH, memo = {}) {
         const mt = run("git", ["merge-tree", "--write-tree", "--name-only", baseRef, headRef], { okStatus: [0, 1] });
         commitChecks.push(mt.status === 0 ? check("conflict with main", "ok", "merges cleanly into main") : check("conflict with main", "flag", "conflicts with main", conflictNames(mt.out)));
 
-        const hooks = addedLinesMatching(g(...prDiffArgs(baseRef, headRef, "src")), /ForTest/);
-        commitChecks.push(check("test hooks", hooks.length ? "flag" : "ok", hooks.length ? "an added src line mentions `ForTest`" : "none", hooks.map((h) => `${h.file}: ${h.text}`)));
+        const hooks = newTestHookNames(g(...prDiffArgs(baseRef, headRef, "src")));
+        commitChecks.push(check("test hooks", hooks.length ? "flag" : "ok", hooks.length ? "more occurrences of a `ForTest` hook name added to src than removed" : "none", hooks.map((h) => `${h.name}  ${h.file}  (+${h.excess} net)`)));
 
         const whole = removedLines(g(...prDiffArgs(baseRef, headRef, "tests")));
         const isAncestor = (sha) => run("git", ["merge-base", "--is-ancestor", sha, headRef], { okStatus: [0, 1, 128] }).status === 0;

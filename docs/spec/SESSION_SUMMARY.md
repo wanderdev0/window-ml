@@ -265,6 +265,9 @@ whose services have no `tasks` member is a runtime that does not report tasks: t
 report background tasks." in one line, under "What a missing value draws", and nothing polls. A runtime that reports
 none says "No background tasks in this session." While the tab is visible it asks again every 2 s.
 
+The composer's tasks pill opens this tab, and a row opens in place to show the task's output (decided 2026-12-20, not
+built): `CHAT_PAGE.md`, "The tasks pill and a task's detail".
+
 | Field | Status | Source | Gap |
 | --- | --- | --- | --- |
 | One row per task: tool, summary, status, started, elapsed, run and step, survives mark, waiting mark, Stop | partial | `TaskRow` via `services().tasks()`; a fixture on the web build | The feed (async lane, step 5). |
