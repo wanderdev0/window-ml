@@ -67,7 +67,7 @@ export function StepEditsRow({ edits, defaultOpen = false, defaultCards = false,
             <Disclosure label={<span class="stedits-head">{stepEditsLabel(edits)}</span>} open={open} onToggle={setOpen}>
                 {/* Drawn only once opened: a step can hold up to 2000 rows, and a closed row costs none of them. */}
                 {open ? <div class="stedits-list">
-                    {files.length > 1 ? <div class="stedits-mode" role="group" aria-label="Show the files">
+                    {files.length > 1 ? <div class="stedits-mode" role="group" aria-label="Show files as">
                         <button class={`stedits-mode-seg${cards ? "" : " on"}`} aria-pressed={!cards} onClick={() => set({ ...view, cards: false })}>List</button>
                         <button class={`stedits-mode-seg${cards ? " on" : ""}`} aria-pressed={cards} onClick={() => set({ ...view, cards: true })}>Cards</button>
                     </div> : null}
