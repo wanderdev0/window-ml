@@ -396,3 +396,93 @@ test("after a restart, the person's release before any turn clears the ask the o
         const answered = await ch.answer(ask, "approve");
         assert.equal(answered.data?.resolved, false, JSON.stringify(answered));
     }));
+
+// --- the ended event a settle with no host sends ---
+// A new worker that settles the old worker's stored ask before any turn hosts the run (a release, a row ended on its
+// read-back) records it and clears the row, but no host exists to send the ask's ended event, so the session channel
+// kept the old pending copy and the card stayed. The settle sends that event to the session index only, once.
+
+/** The index's row for `hash` as the chat page lists it, or undefined. */
+async function indexRow(bg, hash) {
+    const p = bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
+    p.send({ type: "sessions" });
+    await until(() => p.messages.some((m) => m.type === "index"));
+    await sleep(50);
+    const snap = p.messages.filter((m) => m.type === "index").map((m) => m.update?.sessions).filter(Boolean).at(-1) ?? [];
+    return snap.find((s) => s.id?.hash === hash);
+}
+
+/** The copies of ask `id` the channel streamed, by state. */
+const copiesOf = (ch, id) => ch.asks().filter((a) => a.id === id);
+
+test("after a restart, a release before any turn ends the old worker's ask on the session channel, exactly once, in the host's shape: the card leaves", T, () =>
+    restartedWithWaitingAsk(async (bg2, _turns, hash) => {
+        const ask = (bg2.sessionStore[`ml_tasks:${hash}`] ?? []).find((t) => t.askWaiting).askWaiting;
+        const ch = sessionChannel(bg2, hash);
+        await until(() => copiesOf(ch, ask.id).length > 0);
+        assert.deepEqual(copiesOf(ch, ask.id).map((a) => a.state), ["pending"], "before: the channel holds the old worker's pending copy");
+        const ok = await command(bg2, { type: "session.release", session: { runtime: "local", hash } });
+        assert.equal(ok.result?.ok ?? ok.ok, true, JSON.stringify(ok));
+        await until(() => !(bg2.sessionStore[`ml_tasks:${hash}`] ?? []).some((t) => t.askWaiting));
+        await until(() => copiesOf(ch, ask.id).some((a) => a.state === "ended"), 1500).catch(() => {});
+        const ended = copiesOf(ch, ask.id).filter((a) => a.state === "ended");
+        assert.equal(ended.length, 1, `one ended copy of the ask (${JSON.stringify(copiesOf(ch, ask.id).map((a) => a.state))})`);
+        assert.deepEqual(ch.pending(), [], "the session channel shows no waiting ask");
+        const [pending] = copiesOf(ch, ask.id);
+        assert.deepEqual(Object.keys(ended[0]).sort(), [...new Set([...Object.keys(pending), "answeredAt", "taskEnd"])].sort(), "the host's shape: the pending copy's fields, with answeredAt and taskEnd");
+        assert.equal(ended[0].taskEnd, "cancelled", "a running row released: its ask ends cancelled");
+        await sleep(300);
+        assert.equal(copiesOf(ch, ask.id).filter((a) => a.state === "ended").length, 1, "no second ended copy arrives later");
+    }));
+
+test("after a restart and a turn that hosts the run, a release ends the ask on the session channel exactly once", T, () =>
+    restartedWithWaitingAsk(async (bg2, turns, hash) => {
+        const ask = (bg2.sessionStore[`ml_tasks:${hash}`] ?? []).find((t) => t.askWaiting).askWaiting;
+        const ch = sessionChannel(bg2, hash);
+        const resumed = await command(bg2, { type: "session.resume", session: { runtime: "local", hash }, target: { kind: "tab", tabId: SITE.id } });
+        assert.equal(resumed.result?.ok, true, JSON.stringify(resumed));
+        await bg2.context.__mlUserRunActionForTest(hash, "send", { text: "still there?", surface: "hud" });
+        await until(() => turns() > 0 && !bg2.context.__mlRunStateForTest().controllers.includes(hash));
+        const ok = await command(bg2, { type: "session.release", session: { runtime: "local", hash } });
+        assert.equal(ok.result?.ok ?? ok.ok, true, JSON.stringify(ok));
+        await until(() => copiesOf(ch, ask.id).some((a) => a.state !== "pending"), 3000);
+        await sleep(300);
+        const settled = copiesOf(ch, ask.id).filter((a) => a.state !== "pending");
+        assert.equal(settled.length, 1, `one settled copy (${JSON.stringify(copiesOf(ch, ask.id).map((a) => a.state))})`);
+    }));
+
+test("after a release before any turn, the run's tab is sent nothing of the ended ask: the event goes to the session index only", T, () =>
+    restartedWithWaitingAsk(async (bg2, _turns, hash) => {
+        const from = bg2.tabMessages.length;
+        const toTab = () => bg2.tabMessages.slice(from).map((args) => JSON.stringify(args));
+        const ask = (bg2.sessionStore[`ml_tasks:${hash}`] ?? []).find((t) => t.askWaiting).askWaiting;
+        const ch = sessionChannel(bg2, hash);
+        await command(bg2, { type: "session.release", session: { runtime: "local", hash } });
+        await until(() => !(bg2.sessionStore[`ml_tasks:${hash}`] ?? []).some((t) => t.askWaiting));
+        await until(() => copiesOf(ch, ask.id).some((a) => a.state === "ended"), 1500).catch(() => {});
+        assert.ok(copiesOf(ch, ask.id).some((a) => a.state === "ended"), "positive control: the index has the ended copy");
+        assert.deepEqual(toTab().filter((m) => m.includes(ask.id)), [], "no message to the tab names the ask");
+    }));
+
+test("a release before any turn leaves the released session's saved flag, title, status and order stamp as the release left them", T, () =>
+    restartedWithWaitingAsk(async (bg2, _turns, hash) => {
+        const ask = (bg2.sessionStore[`ml_tasks:${hash}`] ?? []).find((t) => t.askWaiting).askWaiting;
+        const ch = sessionChannel(bg2, hash);
+        const pick = (r) => r && { saved: r.saved, title: r.title, task: r.task, status: r.status, lastTs: r.lastTs };
+        const before = pick(await indexRow(bg2, hash));
+        assert.ok(before, "positive control: the index lists the session");
+        await command(bg2, { type: "session.release", session: { runtime: "local", hash } });
+        await until(() => !(bg2.sessionStore[`ml_tasks:${hash}`] ?? []).some((t) => t.askWaiting));
+        await until(() => copiesOf(ch, ask.id).some((a) => a.state === "ended"), 1500).catch(() => {});
+        assert.deepEqual(pick(await indexRow(bg2, hash)), before, "the row reads as it did before the release");
+    }));
+
+test("a session deleted before any turn is not listed again by the settle of the ask its old worker left waiting", T, () =>
+    restartedWithWaitingAsk(async (bg2, _turns, hash) => {
+        assert.ok(await indexRow(bg2, hash), "positive control: the index lists the session");
+        const ok = await command(bg2, { type: "session.delete", session: { runtime: "local", hash } });
+        assert.equal(ok.result?.ok ?? ok.ok, true, JSON.stringify(ok));
+        await until(() => !(bg2.sessionStore[`ml_tasks:${hash}`] ?? []).some((t) => t.askWaiting));
+        await sleep(300);
+        assert.equal(await indexRow(bg2, hash), undefined, "no row for the deleted session");
+    }));
