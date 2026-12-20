@@ -2767,7 +2767,8 @@ document pushed the unlink or rename into each live worker's MEMFS (item 1). Upl
 waits: the model copies from `attached/` (session-store's account: a person cannot upload into `agent/`, but can
 rename, move and delete there).
 
-**The files panel and a storage page.** The files panel (above) becomes the browser for this directory: a row per file
+**The files panel and a storage page.** (The person's delete, rename, move and download: [`FILE_MANAGE.md`](FILE_MANAGE.md),
+proposed 2026-12-20.) The files panel (above) becomes the browser for this directory: a row per file
 with its name, size, who made it (the person, run R cell N, read from disk), when it was created and last modified, its
 frozen versions, and which runs read it. Two groups, the person's files and the run's. Actions: open, download, delete,
 rename and move (writable part only), and put to disk. A storage page across sessions shows the total, the use per
