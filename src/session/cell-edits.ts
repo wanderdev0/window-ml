@@ -28,6 +28,8 @@ export interface CellEdit {
     model?: { added: number; removed: number };
     /** The person's rows, from the masked form (`*`), collapsed. */
     rows?: DiffRow[];
+    /** The file's first line from the same masked text as `rows` (`*`), for a renderer that needs a header; see `StepEdit.head`. */
+    head?: string;
 }
 
 /** What a cell changed, in the order of its masked paths. */

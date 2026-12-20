@@ -2979,6 +2979,10 @@
               }
             ]
           }
+        },
+        "head": {
+          "description": "The file's first line, masked as the rows are, for a renderer that needs a header (CSV/TSV only); absent when the rows already hold line 1, the file has no line 1, the type has no renderer that reads it, or it is over the bound.",
+          "type": "string"
         }
       },
       "required": [
