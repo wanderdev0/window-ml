@@ -63,7 +63,7 @@ import { bringableSessions, bringHere } from "./sw/bring-here";
 import { detachRun } from "./sw/move-run";
 import { __resetBrowserSessionForTest } from "./sw/browser-session";
 import { __resetRowTabsForTest } from "./sw/row-tabs";
-import { isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, reconcileTabPins, startingControllers, abortStart, startingOwnedBy } from "./sw/sw-runs";
+import { isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, senderHostsRunBetweenTurns, reconcileTabPins, startingControllers, abortStart, startingOwnedBy } from "./sw/sw-runs";
 import { personCancel, taskFeed } from "./sw/sw-task-feed";
 import { cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome } from "./sw/sw-tasks";
 import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from "./sw/sw-task-rows";
@@ -614,7 +614,11 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         // A content script answers only for the run ITS tab hosts. The overlay on another tab can be shown a run's id
         // by that tab's page (an event under a session the worker never spoke for there), and a person's click on it
         // must not reach the real gate elsewhere. The DevTools panel is an extension page (no `sender.tab`).
-        if (!senderOwnsRun(sender, p?.runId)) return;
+        // Between turns no inbox names the run's tab, and a detached cell's ask still waits there: that tab's overlay
+        // may answer it, a task ask only, while no inbox exists (`senderHostsRunBetweenTurns`). The task check is redundant
+        // today: a non-task approval waits only inside a turn's step loop (a step gate; a nested ask needs a running step), while the inbox exists.
+        const between = (): boolean => { const k = p ? approvalKey(p.runId, p.seq, p.ask) : null; return !!k && !!pendingApprovals.get(k)?.descriptor.task && senderHostsRunBetweenTurns(sender, p.runId); };
+        if (!senderOwnsRun(sender, p?.runId) && !between()) return;
         // A nested ask is named by its id beside the seq; a malformed one names no gate, not even the step's own.
         const key = approvalKey(p.runId, p.seq, p.ask);
         if (key) resolveApproval(key, p.decision ? { approved: true, source: "user", persist: p.persist, ...(p.files !== undefined ? { files: p.files } : {}) } : { approved: false, feedback: p.feedback, source: "user", ...(p.rest === true ? { rest: true } : {}) });

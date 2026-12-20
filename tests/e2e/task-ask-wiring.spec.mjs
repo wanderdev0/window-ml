@@ -129,11 +129,10 @@ test("a detached cell of a continued turn raises a task ask: the deck shows its 
     await scenario("external");
 });
 
-// The page's overlay sends the answer as SET_APPROVAL from the page's tab, which the worker accepts only for the tab its run INBOX is on
-// (`senderOwnsRun`, sw-runs.ts); the inbox closes with the turn (sw-run-host.ts, `runInboxes.delete`), so between turns the card's
-// answer is dropped and the cell's call waits out its five minutes. An expected failure until that is repaired, in this PR.
+// The page's overlay sends the answer as SET_APPROVAL from the page's tab. The run's inbox closes with the turn (sw-run-host.ts,
+// `runInboxes.delete`), so between turns the worker accepts it for a task ask from the tab the run's record is on
+// (`senderHostsRunBetweenTurns`, sw-runs.ts); before that, the card's answer was dropped and the call waited out its five minutes.
 test("a detached cell of a continued turn raises a task ask: the deck's own Approve button, pressed after the turn has ended, lets the fetch run", async () => {
-    test.fail(true, "the overlay's answer between turns is dropped by senderOwnsRun (repaired in a later commit)");
     test.setTimeout(150_000);
     await scenario("card");
 });
