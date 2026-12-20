@@ -12,6 +12,14 @@ export const PAGE_DESCRIPTOR_MAX_CHARS = 6 * RUN_PAYLOAD_LIMITS.toolDescriptionB
 /** How deep a value may nest before it is read as a cycle or a bomb: the depth a payload may carry (`RUN_PAYLOAD_LIMITS`). */
 const MAX_DEPTH = RUN_PAYLOAD_LIMITS.depth;
 
+/** Whether an object is plain data by its shape alone: a prototype of `Object.prototype` or null, no symbol keys, and the
+ *  `[object Object]` tag (so not an arguments object, an Error or a boxed primitive). Arrays are not plain objects. */
+function isPlainShape(o: object): boolean {
+    if (Array.isArray(o)) return false;
+    const proto = Object.getPrototypeOf(o);
+    return (proto === Object.prototype || proto === null) && Object.getOwnPropertySymbols(o).length === 0 && Object.prototype.toString.call(o) === "[object Object]";
+}
+
 /** Thrown by {@link writeCanon} for anything that is not plain JSON data; never leaves this module. */
 class NotData extends Error {}
 
@@ -49,7 +57,7 @@ function writeCanon(v: unknown, out: string[], budget: { left: number }, seen: S
         }
         put("]");
     } else {
-        if ((proto !== Object.prototype && proto !== null) || Object.getOwnPropertySymbols(o).length || Object.prototype.toString.call(o) !== "[object Object]") throw new NotData("not plain data");
+        if (!isPlainShape(o)) throw new NotData("not plain data");
         put("{");
         let first = true;
         for (const k of Object.keys(o).sort()) {
@@ -66,16 +74,33 @@ function writeCanon(v: unknown, out: string[], budget: { left: number }, seen: S
 }
 
 /**
+ * Whether the tool, which has passed {@link isPlainShape} and whose `description` and `parameters` have been written as canonical
+ * JSON, is no Proxy. `structuredClone` refuses a Proxy before any trap runs, but runs getters and walks every value, so it is
+ * asked only when nothing in the tool can run code: every own property a data property holding a primitive, or the `description`
+ * or `parameters` already walked. A tool with an accessor or a function or object elsewhere is not asked (it is a plain-shaped
+ * object whose extra fields are outside the hash); a Proxy with traps has had them run by the reads above, which no order avoids.
+ */
+function notProxy(tool: object): boolean {
+    if (typeof structuredClone !== "function") return true;
+    for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(tool))) {
+        if (!("value" in d)) return true;
+        if (k === "description" || k === "parameters") continue;
+        if ((typeof d.value === "object" && d.value !== null) || typeof d.value === "function" || typeof d.value === "symbol") return true;
+    }
+    try { structuredClone(tool); return true; } catch { return false; }
+}
+
+/**
  * The hash of what a page-offered tool describes itself as: SHA-256, in hex, over {@link FORM_TAG} and the canonical JSON of
  * `{description, parameters}`. Pass the tool entry exactly as the run holds it (`pageTools.tools[i]`): the hash is over the
  * same parsed `description` and `parameters` the worker later shows the person and sends to the model, never a second
  * read of what the page sent. A field the entry does not have is left out; one it has as `undefined` is no facts.
  * @param tool the entry
- * @returns the hash, or null when the value is not plain data or is past {@link PAGE_DESCRIPTOR_MAX_CHARS} (the call then asks)
+ * @returns the hash, or null when the tool is not a plain object (a Date, a Map, an array, a class instance, a Proxy, an object that only inherits its fields), when its fields are not plain data, or when it is past {@link PAGE_DESCRIPTOR_MAX_CHARS} (the call then asks)
  */
 export async function pageToolDescriptor(tool: unknown): Promise<string | null> {
     try {
-        if (typeof tool !== "object" || tool === null) return null;
+        if (typeof tool !== "object" || tool === null || !isPlainShape(tool)) return null;
         const fields: Record<string, unknown> = Object.create(null);
         for (const k of ["description", "parameters"]) {
             const d = Object.getOwnPropertyDescriptor(tool, k);
@@ -85,6 +110,7 @@ export async function pageToolDescriptor(tool: unknown): Promise<string | null> 
         }
         const out: string[] = [];
         writeCanon(fields, out, { left: PAGE_DESCRIPTOR_MAX_CHARS }, new Set());
+        if (!notProxy(tool)) return null;
         const bytes = new TextEncoder().encode(FORM_TAG + out.join(""));
         const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
         return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
