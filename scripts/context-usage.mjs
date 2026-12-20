@@ -115,7 +115,7 @@ export function usageOf(o) {
 
 const JUST_COMPACTED_MARGIN = 15_000;
 const JUST_COMPACTED_BELOW = 100_000;
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 
 /** Call `fn(line)` for each line of a file, reading it in 1 MiB chunks so a file of any size is never held whole.
  *  @param {string} file @param {(line: string) => void} fn */
@@ -143,30 +143,67 @@ export function eachLine(file, fn) {
     } finally { fs.closeSync(fd); }
 }
 
+/** @typedef {{uuid: string|null, timestamp: string|null, trigger: string|null, preTokens: number|null, postTokens: number|null, gap: number|null}} CompactionPoint */
+
 /** The compaction points of one transcript: each `compact_boundary` with the size of the first non-sidechain
- *  assistant line after it (`postTokens`, null while none follows). A cheap substring test runs before any JSON.parse.
+ *  assistant line after it (`postTokens`, null while none follows; `gap` is how many lines after the boundary it was). A
+ *  resumed session copies its history, so the same boundary (`uuid`) can occur in several files: see `dedupePoints`. A
+ *  cheap substring test runs before any JSON.parse.
  *  @param {string} file
- *  @returns {{timestamp: string|null, trigger: string|null, preTokens: number|null, postTokens: number|null}[]} */
+ *  @returns {CompactionPoint[]} */
 export function compactionPoints(file) {
-    /** @type {{timestamp: string|null, trigger: string|null, preTokens: number|null, postTokens: number|null}[]} */
+    /** @type {CompactionPoint[]} */
     const points = [];
+    /** @type {CompactionPoint|null} */
     let open = null;
+    let gap = 0;
     eachLine(file, (line) => {
+        gap++;
         if (line.includes('"compact_boundary"')) {
             let o;
             try { o = JSON.parse(line); } catch { return; }
             if (!o || o.type !== "system" || o.subtype !== "compact_boundary") return;
             const c = o.compactMetadata || {};
-            open = { timestamp: typeof o.timestamp === "string" ? o.timestamp : null, trigger: typeof c.trigger === "string" ? c.trigger : null, preTokens: Number.isFinite(c.preTokens) ? c.preTokens : null, postTokens: null };
+            gap = 0;
+            open = { uuid: typeof o.uuid === "string" ? o.uuid : null, timestamp: typeof o.timestamp === "string" ? o.timestamp : null, trigger: typeof c.trigger === "string" ? c.trigger : null, preTokens: Number.isFinite(c.preTokens) ? c.preTokens : null, postTokens: null, gap: null };
             points.push(open);
         } else if (open && line.includes('"usage"')) {
             let o;
             try { o = JSON.parse(line); } catch { return; }
             const u = usageOf(o);
-            if (u) { open.postTokens = u.tokens; open = null; }
+            if (u) { open.postTokens = u.tokens; open.gap = gap; open = null; }
         }
     });
     return points;
+}
+
+/** One point per boundary: points sharing a `uuid` (a resumed transcript repeats its history, in other files and
+ *  sometimes in the same one) collapse to the one whose first assistant line follows soonest, else to any that has one.
+ *  A point with no uuid is keyed by its timestamp and preTokens.
+ *  @param {CompactionPoint[]} points @returns {CompactionPoint[]} */
+export function dedupePoints(points) {
+    /** @type {Map<string, CompactionPoint>} */
+    const by = new Map();
+    for (const p of points) {
+        const key = p.uuid ?? `${p.timestamp}|${p.preTokens}`;
+        const cur = by.get(key);
+        if (!cur) { by.set(key, p); continue; }
+        const better = p.postTokens != null && (cur.postTokens == null || (p.gap ?? Infinity) < (cur.gap ?? Infinity));
+        if (better) by.set(key, p);
+    }
+    return [...by.values()];
+}
+
+/** The newest point by timestamp, or null.
+ *  @param {CompactionPoint[]} points */
+export function newestPoint(points) {
+    let best = null;
+    let bt = -Infinity;
+    for (const p of points) {
+        const t = p.timestamp ? Date.parse(p.timestamp) : NaN;
+        if (best === null || (!Number.isNaN(t) && t >= bt)) { best = p; if (!Number.isNaN(t)) bt = t; }
+    }
+    return best;
 }
 
 /** The median of numbers (mean of the two middle ones for an even count), or null when empty.
@@ -211,18 +248,19 @@ export function baselineFor(dir, opt = {}) {
     } catch { /* missing or corrupt: rescan */ }
     const recent = listTranscripts(dir).filter((t) => now - t.mtimeMs <= days * 86400_000).slice(0, maxFiles);
     const since = now - days * 86400_000;
-    /** @type {number[]} */
-    const sizes = [];
+    /** @type {CompactionPoint[]} */
+    const all = [];
     let rescanned = 0;
     for (const t of recent) {
         let r;
         try { r = cachedPoints(t.file, files); } catch { continue; }
         if (!r.hit) rescanned++;
-        for (const p of r.points) {
-            const ts = p.timestamp ? Date.parse(p.timestamp) : NaN;
-            if (p.postTokens != null && (Number.isNaN(ts) || ts >= since)) sizes.push(p.postTokens);
-        }
+        all.push(...r.points);
     }
+    const sizes = dedupePoints(all).filter((p) => {
+        const ts = p.timestamp ? Date.parse(p.timestamp) : NaN;
+        return p.postTokens != null && (Number.isNaN(ts) || ts >= since);
+    }).map((p) => /** @type {number} */ (p.postTokens));
     if (rescanned) {
         try { fs.writeFileSync(cacheFile, JSON.stringify({ version: CACHE_VERSION, files })); } catch { /* the cache is optional */ }
     }
@@ -417,10 +455,10 @@ export function run(argv, ctx = {}) {
     if (!u) return { ok: false, code: 1, reason: `no usage line in ${path.basename(file)}` };
     const id = path.basename(file, ".jsonl");
     const points = compactionPoints(file);
-    const last = points.length ? points[points.length - 1] : null;
+    const last = newestPoint(points);
     const baseline = last && projDir ? baselineFor(projDir, { days, maxFiles, now, cacheDir }) : null;
     const lastTs = last && last.timestamp ? Date.parse(last.timestamp) : NaN;
-    const compaction = last ? { ...last, ageSeconds: Number.isNaN(lastTs) ? null : Math.max(0, Math.round((now - lastTs) / 1000)), count: points.length } : null;
+    const compaction = last ? { ...last, ageSeconds: Number.isNaN(lastTs) ? null : Math.max(0, Math.round((now - lastTs) / 1000)), count: dedupePoints(points).length } : null;
     const ts = u.timestamp ? Date.parse(u.timestamp) : NaN;
     const result = {
         tokens: u.tokens,

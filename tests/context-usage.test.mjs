@@ -372,8 +372,8 @@ test("a short prefix matching two distinct id8s in two folders names the ids wit
 // --- context-usage: the post-compaction size and the measured baseline ---
 
 /** A compact_boundary line. */
-function boundary(ts, pre, trigger = "auto") {
-    return JSON.stringify({ type: "system", subtype: "compact_boundary", isSidechain: false, timestamp: ts, compactMetadata: { trigger, preTokens: pre, postTokens: 9 } });
+function boundary(ts, pre, trigger = "auto", uuid = undefined) {
+    return JSON.stringify({ uuid, type: "system", subtype: "compact_boundary", isSidechain: false, timestamp: ts, compactMetadata: { trigger, preTokens: pre, postTokens: 9 } });
 }
 
 /** A compaction fixture: two boundaries, the second with no assistant line after it, and a sidechain line that must not count. */
@@ -392,8 +392,8 @@ test("compaction points: the first non-sidechain assistant line after a boundary
     const fx = fixture({ a: compacted() });
     const pts = mod.compactionPoints(join(fx.dir, "a.jsonl"));
     assert.deepEqual(pts, [
-        { timestamp: "2026-12-19T08:00:00.000Z", trigger: "manual", preTokens: 150001, postTokens: 65001 },
-        { timestamp: "2026-12-19T09:00:00.000Z", trigger: "auto", preTokens: 90001, postTokens: null },
+        { uuid: null, timestamp: "2026-12-19T08:00:00.000Z", trigger: "manual", preTokens: 150001, postTokens: 65001, gap: 2 },
+        { uuid: null, timestamp: "2026-12-19T09:00:00.000Z", trigger: "auto", preTokens: 90001, postTokens: null, gap: null },
     ]);
     rmSync(fx.root, { recursive: true });
 });
@@ -406,7 +406,8 @@ test("median of odd, even and empty sets", () => {
 
 test("the baseline covers recent files only, and a cache hit skips the rescan until a file changes", () => {
     const now = Date.parse("2026-12-20T00:00:00Z");
-    const mk = (post) => [boundary("2026-12-19T08:00:00.000Z", 1), line(0, post, 0)];
+    let n = 0;
+    const mk = (post) => [boundary("2026-12-19T08:00:00.000Z", 1, "auto", `u${n++}`), line(0, post, 0)];
     const fx = fixture({ a: mk(60000), b: mk(70000), c: mk(80000), old: mk(5000) });
     const nowS = now / 1000;
     utimesSync(join(fx.dir, "old.jsonl"), nowS - 30 * 86400, nowS - 30 * 86400);
@@ -473,5 +474,28 @@ test("a session that never compacted keeps the old line, with no compaction fiel
     assert.equal(j.compaction, null);
     assert.equal(j.baseline, null);
     assert.equal(j.justCompacted, false);
+    rmSync(fx.root, { recursive: true });
+});
+
+test("a boundary repeated by a resumed transcript counts once, taking the size from where it is followed soonest", () => {
+    const now = Date.parse("2026-12-20T00:00:00Z");
+    const b = boundary("2026-12-19T08:00:00.000Z", 150000, "auto", "uuid-1");
+    const fx = fixture({
+        a: [b, line(1, 60000, 0)],
+        b: [b, ...Array(3).fill(JSON.stringify({ type: "user" })), line(1, 90000, 0)],
+        c: [b],
+    });
+    const nowS = now / 1000;
+    for (const id of ["a", "b", "c"]) utimesSync(join(fx.dir, `${id}.jsonl`), nowS - 60, nowS - 60);
+    const cacheDir = join(fx.root, "cache");
+    mkdirSync(cacheDir);
+    for (let i = 0; i < 2; i++) {
+        const base = mod.baselineFor(fx.dir, { now, cacheDir });
+        assert.equal(base.count, 1, i ? "same through the cache" : "cold");
+        assert.equal(base.median, 60001);
+    }
+    const two = [mod.compactionPoints(join(fx.dir, "b.jsonl"))[0], mod.compactionPoints(join(fx.dir, "a.jsonl"))[0]];
+    assert.equal(mod.dedupePoints(two)[0].postTokens, 60001);
+    assert.equal(mod.newestPoint([{ timestamp: "2026-12-19T09:00:00.000Z", postTokens: 1 }, { timestamp: "2026-12-19T10:00:00.000Z", postTokens: 2 }, { timestamp: "2026-12-19T08:00:00.000Z", postTokens: 3 }]).postTokens, 2);
     rmSync(fx.root, { recursive: true });
 });
