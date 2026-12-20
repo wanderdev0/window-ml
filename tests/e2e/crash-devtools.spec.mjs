@@ -142,5 +142,6 @@ test("D1. a renderer crash: the DevTools panel for that tab survives, and its ml
     expect(alive.value, "(a) the panel still evaluates 1+1").toBe(2);
     expect(parsed?.disconnected, "(b) the panel's ml-devtools port was not disconnected by the crash").toBe(false);
     expect(afterAsk.filter((m) => m.debug).length, "(b) events reach the panel's port after the crash: the crashed call's result").toBeGreaterThan(0);
+    expect((parsed?.msgs ?? []).filter((m) => m.kind === "agent-result").map((m) => m.summary), "(c) exactly one result reached the panel's port, the worker's, with the crash summary (#2527)").toEqual(["The page in this run's tab crashed, so the turn ended."]);
     await page.close({ runBeforeUnload: false }).catch(() => {});
 });
