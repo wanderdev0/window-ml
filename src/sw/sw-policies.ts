@@ -384,7 +384,7 @@ export function policyView(): { global: StoredPolicy[]; runs: { hash: string; po
 
 /** A consumer whose default row is drawn from its facts, not assumed: a probe call of its kind, whose effects say whether the free tier ever frees it. */
 const DEFAULT_PROBES: Partial<Record<PolicyConsumer, () => { effects: EffectsData }>> = {
-    page: () => pageToolFacts("https://probe.invalid", "probe", "0".repeat(64), null)!,
+    page: () => pageToolFacts("https://probe.invalid", "probe", "0".repeat(64), null),
 };
 
 /** What the default row of a consumer says: `ask` when its probe call is never freed (what {@link judgeCall} answers a call no policy matches), `allow` otherwise and for a consumer with no probe. */
@@ -780,29 +780,30 @@ export function actFacts(url: string, action: "click" | "type", element: ActElem
     return facts;
 }
 
-/** The facts of one call to a tool a page offered: who offered it, which tool, the hash of its descriptor, and the arguments the model sent. */
+/** The facts of one call to a tool a page offered: who offered it, which tool, the hash of its descriptor, and the arguments the model sent. `descriptor` or `args` is absent when it could not be made: a policy that reads it then breaks and asks, and no allow answers. */
 export interface PageToolFacts extends Record<string, unknown> {
     kind: "page";
     origin: string;
     tool: string;
-    descriptor: string;
-    args: unknown;
+    descriptor?: string;
+    args?: unknown;
     effects: "unknown";
 }
 
 /**
  * The facts of a call to a tool a page offered (docs/spec/FUNCTION_SURFACE.md, "The ask"). Its effects are `unknown`: no free tier frees it.
+ * When the descriptor is null or the arguments cannot be cloned as JSON, the facts are PARTIAL: that field is left out, so a `deny` on the
+ * origin and the tool still refuses, and {@link pageToolPolicy} never lets an allow answer them.
  * @param origin the origin that offered the tool: the worker's own reading of the sender, never a field the page said
  * @param tool the tool's name, as the run holds it after the tool-name bound: the one the model was shown
- * @param descriptor its {@link pageToolDescriptor}: the hash over the description and parameters the person was shown and the model was sent
+ * @param descriptor its {@link pageToolDescriptor}: the hash over the description and parameters the person was shown and the model was sent, or null
  * @param args the arguments, held as a JSON copy
- * @returns the facts, or null when there is no descriptor or the arguments are not JSON data (the call then asks)
  */
-export function pageToolFacts(origin: string, tool: string, descriptor: string | null, args: unknown): PageToolFacts | null {
-    if (descriptor === null) return null;
-    let held: unknown;
-    try { held = JSON.parse(JSON.stringify(args ?? null)); } catch { return null; }
-    return { kind: "page", origin, tool, descriptor, args: held, effects: "unknown" };
+export function pageToolFacts(origin: string, tool: string, descriptor: string | null, args: unknown): PageToolFacts {
+    const facts: PageToolFacts = { kind: "page", origin, tool, effects: "unknown" };
+    if (descriptor !== null) facts.descriptor = descriptor;
+    try { facts.args = JSON.parse(JSON.stringify(args ?? null)); } catch { /* left out */ }
+    return facts;
 }
 
 /** What a page-tool call is decided as: refused with the sentence the model reads, allowed, or asked (with the policy that asks, when one does). */
@@ -810,16 +811,18 @@ export type PageToolDecision = { decision: "deny"; label: string; text: string }
 
 /**
  * Decide a call to a page-offered tool from the saved policies, before anything asks the person. Only a stored policy
- * allows or refuses; the built-in default never answers, a store not read yet asks, and no facts ask.
+ * allows or refuses; the built-in default never answers, a store not read yet asks, partial facts never allow, and no facts ask.
  * @param runId the run's session hash
- * @param facts the call's {@link pageToolFacts}, or null when they could not be made
+ * @param facts the call's {@link pageToolFacts}, or null when there is none
  */
 export function pageToolPolicy(runId: string | undefined, facts: PageToolFacts | null): PageToolDecision {
     if (!facts) return { decision: "ask" };
     const j = judgeCall(runId, "page", facts);
     const by = j.by && j.by !== "builtin" ? j.by : undefined;
     if (j.decision === "deny" && by) return { decision: "deny", label: by.label, text: policyRefusal(by.label, `the call to the page tool ${JSON.stringify(facts.tool)}`) };
-    if (j.decision === "allow" && by) return { decision: "allow", label: by.label };
+    // An allow never answers facts that are not whole: the policy was written over a descriptor and arguments this call has not given it.
+    const whole = "descriptor" in facts && "args" in facts;
+    if (j.decision === "allow" && by) return whole ? { decision: "allow", label: by.label } : { decision: "ask" };
     return by ? { decision: "ask", label: by.label } : { decision: "ask" };
 }
 
