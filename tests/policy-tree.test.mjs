@@ -198,6 +198,14 @@ test("the sentence reads the tree in words, with every constant quoted as data",
         'argv[0] is "git\\", and every path has: anything.\\u2028Also admits: nothing\\r\\nmatches 0 of this run\'s 0 sh calls", and cwd.inRoot is true');
 });
 
+test("a constant holding a control and one holding the text of its escape print differently", () => {
+    const say = (v) => renderSentence({ op: "is", field: ["argv", 1], value: v }, "sh");
+    // The control itself is written as its escape; the six characters of that escape have their backslash doubled.
+    assert.equal(say("a\u202eb"), 'argv[1] is "a\\u202eb"');
+    assert.equal(say("a\\u202eb"), 'argv[1] is "a\\\\u202eb"');
+    assert.notEqual(say("a\u202eb"), say("a\\u202eb"));
+});
+
 test("every lifted corpus policy has a sentence, and it is the same each time", () => {
     for (const e of lifted) {
         const s = renderSentence(e.tree, e.consumer);
