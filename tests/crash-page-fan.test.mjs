@@ -233,3 +233,37 @@ test("an overlay run whose tab reads complete again after the crash (a reload) s
     assert.equal(got.length, 1);
     assert.equal(got[0].summary, CRASH_SUMMARY);
 });
+
+// --- a turn that throws after its crash was latched: the worker's copy is the page's, scrubbed ---
+
+test("a turn that throws after a latched crash, with the server address in its error, fans one agent-result that carries none of it, and the panel admits one of it and the page's own copy", T, async () => {
+    const SERVER = "http://host/api/chat/completions";
+    const r = setup({ script: [[find]], onTool: (t, n, ctl) => { ctl.crash(t); throw new Error(GONE); } });
+    // A double, in the test's own chrome: the worker's first result to the tab throws as it is sent, so the turn reaches
+    // its failure path with the crash still latched. The real sendMessage is async; this one throws before it returns.
+    const send = r.bg.context.chrome.tabs.sendMessage;
+    let armed = true;
+    r.bg.context.chrome.tabs.sendMessage = (tab, msg, opts) => {
+        if (armed && msg?.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-result") { armed = false; throw new Error(`fetch to ${SERVER} failed`); }
+        return send(tab, msg, opts);
+    };
+    const p = panel(r.bg, 7, "pr-throw");
+    const res = await startPage(r, "pr-throw", 7, "devtools");
+    assert.ok(await until(settled(r.bg, "pr-throw")), "the turn ends");
+    assert.equal(armed, false, "the double fired");
+    assert.ok(res.error, "the turn failed");
+    await idle();
+    const failed = p.results().filter((e) => e.error);
+    assert.equal(failed.length, 1, "the worker fanned the failure once");
+    assert.ok(!JSON.stringify(failed[0]).includes("host/api"), `the fanned copy names no server: ${failed[0].error}`);
+    assert.ok(!JSON.stringify(res).includes("host/api"), "nor does the page's answer");
+    // The page's own copy, as ml-agent-run.ts builds it from the rejection it was answered with.
+    const { onDebug } = await import("../src/sidebar/debug-reducer.ts");
+    const { sessionMap } = await import("../src/sidebar/store.ts");
+    sessionMap.clear();
+    const own = { kind: "agent-result", id: "pr-throw", ts: failed[0].ts + 5, save: false, session: { hash: "pr-throw", turn: 0 }, summary: "", steps: 0, hitCap: false, error: res.error };
+    onDebug({ kind: "agent", id: "pr-throw", ts: 1, save: false, session: { hash: "pr-throw", turn: 0 }, task: "probe", model: "m", maxSteps: 4, config: null });
+    onDebug(failed[0]);
+    onDebug(own);
+    assert.equal(sessionMap.get("pr-throw")?.answers?.length, 1, "one of the two copies is shown");
+});
