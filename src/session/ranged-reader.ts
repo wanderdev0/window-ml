@@ -705,8 +705,15 @@ export class RangedReader {
                     // the sides are read, so it is never read and spends none of the budget.
                     const rows: CellTouched[] = [];
                     for (const r of await agent.cellRead(s, scope)) if (!(await isHidden(s, `agent/${r.path}`))) rows.push(r);
-                    const inputs = await cellSides(rows, (p) => maskName(p, forms));
-                    return cellEdits(inputs, { forms, hidden: () => false });
+                    // The reads take time, and the rule and the secrets can change during them. A row the rule hides by
+                    // the time its sides would be read is not read (`cellSides` asks again); one it hides by the last
+                    // read is left out after it; and the rows are masked with every form known before OR after the
+                    // reads, so a secret registered during them is masked and one removed during them still is.
+                    const inputs = await cellSides(rows, (p) => maskName(p, forms), (p) => isHidden(s, p));
+                    const late = await formsNow(s);
+                    const shown: EditInput[] = [];
+                    for (const inp of inputs) if (!(await isHidden(s, inp.path))) shown.push(inp);
+                    return cellEdits(shown, { forms: late === forms ? forms : [...forms, ...late], hidden: () => false });
                 } finally {
                     await agent.cellDrop(s, scope).catch(() => { /* the next document's start drops them */ });
                 }
@@ -730,12 +737,14 @@ export class RangedReader {
  * of their MASKED paths (`key`), ties in the order the cell first touched them, never the real path's, which would let a
  * hidden part of a name decide which file pays. A file whose sides fit what is left is read whole; past it both its
  * sides are `budget`, and a side over {@link BEFORE_FILE_MAX}, or a before side whose copy was not kept, is not read.
- * The caller has already left out every row the hide rule hides now.
+ * The caller has already left out every row the hide rule hid when the close began; `hiddenNow` is asked again for
+ * each row just before its sides would be read, and a row it hides is left out unread, spending none of the budget.
  * Paths become relative to `/files/`.
  * @param rows what the store's `cellRead` returned
  * @param key a path relative to `/files/` as a listing shows it (masked)
+ * @param hiddenNow the live hide rule, for a path relative to `/files/`
  */
-async function cellSides(rows: readonly CellTouched[], key: (path: string) => string): Promise<EditInput[]> {
+async function cellSides(rows: readonly CellTouched[], key: (path: string) => string, hiddenNow: (path: string) => Promise<boolean>): Promise<EditInput[]> {
     let left = BEFORE_CELL_MAX;
     const out: EditInput[] = [];
     /** Why a side cannot be read, if it cannot: too large, a before copy not kept as its path was hidden, or one dropped
@@ -743,6 +752,7 @@ async function cellSides(rows: readonly CellTouched[], key: (path: string) => st
     const why = (x: CellSide): EditSide["why"] => !x.existed ? undefined : x.size > BEFORE_FILE_MAX ? "large" : !x.blob ? (x.nocopy ? "nocopy" : "budget") : undefined;
     const keyed = [...rows].sort((a, b) => a.seq - b.seq).map((r) => ({ r, k: key(`agent/${r.path}`) }));
     for (const { r } of keyed.sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0))) {
+        if (await hiddenNow(`agent/${r.path}`)) continue;
         const wb = why(r.before), wa = why(r.after);
         const need = (r.before.blob && !wb ? r.before.blob.size : 0) + (r.after.blob && !wa ? r.after.blob.size : 0);
         const fits = !wb && !wa && need <= left;

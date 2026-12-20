@@ -1539,6 +1539,16 @@ html[data-calm] .appr-note svg { color: inherit; }
 /* A step's answered ml.sh calls (sh-calls.tsx): a footer that says how many and how they went, opening to a row per call,
    each opening to the command and every fact. Both levels are the panel's one Disclosure. */
 .shcalls { margin: 6px 0 4px; font-size: 0.86em; }
+/* The person's "edited N files" row under a python_exec step's Out (step-edits-row.tsx): a footer like ml.sh's, each file
+   its path, its sizes and why, then its diff. */
+.stedits { margin: 6px 0 4px; font-size: 0.86em; }
+.stedits .disc-head { width: 100%; text-align: left; }
+.stedits-head { font-weight: 600; color: var(--fg-dim); }
+.stedits-list { display: flex; flex-direction: column; gap: 8px; padding: 6px 0 2px; }
+.stedits-name { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.stedits-path { font-family: var(--mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+.stedits-note { color: var(--fg-faint); }
+.stedits-diff { margin: 4px 0 0; max-height: 24em; overflow: auto; }
 .shcalls .disc-head, .shc-entry .disc-head { width: 100%; text-align: left; }
 /* The footer's name, "ml.sh", before its count. */
 .shc-head { font-weight: 600; color: var(--fg-dim); }
