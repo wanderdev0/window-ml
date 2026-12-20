@@ -145,6 +145,57 @@ test("a file hidden after the cell wrote it, while the scope was open, is left o
     ch.dispose();
 });
 
+// --- the rule and the secrets as they stand at the END of the close, not its start ---
+
+test("a file hidden WHILE its own bytes are being read at the close has no entry: the rule that decides is the one after the reads", T, async () => {
+    let hide = false;
+    const r = rig({ hidden: (_s, p) => hide && p.includes("x") });
+    const ch = r.chan();
+    const scope = ch.cellOpen();
+    await write(ch, [["x", "one\n"], ["y", "two\n"]]);
+    // The rule flips inside the first side read (agent/x sorts first), after every check made before that read.
+    const read = r.store.cellRead;
+    r.store.cellRead = async (s, sc) => (await read(s, sc)).map((row) => ({ ...row, after: row.after.blob ? { ...row.after, blob: new Proxy(row.after.blob, {
+        get(t, k) { const v = t[k]; return k === "arrayBuffer" ? async () => { hide = true; return v.call(t); } : typeof v === "function" ? v.bind(t) : v; },
+    }) } : row.after }));
+    const edits = await ch.cellClose(scope);
+    assert.ok(hide, "the rule flipped during a side read");
+    assert.deepEqual(edits.files.map((f) => f.path), ["agent/y"]);
+    assert.ok(!JSON.stringify(edits).includes("agent/x"), "no field names the path hidden mid-read");
+    ch.dispose();
+});
+
+test("a secret registered while the close reads the sides is masked in the rows it builds", T, async () => {
+    const VALUE = "sk-live-0123456789abcdef";
+    const r = rig();
+    const ch = r.chan();
+    const scope = ch.cellOpen();
+    await write(ch, [["k.txt", `key=${VALUE}\nmore\n`]]);
+    // The close has read the forms (none) by the time it asks the store for the scope's rows; the value is registered
+    // then, before any side's bytes are read.
+    const read = r.store.cellRead;
+    r.store.cellRead = async (s, sc) => { const rows = await read(s, sc); r.reader.source.secretForms = async () => [{ find: VALUE, put: "[REDACTED:K]" }]; return rows; };
+    const edits = await ch.cellClose(scope);
+    assert.deepEqual(edits.files.map((f) => f.path), ["agent/k.txt"]);
+    assert.ok(edits.files[0].rows?.length, "the file keeps its rows");
+    assert.ok(!JSON.stringify(edits).includes(VALUE), "the value registered mid-close is masked");
+    ch.dispose();
+});
+
+test("a secret removed while the close reads the sides is still masked in the rows it builds", T, async () => {
+    const VALUE = "sk-live-0123456789abcdef";
+    const r = rig({ forms: [{ find: VALUE, put: "[REDACTED:K]" }] });
+    const ch = r.chan();
+    const scope = ch.cellOpen();
+    await write(ch, [["k.txt", `key=${VALUE}\nmore\n`]]);
+    const read = r.store.cellRead;
+    r.store.cellRead = async (s, sc) => { const rows = await read(s, sc); r.reader.source.secretForms = async () => []; return rows; };
+    const edits = await ch.cellClose(scope);
+    assert.equal(edits.files.length, 1);
+    assert.ok(!JSON.stringify(edits).includes(VALUE), "the value removed mid-close is still masked");
+    ch.dispose();
+});
+
 // --- bounds: BEFORE_CELL_MAX across both sides ---
 
 test("a cell writing 9 MiB over many small files: cellClose returns, reads at most BEFORE_CELL_MAX from the store, and the surplus files are stat-only 'budget'", T, async () => {
