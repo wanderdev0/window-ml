@@ -368,3 +368,110 @@ test("a short prefix matching two distinct id8s in two folders names the ids wit
         assert.doesNotMatch(r.stderr, /folder-/);
     } finally { rmSync(fx.root, { recursive: true, force: true }); }
 });
+
+// --- context-usage: the post-compaction size and the measured baseline ---
+
+/** A compact_boundary line. */
+function boundary(ts, pre, trigger = "auto") {
+    return JSON.stringify({ type: "system", subtype: "compact_boundary", isSidechain: false, timestamp: ts, compactMetadata: { trigger, preTokens: pre, postTokens: 9 } });
+}
+
+/** A compaction fixture: two boundaries, the second with no assistant line after it, and a sidechain line that must not count. */
+function compacted() {
+    return [
+        line(1, 150000, 0),
+        boundary("2026-12-19T08:00:00.000Z", 150001, "manual"),
+        line(9, 99000, 0, { isSidechain: true }),
+        line(1, 60000, 5000),
+        line(1, 90000, 0),
+        boundary("2026-12-19T09:00:00.000Z", 90001),
+    ];
+}
+
+test("compaction points: the first non-sidechain assistant line after a boundary, null when none follows", () => {
+    const fx = fixture({ a: compacted() });
+    const pts = mod.compactionPoints(join(fx.dir, "a.jsonl"));
+    assert.deepEqual(pts, [
+        { timestamp: "2026-12-19T08:00:00.000Z", trigger: "manual", preTokens: 150001, postTokens: 65001 },
+        { timestamp: "2026-12-19T09:00:00.000Z", trigger: "auto", preTokens: 90001, postTokens: null },
+    ]);
+    rmSync(fx.root, { recursive: true });
+});
+
+test("median of odd, even and empty sets", () => {
+    assert.equal(mod.median([3, 1, 2]), 2);
+    assert.equal(mod.median([4, 1, 2, 3]), 2.5);
+    assert.equal(mod.median([]), null);
+});
+
+test("the baseline covers recent files only, and a cache hit skips the rescan until a file changes", () => {
+    const now = Date.parse("2026-12-20T00:00:00Z");
+    const mk = (post) => [boundary("2026-12-19T08:00:00.000Z", 1), line(0, post, 0)];
+    const fx = fixture({ a: mk(60000), b: mk(70000), c: mk(80000), old: mk(5000) });
+    const nowS = now / 1000;
+    utimesSync(join(fx.dir, "old.jsonl"), nowS - 30 * 86400, nowS - 30 * 86400);
+    for (const id of ["a", "b", "c"]) utimesSync(join(fx.dir, `${id}.jsonl`), nowS - 3600, nowS - 3600);
+    const cacheDir = join(fx.root, "cache");
+    mkdirSync(cacheDir);
+    const b1 = mod.baselineFor(fx.dir, { now, cacheDir });
+    assert.equal(b1.median, 70000);
+    assert.equal(b1.count, 3);
+    assert.equal(b1.rescanned, 3);
+    const b2 = mod.baselineFor(fx.dir, { now, cacheDir });
+    assert.equal(b2.rescanned, 0);
+    assert.equal(b2.median, 70000);
+    writeFileSync(join(fx.dir, "c.jsonl"), mk(100000).join("\n") + "\n");
+    utimesSync(join(fx.dir, "c.jsonl"), nowS - 1800, nowS - 1800);
+    const b3 = mod.baselineFor(fx.dir, { now, cacheDir });
+    assert.equal(b3.rescanned, 1);
+    assert.equal(b3.median, 70000);
+    assert.equal(b3.max, 100000);
+    assert.equal(mod.baselineFor(fx.dir, { now, cacheDir, maxFiles: 1 }).count, 1);
+    writeFileSync(mod.cachePath(mod.projectSlug(fx.cwd), cacheDir), "{not json");
+    assert.equal(mod.baselineFor(fx.dir, { now, cacheDir }).median, 70000);
+    rmSync(fx.root, { recursive: true });
+});
+
+test("justCompacted: within 15k of the post size and under 100k, at the edges", () => {
+    assert.equal(mod.justCompacted(80000, 65000, null), true);
+    assert.equal(mod.justCompacted(80001, 65000, null), false);
+    assert.equal(mod.justCompacted(99999, 90000, null), true);
+    assert.equal(mod.justCompacted(100000, 90000, null), false);
+    assert.equal(mod.justCompacted(70000, null, 66000), true);
+    assert.equal(mod.justCompacted(70000, null, null), false);
+    assert.equal(mod.justCompacted(70000, 20000, 69000), false, "its own post size wins over the baseline");
+    assert.match(mod.formatLine({ tokens: 70000, limit: null, fraction: null, model: null, timestamp: null, ageSeconds: null, session: "a", newest: null, compaction: { ageSeconds: 60, preTokens: 150000, postTokens: 65000 }, baseline: null, justCompacted: true }), /just compacted: not a compaction point \(finished a task\? add one line to tmp\/CHECKPOINT\.md\)/);
+});
+
+test("the line and --json carry the compaction, the baseline and the verdict; --baseline prints only the baseline", () => {
+    const fx = fixture({ a: [boundary("2026-12-19T08:00:00.000Z", 150001, "manual"), line(1, 60000, 5000), line(1, 70000, 0)] });
+    const nowS = Date.now() / 1000;
+    utimesSync(join(fx.dir, "a.jsonl"), nowS, nowS);
+    const env = { CONTEXT_USAGE_CACHE_DIR: join(fx.root, "nocache") };
+    mkdirSync(env.CONTEXT_USAGE_CACHE_DIR);
+    const out = cli(fx, ["--session", "a", "--limit", "1000000"], env);
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stdout, /last compacted .* ago at 150,001 tokens → 65,001 after · post-compaction median 65k over 1 compactions, 14 d · just compacted: not a compaction point \(finished a task\? add one line to tmp\/CHECKPOINT\.md\) · session a/);
+    const j = JSON.parse(cli(fx, ["--session", "a", "--json"], env).stdout);
+    assert.equal(j.compaction.postTokens, 65001);
+    assert.equal(j.compaction.trigger, "manual");
+    assert.equal(j.baseline.median, 65001);
+    assert.equal(j.justCompacted, true);
+    const b = cli(fx, ["--baseline", "--days", "100000"], env);
+    assert.equal(b.status, 0, b.stderr);
+    assert.match(b.stdout, /^post-compaction median 65k over 1 compactions, 100000 d · mean 65k · min 65k · max 65k/);
+    assert.equal(cli(fx, ["--baseline", "--days", "0"], env).status, 2);
+    rmSync(fx.root, { recursive: true });
+});
+
+test("a session that never compacted keeps the old line, with no compaction fields", () => {
+    const fx = fixture({ a: [line(1, 60000, 5000)] });
+    const out = cli(fx, ["--session", "a", "--limit", "1000000"]);
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stdout, /^context: 65,001 tokens of 1,000,000 \(7%\) · model claude-test-1 · as of 07:49:56Z \(.* ago\) · session a\n$/);
+    const j = JSON.parse(cli(fx, ["--session", "a", "--json"]).stdout);
+    assert.equal(j.compaction, null);
+    assert.equal(j.baseline, null);
+    assert.equal(j.justCompacted, false);
+    rmSync(fx.root, { recursive: true });
+});

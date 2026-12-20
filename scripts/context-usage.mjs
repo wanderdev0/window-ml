@@ -9,9 +9,21 @@
 //
 // The figure is input + cache-read + cache-creation tokens of the LAST non-sidechain assistant line: the size of the
 // last request, so it lags the live context by one turn. The window limit is not in the transcript; it comes from
-// --limit or CLAUDE_CONTEXT_LIMIT, and without one the line carries no percentage. Only the tail of the file is read
-// (transcripts reach hundreds of MB), and no transcript content is ever printed. Exit 0 with the line, 1 with a
-// one-line reason, 2 on bad arguments.
+// --limit or CLAUDE_CONTEXT_LIMIT, and without one the line carries no percentage. The size comes from the tail of the
+// file only (transcripts reach hundreds of MB), and no transcript content is ever printed.
+//
+// Compaction. Each compaction writes a `system`/`compact_boundary` line; the size right after it is the usage of the
+// FIRST non-sidechain assistant line that follows (`compactMetadata.postTokens` is only the summary, not that). A
+// session that has compacted gets "last compacted <age> ago at N tokens -> M after", the baseline below, and, when its
+// size is within 15k of its own post-compaction size (or of the baseline median when that is unknown) and under 100k,
+// "just compacted: not a compaction point (finished a task? add one line to tmp/CHECKPOINT.md)". The baseline is the median post-compaction size over the project's
+// transcripts modified in the last --days (14) days, at most --max-files (40) of them, MEASURED, never a constant. Files
+// are streamed line by line; each file's compaction points are cached in the OS temp dir by path + size + mtime, so only
+// a changed file is rescanned (the cache is disposable). `--baseline` prints only the baseline.
+//
+//   node scripts/context-usage.mjs --baseline [--days 14] [--max-files 40] [--json]
+//
+// Exit 0 with the line, 1 with a one-line reason, 2 on bad arguments.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -71,24 +83,181 @@ export function lastUsage(text) {
         if (!line.includes('"usage"')) continue;
         let o;
         try { o = JSON.parse(line); } catch { continue; }
-        const m = o && o.message;
-        const u = m && m.usage;
-        if (!u || o.isSidechain === true || (o.type && o.type !== "assistant") || m.model === "<synthetic>") continue;
-        const input = Number(u.input_tokens) || 0;
-        const cacheRead = Number(u.cache_read_input_tokens) || 0;
-        const cacheCreation = Number(u.cache_creation_input_tokens) || 0;
-        if (input + cacheRead + cacheCreation === 0) continue;
-        return {
-            tokens: input + cacheRead + cacheCreation,
-            input_tokens: input,
-            cache_read_input_tokens: cacheRead,
-            cache_creation_input_tokens: cacheCreation,
-            output_tokens: Number(u.output_tokens) || 0,
-            model: typeof m.model === "string" ? m.model : null,
-            timestamp: typeof o.timestamp === "string" ? o.timestamp : null,
-        };
+        const r = usageOf(o);
+        if (r) return r;
     }
     return null;
+}
+
+/** The usage of one parsed transcript entry, or null when it is not a counted non-sidechain assistant line (a
+ *  synthetic or all-zero entry is not).
+ *  @param {any} o */
+export function usageOf(o) {
+    const m = o && o.message;
+    const u = m && m.usage;
+    if (!u || o.isSidechain === true || (o.type && o.type !== "assistant") || m.model === "<synthetic>") return null;
+    const input = Number(u.input_tokens) || 0;
+    const cacheRead = Number(u.cache_read_input_tokens) || 0;
+    const cacheCreation = Number(u.cache_creation_input_tokens) || 0;
+    if (input + cacheRead + cacheCreation === 0) return null;
+    return {
+        tokens: input + cacheRead + cacheCreation,
+        input_tokens: input,
+        cache_read_input_tokens: cacheRead,
+        cache_creation_input_tokens: cacheCreation,
+        output_tokens: Number(u.output_tokens) || 0,
+        model: typeof m.model === "string" ? m.model : null,
+        timestamp: typeof o.timestamp === "string" ? o.timestamp : null,
+    };
+}
+
+// --- compaction points and the baseline ---
+
+const JUST_COMPACTED_MARGIN = 15_000;
+const JUST_COMPACTED_BELOW = 100_000;
+const CACHE_VERSION = 1;
+
+/** Call `fn(line)` for each line of a file, reading it in 1 MiB chunks so a file of any size is never held whole.
+ *  @param {string} file @param {(line: string) => void} fn */
+export function eachLine(file, fn) {
+    const fd = fs.openSync(file, "r");
+    try {
+        const buf = Buffer.alloc(1 << 20);
+        /** @type {Buffer[]} */
+        let rest = [];
+        for (;;) {
+            const n = fs.readSync(fd, buf, 0, buf.length, null);
+            if (n === 0) break;
+            let from = 0;
+            for (;;) {
+                const nl = buf.indexOf(10, from);
+                if (nl < 0 || nl >= n) break;
+                rest.push(Buffer.from(buf.subarray(from, nl)));
+                fn(Buffer.concat(rest).toString("utf8"));
+                rest = [];
+                from = nl + 1;
+            }
+            if (from < n) rest.push(Buffer.from(buf.subarray(from, n)));
+        }
+        if (rest.length) fn(Buffer.concat(rest).toString("utf8"));
+    } finally { fs.closeSync(fd); }
+}
+
+/** The compaction points of one transcript: each `compact_boundary` with the size of the first non-sidechain
+ *  assistant line after it (`postTokens`, null while none follows). A cheap substring test runs before any JSON.parse.
+ *  @param {string} file
+ *  @returns {{timestamp: string|null, trigger: string|null, preTokens: number|null, postTokens: number|null}[]} */
+export function compactionPoints(file) {
+    /** @type {{timestamp: string|null, trigger: string|null, preTokens: number|null, postTokens: number|null}[]} */
+    const points = [];
+    let open = null;
+    eachLine(file, (line) => {
+        if (line.includes('"compact_boundary"')) {
+            let o;
+            try { o = JSON.parse(line); } catch { return; }
+            if (!o || o.type !== "system" || o.subtype !== "compact_boundary") return;
+            const c = o.compactMetadata || {};
+            open = { timestamp: typeof o.timestamp === "string" ? o.timestamp : null, trigger: typeof c.trigger === "string" ? c.trigger : null, preTokens: Number.isFinite(c.preTokens) ? c.preTokens : null, postTokens: null };
+            points.push(open);
+        } else if (open && line.includes('"usage"')) {
+            let o;
+            try { o = JSON.parse(line); } catch { return; }
+            const u = usageOf(o);
+            if (u) { open.postTokens = u.tokens; open = null; }
+        }
+    });
+    return points;
+}
+
+/** The median of numbers (mean of the two middle ones for an even count), or null when empty.
+ *  @param {number[]} xs */
+export function median(xs) {
+    if (!xs.length) return null;
+    const a = [...xs].sort((x, y) => x - y);
+    const m = a.length >> 1;
+    return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+}
+
+/** Where the baseline cache for a project lives.
+ *  @param {string} slug @param {string} [cacheDir] */
+export function cachePath(slug, cacheDir = os.tmpdir()) {
+    return path.join(cacheDir, `context-usage-baseline-${slug}.json`);
+}
+
+/** The compaction points of a file through the cache: reused when path + size + mtime match, rescanned otherwise.
+ *  @param {string} file @param {Record<string, any>} files the cache's `files` map, updated in place
+ *  @returns {{points: ReturnType<typeof compactionPoints>, hit: boolean}} */
+function cachedPoints(file, files) {
+    const st = fs.statSync(file);
+    const e = files[file];
+    if (e && e.size === st.size && e.mtimeMs === st.mtimeMs && Array.isArray(e.points)) return { points: e.points, hit: true };
+    const points = compactionPoints(file);
+    files[file] = { size: st.size, mtimeMs: st.mtimeMs, points };
+    return { points, hit: false };
+}
+
+/** The post-compaction baseline over a project folder's recent transcripts, or null when no compaction has a size yet.
+ *  @param {string} dir @param {{days?: number, maxFiles?: number, now?: number, cacheDir?: string}} [opt] */
+export function baselineFor(dir, opt = {}) {
+    const days = opt.days ?? 14;
+    const maxFiles = opt.maxFiles ?? 40;
+    const now = opt.now ?? Date.now();
+    const cacheFile = cachePath(path.basename(dir), opt.cacheDir);
+    /** @type {Record<string, any>} */
+    let files = {};
+    try {
+        const c = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+        if (c && c.version === CACHE_VERSION && c.files && typeof c.files === "object") files = c.files;
+    } catch { /* missing or corrupt: rescan */ }
+    const recent = listTranscripts(dir).filter((t) => now - t.mtimeMs <= days * 86400_000).slice(0, maxFiles);
+    const since = now - days * 86400_000;
+    /** @type {number[]} */
+    const sizes = [];
+    let rescanned = 0;
+    for (const t of recent) {
+        let r;
+        try { r = cachedPoints(t.file, files); } catch { continue; }
+        if (!r.hit) rescanned++;
+        for (const p of r.points) {
+            const ts = p.timestamp ? Date.parse(p.timestamp) : NaN;
+            if (p.postTokens != null && (Number.isNaN(ts) || ts >= since)) sizes.push(p.postTokens);
+        }
+    }
+    if (rescanned) {
+        try { fs.writeFileSync(cacheFile, JSON.stringify({ version: CACHE_VERSION, files })); } catch { /* the cache is optional */ }
+    }
+    if (!sizes.length) return null;
+    return {
+        median: /** @type {number} */ (median(sizes)),
+        mean: sizes.reduce((a, b) => a + b, 0) / sizes.length,
+        min: Math.min(...sizes),
+        max: Math.max(...sizes),
+        count: sizes.length,
+        files: recent.length,
+        rescanned,
+        days,
+    };
+}
+
+/** Whether a session is only at its fresh post-compaction size: within 15k of its own post size (the baseline median
+ *  when that is unknown) and under 100k. False when it has not compacted or there is nothing to compare with.
+ *  @param {number} tokens @param {number|null} post @param {number|null} baselineMedian */
+export function justCompacted(tokens, post, baselineMedian) {
+    const ref = post ?? baselineMedian;
+    if (ref == null) return false;
+    return Math.abs(tokens - ref) <= JUST_COMPACTED_MARGIN && tokens < JUST_COMPACTED_BELOW;
+}
+
+/** Tokens as `66k`.
+ *  @param {number} n */
+export function kilo(n) {
+    return `${Math.round(n / 1000)}k`;
+}
+
+/** The baseline as text, used by the default line and by `--baseline`.
+ *  @param {{median:number, count:number, days:number}} b */
+export function baselineText(b) {
+    return `post-compaction median ${kilo(b.median)} over ${b.count} compactions, ${b.days} d`;
 }
 
 /** Read the last `bytes` of a file as text, dropping the first line when the read began mid-file.
@@ -125,7 +294,7 @@ export function group(n) {
 }
 
 /** The one line a model reads. No padding.
- *  @param {{tokens:number, limit:number|null, fraction:number|null, model:string|null, timestamp:string|null, ageSeconds:number|null, session:string, newest:string|null}} r */
+ *  @param {{tokens:number, limit:number|null, fraction:number|null, model:string|null, timestamp:string|null, ageSeconds:number|null, session:string, newest:string|null, compaction?:{ageSeconds:number|null, preTokens:number|null, postTokens:number|null}|null, baseline?:{median:number, count:number, days:number}|null, justCompacted?:boolean}} r */
 export function formatLine(r) {
     const parts = [];
     parts.push(r.limit ? `context: ${group(r.tokens)} tokens of ${group(r.limit)} (${Math.round((r.fraction ?? 0) * 100)}%)`
@@ -134,6 +303,13 @@ export function formatLine(r) {
     if (r.timestamp) {
         const t = r.timestamp.slice(11, 19) + "Z";
         parts.push(`as of ${t}${r.ageSeconds == null ? "" : ` (${ageText(r.ageSeconds)} ago)`}`);
+    }
+    const c = r.compaction;
+    if (c) {
+        const age = c.ageSeconds == null ? "" : ` ${ageText(c.ageSeconds)} ago`;
+        parts.push(`last compacted${age}${c.preTokens != null ? ` at ${group(c.preTokens)} tokens` : ""}${c.postTokens != null ? ` → ${group(c.postTokens)} after` : ""}`);
+        if (r.baseline) parts.push(baselineText(r.baseline));
+        if (r.justCompacted) parts.push("just compacted: not a compaction point (finished a task? add one line to tmp/CHECKPOINT.md)");
     }
     parts.push(`session ${r.session}`);
     if (r.newest) parts.push(`newest transcript in ${r.newest}`);
@@ -151,11 +327,12 @@ export function ageText(s) {
 /** Parse the command line. Returns `{error}` on a bad one.
  *  @param {string[]} argv */
 export function parseArgs(argv) {
-    const o = { session: null, file: null, project: null, limit: null, json: false };
-    const need = new Set(["--session", "--file", "--project", "--limit"]);
+    const o = { session: null, file: null, project: null, limit: null, json: false, baseline: false, days: null, "max-files": null };
+    const need = new Set(["--session", "--file", "--project", "--limit", "--days", "--max-files"]);
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === "--json") { o.json = true; continue; }
+        if (a === "--baseline") { o.baseline = true; continue; }
         if (!need.has(a)) return { error: `unknown argument ${a}` };
         const v = argv[++i];
         if (v === undefined) return { error: `${a} needs a value` };
@@ -173,7 +350,7 @@ export function parseLimit(s) {
 }
 
 /** Work out the result for a command line: `{ok:true, result}` or `{ok:false, code, reason}`.
- *  @param {string[]} argv @param {{cwd?: string, env?: Record<string,string|undefined>, now?: number}} [ctx] */
+ *  @param {string[]} argv @param {{cwd?: string, env?: Record<string,string|undefined>, now?: number, cacheDir?: string}} [ctx] */
 export function run(argv, ctx = {}) {
     const env = ctx.env || process.env;
     const cwd = ctx.cwd || process.cwd();
@@ -183,16 +360,25 @@ export function run(argv, ctx = {}) {
     const limit = parseLimit(o.limit ?? env.CLAUDE_CONTEXT_LIMIT);
     if (Number.isNaN(limit)) return { ok: false, code: 2, reason: "the limit must be a positive integer" };
 
+    const days = o.days == null ? 14 : Number(o.days);
+    const maxFiles = o["max-files"] == null ? 40 : Number(o["max-files"]);
+    if (!(days > 0) || !Number.isInteger(maxFiles) || maxFiles < 1) return { ok: false, code: 2, reason: "--days must be positive and --max-files a positive integer" };
+    const cacheDir = ctx.cacheDir || env.CONTEXT_USAGE_CACHE_DIR || os.tmpdir();
+
     let file = null;
     let newest = null;
+    /** @type {string|null} the project folder the baseline is read from */
+    let projDir = null;
     if (o.file) {
         file = path.resolve(cwd, o.file);
         if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return { ok: false, code: 1, reason: `no such transcript file ${path.basename(file)}` };
+        projDir = path.dirname(file);
     } else {
         if (o.project && fs.existsSync(path.resolve(cwd, o.project)) && !fs.statSync(path.resolve(cwd, o.project)).isDirectory()) return { ok: false, code: 1, reason: "--project must name a folder, not a file" };
         const dir = o.project ? path.resolve(cwd, o.project) : findProjectDir(cwd, configDir(env));
         const base = o.project ? findProjectDirOrSelf(dir, env) : dir;
         const everywhere = !!o.session && !o.project;
+        projDir = base;
         if (!base && !everywhere) {
             const hint = o.project ? "" : "; pass --session <your session id> (your transcript is under the folder the session started in)";
             return { ok: false, code: 1, reason: `no project folder for ${projectSlug(cwd)} under ${path.join(configDir(env), "projects")}${hint}` };
@@ -214,15 +400,27 @@ export function run(argv, ctx = {}) {
                 return { ok: false, code: 1, reason: `${hits.length} transcripts start with ${o.session}: ${names.join(" ")}; pass more of the id` };
             }
             file = hits[0].file;
+            projDir = path.dirname(file);
         } else {
             if (all.length === 0) return { ok: false, code: 1, reason: `no transcript in ${path.basename(/** @type {string} */ (base))}` };
             file = all[0].file;
             newest = path.basename(/** @type {string} */ (base));
         }
     }
+    if (o.baseline) {
+        if (!projDir) return { ok: false, code: 1, reason: "no project folder to read a baseline from" };
+        const baseline = baselineFor(projDir, { days, maxFiles, now, cacheDir });
+        if (!baseline) return { ok: false, code: 1, reason: `no compaction with a measured size in the last ${days} d in ${path.basename(projDir)}` };
+        return { ok: true, result: { baselineOnly: true, ...baseline } };
+    }
     const u = usageFromFile(file);
     if (!u) return { ok: false, code: 1, reason: `no usage line in ${path.basename(file)}` };
     const id = path.basename(file, ".jsonl");
+    const points = compactionPoints(file);
+    const last = points.length ? points[points.length - 1] : null;
+    const baseline = last && projDir ? baselineFor(projDir, { days, maxFiles, now, cacheDir }) : null;
+    const lastTs = last && last.timestamp ? Date.parse(last.timestamp) : NaN;
+    const compaction = last ? { ...last, ageSeconds: Number.isNaN(lastTs) ? null : Math.max(0, Math.round((now - lastTs) / 1000)), count: points.length } : null;
     const ts = u.timestamp ? Date.parse(u.timestamp) : NaN;
     const result = {
         tokens: u.tokens,
@@ -239,6 +437,9 @@ export function run(argv, ctx = {}) {
         cache_read_input_tokens: u.cache_read_input_tokens,
         cache_creation_input_tokens: u.cache_creation_input_tokens,
         output_tokens: u.output_tokens,
+        compaction,
+        baseline,
+        justCompacted: !!last && justCompacted(u.tokens, last.postTokens, baseline ? baseline.median : null),
     };
     return { ok: true, result };
 }
@@ -275,7 +476,10 @@ function main() {
         console.error(`context-usage: ${r.reason}`);
         process.exit(r.code);
     }
-    console.log(argv.includes("--json") ? JSON.stringify(r.result) : formatLine(r.result));
+    const res = /** @type {any} */ (r.result);
+    if (argv.includes("--json")) console.log(JSON.stringify(res));
+    else if (res.baselineOnly) console.log(`${baselineText(res)} · mean ${kilo(res.mean)} · min ${kilo(res.min)} · max ${kilo(res.max)} · ${res.files} transcripts scanned`);
+    else console.log(formatLine(res));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
