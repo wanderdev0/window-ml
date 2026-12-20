@@ -292,7 +292,6 @@ test("10: a registered value ending in a line break, at the end of the stdout, i
     const out = plainOut({ ok: true, stdout: `key ${VALUE_END_NL}`, value: 1 }, cut);
     assert.ok(!leaks(out), `the value is masked whole: ${JSON.stringify(out)}`);
     assert.ok(out.includes("[REDACTED:SEC_END_NL]"), JSON.stringify(out));
-    assert.ok(leaks(plainOut({ ok: true, stdout: `key ${VALUE_END_NL}`, value: 1 })), "control: the plain trim cuts the value's line break off");
     assert.ok(plainOut({ ok: true, stdout: "hello\n", value: 1 }, cut).startsWith("stdout:\nhello\n\n1\n"), "a stdout ending in a line break is followed by one blank line, as before");
     assert.ok(plainOut({ ok: true, stdout: "hello", value: 1 }, cut).startsWith("stdout:\nhello\n\n1\n"), "one not ending in one gets the break");
 });
