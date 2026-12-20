@@ -93,6 +93,24 @@ test("the status carries the notice for a host that is not keeping the record, a
     assert.equal((await statusWith("absent")).data.heldNotice, undefined, "an older host: nothing to say");
 });
 
+test("the notice outlives a disconnect, and a reconnect to a host that keeps the record clears it", T, async () => {
+    const opts = { held: { kept: false, why: "corrupt" } };
+    const host = fakeNativeHost(opts);
+    const bg = loadBackground({ config, onNative: host.onNative, onFetch: () => jsonResponse({ data: [{ id: "default-model" }] }) });
+    const first = (await bg.send({ type: "SHELL_STATUS", payload: { refresh: true } }, SETTINGS)).data;
+    assert.equal(first.heldNotice, `${CORRUPT} ${SECOND}`, "positive control: the first host is not keeping it");
+    host.exit();
+    await new Promise((r) => setTimeout(r, 20));
+    const closed = (await bg.send({ type: "SHELL_STATUS", payload: {} }, SETTINGS)).data;
+    assert.equal(closed.ready, false, "positive control: the port closed");
+    assert.equal(closed.heldNotice, `${CORRUPT} ${SECOND}`, "the last host's word stands until the next hello");
+    opts.held = { kept: true };
+    const again = (await bg.send({ type: "SHELL_STATUS", payload: { refresh: true } }, SETTINGS)).data;
+    assert.equal(again.ready, true, "positive control: reconnected");
+    assert.equal(host.names().filter((n) => n === "hello").length, 2, "positive control: a second hello");
+    assert.equal(again.heldNotice, undefined, "a host that keeps the record: no stale line");
+});
+
 test("the capabilities a runtime announces never carry the notice", T, async () => {
     const { bg, data } = await statusWith({ kept: false, why: "unreadable" });
     assert.ok(data.heldNotice, "positive control: the status has it");
