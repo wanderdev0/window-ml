@@ -29,7 +29,7 @@ const OTHER = "https://other.example/data.json";
  * A worker-built run whose first python_exec cell detaches and stays open. `later` is the model's script after the
  * detach (default: none, so the turn ends with "done"); `beforeModel(n, bg, first)` runs before the model's `n`th answer
  * with the detached cell's wire, while the turn is live.
- * @param o `idb` (an IndexedDB the run's worker stores in, its session kept, so a second worker can read it back), `tabs` beside the run's, `host` (fakeNativeHost), `first` (the model's calls before the cell), `beforeModel`, `later`, `onEvent`, `config` over the run's settings, `respond` for
+ * @param o `beforeStart(wire, bg)` (runs in the cell before it starts, so before the lease detaches it), `idb` (an IndexedDB the run's worker stores in, its session kept, so a second worker can read it back), `tabs` beside the run's, `host` (fakeNativeHost), `first` (the model's calls before the cell), `beforeModel`, `later`, `onEvent`, `config` over the run's settings, `respond` for
  *   the server's own endpoints
  * @returns the run, the first cell's wire and a release for it, and every event its tab was sent
  */
@@ -44,6 +44,7 @@ async function detachedRun(o = {}) {
         bgOf = bg;
         if (!first) {
             first = wire;
+            await o.beforeStart?.(wire, bg);
             await bg.send({ type: "PY_STARTED", cell: msg.cell, client: wire.client, startedAt: Date.now() }, { ...OFFSCREEN });
             await held;
             return;
@@ -104,6 +105,24 @@ test("between turns a detached cell's ml.fetch of another site raises its task's
     assert.ok(asks.length >= 1, "a task ask was raised");
     assert.equal(asks[0].ask.task?.id, (await run.bg.send({ type: "TASK_LIST" }, { ...OFFSCREEN })).data.rows.find((x) => x.owner?.run === run.hash)?.id, "it names the cell's task");
     assert.equal(run.stepAsks().length, before, "no step ask");
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+// --- a call the cell raised before its detach is its step's ask ---
+// The marker names the task from the detach on: a call the cell made before it is the python_exec step's own ask, and
+// ends with that turn, as every step ask does (sw-asks.ts hostAsks); only a call after the detach is the task's.
+
+test("a call the cell raised before its detach is its step's ask and ends with the turn; a call after the detach is the task's", T, async () => {
+    let early;
+    const run = await detachedRun({ beforeStart: (wire, bg) => { early = wireCall(bg, wire, "fetch", [OTHER]); } });
+    const r = await early;
+    assert.match(JSON.stringify(r), /the run's turn ended before anyone answered/, JSON.stringify(r));
+    assert.ok(run.stepAsks().some((e) => e.asks.some((a) => a.kind === "fetch")), "the early call raised a step ask");
+    assert.deepEqual(run.taskAsks().filter((e) => e.ask.kind === "fetch"), [], "and no task ask");
+    const late = wireCall(run.bg, run.first, "fetch", [OTHER]);
+    await until(() => run.taskAsks().some((e) => e.ask.kind === "fetch" && e.ask.state === "pending"));
+    void late;
     run.release();
     await run.bg.context.__mlCancelAllRunsForTest();
 });
