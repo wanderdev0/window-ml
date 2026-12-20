@@ -526,6 +526,7 @@ test("R8: a privacy-covered tab IS reloaded (the person's own click, reads nothi
     r.bg.setLocal({ [PRIVACY_KEY]: onTab([TAB_A]) });
     assert.ok(await until(() => s.row(r.hash)?.page?.url === "", 1000), "the privacy switch did not take effect on the row");
     assert.deepEqual(s.row(r.hash)?.crashed, { tabId: TAB_A }, "privacy dropped the crashed field");
+    await until(() => !!r.bg.localStore[PRIVACY_KEY]?.urls?.[TAB_A], 1000);   // setup: the switch's own fill of the covered tab has landed
     // The handler reads no tab: record tabs.get and tabs.query from here on.
     const reads = [];
     const realGet = r.bg.context.chrome.tabs.get;

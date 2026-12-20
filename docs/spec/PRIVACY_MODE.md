@@ -262,6 +262,11 @@ client, and the saved row is stored. Judged by the worker's own switch at the mo
   `runCovered` (above, rule 2), so clearing the row does not uncover the run; a move clears them.
 - **A restarted worker** clears every restored row that names a covered page before it lists any (what the code before
   this stored included), and rewrites it.
+- **While a pass is running, no row names a page** (`rows-latch.ts`): from each change of the switch, and from a worker's
+  start, until the pass begun last has withheld the covered rows, every row that leaves the worker (a panel's snapshot,
+  a push, the hub's list and its publisher, `sessions.list`, bring-here, a resume note, an archive move) has the shape a
+  withheld row has, and setting the latch sends every row again so. A pass that fails leaves it so until a later trigger's
+  pass ends well. A person sees every row as "address not known" for that time, about one frame at the index's 300 rows.
 - **Not changed, a stated limit:** a saved session's events keep its start event (`pageUrl`, `pageTitle`), and a held
   run's snapshot (`ml_bgrun_*`) keeps `p.pageUrl`. These were recorded before the cover; when the tab is covered while
   still on that page (the one the run started on, or the one a held run last moved to), they name the covered page, in
@@ -269,7 +274,7 @@ client, and the saved row is stored. Judged by the worker's own switch at the mo
   before the switch was turned on.
 
 Rows: `privacy-session-rows.test.mjs`, `privacy-session-rows-sw.test.mjs`; `stale-tab-run-covered.test.mjs`, "with the
-real index".
+real index"; the latch: `rows-latch.test.mjs`, `privacy-rows-latch-sw.test.mjs`, `privacy-rows-latch-start.test.mjs`.
 
 ## In flight when it turns on
 

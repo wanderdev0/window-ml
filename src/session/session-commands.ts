@@ -417,13 +417,15 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         const kept = deps.runPolicyLabels?.(hash) ?? [];
         // An archive took its run policies (POLICIES.md, "Scopes"): said here, never silent.
         const lost = deps.archivedPolicyLoss?.(hash);
+        const fromUrl = (deps.shownRow ? deps.shownRow(summary) : summary).page?.url;
         const dropped: string[] = [...RESUME_DROPS, ...(lost ? [`its run policies, removed when the session was archived (${new Date(lost.at).toISOString()}): ${lost.labels.join("; ")}`] : [])];
         deps.noteResumed(hash, tabId, {
             // ONE resume, not one session: the index de-duplicates a note by its id, because two surfaces can
             // report the same resume, and a session resumed twice would otherwise show one divider for both.
             id: `${hash}-r${at}`,
             ...(url ? { url } : {}),
-            ...(summary.page?.url ? { fromUrl: summary.page.url } : {}),
+            // The page as the row is sent, so a resume never names one privacy mode is holding back.
+            ...(fromUrl ? { fromUrl } : {}),
             afterMs: Math.max(0, at - summary.lastTs),
             dropped,
             ...(kept.length ? { kept } : {}),
