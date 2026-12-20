@@ -24,6 +24,8 @@ const { checkSelection, setAnswerSelector, workerAnswerTool } = await import("..
 const { envOf, currentEnv } = await import("../src/sw/sw-current-env.ts");
 const { readPages } = await import("../src/tools/read-pages-tool.ts");
 const { readState } = await import("../src/state-registry.ts");
+const { plainPyOutcome } = await import("../src/sw/sw-python-late.ts");
+const { OUTPUT_CAP } = await import("../src/contract/contract-pointers.ts");
 
 /** The characters every value below is made of, and that no header, filler or marker holds: any of them in an output is a fragment. */
 const ALPHABET = "§¶¤¦©®°±µ";
@@ -247,4 +249,50 @@ test("9: a registered value straddling read_pages' budget leaves no fragment, an
         assert.match(out, new RegExp(`\\(page 1 is cut here: its text runs past what one call returns, ${kept} of ${text.length} characters\\)`), `d=${d}: the note counts the ${kept} characters returned`);
         assert.ok(leaks(forPerson(await readPages(pdfOf(text), { file: "a.pdf", pages: "1" }, budget))), `d=${d}: control: the plain cut splits the value`);
     }
+});
+
+// --- site 10: a detached cell's result formatted by a worker started since (sw-python-late.ts plainPyOutcome) ---
+
+const PY_CAP = OUTPUT_CAP.python_exec.default;
+/** What the model reads of a held result formatted plainly, once forPerson masks it; with `cut` absent, the plain clip. */
+const plainOut = (r, cut) => forPerson(plainPyOutcome(r, cut).text);
+
+test("10: a registered value straddling the output cap in the stdout, the error or a string value leaves no fragment", async () => {
+    const cut = await cutSnapshot();
+    const shapes = [
+        ["stdout", (s) => ({ ok: true, stdout: s, value: 1 })],
+        ["the error", (s) => ({ ok: false, stdout: "", error: s })],
+        ["a string value", (s) => ({ ok: true, stdout: "", value: s })],
+    ];
+    for (const [where, r] of shapes) {
+        for (let d = 1; d < VALUE.length; d++) {
+            const s = `${"a".repeat(PY_CAP - d)}${VALUE}${"b".repeat(40)}`;
+            assert.ok(!leaks(plainOut(r(s), cut)), `${where}, d=${d}: no fragment: ${JSON.stringify(plainOut(r(s), cut).slice(PY_CAP - 40, PY_CAP + 60))}`);
+            assert.ok(leaks(plainOut(r(s))), `${where}, d=${d}: control: the plain clip splits the value`);
+        }
+    }
+});
+
+test("10: a value returned as an object, written as JSON, is cut off whole where its escaped form straddles the cap", async () => {
+    const cut = await cutSnapshot();
+    // `{"k":"` opens the JSON; VALUE_NL's newline is written `\n` in it, a form the scrub matches (valueForms).
+    const escaped = JSON.stringify(VALUE_NL).slice(1, -1);
+    for (let d = 1; d < escaped.length; d++) {
+        const r = { ok: true, stdout: "", value: { k: `${"a".repeat(PY_CAP - 6 - d)}${VALUE_NL}${"b".repeat(40)}` } };
+        assert.ok(!leaks(plainOut(r, cut)), `d=${d}: no fragment of the escaped form: ${JSON.stringify(plainOut(r, cut).slice(PY_CAP - 40, PY_CAP + 60))}`);
+        assert.ok(leaks(plainOut(r)), `d=${d}: control: the plain clip splits the escaped form`);
+    }
+    // Whole, the escaped form is masked: the escaping does not hide it from the scrub.
+    const whole = plainOut({ ok: true, stdout: "", value: { k: VALUE_NL } }, cut);
+    assert.ok(!leaks(whole) && whole.includes("[REDACTED:SEC_NL]"), JSON.stringify(whole));
+});
+
+test("10: a registered value ending in a line break, at the end of the stdout, is kept whole and masked; nothing of the stdout is dropped", async () => {
+    const cut = await cutSnapshot();
+    const out = plainOut({ ok: true, stdout: `key ${VALUE_END_NL}`, value: 1 }, cut);
+    assert.ok(!leaks(out), `the value is masked whole: ${JSON.stringify(out)}`);
+    assert.ok(out.includes("[REDACTED:SEC_END_NL]"), JSON.stringify(out));
+    assert.ok(leaks(plainOut({ ok: true, stdout: `key ${VALUE_END_NL}`, value: 1 })), "control: the plain trim cuts the value's line break off");
+    assert.ok(plainOut({ ok: true, stdout: "hello\n", value: 1 }, cut).startsWith("stdout:\nhello\n\n1\n"), "a stdout ending in a line break is followed by one blank line, as before");
+    assert.ok(plainOut({ ok: true, stdout: "hello", value: 1 }, cut).startsWith("stdout:\nhello\n\n1\n"), "one not ending in one gets the break");
 });

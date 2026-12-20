@@ -58,6 +58,9 @@ const { resetStateRegistry } = await import("../src/state-registry.ts");
 const { runControllers, runInboxes } = await import("../src/sw/sw-runs.ts");
 const { runLog } = await import("../src/sw/sw-run-log.ts");
 const { ringAppend, PY_LEASE_MS, PY_LEASE_MAX_MS, PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS } = await import("../src/python/py-lease.ts");
+const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+const { forPerson } = await import("../src/sw/sw-scrub.ts");
+const { OUTPUT_CAP } = await import("../src/contract/contract-pointers.ts");
 
 const OFFSCREEN = { id: EXT, url: `chrome-extension://${EXT}/offscreen.html` };
 const TASK_ID = /^t[0-9a-f]{6}$/;
@@ -1047,6 +1050,49 @@ test("hydrate: a running py row is attached again with the kernel locked, cancel
     assert.equal(pyKernelBusy(c.runId), null);
     resultAnswer = { result: null }; tailAnswer = { running: true, text: "" };
     await done(c);
+});
+
+// A registered value the plain formatter's output cap would split (sw-python-late.ts `plainPyOutcome`), through both
+// workers that format a held result: PY_DONE's (sw-python.ts `pythonDone`) and the attach's (sw-python-task.ts
+// `probePyCell`, from `hydrateTasks`). The row's text, masked, carries no character of it.
+const LATE_VALUE = "§¶¤¦©®°±µ§¶¤¦©®°";
+const lateLeaks = (text) => [...text].some((ch) => "§¶¤¦©®°±µ".includes(ch));
+const straddling = (d) => `${"a".repeat(OUTPUT_CAP.python_exec.default - d)}${LATE_VALUE}${"b".repeat(40)}`;
+
+test("EVICTION: PY_DONE's plain formatting cuts off whole a registered value its output cap would split", T, async () => {
+    _setRegistryForTest([{ name: "LATE_SEC", value: LATE_VALUE }]);
+    try {
+        for (const d of [1, 7, LATE_VALUE.length - 1]) {
+            const c = await detached();
+            runControllers.delete(c.runId); runInboxes.delete(c.runId);
+            evict();
+            resultAnswer = { result: { ok: true, stdout: straddling(d), value: 1 } };
+            await pythonDone({ type: "PY_DONE", cell: c.id, run: c.runId, ok: true, bytes: 9 }, OFFSCREEN);
+            await until(() => stored(c.runId)?.[0]?.status === "done");
+            const text = forPerson(stored(c.runId)[0].text);
+            assert.ok(!lateLeaks(text), `d=${d}: no fragment: ${JSON.stringify(text.slice(1960, 2060))}`);
+            assert.match(text, /\(formatted after the service worker restarted/);
+            await done(c);
+        }
+    } finally { resultAnswer = { result: null }; _setRegistryForTest([]); }
+});
+
+test("hydrate: the attach's plain formatting cuts off whole a registered value its output cap would split", T, async () => {
+    _setRegistryForTest([{ name: "LATE_SEC", value: LATE_VALUE }]);
+    try {
+        for (const d of [1, 7, LATE_VALUE.length - 1]) {
+            const c = await detached();
+            runControllers.delete(c.runId); runInboxes.delete(c.runId);
+            evict();
+            tailAnswer = { running: false };
+            resultAnswer = { result: { ok: true, stdout: "", value: straddling(d) } };
+            await hydrateTasks(c.runId);
+            await until(() => stored(c.runId)?.[0]?.status === "done");
+            const text = forPerson(stored(c.runId)[0].text);
+            assert.ok(!lateLeaks(text), `d=${d}: no fragment: ${JSON.stringify(text.slice(1960, 2060))}`);
+            await done(c);
+        }
+    } finally { resultAnswer = { result: null }; tailAnswer = { running: true, text: "" }; _setRegistryForTest([]); }
 });
 
 test("hydrate: a cell that ended while no worker listened is settled at attach from the held result: parked, kernel free, PY_TAIL then PY_RESULT asked once", T, async () => {

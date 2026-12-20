@@ -198,6 +198,21 @@ test("margin: the longest form, and never less than the longest GitHub token (26
     assert.equal(margin(long), Math.max(...long.map((s) => s.find.length)), "a registered form longer than a token sets it");
 });
 
+test("markerCut: a marker that ends exactly at the cap is kept; one the cap falls inside is dropped whole, never split", () => {
+    const text = "ab[REDACTED:PW]cd";
+    const end = "ab[REDACTED:PW]".length;
+    assert.equal(R.markerCut(text, end), end, "a marker that fits exactly is kept");
+    for (let n = 3; n < end; n++) assert.equal(R.markerCut(text, n), 2, `n=${n}: the marker is dropped whole`);
+    assert.equal(R.markerCut(text, 2), 2);
+    assert.equal(R.markerCut(text, end + 1), end + 1);
+    assert.equal(R.markerCut(text, text.length), text.length, "a text that fits is not cut");
+    for (let n = 0; n <= text.length; n++) {
+        const kept = text.slice(0, R.markerCut(text, n));
+        assert.ok(kept.length <= n, `n=${n}: at most n characters`);
+        assert.ok(kept.split("[REDACTED:").slice(1).every((p) => p.startsWith("PW]")), `n=${n}: no split marker in ${JSON.stringify(kept)}`);
+    }
+});
+
 // --- raw bytes ---
 
 test("scrubBytes: a match among non-UTF-8 bytes", () => {
