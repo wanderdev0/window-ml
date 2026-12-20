@@ -5587,6 +5587,13 @@ for (const format of ["openai", "ollama"]) {
             : { role: "user", content: [{ type: "text", text: "look" }, { type: "image_url", image_url: { url: IMG } }] }]);
     });
 
+    test(`FETCH_LLM ${format}: an images value that is not a list is dropped whole, as one entry`, async () => {
+        const { res, wire, bg } = await sendImages(format, IMG, { hint: HINT });
+        assert.equal(res.data, "ok");
+        assert.deepEqual(wire, [{ role: "user", content: "look" }]);
+        assert.deepEqual((await llmNotes(bg, "nullimgsess")).map((e) => e.detail), [{ dropped: 1, format }]);
+    });
+
     test(`FETCH_LLM ${format}: a dropped entry writes one run-log note with the count and format only; none when nothing dropped`, async () => {
         const { bg } = await sendImages(format, [null, 7, IMG], { hint: HINT });
         assert.deepEqual((await llmNotes(bg, "nullimgsess")).map((e) => ({ level: e.level, kind: e.kind, detail: e.detail })),
