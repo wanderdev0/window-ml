@@ -35,3 +35,33 @@ The board's columns: number, head sha8, branch, class, mergeStateStatus, the hea
 `change asked`, `none or stale`), count of flags, armable. It runs one PR at a time (about 15 API calls each).
 
 The decisions are exported functions over plain data, tested in `tests/pr-intake.test.mjs`; the `gh`/`git` layer is thin.
+
+## Who a head goes to
+
+A lane merges main, then runs `node scripts/pr-intake.mjs <pr>` on every new head.
+
+When the report holds nothing open except the verdict and CI, the head goes straight to a reviewer session with the
+report pasted: a re-review to the reviewer who asked, a first review to any idle reviewer. A reviewer refuses a head
+sent without a report.
+
+The reviewer posts its verdict as the first line of its comment (`Named <full sha>, no change asked.` or `Reviewed at
+<full sha>, change asked.`) and tells the lane.
+
+After a naming the lane runs the script again and arms the merge with exactly the arm line it prints. After the merge
+the lane sends the coordinator one line: the PR number and the merge sha.
+
+These go to the coordinator FIRST, not to a reviewer:
+
+- a new builtin tool, `ml.*` member, message type or execution surface (it needs a red-team pass);
+- any text a model or a person reads;
+- every spec, plan or notebook PR;
+- anything under a private finding;
+- any flag the script raises other than verdict and CI (a hand-merge file, a deleted test, a new test hook, a builder
+  edit in a red-team file, a merge with a conflict edit, a closing-keyword hit, a post after the naming);
+- a flipped row assertion;
+- a second red CI run;
+- a host-repo or fork PR;
+- any case where the script is wrong, crashes or leaves a mechanical step to a person.
+
+A reviewer tells the coordinator only: a security gap, a disputed finding, a third return of the same PR, a wrong
+script report.
