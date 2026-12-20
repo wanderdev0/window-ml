@@ -38,11 +38,13 @@ const VALUE_CRLF = "©®°±µ§\r\n¶¤¦©®°";
 /** Values that END in a line separator: at the end of a ring, that separator is the one a tail drops. */
 const VALUE_END_NL = "°±µ§¶¤¦©®\n";
 const VALUE_END_CRLF = "µ§¶¤¦©®°\r\n";
+/** Values that END in a character a trim drops and no line break completes: a space, a tab, a no-break space, a lone CR. */
+const VALUE_END_WS = [["SEC_END_SP", "®°±µ§¶¤¦ "], ["SEC_END_TAB", "¶¤¦©®°±\t"], ["SEC_END_NBSP", "±µ§¶¤¦©\u00a0"], ["SEC_END_CR", "¤¦©®°±µ\r"]];
 /** A value shorter than its marker and one longer: a cut that counts in scrubbed characters lands off the line start by
  *  the difference, so a row with either on a kept line checks the line start is moved only off a value straddling it. */
 const VALUE_SHORT = "µ°µ°µ°µ°";
 const VALUE_LONG = "°§".repeat(20);
-_setRegistryForTest([{ name: "SEC_SHORT_ON_A_KEPT_LINE", value: VALUE_SHORT }, { name: "SEC_LONG", value: VALUE_LONG }, { name: "SEC", value: VALUE }, { name: "SEC_NL", value: VALUE_NL }, { name: "SEC_CRLF", value: VALUE_CRLF }, { name: "SEC_END_NL", value: VALUE_END_NL }, { name: "SEC_END_CRLF", value: VALUE_END_CRLF }]);
+_setRegistryForTest([{ name: "SEC_SHORT_ON_A_KEPT_LINE", value: VALUE_SHORT }, { name: "SEC_LONG", value: VALUE_LONG }, { name: "SEC", value: VALUE }, { name: "SEC_NL", value: VALUE_NL }, { name: "SEC_CRLF", value: VALUE_CRLF }, { name: "SEC_END_NL", value: VALUE_END_NL }, { name: "SEC_END_CRLF", value: VALUE_END_CRLF }, ...VALUE_END_WS.map(([name, value]) => ({ name, value }))]);
 
 // --- site 6: a task's tail over a ring the worker holds (exec, python_exec, a shell call's peek) ---
 
@@ -287,7 +289,7 @@ test("10: a value returned as an object, written as JSON, is cut off whole where
     assert.ok(!leaks(whole) && whole.includes("[REDACTED:SEC_NL]"), JSON.stringify(whole));
 });
 
-test("10: a registered value ending in a line break, at the end of the stdout, is kept whole and masked; nothing of the stdout is dropped", async () => {
+test("10: a registered value ending in a line break or other whitespace, at the end of the stdout, is kept whole and masked; nothing of the stdout is dropped", async () => {
     const cut = await cutSnapshot();
     const out = plainOut({ ok: true, stdout: `key ${VALUE_END_NL}`, value: 1 }, cut);
     assert.ok(!leaks(out), `the value is masked whole: ${JSON.stringify(out)}`);
@@ -296,6 +298,12 @@ test("10: a registered value ending in a line break, at the end of the stdout, i
     // that cut its CRLF off would leave all of it but those two characters unmasked.
     const crlf = plainOut({ ok: true, stdout: `key ${VALUE_END_CRLF}`, value: 1 }, cut);
     assert.ok(!leaks(crlf) && crlf.includes("[REDACTED:SEC_END_CRLF]"), `the CRLF-ended value is masked whole: ${JSON.stringify(crlf)}`);
+    // Ending in a space, a tab, a no-break space or a lone CR: nothing the formatter writes after the stdout completes
+    // the value, so any trim of the stdout's end leaves the rest of it unmasked.
+    for (const [name, value] of VALUE_END_WS) {
+        const ws = plainOut({ ok: true, stdout: `key ${value}`, value: 1 }, cut);
+        assert.ok(!leaks(ws) && ws.includes(`[REDACTED:${name}]`), `${name}: the value is masked whole: ${JSON.stringify(ws)}`);
+    }
     assert.ok(plainOut({ ok: true, stdout: "hello\n", value: 1 }, cut).startsWith("stdout:\nhello\n\n1\n"), "a stdout ending in a line break is followed by one blank line, as before");
     assert.ok(plainOut({ ok: true, stdout: "hello", value: 1 }, cut).startsWith("stdout:\nhello\n\n1\n"), "one not ending in one gets the break");
 });
