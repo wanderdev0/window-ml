@@ -16,7 +16,7 @@
  */
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { configureExtension, launchExtension, narrate, narrateDone, openRunInSidebar, waitForMl } from "./harness.mjs";
+import { configureExtension, launchExtension, narrate, narrateDone, openRunInSidebar, waitForMl, fillCodeMirror } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -77,7 +77,7 @@ try {
     }
     await frame.locator('[aria-label="Python bench"]').click();
     await frame.locator(".bench-code .cm-editor").waitFor({ timeout: 15000 });
-    await frame.locator(".bench-code .cm-content").fill(PY);
+    await fillCodeMirror(frame.locator(".bench-code .cm-content"), PY);
     await frame.locator(".bench-code .cm-content").press("Escape");
 
     // Settings replaces the view; Back returns to the run, the bench drawer with it.

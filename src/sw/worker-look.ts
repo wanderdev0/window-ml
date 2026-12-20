@@ -16,6 +16,7 @@ import { executeTool } from "../tools/tool-exec";
 import { envelopeFrom } from "../agent/run-delegation";
 import { onWorkerHost, workerVisionHost, type WorkerVisionHostOpts } from "./worker-vision-host";
 import { ensureRunState, spendDelta, workerSpend } from "./worker-tools";
+import { maskSource } from "./sw-scrub";
 
 /** The result for a look with no document to pin it to: the browser does not say which page the tab holds. */
 export const LOOK_NO_DOCUMENT = "Error: the browser does not say which page the tab holds now, so nothing was looked at. Look again.";
@@ -55,7 +56,8 @@ export async function runOnWorkerVision(runId: string, tabId: number, documentId
     const before = workerSpend(runId);
     const host = workerVisionHost(runId, tabId, documentId, opts);
     const tool = build(host);
-    const r = await onWorkerHost(host, () => executeTool(tool, args, ctx as ToolContext | undefined));
+    // The tool masks a reader's reply it quotes back (`ToolContext.mask`) before folding and cutting it.
+    const r = await onWorkerHost(host, () => executeTool(tool, args, { ...ctx, mask: maskSource } as ToolContext));
     done?.(typeof r === "string" ? r : null);
     const subUsage = spendDelta(before, workerSpend(runId));
     // A refused call is the host's fixed sentence, never what the body made of half an answer.

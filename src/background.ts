@@ -4,6 +4,7 @@
 // shared contract types.
 import { inTabOrder, pageHashFor, tabOriginOf, WORKER_RUN_REFUSED } from "./sw/page-session-map";
 import { mapPageEvent, pageSessionKey } from "./session/page-session-key";
+import { storedSessionOf } from "./session/stored-session-shape";
 import { HASH_RE } from "./contract/contract-run";
 import { PageGone, forgetPageBuilt, forgetPageBuiltTab, movePageBuiltTab, notePageBuilt, pageBuilder } from "./sw/page-route";
 import { dropAllLocalTools, localToolTexts } from "./sw/sw-local-tools";
@@ -1711,8 +1712,12 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         if (typeof hash !== "string" || !HASH_RE.test(hash)) { sendResponse({ error: SESSION_HASH_REFUSED }); return; }
         const key = storedSessionKey(sender, hash);
         if ("refused" in key) { sendResponse({ error: key.refused }); return; }
+        // The record is REBUILT from its own fields, each checked: a page never stores a key the worker reads back as
+        // its own (a chat's held files, its scrub line, its tool sequence), and a field that does not check refuses the save.
+        const shaped = storedSessionOf(hash, session);
+        if ("refused" in shaped) { sendResponse({ error: shaped.refused }); return; }
         key.key
-            .then((k) => saveChatSession(k, session))
+            .then((k) => saveChatSession(k, shaped.session))
             .then(() => sendResponse({ data: true }))
             .catch(err => sendResponse({ error: err.message }));
         return true;

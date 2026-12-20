@@ -45,8 +45,9 @@ export const SKIP_TYPES = new Set([
 // Public MlApi members the CONSOLE user has but the MODEL should NOT see in its doc — kept in the API, stripped
 // from agent_api_docs (they'd only spend tokens on things the agent never uses from exec): `step` (writing your
 // own tool loop is too complex to do on the fly), `ready` (a load-timing promise, user-only), `pythonExec`
-// (the model uses the `python_exec` TOOL, not this console method).
-export const AGENT_HIDDEN = new Set(["step", "ready", "pythonExec"]);
+// (the model uses the `python_exec` TOOL, not this console method), `offerTools` (a site's own script offers its tools
+// with it; no code a model writes has a use for it).
+export const AGENT_HIDDEN = new Set(["step", "ready", "pythonExec", "offerTools"]);
 
 // The framing the interface itself can't carry — what window.ml IS and where it
 // lives. Everything after this point is lifted from the source.
