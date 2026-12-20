@@ -844,6 +844,21 @@ export const senderOwnsRun = (sender: chrome.runtime.MessageSender, runId: strin
     ? sender.tab.id === runInboxes.get(runId)?.tabId
     : isExtensionSender(sender) && (chrome.runtime.id == null || sender.id === chrome.runtime.id);
 
+/**
+ * Whether a tab may answer for a run between its turns, when no inbox names its tab: the tab the run's record is on.
+ * The record's tab is the worker's own word: a browser restart files the run under {@link NO_TAB} (`hydratePersistedRuns`),
+ * a closed tab does too (`detachTabRuns`), and a move rewrites it; a run with no tab is answered by the extension's pages alone.
+ * @param sender the message's sender
+ * @param runId the run the message names
+ */
+export const senderHostsRunBetweenTurns = (sender: chrome.runtime.MessageSender, runId: unknown): boolean => {
+    // Redundant today: whenever an inbox and a record both exist they name one tab (a live move rekeys the inbox and calls
+    // `placeOnTab` together, move-run.ts; onReplaced and a tab's close move both), so `senderOwnsRun` already decides.
+    if (!sender.tab || typeof runId !== "string" || runInboxes.has(runId)) return false;
+    const tabId = bgRuns.get(runId)?.tabId;
+    return tabId !== undefined && !isNoTab(tabId) && tabId === sender.tab.id;
+};
+
 /** A tab Chrome has handed a NEW id (`chrome.tabs.onReplaced` — a discard restored, a prerender swapped in):
  *  move everything this module files under the old one, or the run it is hosting is orphaned under an id nothing
  *  will ever send again, and the restored page's CONTENT_READY finds nothing to re-adopt. The barrier is not

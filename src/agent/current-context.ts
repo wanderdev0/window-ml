@@ -243,7 +243,7 @@ export function logText(records: readonly CurrentLogRecord[]): string {
 /** Detail keys the model's view of a record leaves out, by `subsystem/kind`; the raw record (the Execution log panel, the
  *  export) keeps them. A stored task ask's `end` is its `taskEnd`, which reaches the card and the export only
  *  (docs/spec/ASYNC_CALLS.md, "The contract"). */
-const MODEL_WITHHELD: ReadonlyMap<string, readonly string[]> = new Map([["consent/task-ask", ["end"]]]);   // state: fixed
+const MODEL_WITHHELD: ReadonlyMap<string, readonly string[]> = new Map([["consent/task-ask", ["end", "ask"]]]);   // state: fixed
 
 /** Execution-log records as the model reads them in `ml.current.log`, oldest first: never `key`, `tab` or `origin`, nor a
  *  detail key {@link MODEL_WITHHELD} names. Also what the state inspector shows for `run.log`, so the panel draws the

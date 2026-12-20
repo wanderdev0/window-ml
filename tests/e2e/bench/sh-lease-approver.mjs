@@ -7,7 +7,7 @@
 /**
  * Whether the bench approves one gate from `__mlApprovals.list()`: only the own gate of a step whose tool is in `own`
  * (`exec` unless a task names more), never a nested ask raised under a running step (`askId`, which every ml.sh ask
- * carries as `tool: "sh"`), never any other tool.
+ * carries as `tool: "sh"`) or by a detached task (`task`, which carries `askId` too), never any other tool.
  * @param {{ tool?: unknown, askId?: unknown }} gate
  * @param {readonly string[]} [own] the step tools whose own gate is approved
  * @returns {boolean}

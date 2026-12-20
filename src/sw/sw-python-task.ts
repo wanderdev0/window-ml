@@ -160,7 +160,7 @@ export const rehydratePyTask: TaskRehydrator = (runId, row) => {
 export async function probePyCell(cell: string): Promise<{ outcome: TaskOutcome; lost: boolean } | null> {
     if (await tailPyCell(cell) !== null) return null;
     const held = await heldPyResult(cell);
-    return held === null ? { outcome: { status: "failed", result: null, text: PY_RESULT_LOST }, lost: true } : { outcome: plainPyOutcome(held), lost: false };
+    return held === null ? { outcome: { status: "failed", result: null, text: PY_RESULT_LOST }, lost: true } : { outcome: plainPyOutcome(held, (await cutSnapshot()) ?? undefined), lost: false };
 }
 
 /** What runs one leased cell. */
@@ -178,8 +178,8 @@ export interface LeasedCell<R> {
     detachedMaxMs?: number;
     /** The cell's run in the sandbox, already sent. */
     call: Promise<R>;
-    /** Stop live output reaching the step, once it has detached. */
-    onDetach?: () => void;
+    /** Told the task's id once it has detached: stop live output reaching the step, and mark the cell's wire client. */
+    onDetach?: (task: string) => void;
     /** The result as the task's outcome, through the tool's own formatter. */
     late: (r: R) => Promise<TaskOutcome>;
 }
@@ -223,7 +223,7 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
                 tailAbsent: "", settled,
             } });
             holdKernel(o.runId, task, settled);
-            o.onDetach?.();
+            o.onDetach?.(task);
             recordRunLog(o.runId, { subsystem: "python", kind: "detached", reason: o.expectMs !== null ? "expected" : "default", ms: leaseMs, detail: { ...(o.seq !== undefined ? { seq: o.seq } : {}), id: task, leaseMs, ...(o.expectMs !== null ? { expectMs: o.expectMs } : {}) } });
             const ring = await tailPyCell(o.cell).catch(() => null);
             const scrubbed = ring ? await forModel(pyTailText(ring, 20, OUTPUT_CAP.exec.default, (await cutSnapshot()) ?? undefined).text) : null;

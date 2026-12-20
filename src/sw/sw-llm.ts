@@ -14,6 +14,7 @@ import type { LoadedModel, ServerTool } from "../contract/contract-server";
 import type { LiveToolCall } from "../contract/contract-debug";
 import type { FetchLlmPayload } from "../contract/contract-messages";
 import { wireHint } from "../contract/contract-run";
+import { recordRunLog } from "./sw-run-log";
 import { DEFAULT_CONFIG, modelFilterAllows, protoMode } from "../contract/contract-config";
 import { generatesText, producesEmbeddings } from "../contract/contract-server";
 import { loadedFrom } from "../resource/resource-events";
@@ -336,9 +337,31 @@ function isHandedBack(format: ApiFormatHandler, data: any): boolean {
     return (!content || !content.trim()) && format.extractToolCalls(data).length > 0;
 }
 
+/**
+ * Keeps only the image entries a wire format can send: a string that starts with `data:` and has a comma. A stored
+ * session keeps a missing image as `null`, and a caller can pass anything; the formats and the vision check all read
+ * the list this returns, so none of them sees the rest. A message left with no images is plain text. Builds new
+ * messages (the caller's are untouched). A message that lost entries writes ONE run-log note (count and format, never
+ * the entries), keyed by the session hash in `session` (`wml-<hash>`); with no session hint there is no run to note.
+ */
+function onlyDataUrls(messages: NeutralMessage[], apiFormat: ApiFormat, session?: string): NeutralMessage[] {
+    const run = session?.startsWith("wml-") ? session.slice(4) : undefined;
+    return messages.map((m) => {
+        if (m.images === undefined) return m;
+        // A value that is not a list is dropped whole, counted as one entry.
+        const list: unknown[] = Array.isArray(m.images) ? m.images : [m.images];
+        const kept = Array.isArray(m.images) ? list.filter((u): u is string => typeof u === "string" && u.startsWith("data:") && u.includes(",")) : [];
+        const dropped = list.length - kept.length;
+        if (!dropped) return m;
+        if (run) recordRunLog(run, { level: "warn", subsystem: "llm", kind: "image-dropped", detail: { dropped, format: apiFormat === "ollama" ? "ollama" : "openai" } });
+        const { images: _images, ...rest } = m;
+        return kept.length ? { ...rest, images: kept } : rest;
+    });
+}
+
 // Messages arrive in a neutral shape: { role, content, images?, tool_calls?,
-// tool_call_id? } with images as full data URLs; each format converts them to
-// its wire representation. tool_calls are normalized as { id, name, arguments }.
+// tool_call_id? } with images as full data URLs (prepareRequest guarantees it: see
+// `onlyDataUrls`); each format converts them to its wire representation. tool_calls are normalized as { id, name, arguments }.
 const API_FORMATS: Record<ApiFormat, ApiFormatHandler> = {
     // chat/completions (OpenWebUI /api, or any OpenAI-compatible server)
     openai: {
@@ -769,7 +792,7 @@ export async function prepareRequest(payload: FetchLlmPayload, signal?: AbortSig
 
     // What the model is sent of the history: a tool call with no result after it (cut before it started, a resumed run's)
     // is left out, here where every request is built, so no caller can forget it (cut-call.ts).
-    const messages = sendable(payload.messages || []);
+    const messages = onlyDataUrls(sendable(payload.messages || []), config.apiFormat, payload.hint?.session);
     const hasImages = messages.some(m => m.images && m.images.length);
 
     // Fail fast with a clear error instead of sending images to a text-only

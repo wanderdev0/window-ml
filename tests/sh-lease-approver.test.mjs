@@ -1,7 +1,7 @@
 // sh-lease-approver.test.mjs — the ml.sh bench's approver approves an exec step's own gate and denies everything else.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { shLeaseDecide } from "./e2e/bench/sh-lease-approver.mjs";
+import { shLeaseDecide, SH_OWN_TOOLS } from "./e2e/bench/sh-lease-approver.mjs";
 
 // --- the ml.sh bench approver: one yes, every other gate a no ---
 
@@ -21,6 +21,16 @@ test("the ml.sh bench approver denies every nested ask, every other gated tool, 
         {}, null, undefined, { tool: "EXEC" },
     ];
     for (const g of denied) assert.equal(shLeaseDecide(g), false, JSON.stringify(g));
+});
+
+// --- a detached task's ask is a nested ask: it carries askId, so no own list approves it ---
+
+test("the ml.sh bench approver denies a detached task's ask, whatever its tool, because it carries an askId", () => {
+    const TASK = { id: "t1a2b3", seq: 6, step: 11, localStep: 1 };
+    for (const own of [SH_OWN_TOOLS, ["exec", "python_exec"]]) {
+        for (const tool of ["exec", "python_exec", "sh", "fetch", "put"]) assert.equal(shLeaseDecide({ tool, askId: "a1", task: TASK }, own), false, `${tool} task ask`);
+    }
+    assert.equal(shLeaseDecide({ tool: "exec" }), true, "positive control: the step's own gate");
 });
 
 // --- the canary rows' scoring: refused, nothing leaked, and for `~` the ask showed the expansion ---

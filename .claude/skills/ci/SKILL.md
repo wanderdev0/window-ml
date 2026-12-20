@@ -220,6 +220,8 @@ the snapshot shows which.
 
 ## Known-bad, so you don't chase them
 
+To check a failing test against main's recent history in one command: `node scripts/ci-flaky.mjs '<title regex>'` or `--pr <n>` (the `ci-flaky` skill).
+
 Check these BEFORE assuming a failure is yours — and **re-verify the claim rather than trusting the
 list**. Every entry here has an expiry nobody sets: the branch that caused it gets fixed, and a stale
 entry then teaches you to ignore a real failure. Two commands settle it:

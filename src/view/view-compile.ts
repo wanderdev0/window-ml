@@ -10,14 +10,13 @@ import { requiresOf, outlineOf } from "./view-outline";
 import { typeRefusal } from "./view-type";
 import { METHODS_BY_KIND, MUTATING_METHODS } from "../readonly-exec/policy";
 import {
-    VIEW_COMPONENTS, VIEW_LATER_COMPONENTS, VIEW_HTML_LATER, VIEW_HTML_EXCLUDED, VIEW_EXCLUDED_REASON, VIEW_REFUSED_ATTRS,
+    VIEW_COMPONENTS, VIEW_DOCUMENTED, VIEW_LATER_COMPONENTS, VIEW_HTML_LATER, VIEW_HTML_EXCLUDED, VIEW_EXCLUDED_REASON, VIEW_REFUSED_ATTRS,
     VIEW_MAX_CHARS, VIEW_MAX_DEPTH,
     type Chain, type ChainNeed, type ChainPart, type ChainUse, type ComponentSpec, type Level1, type ViewAttr,
     type ViewError, type ViewNode,
 } from "./view-node";
 
 const SHAPE = "write `({ data }) => ( ... )`";
-const SLICE6 = " (slice 6 draws it as COMPUTED)";
 
 /** Each method the readonly dialect runs on a JSON value (policy.ts, METHODS_BY_KIND: a string's, a number's, an array's,
  *  and `toString`), and what a view's refusal asks of its receiver: the one kind that has it, or any when both do
@@ -38,10 +37,10 @@ function methodRefusal(m: string): string {
     if (m === "reverse") return ".reverse is not in the view language; it reverses in place";
     if (MUTATING_METHODS.has(m)) return `.${m} is not in the view language; it changes the data in place`;
     if (/^toLocale/.test(m) || m === "localeCompare") return `.${m} is not in the view language; it depends on the machine's locale`;
-    if (m === "join") return `.join is not in the view language; iterate with <List>${SLICE6}`;
+    if (m === "join") return `.join is not in the view language; iterate with <List>`;
     return METHOD_NEEDS[m] === "scalar"
-        ? `.${m} is not in the view language; slots draw the value as stored${SLICE6}`
-        : `.${m} is not in the view language; a slot draws a value of the output${SLICE6}`;
+        ? `.${m} is not in the view language; slots draw the value as stored`
+        : `.${m} is not in the view language; a slot draws a value of the output`;
 }
 /** Bidi controls: in LITERAL text they would reorder what is drawn around them (the spec's class d). */
 const BIDI = /[؜‎‏‪-‮⁦-⁩]/;
@@ -105,15 +104,16 @@ class Checker {
 
     // --- elements ---
 
-    /** The spec of a tag name, or null after reporting why it is not in the slice-1 vocabulary. */
+    /** The spec of a tag name, or null after reporting why it is not in the view language. */
     tagSpec(n: PNode): ComponentSpec | null {
         const nm = n.name;
         if (nm.kind === "member") { this.err(nm, `<${nm.text}> is not in the view language; a tag is one plain name`, "member-tag"); return null; }
         if (nm.kind === "ns") { this.err(nm, `<${nm.text}> is not in the view language; a tag is one plain name`, "namespaced-tag"); return null; }
         const t: string = nm.text;
-        if (Object.hasOwn(VIEW_COMPONENTS, t)) return VIEW_COMPONENTS[t];
-        const list = Object.keys(VIEW_COMPONENTS).join(" ");
-        if (Object.hasOwn(VIEW_LATER_COMPONENTS, t)) { this.err(nm, `<${t}> comes with slice ${VIEW_LATER_COMPONENTS[t]}; slice 1 has ${list}`, `later:${t}`); return null; }
+        if (VIEW_DOCUMENTED.includes(t)) return VIEW_COMPONENTS[t];
+        const list = VIEW_DOCUMENTED.join(" ");
+        const later = `<${t}> is not in the view language; the components are ${list}`;
+        if (Object.hasOwn(VIEW_COMPONENTS, t) || Object.hasOwn(VIEW_LATER_COMPONENTS, t)) { this.err(nm, later, `later:${t}`); return null; }
         if (Object.hasOwn(VIEW_HTML_EXCLUDED, t)) {
             const cls = VIEW_HTML_EXCLUDED[t];
             this.err(nm, `<${t}> is not in the view language; ${VIEW_EXCLUDED_REASON[cls]}`, `html-${cls}:${t}`);
@@ -121,14 +121,14 @@ class Checker {
         }
         if (Object.hasOwn(VIEW_HTML_LATER, t)) {
             const alias = VIEW_HTML_LATER[t];
-            this.err(nm, alias ? `<${t}> is not in slice 1; write <${alias}>` : `<${t}> is not in slice 1; slice 1 has ${list}`, `html-later:${t}`);
+            this.err(nm, alias && VIEW_DOCUMENTED.includes(alias) ? `<${t}> is not in the view language; write <${alias}>` : later, `html-later:${t}`);
             return null;
         }
         const lower = t.toLowerCase();
-        const near = Object.keys(VIEW_COMPONENTS).find(c => c.toLowerCase() === lower)
+        const near = VIEW_DOCUMENTED.find(c => c.toLowerCase() === lower)
             ?? (Object.hasOwn(VIEW_HTML_LATER, lower) || Object.hasOwn(VIEW_HTML_EXCLUDED, lower) ? lower : undefined);
-        if (near) { this.err(nm, `unknown tag <${t}>; did you mean <${near}>? (slice 1 has ${list})`, `unknown:${t}`); return null; }
-        this.err(nm, `unknown component ${t} (slice 1 has ${list})`, `unknown:${t}`);
+        if (near) { this.err(nm, `unknown tag <${t}>; did you mean <${near}>? (the components are ${list})`, `unknown:${t}`); return null; }
+        this.err(nm, `unknown component ${t} (the components are ${list})`, `unknown:${t}`);
         return null;
     }
 
@@ -290,7 +290,7 @@ class Checker {
                 if (e.typeArgs) this.genericCall(e);
                 if (spec && !spec.iterates) {
                     this.err(e.callee.prop, tag === "Row"
-                        ? "iteration in <Row> comes with slice 3; iterate in a <Stack> or <List>"
+                        ? "iteration in <Row> is not in the view language; iterate in a <Stack> or <List>"
                         : `iteration stands in a <Stack> or <List>, not in <${tag}>`, "map-placement");
                 }
                 const m = this.map(e, scope, depth, rule === "items" ? "items" : rule === "blocks" ? "blocks" : null);
@@ -470,17 +470,17 @@ class Checker {
         switch (e.type) {
             case "Binary": {
                 const op: string = e.op;
-                if (op === "+" && (isText(e.left) || isText(e.right))) say(e, `concatenation is not in the view language; write the words as JSX text beside the slot${SLICE6}`, "concatenation");
-                else if (["+", "-", "*", "/", "%", "**"].includes(op)) say(e, `arithmetic is not in the view language; a slot draws one value; put the result in a tool's output${SLICE6}`, "arithmetic");
-                else if (op === "&&" || op === "||") say(e, `${op} is not in the view language; a view does not branch on data${SLICE6}`, op === "&&" ? "and" : "or");
+                if (op === "+" && (isText(e.left) || isText(e.right))) say(e, `concatenation is not in the view language; write the words as JSX text beside the slot`, "concatenation");
+                else if (["+", "-", "*", "/", "%", "**"].includes(op)) say(e, `arithmetic is not in the view language; a slot draws one value; put the result in a tool's output`, "arithmetic");
+                else if (op === "&&" || op === "||") say(e, `${op} is not in the view language; a view does not branch on data`, op === "&&" ? "and" : "or");
                 else if (op === "??") say(e, "a default value (??) is not in the view language; write data.x?.y to draw ABSENT where it is missing", "default-value");
-                else if (["===", "!==", "==", "!=", "<", ">", "<=", ">="].includes(op)) say(e, `a comparison is not in the view language; a view does not branch on data${SLICE6}`, "comparison");
+                else if (["===", "!==", "==", "!=", "<", ">", "<=", ">="].includes(op)) say(e, `a comparison is not in the view language; a view does not branch on data`, "comparison");
                 else say(e, `the operator ${op} is not in the view language; a slot draws one value`, `operator:${op}`);
                 this.collectAll(e, scope);
                 return;
             }
-            case "Cond": say(e, `a ternary is not in the view language; a view does not branch on data${SLICE6}`, "ternary"); this.collectAll(e, scope); return;
-            case "Tpl": say(e, `a template literal is not in the view language; write the words as JSX text beside the slot${SLICE6}`, "template-literal"); this.collectAll(e, scope); return;
+            case "Cond": say(e, `a ternary is not in the view language; a view does not branch on data`, "ternary"); this.collectAll(e, scope); return;
+            case "Tpl": say(e, `a template literal is not in the view language; write the words as JSX text beside the slot`, "template-literal"); this.collectAll(e, scope); return;
             case "TaggedTpl": say(e, "a tagged template is not in the view language", "tagged-template"); this.collectAll(e, scope); return;
             case "Call": this.refuseCall(e, scope); return;
             case "New": {
@@ -543,8 +543,8 @@ class Checker {
             return;
         }
         if (callee.type === "Ident" && /^use[A-Z]/.test(callee.name)) this.err(callee, `${callee.name} is not in the view language; a view is one expression with no state`, "hook");
-        else if (callee.type === "Ident") this.err(callee, `the function ${callee.name} is not in the view language; slice 1 has no functions`, `call:${callee.name}`);
-        else this.err(e, "a call is not in the view language; slice 1 has no functions", "call");
+        else if (callee.type === "Ident") this.err(callee, `the function ${callee.name} is not in the view language; a view calls no functions`, `call:${callee.name}`);
+        else this.err(e, "a call is not in the view language; a view calls no functions", "call");
         this.collectAll(e, scope);
     }
 

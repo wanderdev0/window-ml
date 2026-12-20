@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 
 const { checkTemplate } = await import("../src/view/view-compile.ts");
 const { VIEW_PARSED_BINARY_OPS, VIEW_PARSED_ASSIGN_OPS, VIEW_STATEMENT_WORDS } = await import("../src/view/view-parse.ts");
-const { VIEW_COMPONENTS, VIEW_LATER_COMPONENTS, VIEW_HTML_LATER, VIEW_HTML_EXCLUDED, VIEW_REFUSED_ATTRS } = await import("../src/view/view-node.ts");
+const { VIEW_COMPONENTS, VIEW_DOCUMENTED, VIEW_LATER_COMPONENTS, VIEW_HTML_LATER, VIEW_HTML_EXCLUDED, VIEW_REFUSED_ATTRS } = await import("../src/view/view-node.ts");
 const { METHODS_BY_KIND } = await import("../src/readonly-exec/policy.ts");
 
 /** The template must be refused, with an error whose construct key matches `key` (a string or a RegExp). */
@@ -109,7 +109,7 @@ const BY_NODE_TYPE = {
     JSXAttr: ["({ data }) => <Text title=\"x\">a</Text>", "attribute:title"],
     JSXExpr: [inStack("{data.a}"), "slot-in-block"],
     JSXSpreadChild: [slot("{...data.items}"), "spread-child"],
-    JSXStr: ['({ data }) => <Image src="https://a.example/p.png" />', "literal-src"],
+    JSXStr: ['({ data }) => <Link href="ftp://a.example/">a</Link>', "href-scheme"],
     JSXText: [inStack("loose text"), "text-in-block"],
     Unknown: ["({ data }) => <Text>a</Text>; ]]", "second-expression"],
 };
@@ -168,19 +168,18 @@ test("a template literal: with a substitution, with none, as an href, as a src, 
     refused(slot("{`${data.a} ${data.b}`}"), "template-literal");
     refused(slot("{`no substitution`}"), "template-literal");
     refused("({ data }) => <Link href={`https://a.example/${data.id}`}>x</Link>", "built-url");
-    refused("({ data }) => <Image src={`https://a.example/${data.id}.png`} />", "built-url");
     refused("({ data }) => <List>{data.x.map(i => <Li key={`k${i.id}`}>a</Li>)}</List>", "key");
 });
 
 test("dangerouslySetInnerHTML: on every component, with a chain or a literal", () => {
-    for (const c of Object.keys(VIEW_COMPONENTS)) {
+    for (const c of VIEW_DOCUMENTED) {
         refused(`({ data }) => <${c} dangerouslySetInnerHTML={{ __html: data.x }} />`, "attribute:dangerouslySetInnerHTML", c);
         refused(`({ data }) => <${c} dangerouslySetInnerHTML={{ __html: "<b>x</b>" }} />`, "attribute:dangerouslySetInnerHTML", c);
     }
 });
 
 test("an event handler attribute: on every component, in any case, with any value", () => {
-    for (const c of Object.keys(VIEW_COMPONENTS)) {
+    for (const c of VIEW_DOCUMENTED) {
         for (const a of ["onClick", "onclick", "onMouseOver", "onLoad", "onError", "onFocus"]) {
             refused(`({ data }) => <${c} ${a}={data.f} />`, "event-handler", `${c} ${a}`);
             refused(`({ data }) => <${c} ${a}="alert(1)" />`, "event-handler", `${c} ${a} string`);
@@ -243,7 +242,7 @@ test("each method the readonly dialect runs on a JSON value is refused by its ow
         const text = r.errors.find(e => e.construct === m).text;
         if (MUTATING_METHODS.has(m)) assert.match(text, /in place$/, m);
         else if (/^toLocale|^localeCompare$/.test(m)) assert.match(text, /the machine's locale$/, m);
-        else { assert.match(text, / \(slice 6 draws it as COMPUTED\)$/, m); slice6++; }
+        else { assert.match(text, /^\.\w+ is not in the view language; (slots draw the value as stored|a slot draws a value of the output|iterate with <List>)$/, m); slice6++; }
     }
     assert.ok(slice6 > 40, `most dialect methods get the slice-6 reason (${slice6})`);
     // the names both a string and an array have read the receiver as either
@@ -325,8 +324,7 @@ const ERASED_ROWS = [
     ["({ data }) => <List>{data.items.map(i => (<Li>{(i).name}</Li>))}</List>", "({ data }) => <List>{data.items.map(i => <Li>{i.name}</Li>)}</List>"],
     ["({ data }) => <Stack><Link href={(data).url}>x</Link></Stack>", "({ data }) => <Stack><Link href={data.url}>x</Link></Stack>"],
     ["({ data }) => <Stack><Link href={(data.url)}>x</Link></Stack>", "({ data }) => <Stack><Link href={data.url}>x</Link></Stack>"],
-    ["({ data }) => <Image src={(data).img} />", "({ data }) => <Image src={data.img} />"],
-    ["({ data }) => <Image src={(data.img as string)} />", "({ data }) => <Image src={data.img} />"],
+    ["({ data }) => <Stack><Link href={(data.img as string)}>x</Link></Stack>", "({ data }) => <Stack><Link href={data.img}>x</Link></Stack>"],
     ["({ data }) => <List>{((data).items as Item[]).map(i => <Li>{i.name}</Li>)}</List>", "({ data }) => <List>{data.items.map(i => <Li>{i.name}</Li>)}</List>"],
     ["({ data }) => <Text>{(data as any as Foo).x}</Text>", "({ data }) => <Text>{data.x}</Text>"],
     ["({ data }) => <Text>{(data.x satisfies string)}</Text>", "({ data }) => <Text>{data.x}</Text>"],
@@ -396,8 +394,7 @@ test("erasing never admits what it holds: each construct inside parentheses, as 
     refused(slot("{(window).x}"), "free-name:window");
     refused(slot("{(this).x}"), "free-name:this");
     refused(`({ data }) => <Stack><Link href={(data.u + "x")}>a</Link></Stack>`, "built-url");
-    refused(`({ data }) => <Image src={("https://a.example/a.png")} />`, /literal-src|string-literal/);
-    refused(`({ data }) => <Image src={data.p} alt={(data.a)} />`, "slot-in-alt");
+    refused(`({ data }) => <Link href={("https://a.example/a.png")}>a</Link>`, /braced-href|string-literal/);
 });
 
 test("an optional link closed by parentheses with more links after it is refused (TSX throws where it is missing)", () => {
@@ -454,7 +451,7 @@ test("a call is refused wherever it stands unless it is a plain .map on a chain 
     const calls = ["data.a.toFixed(2)", "f()", "data.f()", "(data.f)()", "data.a.map", "data.a?.map(i => <Li>{i}</Li>)", "data[\"map\"](i => <Li>{i}</Li>)", "data.a.toFixed!(2)", "(data.a.toFixed)(2)"];
     const where = [
         c => slot(`{${c}}`), c => slot(`{(${c})}`), c => slot(`{${c} as string}`), c => slot(`{(${c})!}`), c => slot(`{${c}.x}`), c => slot(`{(${c}).x}`),
-        c => `({ data }) => <Stack><Link href={${c}}>a</Link></Stack>`, c => `({ data }) => <Image src={${c}} />`,
+        c => `({ data }) => <Stack><Link href={${c}}>a</Link></Stack>`, c => `({ data }) => <Link href={${c}}>a</Link>`,
         c => `({ data }) => <List>{data.items.map(i => <Li key={${c}}>{i}</Li>)}</List>`,
         c => `({ data }) => <List>{(${c}).map(i => <Li>{i}</Li>)}</List>`,
     ];
@@ -525,7 +522,6 @@ test(".map: placement, the callee, the callback and the body, each refused form 
         const wrapClose = c === "Li" ? "</Li></List>" : `</${c}>`;
         refused(`({ data }) => ${wrapOpen}{data.a.map(i => <Text>{i}</Text>)}${wrapClose}`, "map-placement", c);
     }
-    refused("({ data }) => <Stack><Image src={data.p}>{data.a.map(i => <Text>{i}</Text>)}</Image></Stack>", /map-placement|image-children/);
     refused("({ data }) => <List>{data.a?.map(i => <Li>{i}</Li>)}</List>", "optional-map");
     refused("({ data }) => <List>{data.x?.a.map(i => <Li>{i}</Li>)}</List>", "optional-map");
     refused("({ data }) => <List>{data?.items.map(i => <Li>{i}</Li>)}</List>", "optional-map");
@@ -556,13 +552,12 @@ test("child fit: every slice-1 parent against every kind of child, as the spec s
         string: `{"words"}`,
         Stack: "<Stack><Text>a</Text></Stack>", Row: "<Row><Text>a</Text></Row>", Text: "<Text>a</Text>",
         List: "<List><Li>a</Li></List>", Li: "<Li>a</Li>", Link: '<Link href="https://a.example/">a</Link>',
-        Image: "<Image src={data.p} />",
         map: "{data.items.map(i => <Li>{i}</Li>)}",
         mapText: "{data.items.map(i => <Text>{i}</Text>)}",
     };
     // What each parent admits, written out from the spec ("The component vocabulary", "Slices" row 1, rulings A and C),
     // never derived from VIEW_COMPONENTS: a table that restated the code would pass whatever the code did.
-    const blocks = ["Stack", "Row", "Text", "List", "Link", "Image"];
+    const blocks = ["Stack", "Row", "Text", "List", "Link"];
     const ADMITS = {
         Stack: [...blocks, "mapText"],
         Row: [...blocks],
@@ -571,10 +566,9 @@ test("child fit: every slice-1 parent against every kind of child, as the spec s
         Text: ["text", "slot", "string", "Link"],
         Li: ["text", "slot", "string", "Link"],
         Link: ["text", "slot", "string"],
-        Image: [],
     };
-    assert.deepEqual(Object.keys(ADMITS).sort(), Object.keys(VIEW_COMPONENTS).sort(), "one row per component");
-    const open = (p) => p === "Link" ? '<Link href="https://a.example/">' : p === "Image" ? "<Image src={data.p}>" : `<${p}>`;
+    assert.deepEqual(Object.keys(ADMITS).sort(), [...VIEW_DOCUMENTED].sort(), "one row per documented component");
+    const open = (p) => p === "Link" ? '<Link href="https://a.example/">' : `<${p}>`;
     for (const [parent, admits] of Object.entries(ADMITS)) {
         for (const [kind, child] of Object.entries(CHILD)) {
             const inner = `${open(parent)}${child}</${parent}>`;
@@ -605,7 +599,7 @@ test("an inline Link stands in Text and Li, among text and slots, in any positio
     refused('({ data }) => <Stack><Text>a<Link href={data.u}>b<Link href={data.v}>c</Link></Link></Text></Stack>', "link-in-link");
     assert.match(refused("({ data }) => <Stack><Text>a <Text>b</Text></Text></Stack>", "element-in-text").errors[0].text, /^<Text> holds text, slots and <Link> only; put <Text> beside it/);
     assert.match(refused('({ data }) => <Stack><Link href={data.u}><Text>b</Text></Link></Stack>', "element-in-text").errors[0].text, /^<Link> holds text and slots only; put <Text> beside it/);
-    for (const c of ["Stack", "Row", "List", "Image"]) refused(`({ data }) => <Stack><Text>a <${c} /></Text></Stack>`, "element-in-text", c);
+    for (const c of ["Stack", "Row", "List"]) refused(`({ data }) => <Stack><Text>a <${c} /></Text></Stack>`, "element-in-text", c);
     refused("({ data }) => <Stack><Text>a <Bogus /></Text></Stack>", "unknown:Bogus");
     refused('({ data }) => <Stack><Text>a <A.Link href="https://a.example/">b</A.Link></Text></Stack>', "member-tag");
 });
@@ -626,7 +620,7 @@ test("an element in a text-bearing component, Li outside a List, text or a slot 
 // --- attributes: every refused attribute on every component, and the attribute matrix ---
 
 test("every refused attribute (style, className, class, id, dir, hidden, dangerouslySetInnerHTML) on every component", () => {
-    for (const c of Object.keys(VIEW_COMPONENTS)) {
+    for (const c of VIEW_DOCUMENTED) {
         for (const a of Object.keys(VIEW_REFUSED_ATTRS)) {
             refused(`({ data }) => <${c} ${a}="x" />`, `attribute:${a}`, `${c} ${a}=""`);
             refused(`({ data }) => <${c} ${a}={data.x} />`, `attribute:${a}`, `${c} ${a}={}`);
@@ -636,7 +630,7 @@ test("every refused attribute (style, className, class, id, dir, hidden, dangero
 });
 
 test("attributes no component takes, and namespaced attributes", () => {
-    for (const c of Object.keys(VIEW_COMPONENTS)) {
+    for (const c of VIEW_DOCUMENTED) {
         refused(`({ data }) => <${c} title="x" />`, "attribute:title", c);
         refused(`({ data }) => <${c} aria-label="x" />`, "attribute:aria-label", c);
         refused(`({ data }) => <${c} xlink:href="https://a.example/" />`, "namespaced-attribute", c);
@@ -644,7 +638,6 @@ test("attributes no component takes, and namespaced attributes", () => {
     refused('({ data }) => <Text href="https://a.example/">a</Text>', "attribute:href");
     refused("({ data }) => <Link src={data.p} href={data.u}>a</Link>", "attribute:src");
     refused('({ data }) => <Link href={data.u} target="_blank">a</Link>', "attribute:target");
-    refused('({ data }) => <Image src={data.p} width="10" />', "attribute:width");
     refused("({ data }) => <Text key={1} key={2}>a</Text>", /duplicate-attribute|key/);
     refused("({ data }) => <Link href={data.a} href={data.b}>a</Link>", "duplicate-attribute");
 });
@@ -667,22 +660,12 @@ test("href: a chain or one http(s) string; every other form refused", () => {
     refused("({ data }) => <Link href=<Text>a</Text>>a</Link>", "element-attribute");
 });
 
-test("src: a chain only; a literal src is a URL the model wrote, so it is refused (the coordinator's ruling, 2026-12-05)", () => {
-    accepted("({ data }) => <Image src={data.p} />");
-    for (const u of ["https://a.example/p.png", "data:image/png;base64,AAAA", "x.png", ""])
-        refused(`({ data }) => <Image src="${u}" />`, "literal-src", u);
-    refused(`({ data }) => <Image src={"https://a.example/p.png"} />`, "literal-src");
-    refused("({ data }) => <Image src={`https://a.example/${data.id}`} />", "built-url");
-    refused(`({ data }) => <Image src={data.host + data.path} />`, "built-url");
-    refused("({ data }) => <Image />", "missing:src");
-    refused("({ data }) => <Image alt=\"x\" />", "missing:src");
-});
-
-test("alt: a LITERAL string only; a slot stands only where text is drawn", () => {
-    accepted('({ data }) => <Image src={data.p} alt="x" />');
-    refused("({ data }) => <Image src={data.p} alt={data.x} />", "slot-in-alt");
-    refused(`({ data }) => <Image src={data.p} alt={"x"} />`, "slot-in-alt");
-    refused("({ data }) => <Image src={data.p} alt={`x`} />", "slot-in-alt");
+test("Image has a spec for the renderer and old records but no doc, so it never compiles: every form takes the one refusal", () => {
+    const text = `<Image> is not in the view language; the components are ${VIEW_DOCUMENTED.join(" ")}`;
+    for (const src of ['<Image src={data.p} />', '<Image src={data.p} alt="x" />', '<Image src="https://a.example/p.png" />', "<Image />", '<Image alt="x" />', "<Image src={data.p}>x</Image>"]) {
+        const r = refused(`({ data }) => <Stack>${src}</Stack>`, "later:Image", src);
+        assert.equal(r.errors[0].text, text, src);
+    }
 });
 
 test("key: a string, a chain or the index parameter; anything else refused", () => {
@@ -711,19 +694,20 @@ test("every excluded HTML element is refused in every slice, with its class's re
 });
 
 test("every HTML element of slice 2a is refused in slice 1, naming the slice-1 component where there is one", () => {
-    const ALIAS = { p: "Text", ul: "List", li: "Li", a: "Link", img: "Image" };
+    const ALIAS = { p: "Text", ul: "List", li: "Li", a: "Link" }; // img's alias Image is not documented: form 3
     for (const tag of Object.keys(VIEW_HTML_LATER)) {
         const r = refused(`({ data }) => <Stack><${tag}>x</${tag}></Stack>`, `html-later:${tag}`, tag);
-        if (ALIAS[tag]) assert.match(r.errors[0].text, new RegExp(`write <${ALIAS[tag]}>`), tag);
+        if (ALIAS[tag]) assert.equal(r.errors[0].text, `<${tag}> is not in the view language; write <${ALIAS[tag]}>`, tag);
+        else assert.equal(r.errors[0].text, `<${tag}> is not in the view language; the components are ${VIEW_DOCUMENTED.join(" ")}`, tag);
     }
     const SPEC_LIST = "div span p h1 h2 h3 h4 h5 h6 ul ol li dl dt dd table thead tbody tfoot tr th td caption blockquote pre code strong em b i u s small sub sup br hr a img details summary";
     assert.deepEqual(Object.keys(VIEW_HTML_LATER).sort(), SPEC_LIST.split(" ").sort(), "the spec's admitted list, word for word");
 });
 
-test("every component of a later slice is refused, naming its slice", () => {
-    for (const [c, sl] of Object.entries(VIEW_LATER_COMPONENTS)) {
+test("every component not in the language is refused with the documented list", () => {
+    for (const c of Object.keys(VIEW_LATER_COMPONENTS)) {
         const r = refused(`({ data }) => <Stack><${c}>x</${c}></Stack>`, `later:${c}`, c);
-        assert.match(r.errors[0].text, new RegExp(`slice ${sl}`));
+        assert.equal(r.errors[0].text, `<${c}> is not in the view language; the components are ${VIEW_DOCUMENTED.join(" ")}`);
     }
 });
 
@@ -754,7 +738,6 @@ test("ruling A's bound: a plain string literal is admitted only as a text-bearin
     refused(slot(`{data.a ?? "x"}`), "default-value");
     refused(inStack(`{" "}`), "text-in-block");
     refused(`({ data }) => <Link href={"https://a.example/"}>a</Link>`, "braced-href");
-    refused(`({ data }) => <Image src={"https://a.example/a.png"} />`, "literal-src");
     refused(slot(`{"a", "b"}`), "comma");
 });
 
@@ -766,7 +749,7 @@ test("a bidi control character is refused in JSX text, a string literal, an enti
         refused(slot(`a${ch}b`), "bidi", `text U+${hex}`);
         refused(slot(`{"a${ch}b"}`), "bidi", `string U+${hex}`);
         refused(slot(`a&#x${hex};b`), "bidi", `entity U+${hex}`);
-        refused(`({ data }) => <Image src={data.p} alt="a${ch}b" />`, "bidi", `alt U+${hex}`);
+        refused(`({ data }) => <Link href="a${ch}b">a</Link>`, "bidi", `alt U+${hex}`);
     }
 });
 
@@ -774,7 +757,7 @@ test("an unknown named entity is refused (TSX would decode it; we would not), an
     refused(slot("&notanentity;"), "syntax");
     refused(slot("a > b"), "syntax");
     refused(slot("a } b"), "syntax");
-    refused('({ data }) => <Image src={data.p} alt="&bogus;" />', "syntax");
+    refused('({ data }) => <Link href="&bogus;">a</Link>', "syntax");
 });
 
 test("an entity named like an Object.prototype member is an unknown entity, not a crash or the depth cap", () => {
@@ -791,7 +774,7 @@ test("a character reference to a lone surrogate is refused, at both ends of the 
         const r = refused(slot(`a${ref}b`), "syntax", ref);
         assert.match(r.errors[0].text, /lone surrogate/, ref);
     }
-    refused('({ data }) => <Image src={data.p} alt="a&#xD800;b" />', "syntax");
+    refused('({ data }) => <Link href="a&#xD800;b">a</Link>', "syntax");
     accepted(slot("&#xD7FF;&#xE000;&#x1F600;"));
     for (const ref of ["&#1114112;", "&#x110000;", "&#xFFFFFFFF;"]) assert.match(refused(slot(`a${ref}b`), "syntax", ref).errors[0].text, /past U\+10FFFF/, ref);
 });
@@ -836,7 +819,6 @@ test("spans: each kind of node an error names spans exactly that node", () => {
     assert.equal(at(slot("{(data.x + 1)}"), "arithmetic"), "data.x + 1");
     assert.equal(at(slot("{data[k]}"), "computed-member"), "k");
     assert.equal(at(slot("{window}"), "free-name:window"), "window");
-    assert.equal(at(`({ data }) => <Stack><Image src={data.p} alt="x"><Text>a</Text></Image></Stack>`, "image-children"), "<Text>a</Text>");
     assert.equal(at(`({ data }) => <Stack style={{ a: 1 }}><Text>a</Text></Stack>`, "attribute:style"), "style");
     assert.equal(at(`({ data }) => <Stack><Text>{data.a}</Text></Stack>; <Text>b</Text>`, "second-expression"), "<Text>b</Text>");
     assert.equal(at("const x = 1", "statement:const"), "const");
@@ -875,12 +857,10 @@ const CARRIERS = {
     "element-attribute": `({ data }) => <Link href=${W}>a</Link>`,
     "key": `({ data }) => <List>{data.xs.map(x => <Li key={${W}}>{x.a}</Li>)}</List>`,
     "built-url": `({ data }) => <Link href={"https://a.example/" + ${W}}>a</Link>`,
-    "slot-in-alt": `({ data }) => <Image src={data.p} alt={[${W}]} />`,
     "map-callback": inStack(`{data.xs.map(${W})}`), "map-body": inStack(`{data.xs.map(x => [${W}])}`),
     "optional-map": inStack(`{data?.xs.map(x => ${W})}`), "shadow-data": inStack(`{data.xs.map(data => ${W})}`),
     "list-child": `({ data }) => <List><Stack>${W}</Stack></List>`, "li-outside-list": `({ data }) => <Stack><Li>${W}</Li></Stack>`,
     "link-in-link": `({ data }) => <Link href="https://a.example"><Link href="https://b.example">${W}</Link></Link>`, "element-in-text": T(`<Stack>${W}</Stack>`),
-    "image-children": `({ data }) => <Image src={data.p} alt="a">${W}</Image>`,
     "html-a": `({ data }) => <script>${W}</script>`, "html-b": `({ data }) => <svg>${W}</svg>`,
     "html-c": `({ data }) => <template>${W}</template>`, "html-d": `({ data }) => <bdo>${W}</bdo>`,
     "html-later": `({ data }) => <div>${W}</div>`, "later": `({ data }) => <Table>${W}</Table>`,
@@ -902,7 +882,7 @@ const LEAVES = {
     "type": "a type holds no expression", "number-literal": "a leaf", "string-literal": "a leaf", "regex": "a leaf",
     "bidi": "a leaf", "escaped-name": "a leaf", "free-name": "a leaf", "index-outside-key": "a leaf",
     "paren-ends-optional": "a chain of names", "missing": "an absent value", "braced-href": "a string",
-    "literal-src": "a string", "href-scheme": "a string", "shape-conflict": "between two chains",
+    "href-scheme": "a string", "shape-conflict": "between two chains",
 };
 
 test("one pass: an unknown tag behind every refused construct is reported in the same compile, in source order", () => {
@@ -1137,12 +1117,11 @@ test("the type-list reader lets an error that is not its own through: a run nest
 });
 
 test("an attribute named like an Object.prototype member is one no component takes, on every component", () => {
-    const open = { Link: ' href="https://a.example/"', Image: " src={data.p}" };
+    const open = { Link: ' href="https://a.example/"' };
     const wrap = (c, attr) => c === "Li" ? `({ data }) => <List><Li${attr}>a</Li></List>`
-        : c === "Image" ? `({ data }) => <Image${open[c]}${attr} />`
-            : `({ data }) => <${c}${open[c] ?? ""}${attr}>${c === "Text" || c === "Link" ? "a" : "<Text>a</Text>"}</${c}>`;
+        : `({ data }) => <${c}${open[c] ?? ""}${attr}>${c === "Text" || c === "Link" ? "a" : "<Text>a</Text>"}</${c}>`;
     for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf", "isPrototypeOf"])
-        for (const c of Object.keys(VIEW_COMPONENTS))
+        for (const c of VIEW_DOCUMENTED)
             for (const v of ["={data.x}", '="a"']) {
                 const r = refused(wrap(c, ` ${name}${v}`), `attribute:${name}`, `<${c} ${name}${v}>`);
                 assert.match(r.errors.find(e => e.construct === `attribute:${name}`).text, new RegExp(`^<${c}> takes no attribute ${name}( \\(it takes [a-z, ]+\\))?$`));
@@ -1174,4 +1153,94 @@ test("each place the check erases is checked through it: return types, a type's 
     // a chain inside a refused construct is read through erased syntax between its links
     for (const s of ["(data.a)!.b + 1", "(data.a as any).b + 1"])
         assert.ok(refused(slot(`{${s}}`), "arithmetic").chains.some(c => c.chain.text === "data.a.b"), s);
+});
+
+// --- the errors a model reads: the documented components, no slice numbers ---
+
+/** One template for each construct that produces an error text a model reads, sorted by what it exercises. */
+const MODEL_READ = [
+    "({ data }) => <Stack><Marquee /></Stack>",
+    "({ data }) => <Stack><text>a</text></Stack>",
+    "({ data }) => <Stack><TABLE /></Stack>",
+    "({ data }) => <Stack><Table /></Stack>",
+    "({ data }) => <Stack><Image src={data.u} alt=\"x\" /></Stack>",
+    "({ data }) => <Stack><img src={data.u} /></Stack>",
+    "({ data }) => <Stack><p>a</p></Stack>",
+    "({ data }) => <Stack><ul><li>a</li></ul></Stack>",
+    "({ data }) => <Stack><a href=\"https://a.example/\">a</a></Stack>",
+    "({ data }) => <Stack><div>a</div></Stack>",
+    "({ data }) => <Row>{data.a.map(i => <Text>{i}</Text>)}</Row>",
+    "({ data }) => <Text>{data.a.map(i => <Text>{i}</Text>)}</Text>",
+    "({ data }) => <Text>{f(data.a)}</Text>",
+    "({ data }) => <Text>{data.f()(1)}</Text>",
+    "({ data }) => <Text>{data.a.toFixed(2)}</Text>",
+    "({ data }) => <Text>{data.a.join(\", \")}</Text>",
+    "({ data }) => <Text>{data.a.trim()}</Text>",
+    "({ data }) => <Text>{data.a + data.b}</Text>",
+    "({ data }) => <Text>{data.a && data.b}</Text>",
+    "({ data }) => <Text>{data.a ? 1 : 2}</Text>",
+    "({ data }) => <Text>{data.a === 1}</Text>",
+    "({ data }) => <Text>{`a${data.a}`}</Text>",
+    "({ data }) => <Text>{useState(1)}</Text>",
+    "({ data }) => <Text>{data.a.sort()}</Text>",
+    "({ data }) => <Text>{data.a.slice(1)}</Text>",
+];
+
+test("no error text a model reads names a slice", () => {
+    for (const src of MODEL_READ) {
+        const r = checkTemplate(src);
+        assert.ok(r.errors.length > 0, src);
+        // a method named `.slice` is the method, not a slice number
+        for (const e of r.errors) assert.ok(!/slice/i.test(e.text.replace(/\.slice\b/g, "")), `${src}: ${e.text}`);
+    }
+    for (const m of new Set([...METHODS_BY_KIND.string, ...METHODS_BY_KIND.number, ...METHODS_BY_KIND.array, "toString", "toSorted"])) {
+        if (m === "map") continue;
+        for (const e of checkTemplate(slot(`{data.x.${m}()}`)).errors) assert.ok(!/slice/i.test(e.text.replace(/\.slice\b/g, "")), `${m}: ${e.text}`);
+    }
+});
+
+test("the components an error lists are generated from VIEW_DOCUMENTED, and each has a docs section", async () => {
+    const { viewComponentSections } = await import("../src/tools/api-docs-tool.ts");
+    const sections = viewComponentSections(n => n === "compile_view").map(s => s.name);
+    const list = VIEW_DOCUMENTED.join(" ");
+    let listed = 0;
+    for (const src of MODEL_READ) for (const e of checkTemplate(src).errors) {
+        const m = /the components are ([A-Za-z ]+?)\)?$/.exec(e.text);
+        if (!m) continue;
+        listed++;
+        assert.equal(m[1], list, `${src}: ${e.text}`);
+        for (const name of m[1].split(" ")) {
+            assert.ok(VIEW_DOCUMENTED.includes(name), name);
+            assert.ok(sections.includes(`View component ${name}`), `${name} has a docs section`);
+        }
+    }
+    assert.ok(listed >= 6, `list-bearing errors seen: ${listed}`);
+    assert.equal(list, "Stack Row Text List Li Link");
+});
+
+test("the refusal texts, one form each", () => {
+    const list = VIEW_DOCUMENTED.join(" ");
+    const text = (src) => checkTemplate(src).errors[0].text;
+    assert.equal(text("({ data }) => <Stack><Marquee /></Stack>"), `unknown component Marquee (the components are ${list})`);
+    assert.equal(text("({ data }) => <Stack><text>a</text></Stack>"), `unknown tag <text>; did you mean <Text>? (the components are ${list})`);
+    assert.equal(text("({ data }) => <Stack><Table /></Stack>"), `<Table> is not in the view language; the components are ${list}`);
+    assert.equal(text("({ data }) => <Stack><p>a</p></Stack>"), "<p> is not in the view language; write <Text>");
+    assert.equal(text("({ data }) => <Row>{data.a.map(i => <Text>{i}</Text>)}</Row>"), "iteration in <Row> is not in the view language; iterate in a <Stack> or <List>");
+    assert.equal(text("({ data }) => <Text>{f(data.a)}</Text>"), "the function f is not in the view language; a view calls no functions");
+    assert.equal(text("({ data }) => <Text>{data.f()(1)}</Text>"), "a call is not in the view language; a view calls no functions");
+});
+
+test("Image is refused with the one form, as <Image> and as <img>", () => {
+    const form = `is not in the view language; the components are ${VIEW_DOCUMENTED.join(" ")}`;
+    assert.equal(checkTemplate('({ data }) => <Image src={data.u} alt="x" />').errors[0].text, `<Image> ${form}`);
+    assert.equal(checkTemplate("({ data }) => <img src={data.u} />").errors[0].text, `<img> ${form}`);
+});
+
+test("a near-miss suggests only a documented component: <IMAGE /> and <image /> are unknown, with no suggestion of Image", () => {
+    const list = `(the components are ${VIEW_DOCUMENTED.join(" ")})`;
+    for (const t of ["IMAGE", "image"]) {
+        const [e] = checkTemplate(`({ data }) => <Stack><${t} /></Stack>`).errors;
+        assert.equal(e.text, `unknown component ${t} ${list}`, t);
+        assert.ok(!e.text.includes("did you mean"), `${t} is pointed at a component the next compile refuses`);
+    }
 });

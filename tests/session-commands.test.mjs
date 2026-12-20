@@ -486,6 +486,30 @@ test("a message to a worker-hosted chat is its next turn, never a relay to a tab
     assert.equal(w.named("steer").length, 0);
 });
 
+test("only a key that STARTS with the page prefix is a page's session: one holding it later is still the worker's chat, in memory or by its row", async () => {
+    for (const hash of ["c0pg_ffe", "pg", "xpg_", "Pg_0001"]) {
+        const held = world({ hostsChat: () => true });
+        held.index.ingest(chatStart(hash), { trusted: true });
+        assert.deepEqual(await held.run({ type: "session.send", session: sid(hash), text: "and then?" }), { ok: true, data: { mode: "turn" } }, `${hash}, held in memory`);
+        assert.equal(held.named("sendChat")[0][1], hash);
+        const byRow = world();
+        byRow.index.ingest(chatStart(hash), { trusted: true });
+        assert.deepEqual(await byRow.run({ type: "session.model", session: sid(hash), model: "m2" }), { ok: true, data: { model: "m2", applies: "next-turn" } }, `${hash}, by its row after an eviction`);
+        assert.equal(byRow.named("setRunModel").length, 0);
+    }
+});
+
+test("a page's session is never the worker's chat even when memory reports holding it: send and model take the page's paths", async () => {
+    const hash = "pg_0123456789abcdefABCDEF_-0123456789abcdefA";
+    const w = world({ hostsChat: () => true });
+    w.index.ingest(chatStart(hash), { trusted: true });
+    await w.run({ type: "session.send", session: sid(hash), text: "and then?" });
+    assert.deepEqual(await w.run({ type: "session.model", session: sid(hash), model: "m2" }), { ok: false, error: { code: "unsupported", message: "this session's model belongs to the page that runs it" } });
+    assert.equal(w.named("sendChat").length, 0, "the message is not the worker chat's turn");
+    assert.equal(w.named("setChatModel").length, 0, "nor is the model the worker chat's");
+    assert.equal(w.named("setRunModel").length, 1);
+});
+
 test("a message to a chat that is still answering is a conflict, and a forgotten one is not-found", async () => {
     const busy = world({ hostsChat: () => true, sendChat: async () => "busy" });
     busy.index.ingest(chatStart("c0ffee02"), { trusted: true });

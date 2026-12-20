@@ -49,6 +49,9 @@ export interface EnvSection {
     /** What it holds, in a few words, printed beside its name in the default view (`"My source" (your source commit)`):
      *  kept with the section, so a section left out (an empty body) or added never shifts another's gloss. */
     gloss: string;
+    /** Served by a search but left out of the default view's list: a family the model is pointed at by one search term
+     *  elsewhere (the `View component` sections, from compile_view's reference), which would cost every run a line each. */
+    unlisted?: boolean;
 }
 
 /** What the `agent_api_docs` tool accepts. None set → the default MlApi + index view. */
@@ -246,7 +249,7 @@ const defaultView = (parts: ApiDocsParts, env: EnvSection[], seen?: Set<string>)
         const { signature, summary } = gist(m);
         lines.push(`- \`${signature}\`${summary ? `: ${summary}` : ""}`);
     }
-    const more = searchable(parts, env).map(e => `"${e.name}" (${e.gloss})`);
+    const more = searchable(parts, env).filter(e => !e.unlisted).map(e => `"${e.name}" (${e.gloss})`);
     const index = [
         "## Going deeper",
         "",

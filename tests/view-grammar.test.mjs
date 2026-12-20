@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 
 const { checkTemplate } = await import("../src/view/view-compile.ts");
 const { formatErrors, formatKeyList, formatKeyName } = await import("../src/view/view-outline.ts");
-const { VIEW_MAX_CHARS, VIEW_MAX_DEPTH, VIEW_MAX_ERRORS, VIEW_MAX_KEYS, VIEW_MAX_KEY_CHARS, VIEW_COMPONENTS } = await import("../src/view/view-node.ts");
+const { VIEW_MAX_CHARS, VIEW_MAX_DEPTH, VIEW_MAX_ERRORS, VIEW_MAX_KEYS, VIEW_MAX_KEY_CHARS, VIEW_COMPONENTS, VIEW_DOCUMENTED } = await import("../src/view/view-node.ts");
 const { ACCEPTED } = await import("./fixtures/view/accepted.mjs");
 
 /** The checked tree of a template that must be accepted. */
@@ -50,9 +50,8 @@ test("kind 2: an element of the vocabulary is an element node, for every slice-1
     const ok = {
         Stack: "<Stack><Text>a</Text></Stack>", Row: "<Row><Text>a</Text></Row>", Text: "<Text>a</Text>",
         List: "<List><Li>a</Li></List>", Li: "<List><Li>a</Li></List>", Link: '<Link href="https://a.example/">a</Link>',
-        Image: "<Image src={data.p} />",
     };
-    assert.deepEqual(Object.keys(ok).sort(), Object.keys(VIEW_COMPONENTS).sort(), "one row per component");
+    assert.deepEqual(Object.keys(ok).sort(), [...VIEW_DOCUMENTED].sort(), "one row per documented component");
     for (const [name, src] of Object.entries(ok)) {
         const t = tree(`({ data }) => <Stack>${src}</Stack>`);
         const found = JSON.stringify(t).includes(`"name":"${name}"`);
@@ -69,17 +68,13 @@ test("kind 4: JSX text is LITERAL", () => {
     assert.deepEqual(kids(wrap("Region")), [{ k: "lit", text: "Region" }]);
 });
 
-test("kind 5: a string attribute is LITERAL (alt, and a literal http(s) href)", () => {
-    const img = kids('({ data }) => <Stack><Image src={data.p} alt="A photo" /></Stack>')[0];
-    assert.deepEqual(img.attrs.alt, { k: "lit", text: "A photo" });
+test("kind 5: a string attribute is LITERAL (a literal http(s) href)", () => {
     const link = kids('({ data }) => <Stack><Link href="https://a.example/x">x</Link></Stack>')[0];
     assert.deepEqual(link.attrs.href, { k: "lit", text: "https://a.example/x" });
 });
 
-test("kind 6: href and src holding a chain are chains (VERBATIM rules 3 and 4); key draws nothing", () => {
-    const [img, link] = kids("({ data }) => <Stack><Image src={data.p} /><Link href={data.u} key={data.k}>x</Link></Stack>");
-    assert.equal(img.attrs.src.k, "chain");
-    assert.equal(img.attrs.src.chain.text, "data.p");
+test("kind 6: href holding a chain is a chain (VERBATIM rules 3 and 4); key draws nothing", () => {
+    const [link] = kids("({ data }) => <Stack><Link href={data.u} key={data.k}>x</Link></Stack>");
     assert.equal(link.attrs.href.chain.text, "data.u");
     assert.equal("key" in link.attrs, false, "key is not part of what is drawn");
 });
@@ -146,13 +141,17 @@ test("JSX text: lines trimmed and joined by one space, blank lines dropped, a li
 
 test("JSX text: named and numeric entities decode to text, and stay text", () => {
     assert.deepEqual(kids(wrap("&lt;script&gt; &amp; &#65;&#x42; &nbsp;")), [{ k: "lit", text: "<script> & AB  " }]);
-    const img = kids('({ data }) => <Stack><Image src={data.p} alt="a &amp; b" /></Stack>')[0];
-    assert.equal(img.attrs.alt.text, "a & b");
 });
 
-test("braces inside a string attribute are LITERAL text, as TSX draws them", () => {
-    const img = kids('({ data }) => <Stack><Image src={data.p} alt="Total {data.x}" /></Stack>')[0];
-    assert.equal(img.attrs.alt.text, "Total {data.x}");
+test("an entity in a string attribute is decoded, as TSX does (a literal href; Image's alt returns with the photo rule)", () => {
+    const link = kids('({ data }) => <Stack><Link href="https://a.example/?a=1&amp;b=2">x</Link></Stack>')[0];
+    assert.equal(link.attrs.href.text, "https://a.example/?a=1&b=2");
+});
+
+test("braces inside a string attribute are LITERAL text, as TSX draws them (a literal href; Image's alt returns with the photo rule)", () => {
+    const link = kids('({ data }) => <Stack><Link href="https://a.example/{data.x}">x</Link></Stack>')[0];
+    assert.equal(link.attrs.href.k, "lit");
+    assert.equal(link.attrs.href.text, "https://a.example/{data.x}");
 });
 
 test("whitespace-only text between blocks draws nothing; a block's own children are kept in order", () => {

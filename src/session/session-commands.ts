@@ -28,6 +28,7 @@ import { imageHeader } from "./image-header";
 import { isFilePath } from "./mount-path";
 import { thumbRefusal, THUMB_SENTENCE, type FilesThumbAnswer } from "./files-thumb-serve";
 import { handedOn } from "./send-dedupe";
+import { PAGE_KEY_PREFIX } from "./page-session-key";
 
 
 /** What `session.unarchive` answers when a live session already holds the archived one's id: nothing was moved. */
@@ -344,8 +345,12 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
      * person was told the tab this session ran on is closed, about a session that never had a tab. The index knows
      * what it is, and `sendChat` rehydrates from storage, so the KIND is what decides and memory is only the fast
      * path.
+     *
+     * A page's own session (a `PAGE_KEY_PREFIX` key) is never one: its record is the page's, so the worker neither
+     * answers its next message nor sets its model, whatever its row says about a page.
      */
     const pagelessChat = (hash: string): boolean => {
+        if (hash.startsWith(PAGE_KEY_PREFIX)) return false;
         if (deps.hostsChat(hash)) return true;
         const summary = deps.index.get(hash);
         return !!summary && summary.kind === "chat" && !summary.page;
