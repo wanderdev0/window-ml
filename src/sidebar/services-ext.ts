@@ -53,6 +53,15 @@ function sideCall(req: SideCallRequest): Promise<SideCallResult> {
     });
 }
 
+/** Ask this browser's worker to reload the tab a session's last turn crashed on (`RELOAD_CRASHED`, sw-crash-reload.ts):
+ *  the crash note's Reload on the panels, and on the extension's own chat page. An `error` is the worker's text. */
+export function askReloadCrashed(hash: string): Promise<{ ok: true } | { error: string }> {
+    return new Promise((resolve) => {
+        try { chrome.runtime.sendMessage({ type: "RELOAD_CRASHED", payload: { session: hash } }, (resp: { data?: { ok?: boolean }; error?: string } | undefined) => { void chrome.runtime.lastError; resolve(resp?.data?.ok ? { ok: true } : { error: resp?.error || "The page was not reloaded." }); }); }
+        catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }
+    });
+}
+
 /** The extension frames' services. Installed by `app.tsx` before it renders. */
 export const extensionServices: SidebarServices = {
     sideCall,
@@ -109,10 +118,7 @@ export const extensionServices: SidebarServices = {
         catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }
     }),
     // Straight to the worker, which reloads the tab the run is crashed on.
-    reloadCrashed: (hash) => new Promise((resolve) => {
-        try { chrome.runtime.sendMessage({ type: "RELOAD_CRASHED", payload: { session: hash } }, (resp: { data?: { ok?: boolean }; error?: string } | undefined) => { void chrome.runtime.lastError; resolve(resp?.data?.ok ? { ok: true } : { error: resp?.error || "The page was not reloaded." }); }); }
-        catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }
-    }),
+    reloadCrashed: askReloadCrashed,
     stillLive: () => true,   // this panel is attached to the tab that holds the run; its reduction IS the runtime's
     // This panel polls the box itself, so it has the reading; `residentNow` answers `undefined` until the
     // first /api/ps lands, which is the right answer rather than "cold".

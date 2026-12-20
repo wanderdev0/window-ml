@@ -1,89 +1,11 @@
-// policy-tree-cells.mjs — TEST-ONLY: evaluate a lifted policy tree over facts, and build one fact per cell its constants induce.
+// policy-tree-cells.mjs — TEST-ONLY: build one fact per cell a lifted policy tree's constants induce.
 //
 // Ruled 2026-10-21 (#927): the lifter's agreement test may use these, nothing in src/ imports them, and the oracle is the
-// ORIGINAL source run through the real policy realm, never this evaluator. They move to src/ only with the tree itself.
+// ORIGINAL source run through the real policy realm. The evaluator moved to src/ with the tree (policy-tree.ts, #2512).
 
 const { effectSet } = await import("../../src/effects.ts");
 const { CONSUMER_FIELDS, PAIR } = await import("../../src/readonly-exec/policy-lift.ts");
-
-// --- the field types, by path ---
-
-const EFFECT_FIELDS = { unknown: { t: "bool" }, pairs: { t: "list", elem: PAIR }, reads: { t: "list", elem: PAIR.fields.res }, writes: { t: "list", elem: PAIR.fields.res } };
-
-/** The type at a field path under `t` (a number after argv is an argv element; "@" is the list element `elem`). A
- *  nullable field is its base type unless `nullable` asks for the wrapper, which the cells need to build its null. */
-function typeAt(t, path, elem, nullable = false) {
-    let cur = t;
-    for (const seg of path) {
-        if (seg === "@") { cur = elem; continue; }
-        if (typeof seg === "number") { cur = { t: "str" }; continue; }
-        if (cur.t === "nullable") cur = cur.of;
-        cur = cur.t === "effects" ? EFFECT_FIELDS[seg] : cur.fields[seg];
-    }
-    return cur.t === "nullable" && !nullable ? cur.of : cur;
-}
-
-/** The value at a field path, `undefined` where it is missing. */
-function valueAt(c, path, elem) {
-    let cur = c;
-    for (const seg of path) {
-        if (seg === "@") { cur = elem; continue; }
-        if (cur === null || cur === undefined) return undefined;
-        cur = cur[seg];
-    }
-    return cur;
-}
-
-// --- the evaluator ---
-
-/**
- * A tree's value over facts as the policy realm gives them (`effects` already the effect set's view). `root` is the
- * consumer's type, `elem`/`elemType` the current list element inside `some`/`every`.
- */
-export function evalTree(tree, c, root, elem, elemType) {
-    const ev = (t) => evalTree(t, c, root, elem, elemType);
-    const at = (f) => { const v = valueAt(c, f, elem); if (v === null) nullSeen = true; return v; };
-    switch (tree.op) {
-        case "all": return tree.of.every(ev);
-        case "any": return tree.of.some(ev);
-        case "not": return !ev(tree.of);
-        case "is": return at(tree.field) === tree.value;
-        case "oneOf": { const v = at(tree.field); return tree.values.some((x) => x === v); }
-        case "startsWith": { const v = at(tree.field); return typeof v === "string" && tree.values.some((p) => v.startsWith(p)); }
-        case "under": {
-            const v = at(tree.field);
-            if (typeof v !== "string") return false;
-            const t = typeAt(root, tree.field, elemType).t;
-            return t === "host" ? v.endsWith("." + tree.value) : v.startsWith(tree.value + "/");
-        }
-        case "argCount": return tree.values.includes(c.argv.length);
-        case "some": case "every": {
-            const list = at(tree.list);
-            const et = typeAt(root, tree.list, elemType);
-            const inner = et.t === "argv" ? { t: "str" } : et.elem;
-            const f = (x) => { if (x === null) nullSeen = true; return evalTree(tree.test, c, root, x, inner); };
-            return tree.op === "some" ? list.some(f) : list.every(f);
-        }
-        case "has": return c.effects.has(tree.effect, tree.kind);
-        case "uses": return c.effects.uses(tree.name);
-        case "unknown": return c.effects.unknown;
-        default: throw new Error(`unknown node ${tree.op}`);
-    }
-}
-
-/**
- * Whether a tree FIRES over facts with this effect: its value, except that an ALLOW whose evaluation read a fact that
- * is `null` (unknown) does not fire, the realm's rule (POLICIES.md, the tree's ruling of 2026-10-21). The reads are the
- * ones `evalTree` makes, in its order: `all`/`any` short-circuit as `&&`/`||` do, so a null the source never reached
- * is not read here either.
- */
-export function treeVerdict(tree, c, root, effect) {
-    nullSeen = false;
-    const v = evalTree(tree, c, root);
-    return v && !(effect === "allow" && nullSeen);
-}
-// state: test — whether the current treeVerdict's evaluation read a null; reset by each call.
-let nullSeen = false;
+const { typeAt } = await import("../../src/readonly-exec/policy-tree.ts");
 
 // --- the cells ---
 

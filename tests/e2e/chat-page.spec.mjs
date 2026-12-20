@@ -46,7 +46,11 @@ test("a page's own chat appears in the extension's chat page, and can be answere
         const row = chat.locator(`.chat-row[data-session="local:${pageSessionKeyOf(new URL(site.url).origin, hash)}"]`);
         await expect(row).toBeVisible();
         await row.click();
-        await expect(chat.locator(".chat-main")).toContainText("the first answer");
+        // This waits for the worker's first delivery of the session to the page, the same wait the window-ml: link row
+        // below bounds with FIRST_DELIVERY_MS (loaded runners have taken over 5 s for it); on a timeout it says how far
+        // the session got.
+        try { await expect(chat.locator(".chat-main")).toContainText("the first answer", { timeout: FIRST_DELIVERY_MS }); }
+        catch (e) { throw new Error(`${e.message}\n${await sessionArrival(ext, chat, pageSessionKeyOf(new URL(site.url).origin, hash))}`); }
 
         // Answering from the chat page: the command crosses the worker to the page that holds the session, and the
         // transcript changes because the runtime reported the turn, not because the composer assumed it.
