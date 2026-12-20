@@ -603,3 +603,35 @@ test("R17: a tabless extension-page sender (chat page, DevTools panel) still ans
         assert.equal(a.box.outcome.state, "allowed");
     } finally { await cleanup(runId, h.unhost); }
 });
+
+// --- E7 (W10): the __mlApprovals hook lists and answers only an externally-resolvable ask ---
+
+test("E7: __mlApprovals leaves a ui-routed task ask off its list and refuses to resolve it; a both-routed one lists with its task and resolves through the hook", async () => {
+    const hook = globalThis.__mlApprovals;
+    assert.ok(hook && typeof hook.list === "function" && typeof hook.resolve === "function", "positive control: the hook is installed by background.ts");
+    for (const routing of ["ui", "both"]) {
+        const runId = fresh(`e7-${routing}`); const T = 133;
+        holds(runId, T);
+        const h = hosted(runId, { routing });
+        try {
+            const t = task(runId);
+            const a = await waitAsk(runId, t);
+            const listed = hook.list().filter((d) => d.runId === runId);
+            if (routing === "ui") {
+                assert.deepEqual(listed, [], "a ui-routed task ask is in the external list");
+                assert.equal(hook.resolve(a.key, true), false, "the hook resolved a ui-routed task ask");
+                await flush();
+                assert.equal(a.box.settled, false, "the ask was settled through the hook");
+                assert.deepEqual(keysOf(runId), [a.key], "the ask is still waiting");
+            } else {
+                assert.equal(listed.length, 1, "the both-routed task ask is listed externally");
+                assert.equal(listed[0].key, a.key);
+                assert.equal(listed[0].task?.id, t, "the listed descriptor carries the task id");
+                assert.equal(hook.resolve(a.key, true), true, "positive control: the hook resolves an external task ask");
+                await flush();
+                assert.equal(a.box.settled, true);
+                assert.equal(a.box.outcome.state, "allowed");
+            }
+        } finally { await cleanup(runId, h.unhost); }
+    }
+});
