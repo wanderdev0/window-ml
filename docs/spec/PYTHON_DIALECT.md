@@ -508,9 +508,10 @@ install and import; 95% of the top 100 are installable, 67% of ranks 1001-2000; 
   package under the core's tags (the four with more, `isort`, `multiprocess`, `backrefs`, `pex`, take the first file
   in the resolver's order and record its hash like any other). The "works here" verdict (tags, the closure under the
   interpreter's markers, version ranges against the lock) is computed BEFORE the download and before the approval
-  card: right 96.4% of the times it says yes, and saying yes to 99.0% of what works. The card therefore lists every
-  file the approval covers, with its hash, or refuses up front. A failed import AFTER the install is still a failure
-  (15 platform limits no tag carries, 8 micropip non-backtracks, 3 extras in the measurement): the install rolls back
+  card: right 97.0% of the times it says yes, and saying yes to 99.0% of what works (the top 1,000 on core c582a1f3,
+  PyPI's list of 2026-12-01). The card therefore lists every file the approval covers, with its hash, or refuses up
+  front. A failed import AFTER the install is still a failure (in that measurement 16 platform limits no tag carries,
+  3 extras, and one each of a version conflict, a missing build and another import failure): the install rolls back
   and nothing is recorded as installed.
 - **The start-up set pins versions.** 161 of the 208 lock packages in the top 2,000 lag PyPI, and a loaded package
   cannot move, so the `version` fact for a package in the lock IS the lock's version; a newer PyPI release is not
