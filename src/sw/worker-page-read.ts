@@ -16,6 +16,7 @@ import { isCurrentPage } from "../dom/dom";
 import { refuseIfCovered } from "./sw-privacy";
 import { topFrame } from "./top-frame";
 import { isNoTab } from "./no-tab";
+import { maskThenCut } from "./sw-secret-registry";
 
 /** How long the page has to answer: a large table is read from the DOM in well under a second. */
 export const PAGE_READ_MS = 15_000;
@@ -83,8 +84,9 @@ async function ask(runId: string, tabId: number, req: PageReadRequest, ms: numbe
     return r as NonNullable<PageToolEnvelope["pageRead"]>;
 }
 
-/** The page's error sentence, bounded and on one line, as the tool's own words about the page. */
-const pageError = (e: unknown): string | null => (typeof e === "string" ? e.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, " ").slice(0, 300) : null);
+/** The page's error sentence, bounded and on one line, as the tool's own words about the page: its registered values
+ *  masked before the fold and the cut (`maskThenCut`). */
+const pageError = (e: unknown): string | null => (typeof e === "string" ? maskThenCut(e, (s) => s.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, " "), 300) : null);
 
 /**
  * Rebuild a page's table field by field: the shape `_resolveTable` returns, within {@link PAGE_TABLE_CAPS}, or null.
