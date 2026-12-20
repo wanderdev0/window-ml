@@ -165,6 +165,8 @@ export interface Session {
     /** The page in this run's tab crashed and the worker ended the turn (`agent-crashed`, worker-only); cleared by the next
      *  `agent`, `agent-step` or `session-resumed`, or by the worker's `crashed: false`. `tabId` is the tab that crashed. */
     crashed?: { tabId: number };
+    /** The last agent-result this reducer admitted, by `resultKey`: a second copy of it on an ended session is dropped. */
+    lastResultKey?: string;
     /** Quiet lines in the step list the worker wrote (Q17). */
     notes?: { text: string; ts: number; atStep: number }[];
     answers?: { text: string; ts: number; atStep: number; status: Status; hitCap?: boolean; cancelled?: boolean; error?: string }[];

@@ -13,6 +13,7 @@ import { services } from "./services";
 import { truncate, lastUser, rollupStatus } from "./format";
 import { cleanTitle, titleMessages } from "../session/session-title";
 import { stepReopens } from "../session/run-seal";
+import { resetsResultKey, resultKey } from "../session/result-key";
 
 // The highest (cumulative) step number seen so far — the position a say()/answer arriving NOW belongs at,
 // so the chat log interleaves user messages + answers with the turn step-groups in order.
@@ -215,6 +216,9 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
     // session's key becomes `runtime:hash`: hashes are unique only within a runtime, and every map keyed by a
     // session (steps, asides, decided gates, summaries) then keeps two runtimes apart without knowing about them.
     const key = runtime ? `${runtime}:${input.session.hash}` : input.session.hash;
+    // What a later result belongs to has begun: the last result's key no longer stands, on the same events as the
+    // session index's (result-key.ts), so a later turn's identical answer is admitted by both (#2527).
+    if (resetsResultKey(input as { kind: string })) { const r = sessionMap.get(key); if (r) delete r.lastResultKey; }
     if (WORKER_ONLY_KINDS.has(input.kind as SiteRunEvent["kind"])) { onSiteRunEvent(input as SiteRunEvent, key, runtime); return; }
     const ev = input as MlDebugEvent;
     // A new turn's first sign of life (or a resume) ends what a crash said: the run is going again.
@@ -327,6 +331,13 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         // that was half of the "completed but stuck running, no answer" bug) and apply it when the start drains.
         const s = sessionMap.get(key);
         if (!s) { queueOrphan(key, ev); return; }
+        // The other copy of a turn's end already drawn: a page-started turn a crash ended is told by its caller AND by the
+        // worker, which cannot tell whether the caller died (#2527). The first one admitted is the one shown; the index
+        // admits by the same key. A later turn's result re-opens nothing first on every path (a Retry with no say), so
+        // it is told apart by the key, not by `ended` alone.
+        const rkey = resultKey(ev);
+        if (s.ended && s.lastResultKey === rkey) return;
+        s.lastResultKey = rkey;
         const status: Status = (ev.error || ev.hitCap || ev.cancelled) ? "err" : "ok";
         // Seal against the run's OWN final step count (ev.steps), not just the steps that have ARRIVED. On a
         // re-adopted page the result can beat the replayed steps here, so maxSessionStep is 0 — sealing at that
