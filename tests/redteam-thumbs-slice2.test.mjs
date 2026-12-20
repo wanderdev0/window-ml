@@ -205,14 +205,14 @@ test("RED TEAM (THUMBNAILS slice 2): after a folder change no files.thumbnail re
     const click = async (el) => { assert.ok(el, `missing element in: ${root.innerHTML.slice(0, 300)}`); el.dispatchEvent(new dom.window.Event("click", { bubbles: true })); await frame(); revealAll(); await flush(8); };
     await click(tileOf("one")?.querySelector("button, .fp-tile"));
     assert.ok(await waitFor(() => drawn("one.png")), "control: the first folder's image did not draw");
-    assert.deepEqual(thumbPaths(), ["one.png"]);
+    assert.deepEqual(thumbPaths(), ["one/one.png"]);
     await click(root.querySelector(".fp-up"));
     assert.ok(await waitFor(() => tileOf("two")), "the way up did not return to the root");
     await click(tileOf("two")?.querySelector("button, .fp-tile"));
     assert.ok(await waitFor(() => drawn("two.png")), "the second folder's image did not draw");
     await wait(120);
-    assert.deepEqual([...thumbPaths()].sort(), ["one.png", "two.png"], "a request named a path from the previous listing");
-    assert.equal(countFor("one.png"), 1);
+    assert.deepEqual([...thumbPaths()].sort(), ["one/one.png", "two/two.png"], "a request named a path from the previous listing");
+    assert.equal(countFor("one/one.png"), 1);
 });
 
 test("RED TEAM (THUMBNAILS slice 2): after a session or runtime switch no request names a path of the previous session, and each command carries the shown session", async () => {
