@@ -137,6 +137,10 @@ test("tasks pill: one task, N tasks, one result waiting, N results waiting; runn
     assert.equal(T.tasksPillWords(undefined), null, "a session that reports no background has no pill");
     assert.equal(T.tasksPillWords(null), null);
     assert.equal(w(-1, NaN), null, "a count that is not a positive number reads as 0");
+    assert.equal(w(Infinity, 0), null, "an infinite running count reads as 0, never 'Infinity tasks'");
+    assert.equal(w(0, Infinity), null, "an infinite waiting count reads as 0, never 'Infinity results waiting'");
+    assert.deepEqual(w(Infinity, 2), { text: "2 results waiting", running: false }, "an infinite running count falls through to the waiting one");
+    assert.deepEqual(w(NaN, 3), { text: "3 results waiting", running: false });
 });
 
 const { JSDOM } = await import("jsdom");
@@ -299,6 +303,33 @@ test("task detail poll: nothing is asked while the document is hidden, and askin
         assert.equal(t.fx.tailCalls.length, n + 1, "shown: asked at once");
         await tick(1000); assert.equal(t.fx.tailCalls.length, n + 2, "and every second again");
     } finally { t.end(); }
+});
+
+// --- a read still in flight when a newer one has started ---
+
+test("task detail poll: an older read answering after a newer one does not overwrite it, and schedules no read of its own", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    const fx = fixtureTaskService("laptop", [R("t1")], () => NOW);
+    const pending = [];
+    const calls = [];
+    const taskTail = (session, run, id) => { calls.push(id); return new Promise((res) => pending.push(res)); };
+    SV.installServices({ ...baseServices, tasks: fx.list, cancelTask: fx.cancel, taskTail, tasksRuntime: "laptop" });
+    hiddenNow = false;
+    try {
+        await act(async () => { render(null, root()); render(h(L.TasksTab, { s: summaryOf() }), root()); });
+        await flush();
+        await act(async () => { root().querySelector("button.task-disc").click(); }); await flush();
+        assert.equal(calls.length, 1, "read 1 is in flight");
+        hiddenNow = true; document.dispatchEvent(new window.Event("visibilitychange")); await flush();
+        hiddenNow = false; document.dispatchEvent(new window.Event("visibilitychange")); await flush();
+        assert.equal(calls.length, 2, "showing the document started read 2 while read 1 was still unanswered");
+        await act(async () => { pending[1]({ text: "NEWER" }); }); await flush();
+        assert.equal(outBox(root()).textContent, "NEWER", "control: the newer read is drawn");
+        await act(async () => { pending[0]({ text: "OLDER" }); }); await flush();
+        assert.equal(outBox(root()).textContent, "NEWER", "the older read did not overwrite it");
+        await tick(1000);
+        assert.equal(calls.length, 3, "exactly one next read is scheduled, by the newer read");
+    } finally { render(null, root()); mock.timers.reset(); SV.installServices(baseServices); hiddenNow = false; }
 });
 
 test("task detail poll: when the task ends one last read gives the stored result, then no more", async () => {

@@ -41,7 +41,7 @@ globalThis.chrome = {
 };
 const { shRun, detachedText, SH_TAIL_ABSENT } = await import("../src/sw/sw-shell-call.ts");
 const { SH_LEASE_MS, SH_HOST_TIMEOUT_MS } = await import("../src/shell/sh-call.ts");
-const { taskAction, endTasks, closeTurnTasks, withTasks, openTasks, taskDrained, detachTask, cancelPageTasks, hydrateTasks, dropAllTaskMemory } = await import("../src/sw/sw-tasks.ts");
+const { taskOutputOf, taskAction, endTasks, closeTurnTasks, withTasks, openTasks, taskDrained, detachTask, cancelPageTasks, hydrateTasks, dropAllTaskMemory } = await import("../src/sw/sw-tasks.ts");
 const { runInboxes, rekeyRunInbox, senderOwnsRun, releaseSessionTokens } = await import("../src/sw/sw-runs.ts");
 const { runLog } = await import("../src/sw/sw-run-log.ts");
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
@@ -373,6 +373,31 @@ test("task tail on a host that answers peek returns the latest lines of each str
     assert.ok(!t.includes(SH_TAIL_ABSENT));
     host.finish();
     await endTasks("run-peek");
+});
+
+// --- the person's TASK_TAIL read is the tail nobody asked for ---
+
+test("the person's task output (taskOutputOf) reads a running call as the tail nobody asked for: the host's default byte ask, and no stored whole however long the output", T, async () => {
+    const { IDBFactory } = (await import("node:module")).createRequire(import.meta.url)("fake-indexeddb");
+    globalThis.indexedDB = new IDBFactory();
+    try {
+        const lines = Array.from({ length: 40 }, (_, i) => `row${i}:${"q".repeat(400)}`);
+        const seen = [];
+        const { host, task } = await detachedPeeking("run-peek-person", (a) => { seen.push(a); return peekOf(lines.join("\n") + "\n"); });
+        const a = await taskAction("run-peek-person", { op: "tail", id: task, lines: 40 });
+        assert.equal(typeof a, "object", "control: asked for, 16 KB is cut and a whole is stored");
+        assert.ok(a.textValue, "control: the asked tail stored a whole");
+        assert.equal(seen.at(-1).bytes, 9840, "control: the asked tail's ask is sized by its lines");
+        seen.length = 0;
+        const r = await taskOutputOf("run-peek-person", task);
+        assert.equal(r.status, "running");
+        assert.ok(typeof r.text === "string" && r.text.length > 0, "the output is read");
+        assert.equal(seen.length, 1);
+        assert.equal(seen[0].bytes, 4096, "the host's default read, not the asked tail's size");
+        assert.equal("textValue" in r, false, "no stored whole is named");
+        host.finish();
+        await endTasks("run-peek-person");
+    } finally { delete globalThis.indexedDB; }
 });
 
 test("task tail on a host without hello.peek says SH_TAIL_ABSENT and never calls peek", T, async () => {
