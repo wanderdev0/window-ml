@@ -35,6 +35,10 @@ interface PendingApprovalBase {
     askId?: string;
     /** Where the call runs, for the built-in default's bound. */
     placement?: Placement;
+    /** Present only on a detached TASK's ask (sw-asks.ts): the task, the OFFSET seq of the step that detached it (the
+     *  key's `seq`), that step's cumulative number and its per-turn number. An external approver reads it as given
+     *  ({@link externalApprovals}); `run.approvals`, which the model reads, does not carry it. */
+    task?: { id: string; seq: number; step: number; localStep: number };
 }
 
 /**

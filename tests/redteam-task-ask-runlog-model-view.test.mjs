@@ -1,7 +1,8 @@
 // redteam-task-ask-runlog-model-view.test.mjs — the failing-first row for the task-ask `ended` run-log record's
 // taskEnd: `ml.current.log` (currentLogRecords) carries no taskEnd value. The raw record a person reads keeps
-// `detail { kind, end }`; the model's view of it must not (coordinator ruling, 2026-12-19: the code gives; the
-// run-log section of docs/spec/ASYNC_CALLS.md is amended to say the model's view drops `end`).
+// `detail { kind, end, ask }`; the model's view of it drops both `end` and `ask` (`MODEL_WITHHELD`)
+// (coordinator ruling, 2026-12-19: the code gives; the run-log section of docs/spec/ASYNC_CALLS.md is amended to
+// say the model's view drops `end`).
 //
 // The real sw-asks.ts, sw-tasks.ts and sw-run-log.ts under a mocked `chrome` with a real session store; the clock
 // is mocked. Red on d4092530: currentLogRecords returns detail { kind: "fetch", end: "ask-lost" }.
@@ -78,18 +79,21 @@ test("taskEnd reaches no model surface: a stored ask settled ended carries no ta
     const p = raiseAsk(c.runId, c.seq, { kind: "fetch", consumer: "fetch", facts: FACTS, task: { id: t.id, arrivedAt: Date.now() } });
     await flush();
     assert.equal(keysOf(c.runId).length, 1, "positive control: its card showed");
+    const askId = c.events.filter((e) => e.kind === "agent-task-ask").at(-1)?.ask?.id;
+    assert.match(askId ?? "", /^a[0-9a-f]{24}$/, "positive control: the raised ask carried its worker id");
     const W = await restart(c);
     const c2 = run({ runId: c.runId, asks: W });
     try {
         await W.sweepTaskAsks(c2.runId);
         const raw = await logOf(c.runId);
         assert.equal(raw.length, 1, "positive control: the sweep wrote one record");
-        assert.deepEqual(raw[0].detail, { kind: "fetch", end: "ask-lost" }, "positive control: the raw record a person reads keeps the end");
+        assert.deepEqual(raw[0].detail, { kind: "fetch", end: "ask-lost", ask: askId }, "positive control: the raw record a person reads keeps the end and the ask id");
         const model = currentLogRecords(raw);
         assert.equal(model.length, 1, "positive control: the model gets the ended record");
         assert.equal(model[0].kind, "task-ask");
         assert.equal(model[0].reason, "ended");
-        assert.doesNotMatch(JSON.stringify(model), /ask-lost|restart|finished|cancelled|page-left|run-ended|taskEnd|"end"/,
+        assert.doesNotMatch(JSON.stringify(model), /ask-lost|restart|finished|cancelled|page-left|run-ended|taskEnd|"end"|"ask"/,
             "the model's ml.current.log record carries no taskEnd value (ASYNC_CALLS.md: taskEnd reaches the card and the export only; row 32: taskEnd reaches no model surface)");
+        assert.equal(JSON.stringify(model).includes(askId), false, "nor does the model's view carry the ask id");
     } finally { c2.unhost(); await endTasks(c.runId); }
 });

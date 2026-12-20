@@ -31,7 +31,8 @@ import { ALL, GENRES } from "./test-genres.mjs";
 import { loadWeights, parseShard, partition, slimTimings } from "./test-shards.mjs";
 import { acquire } from "./test-slot.mjs";
 import { watchRunner } from "./watch-runner.mjs";
-import { baselineCount, baselineRefusal, buildBaseline, finishRun, readBaseline, readHistory } from "./test-times.mjs";
+import { baselineCount, baselineRefusal, buildBaseline, finishRun, parseRun, readBaseline, readHistory } from "./test-times.mjs";
+import { flakeHintFromReport } from "./ci-flaky.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -263,6 +264,14 @@ function runFiles(list) {
     const reporterArgs = rfile ? ["--test-reporter=spec", "--test-reporter-destination=stdout",
         `--test-reporter=${path.join(ROOT, "scripts", "test-times-reporter.mjs")}`, `--test-reporter-destination=${rfile}`] : [];
     const genreOf = (f) => Object.entries(GENRES).find(([n, g]) => n !== "core" && g.files.includes(path.basename(f)))?.[0] ?? "core";
+    // After a failing run, the command that asks CI's history whether each failure is a known flake. Printed, never run: no network,
+    // no effect on the exit code (scripts/ci-flaky.mjs).
+    const flakeHint = (reporterText) => {
+        try {
+            const lines = flakeHintFromReport(reporterText, { parseRun, root: ROOT, genreOf });
+            if (lines.length) console.log("\n" + lines.join("\n"));
+        } catch { /* advice only */ }
+    };
     const timings = () => {
         if (!rfile) return;
         try {
@@ -275,6 +284,7 @@ function runFiles(list) {
             let head = "";
             try { head = spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout.trim(); } catch { /* no git */ }
             finishRun({ reporterText: text, root: ROOT, genreOf, head });
+            flakeHint(text);
         } catch { /* advice only */ }
         try { rmSync(tdir, { recursive: true, force: true }); } catch { /* left in tmp */ }
     };
