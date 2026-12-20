@@ -152,7 +152,7 @@ test("shot --variant screenshots the named variant's tile, not the first", { ski
     } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("the theme toggle drives the code theme too: dark code blocks under dark, light under light, system following the OS", { skip: !HAVE_BROWSER && "no Playwright Chromium here (the gallery CI job runs it)" }, () => {
+test("the theme toggle drives the code theme too: dark code blocks under dark, light under light", { skip: !HAVE_BROWSER && "no Playwright Chromium here (the gallery CI job runs it)" }, () => {
     const dir = mkdtempSync(path.join(tmpdir(), "gallery-codetheme-"));
     try {
         const probe = (theme) => {
