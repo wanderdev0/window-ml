@@ -19,6 +19,7 @@
 //  R6 a registered value arrives faked in a tail and in an ended result; registered after the end, faked on the next read.
 //  R7 privacy mode covering the run gives no output text, from the worker and on a detail already open.
 //  R8 output and summary draw as text in both places a row is drawn: no element, anchor or bidi override.
+import "./stub-css.mjs";   // native-embed.tsx (and prefs.ts) pull in bundled stylesheets
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -312,12 +313,16 @@ test("RED TEAM (TASK_TAIL): the web, hub client and native embed bundles name no
     // native-embed.tsx, run as the page: runEmbed(host, ...) installs its services and posts to the app.
     const { runEmbed } = await import("../src/chat/native-embed.tsx");
     const { calm } = await import("../src/chat/view-mode.tsx");
-    const hadAel = typeof globalThis.addEventListener === "function";
     const prevAel = globalThis.addEventListener;
+    const prevRel = globalThis.removeEventListener;
+    const domGlobals = ["MutationObserver", "getComputedStyle", "HTMLElement", "Event", "ShadowRoot"];
+    const saved = domGlobals.map((k) => globalThis[k]);
+    for (const k of domGlobals) globalThis[k] = win[k];
     const prevCalm = calm.value;
     const realSetInterval = globalThis.setInterval;
     globalThis.setInterval = () => 0;   // runEmbed's hourly certificate read is not this row's subject and would hold the loop open
-    if (!hadAel) { globalThis.addEventListener = win.addEventListener.bind(win); globalThis.removeEventListener = win.removeEventListener.bind(win); }
+    globalThis.addEventListener = win.addEventListener.bind(win);
+    globalThis.removeEventListener = win.removeEventListener.bind(win);
     try {
         const posted = (globalThis.__nativeOut ?? []).length;
         runEmbed(new FakeHost({ runtimes: [] }), { account: null, bundle: "test" });
@@ -334,8 +339,9 @@ test("RED TEAM (TASK_TAIL): the web, hub client and native embed bundles name no
         assert.ok((globalThis.__nativeOut ?? []).length > posted, "control: runEmbed posted its state to the app");
     } finally {
         globalThis.setInterval = realSetInterval;
-        if (!hadAel) { delete globalThis.addEventListener; delete globalThis.removeEventListener; }
-        else { globalThis.addEventListener = prevAel; }
+        globalThis.addEventListener = prevAel;
+        globalThis.removeEventListener = prevRel;
+        domGlobals.forEach((k, i) => { globalThis[k] = saved[i]; });
         calm.value = prevCalm;
         delete globalThis.__nativeOut;
         const r0 = root(); r0.replaceChildren(); r0._children = null;
@@ -364,6 +370,7 @@ export async function openClientHost() { globalThis.__rtR3ClientHost = true; ret
         loader: { ".css": "text" }, minify: false, logLevel: "silent", write: false, plugins: [plugin],
         stdin: { contents: `import ${JSON.stringify(abs("../src/chat/client.tsx"))};\nexport { services } from ${JSON.stringify(abs("../src/sidebar/services.ts"))};\nexport { render } from "preact";\n`, resolveDir: abs(".."), loader: "js" },
     });
+    const prevLoc = globalThis.location, prevAel2 = globalThis.addEventListener, prevRel2 = globalThis.removeEventListener;
     globalThis.location = win.location;
     globalThis.addEventListener = win.addEventListener.bind(win);
     globalThis.removeEventListener = win.removeEventListener.bind(win);
@@ -386,6 +393,9 @@ export async function openClientHost() { globalThis.__rtR3ClientHost = true; ret
         mod.render(null, root());
         services.installServices(ext);
         delete globalThis.__rtR3ClientHost;
+        if (prevLoc === undefined) delete globalThis.location; else globalThis.location = prevLoc;
+        globalThis.addEventListener = prevAel2;
+        globalThis.removeEventListener = prevRel2;
     }
 });
 
@@ -711,6 +721,7 @@ test("RED TEAM (TASK_TAIL): the composer draws no pill on a surface without a ta
         assert.equal(draw({ running: 2, waiting: 0 }).querySelector(".tasks-pill"), null, "a surface with tasks undefined drew a pill");
 
         // client.tsx and native-embed.tsx install hostServices(store, platform) with no readings: no pill on either path.
+        // (Only the pill decision is checked here; rendering Composer against a stub store is not its usage.)
         const { hostServices } = await import("../src/chat/host-services.ts");
         const { webPlatform } = await import("../src/chat/platform.ts");
         for (const [name, platform] of [["client.tsx path (webPlatform)", webPlatform], ["native-embed.tsx path (kind native)", { ...webPlatform, kind: "native" }]]) {
@@ -718,7 +729,7 @@ test("RED TEAM (TASK_TAIL): the composer draws no pill on a surface without a ta
             services.installServices(hs);
             assert.equal(hs.tasks ?? null, null, `${name}: installs a tasks member`);
             assert.equal(hs.taskTail ?? null, null, `${name}: installs a taskTail member`);
-            assert.equal(draw({ running: 2, waiting: 1 }).querySelector(".tasks-pill"), null, `${name}: the composer drew a pill`);
+            assert.equal(showsTasksPill(summary({ running: 2, waiting: 1 })), false, `${name}: the services show a tasks pill`);
         }
         // The demo host's fixture tail answers from its rows and sends no message to any worker.
         const { fixtureTaskService } = await import("../src/chat/task-fixture.ts");
