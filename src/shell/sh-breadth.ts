@@ -10,7 +10,7 @@
 import { CONSUMER_FIELDS, type FieldType, type PolicyTree, type TreeField } from "../readonly-exec/policy-lift";
 import { typeAt } from "../readonly-exec/policy-tree";
 import type { CommandSpec, FlagSpec, PrimarySpec, ProgramManifest } from "./program-manifest";
-import { manifestFor } from "./sh-call";
+import { candidateManifests } from "./sh-call";
 
 /** Past this many atoms a tree's breadth is not derived and its proposal is refused (the plan's cap). */
 export const BREADTH_ATOM_CAP = 24;
@@ -277,13 +277,13 @@ export function deriveBreadth(tree: PolicyTree, manifests: Readonly<Record<strin
     const cwdOutside = may(tree, fix(EMPTY, [[["cwd", "inRoot"], false]]));
     const enumOf = (f: TreeField, vs: readonly (string | boolean | null)[]) => vs.filter((v) => may(tree, fix(EMPTY, [[f, v]])));
     const warnings: BreadthWarning[] = [];
-    // A program is named by argv[0] or by program.path, a bare name or a path: the manifest is the one a call to it
-    // would be described by (sh-call.ts `manifestFor`, which reads the basename), never a second lookup.
+    // A program is named by argv[0] or by program.path, a bare name or a path. Which manifest describes a call to it
+    // also turns on argv[1], the cwd and the roots (an interpreted script's manifest), which the tree does not fix: so
+    // every manifest `manifestFor` could choose for it warns (sh-call.ts `candidateManifests`), never only one.
     const list = Object.values(manifests);
     const pins: [TreeField, string][] = [...program.values.map((v): [TreeField, string] => [["argv", 0], v]), ...admittedOn(tree, ["program", "path"]).values.map((v): [TreeField, string] => [["program", "path"], v])];
     for (const [field, value] of pins) {
-        const m = manifestFor([value], undefined, list);
-        if (m) flagWarnings(tree, m.program, m.command, [], fix(EMPTY, [[field, value]]), reach, warnings);
+        for (const m of candidateManifests(value, list)) flagWarnings(tree, m.program, m.command, [], fix(EMPTY, [[field, value]]), reach, warnings);
     }
     const seen = new Set<string>();
     for (let i = warnings.length - 1; i >= 0; i--) { const k = JSON.stringify(warnings[i]); if (seen.has(k)) warnings.splice(i, 1); else seen.add(k); }
