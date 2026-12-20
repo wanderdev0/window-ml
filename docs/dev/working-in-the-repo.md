@@ -739,4 +739,5 @@ ref, deleted at exit). It judges against its own fetch of main, fetched with `--
 so `origin/main` and `FETCH_HEAD` are not moved. The verdict is read from a post's first line (`Named <sha>, no change
 asked.`), so a post phrased otherwise, or quoting the phrase further down, is no verdict. The arm line's `--read` lists
 only the posts up to the naming; a post after it is flagged and blocks the arm line, as does a closing-keyword hit.
+Who a head goes to next (a reviewer, or the coordinator first) is the skill's "Who a head goes to" section.
 `pr-intake` skill.

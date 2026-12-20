@@ -4,7 +4,8 @@
 panel: the place table, `data-setting` rows, the renderer, `openAddress`; `docs/dev/sidebar.md`, "Links to a setting
 in model text"), on the extension's chat page (the panel's addresses from its hash and from a link in a reply), and
 on the HUD card, through the worker's `OPEN_CHAT_PAGE`. Not built: session, search and attention addresses, the web
-and phone chat pages and the exports' text.
+and phone chat pages and the exports' text. **Slice 2 proposed 2026-12-20** (Shane, calm-chat-motion): a session
+link that opens from the sidebar, and a link to the tab a session is on ("Slice 2" below).
 From Shane's words in the calm-chat-motion session (2026-11-13), handed to the settings-specs lane by the
 policies/python/desktop/manifests coordinator. Ruled by the coordinator on
 2026-11-13, pending Shane: a spec of its own, one parser for hashes and links, a button and never an `<a href>`, and
@@ -77,6 +78,7 @@ is told apart from an `@tool:` pointer by shape, as the pointer forms are from e
 | --- | --- | --- |
 | `s/<runtime:hash>` | the session's view | the chat page's `#/s/…` |
 | `s/<runtime:hash>/summary[/<tab>]` | the session's view with its summary page open on a tab (`resources`, `files`, `access`, `tasks`; none is the summary tab) | the chat page's `#/s/…/summary/…`; `parseViewAddress` (`src/link-address.ts`), where an unknown tab is no link; no click resolves it yet |
+| `s/<runtime:hash>/tab` | switches to the browser tab that session is on now (slice 2) | not parsed yet |
 | `search`, `attention` | the search page, the attention list | the chat page's routes |
 | `tasks[/<status>]` | the background-task page (CHAT_PAGE.md, "Background tasks"), with one status filter preset (`running`, `done`, `failed`, `cancelled`, `orphaned`) | `#/tasks`; `parseViewAddress`, where an unknown status is no link; no click resolves it yet |
 | `settings` | Settings | `#/settings` |
@@ -182,6 +184,58 @@ rendering as anything but text. Ruled by the coordinator (pending Shane): no sep
 since a link adds no agent tool, no `ml.*` member and no page-started message. These rows are the builder's
 checklist, landing in the builder's PR as its own file (rule 10).
 
+## Slice 2: a session link from the sidebar, and the tab a session is on
+
+**Status: proposed 2026-12-20, not built.** From Shane in the calm-chat-motion session: the model already links a
+website and a setting; it should also link the person's own sessions, and the tab it is on.
+
+**Session links open from the sidebar and the DevTools panel.** The table above already gives the click (the chat
+page at the session's hash, through `OPEN_CHAT_PAGE`); this slice builds it, for `s/<runtime:hash>` and its summary
+form. Rule 5 holds unchanged: a session the surface does not list renders as its label.
+
+**A tab is addressed through its session, never by a tab id.** `s/<runtime:hash>/tab` means "the tab that session is
+on", looked up when the person clicks. Chrome's tab ids start again at every browser start, so an id written into a
+transcript would, after a restart, name some unrelated tab; a session outlives that, and so does its address. The model
+needs no tab id, and none reaches the transcript.
+
+A click asks the worker, through an extension-page message (never in `HANDLE_MAP`, refused from anything but an
+extension page), to switch to the tab the session is bound to, with its window: the existing `focusTab`. It is the
+same act as the person clicking the tab in the tab strip, and nothing else: no navigation, no reload of our own, no
+run started or resumed. A discarded tab reloads when switched to, as it does for the person's own click; that is
+Chrome's, not ours.
+
+The link renders as its label, plainly, when:
+
+- the surface does not list the session (rule 5);
+- the session runs on another runtime: the tab is in that browser, not this one (on the phone every `/tab` link is
+  text, with the tip naming the runtime it lives on);
+- the session has no tab (a run with no tab), or its tab has closed;
+- the tab is hidden from the person: in no window of theirs (the offscreen document, a tab the extension holds out of
+  sight). What else counts as hidden is open question 4.
+
+The resolution is at click time as well as at render time: a tab that closed after the link was drawn makes the click
+do nothing but say so, in the tip's place ("That tab is closed").
+
+**The tip names the place, never the page:** "Switches to the tab this session is on". It carries no title and no
+URL, so it cannot show a page privacy mode covers (`docs/spec/PRIVACY_MODE.md`), and it carries no page text, so
+`cursorTipPlain` is not needed for it. A click on a session whose tab privacy mode covers still switches to it: the
+tab is the person's, and switching shows them their own tab, which reaches neither the model nor a hub.
+
+**How the model learns its session's address.** The `links` topic of `agent_api_docs` names the run's own session
+address and its `/tab` form, filled in per call. It names no other session. Linking to the person's OTHER sessions
+needs the model to read a list of them, a separate primitive with its own spec and red-team pass: a page the model
+reads could ask it to repeat other sessions' titles. Until then, the model links only a session whose address it was
+given (its own, a fork it made).
+
+**Red-team rows** (the builder's checklist, as above): a `/tab` link to a session the surface does not list renders
+as text; a tip that contains a title or a URL; a click that navigates, reloads or starts anything; the switch message
+answered for a page; `[x](window-ml:s/local:<hash>/tab)` in a tool result, an output cell or a quote rendering as
+anything but text; an address with a tab id in it (`s/<key>/tab/123`) parsing to anything.
+
+**Tests**: `parseRoute`/`formatRoute` round-trip the `/tab` form; each text case above, with its fixture; the click
+asks for the session's tab, not a remembered id (the session rebound to another tab between render and click switches
+to the new one); the upgrade: an older build shows a `/tab` link as its label.
+
 ## Tests
 
 - `parseRoute` over every address in the table, each round-tripping through `formatRoute`; the alias `backup`; an
@@ -220,6 +274,8 @@ checklist, landing in the builder's PR as its own file (rule 10).
    cannot draw, through the hub; out of scope here.
 3. Whether a step of a session (`s/<runtime:hash>/step/<n>`) is an address; the `@tool:` pointer already links a step
    inside the run, so the lean is no.
+4. What else counts as a "hidden" tab for `/tab` (slice 2): a tab in a minimised window, one in a window a run opened
+   for itself. The lean is that both are the person's and switch; open until the builder sees how runs open windows.
 
 ## Owners
 
