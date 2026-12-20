@@ -544,7 +544,8 @@ function bareSubs(): RegistrySub[] {
 
 /**
  * A page-started model request, scrubbed where it leaves the worker for the backend: every message's text, in every
- * role (the page composed all of them), has each registered value replaced by `[REDACTED]`, with no name and no count.
+ * role (the page composed all of them), has each registered value replaced by `[REDACTED]`, with no name and no count,
+ * matched as a result read from the page is: with whitespace ignored as well.
  * Nothing about it is reported to the page.
  * @param payload the request as the page sent it
  * @returns the request the backend may get (the same object when nothing matched)
@@ -556,7 +557,8 @@ export async function forBackendFromPage<T>(payload: T): Promise<T> {
     const msgs = (payload as { messages?: unknown }).messages;
     if (!Array.isArray(msgs)) return payload;
     let changed = false;
-    const scrub = (t: string): string => { const r = scrubRegistry(t, subs).text; if (r !== t) changed = true; return r; };
+    // Every message is page-composed: the whitespace-tolerant match too, as for a result read from the page.
+    const scrub = (t: string): string => { const r = scrubRegistry(t, subs, true).text; if (r !== t) changed = true; return r; };
     const next = msgs.map((m) => {
         if (!m || typeof m !== "object") return m;
         const c = (m as { content?: unknown }).content;
