@@ -31,11 +31,13 @@ globalThis.chrome = {
 };
 const first = await import("../src/sw/sw-asks.ts");
 const { detachTask, dropAllTaskMemory, endTasks, withTasks, taskAction, hydrateTasks, taskRowsOf, CELL_MAX } = await import("../src/sw/sw-tasks.ts");
+const { _setRegistryForTest, _coldRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
 const { runLog } = await import("../src/sw/sw-run-log.ts");
 const { runInboxes } = await import("../src/sw/sw-runs.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 
 mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+_setRegistryForTest([]);   // read: a cold registry stores no cell (below)
 
 const FACTS = { url: "https://api.example/1", effects: { reads: ["network"] } };
 const MARKER = "MARKER_CELL_7f3a";
@@ -490,4 +492,48 @@ test("an ask raised after a hydrate from the stripped table has no site and no e
         assert.ok(other.id, "the second task exists");
         await settle(c2, r);
     } finally { quota = false; failAll = false; c2.unhost(); await endTasks(c.runId); }
+});
+
+// --- a cell holding a registered value is never stored ---
+
+const VALUE = "REALSECRET-4b1d-77";
+const SECRET_CELL = `token = "${VALUE}"\nr = ml.fetch("https://api.example/1")\nprint(r)`;
+
+test("a cell holding a registered value: no cell and no value in the stored JSON, and the live worker still checks the site", async () => {
+    _setRegistryForTest([{ name: "PLUG_PASSWORD", value: VALUE }]);
+    const c = run();
+    try {
+        const t = await raised(c, spanOf(SECRET_CELL, CALL), SECRET_CELL);
+        assert.ok(t.ask.site, "the in-memory cell checked the site");
+        assert.equal(t.ask.site.line, 2);
+        await flush();
+        assert.equal("cell" in storedRow(c.runId, t.id), false, "no cell stored");
+        assert.equal(JSON.stringify(session).includes(VALUE), false, "the value is nowhere in storage");
+        await settle(c, t);
+        assert.equal(JSON.stringify(session).includes(VALUE), false, "nor after the ask settles");
+    } finally { _setRegistryForTest([]); c.unhost(); await endTasks(c.runId); }
+});
+
+test("a cell with no registered value in it is stored as before, with a registry that holds others", async () => {
+    _setRegistryForTest([{ name: "PLUG_PASSWORD", value: VALUE }]);
+    const c = run();
+    try {
+        const t = await raised(c, { ...GOOD, call: "ml.fetch" });
+        await flush();
+        assert.equal(storedRow(c.runId, t.id).cell, CODE);
+        await settle(c, t);
+    } finally { _setRegistryForTest([]); c.unhost(); await endTasks(c.runId); }
+});
+
+test("a registry not read yet stores no cell (fail closed), and the live site is still checked", async () => {
+    _coldRegistryForTest();
+    const c = run();
+    try {
+        const t = task(c.runId, CODE);
+        assert.equal("cell" in storedRow(c.runId, t.id), false, "nothing stored while the registry is cold");
+        _setRegistryForTest([]);
+        const r = await raised(c, { ...GOOD, call: "ml.fetch" }, CODE, t);
+        assert.deepEqual(r.ask.site, GOOD);
+        await settle(c, r);
+    } finally { _setRegistryForTest([]); c.unhost(); await endTasks(c.runId); }
 });
