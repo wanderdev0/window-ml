@@ -482,6 +482,35 @@ test("a job cancelled on main is not red on main: it is its own item, with no re
     assert.match(c.items[1], /^unit: also red on main at cccccccc/);
 });
 
+// --- CI vs main: main's run against the PR's merge base ---
+
+const BASE = `repos/${R}/compare/main...${H}`;
+
+test("main's completed run older than the PR's merge base is said so, and red there is not settled as also red", () => {
+    const gh = fakeGh({
+        [RUNS]: { workflow_runs: [mrun(12, A, "queued", null, "2026-01-03"), mrun(10, C, "completed", "failure", "2026-01-01")] },
+        [`repos/${R}/actions/runs/12/jobs`]: { jobs: [] },
+        [`repos/${R}/actions/runs/10/jobs`]: { jobs: [{ name: "e2e", status: "completed", conclusion: "failure" }] },
+        [BASE]: { merge_base_commit: { sha: B } },
+        [`repos/${R}/compare/${B}...${C}`]: { status: "behind" },
+    });
+    const c = m.ciVsMain(R, ["e2e"], gh, {}, H);
+    assert.ok(!c.detail.includes("also red on main"), c.detail);
+    assert.ok(!c.items.some((i) => i.includes("also red on main")), c.items.join("\n"));
+    assert.ok(c.items.includes("main's newest completed run cccccccc is not at or after this PR's merge base bbbbbbbb: a failure there may have been fixed before the PR branched"), c.items.join("\n"));
+    assert.ok(c.items.some((i) => i.startsWith("e2e: red on main at cccccccc, a run not at or after this PR's merge base: not settled whether it is this PR's")), c.items.join("\n"));
+});
+
+test("main's completed run at or after the PR's merge base settles also red on main", () => {
+    const jobs = { jobs: [{ name: "e2e", status: "completed", conclusion: "failure" }] };
+    const at = fakeGh({ [RUNS]: { workflow_runs: [mrun(10, C, "completed", "failure", "2026-01-01")] }, [`repos/${R}/actions/runs/10/jobs`]: jobs, [BASE]: { merge_base_commit: { sha: C } } });
+    assert.equal(m.ciVsMain(R, ["e2e"], at, {}, H).detail, "1 of 1 failed job(s) also red on main at cccccccc");
+    const after = fakeGh({ [RUNS]: { workflow_runs: [mrun(10, C, "completed", "failure", "2026-01-01")] }, [`repos/${R}/actions/runs/10/jobs`]: jobs, [BASE]: { merge_base_commit: { sha: B } }, [`repos/${R}/compare/${B}...${C}`]: { status: "ahead" } });
+    const c = m.ciVsMain(R, ["e2e"], after, {}, H);
+    assert.equal(c.detail, "1 of 1 failed job(s) also red on main at cccccccc");
+    assert.match(c.items[0], /^e2e: also red on main at cccccccc/);
+});
+
 test("the board reads main's runs once across its rows", () => {
     let calls = 0;
     const gh = fakeGh({ [RUNS]: { workflow_runs: [mrun(9, D, "completed", "success", "2026-01-01")] }, [`repos/${R}/actions/runs/9/jobs`]: { jobs: [] } });

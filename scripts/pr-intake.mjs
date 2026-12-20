@@ -369,25 +369,47 @@ export function mainCi(repo, gh) {
 /**
  * The `CI vs main` check, for a PR whose `tests` run has failed jobs: per failed job, whether the same job also failed
  * on main's newest completed run (job names only, no logs). Only `failure` and `timed_out` are red on main; a job
- * `cancelled` there is its own item.
+ * `cancelled` there is its own item. When main's run is not at or after the PR's merge base, a job red there is not
+ * settled as also red: main may have fixed it before the PR branched.
  * @param {string[]} failed the PR's failed job names
  * @param {{newest: object|null, completed: {sha: string}|null}} main from `mainCi`
  * @param {{name: string, conclusion: string|null}[]} mainJobs the jobs of `main.completed`
+ * @param {{sha: string, atOrAfter: boolean}|null} [base] the PR's merge base with main and whether `main.completed.sha`
+ *   is at or after it (`mergeBaseOf`); absent, no such statement is made
  */
-export function compareWithMain(failed, main, mainJobs) {
+export function compareWithMain(failed, main, mainJobs, base = null) {
     if (!main.completed) return check("CI vs main", "info", "main has no completed `tests` run to compare with");
     const at = main.completed.sha.slice(0, 8);
     const items = [];
     if (main.newest && main.newest.status !== "completed") items.push(`main's newest runs are still ${main.newest.status === "queued" ? "queued" : "in progress"}; newest completed is ${at}`);
+    const before = base && !base.atOrAfter;
+    if (before) items.push(`main's newest completed run ${at} is not at or after this PR's merge base ${base.sha.slice(0, 8)}: a failure there may have been fixed before the PR branched`);
     let red = 0;
     for (const name of failed) {
         const j = mainJobs.find((x) => x.name === name);
-        if (j && redOnMain(j.conclusion)) { red++; items.push(`${name}: also red on main at ${at}: likely not this PR's; do not rerun, report to flaky-ci if it is not already known`); }
+        if (j && redOnMain(j.conclusion) && before) { red++; items.push(`${name}: red on main at ${at}, a run not at or after this PR's merge base: not settled whether it is this PR's`); }
+        else if (j && redOnMain(j.conclusion)) { red++; items.push(`${name}: also red on main at ${at}: likely not this PR's; do not rerun, report to flaky-ci if it is not already known`); }
         else if (j && j.conclusion === "success") items.push(`${name}: green on main at ${at}`);
         else if (j && j.conclusion === "cancelled") items.push(`${name}: cancelled on main at ${at}: main's run does not say whether it fails there`);
         else items.push(`${name}: ${j ? j.conclusion || j.status : "no such job"} on main at ${at}`);
     }
-    return check("CI vs main", "info", `${red} of ${failed.length} failed job(s) also red on main at ${at}`, items);
+    const detail = before
+        ? `${red} of ${failed.length} failed job(s) red on main at ${at}, a run not at or after this PR's merge base ${base.sha.slice(0, 8)}`
+        : `${red} of ${failed.length} failed job(s) also red on main at ${at}`;
+    return check("CI vs main", "info", detail, items);
+}
+
+/**
+ * The PR head's merge base with main, and whether `sha` (a main commit) is at or after it, over the `gh` fetch layer:
+ * the compare API's `merge_base_commit` for `main...head`, then the status of `base...sha` (`ahead` or `identical`).
+ * @param {{get: (endpoint: string) => any}} gh the fetch layer
+ * @returns {{sha: string, atOrAfter: boolean}}
+ */
+export function mergeBaseOf(repo, head, sha, gh) {
+    const b = gh.get(`repos/${repo}/compare/main...${head}`).merge_base_commit.sha;
+    if (b === sha) return { sha: b, atOrAfter: true };
+    const s = gh.get(`repos/${repo}/compare/${b}...${sha}`).status;
+    return { sha: b, atOrAfter: s === "ahead" || s === "identical" };
 }
 
 /**
@@ -577,14 +599,17 @@ function conflictNames(out) {
 
 /**
  * The `CI vs main` check over the fetch layer: main's runs and the newest completed run's jobs, read once per `memo`
- * (the board shares one across its rows).
+ * (the board shares one across its rows). With the PR's `head`, also whether that run is at or after the PR's merge
+ * base (`mergeBaseOf`, two compare reads per PR, not shared).
  */
-export function ciVsMain(repo, failed, gh = GH, memo = {}) {
+export function ciVsMain(repo, failed, gh = GH, memo = {}, head = "") {
     if (!memo.main) {
         const main = mainCi(repo, gh);
         memo.main = { main, jobs: main.completed ? gh.list(`repos/${repo}/actions/runs/${main.completed.id}/jobs`, "jobs") : [] };
     }
-    return compareWithMain(failed, memo.main.main, memo.main.jobs);
+    const done = memo.main.main.completed;
+    const base = head && done ? mergeBaseOf(repo, head, done.sha, gh) : null;
+    return compareWithMain(failed, memo.main.main, memo.main.jobs, base);
 }
 
 /** The GitHub half and the git half of one PR's checks, in a report. Its temporary refs are deleted before it returns. */
@@ -662,7 +687,7 @@ function intake(n, repo, session, gh = GH, memo = {}) {
     }
     const checks = buildChecks(pr, commits, files, comments, ci, gitInfo);
     if (note) checks[0].items.push(note);
-    if (ci.failedJobs.length) checks.push(ciVsMain(repo, ci.failedJobs, gh, memo));
+    if (ci.failedJobs.length) checks.push(ciVsMain(repo, ci.failedJobs, gh, memo, head));
     const arm = armLine(checks, { pr: pr.number, session });
     return { pr: pr.number, head, class: classifyFiles(files.map((f) => f.filename)), checks, armLine: arm, _branch: pr.headRefName, _mergeState: pr.mergeStateStatus };
 }
