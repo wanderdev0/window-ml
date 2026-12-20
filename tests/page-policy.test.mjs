@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 // What the build before this one left in chrome.storage.local: no `page` consumer anywhere.
 const OLD_STORE = {
@@ -31,6 +32,7 @@ const V = await import("../src/sw/policy-valid.ts");
 const PP = await import("../src/sw/policy-proposal.ts");
 const { settingFacts } = await import("../src/sw/sw-change-setting.ts");
 const RC = await import("../src/sw/run-payload-check.ts");
+const R = await import("../src/policy-refusal.ts").catch(() => ({}));
 const D = await import("../src/sw/page-descriptor.ts");
 
 const sha = (s) => createHash("sha256").update(s, "utf8").digest("hex");
@@ -275,6 +277,81 @@ test("a form of exactly the cap is hashed, and one character more gives no descr
     assert.match(await D.pageToolDescriptor({ description: "a".repeat(cap - base), parameters: {} }), hex);
     assert.equal(await D.pageToolDescriptor({ description: "a".repeat(cap - base + 1), parameters: {} }), null);
     assert.equal(P.pageToolPolicy("h-old", facts(ORIGIN, "add", await D.pageToolDescriptor({ description: "a".repeat(cap - base + 1), parameters: {} }))).decision, "ask");
+});
+
+// --- the session view's default row says what judgeCall says ---
+
+const defaultEffect = (consumer) => P.sessionPolicies("h-old").rows.find((r) => r.consumer === consumer && r.layer === "default")?.entry.effect;
+/** A policy of `consumer` that matches nothing, so the consumer has a row in the view and judgeCall falls to the default. */
+const inert = (consumer) => P.addGlobalPolicy({ consumer, effect: "allow", source: "(c) => false", label: `inert ${consumer}` });
+
+test("the default row of the page consumer is drawn as asking, because judgeCall asks every page call no policy matches", async () => {
+    const p = inert("page");
+    try {
+        const j = P.judgeCall("h-old", "page", facts(ORIGIN, "add", await D.pageToolDescriptor(SCHEMA)));
+        assert.notEqual(j.decision, "allow", "judgeCall does not allow an unmatched page call");
+        assert.equal(defaultEffect("page"), "ask");
+    } finally { P.removePolicy(p.id); }
+});
+
+// What each consumer's call is when no policy matches it, from its facts: `free()` frees a call whose effects sit inside the bound.
+const FREE_PROBES = {
+    fetch: { facts: { kind: "fetch", url: "cache", host: "", effects: [] }, placement: "worker-survey" },
+    sh: { facts: { argv: ["pwd"], effects: [{ op: "read", res: { kind: "fs", inRoot: true, path: "/r/x" } }] }, placement: "host-sandbox" },
+};
+
+test("every consumer is classified: the view's default row against judgeCall's answer to a call no policy matches", () => {
+    const ids = [...V.CONSUMERS].filter((c) => c !== "files").sort();
+    assert.deepEqual(ids, ["act", "fetch", "page", "setting", "sh"], "a new consumer is added here, with its default row compared to judgeCall");
+    const made = ids.map(inert);
+    try {
+        for (const c of ["fetch", "sh"]) {
+            const j = P.judgeCall("h-old", c, FREE_PROBES[c].facts, FREE_PROBES[c].placement);
+            assert.equal(j.by, "builtin", `${c}: a free call is the default's`);
+            assert.equal(defaultEffect(c), "allow", `${c}: the default row allows what the free tier frees`);
+        }
+        assert.equal(defaultEffect("page"), P.judgeCall("h-old", "page", facts(ORIGIN, "add", "ab".repeat(32))).decision === undefined ? "ask" : "allow");
+        // `files` has no default row of this kind: its four defaults are hiding rules (filesViewRows), not an allow or an ask.
+    } finally { for (const p of made) P.removePolicy(p.id); }
+});
+
+// `act` and `setting` facts carry effects `unknown`, so no call of theirs is ever free and judgeCall asks every call no policy matches,
+// while the view draws their default row as allow. Left as it is on purpose (the coordinator's stop condition): these rows state what it should be.
+for (const c of ["act", "setting"])
+test(`${c}: the default row asks, as judgeCall does for every call of a consumer whose facts are never free`, { todo: `the view draws the ${c} default row as allow` }, () => {
+    const p = inert(c);
+    try { assert.equal(defaultEffect(c), "ask"); } finally { P.removePolicy(p.id); }
+});
+
+// --- one refusal sentence, for act and for page ---
+
+test("the page refusal and the act refusal are one sentence, differing only in what was not made", () => {
+    const act = R.policyRefusal("never click", "the click");
+    assert.equal(act, `Refused by the policy "never click", without asking: the click was not made. Do not retry it; the person set this rule.`);
+    const page = R.policyRefusal("never add", `the call to the page tool "add"`);
+    assert.equal(page.replace("never add", "never click").replace(`the call to the page tool "add"`, "the click"), act);
+    // agent-host.ts builds its act sentence through the same function, so an edit to one is an edit to the other.
+    assert.match(readFileSync(new URL("../src/agent/agent-host.ts", import.meta.url), "utf8"), /policyRefusal\(pol\.label, `the \$\{name\}`\)/);
+});
+
+test("the page tool's refusal names the tool as the facts hold it", async () => {
+    await withPolicy({ consumer: "page", effect: "deny", source: "(c) => true", label: "no" }, async () => {
+        const r = P.pageToolPolicy("h-old", facts(ORIGIN, "add", await D.pageToolDescriptor(SCHEMA)));
+        assert.equal(r.text, R.policyRefusal("no", `the call to the page tool "add"`));
+    });
+});
+
+// --- the cap follows the two limits it is made from ---
+
+test("the cap is made from the description and schema limits, and a worst-case legal tool gets facts", async () => {
+    const L = RC.RUN_PAYLOAD_LIMITS;
+    assert.equal(D.PAGE_DESCRIPTOR_MAX_CHARS, 6 * L.toolDescriptionBytes + 2 + L.toolSchemaBytes + 64);
+    // Every description byte a control character, which JSON escapes to six; a schema of exactly its byte limit.
+    const description = "\u0000".repeat(L.toolDescriptionBytes);
+    const parameters = { k: "a".repeat(L.toolSchemaBytes - '{"k":""}'.length) };
+    assert.equal(new TextEncoder().encode(JSON.stringify(parameters)).length, L.toolSchemaBytes);
+    assert.equal(RC.offerToolsError([{ name: "t", description, parameters, capabilities: [] }]), null, "it is a tool a run may hold");
+    assert.match(await D.pageToolDescriptor({ name: "t", description, parameters }), hex);
 });
 
 // --- an empty store: no free tier ---
