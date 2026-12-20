@@ -1549,6 +1549,14 @@ html[data-calm] .appr-note svg { color: inherit; }
 .stedits-path { font-family: var(--mono, ui-monospace, monospace); overflow-wrap: anywhere; }
 .stedits-note { color: var(--fg-faint); }
 .stedits-diff { margin: 4px 0 0; max-height: 24em; overflow: auto; }
+/* The opened row's choice between every file as a list and one file at a time as cards (a CardDeck), shown with two
+   files or more. */
+.stedits-mode { display: inline-flex; align-self: flex-start; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+.stedits-mode-seg { padding: 0 8px; font-size: 0.92em; line-height: 1.8; border: 0; background: none; color: var(--fg-faint); cursor: pointer; }
+.stedits-mode-seg + .stedits-mode-seg { border-left: 1px solid var(--border); }
+.stedits-mode-seg:hover { background: var(--panel-2-hover); color: var(--fg-dim); }
+.stedits-mode-seg.on { background: var(--accent); color: var(--accent-fg, #fff); font-weight: 600; }
+.stedits-deck { margin: 0; }
 .shcalls .disc-head, .shc-entry .disc-head { width: 100%; text-align: left; }
 /* The footer's name, "ml.sh", before its count. */
 .shc-head { font-weight: 600; color: var(--fg-dim); }

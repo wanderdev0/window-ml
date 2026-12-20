@@ -11,7 +11,7 @@ import "./stub-css.mjs";
 const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
 for (const k of ["window", "document", "navigator", "HTMLElement", "Node", "Event", "MouseEvent", "getComputedStyle"]) globalThis[k] ??= dom.window[k];
 const { h, render } = createRequire(import.meta.url)("preact");
-const { StepEditsRow } = await import("../src/sidebar/transcript/step-edits-row.tsx");
+const { StepEditsRow, STEP_EDITS_VIEWS_MAX } = await import("../src/sidebar/transcript/step-edits-row.tsx");
 
 const mount = () => { const el = document.createElement("div"); document.body.appendChild(el); return el; };
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -75,5 +75,66 @@ test("a path and a row's text are drawn as text: markup in either is not markup"
     assert.equal(root.querySelector("img"), null, "the path became an element");
     assert.equal(root.querySelector("b"), null, "the row text became an element");
     assert.ok(root.textContent.includes("<img src=x onerror=alert(1)>"));
+    render(null, root);
+});
+
+// --- as a list or as cards ---
+
+/** The opened row's List or Cards button. */
+const seg = (root, name) => [...root.querySelectorAll(".stedits-mode-seg")].find((b) => b.textContent === name) ?? assert.fail(`no ${name}: ${root.innerHTML}`);
+/** Mount the row under `viewKey`, open it, and give back its root. */
+async function opened(viewKey, edits = EDITS) {
+    const root = mount();
+    render(h(StepEditsRow, { edits, viewKey }), root);
+    toggle(root).click(); await flush();
+    return root;
+}
+
+test("opened with two files or more, it is a list by default and Cards shows one file at a time, moved with next", async () => {
+    const root = await opened(undefined);
+    assert.equal(seg(root, "List").getAttribute("aria-pressed"), "true");
+    assert.equal(root.querySelectorAll(".stedits-file").length, EDITS.files.length);
+    seg(root, "Cards").click(); await flush();
+    assert.equal(seg(root, "Cards").getAttribute("aria-pressed"), "true");
+    assert.equal(root.querySelectorAll(".stedits-file").length, 1);
+    assert.match(root.querySelector(".card-deck-count").textContent, /1 of 4/);
+    assert.ok(root.querySelector(".stedits-file").textContent.includes("agent/a.py"));
+    root.querySelector(".card-deck-next").click(); await flush();
+    assert.match(root.querySelector(".card-deck-count").textContent, /2 of 4/);
+    assert.ok(root.querySelector(".stedits-file").textContent.includes("agent/b.bin"));
+    assert.match(root.textContent, /and 2 more/, "the count past the entries is said in cards too");
+    render(null, root);
+});
+
+test("one file has no switch: it is the list", async () => {
+    const root = await opened(undefined, { files: [EDITS.files[0]] });
+    assert.equal(root.querySelector(".stedits-mode"), null);
+    assert.equal(root.querySelectorAll(".stedits-file").length, 1);
+    render(null, root);
+});
+
+test("a step drawn again (scrolled out of the window and back) keeps cards and its card; with no key nothing is kept", async () => {
+    let root = await opened("s:keep");
+    seg(root, "Cards").click(); await flush();
+    root.querySelector(".card-deck-next").click(); await flush();
+    render(null, root);
+    root = await opened("s:keep");
+    assert.equal(seg(root, "Cards").getAttribute("aria-pressed"), "true");
+    assert.match(root.querySelector(".card-deck-count").textContent, /2 of 4/);
+    render(null, root);
+    root = await opened(undefined);
+    assert.equal(seg(root, "List").getAttribute("aria-pressed"), "true");
+    render(null, root);
+});
+
+test(`at most STEP_EDITS_VIEWS_MAX steps keep their view: past it, the step set longest ago is back to the list`, async () => {
+    const asCards = async (key) => { const root = await opened(key); seg(root, "Cards").click(); await flush(); render(null, root); };
+    await asCards("s:first");
+    for (let i = 0; i < STEP_EDITS_VIEWS_MAX; i++) await asCards(`s:other-${i}`);
+    let root = await opened("s:first");
+    assert.equal(seg(root, "List").getAttribute("aria-pressed"), "true", "the oldest step's view was not dropped");
+    render(null, root);
+    root = await opened(`s:other-${STEP_EDITS_VIEWS_MAX - 1}`);
+    assert.equal(seg(root, "Cards").getAttribute("aria-pressed"), "true", "the newest step's view was dropped");
     render(null, root);
 });
