@@ -486,6 +486,19 @@ test("a message to a worker-hosted chat is its next turn, never a relay to a tab
     assert.equal(w.named("steer").length, 0);
 });
 
+test("only a key that STARTS with the page prefix is a page's session: one holding it later is still the worker's chat, in memory or by its row", async () => {
+    for (const hash of ["c0pg_ffe", "pg", "xpg_", "Pg_0001"]) {
+        const held = world({ hostsChat: () => true });
+        held.index.ingest(chatStart(hash), { trusted: true });
+        assert.deepEqual(await held.run({ type: "session.send", session: sid(hash), text: "and then?" }), { ok: true, data: { mode: "turn" } }, `${hash}, held in memory`);
+        assert.equal(held.named("sendChat")[0][1], hash);
+        const byRow = world();
+        byRow.index.ingest(chatStart(hash), { trusted: true });
+        assert.deepEqual(await byRow.run({ type: "session.model", session: sid(hash), model: "m2" }), { ok: true, data: { model: "m2", applies: "next-turn" } }, `${hash}, by its row after an eviction`);
+        assert.equal(byRow.named("setRunModel").length, 0);
+    }
+});
+
 test("a message to a chat that is still answering is a conflict, and a forgotten one is not-found", async () => {
     const busy = world({ hostsChat: () => true, sendChat: async () => "busy" });
     busy.index.ingest(chatStart("c0ffee02"), { trusted: true });
