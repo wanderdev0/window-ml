@@ -1297,7 +1297,11 @@ export async function unarchiveSession(hash: string): Promise<boolean | "live"> 
     // An archived session has no live tab behind it: whatever id its row kept names another tab now, or none. Its row on
     // disk still names it, so this browser session's record for it goes too: a later restore voids that id.
     noteRowTab(got.summary.id.hash, undefined);
-    sessionServer.restored(sessionServer.index.restore([{ summary: got.summary, count: got.events.length }], new Set()));
+    const back = sessionServer.index.restore([{ summary: got.summary, count: got.events.length }], new Set());
+    // Privacy mode: a pass judges the row brought back before anything sends it. The latch closes here, in this tick, so
+    // the row leaves with no page until the pass has withheld a covered one (rows-latch.ts).
+    void rowsPass();
+    sessionServer.restored(back);
     await archiveCall("remove", { hash }).catch(() => { /* in both until the next archive: harmless */ });
     scheduleFolderSync();
     return true;

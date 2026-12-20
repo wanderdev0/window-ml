@@ -178,3 +178,24 @@ test("a live search finds no session by the title of a page the switch covers; a
     const ctl = await cmd({ type: "sessions.search", query: "open doc" });
     assert.ok(ctl.data.sessions.some((s) => s.id.hash === "liv00002"), "control: an uncovered live session is found by its page's title");
 });
+
+// --- a session brought back from the archive ---
+
+for (const how of ["session.unarchive", "session.resume"]) {
+    test(`${how} of an archived session whose page the switch covers sends no row naming it, to any sink, and the index holds it withheld`, async () => {
+        const hash = how === "session.unarchive" ? "arc00031" : "arc00032";
+        await archived(hash, 4_000, X, "a narwhal surfaced");
+        await settle(covering(X));
+        const from = upserts.length;
+        const withheld = withheldSent(hash);
+        const r = await cmd({ type: how, session: { runtime: localRuntimeId(), hash }, ...(how === "session.resume" ? { target: { kind: "none" } } : {}) });
+        assert.ok(sessionServer.index.get(hash), `the fixture: ${how} brought it back (${JSON.stringify(r)})`);
+        await withheld;
+        await drained();   // the pass has ended, and the rows it opened were sent again
+        const sent = upserts.slice(from).filter((u) => u.id.hash === hash);
+        assert.ok(sent.length > 0, "the row was sent");
+        assert.equal(names(sent, [X]), false, "no upsert of the brought-back row names the covered page");
+        assert.equal(names([...pub.rows.values()].filter((s) => s.id.hash === hash), [X]), false, "nor does the hub's publisher hold it");
+        assert.equal(names([sessionServer.index.get(hash)], [X]), false, "the index holds it withheld");
+    });
+}
