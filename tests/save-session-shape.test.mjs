@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 
 const require = createRequire(import.meta.url);
-const { loadBackground } = require("./helpers");
+const { loadBackground, loadPageWorld } = require("./helpers");
 const { IDBFactory, IDBKeyRange } = require("fake-indexeddb");
 
 const T = { timeout: 15000 };
@@ -42,8 +42,9 @@ async function save(w, hash, session, extra = {}) {
 const recordOf = (w, hash) => json(w.bg.localStore[`ml_session_${keyOf(A, hash)}`]);
 const hasRecord = (w, hash) => `ml_session_${keyOf(A, hash)}` in w.bg.localStore;
 
-/** The saved history for `key` as the store keeps it: `runmeta.session` (every key but messages) plus the `history` rows. Null when nothing is there. */
-async function historyOf(w, key, tries = 20) {
+/** The saved history for `key` as the store keeps it: `runmeta.session` (every key but messages) plus the `history` rows. Null when nothing is there.
+ *  `raw` skips the JSON round trip, so a NaN or an Infinity the store kept is seen as itself rather than as null. */
+async function historyOf(w, key, tries = 20, raw = false) {
     for (let i = 0; i < tries; i++) {
         // Never OPEN a database the worker has not created: it would be created empty and the worker's own open would run no upgrade.
         if ((await w.idb.databases()).some((d) => d.name === "ml-saved-sessions")) {
@@ -57,7 +58,7 @@ async function historyOf(w, key, tries = 20) {
                         tx.oncomplete = () => resolve({ messages: msgs.result, meta: meta.result ?? null });
                         tx.onerror = () => reject(tx.error);
                     });
-                    if (got.meta?.kind === "chat") return json({ ...got.meta.session, messages: got.messages });
+                    if (got.meta?.kind === "chat") { const h = { ...got.meta.session, messages: got.messages }; return raw ? h : json(h); }
                 }
             } finally { db.close(); }
         }
@@ -113,7 +114,19 @@ test("S3a: an extra per-message key is dropped, the rest is stored", T, async ()
     sameJson(history.messages, [{ role: "user", content: "hi" }, { role: "assistant", content: "ok" }], "history messages");
 });
 
-// --- S3b/S3c: each refusal answers its exact sentence, never the value sent, and writes nothing ---
+test("S3a: an extra key on a tool call is dropped, the call's own keys are stored", T, async () => {
+    const w = world();
+    const sent = [{ role: "user", content: "go" }, { role: "assistant", content: null, tool_calls: [{ id: "c1", name: "click", arguments: { a: 1 }, evil: MARK }] }, { role: "tool", content: "done", tool_call_id: "c1" }];
+    const kept = [{ role: "user", content: "go" }, { role: "assistant", content: null, tool_calls: [{ id: "c1", name: "click", arguments: { a: 1 } }] }, { role: "tool", content: "done", tool_call_id: "c1" }];
+    const r = await save(w, "s3000002", base("s3000002", { messages: sent }));
+    assert.equal(r?.data, true, JSON.stringify(r));
+    const { record, history } = await stored(w, "s3000002");
+    assert.ok(record && history, "record or history missing");
+    sameJson(record.messages, kept, "record messages");
+    sameJson(history.messages, kept, "history messages");
+});
+
+// --- S3b: each refusal answers its exact sentence, never the value sent, and writes nothing ---
 
 const OBJ = "Refused: a saved session must be an object.";
 const LIST = "Refused: a saved session's messages must be a list.";
@@ -140,6 +153,10 @@ const refusals = [
     ["tool call id an object holding the marker", msgs({ role: "tool", content: "x", tool_call_id: { m: MARK } }), invalid("tool call id")],
     ["reasoning an object holding the marker", msgs({ role: "assistant", content: "x", reasoning: { m: MARK } }), invalid("reasoning")],
     ["sources a string", msgs({ role: "assistant", content: "x", sources: MARK }), invalid("sources")],
+    ["tool calls: name not a string", msgs({ role: "assistant", content: null, tool_calls: [call({ name: { m: MARK } })] }), invalid("tool calls")],
+    ["tool calls not a list", msgs({ role: "assistant", content: null, tool_calls: MARK }), invalid("tool calls")],
+    ["images not a list", msgs({ role: "user", content: "x", images: `data:${MARK}` }), invalid("images")],
+    ["images an element that is not a string", msgs({ role: "user", content: "x", images: [{ m: MARK }] }), invalid("images")],
 ];
 for (const [i, [name, make, expected]] of refusals.entries()) {
     test(`S3b: refused with its exact sentence, nothing written: ${name}`, T, async () => {
@@ -170,6 +187,36 @@ test("S4: wrong-typed option fields are stored as null, a non-boolean save as tr
     }
 });
 
+test("S4: an extend or schema that is not a plain object, and a numGpu that is not a number, are stored as null", T, async () => {
+    const w = world();
+    const r = await save(w, "s4000002", base("s4000002", { extend: MARK, schema: [MARK], numGpu: "1" }));
+    assert.equal(r?.data, true, JSON.stringify(r));
+    const { record, history } = await stored(w, "s4000002");
+    assert.ok(record && history, "record or history missing");
+    for (const [where, s] of [["record", record], ["history", history]]) for (const k of ["extend", "schema", "numGpu"]) assert.equal(s[k], null, `${where}.${k} is ${JSON.stringify(s[k])}`);
+});
+
+test("S4: a toolIds list holding a non-string, and a NaN or infinite number, are stored as null in the record and the history", T, async () => {
+    const w = world();
+    const hash = "s4000003";
+    const r = await save(w, hash, base(hash, { toolIds: ["t1", 5], numCtx: NaN, numGpu: Infinity, maxTokens: -Infinity }));
+    assert.equal(r?.data, true, JSON.stringify(r));
+    // Both read raw: the JSON round trip turns NaN and Infinity into null, which would hide them.
+    const record = w.bg.localStore[`ml_session_${keyOf(A, hash)}`];
+    const history = await historyOf(w, keyOf(A, hash), 20, true);
+    assert.ok(record && history, "record or history missing");
+    for (const [where, s] of [["record", record], ["history", history]]) for (const k of ["toolIds", "numCtx", "numGpu", "maxTokens"]) assert.ok(s[k] === null, `${where}.${k} is ${String(s[k])}`);
+});
+
+test("S4: an option the page left out stays out of the record and the history", T, async () => {
+    const w = world();
+    const r = await save(w, "s4000004", { hash: "s4000004", messages: [{ role: "user", content: "hi" }] });
+    assert.equal(r?.data, true, JSON.stringify(r));
+    const { record, history } = await stored(w, "s4000004");
+    assert.ok(record && history, "record or history missing");
+    for (const [where, s] of [["record", record], ["history", history]]) for (const k of ["model", "extend", "numCtx", "numGpu", "think", "schema", "toolIds", "maxTokens", "save"]) assert.equal(k in s, false, `${where} carries ${k}: ${JSON.stringify(s[k])}`);
+});
+
 // --- S5: what the one real sender (src/ml/ml-chat.ts) sends is stored as sent (green now, must stay green) ---
 
 const user = (content, extra = {}) => ({ role: "user", content, ...extra });
@@ -182,6 +229,12 @@ const s5 = [
     ["non-null options", () => senderPayload("s5000005", [user("hi"), assistant("hello")], { model: "m", extend: { a: 1 }, numCtx: 4096, numGpu: 1, think: true, schema: { type: "object" }, toolIds: ["t1"], maxTokens: 100 })],
     ["tool calls with string arguments", () => senderPayload("s5000006", [user("go"), assistant(null, { tool_calls: [{ id: "c1", name: "click", arguments: "{\"a\":1}" }] }), { role: "tool", content: "done", tool_call_id: "c1" }, assistant("ok")])],
     ["tool calls with object arguments", () => senderPayload("s5000007", [user("go"), assistant(null, { tool_calls: [{ id: "c1", name: "click", arguments: { a: 1 } }] }), { role: "tool", content: "done", tool_call_id: "c1" }, assistant("ok")])],
+    // Images as the wire sends them: ml-vision.ts `_imageToDataUrl` passes any data: URL through, reads a typeless blob as
+    // octet-stream, and resolves a failed blob read with null; nothing on the send path checks a type or a size.
+    ["a typeless blob's image (octet-stream)", () => senderPayload("s5000008", [user("look", { images: ["data:application/octet-stream;base64,AAAA"] }), assistant("seen")])],
+    ["a non-raster image (svg)", () => senderPayload("s5000009", [user("look", { images: ["data:image/svg+xml;base64,PHN2Zy8+"] }), assistant("seen")])],
+    ["an image over 8 MB", () => senderPayload("s5000010", [user("look", { images: ["data:image/png;base64," + "A".repeat(8_000_000)] }), assistant("seen")])],
+    ["a failed blob read (null)", () => senderPayload("s5000011", [user("look", { images: [null] }), assistant("seen")])],
 ];
 for (const [name, make] of s5) {
     test(`S5 (green now): ${name} is stored and read back as sent`, T, async () => {
@@ -217,6 +270,23 @@ test("S6: a record already on disk with extra keys is read as stored, and a re-s
         assert.equal(s.messages.length, 2, `${where} messages`);
         assert.equal(s.model, "m", `${where} model`);
     }
+});
+
+test("S6: an old record holding an image of a kind cleanImages drops is resumed by ml.resumeChat, and its next save keeps it", T, async () => {
+    const hash = "s6000002";
+    const img = "data:application/octet-stream;base64,AAAA";
+    const old = senderPayload(hash, [user("look", { images: [img] }), assistant("seen")], { model: "m" });
+    const w = world({ [`ml_session_${keyOf(A, hash)}`]: old });
+    // The page's ml.* against this worker: the session messages go to the real background, the model's reply is scripted.
+    const pw = loadPageWorld({ onRuntimeMessage: (m) => (m.type === "FETCH_LLM" ? { data: "again" } : w.bg.send(m, page())) });
+    const h = await pw.ml.resumeChat(hash);
+    sameJson(h.messages, old.messages, "resumeChat read the old record as stored");
+    await h.chat("next");
+    let record = null;
+    for (let i = 0; i < 40 && (record?.messages?.length ?? 0) < 4; i++) { await sleep(50); record = recordOf(w, hash); }
+    assert.equal(record?.messages?.length, 4, `the next save was not stored: ${JSON.stringify(record)?.slice(0, 300)}`);
+    sameJson(record.messages[0].images, [img], "the old turn's image is kept");
+    assert.equal(record.messages[2].content, "next");
 });
 
 // --- S7: a nesting inside a sources entry changes nothing a rehydrate reads (green now, must stay green) ---
