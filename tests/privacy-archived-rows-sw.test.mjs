@@ -133,3 +133,48 @@ test("an archived row whose page the switch covers is listed with no page; an un
     const off = await cmd({ type: "sessions.list", archived: true });
     assert.equal(off.data.sessions.find((s) => s.id.hash === "arc00001")?.page?.url, X, "with the switch off the stored row is as it was: nothing stored was rewritten");
 });
+
+// --- an archived row in a search ---
+
+test("a search finds no archived session whose page the switch covers, by any word; an uncovered one is found with its snippet", async () => {
+    await archived("arc00011", 2_000, X, "a capybara in the ledger");
+    await archived("arc00012", 2_001, Y, "a capybara in the notebook");
+    await archived("arc00013", 2_002, Y, "only an axolotl here");
+    await settle(covering(X));
+    const shared = await cmd({ type: "sessions.search", query: "capybara" });
+    assert.equal(shared.ok, true, JSON.stringify(shared));
+    const hashes = shared.data.sessions.map((s) => s.id.hash);
+    assert.ok(!hashes.includes("arc00011"), "the covered session is left out of a search, row and snippet");
+    assert.ok(hashes.includes("arc00012"), "control: the uncovered session with the same word is found");
+    assert.match(shared.data.sessions.find((s) => s.id.hash === "arc00012").match.snippet, /«capybara»/, "control: with its snippet");
+    const only = await cmd({ type: "sessions.search", query: "ledger" });
+    assert.equal(only.data.sessions.length, 0, "a word only the covered session said finds nothing");
+    assert.equal(names(shared.data.sessions, [X]), false, "no row in a search names the covered page");
+});
+
+test("a search past a page of covered matches still finds the older uncovered one, and says when there is more", async () => {
+    for (let i = 0; i < 4; i++) await archived(`arc0002${i}`, 3_010 + i, X, "a pangolin passed by");
+    await archived("arc00029", 3_000, Y, "a pangolin passed by");
+    await archived("arc00028", 2_990, Y, "a pangolin passed by");
+    await settle(covering(X));
+    const first = await cmd({ type: "sessions.search", query: "pangolin", limit: 1 });
+    assert.deepEqual(first.data.sessions.map((s) => s.id.hash), ["arc00029"], "the newest uncovered match, though four covered ones are newer");
+    assert.equal(first.data.more, true, "and there is one more");
+    const next = await cmd({ type: "sessions.search", query: "pangolin", limit: 1, before: first.data.sessions[0].lastTs });
+    assert.deepEqual(next.data.sessions.map((s) => s.id.hash), ["arc00028"], "the next page");
+    assert.equal(next.data.more, false, "and nothing after it");
+});
+
+test("a live search finds no session by the title of a page the switch covers; a control is found by its own", async () => {
+    await settle(OFF);
+    sessionServer.ingest({ kind: "agent", id: "liv00001", ts: 1, save: false, session: { hash: "liv00001", turn: 0 }, task: "t", model: "m", maxSteps: 9, config: null }, { tabId: 77, trusted: true, page: { url: X, title: "Vault login" } });
+    sessionServer.ingest({ kind: "agent", id: "liv00002", ts: 1, save: false, session: { hash: "liv00002", turn: 0 }, task: "t", model: "m", maxSteps: 9, config: null }, { tabId: 78, trusted: true, page: { url: Y, title: "Open doc" } });
+    const withheld = withheldSent("liv00001");
+    await settle(covering(X));
+    await withheld;
+    await drained();
+    const hit = await cmd({ type: "sessions.search", query: "vault" });
+    assert.equal(hit.data.sessions.some((s) => s.id.hash === "liv00001"), false, "the covered live session is not found by its page's title");
+    const ctl = await cmd({ type: "sessions.search", query: "open doc" });
+    assert.ok(ctl.data.sessions.some((s) => s.id.hash === "liv00002"), "control: an uncovered live session is found by its page's title");
+});

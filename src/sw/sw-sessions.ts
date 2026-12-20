@@ -413,8 +413,8 @@ export function configureSessionCommands(run: RunDeps): void {
         listTabGroups,
         listArchived: async (o) => {
             if (!archiveOn) return [];
-            // Privacy mode: an archived row names no page the switch covers (archived-rows.ts). The archive's own record
-            // is not rewritten.
+            // Privacy mode: an archived row names no page the switch covers, and a search leaves such a row out
+            // (archived-rows.ts). The archive's own record is not rewritten.
             const rows = await archivedPage(o, {
                 read: (a) => archiveCall<{ summary: SessionSummary; snippet?: string }[]>("list", a),
                 covered: async (row) => noTabRowCovered(row, await privacyState()),

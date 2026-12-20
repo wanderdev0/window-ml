@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { archivedRowsShown, archivedPage } = await import("../src/session/archived-rows.ts");
+const { archivedRowsShown, archivedPage, ARCHIVE_LIST_ROUNDS } = await import("../src/session/archived-rows.ts");
 
 const X = "https://vault.example/secret", Y = "https://open.example/doc";
 const row = (hash, lastTs, url, snippet) => ({ summary: { id: { runtime: "local", hash }, kind: "agent", status: "done", createdTs: lastTs - 1, lastTs, pendingApprovals: 0, page: { url, title: "T", tabId: 3 }, currentPage: { url } }, ...(snippet ? { snippet } : {}) });
@@ -25,7 +25,28 @@ test("a covered row in a list names no page, with no field added; an uncovered r
     assert.deepEqual(out[1], row("b", 1, Y));
 });
 
+test("a covered row in a search is left out whole, row and snippet; an uncovered match keeps its snippet", async () => {
+    const out = await archivedRowsShown([row("a", 2, X, "«w» one"), row("b", 1, Y, "«w» two")], true, coversX);
+    assert.deepEqual(out.map((r) => r.summary.id.hash), ["b"]);
+    assert.equal(out[0].snippet, "«w» two");
+});
+
 // --- a page of the archive ---
+
+test("a search reads on past a page of covered rows, so the page is as full as the archive allows", async () => {
+    const a = archive([row("c1", 9, X), row("c2", 8, X), row("c3", 7, X), row("u1", 6, Y), row("u2", 5, Y)]);
+    const out = await archivedPage({ query: "w", limit: 2 }, { read: a.read, covered: coversX, epoch: () => 0 });
+    assert.deepEqual(out.map((r) => r.summary.id.hash), ["u1", "u2"]);
+    assert.deepEqual(a.calls.map((c) => c.before), [undefined, 8, 6], "each read starts past the last row read");
+});
+
+test("the reads for one page are bounded", async () => {
+    const all = Array.from({ length: 200 }, (_, i) => row(`c${i}`, 1000 - i, X));
+    const a = archive(all);
+    const out = await archivedPage({ query: "w", limit: 1 }, { read: a.read, covered: coversX, epoch: () => 0 });
+    assert.deepEqual(out, []);
+    assert.equal(a.calls.length, ARCHIVE_LIST_ROUNDS);
+});
 
 test("a page judged while a pass began is judged again with the switch as it now is", async () => {
     let begun = 0, covers = Y;
