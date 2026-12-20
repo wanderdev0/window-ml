@@ -25,7 +25,7 @@ md("""
 # Can a platform limit be found before the import?
 
 `pypi-compat.ipynb` found that a verdict computed from wheel tags, the dependency closure and the lock's versions is
-right 96.4% of the times it says a package will work. Most of what it gets wrong is the core's PLATFORM: code that
+right 97.0% of the times it says a package will work. Most of what it gets wrong is the core's PLATFORM: code that
 starts a process or a thread, imports `resource`, or loads a system library, none of which a tag records. The
 question here: can those be marked in advance, as a rule the install step applies, or only as a list?
 
@@ -203,7 +203,7 @@ S.style.format({"precision": "{:.1%}", "recall": "{:.1%}"})
 """)
 
 md("""
-The recall here is over the projects that installed (the scan needs the wheels), so it is not pypi-compat's 99.2%;
+The recall here is over the projects that installed (the scan needs the wheels), so it is not pypi-compat's 99.0%;
 the change between the two rows is what the scan costs.
 """)
 

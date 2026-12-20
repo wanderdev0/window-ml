@@ -47,6 +47,7 @@ A call recording `effects: []` is the empty set, and the empty set is free on an
 | `heap(owned)` / `heap(unowned)` / `heap(arg i)` | values inside the interpreter; a manifest says `arg i`, the interpreter resolves it to owned or unowned at the call | the dialects |
 | `fs(path)` | a file or directory, with `inRoot` and `secret` resolved by the host | the shell, package install |
 | `net(host)` | a network destination | `ml.fetch`, the shell, package install |
+| `api(scope, family, target)` | a thing an API program acts on, beyond the filesystem: `scope` is the manifest's resource kind (`repo`), `family` the operation family (`pr.merge`), `target` the canonical name (`owner/repo`) or `null` when the describer cannot tell (2026-12-20) | the shell, a manifest's `resources` ([`PROGRAM_MANIFEST.md`](PROGRAM_MANIFEST.md)) |
 | `process` | starting a program | the shell, runner flags (`xargs`, `npm run`) |
 | `entropy` | the clock, randomness, anything the arguments did not carry | the dialects (`Date.now()`, `random`) |
 | `secret(name)` | a credential the run was granted | [`SECRET_HANDLES.md`](SECRET_HANDLES.md) |
@@ -145,6 +146,19 @@ approved `EffectsData` set $E(c)$, the workspace roots, and a fixed safety floor
 | **Writable directories (`plan.roots`)** | Empty (`write: none`, except the call's `$TMPDIR`) when $E(c)$ is described and contains no `write(fs)`; the workspace roots plus any manifest-declared `write(fs(p))` paths (such as a tool cache `~/.cache/uv` or `~/.cargo`) when approved |
 | **Process execution (`exec`)** | Restricted to the resolved program/interpreter binary (`exec: program-only`) when $E(c)$ is described and contains no `exec(process)` (`runner: false`); unrestricted within the sandbox when `exec(process)` or `unknown` is approved: the worker then sends NO envelope and the floor applies, since a runner's writes derive from no manifest and both envelope keys are required (ruled 2026-10-19, [`SHELL.md`](SHELL.md), the envelope bullet) |
 | **Network (`net`) and memory (`alloc`)** | Network denied unless $E(c)$ carries an approved `net(host)`; physical footprint capped at the `alloc(process)` bound (Root L) |
+
+**An `api` resource is decided, never inside a bound (2026-12-20).** No enforcer publishes an `api(…)` pair in `B`,
+so a call that carries one is never free. Who could enforce one:
+
+- The CONNECT proxy holds a credentialed call to its hosts, and never terminates TLS, so it cannot see a path.
+- The credential could hold a scope only if its provider minted a scoped token. github's is the person's own, so its
+  provider says `scopeEnforced: false`.
+
+A person's policy decides the scope, and the card says it is not enforced ([`POLICIES.md`](POLICIES.md), "A call that
+sends the person's credential").
+
+A program's network terms still reach a policy as `net("*")`, whatever its manifest's `network.hosts` says. The
+2026-12-20 change leaves that so; the hosts a credentialed call may reach are the separate fact `c.credential.hosts`.
 
 ## What a policy sees
 
