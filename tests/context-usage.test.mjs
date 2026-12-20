@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, realpathSync, writeFileSync, mkdirSync, utimesSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, statSync, realpathSync, writeFileSync, mkdirSync, utimesSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -441,6 +441,8 @@ test("justCompacted: within 15k of the post size and under 100k, at the edges", 
     assert.equal(mod.justCompacted(70000, null, 66000), true);
     assert.equal(mod.justCompacted(70000, null, null), false);
     assert.equal(mod.justCompacted(70000, 20000, 69000), false, "its own post size wins over the baseline");
+    assert.equal(mod.justCompacted(49999, 65000, null), false, "more than 15k BELOW the reference is not just compacted either");
+    assert.equal(mod.justCompacted(50000, 65000, null), true);
     assert.match(mod.formatLine({ tokens: 70000, limit: null, fraction: null, model: null, timestamp: null, ageSeconds: null, session: "a", newest: null, compaction: { ageSeconds: 60, preTokens: 150000, postTokens: 65000 }, baseline: null, justCompacted: true }), /just compacted: not a compaction point \(finished a task\? add one line to tmp\/CHECKPOINT\.md\)/);
 });
 
@@ -497,5 +499,90 @@ test("a boundary repeated by a resumed transcript counts once, taking the size f
     const two = [mod.compactionPoints(join(fx.dir, "b.jsonl"))[0], mod.compactionPoints(join(fx.dir, "a.jsonl"))[0]];
     assert.equal(mod.dedupePoints(two)[0].postTokens, 60001);
     assert.equal(mod.newestPoint([{ timestamp: "2026-12-19T09:00:00.000Z", postTokens: 1 }, { timestamp: "2026-12-19T10:00:00.000Z", postTokens: 2 }, { timestamp: "2026-12-19T08:00:00.000Z", postTokens: 3 }]).postTokens, 2);
+    rmSync(fx.root, { recursive: true });
+});
+
+test("a line that merely names compact_boundary is not a boundary and still counts as the first assistant line", () => {
+    const fx = fixture({ a: [boundary("2026-12-19T08:00:00.000Z", 150000, "auto", "u1"), line(1, 60000, 0, { note: "compact_boundary" }), line(1, 90000, 0)] });
+    const pts = mod.compactionPoints(join(fx.dir, "a.jsonl"));
+    assert.equal(pts.length, 1);
+    assert.equal(pts[0].postTokens, 60001);
+    rmSync(fx.root, { recursive: true });
+});
+
+test("eachLine reads across the 1 MiB chunk edge and returns a last line with no trailing newline", () => {
+    const fx = fixture({ a: ["x"] });
+    const file = join(fx.dir, "big.jsonl");
+    const filler = JSON.stringify({ type: "user", pad: "p".repeat(300_000) });
+    const text = [...Array(8).fill(filler), boundary("2026-12-19T08:00:00.000Z", 150000, "auto", "u1"), filler, line(1, 60000, 0)].join("\n");
+    writeFileSync(file, text);
+    assert.ok(statSync(file).size > 2 * (1 << 20), "past the first chunk");
+    const got = [];
+    mod.eachLine(file, (l) => got.push(l.length));
+    assert.deepEqual(got, text.split("\n").map((l) => l.length));
+    const pts = mod.compactionPoints(file);
+    assert.equal(pts.length, 1);
+    assert.equal(pts[0].postTokens, 60001);
+    rmSync(fx.root, { recursive: true });
+});
+
+test("the cache key is path + size + mtime: either half alone invalidates an entry", () => {
+    const now = Date.parse("2026-12-20T00:00:00Z");
+    const nowS = now / 1000;
+    const mk = (post) => [boundary("2026-12-19T08:00:00.000Z", 1, "auto", "u1"), line(0, post, 0)];
+    const fx = fixture({ a: mk(80000) });
+    const f = join(fx.dir, "a.jsonl");
+    utimesSync(f, nowS - 3600, nowS - 3600);
+    const cacheDir = join(fx.root, "cache");
+    mkdirSync(cacheDir);
+    assert.equal(mod.baselineFor(fx.dir, { now, cacheDir }).median, 80000);
+    // same byte length, new mtime
+    writeFileSync(f, mk(90000).join("\n") + "\n");
+    utimesSync(f, nowS - 1800, nowS - 1800);
+    const b = mod.baselineFor(fx.dir, { now, cacheDir });
+    assert.equal(b.rescanned, 1);
+    assert.equal(b.median, 90000);
+    // another length, the old mtime restored
+    writeFileSync(f, mk(100000).join("\n") + "\n");
+    utimesSync(f, nowS - 1800, nowS - 1800);
+    const c = mod.baselineFor(fx.dir, { now, cacheDir });
+    assert.equal(c.rescanned, 1);
+    assert.equal(c.median, 100000);
+    rmSync(fx.root, { recursive: true });
+});
+
+test("an unwritable cache (read-only dir, missing dir, a folder in its place) still prints the default line, exit 0", () => {
+    const fx = fixture({ a: [boundary("2026-12-19T08:00:00.000Z", 150001, "auto", "u1"), line(1, 60000, 5000), line(1, 70000, 0)] });
+    const nowS = Date.now() / 1000;
+    utimesSync(join(fx.dir, "a.jsonl"), nowS, nowS);
+    const ro = join(fx.root, "ro");
+    mkdirSync(ro);
+    chmodSync(ro, 0o555);
+    const asFolder = join(fx.root, "folder");
+    mkdirSync(asFolder);
+    mkdirSync(mod.cachePath(mod.projectSlug(fx.cwd), asFolder));
+    for (const dir of [ro, join(fx.root, "missing"), asFolder]) {
+        assert.equal(mod.baselineFor(fx.dir, { cacheDir: dir }).count, 1, `${dir}: baselineFor does not throw`);
+        const out = cli(fx, ["--session", "a"], { CONTEXT_USAGE_CACHE_DIR: dir });
+        assert.equal(out.status, 0, `${dir}: ${out.stderr}`);
+        assert.match(out.stdout, /^context: 70,001 tokens/);
+        assert.match(out.stdout, /last compacted/);
+    }
+    chmodSync(ro, 0o755);
+    rmSync(fx.root, { recursive: true });
+});
+
+test("count is the deduped number of compactions, and the baseline drops a point older than --days from a recent file", () => {
+    const old = boundary("2026-01-01T08:00:00.000Z", 150000, "auto", "old");
+    const dup = boundary("2026-12-19T08:00:00.000Z", 150001, "auto", "u1");
+    const fx = fixture({ a: [old, line(1, 11000, 0), dup, line(1, 60000, 0), dup, line(1, 70000, 0)] });
+    const nowS = Date.now() / 1000;
+    utimesSync(join(fx.dir, "a.jsonl"), nowS, nowS);
+    const env = { CONTEXT_USAGE_CACHE_DIR: join(fx.root, "nocache") };
+    mkdirSync(env.CONTEXT_USAGE_CACHE_DIR);
+    const j = JSON.parse(cli(fx, ["--session", "a", "--json", "--days", "30"], env).stdout);
+    assert.equal(j.compaction.count, 2, "three boundary lines, two distinct");
+    assert.equal(j.baseline.count, 1, "the January boundary is outside 30 days");
+    assert.equal(j.baseline.median, 60001);
     rmSync(fx.root, { recursive: true });
 });

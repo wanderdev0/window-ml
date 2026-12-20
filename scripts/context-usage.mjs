@@ -161,13 +161,22 @@ export function compactionPoints(file) {
         gap++;
         if (line.includes('"compact_boundary"')) {
             let o;
-            try { o = JSON.parse(line); } catch { return; }
-            if (!o || o.type !== "system" || o.subtype !== "compact_boundary") return;
-            const c = o.compactMetadata || {};
-            gap = 0;
-            open = { uuid: typeof o.uuid === "string" ? o.uuid : null, timestamp: typeof o.timestamp === "string" ? o.timestamp : null, trigger: typeof c.trigger === "string" ? c.trigger : null, preTokens: Number.isFinite(c.preTokens) ? c.preTokens : null, postTokens: null, gap: null };
-            points.push(open);
-        } else if (open && line.includes('"usage"')) {
+            try { o = JSON.parse(line); } catch { o = null; }
+            if (o && o.type === "system" && o.subtype === "compact_boundary") {
+                const c = o.compactMetadata || {};
+                gap = 0;
+                open = { uuid: typeof o.uuid === "string" ? o.uuid : null, timestamp: typeof o.timestamp === "string" ? o.timestamp : null, trigger: typeof c.trigger === "string" ? c.trigger : null, preTokens: Number.isFinite(c.preTokens) ? c.preTokens : null, postTokens: null, gap: null };
+                points.push(open);
+                return;
+            }
+            // not a boundary (a tool call that merely names one): fall through to the usage check
+            if (open && o && line.includes('"usage"')) {
+                const u = usageOf(o);
+                if (u) { open.postTokens = u.tokens; open.gap = gap; open = null; }
+            }
+            return;
+        }
+        if (open && line.includes('"usage"')) {
             let o;
             try { o = JSON.parse(line); } catch { return; }
             const u = usageOf(o);
@@ -234,7 +243,7 @@ function cachedPoints(file, files) {
 }
 
 /** The post-compaction baseline over a project folder's recent transcripts, or null when no compaction has a size yet.
- *  @param {string} dir @param {{days?: number, maxFiles?: number, now?: number, cacheDir?: string}} [opt] */
+ *  @param {string} dir @param {{days?: number, maxFiles?: number, now?: number, cacheDir?: string, collect?: Map<string, CompactionPoint[]>}} [opt] collect, when given, is filled with each scanned file's own points */
 export function baselineFor(dir, opt = {}) {
     const days = opt.days ?? 14;
     const maxFiles = opt.maxFiles ?? 40;
@@ -256,6 +265,7 @@ export function baselineFor(dir, opt = {}) {
         try { r = cachedPoints(t.file, files); } catch { continue; }
         if (!r.hit) rescanned++;
         all.push(...r.points);
+        if (opt.collect) opt.collect.set(t.file, r.points);
     }
     const sizes = dedupePoints(all).filter((p) => {
         const ts = p.timestamp ? Date.parse(p.timestamp) : NaN;
@@ -454,9 +464,13 @@ export function run(argv, ctx = {}) {
     const u = usageFromFile(file);
     if (!u) return { ok: false, code: 1, reason: `no usage line in ${path.basename(file)}` };
     const id = path.basename(file, ".jsonl");
-    const points = compactionPoints(file);
+    /** @type {Map<string, CompactionPoint[]>} */
+    const collect = new Map();
+    let baseline = null;
+    if (projDir) { try { baseline = baselineFor(projDir, { days, maxFiles, now, cacheDir, collect }); } catch { baseline = null; } }
+    const points = collect.get(file) || compactionPoints(file);
     const last = newestPoint(points);
-    const baseline = last && projDir ? baselineFor(projDir, { days, maxFiles, now, cacheDir }) : null;
+    if (!last) baseline = null;
     const lastTs = last && last.timestamp ? Date.parse(last.timestamp) : NaN;
     const compaction = last ? { ...last, ageSeconds: Number.isNaN(lastTs) ? null : Math.max(0, Math.round((now - lastTs) / 1000)), count: dedupePoints(points).length } : null;
     const ts = u.timestamp ? Date.parse(u.timestamp) : NaN;
