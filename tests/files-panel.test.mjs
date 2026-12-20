@@ -724,3 +724,70 @@ test("a tree over a mount lists through that mount, the shelf passes none, and t
     await frame();
     assert.deepEqual(crumbs(), ["host"]);
 });
+
+// --- back and forward: a browser-style history over the folder the panel is in ---
+
+const H = await import("../src/chat/files-history.ts");
+
+test("history: a visit steps; the folder it is in is no step; a new visit after Back drops forward; ends do nothing", () => {
+    let h = H.startHistory();
+    assert.deepEqual(H.goBack(h), h, "nothing behind at the start");
+    assert.deepEqual(H.goForward(h), h, "nothing ahead at the start");
+    h = H.visit(h, "attached");
+    assert.equal(H.visit(h, "attached"), h, "the folder it is already in is no step");
+    h = H.visit(h, "attached/sub");
+    assert.deepEqual(h, { back: ["", "attached"], at: "attached/sub", forward: [] });
+    h = H.goBack(h);
+    assert.deepEqual(h, { back: [""], at: "attached", forward: ["attached/sub"] });
+    assert.deepEqual(H.goForward(h), { back: ["", "attached"], at: "attached/sub", forward: [] }, "Forward undoes Back");
+    h = H.visit(h, "agent");
+    assert.deepEqual(h, { back: ["", "attached"], at: "agent", forward: [] }, "a new visit after Back drops the forward entries");
+});
+
+test("history: replaceAt changes the folder without a step, so Back never lands on the folder replaced", () => {
+    let h = H.visit(H.startHistory(), "gone");
+    h = H.replaceAt(h, "");
+    assert.deepEqual(h, { back: [""], at: "", forward: [] });
+    assert.equal(H.goBack(h).at, "", "Back goes to the root it came from, not to the vanished folder");
+    assert.equal(H.replaceAt(h, ""), h, "the folder it is already in changes nothing");
+});
+
+const navBtn = (label) => root.querySelector(`.fp-navbtn[aria-label="${label}"]`);
+const listRow = (label) => [...root.querySelectorAll(".fp-list .fp-name")].find((n) => n.textContent === label);
+
+test("Back and Forward over list navigation: disabled at the ends, Up is a step, a new visit after Back drops Forward", async () => {
+    await setup(TREE);
+    loadFilesOpen(prefs());
+    filesMode.value = "list";
+    await mountPanel();
+    assert.equal(navBtn("Back").disabled, true, "nothing to go back to at the root");
+    assert.equal(navBtn("Forward").disabled, true, "nothing ahead");
+    await click(listRow("attached"));
+    assert.ok(listRow("a.txt"), "in attached/");
+    assert.equal(navBtn("Back").disabled, false);
+    await click(listRow("sub"));
+    assert.ok(listRow("deep.txt"), "in attached/sub/");
+    await click(navBtn("Back"));
+    assert.ok(listRow("a.txt"), "Back returns to attached/");
+    assert.equal(navBtn("Forward").disabled, false);
+    await click(navBtn("Forward"));
+    assert.ok(listRow("deep.txt"), "Forward goes to attached/sub/ again");
+    assert.equal(navBtn("Forward").disabled, true, "nothing further ahead");
+    await click(root.querySelector(".fp-up"));
+    assert.ok(listRow("a.txt"), "Up goes to attached/");
+    await click(navBtn("Back"));
+    assert.ok(listRow("deep.txt"), "Up was a step: Back returns to attached/sub/");
+    assert.equal(navBtn("Forward").disabled, false, "attached/ is ahead after that Back");
+    await click(listRow("empty"));
+    assert.equal(navBtn("Forward").disabled, true, "a new visit after Back drops the forward entries");
+});
+
+test("in the tree, expanding and collapsing a folder is no step: Back stays disabled", async () => {
+    await setup(TREE);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(rowOf("attached"));
+    assert.ok(rowOf("a.txt"), "expanded");
+    await click(rowOf("attached"));
+    assert.equal(navBtn("Back").disabled, true, "an expand or a collapse adds nothing to go back to");
+});
