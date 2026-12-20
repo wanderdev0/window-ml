@@ -10,16 +10,20 @@
 //  R1 every sender shape gets the same accept-or-refuse answer as TASK_LIST; every refused shape is refused before its
 //     payload is read; no page relay table names it.
 //  R2 no hub command reaches it: unknown under every scope, smuggled fields reach nothing.
-//  R3 the web build (shared with the phone) carries no TASK_TAIL; the web host exposes none; its composer draws no pill.
-//  R4 a mismatched session/run/id triple answers byte for byte what an unknown id answers.
+//  R3 the web, hub client and native embed bundles carry no TASK_TAIL; the hub client and native embed entries install
+//     services with no tasks member and draw no pill.
+//  R4 a mismatched session/run/id triple of strings answers byte for byte what an unknown id answers.
+//  R4b a malformed request answers the same bytes whether the remaining well-typed fields name a stored task or none,
+//     and carries no status, text or absent field.
 //  R5 a read changes nothing: waiting, the stored table, the run state, the log, calls, tab messages, pointer store.
 //  R6 a registered value arrives faked in a tail and in an ended result; registered after the end, faked on the next read.
 //  R7 privacy mode covering the run gives no output text, from the worker and on a detail already open.
 //  R8 output and summary draw as text in both places a row is drawn: no element, anchor or bidi override.
+import "./stub-css.mjs";   // native-embed.tsx (and prefs.ts) pull in bundled stylesheets
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { webBuildOptions, chromeRefs } from "../scripts/build-web.mjs";
 import { HUB, LIVE, device, hex, poll, startHub } from "./fixtures/hub-harness.mjs";
@@ -267,33 +271,132 @@ test("RED TEAM (TASK_TAIL): no hub command reaches it — the type is no command
 
 // --- R3 (worker and build side): the web build has no TASK_TAIL, the web host exposes none ---
 
-test("RED TEAM (TASK_TAIL): the web build (shared with the phone) names no TASK_TAIL, and the web host's services expose none", async () => {
-    const dir = new URL("../src/chat/", import.meta.url);
-    const files = readdirSync(dir, { recursive: true }).map(String).filter((f) => /\.(ts|tsx)$/.test(f));
-    assert.ok(files.length > 50, `control: the scan lists the chat page's files (${files.length})`);
-    const quoted = /(["'`])TASK_TAIL\1/;
-    const hits = files.filter((f) => quoted.test(readFileSync(new URL(f, dir), "utf8")));
-    assert.deepEqual(hits, [], "a file the web build and phone share spells the TASK_TAIL message");
-    assert.ok(quoted.test(readFileSync(new URL("../src/sidebar/task-feed-client.ts", import.meta.url), "utf8")), "control: the scan finds the quoted TASK_TAIL message in the sidebar's feed client");
-
+test("RED TEAM (TASK_TAIL): the web, hub client and native embed bundles name no TASK_TAIL; both hub entries install hostServices with no readings and draw no pill", async () => {
+    const abs = (rel) => fileURLToPath(new URL(rel, import.meta.url));
+    // Built bundles, not source text: the demo page, the standalone hub client and the phone's embed app.
     const r = await esbuild.build({ ...webBuildOptions("/tmp/unused"), write: false, logLevel: "silent" });
-    const js = r.outputFiles.find((f) => f.path.endsWith("chat.js"));
-    assert.ok(js && js.text.length > 100_000, "control: built the whole page, not an empty shell");
-    assert.deepEqual(chromeRefs(js.text), [], "control: the web build references no chrome.*");
-    assert.equal(js.text.includes("TASK_TAIL"), false, "the web build's JS names TASK_TAIL");
+    for (const name of ["chat.js", "client.js"]) {
+        const js = r.outputFiles.find((f) => f.path.endsWith(`/${name}`));
+        assert.ok(js && js.text.length > 100_000, `control: built ${name}, the whole page and not an empty shell`);
+        assert.deepEqual(chromeRefs(js.text), [], `control: ${name} references no chrome.*`);
+        assert.equal(js.text.includes("TASK_TAIL"), false, `${name} names TASK_TAIL`);
+    }
+    const nb = await esbuild.build({
+        ...webBuildOptions("/tmp/unused"), entryPoints: { app: abs("../src/chat/native-embed-app.tsx") }, write: false, logLevel: "silent",
+        define: { __BUNDLE__: JSON.stringify("test") },
+    });
+    const njs = nb.outputFiles.find((f) => f.path.endsWith(".js"));
+    assert.ok(njs && njs.text.length > 100_000, "control: built the native embed app, not an empty shell");
+    assert.equal(njs.text.includes("TASK_TAIL"), false, "the native embed bundle names TASK_TAIL");
 
     const { hostServices } = await import("../src/chat/host-services.ts");
-    const plat = { kind: "web", prefs: { get: () => undefined, set() {} }, openImage() {}, saveFile() {}, copyText: async () => true };
-    const web = hostServices({}, plat);
-    assert.equal(web.tasks ?? null, null, "the web host exposes tasks");
-    assert.equal(web.cancelTask ?? null, null, "the web host exposes cancelTask");
-    assert.equal(web.taskTail ?? null, null, "the web host exposes taskTail");
-    assert.equal(web.tasksRuntime ?? null, null, "the web host exposes tasksRuntime");
-    // Control: the readings the extension's chat page passes are what wires the tasks member.
+    const { webPlatform } = await import("../src/chat/platform.ts");
+    const { FakeHost } = await import("../src/chat/fake-host.ts");
+    const { showsTasksPill } = await import("../src/chat/session-summary.tsx");
+    const summary = { id: { runtime: "local", hash: "aaaa0001" }, kind: "agent", status: "idle", background: { running: 2, waiting: 1 } };
+
+    const plat = { kind: "web", prefs: { get: () => undefined, set() {} }, openImage() {}, openLink() {}, saveFile() {}, copyText: async () => true };
+    for (const [name, platform] of [["webPlatform (client.tsx)", { ...webPlatform }], ["native (native-embed.tsx)", { ...webPlatform, kind: "native" }], ["plain web stub", plat]]) {
+        const web = hostServices({}, platform);
+        assert.equal(web.tasks ?? null, null, `${name}: hostServices exposes tasks`);
+        assert.equal(web.cancelTask ?? null, null, `${name}: hostServices exposes cancelTask`);
+        assert.equal(web.taskTail ?? null, null, `${name}: hostServices exposes taskTail`);
+        assert.equal(web.tasksRuntime ?? null, null, `${name}: hostServices exposes tasksRuntime`);
+    }
+    // Control: the readings the demo entry passes are what wires the tasks member.
     const fx = { runtime: "local", list: async () => ({ rows: [], at: 0 }), cancel: async () => ({ confirmed: true }) };
     const withTasks = hostServices({}, plat, { tasks: fx });
     assert.equal(typeof withTasks.tasks, "function", "control: readings.tasks wires tasks");
     assert.equal(typeof withTasks.cancelTask, "function", "control: readings.tasks wires cancelTask");
+    assert.equal(withTasks.taskTail ?? null, null, "control: readings.tasks without tail wires no taskTail");
+
+    // native-embed.tsx, run as the page: runEmbed(host, ...) installs its services and posts to the app.
+    const { runEmbed } = await import("../src/chat/native-embed.tsx");
+    const { calm } = await import("../src/chat/view-mode.tsx");
+    const prevAel = globalThis.addEventListener;
+    const prevRel = globalThis.removeEventListener;
+    const domGlobals = ["MutationObserver", "getComputedStyle", "HTMLElement", "Event", "ShadowRoot"];
+    const saved = domGlobals.map((k) => globalThis[k]);
+    for (const k of domGlobals) globalThis[k] = win[k];
+    const prevCalm = calm.value;
+    const realSetInterval = globalThis.setInterval;
+    globalThis.setInterval = () => 0;   // runEmbed's hourly certificate read is not this row's subject and would hold the loop open
+    globalThis.addEventListener = win.addEventListener.bind(win);
+    globalThis.removeEventListener = win.removeEventListener.bind(win);
+    try {
+        const posted = (globalThis.__nativeOut ?? []).length;
+        runEmbed(new FakeHost({ runtimes: [] }), { account: null, bundle: "test" });
+        await settle(50);
+        const svc = services.services();
+        // UNAVAILABLE (before any install) has no tasks key; hostServices always writes one, null without readings.
+        assert.ok("tasks" in svc, "control: runEmbed installed hostServices' output");
+        assert.ok("taskTail" in svc, "control: runEmbed installed hostServices' output (taskTail key)");
+        assert.equal(svc.tasks, null, "the native embed's installed services expose tasks");
+        assert.equal(svc.cancelTask, null, "the native embed's installed services expose cancelTask");
+        assert.equal(svc.taskTail, null, "the native embed's installed services expose taskTail");
+        assert.equal(svc.tasksRuntime, null, "the native embed's installed services expose tasksRuntime");
+        assert.equal(showsTasksPill(summary), false, "the native embed's services show a tasks pill");
+        assert.ok((globalThis.__nativeOut ?? []).length > posted, "control: runEmbed posted its state to the app");
+    } finally {
+        globalThis.setInterval = realSetInterval;
+        globalThis.addEventListener = prevAel;
+        globalThis.removeEventListener = prevRel;
+        domGlobals.forEach((k, i) => { globalThis[k] = saved[i]; });
+        calm.value = prevCalm;
+        delete globalThis.__nativeOut;
+        const r0 = root(); r0.replaceChildren(); r0._children = null;
+        services.installServices(ext);
+    }
+
+    // client.tsx, built in memory with its hub connection stubbed to an account and auto-renew stubbed to nothing:
+    // main() installs hostServices(store, platform) and draws the page over a fake host.
+    const plugin = {
+        name: "redteam-client-seam",
+        setup(b) {
+            b.onResolve({ filter: /^\.\/client-host$/ }, (a) => { if (a.importer.endsWith("/src/chat/client.tsx")) return { path: "client-host-stub", namespace: "redteam-seam" }; });
+            b.onResolve({ filter: /^\.\/auto-renew$/ }, (a) => { if (a.importer.endsWith("/src/chat/client.tsx")) return { path: "auto-renew-stub", namespace: "redteam-seam" }; });
+            b.onLoad({ filter: /.*/, namespace: "redteam-seam" }, (a) => {
+                if (a.path === "client-host-stub") return {
+                    contents: `import { FakeHost } from ${JSON.stringify(abs("../src/chat/fake-host.ts"))};
+export async function openClientHost() { globalThis.__rtR3ClientHost = true; return { ring: {}, me: { membership: { hubUrl: "https://hub.example" } }, host: new FakeHost({ runtimes: [] }) }; }`,
+                    resolveDir: fileURLToPath(new URL("..", import.meta.url)), loader: "js",
+                };
+                return { contents: `export function startAutoRenew() { return () => {}; }`, resolveDir: fileURLToPath(new URL("..", import.meta.url)), loader: "js" };
+            });
+        },
+    };
+    const cr = await esbuild.build({
+        absWorkingDir: abs(".."), bundle: true, format: "esm", target: ["chrome114", "safari16"], jsx: "automatic", jsxImportSource: "preact",
+        loader: { ".css": "text" }, minify: false, logLevel: "silent", write: false, plugins: [plugin],
+        stdin: { contents: `import ${JSON.stringify(abs("../src/chat/client.tsx"))};\nexport { services } from ${JSON.stringify(abs("../src/sidebar/services.ts"))};\nexport { render } from "preact";\n`, resolveDir: abs(".."), loader: "js" },
+    });
+    const prevLoc = globalThis.location, prevAel2 = globalThis.addEventListener, prevRel2 = globalThis.removeEventListener;
+    globalThis.location = win.location;
+    globalThis.addEventListener = win.addEventListener.bind(win);
+    globalThis.removeEventListener = win.removeEventListener.bind(win);
+    const mod = await import("data:text/javascript;base64," + Buffer.from(cr.outputFiles[0].text).toString("base64"));
+    try {
+        const deadline = Date.now() + 3000;
+        while (!(globalThis.__rtR3ClientHost && "tasks" in mod.services()) && Date.now() < deadline) await settle(10);
+        assert.ok(globalThis.__rtR3ClientHost, "control: client.tsx's main ran and asked the stub for the host");
+        const svc = mod.services();
+        assert.ok("tasks" in svc, "control: client.tsx installed hostServices' output");
+        assert.ok("taskTail" in svc, "control: client.tsx installed hostServices' output (taskTail key)");
+        assert.equal(svc.tasks, null, "the hub client's installed services expose tasks");
+        assert.equal(svc.cancelTask, null, "the hub client's installed services expose cancelTask");
+        assert.equal(svc.taskTail, null, "the hub client's installed services expose taskTail");
+        assert.equal(svc.tasksRuntime, null, "the hub client's installed services expose tasksRuntime");
+        services.installServices(svc);
+        assert.equal(showsTasksPill(summary), false, "the hub client's services show a tasks pill");
+        await settle(20);
+    } finally {
+        mod.render(null, root());
+        services.installServices(ext);
+        delete globalThis.__rtR3ClientHost;
+        if (prevLoc === undefined) delete globalThis.location; else globalThis.location = prevLoc;
+        globalThis.addEventListener = prevAel2;
+        globalThis.removeEventListener = prevRel2;
+    }
 });
 
 // --- R4: the mismatched triple ---
@@ -342,15 +445,6 @@ test("RED TEAM (TASK_TAIL): a session/run/id triple that does not belong togethe
         ["an empty id", { ...triple7, id: "" }],
         ["a short id", { ...triple7, id: "t" }],
         ["run and id swapped", { session: triple7.session, run: tRun.id, id: h7 }],
-        ["missing session", { run: h7, id: tRun.id }],
-        ["missing run", { session: triple7.session, id: tRun.id }],
-        ["missing id", { session: triple7.session, run: h7 }],
-        ["empty payload", {}],
-        ["a number session", { session: 5, run: h7, id: tRun.id }],
-        ["a null run", { session: triple7.session, run: null, id: tRun.id }],
-        ["an array id", { session: triple7.session, run: h7, id: [tRun.id] }],
-        ["an object id", { session: triple7.session, run: h7, id: { id: tRun.id } }],
-        ["an object with a toString id", { session: triple7.session, run: h7, id: { toString: () => tRun.id } }],
     ];
     for (const [name, payload] of mismatches) {
         const a = await askTail(w.bg, payload);
@@ -358,10 +452,60 @@ test("RED TEAM (TASK_TAIL): a session/run/id triple that does not belong togethe
         assert.equal(JSON.stringify(a), baseJson, `${name}: ${JSON.stringify(a)} differs from the unknown-id answer ${baseJson}`);
         assert.ok(!JSON.stringify(a).includes("MARK"), `${name}: the answer carries task text`);
     }
-    for (const [name, msg] of [["null payload", { type: "TASK_TAIL", payload: null }], ["no payload", { type: "TASK_TAIL" }], ["array payload", { type: "TASK_TAIL", payload: [] }], ["string payload", { type: "TASK_TAIL", payload: "x" }]]) {
-        const a = await answer(w.bg, msg);
+});
+
+// --- R4b: a malformed request is no oracle for whether the remaining fields name a stored task ---
+
+test("RED TEAM (TASK_TAIL): a malformed request answers the same bytes whether the remaining well-typed fields name a stored task or none, and carries no status, text or absent field", T, async () => {
+    const w = await boot({ tabs: [7, 9], config: { taskNotifyOnly: true } });
+    const h7 = await w.startRun(7);
+    const tRun = w.detach(h7, "ml.sh", "running TAIL-4B-MARK", { what: "sleep 97" });
+    const triple7 = await w.tripleOf(tRun.id);
+    assert.equal(triple7.session, `local:${h7}`);
+    // Control: the stored task's real triple answers with its status and text.
+    const real = await askTail(w.bg, triple7);
+    assert.equal(real.data?.status, "running");
+    assert.ok(String(real.data?.text).includes("TAIL-4B-MARK"), `the running tail did not arrive: ${describe(real)}`);
+
+    const assertNoTaskFields = (a, name) => {
         assert.notEqual(a, NO_ANSWER, `${name}: TASK_TAIL did not answer`);
-        assert.equal(JSON.stringify(a), baseJson, `${name}: ${JSON.stringify(a)} differs from the unknown-id answer ${baseJson}`);
+        assert.ok(!JSON.stringify(a).includes("MARK"), `${name}: the answer carries task text: ${JSON.stringify(a)}`);
+        const holders = [a, a?.data].filter((x) => x && typeof x === "object");
+        for (const k of ["status", "text", "absent"])
+            assert.ok(!holders.some((x) => k in x), `${name}: the answer carries a ${k} field: ${JSON.stringify(a)}`);
+    };
+    // Each shape is a pair differing only where the remaining well-typed fields name the stored task versus nothing.
+    const shapes = [
+        ["missing session", { run: h7, id: tRun.id }, { run: h7, id: "tzzzzzzz" }],
+        ["missing run", { session: `local:${h7}`, id: tRun.id }, { session: `local:${h7}`, id: "tzzzzzzz" }],
+        ["missing id", { session: `local:${h7}`, run: h7 }, { session: "local:nohash", run: "nohash" }],
+        ["a number session", { session: 5, run: h7, id: tRun.id }, { session: 5, run: h7, id: "tzzzzzzz" }],
+        ["a number run", { session: `local:${h7}`, run: 5, id: tRun.id }, { session: `local:${h7}`, run: 5, id: "tzzzzzzz" }],
+        ["a number id", { session: `local:${h7}`, run: h7, id: 5 }, { session: "local:nohash", run: "nohash", id: 5 }],
+        ["a null session", { session: null, run: h7, id: tRun.id }, { session: null, run: h7, id: "tzzzzzzz" }],
+        ["a null run", { session: `local:${h7}`, run: null, id: tRun.id }, { session: `local:${h7}`, run: null, id: "tzzzzzzz" }],
+        ["a null id", { session: `local:${h7}`, run: h7, id: null }, { session: "local:nohash", run: "nohash", id: null }],
+        ["an array session", { session: [`local:${h7}`], run: h7, id: tRun.id }, { session: [`local:${h7}`], run: h7, id: "tzzzzzzz" }],
+        ["an array run", { session: `local:${h7}`, run: [h7], id: tRun.id }, { session: `local:${h7}`, run: [h7], id: "tzzzzzzz" }],
+        ["an array id", { session: `local:${h7}`, run: h7, id: [tRun.id] }, { session: `local:${h7}`, run: h7, id: [] }],
+        ["an object session", { session: { toString: () => `local:${h7}` }, run: h7, id: tRun.id }, { session: {}, run: h7, id: tRun.id }],
+        ["an object run", { session: `local:${h7}`, run: { toString: () => h7 }, id: tRun.id }, { session: `local:${h7}`, run: {}, id: tRun.id }],
+        ["an object id", { session: `local:${h7}`, run: h7, id: { id: tRun.id } }, { session: `local:${h7}`, run: h7, id: {} }],
+        ["an object with a toString id", { session: `local:${h7}`, run: h7, id: { toString: () => tRun.id } }, { session: `local:${h7}`, run: h7, id: {} }],
+        ["an empty session", { session: "", run: h7, id: tRun.id }, { session: "", run: h7, id: "tzzzzzzz" }],
+        ["an empty run", { session: `local:${h7}`, run: "", id: tRun.id }, { session: `local:${h7}`, run: "", id: "tzzzzzzz" }],
+        ["an empty id", { session: `local:${h7}`, run: h7, id: "" }, { session: "local:nohash", run: "nohash", id: "" }],
+    ];
+    for (const [name, stored, none] of shapes) {
+        const a = await askTail(w.bg, stored);
+        const b = await askTail(w.bg, none);
+        assertNoTaskFields(a, name);
+        assertNoTaskFields(b, `${name} (no matching task)`);
+        assert.equal(JSON.stringify(a), JSON.stringify(b), `${name}: ${JSON.stringify(a)} differs when the remaining fields name a stored task from ${JSON.stringify(b)} when they name none`);
+    }
+    for (const [name, msg] of [["empty payload", { type: "TASK_TAIL", payload: {} }], ["null payload", { type: "TASK_TAIL", payload: null }], ["no payload", { type: "TASK_TAIL" }], ["array payload", { type: "TASK_TAIL", payload: [] }], ["string payload", { type: "TASK_TAIL", payload: "x" }]]) {
+        const a = await answer(w.bg, msg);
+        assertNoTaskFields(a, name);
     }
 });
 
@@ -535,7 +679,7 @@ const { h, render } = require("preact");
 const services = await import("../src/sidebar/services.ts");
 const ext = (await import("../src/sidebar/services-ext.ts")).extensionServices;
 const L = await import("../src/chat/task-list.tsx");
-const { SessionTasksPill } = await import("../src/chat/session-summary.tsx");
+const { SessionTasksPill, showsTasksPill } = await import("../src/chat/session-summary.tsx");
 const { Composer } = await import("../src/sidebar/transcript/composer.tsx");
 
 const root = () => document.getElementById("root");
@@ -565,15 +709,43 @@ function taskServices(rows, tail) {
     return { calls, setTail: (t) => { tailAnswer = t; }, setRows: (r) => { feedRows = r; } };
 }
 
-test("RED TEAM (TASK_TAIL): the composer draws no pill on a surface without a tasks member, and the extension's surface draws the session's counts in its tools row", () => {
+test("RED TEAM (TASK_TAIL): the composer draws no pill on a surface without a tasks member, and the extension's surface draws the session's counts in its tools row", async () => {
     const summary = (background) => ({ id: { runtime: "local", hash: "aaaa0001" }, kind: "agent", status: "idle", background });
     const sess = { hash: "local:aaaa0001", kind: "agent", status: "idle", model: "m", tag: "session", createdTs: 0, lastTs: 0, config: {}, turns: [] };
-    const draw = (background) => mount(h(Composer, { s: sess, tools: h(SessionTasksPill, { s: summary(background) }) }));
+    // As chat-app.tsx: the pill is chosen by showsTasksPill and drawn through SessionTasksPill.
+    const draw = (background) => { const s = summary(background); return mount(h(Composer, { s: sess, tools: showsTasksPill(s) ? h(SessionTasksPill, { s }) : null })); };
     try {
         services.installServices({ ...ext, tasks: null, cancelTask: null, taskTail: null });
         assert.equal(draw({ running: 2, waiting: 0 }).querySelector(".tasks-pill"), null, "a surface with no tasks member drew a pill");
         services.installServices({ ...ext, tasks: undefined, cancelTask: null });
         assert.equal(draw({ running: 2, waiting: 0 }).querySelector(".tasks-pill"), null, "a surface with tasks undefined drew a pill");
+
+        // client.tsx and native-embed.tsx install hostServices(store, platform) with no readings: no pill on either path.
+        // (Only the pill decision is checked here; rendering Composer against a stub store is not its usage.)
+        const { hostServices } = await import("../src/chat/host-services.ts");
+        const { webPlatform } = await import("../src/chat/platform.ts");
+        for (const [name, platform] of [["client.tsx path (webPlatform)", webPlatform], ["native-embed.tsx path (kind native)", { ...webPlatform, kind: "native" }]]) {
+            const hs = hostServices({}, platform);
+            services.installServices(hs);
+            assert.equal(hs.tasks ?? null, null, `${name}: installs a tasks member`);
+            assert.equal(hs.taskTail ?? null, null, `${name}: installs a taskTail member`);
+            assert.equal(showsTasksPill(summary({ running: 2, waiting: 1 })), false, `${name}: the services show a tasks pill`);
+        }
+        // The demo host's fixture tail answers from its rows and sends no message to any worker.
+        const { fixtureTaskService } = await import("../src/chat/task-fixture.ts");
+        const fixture = fixtureTaskService("local", [taskRow()]);
+        const sent = [];
+        const origSend = chrome.runtime.sendMessage;
+        chrome.runtime.sendMessage = (m, cb) => { sent.push(m); cb?.({ error: "no worker in this test" }); };
+        try {
+            services.installServices(hostServices({}, webPlatform, { tasks: { runtime: fixture.runtime, list: fixture.list, cancel: fixture.cancel, tail: fixture.tail } }));
+            const ans = await services.services().taskTail("local:aaaa0001", "aaaa0001", "t-one");
+            assert.equal(ans?.status, "running", `the demo host's fixture tail did not answer its row: ${JSON.stringify(ans)}`);
+            assert.equal(fixture.tailCalls.length, 1, "the fixture did not record the tail ask");
+            assert.deepEqual(sent, [], "the demo host's fixture tail sent a message to a worker");
+        } finally {
+            chrome.runtime.sendMessage = origSend;
+        }
 
         const hh = taskServices([], { status: "done", text: "" });
         let el = draw({ running: 2, waiting: 0 });
