@@ -73,7 +73,7 @@ test("kind 5: a string attribute is LITERAL (a literal http(s) href)", () => {
     assert.deepEqual(link.attrs.href, { k: "lit", text: "https://a.example/x" });
 });
 
-test("kind 6: href and src holding a chain are chains (VERBATIM rules 3 and 4); key draws nothing", () => {
+test("kind 6: href holding a chain is a chain (VERBATIM rules 3 and 4); key draws nothing", () => {
     const [link] = kids("({ data }) => <Stack><Link href={data.u} key={data.k}>x</Link></Stack>");
     assert.equal(link.attrs.href.chain.text, "data.u");
     assert.equal("key" in link.attrs, false, "key is not part of what is drawn");

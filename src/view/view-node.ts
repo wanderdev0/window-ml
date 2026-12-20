@@ -86,7 +86,8 @@ export const VIEW_COMPONENTS: Readonly<Record<string, ComponentSpec>> = Object.f
         example: "<Link href={h.url}>{h.name}</Link>",
     },
     // Not documented, so not compiled, until the photo rule lands (the spec's "A photo in the data"): its spec stays for
-    // the renderer and a record an older build compiled.
+    // that rule. A view record an older build compiled with Image is recompiled when drawn, so it shows as plain output
+    // with the fallback line until then.
     Image: { children: "none", iterates: false, attrs: { src: "image", alt: "literal" }, required: ["src"] },
 });
 

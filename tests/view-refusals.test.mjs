@@ -1235,3 +1235,12 @@ test("Image is refused with the one form, as <Image> and as <img>", () => {
     assert.equal(checkTemplate('({ data }) => <Image src={data.u} alt="x" />').errors[0].text, `<Image> ${form}`);
     assert.equal(checkTemplate("({ data }) => <img src={data.u} />").errors[0].text, `<img> ${form}`);
 });
+
+test("a near-miss suggests only a documented component: <IMAGE /> and <image /> are unknown, with no suggestion of Image", () => {
+    const list = `(the components are ${VIEW_DOCUMENTED.join(" ")})`;
+    for (const t of ["IMAGE", "image"]) {
+        const [e] = checkTemplate(`({ data }) => <Stack><${t} /></Stack>`).errors;
+        assert.equal(e.text, `unknown component ${t} ${list}`, t);
+        assert.ok(!e.text.includes("did you mean"), `${t} is pointed at a component the next compile refuses`);
+    }
+});
