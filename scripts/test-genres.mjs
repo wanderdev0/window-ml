@@ -216,6 +216,12 @@ const GENRES = {
         about: "the test runner's own tools: the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
         files: ["test-slot.test.mjs", "test-index.test.mjs", "test-cover.test.mjs", "test-times.test.mjs", "live-rows.test.mjs"],
     },
+    // What a page may do through window.ml, as the worker decides it: the answer caps, the gate on a page-started message,
+    // what is reachable from a page, and the `page` policy consumer for the tools a page offers.
+    page: {
+        about: "what a page may do through window.ml: answer caps, the page gate, reachability, and the page-offered tools' policy consumer",
+        files: ["page-answer-caps.test.mjs", "page-gate.test.mjs", "page-reachable.test.mjs", "page-policy.test.mjs", "page-offer-proxy.test.mjs"],
+    },
     live: { about: "opt-in (LIVE=1, set by asking for this genre), hits the configured backend", files: ["live.test.js"] },
 };
 const claimed = new Set(Object.values(GENRES).flatMap((g) => g.files));

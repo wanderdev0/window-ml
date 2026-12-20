@@ -18,7 +18,7 @@ import { hhmmss, fmtDur } from "./timestamps";
 import { services } from "./services";
 import { useTipPlacement } from "./use-tip";
 import { watchTrigger } from "./tooltip-layer";
-import { IconCopy, IconCheck, IconSheet } from "./icons";
+import { IconCopy, IconCheck, IconSheet, IconChevron } from "./icons";
 import { useCopy } from "./copy-hash";
 import { CodeProps, CodeBlock } from "./code-block";
 import { pkgCardRows } from "./card/pkg-card-view";
@@ -623,5 +623,56 @@ export function InlineFold({ text, class: cls }: { text: string; class?: string 
         <span class={`ifold${text ? "" : " off"}${cls ? ` ${cls}` : ""}`} aria-hidden={text ? undefined : "true"}>
             {last.current ? <Ticking text={last.current} /> : null}
         </span>
+    );
+}
+
+/** A horizontal wheel moves one card once its |deltaX| reaches this, and only when it outweighs deltaY. */
+const WHEEL_STEP = 40;
+
+/** Wheel events this soon after a wheel move are the same gesture and move nothing more. */
+const WHEEL_GESTURE_MS = 300;
+
+/**
+ * A DECK of cards with one shown at a time: "{i} of {m}" between previous and next above the shown card, moved by
+ * those buttons, by ←/→ while the deck has focus, or by a horizontal wheel (one card per gesture). It is CONTROLLED:
+ * the caller holds which card is shown and draws it as `children`, and a move asks `onMove(to)` with `to` always a
+ * card of the deck other than the shown one.
+ * @param index the shown card, from 0
+ * @param count how many cards
+ * @param label the deck's accessible name
+ * @param prevLabel the previous button's name and tip; nextLabel the next one's
+ * @param cls the caller's class prefix: root, head, previous, count and next also carry `cls`, `cls-head`, `cls-prev`,
+ *   `cls-count` and `cls-next`
+ * @group primitives, controls
+ * @gallery {"index": 1, "count": 3, "label": "Example cards", "prevLabel": "Previous card", "nextLabel": "Next card", "children": "The second card of three"}
+ * @gallery at the first card {"index": 0, "count": 2, "label": "Example cards", "prevLabel": "Previous card", "nextLabel": "Next card", "children": "The first card of two"}
+ */
+export function CardDeck({ index, count, onMove, label, prevLabel, nextLabel, cls, children }: {
+    index: number; count: number; onMove(to: number): void; label: string; prevLabel: string; nextLabel: string;
+    cls?: string; children?: ComponentChildren;
+}) {
+    const lastWheel = useRef(-Infinity);   // state: ui — when the last wheel move happened, so one gesture moves one card
+    const part = (p: string): string => (cls ? `card-deck${p} ${cls}${p}` : `card-deck${p}`);
+    const go = (to: number): void => { if (to >= 0 && to < count && to !== index) onMove(to); };
+    const onKey = (e: KeyboardEvent): void => {
+        if (e.key === "ArrowRight") { e.preventDefault(); go(index + 1); }
+        else if (e.key === "ArrowLeft") { e.preventDefault(); go(index - 1); }
+    };
+    const onWheel = (e: WheelEvent): void => {
+        if (Math.abs(e.deltaX) < WHEEL_STEP || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+        const t = Date.now();
+        if (t - lastWheel.current < WHEEL_GESTURE_MS) return;
+        lastWheel.current = t;
+        go(e.deltaX > 0 ? index + 1 : index - 1);
+    };
+    return (
+        <div class={part("")} role="region" aria-label={label} tabIndex={0} onKeyDown={onKey} onWheel={onWheel}>
+            <div class={part("-head")}>
+                <button class={part("-prev")} aria-label={prevLabel} {...cursorTipOn(prevLabel)} disabled={index <= 0} onClick={() => go(index - 1)}><IconChevron /></button>
+                <span class={part("-count")}>{index + 1} of {count}</span>
+                <button class={part("-next")} aria-label={nextLabel} {...cursorTipOn(nextLabel)} disabled={index >= count - 1} onClick={() => go(index + 1)}><IconChevron /></button>
+            </div>
+            {children}
+        </div>
     );
 }
