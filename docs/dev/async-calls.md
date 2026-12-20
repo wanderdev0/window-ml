@@ -393,8 +393,25 @@ code lines. Two traps it caught on the way in: `ml.sh` is not callable (`ml.sh.r
 JavaScript's regex, so `\|` is a literal bar and alternation is `-E 'a|b'`. The extraction keeps a backslash as the
 character the model reads; evaluating it as a JS string would turn `\|` into `|` and pass the broken form.
 
+## A step ask that moves at the detach (docs/spec/ASYNC_CALLS.md, "What a detached cell can still ask for", (A))
+
+`raiseKept` (`sw-asks.ts`) registers a mover for each waiting step ask, by its key, beside its ender. `leaseCell`'s
+detach (`sw-python-task.ts`) and the isolated exec's (`sw-exec-task.ts`) call `moveStepAsks(runId, seq, taskId)` after
+`detachTask` and before the step's DONE, so the step's asks are still live when they move.
+
+A mover first applies the decision order (`rejudgeApproval`, `sw-consent.ts`): a policy that now decides the ask answers
+it with no card. A judge that throws on facts it cannot read leaves the ask to the person. Otherwise it calls
+`raiseTaskKept` with `moving`, which keeps the id and the arrival time and returns null when the task cannot host the ask.
+On null the step's gate is put back and the ask stays with the step. A task ask settled at once (on_ask refuse, the run's
+8 waiting, five minutes gone) reports it through `MoveOut.settled`, and the step's copy takes that state and text instead
+of `moved`. Either way the step's own `pendingApprovals` entry is deleted when no task gate replaced it, or it would wait
+with nothing behind it and count toward the 8.
+
 ## Traps
 
+- **In a vm test, never `await` a `SET_APPROVAL` send.** The router answers it fire-and-forget, and `bg.send`
+  (`tests/helpers.js`) resolves only through `sendResponse`, so the await never returns and the test hangs to its timeout.
+  Send it with `void`, then wait on what it changes.
 - **A short `expectMs` shortens the lease.** The deadline is `expectMs ?? SH_LEASE_MS`, and models underestimate: on
   the bench every estimate for a 40 s build was 20 to 45 s. The `Detached` text, not the lease, is what carries a
   model through an underestimate.

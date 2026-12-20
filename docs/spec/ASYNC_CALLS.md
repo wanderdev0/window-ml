@@ -1474,9 +1474,9 @@ that one, and Deny the rest on one task leaves the other task's waiting ask aski
 An Approve that arrives after the ask settled runs nothing: `SET_APPROVAL` for a settled or unknown ask id is refused
 and changes nothing.
 
-### What a detached cell can still ask for (DECIDED 2026-12-20, not built)
+### What a detached cell can still ask for (DECIDED 2026-12-20; (A) built, (B) not built)
 
-**Status: DECIDED, not built.** Two gaps the wiring left, found by e4's rows on #2549: an ask the cell raised before it
+**Status: DECIDED; (A) BUILT (branch `feat/detached-ask-moves`), (B) not built.** Two gaps the wiring left, found by e4's rows on #2549: an ask the cell raised before it
 detached, and an `ml.sh` call it makes between turns. Shane decided the first (the ask moves to the deck) and that a
 Stop ends the turn, never background work; the coordinator ruled the rest. The async lane builds both, (A) first, each
 after e4's row list is with the coordinator; for both, e4's rows are live before the build PR merges ((A) changes who can
