@@ -488,9 +488,9 @@ device icon, so the phone app (`mobile/`) needs no palette change.
 marks and a summary at the 120-character cap, a gone session with a task that survives it, and a long list (200 rows
 over 12 sessions).
 
-### The tasks pill and a task's detail (DECIDED 2026-12-20, not built)
+### The tasks pill and a task's detail (DECIDED 2026-12-20, built)
 
-**Status: decided, not built.** Shane's idea and approval, ruled by the coordinator: a pill in the composer that says
+**Status: built** (the pill, `TASK_TAIL`, `services().taskTail`, the detail on both lists; the extension's e2e over a real `ml.sh` task is not written, the web build's spec drives the same service from the fixture feed). Decided: Shane's idea and approval, ruled by the coordinator: a pill in the composer that says
 how many background tasks this session has, opening the session's information overlay on its Tasks tab, where a click
 on a task shows its state and its output as it streams. The async lane builds it; e4 writes the red-team rows for the
 new message, live before the build PR merges. No model-read text changes.

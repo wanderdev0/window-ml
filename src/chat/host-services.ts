@@ -33,7 +33,7 @@ export interface HostReadings {
     openAddress?: SidebarServices["openAddress"];
     /** The background-task feed of one runtime, where the entry has one (CHAT_PAGE.md, "Background tasks"): the web
      *  build's demo answers from a typed fixture (task-fixture.ts) until the worker's feed lands. */
-    tasks?: { runtime: RuntimeId; list: NonNullable<SidebarServices["tasks"]>; cancel: NonNullable<SidebarServices["cancelTask"]> };
+    tasks?: { runtime: RuntimeId; list: NonNullable<SidebarServices["tasks"]>; cancel: NonNullable<SidebarServices["cancelTask"]>; tail?: NonNullable<SidebarServices["taskTail"]> };
 }
 
 /** The services for a chat page over `store`'s host. `readings` is what the entry can tell about a runtime's box. */
@@ -158,6 +158,7 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         openAddress: readings.openAddress ?? null,
         tasks: readings.tasks?.list ?? null,
         cancelTask: readings.tasks?.cancel ?? null,
+        taskTail: readings.tasks?.tail ?? null,
         tasksRuntime: readings.tasks?.runtime ?? null,
         savePref: (key, value) => platform.prefs.set(key, value),
         saveFile: (name, data) => platform.saveFile(name, data),

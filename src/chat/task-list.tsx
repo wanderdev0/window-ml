@@ -24,7 +24,7 @@ import {
     stillRunning, STOP_COST_WORDS, stopAllPlan, stopAllReport, stopAllWords, TASK_STATUSES, taskDot,
     taskElapsedMs, taskOwnerText, taskStatusText, taskToolName, tasksPillWords, type StopAllPlan, type TaskStatusName,
 } from "./task-rows";
-import { type TaskFeed, type TaskRow } from "../contract/contract-debug";
+import { type TaskFeed, type TaskRow, type TaskTailAnswer } from "../contract/contract-debug";
 
 /** How often the list asks the feed again while it is on screen. The async lane's to change; a push feed replaces it. */
 export const TASK_POLL_MS = 2000;
@@ -65,6 +65,70 @@ export function useTaskFeed(): { state: TaskFeedState; refresh: () => void } {
         return () => { live.current = false; clearTimeout(timer); document.removeEventListener("visibilitychange", onVis); };
     }, [ask]);
     return { state, refresh: () => pull.current() };
+}
+
+/** How often the open detail asks for the task's output again while it is on screen and the task runs. A push feed replaces it. */
+export const TASK_TAIL_MS = 1000;
+
+/** What the output box says for one answer of `taskTail`: the text, or the executor's own sentence where there is none. */
+function outputState(a: TaskTailAnswer): TaskOutputState {
+    return a.text ? { kind: "text", text: a.text } : { kind: "absent", sentence: a.absent ?? "" };
+}
+
+/**
+ * One task's output for its open detail: `taskTail` asked now and every {@link TASK_TAIL_MS}, only while the detail is open AND the
+ * document is visible AND the task runs. It stops when the detail closes, when the document is hidden (and asks again as it is
+ * shown), and when the task ends, after one last read that gives the stored result. A failed read is `error`, with `retrying`
+ * only when a next read is scheduled. Reads, never writes: the worker's answer changes nothing about the task.
+ * @param row the task, or null
+ * @param open whether its detail is open
+ */
+export function useTaskOutput(row: TaskRow | null, open: boolean): TaskOutputState {
+    const read = services().taskTail;
+    const [state, setState] = useState<TaskOutputState>({ kind: "loading" });
+    const key = row ? rowKey(row) : "";
+    const running = row?.status === "running";
+    // A different task, or the same one shown again, starts from "Reading output…", not from what it said before.
+    useEffect(() => { setState({ kind: "loading" }); }, [key, open]);
+    useEffect(() => {
+        if (!open || !row || !read) return;
+        let live = true;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let latest = 0;   // the newest read: an older one still in flight neither schedules nor overwrites
+        const hidden = () => globalThis.document?.hidden === true;
+        const next = () => live && running && !hidden();
+        const once = async () => {
+            clearTimeout(timer);
+            const mine = ++latest;
+            let answer: TaskTailAnswer | null = null;
+            try { answer = await read(row.owner.session, row.owner.run, row.id); } catch { answer = null; }
+            if (!live || mine !== latest) return;
+            const again = next();
+            setState(answer ? outputState(answer) : { kind: "error", retrying: again });
+            if (again) timer = setTimeout(() => void once(), TASK_TAIL_MS);
+        };
+        const onVis = () => { if (!hidden()) void once(); else { clearTimeout(timer); latest++; } };
+        document.addEventListener("visibilitychange", onVis);
+        if (!hidden()) void once();
+        return () => { live = false; clearTimeout(timer); document.removeEventListener("visibilitychange", onVis); };
+    }, [key, open, running, read]);
+    return state;
+}
+
+/**
+ * One list's open detail: at most one row open, by key. Opening another closes the first; a second click on the open row
+ * closes it. Absent (`toggle` undefined) where the surface has no `taskTail`, so no row has a disclosure.
+ */
+function useOpenRow(): { openKey: string | null; toggle: ((r: TaskRow) => void) | undefined } {
+    const [openKey, setOpen] = useState<string | null>(null);
+    const toggle = services().taskTail ? (r: TaskRow) => setOpen((k) => (k === rowKey(r) ? null : rowKey(r))) : undefined;
+    return { openKey, toggle };
+}
+
+/** A row with its detail: {@link TaskRowView} plus the output it reads while open. The one row both lists draw. */
+function OpenableRow({ row, open, onToggle, ...rest }: { row: TaskRow; now: number; skewMs: number; unconfirmed: boolean; open: boolean; onToggle: (() => void) | undefined; onStop?: (r: TaskRow) => void; onOpenSession?: () => void }) {
+    const output = useTaskOutput(row, open);
+    return <TaskRowView row={row} open={open} onToggle={onToggle} output={output} {...rest} />;
 }
 
 /** This client's clock, ticking once a second while `on`: a running row's elapsed time moves without asking the feed. */
@@ -181,6 +245,24 @@ export type TaskOutputState =
 const OUTPUT_WORDS = { loading: "Reading output…", errorRetrying: "Could not read the output; trying again.", error: "Could not read the output." };
 
 /**
+ * The output as typed, in a box that stays at its newest line while the task runs, unless the person scrolled up in it (they
+ * are back at the bottom again when they scroll down to it).
+ */
+function OutputText({ text, follow }: { text: string; follow: boolean }) {
+    const box = useRef<HTMLPreElement>(null);
+    const pinned = useRef(true);   // state: plumbing — whether the box was at its end before the text last changed
+    useEffect(() => {
+        const el = box.current;
+        if (el && follow && pinned.current) el.scrollTop = el.scrollHeight;
+    }, [text, follow]);
+    const onScroll = () => {
+        const el = box.current;
+        if (el) pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 4;
+    };
+    return <pre class="task-out" ref={box} onScroll={onScroll}>{text}</pre>;
+}
+
+/**
  * A task's detail, under its row: the row's fields with labels, then its output, never an empty box. Labels are ours;
  * everything that came from outside (output, the absent sentence, the run's words) is a text node, never markup.
  */
@@ -200,7 +282,8 @@ function TaskDetail({ row: r, now, skewMs, output }: { row: TaskRow; now: number
             {r.waiting ? <span class="task-mark task-waiting">Result not read yet</span> : null}
             <h4 class="task-detail-h">Output</h4>
             {output.kind === "text"
-                ? <pre class="task-out">{output.text}</pre>
+                ? <OutputText text={output.text} follow={running} />
+                : output.kind === "absent" && !output.sentence ? null
                 : <p class="task-out task-out-note">{output.kind === "loading" ? OUTPUT_WORDS.loading
                     : output.kind === "absent" ? output.sentence
                     : output.retrying ? OUTPUT_WORDS.errorRetrying : OUTPUT_WORDS.error}</p>}
@@ -272,6 +355,7 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
     const groups = groupTasks(shown);
     const now = useNow(rows.some((r) => r.status === "running"));
     const { stop, unconfirmed } = useStop(refresh);
+    const { openKey, toggle: toggleOpen } = useOpenRow();
     const [plan, setPlan] = useState<StopAllPlan | null>(null);
     const [report, setReport] = useState("");
     const index = store.index.value;
@@ -325,7 +409,8 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
                                             : <span class="task-gone">{truncate(title, 120)}</span>}
                                     </h2>
                                     <ul class="task-list">
-                                        {g.rows.map((r) => <TaskRowView key={rowKey(r)} row={r} now={now} skewMs={skew} unconfirmed={unconfirmed.has(rowKey(r))}
+                                        {g.rows.map((r) => <OpenableRow key={rowKey(r)} row={r} now={now} skewMs={skew} unconfirmed={unconfirmed.has(rowKey(r))}
+                                            open={openKey === rowKey(r)} onToggle={toggleOpen ? () => toggleOpen(r) : undefined}
                                             onStop={services().cancelTask ? stop : undefined} onOpenSession={s ? () => openSession(g.session) : undefined} />)}
                                     </ul>
                                 </section>
@@ -371,6 +456,7 @@ export function TasksTab({ s }: { s: SessionSummary }) {
     const rows = state.kind === "ready" ? state.feed.rows.filter((r) => r.owner.session === key) : [];
     const now = useNow(rows.some((r) => r.status === "running"));
     const { stop, unconfirmed } = useStop(refresh);
+    const { openKey, toggle } = useOpenRow();
     const skew = skewOf(state);
     const empty = state.kind === "absent" ? "This runtime does not report background tasks."
         : state.kind === "ready" && !rows.length ? "No background tasks in this session." : null;
@@ -378,7 +464,8 @@ export function TasksTab({ s }: { s: SessionSummary }) {
         <div class="sum-tasks">
             {empty ? <p class="sum-empty">{empty}</p> : (
                 <ul class="task-list">
-                    {rows.map((r) => <TaskRowView key={rowKey(r)} row={r} now={now} skewMs={skew} unconfirmed={unconfirmed.has(rowKey(r))}
+                    {rows.map((r) => <OpenableRow key={rowKey(r)} row={r} now={now} skewMs={skew} unconfirmed={unconfirmed.has(rowKey(r))}
+                        open={openKey === rowKey(r)} onToggle={toggle ? () => toggle(r) : undefined}
                         onStop={services().cancelTask ? stop : undefined} />)}
                 </ul>
             )}

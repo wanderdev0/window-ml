@@ -143,7 +143,9 @@ const { JSDOM } = await import("jsdom");
 const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://extension.test/" });
 globalThis.window = dom.window; globalThis.document = dom.window.document; globalThis.Node = dom.window.Node;
 globalThis.chrome = { storage: { sync: {}, local: {}, session: {} }, runtime: { sendMessage: (_m, cb) => cb?.({ error: "no worker in this test" }) } };
-const { h, render } = await import("preact");
+// preact through require, as every hook-using test does: tsx loads src's `preact/hooks` as CommonJS, and a second copy of preact would never run its effects.
+const nodeRequire = (await import("node:module")).createRequire(import.meta.url);
+const { h, render } = nodeRequire("preact");
 const L = await import("../src/chat/task-list.tsx");
 const root = () => document.getElementById("root");
 const mount = (vnode) => { render(null, root()); render(vnode, root()); return root(); };
@@ -239,4 +241,148 @@ test("task detail: output, an absent sentence and the owner's words are text nod
     const el = rowView({ owner: { session: KEYS.waiting, run: "<i>r</i>", step: null, gone: false, title: "<b>t</b>" } });
     assert.equal(detail(el).querySelector("i, b"), null);
     assert.ok(detail(el).textContent.includes("run <i>r</i>"));
+});
+
+// --- the open detail's poll, one row open at a time, and the pill's wiring ---
+
+const { mock } = await import("node:test");
+const { act } = nodeRequire("preact/test-utils");
+const SV = await import("../src/sidebar/services.ts");
+const { fixtureTaskService } = await import("../src/chat/task-fixture.ts");
+const SS = await import("../src/chat/session-summary.tsx");
+const baseServices = SV.services();
+let hiddenNow = false;
+Object.defineProperty(document, "hidden", { configurable: true, get: () => hiddenNow });
+const flush = () => act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); });
+const tick = async (ms) => { mock.timers.tick(ms); await flush(); };
+const summaryOf = (key = KEYS.waiting, over = {}) => ({ id: { runtime: key.slice(0, key.lastIndexOf(":")), hash: key.slice(key.lastIndexOf(":") + 1) }, kind: "agent", status: "idle", title: "t", createdTs: 0, lastTs: 0, pendingApprovals: 0, saved: true, ...over });
+
+/** The tasks tab over a fixture feed with tails, timers faked; `end` stops them. */
+async function openTab(fixtureRows, { tail = true } = {}) {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    const fx = fixtureTaskService("laptop", fixtureRows, () => NOW);
+    SV.installServices({ ...baseServices, tasks: fx.list, cancelTask: fx.cancel, taskTail: tail ? fx.tail : null, tasksRuntime: "laptop" });
+    hiddenNow = false;
+    await act(async () => { render(null, root()); render(h(L.TasksTab, { s: summaryOf() }), root()); });
+    await flush();
+    const end = () => { render(null, root()); mock.timers.reset(); SV.installServices(baseServices); hiddenNow = false; };
+    return { fx, el: root(), end, toggles: () => [...root().querySelectorAll("button.task-disc")], click: async (b) => { await act(async () => { b.click(); }); await flush(); } };
+}
+const R = (id, over = {}) => row({ id, ...over });
+
+test("task detail poll: asks at once and every second while open, visible and running; closing stops it, and a second click closes", async () => {
+    const t = await openTab([R("t1")]);
+    try {
+        assert.equal(t.fx.tailCalls.length, 0, "nothing is asked while no detail is open");
+        t.fx.outputs.t1 = { text: "line one" };
+        await t.click(t.toggles()[0]);
+        assert.equal(t.fx.tailCalls.length, 1, "asked now");
+        assert.deepEqual(t.fx.tailCalls[0], { session: KEYS.waiting, run: "r1", id: "t1" }, "the row's own triple");
+        assert.equal(outBox(t.el).textContent, "line one");
+        await tick(1000); assert.equal(t.fx.tailCalls.length, 2);
+        await tick(1000); assert.equal(t.fx.tailCalls.length, 3);
+        await t.click(t.toggles()[0]);
+        assert.equal(t.el.querySelector(".task-detail"), null, "a second click closes it");
+        await tick(5000); assert.equal(t.fx.tailCalls.length, 3, "closed: no more asks");
+    } finally { t.end(); }
+});
+
+test("task detail poll: nothing is asked while the document is hidden, and asking resumes when it is shown", async () => {
+    const t = await openTab([R("t1")]);
+    try {
+        t.fx.outputs.t1 = { text: "x" };
+        await t.click(t.toggles()[0]);
+        const n = t.fx.tailCalls.length;
+        hiddenNow = true; document.dispatchEvent(new window.Event("visibilitychange")); await flush();
+        await tick(5000); assert.equal(t.fx.tailCalls.length, n, "hidden: not asked");
+        hiddenNow = false; document.dispatchEvent(new window.Event("visibilitychange")); await flush();
+        assert.equal(t.fx.tailCalls.length, n + 1, "shown: asked at once");
+        await tick(1000); assert.equal(t.fx.tailCalls.length, n + 2, "and every second again");
+    } finally { t.end(); }
+});
+
+test("task detail poll: when the task ends one last read gives the stored result, then no more", async () => {
+    const t = await openTab([R("t1")]);
+    try {
+        t.fx.outputs.t1 = { text: "going" };
+        await t.click(t.toggles()[0]);
+        t.fx.rows[0].status = "done"; t.fx.rows[0].end = { ms: NOW, code: 0 };
+        t.fx.outputs.t1 = { text: "the stored result" };
+        const before = t.fx.tailCalls.length;
+        await tick(2000);   // the list asks again and sees it ended
+        await tick(100);
+        assert.equal(outBox(t.el).textContent, "the stored result");
+        const after = t.fx.tailCalls.length;
+        assert.ok(after > before, "a last read was made");
+        await tick(10_000); assert.equal(t.fx.tailCalls.length, after, "an ended task is not asked again");
+    } finally { t.end(); }
+});
+
+test("task detail poll: a failed read says so, retrying only while a next read is scheduled; absent says the executor's sentence", async () => {
+    const t = await openTab([R("t1"), R("t2", { status: "done", end: { ms: NOW, code: 0 } })]);
+    try {
+        t.fx.failTail = true;
+        await t.click(t.toggles()[0]);
+        assert.equal(outBox(t.el).textContent, "Could not read the output; trying again.", "running and visible: a next read is scheduled");
+        t.fx.failTail = false; t.fx.outputs.t1 = { text: null, absent: "No output yet." };
+        await tick(1000);
+        assert.equal(outBox(t.el).textContent, "No output yet.");
+        await t.click(t.toggles()[0]);   // close it
+        t.fx.failTail = true;
+        await t.click(t.toggles()[1]);
+        assert.equal(outBox(t.el).textContent, "Could not read the output.", "an ended task has no next read");
+    } finally { t.end(); }
+});
+
+test("task detail: one row open at a time, and a surface without taskTail draws no disclosure at all", async () => {
+    const t = await openTab([R("t1"), R("t2")]);
+    try {
+        await t.click(t.toggles()[0]);
+        assert.equal(t.el.querySelectorAll(".task-detail").length, 1);
+        await t.click(t.toggles()[1]);
+        assert.equal(t.el.querySelectorAll(".task-detail").length, 1, "opening another closes the first");
+        assert.equal(t.el.querySelector(".task-detail").closest("li").dataset.task, "t2");
+    } finally { t.end(); }
+    const none = await openTab([R("t1")], { tail: false });
+    try { assert.equal(none.toggles().length, 0); assert.equal(none.el.querySelectorAll("li.task-row").length, 1, "control: the row is drawn"); } finally { none.end(); }
+});
+
+test("task detail: a running output box follows its newest line unless the person scrolled up", async () => {
+    const t = await openTab([R("t1")]);
+    try {
+        t.fx.outputs.t1 = { text: "a\nb" };
+        await t.click(t.toggles()[0]);
+        const box = () => outBox(t.el);
+        // jsdom has no layout: give the box one, as the browser would.
+        let top = 0; const geo = { scrollHeight: 100, clientHeight: 40 };
+        const wire = (el) => { Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => geo.scrollHeight }); Object.defineProperty(el, "clientHeight", { configurable: true, get: () => geo.clientHeight });
+            Object.defineProperty(el, "scrollTop", { configurable: true, get: () => top, set: (v) => { top = v; } }); };
+        wire(box());
+        t.fx.outputs.t1 = { text: "a\nb\nc" }; geo.scrollHeight = 120;
+        await tick(1000);
+        assert.equal(top, 120, "pinned: follows the newest line");
+        top = 10; box().dispatchEvent(new window.Event("scroll"));
+        t.fx.outputs.t1 = { text: "a\nb\nc\nd" }; geo.scrollHeight = 140;
+        await tick(1000);
+        assert.equal(top, 10, "scrolled up: left where the person put it");
+    } finally { t.end(); }
+});
+
+test("tasks pill (session): drawn only with background counts and only with a tasks member; a click opens this session's overlay on Tasks", async () => {
+    const key = KEYS.waiting;
+    const withTasks = { ...baseServices, tasks: async () => ({ rows: [], at: 0 }) };
+    const draw = (s, svc) => { SV.installServices(svc); return mount(h(SS.SessionTasksPill, { s })); };
+    try {
+        assert.equal(draw(summaryOf(key), withTasks).querySelector("button"), null, "no background: no pill");
+        assert.equal(draw(summaryOf(key, { background: { running: 0, waiting: 0, noTab: true } }), withTasks).querySelector("button"), null, "background with neither count: no pill");
+        assert.equal(draw(summaryOf(key, { background: { running: 2, waiting: 0 } }), { ...baseServices, tasks: null }).querySelector("button"), null, "no tasks member: no pill");
+        assert.equal(showsPill(summaryOf(key, { background: { running: 2, waiting: 0 } }), { ...baseServices, tasks: null }), false);
+        const el = draw(summaryOf(key, { background: { running: 2, waiting: 1 } }), withTasks);
+        assert.equal(el.querySelector(".tp-pill-text").textContent, "2 tasks", "this session's own running count");
+        SS.summaryFor.value = null; SS.summaryTab.value = "summary";
+        el.querySelector("button").click();
+        assert.equal(SS.summaryFor.value, key);
+        assert.equal(SS.summaryTab.value, "tasks");
+    } finally { SV.installServices(baseServices); SS.summaryFor.value = null; SS.summaryTab.value = "summary"; }
+    function showsPill(s, svc) { SV.installServices(svc); return SS.showsTasksPill(s); }
 });

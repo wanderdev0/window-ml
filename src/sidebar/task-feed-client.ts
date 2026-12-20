@@ -1,6 +1,6 @@
-// task-feed-client.ts — the extension pages' side of the person's background-task list: the worker's feed (TASK_LIST) and the person's Stop (TASK_CANCEL), as the `tasks`/`cancelTask` services members.
+// task-feed-client.ts — the extension pages' side of the person's background-task list: the worker's feed (TASK_LIST), one task's output (TASK_TAIL) and the person's Stop (TASK_CANCEL), as the `tasks`/`taskTail`/`cancelTask` services members.
 
-import type { TaskFeed } from "../contract/contract-debug";
+import type { TaskFeed, TaskTailAnswer } from "../contract/contract-debug";
 
 /** The runtime the extension pages' task list answers for: this browser, by the name every page knows it by ("local" stays
  *  an alias for whatever this browser's id is, sw-sessions.ts `isLocalRuntime`). */
@@ -38,5 +38,25 @@ export function cancelTask(session: string, run: string, id: string): Promise<{ 
                 resolve({ confirmed: resp?.data?.confirmed === true });
             });
         } catch { resolve({ confirmed: false }); }
+    });
+}
+
+/**
+ * One task's output for its detail: a running task's tail or an ended task's stored result, read-only. Rejects when the
+ * worker did not answer or refused, so the detail can say so.
+ * @param session the row's session key
+ * @param run the row's run
+ * @param id the task
+ * @returns the status and output
+ */
+export function taskTail(session: string, run: string, id: string): Promise<TaskTailAnswer> {
+    return new Promise((resolve, reject) => {
+        try {
+            chrome.runtime.sendMessage({ type: "TASK_TAIL", payload: { session, run, id } }, (resp: { data?: TaskTailAnswer; error?: string } | undefined) => {
+                const d = resp?.data;
+                if (chrome.runtime.lastError || !d || typeof d.status !== "string" || !(typeof d.text === "string" || d.text === null)) { reject(new Error(resp?.error || chrome.runtime.lastError?.message || "no answer")); return; }
+                resolve(d);
+            });
+        } catch (e) { reject(e); }
     });
 }

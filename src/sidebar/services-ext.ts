@@ -8,7 +8,7 @@ import { config, sessionMap, surface, view } from "./store";
 import { formatAddress, type PanelRoute } from "../link-address";
 import { bareHash, type SidebarServices, type SideCallRequest, type SideCallResult } from "./services";
 import { residentNow } from "./resource/panel-facts";
-import { cancelTask, listTasks, THIS_BROWSER_RUNTIME } from "./task-feed-client";
+import { cancelTask, listTasks, taskTail, THIS_BROWSER_RUNTIME } from "./task-feed-client";
 import { downloadBlob } from "./export/download";
 import { printInFrame } from "./export/print-frame";
 import { toHost } from "./parent-channel";
@@ -59,6 +59,7 @@ export const extensionServices: SidebarServices = {
     // The session summary's tasks tab: this browser's worker's task table (TASK_LIST), and Stop on a click (TASK_CANCEL).
     tasks: listTasks,
     cancelTask,
+    taskTail,
     tasksRuntime: THIS_BROWSER_RUNTIME,
     // Without a utility model, `extend: "utility"` falls back to the (expensive) main model, and someone who has not
     // set one has not asked for glosses.
