@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import { wireRun, wireCall, plain, OFFSCREEN, SITE } from "./ml-wire-harness.mjs";
 import { fakeNativeHost } from "./fake-native-host.mjs";
 import { ML_READONLY_METHODS } from "../src/readonly-exec/policy.ts";
+import { MAX_ASKS_PER_STEP } from "../src/task-asks.ts";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
@@ -29,7 +30,7 @@ const OTHER = "https://other.example/data.json";
  * A worker-built run whose first python_exec cell detaches and stays open. `later` is the model's script after the
  * detach (default: none, so the turn ends with "done"); `beforeModel(n, bg, first)` runs before the model's `n`th answer
  * with the detached cell's wire, while the turn is live.
- * @param o `beforeStart(wire, bg)` (runs in the cell before it starts, so before the lease detaches it), `idb` (an IndexedDB the run's worker stores in, its session kept, so a second worker can read it back), `tabs` beside the run's, `host` (fakeNativeHost), `first` (the model's calls before the cell), `beforeModel`, `later`, `onEvent`, `config` over the run's settings, `respond` for
+ * @param o `beforeStart(wire, bg)` (runs in the cell before it starts, so before the lease detaches it), `holdGates` (a predicate on a step event: leave that step's approval gate waiting, which the harness answers by default), `idb` (an IndexedDB the run's worker stores in, its session kept, so a second worker can read it back), `tabs` beside the run's, `host` (fakeNativeHost), `first` (the model's calls before the cell), `beforeModel`, `later`, `onEvent`, `config` over the run's settings, `respond` for
  *   the server's own endpoints
  * @returns the run, the first cell's wire and a release for it, and every event its tab was sent
  */
@@ -49,7 +50,7 @@ async function detachedRun(o = {}) {
             await held;
             return;
         }
-    }, { calls, openTabs, ...(o.idb ? { idb: o.idb, keep: true } : {}), bodies: { [OTHER]: '{"n":42}', [SITE.url]: "the report", [`${SITE.url}?page=2`]: "page two" }, configExtra: { ...ON, ...(o.config ?? {}) }, ...(o.respond ? { respond: o.respond } : {}), onNative: (o.host ?? fakeNativeHost()).onNative, ...(o.beforeModel ? { beforeModel: (n, bg) => o.beforeModel(n, bg, first) } : {}), onEvent: (e) => { events.push(e); o.onEvent?.(e, bgOf); } });
+    }, { calls, openTabs, ...(o.holdGates ? { holdGates: o.holdGates } : {}), ...(o.idb ? { idb: o.idb, keep: true } : {}), bodies: { [OTHER]: '{"n":42}', [SITE.url]: "the report", [`${SITE.url}?page=2`]: "page two" }, configExtra: { ...ON, ...(o.config ?? {}) }, ...(o.respond ? { respond: o.respond } : {}), onNative: (o.host ?? fakeNativeHost()).onNative, ...(o.beforeModel ? { beforeModel: (n, bg) => o.beforeModel(n, bg, first) } : {}), onEvent: (e) => { events.push(e); o.onEvent?.(e, bgOf); } });
     return { ...r, calls, first, release, events, closeTab: () => { openTabs.length = 0; r.bg.closeTab(SITE.id); }, taskAsks: () => events.filter((e) => e.kind === "agent-task-ask"), stepAsks: () => events.filter((e) => e.kind === "agent-step" && (e.asks ?? []).length) };
 }
 
@@ -225,6 +226,137 @@ test("TODAY: the person's Stop between turns (session.release) ends the run's de
     assert.ok(r.error, `the cell's call is refused (${JSON.stringify(r)})`);
     assert.ok(run.taskAsks().at(-1).ask.state !== "pending", "the ask ended");
     assert.ok(run.bg.runtimeSent.some((m) => m.type === "PY_CANCEL"), "the detached cell was cancelled");
+    assert.equal(run.bg.pyDeletes.at(-1)?.reason, "person");
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+// --- a Stop ends the turn, never a detached task: its waiting ask stays ---
+// The ruling (Shane, upheld by the coordinator): a Stop (CANCEL_RUN) ends the TURN only. A task ask is its task's, not the
+// turn's, so cancelBackgroundRun (background.ts) and the deny card's endRun (sw-run-host.ts) skip every pendingApprovals
+// entry whose descriptor carries `task`; an attached step's ask in the same run is still cancelled. What ends the task
+// itself settles its asks, as before: the task list's Stop and the run's release are rows here. The model's own `task`
+// cancel, the cell's own end and a page change end a task through the same `taskEnded` -> `onTaskEnd` listener
+// (tests/task-ask-ends.test.mjs); this vm's offscreen document does not play a cancelled cell's end, so they are not
+// repeated after a Stop here.
+
+/** The latest state of each task ask the run's tab was sent, by ask id. */
+const askStates = (run) => { const m = new Map(); for (const e of run.taskAsks()) m.set(e.ask.id, e.ask.state); return m; };
+const pendingTaskAsks = (run) => [...askStates(run)].filter(([, s]) => s === "pending").map(([id]) => id);
+/** The person's Stop of the turn: CANCEL_RUN, fire and forget as the router treats it. */
+const stopTurn = async (run) => { void run.bg.send({ type: "CANCEL_RUN", payload: { runId: run.hash } }); await sleep(100); };
+const taskRow = async (run) => ((await run.bg.send({ type: "TASK_LIST" }, { ...EXT })).data?.rows ?? []).find((x) => x.owner?.run === run.hash && x.kind === "python");
+
+test("a Stop leaves a detached task's waiting ask pending, and the person's allow still runs the call once", T, async () => {
+    const run = await detachedRun();
+    const ch = sessionChannel(run.bg, run.hash);
+    let settled = false;
+    const call = wireCall(run.bg, run.first, "fetch", [OTHER]).then((r) => { settled = true; return r; });
+    await until(() => ch.pending().length === 1);
+    const [a] = ch.pending();
+    await stopTurn(run);
+    assert.deepEqual(pendingTaskAsks(run), [a.id], "the ask is still pending after the Stop");
+    assert.equal(settled, false, "the cell's call still waits");
+    assert.equal(run.bg.runtimeSent.some((m) => m.type === "PY_CANCEL"), false, "the task was not cancelled");
+    assert.equal((await taskRow(run))?.status, "running", "the task keeps running");
+    const res = await ch.answer(a, "approve");
+    assert.equal(res.data?.resolved, true, JSON.stringify(res));
+    const r = await call;
+    assert.equal(r.error, undefined, JSON.stringify(r));
+    assert.equal(askStates(run).get(a.id), "allowed");
+    assert.equal(run.bg.calls.filter((c) => c.url === OTHER).length, 1, "the call ran once");
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+test("a Stop leaves a detached task's waiting ask pending, and the person's deny refuses the call; the task keeps running", T, async () => {
+    const run = await detachedRun();
+    const ch = sessionChannel(run.bg, run.hash);
+    const call = wireCall(run.bg, run.first, "fetch", [OTHER]);
+    await until(() => ch.pending().length === 1);
+    const [a] = ch.pending();
+    await stopTurn(run);
+    assert.deepEqual(pendingTaskAsks(run), [a.id], "the ask is still pending after the Stop");
+    const res = await ch.answer(a, "deny");
+    assert.equal(res.data?.resolved, true, JSON.stringify(res));
+    const r = await call;
+    assert.ok(r.error, `the call is refused (${JSON.stringify(r)})`);
+    assert.equal(askStates(run).get(a.id), "denied");
+    assert.equal(run.bg.calls.filter((c) => c.url === OTHER).length, 0, "the call never ran");
+    assert.equal((await taskRow(run))?.status, "running", "the task keeps running");
+    assert.equal(run.bg.runtimeSent.some((m) => m.type === "PY_CANCEL"), false, "the task was not cancelled");
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+test("the same Stop still cancels an attached step's approval gate of the run while the task's ask stays", T, async () => {
+    let wired;
+    const run = await detachedRun({ holdGates: (e) => e.tool === "exec", config: { autoApproveReadonly: false }, later: [{ name: "exec", args: { js: "document.title = \"x\"" } }],
+        beforeModel: (n, bg, first) => { if (n === 1) wired = wireCall(bg, first, "fetch", [`${OTHER}?t=1`]); } });
+    await until(() => pendingTaskAsks(run).length === 1);
+    const gates = () => run.bg.context.__mlRunStateForTest().pendingApprovals;
+    await until(() => gates() === 2);   // the task's ask, and the exec step's gate
+    const [t] = pendingTaskAsks(run);
+    await stopTurn(run);
+    assert.deepEqual(pendingTaskAsks(run), [t], "the task's ask stays pending");
+    assert.equal(gates(), 1, "of the run's two gates the Stop closed the attached step's, and only it");
+    assert.equal(run.bg.context.__mlRunStateForTest().controllers.includes(run.hash), false, "the turn ended");
+    void wired;
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+test("a Stop leaves the task's count toward its ask limit alone: asks before and after it add up, and the one past the limit is refused", T, async () => {
+    const run = await detachedRun({ respond: (c) => c.url.startsWith(`${OTHER}?n=`) ? new Response("{}", { status: 200, headers: { "content-type": "text/plain" } }) : undefined });
+    const ch = sessionChannel(run.bg, run.hash);
+    const first = wireCall(run.bg, run.first, "fetch", [`${OTHER}?n=0`]);
+    await until(() => ch.pending().length === 1);
+    await stopTurn(run);
+    assert.equal(pendingTaskAsks(run).length, 1, "the first ask is still pending after the Stop");
+    await ch.answer(ch.pending()[0], "approve");
+    assert.equal((await first).error, undefined);
+    for (let i = 1; i < MAX_ASKS_PER_STEP; i++) {
+        const c = wireCall(run.bg, run.first, "fetch", [`${OTHER}?n=${i}`]);
+        await until(() => ch.pending().length === 1);
+        await ch.answer(ch.pending()[0], "approve");
+        assert.equal((await c).error, undefined, `ask ${i + 1}`);
+    }
+    const over = await wireCall(run.bg, run.first, "fetch", [`${OTHER}?n=over`]);
+    assert.ok(over.error, JSON.stringify(over));
+    assert.equal(run.taskAsks().at(-1).ask.refused, "limit", "refused for the task's limit, the Stop's ask counted once among the 64");
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+test("after a Stop the person's task-list Stop (TASK_CANCEL) still ends the task and settles its waiting ask", T, async () => {
+    const run = await detachedRun();
+    const call = wireCall(run.bg, run.first, "fetch", [OTHER]);
+    await until(() => pendingTaskAsks(run).length === 1);
+    const [a] = pendingTaskAsks(run);
+    await stopTurn(run);
+    assert.deepEqual(pendingTaskAsks(run), [a], "pending after the turn's Stop");
+    const row = await taskRow(run);
+    const res = await run.bg.send({ type: "TASK_CANCEL", payload: { session: `local:${run.hash}`, run: run.hash, id: row.id } }, { ...EXT });
+    assert.ok(res.data, JSON.stringify(res));
+    assert.ok((await call).error, "the cell's call is refused");
+    assert.notEqual(askStates(run).get(a), "pending", "the ask ended with its task");
+    assert.ok(run.bg.runtimeSent.some((m) => m.type === "PY_CANCEL"), "the task was cancelled");
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+test("after a Stop the run's release (session.release) still ends the task and settles its waiting ask", T, async () => {
+    const run = await detachedRun();
+    const call = wireCall(run.bg, run.first, "fetch", [OTHER]);
+    await until(() => pendingTaskAsks(run).length === 1);
+    const [a] = pendingTaskAsks(run);
+    await stopTurn(run);
+    assert.deepEqual(pendingTaskAsks(run), [a], "pending after the turn's Stop");
+    const ok = await command(run.bg, { type: "session.release", session: { runtime: "local", hash: run.hash } });
+    assert.equal(ok.result?.ok ?? ok.ok, true, JSON.stringify(ok));
+    assert.ok((await call).error, "the cell's call is refused");
+    assert.notEqual(askStates(run).get(a), "pending", "the ask ended with the release");
+    assert.ok(run.bg.runtimeSent.some((m) => m.type === "PY_CANCEL"), "the task was cancelled");
     assert.equal(run.bg.pyDeletes.at(-1)?.reason, "person");
     run.release();
     await run.bg.context.__mlCancelAllRunsForTest();

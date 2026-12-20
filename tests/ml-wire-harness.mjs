@@ -36,7 +36,7 @@ export const DATA_URL = "https://data.example/report.csv";
  * @returns the worker, the PY_RUN messages, the tool results the model was last handed, every model call's messages in
  *   order (`asked`), and the run's hash
  */
-export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n", bodies = {}, mode = "readonly", url = DATA_URL, siteGate = true, calls: script, local, store = false, budgetMB, idb, pageAnswer, configExtra = {}, onNative, onStep, dialectInside, onPyDelete, files, onEvent, beforeModel, respond, openTabs = [SITE], keep = false, pyAnswer } = {}) {
+export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n", bodies = {}, mode = "readonly", url = DATA_URL, siteGate = true, calls: script, local, store = false, budgetMB, idb, pageAnswer, configExtra = {}, onNative, onStep, dialectInside, onPyDelete, files, onEvent, beforeModel, respond, openTabs = [SITE], keep = false, pyAnswer, holdGates } = {}) {
     let turns = 0;
     const pyRuns = [];
     const calls = script ?? [
@@ -74,7 +74,7 @@ export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n
         },
         onTabMessage: async (_t, msg) => {
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
-            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval && !holdGates?.(msg.event)) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
             if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-step") await onStep?.(bg, msg.event);
             if (msg.type === "ML_DEBUG_TO_PAGE") onEvent?.(msg.event);
             if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;

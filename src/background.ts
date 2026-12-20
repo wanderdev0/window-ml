@@ -1798,9 +1798,10 @@ function cancelBackgroundRun(runId: string): boolean {
     // as cancelled even when the controller is GONE (an evicted/re-adopted run, where `ctl` above is
     // undefined so the signal never aborts). A bare `false` there read as a DENY → the loop stepped on
     // forever ("auto-denied + can't Stop", the reported bug). A later SET_APPROVAL click finds no entry — a
-    // harmless no-op.
+    // harmless no-op. A detached TASK's ask (its descriptor carries `task`) is not the turn's: a Stop ends the turn only,
+    // never background work, so that ask stays and the task's own end settles it (docs/spec/ASYNC_CALLS.md).
     for (const [key, entry] of [...pendingApprovals]) {
-        if (key.startsWith(`${runId}:`)) { pendingApprovals.delete(key); entry.resolve({ approved: false, cancelled: true }); gates++; }
+        if (key.startsWith(`${runId}:`) && !entry.descriptor.task) { pendingApprovals.delete(key); entry.resolve({ approved: false, cancelled: true }); gates++; }
     }
     return starting || !!ctl || gates > 0;
 }
