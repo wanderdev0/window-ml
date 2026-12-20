@@ -331,7 +331,11 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                 ...(late ? { late, ...(typeof expect_ms === "number" ? { expectMs: expect_ms } : {}) } : {}) } as Parameters<MlApi["pythonExec"]>[1]);
             const detached = (r as { detached?: { text: string; redactions?: import("../secret-registry").RedactionCut[] } }).detached;
             if (detached) return detached.redactions?.length ? { content: detached.text, redactions: detached.redactions } : detached.text;
-            return format(r, verify);
+            const out = await format(r, verify);
+            // The person's rows of the cell's edits, for the step's `edits` field (never in `content`: the model reads the line).
+            const edits = (r as { stepEdits?: import("../session/step-edits").StepEdits }).stepEdits;
+            if (!edits) return out;
+            return typeof out === "string" ? { content: out, edits } : { ...out, edits };
         },
     });
 };

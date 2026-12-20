@@ -22,6 +22,7 @@ import { browserInfo, withinMs } from "../util";
 import { SessionIndex, type IngestSource } from "../session/session-index";
 import { SESSIONS_PORT, SessionServer } from "../session/session-server";
 import { RowsLatch, archivedSummary } from "../session/rows-latch";
+import { archivedPage } from "../session/archived-rows";
 import { NS_DROPPED_NAMES_MAX, STORE_MAX_SESSIONS, SessionStore, indexedDbBackend, type SessionHistory, type WriteFailure } from "../session/session-store";
 import { AGENT_START_PAGE, DEFAULT_CONFIG, modelFilterAllows } from "../contract/contract-config";
 import type { NeutralMessage } from "../contract/contract-chat";
@@ -412,7 +413,13 @@ export function configureSessionCommands(run: RunDeps): void {
         listTabGroups,
         listArchived: async (o) => {
             if (!archiveOn) return [];
-            const rows = await archiveCall<{ summary: SessionSummary; snippet?: string }[]>("list", o);
+            // Privacy mode: an archived row names no page the switch covers, and a search leaves such a row out
+            // (archived-rows.ts). The archive's own record is not rewritten.
+            const rows = await archivedPage(o, {
+                read: (a) => archiveCall<{ summary: SessionSummary; snippet?: string }[]>("list", a),
+                covered: async (row) => noTabRowCovered(row, await privacyState()),
+                epoch: () => rowsLatch.epoch(),
+            });
             return rows.map((r) => ({ summary: r.summary, ...(r.snippet ? { snippet: r.snippet } : {}) }));
         },
         unarchive: unarchiveSession,
@@ -1290,7 +1297,11 @@ export async function unarchiveSession(hash: string): Promise<boolean | "live"> 
     // An archived session has no live tab behind it: whatever id its row kept names another tab now, or none. Its row on
     // disk still names it, so this browser session's record for it goes too: a later restore voids that id.
     noteRowTab(got.summary.id.hash, undefined);
-    sessionServer.restored(sessionServer.index.restore([{ summary: got.summary, count: got.events.length }], new Set()));
+    const back = sessionServer.index.restore([{ summary: got.summary, count: got.events.length }], new Set());
+    // Privacy mode: a pass judges the row brought back before anything sends it. The latch closes here, in this tick, so
+    // the row leaves with no page until the pass has withheld a covered one (rows-latch.ts).
+    void rowsPass();
+    sessionServer.restored(back);
     await archiveCall("remove", { hash }).catch(() => { /* in both until the next archive: harmless */ });
     scheduleFolderSync();
     return true;
@@ -1381,14 +1392,25 @@ export function sessionPageMoved(tabId: number, url: string): void {
  */
 async function coveredRowHashes(s: PrivacyState): Promise<string[]> {
     const out: string[] = [];
-    const byUrl = !s.all && (Object.keys(s.urls).length > 0 || s.pending.length > 0);
     for (const row of sessionServer.index.list()) {
         const tabs = [row.page?.tabId, sessionServer.index.binding(row.id.hash)?.tabId].filter((t): t is number => t != null);
-        if (tabs.some((t) => coveredBy(s, t))) { out.push(row.id.hash); continue; }
-        if (!byUrl) continue;
-        for (const url of [row.page?.url, row.currentPage?.url]) if (url && await urlCovered(url)) { out.push(row.id.hash); break; }
+        if (tabs.some((t) => coveredBy(s, t)) || await noTabRowCovered(row, s)) out.push(row.id.hash);
     }
     return out;
+}
+
+/**
+ * Whether a row names a page the switch `s` covers by its URL alone, as a row with no live tab is judged (an archived
+ * one included): with "this tab", its page or current page is a URL the switch holds (`urlCovered`, by hash, bound or
+ * pending). With "all tabs", none: a row with no tab names where it was, not a page it is on.
+ * @param row the row
+ * @param s the switch
+ * @returns whether to withhold its page
+ */
+async function noTabRowCovered(row: SessionSummary, s: PrivacyState): Promise<boolean> {
+    if (s.all || (Object.keys(s.urls).length === 0 && s.pending.length === 0)) return false;
+    for (const url of [row.page?.url, row.currentPage?.url]) if (url && await urlCovered(url)) return true;
+    return false;
 }
 
 /**

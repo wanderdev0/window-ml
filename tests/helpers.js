@@ -164,7 +164,7 @@ const EVICTION_TOKEN = "ab".repeat(16);
 // lets a test declare contextMenus, which GET_INVOCATION reads as "the right-click entry exists".
 // `holdPolicies` is a promise the policy store's first storage read waits on.
 // `holdRestore` is a promise the worker's read of ALL of local storage (its run restore) waits on.
-function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetch, onCaptureTab, onPyRun, onTabMessage, onDebuggerCommand, onArchiveOp, onPdfRead, commandShortcut = "Alt+Space", manifestPermissions = ["scripting", "activeTab", "storage", "offscreen"], debuggerPermission = true, manifestVersion = "9.9.9", indexedDB, focusedWindow, openTabs = [], allSites = true, siteGate = false, siteAgents = "always", userScripts, onTabsGet, holdRestore, onNative, dialectInside, pyInside, holdPolicies, onPyDelete, extensionTabs = [], onPyInstallTest, onFsCall, playTables = false, openCreated = false, deniedOrigins = [], alarms = false, pyHeld, sessionFails = {} }) {
+function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetch, onCaptureTab, onPyRun, onTabMessage, onDebuggerCommand, onArchiveOp, onPdfRead, commandShortcut = "Alt+Space", manifestPermissions = ["scripting", "activeTab", "storage", "offscreen"], debuggerPermission = true, manifestVersion = "9.9.9", indexedDB, focusedWindow, openTabs = [], allSites = true, siteGate = false, siteAgents = "always", userScripts, onTabsGet, holdRestore, onNative, dialectInside, pyInside, holdPolicies, onPyDelete, extensionTabs = [], onPyInstallTest, onFsCall, playTables = false, openCreated = false, deniedOrigins = [], alarms = false, pyHeld, sessionFails = {}, onGetFrame }) {
     // chrome.storage.session as the worker finds it. A test that seeds a run's snapshot and no session plays an EVICTION, as
     // such rows always have: the mark that this browser session has run a worker is there, and its token, which every
     // snapshot this browser session wrote is stamped with (browser-session.ts): every seeded snapshot is given it, one copied
@@ -357,7 +357,9 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
                 // argument check, before any promise exists: `Promise.resolve(getFrame(…)).catch()` does not catch it.
                 getFrame: ({ tabId, frameId }) => {
                     if (!(Number.isInteger(tabId) && tabId >= 0)) throw new Error("Error in invocation of webNavigation.getFrame(object details, optional function callback): Error at parameter 'details': Error at property 'tabId': Value must be at least 0.");
-                    return Promise.resolve(frameId === 0 && docOf(tabId) ? { documentId: docOf(tabId), frameId: 0, ...(urlOf(tabId) ? { url: urlOf(tabId) } : {}) } : null);
+                    const frame = () => (frameId === 0 && docOf(tabId) ? { documentId: docOf(tabId), frameId: 0, ...(urlOf(tabId) ? { url: urlOf(tabId) } : {}) } : null);
+                    // `onGetFrame(tabId, frameId)`, if given, runs while the call is pending: what changes then is seen after it.
+                    return onGetFrame ? Promise.resolve(onGetFrame(tabId, frameId)).then(frame) : Promise.resolve(frame());
                 },
                 // A same-document navigation (pushState, a fragment) keeps the document: fired by bg.sameDocumentNav only.
                 onHistoryStateUpdated: { addListener: (fn) => sameDocListeners.history.push(fn), removeListener: (fn) => { const i = sameDocListeners.history.indexOf(fn); if (i >= 0) sameDocListeners.history.splice(i, 1); } },
@@ -864,6 +866,7 @@ function loadPageWorld({ onRuntimeMessage, onStream, config, caps, dialectInside
         structuredClone,
         DOMParser: domParser,   // real HTML parsing for turndown (fetch_url HTML→Markdown); see win.DOMParser above
         AbortController,   // a standard web global injected.js uses (e.g. ml.createAgent's cancel())
+        TextEncoder,   // a standard web global: the content script measures an offer's bytes (`offerToolsError`)
         // Real timers: injected.js uses them for waits and for bounding background lookups. Without
         // these, that code hit a ReferenceError swallowed by its own catch — a silently degraded path
         // that tests then "passed" against.

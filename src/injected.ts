@@ -40,6 +40,7 @@ import { agent } from "./ml/ml-agent-run";
 import { createAgent, resumeAgent, approveOnce, _rebuildToolset, _adoptRun } from "./ml/ml-agent-handle";
 import { mlSchema } from "./ml/ml-schema";
 import { requestAccess } from "./ml/ml-access";
+import { offerTools } from "./ml/ml-offer";
 import { derivedFetchFields, cacheCopy, fetchIsCacheable } from "./ml/fetch-result";
 import { type ChannelMessage, onIsolated, toIsolated } from "./page-channel";
 import { pageWorld } from "./page-world";
@@ -403,6 +404,7 @@ import { pageWorld } from "./page-world";
         config: config,
         setModel: setModel,
         requestAccess,
+        offerTools,
         ps: ps,
         /**
          * DEBUG DUMP — everything the resource panel derives its timeline from, in one object. For reporting a

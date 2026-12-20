@@ -20,6 +20,7 @@ import type { Command, CommandError, CommandFrom, CommandResult, CommandType, Fi
 import type { SessionIndex } from "./session-index";
 import { capTitle } from "./session-title";
 import { fitEvent, hubEventBudget, jsonBytes } from "./fit-event";
+import { withoutStepEdits } from "./step-edits";
 import { approvalKey } from "../approval-key";
 import { ImagesRefused, VISION_UNKNOWN_REFUSAL } from "../image-gate";
 import { holdsShownMarker } from "../secret-scrub";
@@ -467,6 +468,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const epoch = deps.index.epochOf(s.id.hash);
             let first = Math.max(base, end - limit);
             let events = all.slice(first - base, end - base);
+            // A step's `edits` (the person's diff rows) never cross to a hub, on either branch below; a local reader keeps them.
+            if (from?.via === "hub") events = events.map(withoutStepEdits);
             // OVER A HUB, the page is cut by BYTES as well: a page of screenshots is tens of megabytes, and an answer
             // over the hub's limit would be refused whole. Each event is fitted to the live stream's budget, so its
             // copy here is the one the live stream sent; then whole events are packed, newest first, until the next

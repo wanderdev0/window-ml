@@ -376,3 +376,80 @@ _w.scheduleCallback = lambda *a: None
     const next = await cell(`import asyncio\nawait asyncio.sleep(0)\n2`);
     assert.deepEqual([next.error, next.value], [null, 2], "the loop works for the next cell");
 });
+
+// --- a callback the cancel cut: what its frame held ---
+// The cancel raises on every line, backward jump and function start past the deadline, so a handler that spins cannot
+// hold the spend. The same rule stops every handler in the cut frame at its first event, a `with`'s exit included: it
+// starts on the `with` line, which raises again before `__exit__` is called. Measured on 35bd1d69 and c582a1f3 alike, so
+// the gh-152375 fix in the core does not change it.
+
+const CUT_HOLDS = "open: the spend raises on every event past its deadline, so a cut callback's `with` exit never runs and the lock stays held for the next cell (on every core; not gh-152375). Wanted: the locks and context managers the cut frames held are released, while a spinning handler still cannot hold the spend";
+
+/** A cell that leaves a task asleep and queues `body` as a plain callback, spinning inside `with _m.lock:`. */
+const CUT_WITH = (name, body) => `
+import asyncio, sys, types, threading
+_m = types.ModuleType("_ml_cut_with")
+_m.lock = threading.Lock()
+sys.modules["_ml_cut_with"] = _m
+def _cb():
+    ${body}
+async def _left():
+    try:
+        await asyncio.sleep(10)
+    except BaseException:
+        pass
+asyncio.ensure_future(_left()).set_name("${name}")
+await asyncio.sleep(0)
+asyncio.get_event_loop().call_soon(_cb)
+"queued"`;
+
+/**
+ * Run `cutCell`, then read the lock from the next cell. The cut callback's SpendLate rejects the promise the loop's
+ * scheduler holds, which nothing awaits: the worker ignores it (python-worker.ts `onUncaught` acts only on a dead
+ * interpreter), so the row collects the rejections and asserts each is that SpendLate. node:test's own listener is set
+ * aside meanwhile: it failed the row mid-spend and started the next row while this one's hooks were still on.
+ */
+async function cutThenLock(cutCell) {
+    const thrown = [];
+    const onErr = (e) => thrown.push(e?.type ?? String(e?.message ?? e));
+    const runner = process.listeners("unhandledRejection");
+    process.removeAllListeners("unhandledRejection");
+    process.on("unhandledRejection", onErr);
+    try {
+        const a = await cell(cutCell);
+        assert.match(String(a.error), /callbacks this cell queued were dropped at the spend's deadline/, "the spin was cut (else this proves nothing)");
+        const b = await cell(LOCK_STATE);
+        await new Promise((r) => realSetTimeout(r, 50));
+        return { b, thrown };
+    } finally {
+        process.off("unhandledRejection", onErr);
+        for (const l of runner) process.on("unhandledRejection", l);
+    }
+}
+
+const LOCK_STATE = `import sys\n_m = sys.modules.pop("_ml_cut_with")\n[_m.lock.locked(), _m.lock.acquire(timeout=0)]`;
+
+test("a callback cut inside `with lock:` releases the lock: the next cell acquires it", { skip, timeout: 60000, todo: CUT_HOLDS }, async () => {
+    const { b, thrown } = await cutThenLock(CUT_WITH("cut-with", `with _m.lock:\n        while True: pass`));
+    assert.ok(thrown.every((t) => t === "_MlSpendLate"), `only the cut's own SpendLate reached the process: ${JSON.stringify(thrown)}`);
+    assert.deepEqual([b.error, b.value], [null, [false, true]], "the lock is free and the next cell takes it");
+});
+
+test("a callback cut inside a try/finally inside `with lock:` releases the lock too", { skip, timeout: 60000, todo: CUT_HOLDS }, async () => {
+    const { b, thrown } = await cutThenLock(CUT_WITH("cut-with-try", `with _m.lock:\n        try:\n            while True:\n                pass\n        finally:\n            _m.lock.locked()`));
+    assert.ok(thrown.every((t) => t === "_MlSpendLate"), `only the cut's own SpendLate reached the process: ${JSON.stringify(thrown)}`);
+    assert.deepEqual([b.error, b.value], [null, [false, true]], "the lock is free and the next cell takes it");
+});
+
+test("after a callback the cancel cut, the spend is disarmed: no monitoring tool, trace or profile hook, and plain Python runs", { skip, timeout: 60000 }, async () => {
+    const STATE = `import sys\n[[sys.monitoring.get_tool(i), sys.monitoring.get_events(i)] for i in range(6)] + [sys.gettrace() is None, sys.getprofile() is None]`;
+    const CLEAN = [...Array(6)].map(() => [null, 0]).concat([true, true]);
+    const pre = await cell(STATE);
+    assert.deepEqual(pre.value, CLEAN, "control: nothing is armed before the cut");
+    const { b, thrown } = await cutThenLock(CUT_WITH("cut-disarm", `with _m.lock:\n        while True: pass`));
+    assert.ok(thrown.every((t) => t === "_MlSpendLate"), `only the cut's own SpendLate reached the process: ${JSON.stringify(thrown)}`);
+    assert.equal(b.error, null);
+    // Outside the harness: a hook left on past the deadline would raise SpendLate on this first line.
+    assert.equal(py.runPython("1 + 1"), 2);
+    assert.deepEqual((await cell(STATE)).value, CLEAN);
+});
