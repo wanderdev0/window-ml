@@ -1063,6 +1063,74 @@ layers, not a store of its own.
 - **Without a host** it is out of the first cut: the browser copies have no shared tree, and a session reads another's
   files only once a host is connected.
 
+## A call that sends the person's credential (2026-12-20)
+
+A call whose facts say the host will inject a credential (`ShFacts.credential.held`; for now, gh's GitHub token) ASKED
+on every call until this change. No allow policy and no free tier answered it ([`SHELL.md`](SHELL.md), the 2026-11-08
+ruling and its amendment). Three rulings change that, for a policy that says so in a way the call can check. All three
+are by Shane, in the coordinator's session, on 2026-12-20; nothing is built yet.
+
+- **An allow may answer a credentialed call, under three conditions.**
+  - The call is described.
+  - Every `api` resource it carries has a non-null `target` ([`PROGRAM_MANIFEST.md`](PROGRAM_MANIFEST.md),
+    "Resources").
+  - The allow's evaluation READ the `credential` fact (below).
+
+  Otherwise the call asks, as before. A deny or an ask policy decides as it does for any call.
+- **The gate is origin-blind.** A policy the person accepted is the person's, whoever drafted it. `person`, `card` and
+  `proposed` allows answer alike. Today none of the latter two can carry such an allow, though:
+  - `propose_policy` refuses consumer `sh` outright, and #2512 (the widening, an open issue) refuses an `sh` proposal
+    its lifter cannot lift. That lift grammar has no `credential` and no `api` atom.
+  - The `ml.sh` ask card saves no policy, and its "Always allow" for a program that reveals other processes writes
+    `shellRevealsAllow`, not a policy.
+  - The only card that writes an `origin: card` policy is the fetch card's, which is consumer `fetch`.
+
+  Adding those atoms and their card lines is a later slice.
+- **A credentialed read is free only through an allow that reads the credential, never through the built-in free
+  tier.** The token leaves on every read, and the free tier's bound knows nothing of credentials.
+
+**Reading the credential is what gives a policy an opinion.**
+- The evaluator counts a member read of `credential` on the call's ROOT facade, the way it tracks a read of a `null`
+  fact ("The policy realm"). An alias of `c` counts. `evalPolicy` returns `readCredential` beside its decision.
+- These do not count: `JSON.stringify(c)`, `Object.values(c)`, `Object.entries(c)`, a spread of `c`, and
+  `"credential" in c`. A miss there asks, never allows. Whether destructuring counts is measured, and a row records the
+  answer.
+- The check is dynamic. A policy that reads `c.credential` only on a branch it did not take has no opinion that time.
+- There is no source scan and no stored field. Every allow saved before this change never read the fact, so it keeps
+  asking with no migration.
+
+The reads case and the one scoped write look like this:
+
+```js
+// gh's reads, with the token
+(c) => c.credential.provider === "github" && c.program.path.endsWith("/gh") && c.effects.writes.length === 0
+
+// one write family on one owner's repositories
+(c) => c.credential.provider === "github" && c.effects.writes.every((r) =>
+    r.kind === "api" ? r.family === "pr.merge" && r.target.startsWith("wanderdev0/")
+    : r.kind === "net" ? true
+    : r.kind === "fs" && r.inRoot === true)
+```
+
+A `null` target is a null fact, so the second allow never fires on it. `r.target.startsWith` on `null` throws, which
+breaks the allow; a broken allow is no opinion. Either way the call asks.
+
+**Decided, not enforced: what the card and the policies page say.**
+- The card shows one Scope line per `api` resource, naming the target and the family and who enforces it: "merges a
+  pull request in wanderdev0/window-ml (decided by your policy, not enforced: the token sent reaches every repository
+  it can)".
+- The note comes from the credential provider's `scopeEnforced` (`false` for github), never from a manifest, so a
+  manifest cannot claim enforcement.
+- The policies page marks a policy whose source reads an `api` field with "Decided here, not enforced by the sandbox
+  or the credential". Its tip names what does bound the call: the proxy's hosts, and the sandbox's write roots.
+- The residuals are listed in [`PROGRAM_MANIFEST.md`](PROGRAM_MANIFEST.md), "Resources".
+
+**Upgrade.**
+- A policy saved by today's build that reads `c.effects.writes` with no `api` case meets an `api` element and holds
+  false. That is no opinion, so the call asks, never wider.
+- A newer host with an older extension: credentialed calls ask as today.
+- An older host with a newer extension: there is no `remotes` fact, so the cwd source is `null`.
+
 ## Open questions
 
 - **A model's card for `show-sessions`** (ruling 91, "Other sessions' files, later"). Shane's direction covers the
