@@ -17,11 +17,12 @@ const find = { name: "findByText", args: { text: "x" } };
  * handed to `onTool(tab, n, ctl)`: it may throw GONE after `ctl.crash(tab)`, as a renderer crash shows, or hold the call.
  * `ctl.gone` makes tabs.get throw (a closed tab); `ctl.unflip(tab)` makes a tab read complete again.
  */
-function setup({ script = [], onTool = () => ({ result: "ran" }) } = {}) {
+function setup({ script = [], onTool = () => ({ result: "ran" }), siteGate = false, local } = {}) {
     const crashed = new Set(), gone = new Set(), reads = new Map();
     let n = 0;
     const ctl = { crash: (t) => crashed.add(t), unflip: (t) => crashed.delete(t), flipAfter: (t, k) => reads.set(t, k), gone: (t) => gone.add(t), crashed };
     const bg = loadBackground({
+        ...(siteGate ? { siteGate, local } : {}),
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "devtools" },
         openTabs: [
             { id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" },
@@ -191,4 +192,44 @@ test("a tab closed when the send fails does not end the turn as a crash: the run
     assert.ok(!JSON.stringify(res).includes(CRASH_SUMMARY), "not a crash");
     await idle();
     assert.deepEqual(p.results().map((e) => e.summary), ["done"]);
+});
+
+// --- a run the worker holds ---
+
+test("a page run handed to the worker by a navigation onto a site that may not use window.ml, then crashed, gets exactly one agent-result", T, async () => {
+    let release, first = true;
+    const hold = new Promise((res) => { release = res; });
+    const r = setup({
+        script: [[find], [find]], siteGate: true, local: { ml_site_always: [new URL(SITE_URL).origin] },
+        onTool: async (t, n, ctl) => {
+            if (first) { first = false; await hold; return { result: "ran" }; }
+            ctl.crash(t); throw new Error(GONE);
+        },
+    });
+    const p = panel(r.bg, 7, "pr8");
+    const res = startPage(r, "pr8", 7, "devtools");
+    assert.ok(await until(() => !first), "the first page call is out");
+    r.bg.commit(7, { documentId: "doc-7b", url: "https://elsewhere.example/landing" });
+    release();
+    const answer = await res;
+    assert.ok(await until(settled(r.bg, "pr8")), "the turn ends");
+    assert.match(JSON.stringify(answer), /handed to the extension/, "the page that lost the run is told so");
+    await idle();
+    const got = p.results();
+    assert.equal(got.length, 1, "the worker's copy is the only one: the worker already fanned for a run it holds, and the crash adds no second");
+    assert.equal(got[0].summary, CRASH_SUMMARY);
+    assert.equal(got[0].steps, 2, "the crash came under the second call, after the hand-over");
+});
+
+// --- a reload between the crash and the emit ---
+
+test("an overlay run whose tab reads complete again after the crash (a reload) still gets exactly one agent-result in its tab's messages", T, async () => {
+    const r = setup({ script: [[find]], onTool: (t, n, ctl) => { ctl.crash(t); ctl.flipAfter(t, 1); throw new Error(GONE); } });
+    const res = await startPage(r, "pr9", 7, "overlay");
+    assert.ok(await until(settled(r.bg, "pr9")), "the turn ends");
+    assert.ok(JSON.stringify(res).includes(CRASH_SUMMARY), "the turn still ends as a crash");
+    await idle();
+    const got = pageResults(r.bg, 7, "pr9");
+    assert.equal(got.length, 1);
+    assert.equal(got[0].summary, CRASH_SUMMARY);
 });

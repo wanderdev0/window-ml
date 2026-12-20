@@ -1341,13 +1341,15 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // lifecycle is ALSO emitted page-side here, so relaying it below early would DOUBLE in the panel.
             // A run the WORKER built (or was handed: a durable resume, `makeWorkerRun`) has no page-side caller at all, on
             // any surface, so it fans its own from the start.
-            // A turn a page crash ended (`callerGone`): the caller's document died with its renderer, so its own result
-            // never comes and the panel, the card and the session index would stay on "running" without this one.
+            // A turn a page crash ended (`callerGone`): the caller's document usually died with its renderer, and without
+            // this the panel, the card and the session index would stay on "running". A caller that lived (a reload between
+            // the crash and here) sends its own copy too: the same result by its key, which each surface admits once.
             if (p.surface !== "off" && !hasNavigated && !byWorker() && !o.callerGone) return;
             toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
             // We're the SOLE fanner in this branch (off, or overlay/devtools post-nav), so feed a connected panel
             // too — regardless of surface. Gating on `devtools` left an off/card run's answer never reaching a
-            // connected panel (stuck on "running"). No double (page-side isn't fanning here); no-op without a panel.
+            // connected panel (stuck on "running"). No double (page-side isn't fanning here), except a crash's result, which
+            // the reducer and the index admit once (result-key.ts); no-op without a panel.
             relayDebugEvent(tabId, BY_WORKER, event);
             ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker(), ...(site ? { origin: site.origin } : {}) });
         };

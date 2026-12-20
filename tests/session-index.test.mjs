@@ -894,3 +894,48 @@ test("onTab with no page (privacy mode covers the tab, or the switch could not b
     const row = ix.onTab("mmmm0005", TAB_B, {});
     assert.deepEqual(row.page, { url: "", tabId: TAB_B }, "neither the covered page nor the one it left");
 });
+
+// --- one turn's end told twice (the page caller's copy and the worker's, #2527) ---
+
+test("a second agent-result with the same key is dropped (one row, one held result), and one with a different key is admitted", () => {
+    const ix = index();
+    const h = "aaaa0001";
+    const heldResults = () => ix.backfill(h).filter((m) => m.type === "event" && m.event.kind === "agent-result").map((m) => m.event);
+    ix.ingest(start(h), page());
+    ix.ingest(step(h, 1), page());
+    const crash = { summary: "The page in this run's tab crashed, so the turn ended.", steps: 1 };
+    assert.equal(ix.ingest(result(h, { ...crash, session: { hash: h, turn: 1 } }), page()).accepted, true);
+    assert.deepEqual(ix.ingest(result(h, { ...crash, session: { hash: h, turn: 1 } }), bg()), { accepted: false, reason: "duplicate" });
+    assert.equal(ix.list().filter((s) => s.id.hash === h).length, 1);
+    assert.equal(heldResults().length, 1);
+    // A different key: another step count, the other copy of nothing.
+    assert.equal(ix.ingest(result(h, { ...crash, steps: 2, session: { hash: h, turn: 2 } }), bg()).accepted, true);
+    assert.equal(heldResults().length, 2);
+});
+
+test("two crash-ended turns at the same step count, separated by the person's message, are both indexed", () => {
+    const ix = index();
+    const h = "aaaa0001";
+    const crash = { summary: "The page in this run's tab crashed, so the turn ended.", steps: 1, session: { hash: h, turn: 1 } };
+    ix.ingest(start(h), page());
+    ix.ingest(step(h, 1), page());
+    assert.equal(ix.ingest(result(h, crash), bg()).accepted, true);
+    ix.ingest(base(h, "agent-say", { text: "try again" }), page());
+    assert.equal(ix.get(h).status, "running", "the message re-opened the session");
+    assert.equal(ix.ingest(result(h, crash), bg()).accepted, true, "the same crash on the next turn is its own result");
+    assert.equal(ix.backfill(h).filter((m) => m.type === "event" && m.event.kind === "agent-result").length, 2);
+    assert.notEqual(ix.get(h).status, "running");
+});
+
+test("a Retry on an ended session (a resumed start) then a result of identical text and key is admitted", () => {
+    const ix = index();
+    const h = "aaaa0001";
+    const failed = { summary: "", steps: 0, error: "The request failed.", session: { hash: h, turn: 0 } };
+    ix.ingest(start(h), page());
+    assert.equal(ix.ingest(result(h, failed), page()).accepted, true);
+    assert.equal(ix.get(h).status, "error");
+    assert.equal(ix.ingest(start(h, { resumed: true }), bg()).accepted, true, "the Retry's start is kept");
+    assert.equal(ix.get(h).status, "running");
+    assert.equal(ix.ingest(result(h, failed), bg()).accepted, true, "the Retry's identical result is not the first one's copy");
+    assert.equal(ix.backfill(h).filter((m) => m.type === "event" && m.event.kind === "agent-result").length, 2);
+});
