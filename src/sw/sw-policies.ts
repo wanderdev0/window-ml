@@ -816,12 +816,14 @@ export type PageToolDecision = { decision: "deny"; label: string; text: string }
  * @param facts the call's {@link pageToolFacts}, or null when there is none
  */
 export function pageToolPolicy(runId: string | undefined, facts: PageToolFacts | null): PageToolDecision {
-    if (!facts) return { decision: "ask" };
-    const j = judgeCall(runId, "page", facts);
+    // No facts at all: only a deny that reads no fact (a deny-all) can answer; one keyed on the origin or the tool breaks on the
+    // missing field and asks, and no allow answers.
+    const held: Record<string, unknown> & { effects: "unknown" } = facts ?? { kind: "page", effects: "unknown" };
+    const j = judgeCall(runId, "page", held);
     const by = j.by && j.by !== "builtin" ? j.by : undefined;
-    if (j.decision === "deny" && by) return { decision: "deny", label: by.label, text: policyRefusal(by.label, `the call to the page tool ${JSON.stringify(facts.tool)}`) };
+    if (j.decision === "deny" && by) return { decision: "deny", label: by.label, text: policyRefusal(by.label, typeof held.tool === "string" ? `the call to the page tool ${JSON.stringify(held.tool)}` : "the call to the page tool") };
     // An allow never answers facts that are not whole: the policy was written over a descriptor and arguments this call has not given it.
-    const whole = "descriptor" in facts && "args" in facts;
+    const whole = "descriptor" in held && "args" in held;
     if (j.decision === "allow" && by) return whole ? { decision: "allow", label: by.label } : { decision: "ask" };
     return by ? { decision: "ask", label: by.label } : { decision: "ask" };
 }
