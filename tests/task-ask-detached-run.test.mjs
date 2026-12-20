@@ -357,8 +357,12 @@ for (const [how, act] of [
 // starts (sw-run-host.ts hostTurn), and that host's first sweep settles what the old worker left waiting on the row
 // (tests/task-ask-restart.test.mjs pins the sweep's ends; this row pins that the run is hosted again at all).
 
-/** A run whose detached cell's ask waits, then a new worker over its storage; `then(bg2, command)` is what happens first there. */
-async function restartedWithWaitingAsk(then) {
+/**
+ * A run whose detached cell's ask waits, then a new worker over its storage; `then(bg2, command)` is what happens first there.
+ * `o.openHeld`: a promise the new worker's open of the session store waits on, so its index is not yet restored; the new
+ * worker's cell then reads as ended. `o.unlisted`: the session's saved row is dropped from the store before the new worker starts.
+ */
+async function restartedWithWaitingAsk(then, o = {}) {
     const idb = new IDBFactory();
     const run = await detachedRun({ idb });
     const call = wireCall(run.bg, run.first, "fetch", [OTHER]);
@@ -366,14 +370,16 @@ async function restartedWithWaitingAsk(then) {
     await until(() => (run.bg.sessionStore[`ml_tasks:${run.hash}`] ?? []).some((t) => t.askWaiting));
     void call;
     await sleep(300);
+    if (o.unlisted) await dropSavedRow(idb, run.hash);
     // The new worker: the same storage, nothing in memory (an eviction; adopt-by-run.test.mjs "evicted").
     const local = structuredClone(run.bg.localStore);
     for (const k of Object.keys(local)) if (k.startsWith("ml_bgrun_")) delete local[k];
     let turns = 0;
     const bg2 = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApprovePython: true, cdp: true, ...ON },
-        siteGate: true, openTabs: [SITE], indexedDB: idb, local, session: structuredClone(run.bg.sessionStore),
-        onPyTail: () => ({ running: true, text: "" }),   // the cell runs on in the sandbox: the row is attached again, its ask waits
+        siteGate: true, openTabs: [SITE], indexedDB: o.openHeld ? heldOpen(idb, o.openHeld) : idb, local, session: structuredClone(run.bg.sessionStore),
+        // The cell runs on in the sandbox: the row is attached again, its ask waits. With the open held it has ended.
+        ...(o.openHeld ? {} : { onPyTail: () => ({ running: true, text: "" }) }),
         onFetch: async (c) => {
             if (/\/(api|v1)\/models$/.test(c.url)) return jsonResponse({ data: [{ id: "default-model" }] });
             if (!c.url.includes("/chat/completions")) return jsonResponse({});
@@ -383,10 +389,12 @@ async function restartedWithWaitingAsk(then) {
         onTabMessage: async (_t, msg) => (msg.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : msg.type === "RUN_TOOL_IN_PAGE" ? { result: "" } : undefined),
     });
     const waiting = () => (bg2.sessionStore[`ml_tasks:${run.hash}`] ?? []).filter((t) => t.askWaiting).length;
-    const port = bg2.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
-    port.send({ type: "sessions" });
-    await until(() => port.messages.some((m) => m.type === "index" && JSON.stringify(m).includes(run.hash)));
-    assert.equal(waiting(), 1, "before any turn the old worker's ask is still waiting on its row: nothing has hosted the run");
+    if (!o.openHeld) {
+        const port = bg2.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
+        port.send({ type: "sessions" });
+        await until(() => port.messages.some((m) => m.type === "index" && JSON.stringify(m).includes(run.hash)));
+        assert.equal(waiting(), 1, "before any turn the old worker's ask is still waiting on its row: nothing has hosted the run");
+    }
     await then(bg2, () => turns, run.hash);
     await until(() => waiting() === 0, 3000);
     run.release();
@@ -524,3 +532,82 @@ test("a session deleted before any turn is not listed again by the settle of the
         await sleep(300);
         assert.equal(await indexRow(bg2, hash), undefined, "no row for the deleted session");
     }));
+
+// --- a settle before the new worker has restored its session index ---
+// The new worker's session index is restored from the session store once the store opens (sw-sessions.ts
+// `sessionsLoaded`). A task row read back before then (the task list opening) ends the old worker's ask with its row's
+// end, but the index cannot yet tell a listed session from a deleted one: the ended event waits for the load, then goes
+// to the index only when the session is listed there.
+
+const EXT = { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" };
+
+/** `idb` whose open of the session store (`ml-saved-sessions`) waits on `gate`; every other database opens at once. */
+function heldOpen(idb, gate) {
+    return new Proxy(idb, {
+        get(t, k) {
+            if (k !== "open") { const v = Reflect.get(t, k); return typeof v === "function" ? v.bind(t) : v; }
+            return (name, version) => {
+                if (name !== "ml-saved-sessions") return t.open(name, version);
+                const req = { result: undefined, error: null };
+                void gate.then(() => {
+                    const r = t.open(name, version);
+                    r.onupgradeneeded = (e) => { req.result = r.result; req.onupgradeneeded?.(e); };
+                    r.onsuccess = (e) => { req.result = r.result; req.onsuccess?.(e); };
+                    r.onerror = (e) => { req.error = r.error; req.onerror?.(e); };
+                });
+                return req;
+            };
+        },
+    });
+}
+
+/** Remove session `hash`'s saved row from the session store, as if it was deleted while no worker ran. */
+async function dropSavedRow(idb, hash) {
+    const db = await new Promise((res, rej) => { const r = idb.open("ml-saved-sessions"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    await new Promise((res, rej) => { const tx = db.transaction("sessions", "readwrite"); tx.objectStore("sessions").delete(hash); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+    db.close();
+}
+
+/** Count the unhandled rejections while `f` runs. */
+async function rejectionsDuring(f) {
+    const seen = [];
+    const on = (e) => { seen.push(e); };
+    process.on("unhandledRejection", on);
+    try { await f(); await sleep(100); } finally { process.off("unhandledRejection", on); }
+    return seen;
+}
+
+test("a task row read back before the new worker restores its session index ends the old worker's ask in the restored history: exactly one ended copy, no waiting ask", T, async () => {
+    let open;
+    const gate = new Promise((r) => { open = r; });
+    await restartedWithWaitingAsk(async (bg2, _turns, hash) => {
+        const ask = (bg2.sessionStore[`ml_tasks:${hash}`] ?? []).find((t) => t.askWaiting).askWaiting;
+        // The task list opening reads the row back: its cell has ended, so the row ends and settles its ask, with the open held.
+        await bg2.send({ type: "TASK_LIST" }, EXT);
+        await until(() => !(bg2.sessionStore[`ml_tasks:${hash}`] ?? []).some((t) => t.askWaiting), 3000);
+        assert.equal((bg2.sessionStore.ml_run_log ?? []).filter((e) => e.kind === "task-ask" && e.reason === "ended" && e.detail?.ask === ask.id).length, 1, "the settle ran before the load: one ended record");
+        open();
+        await until(async () => !!(await indexRow(bg2, hash)), 3000).catch(() => {});
+        assert.ok(await indexRow(bg2, hash), "positive control: after the load the index lists the session");
+        const ch = sessionChannel(bg2, hash);
+        await until(() => copiesOf(ch, ask.id).some((a) => a.state === "ended"), 3000).catch(() => {});
+        await sleep(300);
+        assert.equal(copiesOf(ch, ask.id).filter((a) => a.state === "ended").length, 1, `one ended copy in the restored history (${JSON.stringify(copiesOf(ch, ask.id).map((a) => a.state))})`);
+        assert.deepEqual(ch.pending(), [], "the restored history shows no waiting ask");
+    }, { openHeld: gate });
+});
+
+test("a task row read back before the load, of a session the store no longer lists, adds nothing to the index and throws nothing", T, async () => {
+    let open;
+    const gate = new Promise((r) => { open = r; });
+    const seen = await rejectionsDuring(() => restartedWithWaitingAsk(async (bg2, _turns, hash) => {
+        const ask = (bg2.sessionStore[`ml_tasks:${hash}`] ?? []).find((t) => t.askWaiting).askWaiting;
+        await bg2.send({ type: "TASK_LIST" }, EXT);
+        await until(() => !(bg2.sessionStore[`ml_tasks:${hash}`] ?? []).some((t) => t.askWaiting), 3000);
+        assert.equal((bg2.sessionStore.ml_run_log ?? []).filter((e) => e.kind === "task-ask" && e.reason === "ended" && e.detail?.ask === ask.id).length, 1, "positive control: the settle ran, with its record");
+        open();
+        await sleep(500);
+        assert.equal(await indexRow(bg2, hash), undefined, "no row for a session the store does not list");
+    }, { openHeld: gate, unlisted: true }));
+    assert.deepEqual(seen.map(String), [], "no unhandled rejection");
+});
