@@ -191,6 +191,57 @@ test("added and removed lines are read inside hunks only", () => {
     assert.deepEqual(m.removedLineCounts("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- dashed\n+new"), { x: 1 });
 });
 
+// --- test hooks: names new to product files ---
+
+/** A unified diff from `{file: [lines with their +/-/space sign]}`, one hunk per file. */
+function hookDiff(files) {
+    return Object.entries(files).flatMap(([f, lines]) => [`diff --git a/${f} b/${f}`, `--- a/${f}`, `+++ b/${f}`, "@@ -1 +1 @@", ...lines]).join("\n");
+}
+
+test("test hooks: a diff with no hook name added flags nothing (the default)", () => {
+    assert.deepEqual(m.newTestHookNames(hookDiff({ "src/a.ts": ["-const x = 1;", "+const x = 2;", " export const keepForTest = 0;"] })), []);
+    assert.deepEqual(m.newTestHookNames(""), []);
+});
+
+test("test hooks: a new hook name in a product file is listed with its file", () => {
+    assert.deepEqual(m.newTestHookNames(hookDiff({ "src/a.ts": ["+export function resetForTest() {}"] })), [{ name: "resetForTest", file: "src/a.ts" }]);
+});
+
+test("test hooks: a hook removed in one product file and added in another is a move, not new", () => {
+    const diff = hookDiff({ "src/a.ts": ["-export function resetForTest() {}"], "src/sw/b.ts": ["+export function resetForTest() {}"] });
+    assert.deepEqual(m.newTestHookNames(diff), []);
+});
+
+test("test hooks: a line carrying an existing hook, rewritten in place, is not new", () => {
+    const diff = hookDiff({ "src/a.ts": ["-export const setForTest = (v) => { x = v; };", "+export const setForTest = (v) => { x = v ?? null; };"] });
+    assert.deepEqual(m.newTestHookNames(diff), []);
+});
+
+test("test hooks: a hook only removed is not new", () => {
+    assert.deepEqual(m.newTestHookNames(hookDiff({ "src/a.ts": ["-export function resetForTest() {}"] })), []);
+});
+
+test("test hooks: two names added and one removed lists exactly the two", () => {
+    const diff = hookDiff({
+        "src/a.ts": ["-export function oldForTest() {}", "+export function aForTest() {}"],
+        "src/b.ts": ["+export const bForTest = 1;"],
+    });
+    assert.deepEqual(m.newTestHookNames(diff), [{ name: "aForTest", file: "src/a.ts" }, { name: "bForTest", file: "src/b.ts" }]);
+});
+
+test("test hooks: a name added only in a test file is not a product hook", () => {
+    assert.deepEqual(m.newTestHookNames(hookDiff({ "tests/a.test.mjs": ["+m.resetForTest();"] })), []);
+});
+
+test("test hooks: a name that is a prefix or a superstring of another is its own identifier", () => {
+    const longer = hookDiff({ "src/a.ts": ["-export function fooForTest() {}", "+export function fooForTesting() {}"] });
+    assert.deepEqual(m.newTestHookNames(longer), [{ name: "fooForTesting", file: "src/a.ts" }]);
+    const prefixed = hookDiff({ "src/a.ts": ["-export function resetForTest() {}", "+export function xresetForTest() {}"] });
+    assert.deepEqual(m.newTestHookNames(prefixed), [{ name: "xresetForTest", file: "src/a.ts" }]);
+    const shorter = hookDiff({ "src/a.ts": ["-export function xresetForTest() {}", "+export function resetForTest() {}"] });
+    assert.deepEqual(m.newTestHookNames(shorter), [{ name: "resetForTest", file: "src/a.ts" }]);
+});
+
 test("the PR diff turns renames off, so a renamed test file shows its removed lines", () => {
     assert.deepEqual(m.prDiffArgs("refs/b", "refs/h", "tests"), ["diff", "-U0", "--no-renames", "refs/b...refs/h", "--", "tests"]);
 });

@@ -34,6 +34,9 @@ The newer lines:
 - `removed test lines` also counts the removals new since the newest verdict whose sha is an ancestor of the head, and
   then flags only when that delta removes code; the whole-PR count stays as info, and a verdict that is not an
   ancestor (a rebase) is said so and the whole PR is judged.
+- `test hooks` compares hook NAMES (whole identifiers containing `ForTest`): those on added `src` lines less those on
+  removed `src` lines, so a hook moved between files, rewritten in place or removed raises nothing; a flag lists each
+  new name with its file (`newTestHookNames`).
 - `CI vs main`, printed when the `tests` run has failed jobs, says per job whether it is also red on main's newest
   completed `tests` run (`also red on main at <sha8>` for `failure` or `timed_out`, `green on main at <sha8>`, or
   `cancelled on main`, which settles nothing), and when main's newest runs are still queued it says so and names the
