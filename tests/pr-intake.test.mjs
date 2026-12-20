@@ -375,6 +375,23 @@ test("a removed JSDoc block is comment; a hunk that starts inside a block counts
     assert.match(k.detail, /whole PR: 2 code, 1 comment\/blank/);
 });
 
+const testDiff = (...hunk) => ["diff --git a/tests/a.test.mjs b/tests/a.test.mjs", "--- a/tests/a.test.mjs", "+++ b/tests/a.test.mjs", ...hunk].join("\n");
+
+test("a block that closes on an unchanged line ends there: a removed assertion after it is code", () => {
+    const a = m.removedLines(testDiff("@@ -1,6 +1,5 @@", "-/**", "+/*", "  * doc", "  */", " foo();", "-assert.ok(x);"));
+    assert.deepEqual(a.map((l) => [l.text, l.comment]), [["/**", true], ["assert.ok(x);", false]]);
+    assert.match(m.judgeRemovedTestLines(a, null).detail, /whole PR: 1 code, 1 comment\/blank/);
+    const b = m.removedLines(testDiff("@@ -1,3 +0,0 @@", "-/* a", "  */", "-expect(y).toBe(1);"));
+    assert.deepEqual(b.map((l) => [l.text, l.comment]), [["/* a", true], ["expect(y).toBe(1);", false]]);
+    assert.equal(m.judgeRemovedTestLines(b, null).level, "flag");
+});
+
+test("a block that opens on an unchanged line makes a removed `*` line inside it comment", () => {
+    const c = m.removedLines(testDiff("@@ -1,3 +1,2 @@", " /**", "- * a removed doc line", "  */"));
+    assert.deepEqual(c.map((l) => [l.text, l.comment]), [[" * a removed doc line", true]]);
+    assert.equal(m.judgeRemovedTestLines(c, null).level, "info");
+});
+
 test("removed lines already there at the verdict are not new; a merge of main adds none", () => {
     const then = [rl("tests/a.test.mjs", "assert.ok(x);"), rl("tests/a.test.mjs", "assert.ok(x);")];
     const now = [rl("tests/a.test.mjs", "assert.ok(x);"), rl("tests/a.test.mjs", "assert.ok(x);"), rl("tests/a.test.mjs", "assert.ok(x);"), rl("tests/b.test.mjs", "y();")];

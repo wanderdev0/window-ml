@@ -92,14 +92,17 @@ export function classifyFiles(names) {
     return "product";
 }
 
-/** Walk a unified diff and call `onLine(file, "+"|"-", text, hunk)` for each added or removed line inside a hunk; `hunk` counts the hunks from 1. */
-function eachChangedLine(diff, onLine) {
+/**
+ * Walk a unified diff and call `onLine(file, "+"|"-"|" ", text, hunk)` for each added, removed or unchanged (context)
+ * line inside a hunk; `hunk` counts the hunks from 1.
+ */
+function eachHunkLine(diff, onLine) {
     let file = "", inHunk = false, hunk = 0;
     for (const line of diff.split("\n")) {
         if (line.startsWith("diff --git ")) { inHunk = false; file = line.slice(line.lastIndexOf(" b/") + 3); continue; }
         if (line.startsWith("@@")) { inHunk = true; hunk++; continue; }
         if (!inHunk) continue;
-        if (line[0] === "+" || line[0] === "-") onLine(file, line[0], line.slice(1), hunk);
+        if (line[0] === "+" || line[0] === "-" || line[0] === " ") onLine(file, line[0], line.slice(1), hunk);
     }
 }
 
@@ -109,31 +112,32 @@ function eachChangedLine(diff, onLine) {
  */
 export function addedLinesMatching(diff, re) {
     const out = [];
-    eachChangedLine(diff, (file, sign, text) => { if (sign === "+" && re.test(text)) out.push({ file, text: text.trim() }); });
+    eachHunkLine(diff, (file, sign, text) => { if (sign === "+" && re.test(text)) out.push({ file, text: text.trim() }); });
     return out;
 }
 
 /** Removed lines per file of a diff, as `{file: count}` (only files with at least one). */
 export function removedLineCounts(diff) {
     const counts = {};
-    eachChangedLine(diff, (file, sign) => { if (sign === "-") counts[file] = (counts[file] || 0) + 1; });
+    eachHunkLine(diff, (file, sign) => { if (sign === "-") counts[file] = (counts[file] || 0) + 1; });
     return counts;
 }
 
 /**
  * Removed lines of a diff, each with its file and whether it is a comment or blank (`comment`), judged with the
- * block-comment state carried across that hunk's removed lines; each hunk starts outside a block.
+ * block-comment state carried across every old-side line of that hunk (removed and context lines alike, so a block
+ * that opens or closes on an unchanged line is seen); each hunk starts outside a block.
  * @returns {{file: string, text: string, comment: boolean}[]}
  */
 export function removedLines(diff) {
     const out = [];
     let hunk = null, inBlock = false;
-    eachChangedLine(diff, (file, sign, text, h) => {
-        if (sign !== "-") return;
+    eachHunkLine(diff, (file, sign, text, h) => {
+        if (sign === "+") return;
         if (h !== hunk) { hunk = h; inBlock = false; }
         const k = commentScan(file, text, inBlock);
         inBlock = k.inBlock;
-        out.push({ file, text, comment: k.comment });
+        if (sign === "-") out.push({ file, text, comment: k.comment });
     });
     return out;
 }
