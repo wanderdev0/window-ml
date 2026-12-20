@@ -142,7 +142,8 @@ export function tokenIdsIn(md: string): Set<string> {
     // Same code exclusion as `splitAnswer`, or a citation that is only MENTIONED would still dedup the
     // bottom-of-answer render — removing an output on the strength of a mention that never showed it.
     // The bare view form names no output id of its own: its record does, and only the surface reads records.
-    for (const m of (md || "").matchAll(tokenLinkRe())) if (m[3] !== undefined && !inCode(code, m.index ?? 0) && !badViewForm(m)) ids.add(m[3]);
+    // A view embed in an image's alt text stays prose in `splitAnswer`, so it names no output here either.
+    for (const m of (md || "").matchAll(tokenLinkRe())) if (m[3] !== undefined && !inCode(code, m.index ?? 0) && !badViewForm(m) && !(m[5] !== undefined && nestedLabel(m))) ids.add(m[3]);
     return ids;
 }
 
