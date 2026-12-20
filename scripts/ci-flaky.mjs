@@ -20,7 +20,7 @@ import zlib from "node:zlib";
 const REPO = "wanderdev0/window-ml";
 const WORKFLOW = "tests";
 const E2E_JOB = /^e2e \(\d+\/\d+\)$/;
-const UNIT_JOB = /^(unit \(.+\)|test \(node \d+\))$/;
+const UNIT_JOB = /^(unit \(\d+\/\d+\)|unit \(isolated bundle\)|test \(node \d+\))$/;
 
 // --- parsing one job's log: text in, records out ---
 
@@ -175,8 +175,8 @@ export function tally(runs, match) {
 export function verdict(entry, total) {
     if (!entry || !entry.seen) return `no record on main: likely this branch (no log of ${total} runs lists it)`;
     const k = entry.failed.length + entry.flaky.length;
-    if (entry.flaky.length) return `known flake on main (${k} of ${total} runs)`;
     if (entry.failed.length) return `failed on main too (${k} of ${total})`;
+    if (entry.flaky.length) return `known flake on main (${k} of ${total} runs)`;
     return `no failure or flake recorded on main (listed in ${entry.seen} of ${total} runs; passes there): likely this branch`;
 }
 
@@ -203,6 +203,22 @@ export function flakeHintLines(titles, { cap = 5 } = {}) {
     for (const t of uniq.slice(0, cap)) lines.push(`  node scripts/ci-flaky.mjs ${shellRegexLiteral(t.slice(0, 80))}`);
     if (uniq.length > cap) lines.push(`  +${uniq.length - cap} more`);
     return lines;
+}
+
+/**
+ * The hint lines for a finished local test run, from its reporter text: the failing tests' titles read with the runner's own
+ * `parseRun`, passed in, then formatted by `flakeHintLines`. Advice only: it never throws, and returns no lines when
+ * nothing failed or the reporter text cannot be read.
+ *
+ * @param {string} reporterText the spec reporter's output
+ * @param {{parseRun: (text: string, root: string, genreOf: (f: string) => string) => Map<string, {tests: {ok: boolean, name: string}[]}>, root: string, genreOf: (f: string) => string}} o
+ * @returns {string[]}
+ */
+export function flakeHintFromReport(reporterText, { parseRun, root, genreOf }) {
+    try {
+        const titles = [...parseRun(reporterText, root, genreOf).values()].flatMap((f) => f.tests.filter((t) => !t.ok).map((t) => t.name));
+        return flakeHintLines(titles);
+    } catch { return []; }
 }
 
 // --- rendering ---
@@ -253,8 +269,13 @@ function jobLog(jobId) {
     return text;
 }
 
-/** The kind of a job by its name, or null when it holds no test list. */
-function kindOf(name) { return E2E_JOB.test(name) ? "e2e" : UNIT_JOB.test(name) ? "unit" : null; }
+/**
+ * The kind of a job by its name (`e2e`, or `unit` for a unit job), or null when it holds no test list.
+ *
+ * @param {string} name a CI job's name
+ * @returns {"e2e"|"unit"|null}
+ */
+export function kindOf(name) { return E2E_JOB.test(name) ? "e2e" : UNIT_JOB.test(name) ? "unit" : null; }
 
 /** The jobs of a run that finished and hold a test list: `{id, name, kind, conclusion}`. */
 function testJobs(runId) {

@@ -32,7 +32,7 @@ import { loadWeights, parseShard, partition, slimTimings } from "./test-shards.m
 import { acquire } from "./test-slot.mjs";
 import { watchRunner } from "./watch-runner.mjs";
 import { baselineCount, baselineRefusal, buildBaseline, finishRun, parseRun, readBaseline, readHistory } from "./test-times.mjs";
-import { flakeHintLines } from "./ci-flaky.mjs";
+import { flakeHintFromReport } from "./ci-flaky.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -268,8 +268,7 @@ function runFiles(list) {
     // no effect on the exit code (scripts/ci-flaky.mjs).
     const flakeHint = (reporterText) => {
         try {
-            const titles = [...parseRun(reporterText, ROOT, genreOf).values()].flatMap((f) => f.tests.filter((t) => !t.ok).map((t) => t.name));
-            const lines = flakeHintLines(titles);
+            const lines = flakeHintFromReport(reporterText, { parseRun, root: ROOT, genreOf });
             if (lines.length) console.log("\n" + lines.join("\n"));
         } catch { /* advice only */ }
     };

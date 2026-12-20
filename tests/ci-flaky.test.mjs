@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanLog, flakeHintLines, parseNodeTestLog, parsePlaywrightLog, shellRegexLiteral, tally, verdict } from "../scripts/ci-flaky.mjs";
+import { cleanLog, flakeHintFromReport, flakeHintLines, kindOf, parseNodeTestLog, parsePlaywrightLog, shellRegexLiteral, tally, verdict } from "../scripts/ci-flaky.mjs";
 
 const T = "2026-12-19T17:27:04.3983107Z ";
 const FILE = "tests/e2e/site-access.spec.mjs";
@@ -64,6 +64,26 @@ test("the summary's flaky list decides when the marks alone are cut off", () => 
     assert.equal(parsePlaywrightLog(log).tests[0].status, "flaky");
 });
 
+// --- Playwright: the marks alone, when the job ended before the summary printed ---
+
+const markLine = (m, n, suffix = "") => `${T}  ${m}  ${n} a.spec.mjs:1:1 › t (1s)${suffix}`;
+
+test("with no summary block, a failed mark then a retry pass is `flaky`", () => {
+    const [t] = parsePlaywrightLog([markLine("✘", 1), markLine("✓", 2, " (retry #1)")].join("\n")).tests;
+    assert.equal(t.status, "flaky");
+});
+
+test("with no summary block, a failed mark and a failed retry is `failed`", () => {
+    const [t] = parsePlaywrightLog([markLine("✘", 1), markLine("✘", 2, " (retry #1)")].join("\n")).tests;
+    assert.equal(t.status, "failed");
+});
+
+test("the summary's failed list makes a record for a test whose marks were cut off, and it is `failed`", () => {
+    const log = `${T}  1 failed\n${T}    a.spec.mjs:1:1 › lost\n${T}  5 passed (1m)\n`;
+    const { tests } = parsePlaywrightLog(log);
+    assert.deepEqual(tests.map((t) => [t.key, t.status]), [["a.spec.mjs › lost", "failed"]]);
+});
+
 // --- node:test ---
 
 const nodeLog = [
@@ -114,7 +134,42 @@ test("verdicts: flaky, failed on main too, and listed-but-never-failing", () => 
     assert.match(verdict(solid, 3), /^no failure or flake recorded on main \(listed in 3 of 3 runs/);
 });
 
+test("one run listing a test twice (a title in two files) counts as its worst status", () => {
+    const r = { id: 9, url: "https://x/9", jobs: [{ kind: "unit", tests: [{ key: "dup", status: "failed" }] }, { kind: "unit", tests: [{ key: "dup", status: "passed" }] }] };
+    const [e] = tally([r], () => true);
+    assert.deepEqual([e.seen, e.failed.length, e.flaky.length], [1, 1, 0]);
+});
+
+test("a test both flaky and failed on main gets `failed on main too`, not `known flake`", () => {
+    const both = tally([run(1, [{ key: "x", status: "flaky" }]), run(2, [{ key: "x", status: "failed" }])], () => true)[0];
+    assert.equal(verdict(both, 2), "failed on main too (2 of 2)");
+});
+
+// --- which CI jobs hold a test list ---
+
+test("kindOf names the e2e and unit jobs CI runs, and nothing else", () => {
+    assert.equal(kindOf("e2e (1/3)"), "e2e");
+    assert.equal(kindOf("unit (1/3)"), "unit");
+    assert.equal(kindOf("unit (isolated bundle)"), "unit");
+    assert.equal(kindOf("test (node 26)"), "unit");
+    for (const n of ["e2e", "build", "unit (${{ matrix.shard }}/3)"]) assert.equal(kindOf(n), null, n);
+});
+
 // --- the hint a failing local run prints ---
+
+test("flakeHintFromReport: failing titles from the runner's parseRun give the hint lines", () => {
+    const parseRun = (text, root, genreOf) => new Map([["f", { tests: [{ ok: true, name: "fine" }, { ok: false, name: "broken one" }] }]]);
+    const lines = flakeHintFromReport("text", { parseRun, root: "/r", genreOf: () => "core" });
+    assert.equal(lines[1], "  node scripts/ci-flaky.mjs 'broken one'");
+});
+
+test("flakeHintFromReport: no failures give no lines, and a parseRun that throws gives none rather than throwing", () => {
+    const ok = () => new Map([["f", { tests: [{ ok: true, name: "fine" }] }]]);
+    assert.deepEqual(flakeHintFromReport("t", { parseRun: ok, root: "/r", genreOf: () => "core" }), []);
+    const boom = () => { throw new Error("x"); };
+    assert.deepEqual(flakeHintFromReport("t", { parseRun: boom, root: "/r", genreOf: () => "core" }), []);
+});
+
 
 test("the hint is one ci-flaky command per failing test, regex-escaped and single-quoted", () => {
     const lines = flakeHintLines([`it's (a) [b] x.y`]);
