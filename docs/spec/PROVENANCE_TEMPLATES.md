@@ -425,7 +425,8 @@ PR 1 and reported to the coordinator. Each has a refusal row in `tests/view-refu
   attributes, its children), and draws the same marks. JSX's whitespace rules apply around it: `at <Link .../> now`
   keeps both spaces on one line; across lines they are dropped, and `{" "}` writes one.
   `Stack` and `Row` hold components other than `Li`; `List` holds `Li` only. A `.map` stands only in `Stack` and
-  `List`; in `Row` it comes with slice 3.
+  `List`; in `Row` it is refused (`iteration in <Row> is not in the view language; iterate in a
+  <Stack> or <List>`).
 - A method is refused by its own name exactly when the readonly dialect runs it on a JSON value: its lists for a string,
   a number and an array (`METHODS_BY_KIND` in `src/readonly-exec/policy.ts`), `toString`, and `toSorted`, which [Sort,
   filter and slice](#sort-filter-and-slice) admits. The refusal asks of the receiver the kind that has the method, or
@@ -1235,12 +1236,16 @@ compile_view({ tokens: ["@tool:3c9e41a"], template:
 Answer:
 
 ```
-not compiled, 4 errors
-L2:4 unknown component Card (components: Stack Row Text Fields Field Stat Badge Table Th Tr Td List Li Link Image; or an HTML element such as div, p, table)
-L4:26 data.items.price: data.items is an array; a slot needs a scalar. Iterate: {data.items.map(item => ...)}
+not compiled, 5 errors
+L2:4 unknown component Card (the components are Stack Row Text List Li Link)
+L4:6 <Stat> is not in the view language; the components are Stack Row Text List Li Link
+L4:26 data.items is an array; it has no key "price"
 L4:43 .toFixed is not in the view language; slots draw the value as stored
-L5:18 data.updatedAt: no key updatedAt in data (keys: region, updated, items)
+L5:18 data has no key "updatedAt"; keys: region, updated, items
 ```
+
+That answer is slice 1's compiler's, as it reads today. The repair below uses `Table`, which comes with slice 3; in slice
+1 the rows are a `List` of `Li`.
 
 The repair:
 
