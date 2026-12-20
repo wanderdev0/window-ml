@@ -425,6 +425,40 @@ test("2.4 embed syntax is literal: in output text and inside a drawn value it is
     assert.equal(aVal.querySelectorAll(".view-fallback").length, 0);
 });
 
+test("2.5 image-alt embeds stay prose: an embed inside an image's alt text or a link's text mints no view token, bare and pipe forms alike; an embed outside the alt text draws once", HT, async () => {
+    const r = recAt();
+    const id = idOf(r);
+    const alts = [
+        `![see ![c](@view:${id}) here](url)`,
+        `![see ![c](@tool:${OUT} | view:${id}) here](url)`,
+        `![see [c](@view:${id}) here](url)`,
+        `![see [c](@tool:${OUT} | view:${id}) here](url)`,
+        `![![c](@view:${id})](url)`,
+        `![![c](@tool:${OUT} | view:${id})](url)`,
+    ];
+    const links = [
+        `[see ![c](@view:${id}) here](url)`,
+        `[see ![c](@tool:${OUT} | view:${id}) here](url)`,
+        `[see [c](@view:${id}) here](url)`,
+        `[see [c](@tool:${OUT} | view:${id}) here](url)`,
+    ];
+    for (const md of [...alts, ...links]) {
+        assert.equal(splitAnswer(md).filter((s) => s.kind === "token").length, 0, `token in ${JSON.stringify(md)}`);
+        assert.equal(tokenIdsIn(md).size, 0, `id in ${JSON.stringify(md)}`);
+    }
+    for (const md of alts) {
+        const w = await stepRun(md, { result: VSHORT }, [r], { task: "alt" });
+        assert.equal(w.shadow.querySelector(".answer-rendered"), null, `${JSON.stringify(md)}: alt text stays prose, no token answer renderer`);
+        assert.equal(w.shadow.querySelector(".view-drawn"), null, `${JSON.stringify(md)}: no view drawn`);
+        assert.equal(w.shadow.querySelector(".view-fallback"), null, `${JSON.stringify(md)}: no view fallback`);
+    }
+    const wPc = await stepRun(`![caption](@view:${id})`, { result: VSHORT }, [r], { task: "alt-pc" });
+    const aPc = answerEl(wPc);
+    assert.ok(aPc, "positive control: an embed outside the alt text renders the answer");
+    assert.equal(aPc.querySelectorAll(".view-drawn").length, 1);
+    assert.deepEqual(valuesDrawn(aPc), ["Ambra", "89", "Borgo", "120"]);
+});
+
 // --- (3) the per-answer view cap: both forms share it, and a fallback past it tells nothing apart ---
 
 test("3.1 view cap shared: bare and pipe embeds share VIEW_EMBEDS_PER_ANSWER; 5 bare + 6 pipe draws 10 and falls back the 11th; plain embeds take no slots", HT, async () => {
