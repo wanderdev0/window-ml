@@ -41,7 +41,7 @@ export type LiftConsumer = "fetch" | "sh" | "other";
 // --- the facts' types, per consumer ---
 
 /** A fact's type, which decides the atoms that may read it. */
-type FieldType =
+export type FieldType =
     | { t: "str" } | { t: "host" } | { t: "url" } | { t: "path" } | { t: "bool" } | { t: "num" }
     | { t: "enum"; values: readonly string[] }
     | { t: "nullable"; of: FieldType }

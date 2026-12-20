@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 
 const { liftPolicy, CONSUMER_FIELDS } = await import("../src/readonly-exec/policy-lift.ts");
-const { renderPredicate, renderSentence, treeVerdict } = await import("../src/readonly-exec/policy-tree.ts");
+const { renderPredicate, renderSentence, treeVerdict, evalTree } = await import("../src/readonly-exec/policy-tree.ts");
 const { evalPolicy } = await import("../src/readonly-exec.ts");
 const { tokenize } = await import("../src/readonly-exec/tokenizer.ts");
 const { Parser } = await import("../src/readonly-exec/parser.ts");
@@ -39,9 +39,11 @@ function sameVerdicts(src, rendered, consumer, tree, notes) {
     }
     let n = 0;
     for (const { f, effect } of facts) {
-        // An allow and a deny differ only where the call reads a null (the realm's rule), so the second effect is judged there.
-        const hasNull = JSON.stringify(f).includes("null");
-        for (const eff of hasNull ? [effect, effect === "allow" ? "deny" : "allow"] : [effect]) {
+        // An allow and a deny differ only where the evaluation reads a null (the realm's rule), so the second effect is
+        // judged on the cells where the tree's allow verdict is not its plain value.
+        const view = asView(f), root = CONSUMER_FIELDS[consumer];
+        const readsNull = evalTree(tree, view, root) !== treeVerdict(tree, view, root, "allow");
+        for (const eff of readsNull ? [effect, effect === "allow" ? "deny" : "allow"] : [effect]) {
             const a = evalPolicy(src, f, eff), b = evalPolicy(rendered, f, eff);
             if (a.broken) continue;
             n++;
@@ -92,6 +94,8 @@ test("each node the lifter makes is written back so it lifts to itself", () => {
         ["sh", '(c) => c.argv[0] === "rg" && !c.effects.has("write") && !c.effects.has("read", "net") && !c.effects.uses("github")'],
         ["sh", '(c) => c.argv[0] === "rg" && !c.effects.unknown && c.effects.pairs.every((p) => p.res.kind === "fs")'],
         ["sh", '(c) => c.argv[0] === "rg" ? c.cwd.inRoot : false'],
+        ["sh", '(c) => true && c.cwd.inRoot'],
+        ["sh", '(c) => false || c.cwd.inRoot'],
         ["sh", "(c) => true"],
         ["sh", "(c) => false"],
         ["fetch", '(c) => c.host === "shop.com" || c.host.endsWith(".shop.com")'],
