@@ -8,6 +8,7 @@ import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, webcrypto } from "node:crypto";
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 
 const require = createRequire(import.meta.url);
 const { IDBFactory, IDBKeyRange } = require("fake-indexeddb");
@@ -327,6 +328,58 @@ test("a routine save of a masked row (a step ingested while covered, a rename) s
     assert.equal(sink.last.get("rtn00001").page.url, "", "and its upsert leaves hidden");
 });
 
+// --- after the pass: every exit sends a covered row with no page and no title ---
+
+/** A chat page's port as the server is handed one: what it was posted, and a way to post to the server. */
+function portClient() {
+    const got = [];
+    let send = () => {};
+    sessionServer.attach({ postMessage: (m) => { got.push(structuredClone(m)); }, onMessage: { addListener: (f) => { send = f; } }, onDisconnect: { addListener() {} }, disconnect() {} });
+    return { got, send: (m) => send(m), rows: (hash) => got.filter((m) => m.type === "index" && m.update.type === "upsert" && m.update.session.id.hash === hash).map((m) => m.update.session) };
+}
+/** Whether a row names no page, no title and no current page. */
+const hiddenRow = (r) => (r.page?.url ?? "") === "" && !r.page?.title && !r.currentPage;
+
+test("with the switch on and its pass ended, a covered row leaves with no page and no title at a new client's snapshot, an ingest's upsert to a sink and to a client", async () => {
+    await settle(OFF);
+    const open = upsert((s) => s.id.hash === "exi00002" && s.page?.url === Y);
+    workerRun("exi00001", 101, X, "Vault login");
+    workerRun("exi00002", 102, Y);   // the control
+    await open;
+    const ended = upsert((s) => s.id.hash === "exi00002" && s.page?.url === Y);
+    await settle({ all: false, tabs: [101], urls: {}, pending: [] });
+    await ended;
+    await drained();
+    assert.equal(row("exi00001").page.url, X, "the fixture: the index keeps the page");
+    const c = portClient();
+    c.send({ type: "sessions" });
+    const snap = c.got.find((m) => m.type === "index" && m.update.type === "snapshot");
+    assert.ok(snap, "the fixture: the client was sent a snapshot");
+    const inSnap = snap.update.sessions.find((s) => s.id.hash === "exi00001");
+    assert.ok(inSnap && hiddenRow(inSnap), `a new client's snapshot: ${JSON.stringify(inSnap)}`);
+    assert.equal(snap.update.sessions.find((s) => s.id.hash === "exi00002")?.page?.url, Y, "control: the snapshot names the uncovered page");
+    const fromSink = sinkLog.length;
+    // a result changes the row (its status), so the ingest carries an upsert
+    sessionServer.ingest({ kind: "agent-result", id: "exi00001", ts: 3, save: false, session: { hash: "exi00001", turn: 0 }, summary: "done", steps: 1, hitCap: false }, { tabId: 101, trusted: true });
+    const toSink = sinkLog.slice(fromSink).filter((s) => s.id.hash === "exi00001");
+    assert.ok(toSink.length > 0, "the fixture: the ingest sent the sink an upsert");
+    assert.ok(toSink.every(hiddenRow), `an ingest's upsert to a sink: ${JSON.stringify(toSink)}`);
+    const toClient = c.rows("exi00001");
+    assert.ok(toClient.length > 0, "the fixture: the ingest sent the client an upsert");
+    assert.ok(toClient.every(hiddenRow), `an ingest's upsert to a client: ${JSON.stringify(toClient)}`);
+    await settle(OFF);
+});
+
+test("tripwire: the hub's list and the resume note read rows through the mask (sw-hub.ts side.list, the command handler's shownRow)", () => {
+    const src = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
+    // The hub runtime needs a paired keyring to be built, so its list is pinned at the source: it is the server's shownList.
+    assert.match(src("sw/sw-hub.ts"), /list: \(\) => sessionServer\.shownList\(\),/);
+    // The resume note's fromUrl reads deps.shownRow (tests/session-commands.test.mjs, "session.resume names the page it
+    // came from as the row is sent"); the worker hands the handler the mask's shownRow.
+    assert.match(src("sw/sw-sessions.ts"), /\n\s+shownRow: shownRow,\n/);
+    assert.match(src("sw/sw-sessions.ts"), /function shownRow<T extends SessionSummary>\(row: T\): T \{[^}]*\n\s+return forRow\(rowsLatch\.shown\(rowsMask\.shown\(row\)\)\);/);
+});
+
 // --- "all tabs" covers a row with no tab ---
 
 test("\"all tabs\": a row with no tab (no page.tabId, no binding) leaves with no page while on, and names it again when off", async () => {
@@ -350,6 +403,26 @@ test("\"all tabs\": a row with no tab (no page.tabId, no binding) leaves with no
     await settle(OFF);
     await back;
     assert.equal(pub.rows.get("ntb00001").page.url, X, "off: the publisher names it again");
+});
+
+test("\"all tabs\": a running row with no page address and a current page (started covered, navigated while off) leaves naming neither", async () => {
+    const Z = "https://fifth.example/after";
+    await settle(OFF);
+    workerRun("cur00001", 103, "");   // the page a covered start records: none
+    const moved = upsert((s) => s.id.hash === "cur00001" && s.currentPage?.url === Z);
+    sessionPageMoved(103, Z);
+    await moved;
+    assert.equal(row("cur00001").page.url, "", "the fixture: no page address");
+    assert.equal(row("cur00001").status, "running", "the fixture: running");
+    const n = sinkLog.length;
+    const twice = upsert((s) => s.id.hash === "cur00001" && sinkLog.slice(n).filter((r) => r.id.hash === "cur00001").length >= 2);
+    await settle({ all: true, tabs: [], urls: {}, pending: [] });
+    await twice;
+    await drained();
+    assert.ok(hiddenRow(sink.last.get("cur00001")), `the sink's last copy: ${JSON.stringify(sink.last.get("cur00001"))}`);
+    assert.ok(hiddenRow(sessionServer.shownList().find((s) => s.id.hash === "cur00001")), "a snapshot");
+    assert.equal(namesUrl(published(), [Z]), false, "the publisher");
+    await settle(OFF);
 });
 
 // --- bring-here ---

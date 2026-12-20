@@ -253,6 +253,28 @@ test("\"all tabs\": an archived row is listed with no page while on, and names i
     assert.equal(off.data.sessions.find((s) => s.id.hash === "arc00041")?.page?.url, Y, "off: the stored row names its page");
 });
 
+test("\"all tabs\": an archived row with no page address and a current page (started covered, navigated while off) names neither while on", async () => {
+    const Z = "https://fifth.example/after";
+    const hash = "arc00061", lastTs = 7_000;
+    const summary = { id: { runtime: "local", hash }, kind: "agent", status: "done", task: `task ${hash}`, createdTs: lastTs - 10, lastTs, pendingApprovals: 0, saved: true,
+        page: { url: "", tabId: 5 }, currentPage: { url: Z } };
+    const events = [
+        { kind: "agent", id: hash, ts: lastTs - 10, session: { hash, turn: 0 }, task: `task ${hash}` },
+        { kind: "agent-result", id: hash, ts: lastTs, session: { hash, turn: 0 }, summary: "done", steps: 1, hitCap: false },
+    ];
+    writeSession(adb, await prepareSession({ summary, events, history: { kind: "agent", messages: [{ role: "user", content: "hi" }] }, bytes: 999 }), lastTs + 1);
+    await settle(OFF);
+    const off = (await cmd({ type: "sessions.list", archived: true })).data.sessions.find((s) => s.id.hash === hash);
+    assert.equal(off?.currentPage?.url, Z, "the fixture: with the switch off the row names only its current page");
+    assert.equal(off.page?.url, "");
+    await settle({ all: true, tabs: [], urls: {}, pending: [] });
+    const on = (await cmd({ type: "sessions.list", archived: true })).data.sessions.find((s) => s.id.hash === hash);
+    assert.ok(on, "listed");
+    assert.equal(names([on], [Z]), false, `no page and no current page under all tabs: ${JSON.stringify(on)}`);
+    assert.equal(on.currentPage, undefined);
+    await settle(OFF);
+});
+
 // --- an archive move while a row is masked ---
 
 /**
