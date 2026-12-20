@@ -285,6 +285,32 @@ Against a hostile RUNTIME (the chat page's side; a runtime is untrusted input, S
   panel (FILE_ATTACHMENTS.md, "Narrow screens"), so nothing in `mobile/` changes. The web build at phone width gets the
   full-screen panel and the same thumbnails; a phone on cellular pays at most 48 KiB a tile, only for tiles it shows.
 
+### What the panel may ask for, and a file that is hidden or gone (slice 2, 2026-12-20)
+
+Written for slice 2 against the person's file actions ([`FILE_MANAGE.md`](FILE_MANAGE.md)), so the cache never shows
+what the listing no longer allows.
+
+- **What the panel asks for.** Only a path the CURRENT listing of an open folder shows as a file entry, in the grid,
+  with the conditions in "The chat page" above (an `image` kind by extension, not `hidden`, the runtime listing
+  `fileThumbnails`). Never a path from a transcript, a link, a model's text or a previous listing; never a folder; never
+  a path under another session.
+- **A file hidden after its picture was drawn.** The next listing marks it hidden; the tile drops the picture and the
+  cache entry at once and draws the kind icon, before any request. A picture is never drawn for an entry the listing
+  marks hidden, whatever the cache holds.
+- **A file deleted, by the person or by a granted run.** The listing no longer has it, so its tile is gone and its cache
+  entry is dropped with it. A request already sent for it answers `not-found` (the runtime holds no bytes for it), and
+  that answer is not drawn: the tile is gone. A deleted attachment's transcript slot draws no thumbnail
+  (FILE_MANAGE.md, "A deleted attachment that history still shows").
+- **A file renamed or moved.** The key holds the path, so the new path misses the cache and asks again; the old entry is
+  dropped when its folder is listed again without it.
+- **A masked file.** Masking replaces secret text with fakes (SECRET_HANDLES.md); the formats a thumbnail draws are
+  raster images, which it does not rewrite, so the panel adds no rule of its own. (unchecked: whether an image file
+  can carry a registered secret's bytes that the content view would fake; slice 1's server has no masking branch, read
+  `files-thumb-serve.ts` before the build relies on it.)
+- **Red-team properties added for slice 2:** (a) no request names a path absent from the current listing or marked
+  hidden there; (b) no picture is drawn on a tile whose entry is hidden, after a hide made while the panel was open;
+  (c) after a delete, no picture of that file is drawn anywhere in the panel or the transcript.
+
 ## The hub
 
 **window-ml-hub needs no change, and the PR carries no `@hub-compat` label.** The evidence:
