@@ -12,6 +12,7 @@ const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
 for (const k of ["window", "document", "navigator", "HTMLElement", "Node", "Event", "MouseEvent", "getComputedStyle"]) globalThis[k] ??= dom.window[k];
 const { h, render } = createRequire(import.meta.url)("preact");
 const { StepEditsRow, STEP_EDITS_VIEWS_MAX } = await import("../src/sidebar/transcript/step-edits-row.tsx");
+const { ToolStep } = await import("../src/sidebar/transcript/agent-detail.tsx");
 
 const mount = () => { const el = document.createElement("div"); document.body.appendChild(el); return el; };
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -124,6 +125,42 @@ test("a step drawn again (scrolled out of the window and back) keeps cards and i
     render(null, root);
     root = await opened(undefined);
     assert.equal(seg(root, "List").getAttribute("aria-pressed"), "true");
+    render(null, root);
+});
+
+test("a python step in the transcript keys its edits row by session and step: drawn again, it keeps cards and its card", async () => {
+    const st = { step: 1, localStep: 1, seq: 7, tool: "python_exec", arguments: { code: "x = 1" }, result: "ok", approval: "readonly", edits: EDITS };
+    const step = async () => {
+        const root = mount();
+        render(h(ToolStep, { st, hash: "h-step" }), root); await flush();
+        root.querySelector(".astep-head").click(); await flush();   // the step opens to its body, where the edits row is
+        toggle(root.querySelector(".stedits") ?? assert.fail(`no edits row: ${root.innerHTML}`)).click(); await flush();
+        return root;
+    };
+    let root = await step();
+    seg(root, "Cards").click(); await flush();
+    root.querySelector(".card-deck-next").click(); await flush();
+    render(null, root);
+    root = await step();
+    assert.equal(seg(root, "Cards").getAttribute("aria-pressed"), "true", "the step's view was not kept across a remount");
+    assert.match(root.querySelector(".card-deck-count").textContent, /2 of 4/);
+    render(null, root);
+});
+
+test("a step whose view is set again counts as set now: the cap drops the one set longest ago instead", async () => {
+    const touch = async (key, act) => { const root = await opened(key); act(root); await flush(); render(null, root); };
+    const cards = (root) => seg(root, "Cards").click();
+    for (let i = 0; i < STEP_EDITS_VIEWS_MAX; i++) await touch(`s:pad-${i}`, cards);   // every older view is gone
+    await touch("s:again", cards);
+    for (let i = 0; i < STEP_EDITS_VIEWS_MAX - 1; i++) await touch(`s:fill-${i}`, cards);
+    await touch("s:again", (root) => root.querySelector(".card-deck-next").click());   // set again: now the newest
+    await touch("s:last", cards);   // one past the cap
+    let root = await opened("s:again");
+    assert.equal(seg(root, "Cards").getAttribute("aria-pressed"), "true", "the step set again was dropped as if set first");
+    assert.match(root.querySelector(".card-deck-count").textContent, /2 of 4/);
+    render(null, root);
+    root = await opened("s:fill-0");
+    assert.equal(seg(root, "List").getAttribute("aria-pressed"), "true", "the step set longest ago was kept");
     render(null, root);
 });
 
