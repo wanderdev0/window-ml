@@ -226,8 +226,10 @@ function elementWords(list: TreeField): string {
     return names[list.join(".")] ?? `entry of ${fieldWords(list)}`;
 }
 
-/** A constant as quoted data on one line: JSON, with the two line separators JSON leaves raw escaped too. */
-const data = (v: TreeScalar): string => JSON.stringify(v).replace(/[\u2028\u2029]/g, (ch) => "\\u" + ch.charCodeAt(0).toString(16));
+/** A constant as quoted data on one line: JSON, with every code point JSON leaves raw that is a control, a format
+ *  character (bidi controls included) or a line or paragraph separator written as its `\u` escape too. */
+const data = (v: TreeScalar): string => JSON.stringify(v).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+    (ch) => [...Array(ch.length).keys()].map((i) => "\\u" + ch.charCodeAt(i).toString(16).padStart(4, "0")).join(""));
 
 /** Constants as quoted data, joined `a, b or c`. */
 function valuesWords(vs: readonly TreeScalar[]): string {
