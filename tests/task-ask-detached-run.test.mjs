@@ -361,6 +361,7 @@ for (const [how, act] of [
  * A run whose detached cell's ask waits, then a new worker over its storage; `then(bg2, command)` is what happens first there.
  * `o.openHeld`: a promise the new worker's open of the session store waits on, so its index is not yet restored; the new
  * worker's cell then reads as ended. `o.unlisted`: the session's saved row is dropped from the store before the new worker starts.
+ * `o.sessionFails`: the new worker's storage.session failures (helpers.js loadBackground).
  */
 async function restartedWithWaitingAsk(then, o = {}) {
     const idb = new IDBFactory();
@@ -378,6 +379,7 @@ async function restartedWithWaitingAsk(then, o = {}) {
     const bg2 = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApprovePython: true, cdp: true, ...ON },
         siteGate: true, openTabs: [SITE], indexedDB: o.openHeld ? heldOpen(idb, o.openHeld) : idb, local, session: structuredClone(run.bg.sessionStore),
+        sessionFails: o.sessionFails ?? {},
         // The cell runs on in the sandbox: the row is attached again, its ask waits. With the open held it has ended.
         ...(o.openHeld ? {} : { onPyTail: () => ({ running: true, text: "" }) }),
         onFetch: async (c) => {
@@ -610,4 +612,56 @@ test("a task row read back before the load, of a session the store no longer lis
         assert.equal(await indexRow(bg2, hash), undefined, "no row for a session the store does not list");
     }, { openHeld: gate, unlisted: true }));
     assert.deepEqual(seen.map(String), [], "no unhandled rejection");
+});
+
+// --- a settle whose run-log read or write fails ---
+// The settle of a read-back ask reads the run log for the asks already recorded ended, so none is sent twice. A failed
+// read counts as none recorded yet: the ask is still settled and its ended event still goes out, since the row no longer
+// holds it. A failed write loses only the record. Either way the person's card ends once.
+
+const keysOf = (k) => (typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(k ?? {}));
+
+test("after a restart, a release before any turn whose run-log read fails still ends the old worker's ask on the session channel: one ended copy, no waiting ask, nothing thrown", T, async () => {
+    const fail = { on: false };
+    let seen = [];
+    await restartedWithWaitingAsk(async (bg2, _turns, hash) => {
+        const ask = (bg2.sessionStore[`ml_tasks:${hash}`] ?? []).find((t) => t.askWaiting).askWaiting;
+        const ch = sessionChannel(bg2, hash);
+        await until(() => copiesOf(ch, ask.id).length > 0);
+        fail.on = true;
+        seen = await rejectionsDuring(async () => {
+            const ok = await command(bg2, { type: "session.release", session: { runtime: "local", hash } });
+            assert.equal(ok.result?.ok ?? ok.ok, true, JSON.stringify(ok));
+            await until(() => !(bg2.sessionStore[`ml_tasks:${hash}`] ?? []).some((t) => t.askWaiting));
+            await until(() => copiesOf(ch, ask.id).some((a) => a.state === "ended"), 1500).catch(() => {});
+            await sleep(300);
+        });
+        fail.on = false;
+        assert.equal(copiesOf(ch, ask.id).filter((a) => a.state === "ended").length, 1, `one ended copy (${JSON.stringify(copiesOf(ch, ask.id).map((a) => a.state))})`);
+        assert.deepEqual(ch.pending(), [], "the session channel shows no waiting ask");
+    }, { sessionFails: { get: (k) => fail.on && keysOf(k).includes("ml_run_log") } });
+    assert.deepEqual(seen, [], "nothing thrown");
+});
+
+test("after a restart, a release before any turn whose run-log write fails ends the ask on the session channel once; only the record is lost, and nothing is thrown", T, async () => {
+    const fail = { on: false };
+    let seen = [];
+    await restartedWithWaitingAsk(async (bg2, _turns, hash) => {
+        const ask = (bg2.sessionStore[`ml_tasks:${hash}`] ?? []).find((t) => t.askWaiting).askWaiting;
+        const ch = sessionChannel(bg2, hash);
+        await until(() => copiesOf(ch, ask.id).length > 0);
+        fail.on = true;
+        seen = await rejectionsDuring(async () => {
+            await command(bg2, { type: "session.release", session: { runtime: "local", hash } });
+            await until(() => !(bg2.sessionStore[`ml_tasks:${hash}`] ?? []).some((t) => t.askWaiting));
+            await until(() => copiesOf(ch, ask.id).some((a) => a.state === "ended"), 1500).catch(() => {});
+            await sleep(300);
+        });
+        fail.on = false;
+        assert.equal(copiesOf(ch, ask.id).filter((a) => a.state === "ended").length, 1, `one ended copy (${JSON.stringify(copiesOf(ch, ask.id).map((a) => a.state))})`);
+        assert.deepEqual(ch.pending(), [], "the session channel shows no waiting ask");
+        const ended = (bg2.sessionStore.ml_run_log ?? []).filter((e) => e.kind === "task-ask" && e.reason === "ended" && e.detail?.ask === ask.id);
+        assert.equal(ended.length, 0, "the failed write lost the record (the stated loss)");
+    }, { sessionFails: { set: (o) => fail.on && keysOf(o).includes("ml_run_log") } });
+    assert.deepEqual(seen, [], "nothing thrown");
 });
