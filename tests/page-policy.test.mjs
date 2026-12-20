@@ -331,6 +331,18 @@ test("the default row of the page consumer is drawn as asking, because judgeCall
     } finally { P.removePolicy(p.id); }
 });
 
+test("the page default row carries its own words and the asking effect, and the other consumers' default rows keep the built-in words", () => {
+    const made = ["page", "fetch"].map(inert);
+    try {
+        const rows = P.sessionPolicies("h-old").rows.filter((r) => r.layer === "default");
+        const page = rows.find((r) => r.consumer === "page"), fetch = rows.find((r) => r.consumer === "fetch");
+        assert.deepEqual({ label: page.entry.label, source: page.entry.source, effect: page.entry.effect },
+            { label: "Built-in: a call to a tool a page offers asks", source: "(c) => false", effect: "ask" });
+        assert.deepEqual({ label: fetch.entry.label, source: fetch.entry.source, effect: fetch.entry.effect },
+            { label: P.BUILTIN_POLICY.label, source: P.BUILTIN_POLICY.source, effect: "allow" });
+    } finally { for (const p of made) P.removePolicy(p.id); }
+});
+
 // What each consumer's call is when no policy matches it, from its facts: `free()` frees a call whose effects sit inside the bound.
 const FREE_PROBES = {
     fetch: { facts: { kind: "fetch", url: "cache", host: "", effects: [] }, placement: "worker-survey" },
