@@ -118,7 +118,9 @@ export interface TaskSpec {
     onAsk?: unknown;
     /** The code of the python_exec cell, as the executor ran it (nothing for any other executor): what a task ask's call
      *  site is checked against (`askSiteIn`), kept on the row so it outlives the turn and a worker restart. Kept only as a
-     *  string of at most {@link CELL_MAX} UTF-16 code units, else dropped. Display only, and never in a model view. */
+     *  string of at most {@link CELL_MAX} UTF-16 code units, else dropped. Memory keeps it for the task's life, but the
+     *  STORED row has it only while the task runs, and not at all when storage refused the table with the cells in it
+     *  ({@link persist}). Display only, and never in a model view. */
     cell?: string;
     exec: TaskExecutor;
 }
@@ -145,7 +147,8 @@ export interface StoredTask {
     v: 1; id: string; tool: string; startedMs: number; leaseMs: number; expectMs: number | null; status: TaskStatus;
     result: string | null; text: string | null; delivered: boolean; endedMs?: number; code: number | null;
     value?: string; chars?: number; image?: string; ref?: TaskRef;
-    /** {@link TaskSpec.cell}: absent on a row stored before it, and on any but a python_exec cell's. */
+    /** {@link TaskSpec.cell}: stored only while the task runs; absent on an ended row, on a table storage refused with the cells
+     *  in it, on a row stored before it, and on any but a python_exec cell's. */
     cell?: string;
     /** The stored whole was kept as JSON (TaskOutcome.kind). Absent on a row stored before it: its pointer is text. */
     kind?: "json";
@@ -264,7 +267,7 @@ defineState({
 });
 
 /** Forget every run's table, sink and read in memory: what a worker eviction does (the eviction test hook). The stored copy stays. */
-export function dropAllTaskMemory(): void { tasks.clear(); sinks.clear(); hydrating.clear(); chains.clear(); }
+export function dropAllTaskMemory(): void { tasks.clear(); sinks.clear(); hydrating.clear(); chains.clear(); persists.clear(); }
 
 // --- a finished task starts the run's next turn (rule 4b, slice C) ---
 
@@ -521,6 +524,9 @@ function watch(runId: string, t: Task): void {
 
 // --- the stored copy ---
 
+/** How many table writes a run has begun: a retry of a refused write stands down once a later one has begun. */
+const persists = new Map<string, number>();   // state: plumbing — a counter per run, so a late retry never writes over a newer table
+
 const KEY = (runId: string): string => `ml_tasks:${runId}`;
 
 /** A task as it is stored: plain data, never its executor, its waiter or its ending flag. */
@@ -529,7 +535,7 @@ function rowOf(t: Task): StoredTask {
         v: 1, id: t.id, tool: t.tool, startedMs: t.startedMs, leaseMs: t.leaseMs, expectMs: t.expectMs, status: t.status,
         result: t.result, text: t.text, delivered: t.delivered, ...(t.endedMs !== undefined ? { endedMs: t.endedMs } : {}), code: t.code,
         ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.kind ? { kind: t.kind } : {}), ...(t.image ? { image: t.image } : {}),
-        ...(t.ref ? { ref: t.ref } : {}), ...(t.cell !== undefined ? { cell: t.cell } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
+        ...(t.ref ? { ref: t.ref } : {}), ...(t.cell !== undefined && t.status === "running" ? { cell: t.cell } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
         ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.stepNo !== undefined ? { stepNo: t.stepNo } : {}),
         ...(t.localStep !== undefined ? { localStep: t.localStep } : {}), ...(t.title ? { title: t.title } : {}),
         ...(t.stopCost ? { stopCost: t.stopCost } : {}), ...(t.personStopped ? { personStopped: true as const } : {}),
@@ -611,9 +617,20 @@ function persist(runId: string): void {
     const left = unmerged.get(runId);
     for (const r of left ? left.rows.slice(left.from) : []) if (!mine.has(String((r as { id?: unknown } | null)?.id))) rows.push(r);
     const failed = (e: unknown) => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "write", detail: { rows: rows.length, error: String((e as Error)?.message || e).slice(0, 120) } });
+    const generation = (persists.get(runId) ?? 0) + 1;
+    persists.set(runId, generation);
+    const write = (rs: unknown[]): Promise<void> => { try { return Promise.resolve(chrome.storage.session.set({ [KEY(runId)]: rs })); } catch (e) { return Promise.reject(e); } };
     try {
-        if (rows.length) void Promise.resolve(chrome.storage.session.set({ [KEY(runId)]: rows })).catch(failed);
-        else void Promise.resolve(chrome.storage.session.remove(KEY(runId))).catch(() => { /* nothing stored */ });
+        if (rows.length) {
+            const bare = (r: unknown): unknown => { if (!r || typeof r !== "object" || !("cell" in r)) return r; const { cell: _cell, ...rest } = r as Record<string, unknown>; return rest; };
+            void write(rows).catch((e: unknown) => {
+                // A refused write with cells in it (the code is the one large field a row holds): once more without them, unless a
+                // later persist has begun, which writes the table as it is then. Memory keeps its cells either way.
+                if (!rows.some((r) => r && typeof r === "object" && "cell" in r)) return failed(e);
+                if (persists.get(runId) !== generation) return;
+                void write(rows.map(bare)).then(() => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "quota-cells-dropped", detail: { rows: rows.length } }), failed);
+            });
+        } else void Promise.resolve(chrome.storage.session.remove(KEY(runId))).catch(() => { /* nothing stored */ });
     } catch (e) { failed(e); }
 }
 
@@ -951,7 +968,7 @@ export async function endTasks(runId: string, reason = "session-release", opts: 
     }
     if (kept.size) { tasks.set(runId, kept); persist(runId); announceCounts(runId); }
     else {
-        tasks.delete(runId);
+        tasks.delete(runId); persists.delete(runId);
         announceCounts(runId);
         try { void Promise.resolve(chrome.storage.session.remove(KEY(runId))).catch(() => { /* nothing stored */ }); } catch { /* no storage */ }
     }

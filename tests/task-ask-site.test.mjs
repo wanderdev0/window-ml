@@ -10,7 +10,8 @@ import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 
 const session = {};
-let failSets = 0;   // the next this many session writes of a task table are refused, as a full quota refuses them
+let quota = false;   // a write with a task's cell in it is refused, as a full quota refuses it
+let failAll = false;   // every write is refused
 const setCalls = [];
 globalThis.chrome = {
     runtime: { id: "test", onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}`,
@@ -20,7 +21,7 @@ globalThis.chrome = {
         local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
         session: {
             get: async (k) => { const keys = typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(k ?? session); return structuredClone(Object.fromEntries(keys.filter((x) => x in session).map((x) => [x, session[x]]))); },
-            set: async (o) => { setCalls.push(Object.keys(o)); if (failSets > 0) { failSets--; throw new Error("QUOTA_BYTES quota exceeded"); } Object.assign(session, structuredClone(o)); },
+            set: async (o) => { setCalls.push(Object.keys(o)); if ((failAll && Object.keys(o).some((k) => k.startsWith("ml_tasks:"))) || (quota && JSON.stringify(o).includes(MARKER))) throw new Error("QUOTA_BYTES quota exceeded"); Object.assign(session, structuredClone(o)); },
             remove: async (k) => { for (const x of [k].flat()) delete session[x]; },
         },
         sync: { get: async (d) => ({ ...(d ?? {}) }), onChanged: { addListener() {} } },
@@ -401,22 +402,23 @@ test("an ask waiting when its task ended keeps its stored site across hydrateTas
 
 const logOf = async (runId) => { await new Promise((r) => setImmediate(r)); return runLog.forRun(runId); };
 
-test("a refused write is retried without the cells: current statuses stored, no cell, one quota-cells-dropped line", async () => {
+test("a refused write is retried without the cells: current statuses stored, no cell, a quota-cells-dropped line", async () => {
     const c = run();
     try {
         const t = task(c.runId, CODE);
+        const other = task(c.runId, CODE);
         await flush();
         assert.equal(storedRow(c.runId, t.id).cell, CODE, "positive control: stored with its cell");
-        failSets = 1;
+        quota = true;
         t.end({ status: "done", text: "ok", result: null });
         await flush();
-        const row = storedRow(c.runId, t.id);
-        assert.equal(row.status, "done", "the retry stored the current status");
-        assert.equal("cell" in row, false, "no cell on the stored row");
+        assert.equal(storedRow(c.runId, t.id).status, "done", "the retry stored the current status");
+        assert.equal(storedRow(c.runId, other.id).status, "running");
+        for (const r of session[`ml_tasks:${c.runId}`]) assert.equal("cell" in r, false, `row ${r.id} has no cell`);
         const log = await logOf(c.runId);
         assert.ok(log.some((r) => r.subsystem === "task" && r.kind === "persist-failed" && r.reason === "quota-cells-dropped" && r.level === "warn"), JSON.stringify(log.map((r) => r.reason)));
         assert.equal(log.some((r) => r.reason === "write"), false, "no write failure: the retry held");
-    } finally { failSets = 0; c.unhost(); await endTasks(c.runId); }
+    } finally { quota = false; failAll = false; c.unhost(); await endTasks(c.runId); }
 });
 
 test("a refused write of a running row leaves the stored table with no cell on any row", async () => {
@@ -424,14 +426,14 @@ test("a refused write of a running row leaves the stored table with no cell on a
     try {
         const a = task(c.runId, CODE);
         await flush();
-        failSets = 1;
+        quota = true;
         const b = task(c.runId, CODE);
         await flush();
         for (const r of session[`ml_tasks:${c.runId}`]) assert.equal("cell" in r, false, `row ${r.id} stored without its cell`);
         assert.deepEqual(session[`ml_tasks:${c.runId}`].map((r) => r.id).sort(), [a.id, b.id].sort(), "every row is there");
         const log = await logOf(c.runId);
-        assert.equal(log.filter((r) => r.reason === "quota-cells-dropped").length, 1);
-    } finally { failSets = 0; c.unhost(); await endTasks(c.runId); }
+        assert.ok(log.some((r) => r.reason === "quota-cells-dropped"));
+    } finally { quota = false; failAll = false; c.unhost(); await endTasks(c.runId); }
 });
 
 test("when both attempts fail, persist-failed with reason write is logged and memory is unchanged", async () => {
@@ -439,18 +441,17 @@ test("when both attempts fail, persist-failed with reason write is logged and me
     try {
         const a = task(c.runId, CODE);
         await flush();
-        failSets = 2;
+        failAll = true;
         const b = task(c.runId, CODE);
-        await flush();
+        for (let k = 0; k < 5; k++) await flush();
         const log = await logOf(c.runId);
-        assert.ok(log.some((r) => r.kind === "persist-failed" && r.reason === "write"), "the existing failure line");
+        assert.ok(log.some((r) => r.kind === "persist-failed" && r.reason === "write"), "the existing failure line: " + JSON.stringify(log));
         assert.equal(log.some((r) => r.reason === "quota-cells-dropped"), false, "the retry did not hold, so no cells-dropped line");
-        assert.equal(setCalls.length > 0 && failSets === 0, true, "both attempts were made");
         const mem = taskRowsOf(c.runId);
         assert.deepEqual(mem.map((r) => r.id).sort(), [a.id, b.id].sort());
         assert.equal(mem.find((r) => r.id === b.id).cell, CODE, "memory still holds the cell");
         assert.equal(mem.find((r) => r.id === a.id).status, "running");
-    } finally { failSets = 0; c.unhost(); await endTasks(c.runId); }
+    } finally { quota = false; failAll = false; c.unhost(); await endTasks(c.runId); }
 });
 
 test("a later persist that succeeds writes the cell again for a running row", async () => {
@@ -458,24 +459,26 @@ test("a later persist that succeeds writes the cell again for a running row", as
     try {
         const a = task(c.runId, CODE);
         await flush();
-        failSets = 1;
+        quota = true;
         const b = task(c.runId, CODE);
         await flush();
         assert.equal("cell" in storedRow(c.runId, a.id), false, "positive control: stripped");
+        quota = false;
         task(c.runId, CODE);
         await flush();
         assert.equal(storedRow(c.runId, a.id).cell, CODE, "a running row has its cell back");
         assert.equal(storedRow(c.runId, b.id).cell, CODE);
-    } finally { failSets = 0; c.unhost(); await endTasks(c.runId); }
+    } finally { quota = false; failAll = false; c.unhost(); await endTasks(c.runId); }
 });
 
 test("an ask raised after a hydrate from the stripped table has no site and no error", async () => {
     const c = run();
     const t = task(c.runId, CODE);
     await flush();
-    failSets = 1;
+    quota = true;
     const other = task(c.runId, CODE);
     await flush();
+    quota = false;
     assert.equal("cell" in storedRow(c.runId, t.id), false, "positive control: stripped");
     const W = await restart(c);
     const c2 = run({ runId: c.runId, asks: W });
@@ -486,5 +489,5 @@ test("an ask raised after a hydrate from the stripped table has no site and no e
         assert.equal("site" in r.ask, false);
         assert.ok(other.id, "the second task exists");
         await settle(c2, r);
-    } finally { failSets = 0; c2.unhost(); await endTasks(c.runId); }
+    } finally { quota = false; failAll = false; c2.unhost(); await endTasks(c.runId); }
 });
