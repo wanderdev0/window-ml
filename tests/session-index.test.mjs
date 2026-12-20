@@ -977,3 +977,13 @@ test("a straggler stream between the two copies of one turn's end does not separ
     ix.ingest(stream(h, 2, "next"), page());
     assert.deepEqual(ix.ingest(result(h, crash), bg()), { accepted: false, reason: "duplicate" });
 });
+
+test("a live output delta between the two copies of one turn's end does not separate them: the second is dropped", () => {
+    const ix = index();
+    const h = "aaaa0001";
+    const crash = { summary: "The page in this run's tab crashed, so the turn ended.", steps: 1, session: { hash: h, turn: 1 } };
+    ix.ingest(start(h), page());
+    assert.equal(ix.ingest(result(h, crash), page()).accepted, true);
+    ix.ingest(delta(h, 1, "x"), page());
+    assert.deepEqual(ix.ingest(result(h, crash), bg()), { accepted: false, reason: "duplicate" });
+});

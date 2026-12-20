@@ -116,3 +116,27 @@ test("a straggler stream between the two copies of one turn's end lets neither c
     finish(h, 1_040);
     assert.equal(answersOf(h).length, 1);
 });
+
+test("the final answer's own stream landing after the result, a step above the ended one but stamped before it, re-opens nothing", () => {
+    sessionMap.clear();
+    const h = hashOf(9);
+    begin(h, 1_000);
+    // A final answer ends with steps one below its own model call, so that call's stream comes at a higher step: only
+    // its stamp, earlier than the result's, marks it as the ended turn's.
+    finish(h, 1_010, { steps: 1 });
+    onDebug({ kind: "agent-stream", id: h, ts: 1_005, save: false, session: { hash: h, turn: 1 }, step: 2, content: "the answer" });
+    const s = sessionMap.get(h);
+    assert.equal(s?.ended, true);
+    assert.equal(s?.status, "ok");
+    assert.equal(s?.liveStream, undefined);
+});
+
+test("a live output delta between the two copies of one turn's end does not separate them: one answer", () => {
+    sessionMap.clear();
+    const h = "5ea20010";
+    begin(h, 1_000);
+    finish(h, 1_010);
+    onDebug({ kind: "agent-step", id: h, ts: 1_012, save: false, session: { hash: h, turn: 1 }, step: 1, seq: 1, streamOutput: "x" });
+    finish(h, 1_020);
+    assert.equal(answersOf(h).length, 1);
+});
