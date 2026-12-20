@@ -273,7 +273,7 @@ client, and the saved row is stored. Judged by the worker's own switch at the mo
   so is every archived row that names a page. A session brought back from the archive (an unarchive, a resume of an
   archived session) is judged by a pass before its row is sent. The archive's own record is not rewritten. A stated
   limit: an archived row is judged by the URL it names, so a row hidden only because its tab was covered, naming a page
-  the switch does not hold, names that page once archived.
+  the switch does not hold, names that page once archived, after the next pass.
 - **Not changed, a stated limit:** a saved session's events keep its start event (`pageUrl`, `pageTitle`), and a held
   run's snapshot (`ml_bgrun_*`) keeps `p.pageUrl`. These were recorded before the cover; when the tab is covered while
   still on that page (the one the run started on, or the one a held run last moved to), they name the covered page, in
