@@ -47,7 +47,7 @@ export interface PageCardLine {
     route?: PanelRoute;
 }
 
-/** The most characters of the arguments the card shows before it cuts, as the transcript's raw view cuts (`pretty`). */
+/** The most characters of the arguments the card shows before it cuts, and the cut and its "… (N more chars)" mark below, are `pretty`'s in src/sidebar/format.ts, COPIED: that file pulls in the highlighter, mermaid and the sidebar store, which the worker and the hub's publisher (both reach this file) must not load. */
 export const PAGE_ARGS_SHOWN = 6000;
 
 const ours = (text: string): PageCardPart => ({ text });
@@ -90,7 +90,7 @@ export function pageCardLines(facts: Record<string, unknown> | null | undefined,
     if (Array.isArray(f.secrets)) {
         for (const s of f.secrets) {
             // The builder's form holds the fake beside the name; the phone's copy holds the name alone.
-            if (isStr(s)) out.push({ key: "secret", parts: [theirs(s)] });
+            if (isStr(s)) out.push({ key: "secret", parts: [theirs(s), ours(": the page gets a stand-in, never the value.")] });
             else if (s && isStr((s as { name?: unknown }).name) && isStr((s as { fake?: unknown }).fake))
                 out.push({ key: "secret", parts: [theirs((s as { fake: string }).fake), ours(" stands for your secret "), theirs((s as { name: string }).name), ours("; the page never gets its value.")] });
         }
