@@ -406,9 +406,9 @@ construct, the error says so in a few words, and the last column says what it th
 Model-facing error lines are short and unpadded, for example:
 
 ```
-L4:43 .toFixed is not in the view language; slots draw the value as stored (slice 6 draws it as COMPUTED)
+L4:43 .toFixed is not in the view language; slots draw the value as stored
 L6:5 <script> is not in the view language; a view runs and loads nothing
-L3:12 a ternary is not in the view language; a view does not branch on data (slice 6 draws it as COMPUTED)
+L3:12 a ternary is not in the view language; a view does not branch on data
 ```
 
 ### Slice 1's level 1, as built
@@ -1238,7 +1238,7 @@ Answer:
 not compiled, 4 errors
 L2:4 unknown component Card (components: Stack Row Text Fields Field Stat Badge Table Th Tr Td List Li Link Image; or an HTML element such as div, p, table)
 L4:26 data.items.price: data.items is an array; a slot needs a scalar. Iterate: {data.items.map(item => ...)}
-L4:43 .toFixed is not in the view language; slots draw the value as stored (slice 6 draws it as COMPUTED)
+L4:43 .toFixed is not in the view language; slots draw the value as stored
 L5:18 data.updatedAt: no key updatedAt in data (keys: region, updated, items)
 ```
 

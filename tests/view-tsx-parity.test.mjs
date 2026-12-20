@@ -32,7 +32,7 @@ function cases() {
         "{\"a\\tb\\u00e9\\x41\\u{1F600}\"}", "{'it\\'s'}", "{\"  \"}", "line one\n    line two\n\n    line three",
         "a&amp;b&lt;c&gt;d&quot;e&apos;f", "&copy; 2026", "a&notanentity;b", "a&a_b;b", "a&#xD800;b", "a&constructor;b",
     ]) out.push({ text: t });
-    for (const a of ["a&amp;b", "a  b", "a\nb", "&copy; x", "a&#x41;b", "a&#X41;b", "a&bogus;b", "&nbsp;"]) out.push({ alt: a });
+    // an Image alt was a case here; Image does not compile until it is documented, so its attribute strings are not compared
     return out;
 }
 

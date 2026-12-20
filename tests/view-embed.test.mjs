@@ -216,8 +216,6 @@ test("EVERY check error kind the line can quote carries a path, a kind and key n
         ["a slot draws a scalar", T("<Text>{data.o}</Text>"), { o: { a: SECRET, b: FRAME } }, /data\.o is an object; a slot draws/],
         ["href: a string that is no URL", T("<Link href={data.u}>x</Link>"), { u: `ftp://${SECRET}` }, /data\.u is a string that is not an http\(s\) URL/],
         ["href: not a string", T("<Link href={data.u}>x</Link>"), { u: [SECRET] }, /data\.u is an array; href needs an http\(s\) URL/],
-        ["src: a string that is no image", T("<Image src={data.u} alt=\"x\" />"), { u: FRAME }, /data\.u is a string that is neither an http\(s\) URL nor a data:image URL/],
-        ["src: not a string", T("<Image src={data.u} alt=\"x\" />"), { u: { s: SECRET } }, /data\.u is an object; src needs an image URL/],
         ["inside a .map: where it stands", T("{data.items.map(h => <Text key={h.n}>{h.n}</Text>)}"), { items: [{ n: SECRET }, { m: FRAME }] }, /h has no key "n"; .*m.* \(in item 1 of data\.items\)/],
     ];
     for (const [kind, template, value, words] of kinds) {
