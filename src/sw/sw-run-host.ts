@@ -95,7 +95,7 @@ import { reachabilityNote } from "./page-reachable";
 import { beginTurn, crashedThisTurn, endTurn } from "./crash-latch";
 import { clearCrashed, markCrashed } from "./sw-crash-rows";
 import { NAV_COMMIT_MS } from "./nav-barrier";
-import { GATED_BUILTINS } from "../tools/tool-registry";
+import { GATED_BUILTINS, pageRealm } from "../tools/tool-registry";
 import { runJsCell, endJsRun } from "./sw-js-run";
 import { formatReadonlyExec } from "../agent/approval";
 import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, noTabExecNoPage, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
@@ -721,11 +721,16 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
      *  pointer), its text clipped for the model only while the worker holds the run (`byWorker()` when the answer is in).
      *  Each cut is a `page`/`answer-capped` record in the run's execution log. Declared before `byWorker`, read after. */
     const fromPage = async <T>(env: T, tool: string, args: Record<string, unknown> | undefined): Promise<T> => {
-        // The text clip cuts off any value it would split (`cutSnapshot`); the step's hook masks what is kept and records it.
+        // The text clip cuts off any value it would split (`cutSnapshot`), as the step's hook will match it (`readFromPage`);
+        // the hook masks what is kept and records it.
         const mine = byWorker();
         return capPageAnswer(env, tool, args, (c) => recordRunLog(runId, { level: "warn", subsystem: "page", kind: "answer-capped", reason: c.what,
-            detail: { tool, slot: c.slot, field: c.field, from: c.from, to: c.to } }), mine, mine ? await cutSnapshot() ?? undefined : undefined);
+            detail: { tool, slot: c.slot, field: c.field, from: c.from, to: c.to } }), mine, mine ? await cutSnapshot(readFromPage(tool)) ?? undefined : undefined);
     };
+    /** Whether a call's result was read from the page, so its registered values also take the whitespace-tolerant match:
+     *  a tool of realm "page" or the site's own (`pageRealm`), sent to a tab (a no-tab exec runs in the worker), and not
+     *  a server tool (`remote`, another runtime). Read at the call: the run's tab can change. */
+    const readFromPage = (name: string): boolean => pageRealm(name) && !isNoTab(tabId) && !p.tools.some((t) => t.name === name && !!t.remote);
     /** Whether the worker drives this run NOW: it built it, or was handed it, during this turn included (a navigation onto
      *  a site that may not use window.ml, nav-handover.ts; a person's message from such a site, `userRunAction`). Read at
      *  each decision, never from `p`, which is the turn's start payload: everything the worker does for a run it built
@@ -1792,12 +1797,13 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 // wrote it goes to the execution log's `key`, which the person reads and the model never does.
                 // The `key` keeps the backend's own secrets for the person, never a registered value (forPerson).
                 forModel: async (name, result, inner, innerScrub) => {
-                    const r = await forModel(result);
+                    const loose = readFromPage(name);
+                    const r = await forModel(result, loose);
                     // One record for the call, whichever scrubs cut: a scrub inside the tool (`innerScrub`) brings its names
                     // and its key, the text as the tool wrote it before either scrub.
                     const names = Object.keys({ ...innerScrub?.counts, ...r.counts }).sort();
                     const registered = names.length > 0;
-                    if (r.changed || innerScrub) recordRunLog(runId, { level: "warn", subsystem: "tool", kind: "scrubbed", reason: registered ? "registered-secret" : "config-secret", key: innerScrub?.key ?? forPerson(result), detail: { tool: name, ...(registered ? { names: names.join(",") } : {}) } });
+                    if (r.changed || innerScrub) recordRunLog(runId, { level: "warn", subsystem: "tool", kind: "scrubbed", reason: registered ? "registered-secret" : "config-secret", key: innerScrub?.key ?? forPerson(result, loose), detail: { tool: name, ...(registered ? { names: names.join(",") } : {}), ...(r.spread ? { spread: r.spread } : {}) } });
                     // The cuts ride beside the text (the count line only appends, so they hold for it): the views draw a pill
                     // only where the scrub recorded one (SECRET_HANDLES.md, "Where the scrub cut").
                     // A scrub inside the tool cut first (`inner`, SECRET_HANDLES.md "Cuts made inside a tool"): this one steps

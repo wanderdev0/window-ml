@@ -178,14 +178,15 @@ function mapStrings<T>(value: T, f: (s: string) => string, key: (k: string) => s
  * keeps the text as the tool wrote it, less the registered values, where only the person reads it (the run log's
  * `key`, {@link forPerson}).
  * @param text the tool's result
- * @returns the text the model may read, whether it differs from `text`, how many registered values each name had, and
- *  where each cut landed in the returned text
+ * @param loose whether the registered values also take the whitespace-tolerant match (a result read from the page)
+ * @returns the text the model may read, whether it differs from `text`, how many registered values each name had,
+ *  where each cut landed in the returned text, and `spread`, the cuts the whitespace-tolerant match found (absent when none)
  */
-export async function forModel(text: string): Promise<{ text: string; changed: boolean; counts: Record<string, number>; cuts: RedactionCut[]; failed?: true }> {
+export async function forModel(text: string, loose = false): Promise<{ text: string; changed: boolean; counts: Record<string, number>; cuts: RedactionCut[]; spread?: number; failed?: true }> {
     let secrets: SecretSub[];
     try { secrets = await configSecrets(); await registryReady(); } catch { return { text: UNCHECKED, changed: true, counts: {}, cuts: [], failed: true }; }
-    const reg = scrubAll(text, secrets, registrySubsNow());
-    return { text: reg.text, changed: reg.text !== text, counts: reg.counts, cuts: reg.cuts };
+    const reg = scrubAll(text, secrets, registrySubsNow(), true, loose);
+    return { text: reg.text, changed: reg.text !== text, counts: reg.counts, cuts: reg.cuts, ...(reg.spread ? { spread: reg.spread } : {}) };
 }
 
 /**
@@ -248,13 +249,15 @@ export async function clipSnapshot(): Promise<(raw: string, n: number, side: "he
  * head) or the start (a tail) of the raw span {@link clipForModel}'s text covers, so the cut never falls inside a value (a value straddling it is
  * dropped whole) and the scrub the text crosses next (the tool hook, a turn's scrub) masks what is kept, records it, and
  * gives at most `n` characters, as `scrubClip` does from the same snapshot. Only a window around the cut is read.
+ * @param loose whether the registered values also take the whitespace-tolerant match (a text read from the page), as
+ *  the scrub after the clip does: the cut then moves off any span that match finds, read on the whole text
  * @returns the cut over that snapshot, or null when either could not be read (the scrub after the clip then fails closed)
  */
-export async function cutSnapshot(): Promise<RawCut | null> {
+export async function cutSnapshot(loose = false): Promise<RawCut | null> {
     let secrets: SecretSub[];
     try { secrets = await configSecrets(); await registryReady(); } catch { return null; }
     const subs = registrySubsNow();
-    return (raw, n, side) => { const m = scrubClip(raw, n, side, secrets, subs, true); return side === "head" ? m.to : m.from; };
+    return (raw, n, side) => { const m = scrubClip(raw, n, side, secrets, subs, true, loose); return side === "head" ? m.to : m.from; };
 }
 
 /**
@@ -508,11 +511,12 @@ export function withAsIs<T extends { typed: string; context: unknown[] }>(displa
  * A text the person reads (the run log's `key`, which keeps an error's raw text for extension pages): the registered
  * values taken out, the backend's own secrets left as they are.
  * @param text the raw text
+ * @param loose whether the registered values also take the whitespace-tolerant match (a result read from the page)
  * @returns the text without a registered value
  */
-export function forPerson(text: string): string {
+export function forPerson(text: string, loose = false): string {
     if (!registryIsReady()) { void registryReady().catch(() => {}); return REGISTRY_NOT_READ; }
-    return scrubRegistry(text, registrySubsNow()).text;
+    return scrubRegistry(text, registrySubsNow(), loose).text;
 }
 
 /** What a crossing that cannot wait shows in place of its text before the registry is read. */
