@@ -27,8 +27,12 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 async function until(done, cap = 8000) { for (let i = 0; i < cap && !done(); i++) await tick(); return done(); }
 const flush = async (n = 12) => { for (let i = 0; i < n; i++) await tick(); };
 
-const ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-/** A random alphanumeric value (24 characters), long enough for the registry's minimum. */
+// A generated value uses 24 upper-case letters from an alphabet disjoint from every upper-case letter of the fixtures'
+// fixed text (the markers `[REDACTED:ACME_TOKEN]`, the count line, and the fixed words a result carries). Any 4-character
+// window of the value is then never a fixed word of a result by chance, and leaks() still flags any 4+ character
+// fragment of the value that appears anywhere.
+const ALPHABET = "BFGHJLPQSUVWXYZ";
+/** A random value (24 characters), long enough for the registry's minimum. */
 function freshValue(len = 24) {
     return Array.from(randomBytes(len), (b) => ALPHABET[b % ALPHABET.length]).join("");
 }
