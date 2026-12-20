@@ -542,6 +542,7 @@ test("a failed or empty compare read leaves the merge base unknown and says so, 
         "no merge_base_commit": fakeGh({ ...base, [BASE]: {} }),
         "a failed read": { ...fakeGh(base), get: (e) => (e === BASE ? fails(e) : fakeGh(base).get(e)) },
         "a failed second read": { ...fakeGh(base), get: (e) => (e === BASE ? { merge_base_commit: { sha: B } } : e.includes("/compare/") ? fails(e) : fakeGh(base).get(e)) },
+        "no status": fakeGh({ ...base, [BASE]: { merge_base_commit: { sha: B } }, [`repos/${R}/compare/${B}...${C}`]: {} }),
     };
     for (const [why, gh] of Object.entries(cases)) {
         let c;
