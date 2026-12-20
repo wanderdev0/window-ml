@@ -62,6 +62,16 @@ test("compileViewArgs takes a template and exactly one bare handle, and refuses 
     for (const [args, error, why] of cases) assert.deepEqual(compileViewArgs(args), { error }, why);
 });
 
+test("compileViewArgs takes `@tool:<tool name>` as written, for the compile to bind; a label, a pipe or a slot after a name is still refused", () => {
+    for (const handle of ["@tool:python_exec", "@tool:exec", "@tool:fetch_url"]) assert.deepEqual(compileViewArgs({ template: T, tokens: [handle] }), { template: T, handle }, handle);
+    for (const handle of ["@tool:python_exec | head", "@tool:python_exec:out", "@tool:\"python_exec\"", "@tool:9lives", "@tool:python-exec"])
+        assert.deepEqual(compileViewArgs({ template: T, tokens: [handle] }), { error: COMPILE_VIEW_BARE_HANDLE }, handle);
+});
+
+test("COMPILE_VIEW_BARE_HANDLE is the one sentence naming both forms", () => {
+    assert.equal(COMPILE_VIEW_BARE_HANDLE, "Error: tokens[0] must be one @tool:<id> handle, as a step's result names it, or @tool:<tool name> for that tool's latest output, with no pipe; a @view: id is not a handle.");
+});
+
 test("a refused call compiles nothing: the tool answers the sentence and never calls the compile", async () => {
     const { tool, calls } = toolOver({ a: "x" });
     for (const args of [{ template: T, tokens: [] }, { template: T, tokens: [HANDLE, HANDLE] }, { template: T, tokens: [7] }, { template: T, tokens: [`${HANDLE} | head`] }, { tokens: [HANDLE] }])

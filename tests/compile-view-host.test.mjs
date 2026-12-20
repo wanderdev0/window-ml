@@ -219,6 +219,31 @@ test("RECORD: a template holding a registered value is compiled but recorded now
     assert.equal(step.views, undefined);
 });
 
+// --- a tool's name as the handle: bound to that tool's latest output, and the record keeps the id ---
+
+test("ALIAS: compile_view over `@tool:fetch_url` binds the latest fetch, answers its id, and records that id; a later fetch moves only a new compile", HT, async () => {
+    const DATA2 = "https://data.example/w.json";
+    const heard = stepsHeard();
+    offer = true;
+    let r;
+    try {
+        r = await runOn("userScripts", [
+            cv(() => ({ template: T, tokens: ["@tool:fetch_url"] })),
+            { name: "fetch_url", args: { url: DATA2, token: "w" } },
+            cv(() => ({ template: T, tokens: ["@tool:fetch_url"] })),
+            cv(() => ({ template: T, tokens: ["@tool:python_exec"] })),
+        ], { fetches: [{ url: DATA, token: "v" }], bodies: { [DATA]: JSON.stringify({ a: MARK }), [DATA2]: JSON.stringify({ a: "later" }) }, types: { [DATA]: "application/json", [DATA2]: "application/json" }, onStep: heard.onStep });
+    } finally { offer = false; }
+    const [first, fetched, second, none] = r.results.map(String);
+    const laterId = /@tool:([0-9a-f]{7})/.exec(fetched)?.[1];
+    assert.ok(laterId && laterId !== r.id, fetched);
+    assert.match(first, new RegExp(`^compiled @view:[0-9a-f]{7} for @tool:${r.id}\n`), first);
+    assert.match(second, new RegExp(`^compiled @view:[0-9a-f]{7} for @tool:${laterId}\n`), second);
+    const recs = heard.steps().filter((e) => e.tool === "compile_view" && e.views).map((e) => e.views[0]);
+    assert.deepEqual(recs.map((v) => v.handle), [`@tool:${r.id}`, `@tool:${laterId}`], "each record names the id it was bound to, never the tool's name");
+    assert.match(none, /unknown handle @tool:python_exec/, "a tool with no output");
+});
+
 // --- the docs: served only to a run that has the tool ---
 
 test("DOCS: agent_api_docs serves no Views section and no compile_view reference to a run without the tool, and both to one with it", HT, async () => {

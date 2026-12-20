@@ -5,7 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { compileView, compileAnswerText, resolveHandle, viewId, unknownHandle, compiled, heldValues, viewCallFor, VIEW_FORMS_UNREADABLE } = await import("../src/sw/sw-view-compile.ts");
+const { compileView, compileAnswerText, resolveHandle, viewId, unknownHandle, compiled, heldValues, viewCallFor, VIEW_FORMS_UNREADABLE, viewTooLong } = await import("../src/sw/sw-view-compile.ts");
+const { UI_OUT_CAP } = await import("../src/contract/contract-chat.ts");
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
 const { toolToken } = await import("../src/util.ts");
 const { isTokenShape } = await import("../src/pointers/token-id.ts");
@@ -300,6 +301,85 @@ test("past the cap the answer keeps the first errors and counts the rest, the ha
     const r3 = await compileView(l1, handle, MINT, held([]));
     assert.equal(r3.errors[0].text, unknownHandle(handle));
     assert.equal(r3.errors.length + r3.more, 1 + checkTemplate(l1).errors.length);
+});
+
+// --- a tool's name as the handle (compile_view's held values): bound to that tool's latest output's id ---
+
+/** A real store holding `n` fetch_url outputs, each a JSON value whose `a.b` names its place. */
+const storeOf = (n, tool = "fetch_url") => {
+    const store = new TokenStore();
+    const ps = Array.from({ length: n }, (_, i) => ({ ...ptr(i + 1), tool, out: JSON.stringify({ a: { b: `${SECRET}-${i + 1}` } }) }));
+    for (const q of ps) store.note(q);
+    return { store, ps };
+};
+
+test("ALIAS: `@tool:<tool>` compiles against that tool's latest output, and the answer and the view id carry its id, never the name", async () => {
+    const { store, ps } = storeOf(2);
+    const run = heldValues(store, async () => { throw new Error("not held"); }, NO_FORMS, true);
+    const r = await compileView(T("{data.a.b}"), "@tool:fetch_url", MINT, run);
+    assert.ok(compiled(r), JSON.stringify(r));
+    assert.equal(r.handle, h(ps[1]), "the latest output's id");
+    assert.equal(r.view, viewId(MINT, T("{data.a.b}"), h(ps[1])), "minted from the resolved handle, so findViewRecord re-derives it");
+    assert.match(compileAnswerText(r), new RegExp(`^compiled @view:\\S+ for ${h(ps[1])}\n`));
+    noValue(r, "alias");
+});
+
+test("ALIAS: a later output of the same tool does not move a compiled record: its handle is the id it was bound to", async () => {
+    const { store, ps } = storeOf(1);
+    const run = heldValues(store, async () => { throw new Error("not held"); }, NO_FORMS, true);
+    const first = await compileView(T("{data.a.b}"), "@tool:fetch_url", MINT, run);
+    const later = { ...ptr(2), out: JSON.stringify({ a: { b: "later" } }) };
+    store.note(later);
+    assert.equal(first.handle, h(ps[0]), "the record names the output that was latest when it compiled");
+    assert.equal(first.view, viewId(MINT, T("{data.a.b}"), h(ps[0])), "and its id still re-derives from that handle");
+    // Positive control: the same alias now binds the later output, so the first record's stability is not a stuck alias.
+    const again = await compileView(T("{data.a.b}"), "@tool:fetch_url", MINT, run);
+    assert.equal(again.handle, h(later));
+    assert.notEqual(again.view, first.view);
+});
+
+test("ALIAS: a tool that made no output answers `unknown handle` with the name as written; without the aliases flag the name is the shape sentence", async () => {
+    const { store } = storeOf(1);
+    const withAliases = heldValues(store, async () => "", NO_FORMS, true);
+    const r = await compileView(T("{data.a.b}"), "@tool:python_exec", MINT, withAliases);
+    assert.deepEqual(r.errors, [{ line: 0, col: 0, text: unknownHandle("@tool:python_exec") }]);
+    // A label is never a handle, with the flag or without.
+    assert.equal((await compileView(T("{data.a.b}"), '@tool:"prices"', MINT, withAliases)).errors[0].text, "a handle is one @tool:<id> string, as a step's result names it");
+    // ml.view.compile's held values (no flag): a tool's name is not a handle, though the store holds that tool's output.
+    const code = heldValues(store, async () => "", NO_FORMS);
+    assert.equal((await compileView(T("{data.a.b}"), "@tool:fetch_url", MINT, code)).errors[0].text, "a handle is one @tool:<id> string, as a step's result names it");
+});
+
+// --- the bound: a value longer than the copy an embed draws against is refused at compile ---
+
+test("BOUND: compile_view's held values refuse a text longer than UI_OUT_CAP with the one sentence; at UI_OUT_CAP it compiles", async () => {
+    const pad = (n) => { const base = JSON.stringify({ a: { b: "" } }); return JSON.stringify({ a: { b: "x".repeat(n - base.length) } }); };
+    const atCap = ptr(1, { out: "{}", full: pad(UI_OUT_CAP) });
+    const over = ptr(2, { out: "{}", full: pad(UI_OUT_CAP + 1) });
+    assert.equal(atCap.full.length, UI_OUT_CAP);
+    assert.equal(over.full.length, UI_OUT_CAP + 1);
+    const bounded = (pointers, stored) => ({ ...held(pointers, stored), bounded: true });
+    const ok = await compileView(T("{data.a.b}"), h(atCap), MINT, bounded([atCap]));
+    assert.ok(compiled(ok), "the positive control: a value exactly at the cap compiles");
+    const r = await compileView(T("{data.a.b}"), h(over), MINT, bounded([over]));
+    assert.deepEqual(r.errors, [{ line: 0, col: 0, text: `${h(over)} is longer than a view draws (${UI_OUT_CAP} chars); compile a view over a smaller output` }]);
+    // A stored whole past the cap is refused the same way.
+    const stored = ptr(3, { value: "v:big" });
+    const s = await resolveHandle(h(stored), bounded([stored], { "v:big": pad(UI_OUT_CAP + 1) }));
+    assert.equal(s.error, viewTooLong(h(stored)));
+    // heldValues sets the bound for the tool's form only; ml.view.compile's held values (no flag) compile the same value.
+    const store = new TokenStore();
+    store.note(over);
+    assert.equal(heldValues(store, async () => "", NO_FORMS, true).bounded, true);
+    assert.ok(compiled(await compileView(T("{data.a.b}"), h(over), MINT, heldValues(store, async () => "", NO_FORMS))), "unbounded without the flag");
+});
+
+test("BOUND: the sentence's figure is UI_OUT_CAP's, written in plain digits, and carries no run of two spaces", () => {
+    const text = viewTooLong("@tool:abc1234");
+    assert.equal(text, `@tool:abc1234 is longer than a view draws (${UI_OUT_CAP} chars); compile a view over a smaller output`);
+    assert.match(text, /\(\d+ chars\)/, "plain digits, no separator");
+    assert.equal(Number(/\((\d+) chars\)/.exec(text)[1]), UI_OUT_CAP, "the figure in the sentence is the constant's");
+    assert.ok(!/ {2}/.test(text));
 });
 
 // --- the answer as text ---
