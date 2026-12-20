@@ -305,23 +305,133 @@ jobs:
           path: test-results/
           retention-days: 7
 
+  # THE UNIT SUITE, AS THREE TIME-BALANCED SHARDS. The split is by TIME, not by genre (scripts/test-shards.mjs):
+  # per-file weights live in tests/test-shard-weights.json, every file not listed takes that file's `default`, and
+  # each shard uploads its own timing file so the weights can be refreshed (`node scripts/test-shards.mjs build`).
+  # Their work is skipped only when `changes` PROVED nothing but prose changed: no test reads a markdown file from
+  # the repo (checked when the prose gate was added), and `tools` still runs the format and index checks over it.
+  unit-shard:
+    name: unit (${{ matrix.shard }}/3)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      # `fail-fast: false`: a CANCELLED check blocks a merge exactly as a failing one does, and the other shards'
+      # results are still wanted.
+      fail-fast: false
+      matrix:
+        # tests/test-shards.test.mjs holds this list to SHARD_COUNT.
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      # Install devDeps (esbuild/typescript/jsdom). `npm test` runs `pretest`
+      # (npm run build) first, so tests exercise the built dist/. TS type errors
+      # are caught once, in the `unit-isolated-bundle` job. Live tests self-skip without keys.
+      - run: npm ci
+      # Fetch the python_exec wheels (numpy/pandas/… from the Pyodide CDN) so the real-CPython
+      # tests in tests/python.test.js run instead of self-skipping. Cached by pyodide version +
+      # package set, so the CDN is hit only when those change.
+      - name: Cache pyodide wheels
+        id: pyocache
+        uses: actions/cache@v6
+        with:
+          path: |
+            pyodide-wheels
+            pyodide-core
+          key: pyodide-wheels-${{ hashFiles('package-lock.json', 'src/python/python-env.ts', 'tools/pyodide-dist.json') }}
+      - if: steps.pyocache.outputs.cache-hit != 'true'
+        run: npm run fetch-pyodide
+      # `--shard=k/3` is this shard's slice of the whole suite. `--times-out` writes the shard's timing file: one
+      # JSON line per test, `{file, name, ms}` with the file repo-relative, nothing else (no environment, header or
+      # machine name).
+      - run: npm test -- --shard=${{ matrix.shard }}/3 --times-out=unit-times-${{ matrix.shard }}.jsonl
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: unit-times-${{ matrix.shard }}
+          path: unit-times-${{ matrix.shard }}.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
+      # The legend word-clipping "visual test" notebook — regenerate and upload it even when the run
+      # FAILED (if: always()), so a red clip-case can be reviewed by eye: download the artifact, open the
+      # HTML, and the failing cell shows the words, the crop box, and expected-vs-actual. Shard 1 uploads it
+      # once; the artifact name is unchanged.
+      - name: Legend visual-test notebook
+        if: (always()) && matrix.shard == 1
+        run: node tools/preview-legend.mjs
+      - uses: actions/upload-artifact@v7
+        if: (always()) && matrix.shard == 1
+        with:
+          name: legend-notebook-node26
+          path: tools/legend-notebook.html
+      # On failure, surface the shard on the run's SUMMARY page (markdown, hard to miss) — otherwise the artifact is
+      # just listed at the bottom with nothing telling you it's the way to debug a red clip-case.
+      - name: Point to the notebook on failure
+        if: failure()
+        run: |
+          {
+            echo "### ❌ unit shard ${{ matrix.shard }}/3 failed on Node 26"
+            echo ""
+            echo "The failing assertion is in the \`Run npm test -- --shard=${{ matrix.shard }}/3\` step log above. If a **legend** word-clipping case is red, download the **\`legend-notebook-node26\`** artifact from this run (Artifacts, below) — shard 1 uploads it — and open \`legend-notebook.html\`: the failing cell shows the words, the crop box, and expected-vs-actual."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The tools' suites again against injected-isolated.js, the page-side bundle a run on a hidden page gets
+  # (SITE_PRESENCE.md step 3), so the two bundles cannot drift apart. Its own job so its ~70 s does not land on one
+  # shard, and it carries the one `npm run typecheck` for the unit work (the shards do not repeat it; the gate fails
+  # on this job too).
+  unit-isolated-bundle:
+    name: unit (isolated bundle)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Cache pyodide wheels
+        id: pyocache
+        uses: actions/cache@v6
+        with:
+          path: |
+            pyodide-wheels
+            pyodide-core
+          key: pyodide-wheels-${{ hashFiles('package-lock.json', 'src/python/python-env.ts', 'tools/pyodide-dist.json') }}
+      - if: steps.pyocache.outputs.cache-hit != 'true'
+        run: npm run fetch-pyodide
+      # `npm test` builds through its `pretest`; this job runs `scripts/test.mjs` directly, so build explicitly.
+      - run: npm run build
+      - run: node scripts/test-isolated-bundle.mjs
+      - name: Point to the failure on the summary
+        if: failure()
+        run: |
+          {
+            echo "### ❌ unit (isolated bundle) failed on Node 26"
+            echo ""
+            echo "The failing assertion is in the \`Run npm run typecheck\` or \`Run node scripts/test-isolated-bundle.mjs\` step log above."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ONE `test (node 26)` status for the unit work, so the required ruleset check keeps its name (the workflow is
+  # still `tests`, the name merge-when-green gates on). It ALWAYS runs and reports — the `build` job's step-gating
+  # rule — and the STEP decides: `always()` so a red or cancelled shard cannot skip the gate, the code check so a
+  # prose-only change does not demand shards, and every needed job must say `success` (a failed, cancelled or
+  # skipped one does not; `changes` too, so a failed probe cannot pass the gate by having no code output).
   test:
     name: test (node ${{ matrix.node }})
-    # Its work is skipped only when `changes` PROVED nothing but prose changed: no test reads a markdown file from
-    # the repo (checked when this gate was added), and `tools` still runs the format and index checks over it.
-    #
-    # THE STEPS ARE GATED, NOT THE JOB. The required check names the leg (`test (node 26)`), and a matrix job
-    # skipped by a job-level `if` reports as plain `test`, so the required name never arrives and the PR stays
-    # blocked. Gating every step keeps the leg: it starts, does nothing for a prose-only change, and reports
-    # success under its own name.
-    needs: changes
-    env:
-      CODE: ${{ needs.changes.outputs.code }}
+    needs: [changes, unit-shard, unit-isolated-bundle]
+    if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 10
     strategy:
-      # `fail-fast: false` for the same reason the e2e shards have it: a CANCELLED check blocks a merge exactly
-      # as a failing one does. It matters again the moment a second leg is added.
       fail-fast: false
       matrix:
         # ONE Node version, the one development runs on. Nobody runs window.ml on Node: it runs in Chrome, and
@@ -333,64 +443,16 @@ jobs:
         # It must equal .nvmrc, which every other job reads (tests/node-pin.test.mjs).
         node: [26]
     steps:
-      - if: env.CODE != 'true'
-        run: echo "Only prose changed, so this leg runs nothing."
-      - if: env.CODE == 'true'
-        uses: actions/checkout@v7
-      - if: env.CODE == 'true'
-        uses: actions/setup-node@v6
-        with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-      # Install devDeps (esbuild/typescript/jsdom). `npm test` runs `pretest`
-      # (npm run build) first, so tests exercise the built dist/. TS type errors
-      # are caught separately by `typecheck`. Live tests self-skip without keys.
-      - if: env.CODE == 'true'
-        run: npm ci
-      - if: env.CODE == 'true'
-        run: npm run typecheck
-      # Fetch the python_exec wheels (numpy/pandas/… from the Pyodide CDN) so the real-CPython
-      # tests in tests/python.test.js run instead of self-skipping. Cached by pyodide version +
-      # package set, so the CDN is hit only when those change.
-      - if: env.CODE == 'true'
-        name: Cache pyodide wheels
-        id: pyocache
-        uses: actions/cache@v6
-        with:
-          path: |
-            pyodide-wheels
-            pyodide-core
-          key: pyodide-wheels-${{ hashFiles('package-lock.json', 'src/python/python-env.ts', 'tools/pyodide-dist.json') }}
-      - if: (steps.pyocache.outputs.cache-hit != 'true') && env.CODE == 'true'
-        run: npm run fetch-pyodide
-      - if: env.CODE == 'true'
-        run: npm test
-      # The tools' suites again against injected-isolated.js, the page-side bundle a run on a hidden page gets
-      # (SITE_PRESENCE.md step 3), so the two bundles cannot drift apart.
-      - if: env.CODE == 'true'
-        run: node scripts/test-isolated-bundle.mjs
-      # The legend word-clipping "visual test" notebook — regenerate and upload it even when the run
-      # FAILED (if: always()), so a red clip-case can be reviewed by eye: download the artifact, open the
-      # HTML, and the failing cell shows the words, the crop box, and expected-vs-actual. Named per matrix
-      # leg (upload-artifact requires unique names).
-      - name: Legend visual-test notebook
-        if: (always()) && env.CODE == 'true'
-        run: node tools/preview-legend.mjs
-      - uses: actions/upload-artifact@v7
-        if: (always()) && env.CODE == 'true'
-        with:
-          name: legend-notebook-node${{ matrix.node }}
-          path: tools/legend-notebook.html
-      # On failure, surface the notebook on the run's SUMMARY page (markdown, hard to miss) — otherwise the
-      # artifact is just listed at the bottom with nothing telling you it's the way to debug a red clip-case.
-      - name: Point to the notebook on failure
-        if: (failure()) && env.CODE == 'true'
+      - name: All unit jobs passed
         run: |
-          {
-            echo "### ❌ Tests failed on Node ${{ matrix.node }}"
-            echo ""
-            echo "If a **legend** word-clipping case is red, download the **\`legend-notebook-node${{ matrix.node }}\`** artifact from this run (Artifacts, below) and open \`legend-notebook.html\` — the failing cell shows the words, the crop box, and expected-vs-actual. The assertion itself is in the \`npm test\` step log above."
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "changes: ${{ needs.changes.result }}; code: ${{ needs.changes.outputs.code }}; unit-shard: ${{ needs.unit-shard.result }}; unit-isolated-bundle: ${{ needs.unit-isolated-bundle.result }}"
+          test "${{ needs.changes.result }}" = "success"
+          if [ "${{ needs.changes.outputs.code }}" != "true" ]; then
+            echo "Only prose changed, so there are no unit jobs to gate."
+            exit 0
+          fi
+          test "${{ needs.unit-shard.result }}" = "success"
+          test "${{ needs.unit-isolated-bundle.result }}" = "success"
 
   # Build the loadable extension and upload it, so users can grab a ready-to-load
   # dist/ from any run instead of building locally (the extension now needs a build).

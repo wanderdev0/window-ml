@@ -360,13 +360,12 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   the npm scripts, not just in hand-run commands: `test:chat` built only `dist-web/` while running two specs that
   load `dist/` and `dist-native/`, and `pretest:e2e` built only `dist/` while the suite reads `dist-web/` too —
   both now run **`npm run build:all`**, which is the one command that builds every bundle.
-- **Iterating? Run a GENRE, not the suite: `npm run test:core`** (~8s, 1,394 tests) — `node scripts/test.mjs`
+- **Iterating? Run a GENRE, not the suite: `npm run test:core`** — `node scripts/test.mjs`
   with `core` / `panel` / `ext` / `chat` / `python` / `live`, `--list` to see what each holds, `--timings` for
   per-file durations slowest-first (`npm run test:chat` is the chat page's suite by name: that genre plus its two
-  Playwright specs). The full suite is ~40s in parallel, and its floor is now its slowest FILE
-  (`background` 22s, `cdp-stream` 20s), which is the right cost in CI and the wrong one in a
-  loop where you changed one pure module. **`--timings` is a SERIAL measure** — one process per file, so its
-  total is a sum (206s), not a wall clock; read it for per-file cost, never for what the suite takes. `core` is DERIVED — everything the named genres do not claim — so
+  Playwright specs). The full suite is several minutes in parallel, which is the right cost in CI and the wrong one
+  in a loop where you changed one pure module. **`--timings` is a SERIAL measure** — one process per file, so its
+  total is a sum, not a wall clock; read it for per-file cost, never for what the suite takes. `core` is DERIVED — everything the named genres do not claim — so
   a new test file runs by DEFAULT rather than falling out of every bucket and being silently skipped; the
   cost of that direction is that a new SLOW file quietly lands in `core`, which is what `--timings` is for.
   The OTHER cost is a whole subsystem landing there one file at a time — thirteen `hub-*` tests and nine
@@ -380,6 +379,12 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   in its `GENRES` source (`duplicateObjectKeys`, `scripts/js-scan.mjs`): an object literal hides the first entry, so its
   files would silently run in no named genre.
   **`--files a.test.mjs b.test.mjs`** runs exactly those, which is what `scripts/test-cover.mjs` prints.
+  **`--shard=i/3`** picks shard i of a time-balanced split of the whole suite (or of the genre named) —
+  `scripts/test-shards.mjs`, the same split CI's `unit (i/3)` jobs run: longest-processing-time first over
+  per-file weights in `tests/test-shard-weights.json`, and a file not listed there takes its `default`, so a new
+  file lands in exactly one shard with no edit. Each CI shard uploads `unit-times-<k>` (leaf tests only,
+  `{file, name, ms}`, repo-relative) and `node scripts/test-shards.mjs build <unit-times-*.jsonl>` rewrites the
+  weights from those files (`list 1/3` prints a shard's files).
   Still run the full `npm test` before you commit; CI runs everything regardless.
 - **Test timings: the runner warns, it never fails.** `scripts/test.mjs` runs a second reporter beside the spec one
   (`scripts/test-times-reporter.mjs`; the console output is unchanged) and, once the run is over, prints ONE block at
@@ -657,6 +662,13 @@ vanishing). The safety net is `merge-when-green`: it reads `mergeStateStatus` be
 required contexts a head has not reported, and `--wait` reruns the run once to force them — after which a surviving
 shape means the branch predates the step-gated jobs and needs a rebase. A PR that touches the tool is still Shane's
 merge.
+
+**The unit suite runs as three time-balanced shards behind a gate.** `unit (1/3)`, `unit (2/3)`, `unit (3/3)` each
+run `npm test -- --shard=k/3` (the partition is `scripts/test-shards.mjs`; weights and refresh above), and
+`unit (isolated bundle)` runs the one `npm run typecheck` plus the tools' suites against injected-isolated.js. The
+required check `test (node 26)` is the GATE job (`test`, matrix `node: [26]`): it runs on `always()` and passes only
+when every unit job's result is `success` (a failed, cancelled or skipped code run fails it; a prose-only change
+still passes). The workflow keeps its name `tests`, so merge-when-green's green check is unchanged.
 
 **A PR THAT CONFLICTS WITH ITS BASE HAS NO CHECKS AT ALL**, which is worse than red ones: a `pull_request` run is
 built against the MERGE COMMIT, so while there is none there is no run, and every push to that branch looks untested
