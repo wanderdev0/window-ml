@@ -470,6 +470,18 @@ test("with no completed run in the first page, the completed-only list is read; 
     assert.equal(m.ciVsMain(R, ["e2e"], none).detail, "main has no completed `tests` run to compare with");
 });
 
+test("a job cancelled on main is not red on main: it is its own item, with no rerun advice", () => {
+    const gh = fakeGh({
+        [RUNS]: { workflow_runs: [mrun(10, C, "completed", "failure", "2026-01-02")] },
+        [`repos/${R}/actions/runs/10/jobs`]: { jobs: [{ name: "e2e", status: "completed", conclusion: "cancelled" }, { name: "unit", status: "completed", conclusion: "failure" }] },
+    });
+    const c = m.ciVsMain(R, ["e2e", "unit"], gh);
+    assert.equal(c.detail, "1 of 2 failed job(s) also red on main at cccccccc");
+    assert.equal(c.items[0], "e2e: cancelled on main at cccccccc: main's run does not say whether it fails there");
+    assert.ok(!/rerun/.test(c.items[0]));
+    assert.match(c.items[1], /^unit: also red on main at cccccccc/);
+});
+
 test("the board reads main's runs once across its rows", () => {
     let calls = 0;
     const gh = fakeGh({ [RUNS]: { workflow_runs: [mrun(9, D, "completed", "success", "2026-01-01")] }, [`repos/${R}/actions/runs/9/jobs`]: { jobs: [] } });

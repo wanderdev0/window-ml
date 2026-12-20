@@ -344,8 +344,8 @@ export function judgeCi(runs, jobsByRun, labels) {
     return { ...check("CI", level, parts.map((p) => p.text).join("; "), items), state: parts[0].state, failedJobs: parts[0].failedJobs || [] };
 }
 
-/** A job conclusion that is red: anything but success, skipped or not finished. */
-const isRed = (c) => c != null && c !== "success" && c !== "skipped";
+/** A job conclusion on main that is red: a real failure. `cancelled` is not (a fail-fast sibling stops it), nor anything unfinished. */
+const redOnMain = (c) => c === "failure" || c === "timed_out";
 /** A main run that settles a comparison: completed with success or a real failure, not cancelled by a newer push. */
 const settles = (r) => r.status === "completed" && ["success", "failure", "timed_out"].includes(r.conclusion);
 
@@ -368,7 +368,8 @@ export function mainCi(repo, gh) {
 
 /**
  * The `CI vs main` check, for a PR whose `tests` run has failed jobs: per failed job, whether the same job also failed
- * on main's newest completed run (job names only, no logs).
+ * on main's newest completed run (job names only, no logs). Only `failure` and `timed_out` are red on main; a job
+ * `cancelled` there is its own item.
  * @param {string[]} failed the PR's failed job names
  * @param {{newest: object|null, completed: {sha: string}|null}} main from `mainCi`
  * @param {{name: string, conclusion: string|null}[]} mainJobs the jobs of `main.completed`
@@ -381,8 +382,9 @@ export function compareWithMain(failed, main, mainJobs) {
     let red = 0;
     for (const name of failed) {
         const j = mainJobs.find((x) => x.name === name);
-        if (j && isRed(j.conclusion)) { red++; items.push(`${name}: also red on main at ${at}: likely not this PR's; do not rerun, report to flaky-ci if it is not already known`); }
+        if (j && redOnMain(j.conclusion)) { red++; items.push(`${name}: also red on main at ${at}: likely not this PR's; do not rerun, report to flaky-ci if it is not already known`); }
         else if (j && j.conclusion === "success") items.push(`${name}: green on main at ${at}`);
+        else if (j && j.conclusion === "cancelled") items.push(`${name}: cancelled on main at ${at}: main's run does not say whether it fails there`);
         else items.push(`${name}: ${j ? j.conclusion || j.status : "no such job"} on main at ${at}`);
     }
     return check("CI vs main", "info", `${red} of ${failed.length} failed job(s) also red on main at ${at}`, items);
