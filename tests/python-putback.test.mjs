@@ -25,8 +25,8 @@ let py = null, ns = null, hook = null;
 let skip = hasPyodide ? false : "no dist/pyodide — run `npm run fetch-pyodide` to enable";
 
 // The test's own monitoring tool, in a dict of its own. Armed when _ml_inside_run starts (before run_cell, under which a
-// callback's own reads would be gated): LINE events go on for `fn`'s code, that function's own or a nested function's
-// from its constants, and PY_START goes off. "record" lists the lines run; "raise" raises KeyboardInterrupt at the
+// callback's own reads would be gated), or when `fn` itself starts (the wrapper's heal, before any of the cell's code):
+// LINE events go on for `fn`'s code, that function's own or a nested function's from its constants, and PY_START goes off. "record" lists the lines run; "raise" raises KeyboardInterrupt at the
 // hit-th run of `line`.
 const HOOK = /* python */ `
 import sys
@@ -34,7 +34,7 @@ M = sys.monitoring
 T = 5
 H = {}
 def _start(code, off):
-    if H and code.co_name == "_ml_inside_run":
+    if H and code.co_name in ("_ml_inside_run", H["fn"]):
         M.set_events(T, 0)
         if H["fn"] == code.co_name:
             M.set_local_events(T, code, M.events.LINE)
@@ -207,6 +207,79 @@ for (const kind of Object.keys(PATHS)) {
         });
     }
 }
+
+// --- the next cell's heal of a recorded put-back: cut at every line and occurrence, and garbage in the record ---
+
+/** A refused cell whose put-back is cut at its chdir: the slot holds the record, the cwd and environment are the cell's. */
+async function leaveRecord() {
+    await cell(SETUP, true);
+    const script = wrapUserScript(PATHS.refused.src, "run", { nodes: NODES }).split("\n");
+    arm("_put_back", "raise", script.findIndex((l) => l.includes("_os.chdir(_cwd)")) + 1, 0);
+    await cell(PATHS.refused.src);
+    assert.ok(disarm().fired, "the put-back was cut");
+}
+
+test("the next cell's heal of a recorded put-back, cut at every line and occurrence: the cell after it reads what was there", { timeout: 900000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const script = wrapUserScript("1", "run", null).split("\n");
+    await leaveRecord();
+    arm("_ml_ctx_heal", "record");
+    await cell("1", true);
+    const { lines } = disarm();
+    assert.ok(lines.length > 5, "the heal's lines recorded");
+    await cell(SETUP, true);
+    for (const row of rowsOf(lines)) {
+        const name = `_ml_ctx_heal:${row.line} #${row.hit + 1}/${row.of} ${script[row.line - 1].trim().slice(0, 60)}`;
+        await t.test(name, async () => {
+            await leaveRecord();
+            arm("_ml_ctx_heal", "raise", row.line, row.hit);
+            const r = await cell("1", true);
+            assert.ok(disarm().fired, `${name}: the cut fired`);
+            assert.ok(r.error, `${name}: the cut is that cell's error: ${JSON.stringify(r)}`);
+            assertBase(await readNext(), name);
+        });
+    }
+});
+
+test("ADVERSARIAL: a put-back record a full cell writes that is not exactly (str, {str: str}) is dropped unread, and breaks no later cell", { timeout: 300000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const GARBAGE = [
+        `5`, `("/tmp",)`, `("/tmp", {"ADDED": "a"}, 1)`, `["/tmp", {"ADDED": "a"}]`, `("/tmp", {"ADDED": 1})`, `("/tmp", {1: "a"})`,
+        `(b"/tmp", {"ADDED": "a"})`, `(S("/tmp"), {"ADDED": "a"})`, `("/tmp", D(ADDED="a"))`, `("/tmp", {S("ADDED"): "a"})`, `("/tmp", {"ADDED": S("a")})`,
+        `T(("/tmp", {"ADDED": "a"}))`, `(B(), {})`,
+    ];
+    const DEFS = `class S(str):\n    __hash__ = str.__hash__\n    def __eq__(self, o): raise RuntimeError("eq")\nclass D(dict):\n    def items(self): raise RuntimeError("items")\nclass T(tuple):\n    def __len__(self): raise RuntimeError("len")\nclass B:\n    def __fspath__(self): raise RuntimeError("fspath")`;
+    for (const g of GARBAGE) {
+        await cell(SETUP, true);
+        const w = await cell(`import sys\n${DEFS}\nsys.modules["_ml_ctx_slot"].put_back = ${g}\n1`, true);
+        assert.ok("value" in w, `${g}: ${JSON.stringify(w)}`);
+        assertBase(await readNext(), g);
+        assert.strictEqual(JSON.parse((await cell(`import sys\nstr(vars(sys.modules["_ml_ctx_slot"]).get("put_back"))`, true)).value), "None", `${g}: dropped`);
+        // The slot works after it: a refused cell's put-back cut short is still finished.
+        await leaveRecord();
+        assertBase(await readNext(), `${g}, then a put-back cut short`);
+    }
+});
+
+test("after a refused cell's put-back completes, a full cell's own cwd and environment change is kept by the cells after it", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    for (const kind of Object.keys(PATHS)) {
+        await cell(SETUP, true);
+        assert.ok((await cell(PATHS[kind].src)).refused);
+        await cell(`import os\nos.chdir("/")\nos.environ["KEEP"] = "full"\n1`, true);
+        const n = await readNext();
+        assert.deepEqual([n.cwd, n.env.KEEP, n.inside[0], n.inside[4]], ["/", "full", "/", "full"], kind);
+    }
+});
+
+test("an inside cell cannot reach the put-back record", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    for (const src of [`import sys\nsys.modules`, `import os\nos.sys.modules["_ml_ctx_slot"]`, `import _ml_ctx_slot\n_ml_ctx_slot.put_back`]) {
+        await cell(SETUP, true);
+        const r = await cell(src);
+        assert.ok(r.refused || r.error, `${src}: ${JSON.stringify(r)}`);
+    }
+});
 
 // --- what the put-back does not cover, by design ---
 
