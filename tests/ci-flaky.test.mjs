@@ -2,6 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { cleanLog, flakeHintFromReport, flakeHintLines, kindOf, parseNodeTestLog, parsePlaywrightLog, shellRegexLiteral, tally, verdict } from "../scripts/ci-flaky.mjs";
 
 const T = "2026-12-19T17:27:04.3983107Z ";
@@ -188,4 +189,10 @@ test("the hint is capped at five commands with `+N more`, deduplicated, and empt
 test("a long title is cut to 80 characters before escaping, so the regex is still a substring of it", () => {
     const [, cmd] = flakeHintLines(["x".repeat(200)]);
     assert.equal(cmd.length, "  node scripts/ci-flaky.mjs ''".length + 80);
+});
+
+test("scripts/test.mjs calls the hint with the runner's own parseRun once the run has finished", () => {
+    const src = readFileSync(new URL("../scripts/test.mjs", import.meta.url), "utf8");
+    assert.match(src, /flakeHintFromReport\(reporterText, \{ parseRun,/);
+    assert.match(src, /flakeHint\(text\);/);
 });
