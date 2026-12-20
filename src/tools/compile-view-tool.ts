@@ -11,7 +11,7 @@ import type { MlTool } from "../contract/contract-agent";
 import type { ViewCompileResult } from "../contract/contract-view";
 import type { defineTool } from "../ml/ml-tool-factories";
 import { compileAnswerText } from "../sw/sw-view-compile";
-import { isTokenShape } from "../pointers/token-id";
+import { isTokenShape, TOOL_NAME_SRC } from "../pointers/token-id";
 
 /** What the tool needs of the run host: the compile, bound to the run's held values and this call's place. */
 export interface CompileViewDeps {
@@ -22,8 +22,8 @@ export interface CompileViewDeps {
 export const COMPILE_VIEW_NO_TEMPLATE = "Error: compile_view needs template, the view's TSX text.";
 /** The refusal for a `tokens` that is not a list of exactly one entry. */
 export const COMPILE_VIEW_ONE_HANDLE = "Error: compile_view takes exactly one handle in tokens, e.g. tokens: [\"@tool:<id>\"].";
-/** The refusal for an entry that is not one bare handle: a non-string, a piped handle, a view id. */
-export const COMPILE_VIEW_BARE_HANDLE = "Error: tokens[0] must be one bare @tool:<id> handle as a step's result names it, with no pipe; a @view: id is not a handle.";
+/** The refusal for an entry that is not one bare handle or tool-name alias: a non-string, a piped handle, a view id. */
+export const COMPILE_VIEW_BARE_HANDLE = "Error: tokens[0] must be one @tool:<id> handle, as a step's result names it, or @tool:<tool name> for that tool's latest output, with no pipe; a @view: id is not a handle.";
 /** The refusal for a call of a run a page started: the worker's values are never a page-built run's to compile against. */
 export const COMPILE_VIEW_PAGE_RUN = "Error: compile_view is not available in a run a page started.";
 /** The answer where the call cannot be placed: no step to mint its view at, or the descriptor's own `run`, which no call
@@ -31,9 +31,13 @@ export const COMPILE_VIEW_PAGE_RUN = "Error: compile_view is not available in a 
 export const COMPILE_VIEW_NOT_RUN = "Error: compile_view could not be run for this call.";
 
 const HANDLE = /^@tool:(\S+)$/;
+/** A tool-name alias (`python_exec`): told from an id by shape, as `TokenStore.resolveRef` tells them apart. */
+const ALIAS = new RegExp(`^${TOOL_NAME_SRC}$`);
 
 /**
- * The template and the one handle a call names, or the refusal it answers. Nothing is compiled for a refused call.
+ * The template and the one handle a call names, or the refusal it answers. The handle is a minted id, or a tool's name
+ * for its latest output, which the compile resolves to that output's id (`compileView`). Nothing is compiled for a
+ * refused call.
  * @param {Record<string, unknown>} args The call's arguments.
  * @returns {{ template: string; handle: string } | { error: string }} What to compile, or the refusal.
  */
@@ -43,7 +47,7 @@ export function compileViewArgs(args: Record<string, unknown>): { template: stri
     if (!Array.isArray(tokens) || tokens.length !== 1) return { error: COMPILE_VIEW_ONE_HANDLE };
     const handle: unknown = tokens[0];
     const id = typeof handle === "string" ? HANDLE.exec(handle)?.[1] : undefined;
-    if (typeof handle !== "string" || !id || !isTokenShape(id)) return { error: COMPILE_VIEW_BARE_HANDLE };
+    if (typeof handle !== "string" || !id || !(isTokenShape(id) || ALIAS.test(id))) return { error: COMPILE_VIEW_BARE_HANDLE };
     return { template, handle };
 }
 

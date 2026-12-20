@@ -303,10 +303,12 @@ function wholeDerefFor(runId: string): IsoDeps["deref"] {
  * The values a run holds, for a view compile (sw-view-compile.ts): its own pointers by exact id, the stored values under
  * its claim, and its session's registered-secret forms.
  * @param {string} runId The run.
+ * @param {boolean} [forTool] For `compile_view`: a tool's name is a handle for its latest output, and a text past
+ *   `UI_OUT_CAP` is refused.
  * @returns {HeldValues} What `compileView` reads through.
  */
-function runHeldValues(runId: string): HeldValues {
-    return heldValues(sessionTokens(runId), (key) => readStoredText(key, runId), () => sessionFakeForms(runId));
+function runHeldValues(runId: string, forTool?: boolean): HeldValues {
+    return heldValues(sessionTokens(runId), (key) => readStoredText(key, runId), () => sessionFakeForms(runId), forTool);
 }
 
 // LIVE tool-output streaming on the BACKGROUND path: the in-flight delegated tool's onStream, keyed by runId.
@@ -1833,11 +1835,13 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         if (!byWorker()) return { result: COMPILE_VIEW_PAGE_RUN };
                         if (!call) return { result: COMPILE_VIEW_NOT_RUN };
                         const mint = { runHash: runId, seq: seqBase + call.seq, n: 0 };
-                        const held = runHeldValues(runId);
+                        // A tool's name is a handle here, bound to its latest output's id (the record keeps that id, `r.handle`),
+                        // and a value past the panel's copy is refused.
+                        const held = runHeldValues(runId, true);
                         // The step's saved record of the view, for the sidebar's `| view:` embed (ViewRecord): written here only.
                         let record: Promise<import("../contract").ViewRecord | null> = Promise.resolve(null);
                         try {
-                            const result = await compileViewTool(defineTool, { compile: async (t, h) => { const r = await compileView(t, h, mint, held); record = viewRecordOf(r, t, h, 0, scrubForModel); return r; } }).run(args) as string;
+                            const result = await compileViewTool(defineTool, { compile: async (t, h) => { const r = await compileView(t, h, mint, held); record = viewRecordOf(r, t, "handle" in r ? r.handle : h, 0, scrubForModel); return r; } }).run(args) as string;
                             const v = await record;
                             return { result, ...(v ? { views: [v] } : {}) };
                         }
