@@ -282,6 +282,50 @@ test("a program pinned by a path constant gets every warning its bare name gets,
     }
 });
 
+test("a program pinned to an entrypoint script manifest gets every flag warning of the manifestFor a real call picks", () => {
+    const ep = {
+        program: "node",
+        entrypoint: { path: "scripts/tool.mjs", sha256: "0".repeat(64) },
+        okCodes: [0], echoes: false,
+        command: { effects: ["read"], paths: "operands", flags: { "-x": { effects: ["write"], valueIsPath: "write" } } },
+    };
+    const bin = {
+        program: "node",
+        version: { range: "*", args: [], pattern: "" },
+        okCodes: [0], echoes: false,
+        command: { effects: ["read"], paths: "none", flags: { "-b": { runner: true } } },
+    };
+    const place = { cwd: "/w", roots: ["/w"] };
+    const pinned = (argv) => `(c) => ${argv.map((a, i) => `c.argv[${i}] === ${JSON.stringify(a)}`).join(" && ")} && c.argv.length === ${argv.length} && c.cwd.inRoot && c.paths.every((p) => p.inRoot && !p.secret)`;
+    const flagWarnings = (m, argv) => {
+        const out = [];
+        for (const [flag, spec] of Object.entries(m.command.flags ?? {})) {
+            if (!argv.includes(flag)) continue;
+            if (spec.runner) out.push({ kind: "runner", program: m.program, under: [], flag });
+            if ((spec.effects ?? []).includes("write") || spec.valueIsPath === "write") out.push({ kind: "writes", program: m.program, under: [], flag });
+            if (spec.valueIsPath || spec.valueIsDir) out.push({ kind: "path-flag", program: m.program, under: [], flag });
+        }
+        return out;
+    };
+    const cases = [
+        ["the entrypoint manifest alone", [ep], { node: ep }, ["node", "scripts/tool.mjs", "-x"]],
+        ["an entrypoint and a binary manifest for the same program", [ep, bin], { "node scripts/tool.mjs": ep, node: bin }, ["node", "scripts/tool.mjs", "-x"]],
+        ["the non-entrypoint manifest (control)", [bin], { node: bin }, ["node", "-b"]],
+    ];
+    const failures = [];
+    for (const [label, list, manifests, argv] of cases) {
+        const chosen = manifestFor(argv, place, list);
+        assert.ok(chosen, `${label}: manifestFor finds a manifest`);
+        const expected = flagWarnings(chosen, argv);
+        assert.ok(expected.length > 0, `${label}: the fixture manifest has a flag warning`);
+        const warnings = deriveBreadth(lift(pinned(argv)), manifests).warnings;
+        for (const w of expected) {
+            if (!warnings.some((x) => JSON.stringify(x) === JSON.stringify(w))) failures.push(`${label}: missing ${JSON.stringify(w)} from ${JSON.stringify(warnings)}`);
+        }
+    }
+    assert.deepEqual(failures, [], "deriveBreadth's warnings lack the flag warnings of the manifestFor a real call picks");
+});
+
 // --- programPin never holds for a put or an open program ---
 
 test("programPin is false for every rule that admits a put or leaves the program open, and true for a pinned one", () => {
