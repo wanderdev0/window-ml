@@ -278,6 +278,8 @@ client, and the saved row is stored. Judged by the worker's own switch at the mo
   still on that page (the one the run started on, or the one a held run last moved to), they name the covered page, in
   the clear. These records are left as they are (Shane, 2026-12-16): they are the person's own record of what happened
   before the switch was turned on.
+- **Not changed, a stated limit:** a resumed session's model reads the session's history as it was recorded, whatever
+  the switch covers now (Shane, 2026-12-20).
 
 Rows: `privacy-session-rows.test.mjs`, `privacy-session-rows-sw.test.mjs`; `stale-tab-run-covered.test.mjs`, "with the
 real index"; the latch: `rows-latch.test.mjs`, `privacy-rows-latch-sw.test.mjs`, `privacy-rows-latch-start.test.mjs`; the archive:
