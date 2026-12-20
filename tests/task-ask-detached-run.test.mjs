@@ -109,22 +109,29 @@ test("between turns a detached cell's ml.fetch of another site raises its task's
     await run.bg.context.__mlCancelAllRunsForTest();
 });
 
-// --- a call the cell raised before its detach is its step's ask ---
+// --- a call the cell raised before its detach moves to its task ---
 // The marker names the task from the detach on: a call the cell made before it is the python_exec step's own ask, and
-// ends with that turn, as every step ask does (sw-asks.ts hostAsks); only a call after the detach is the task's.
+// moves to the task at the detach (ASYNC_CALLS.md, (A)), under the same id, and still waits; a call after the detach is the task's from the start.
 
-test("a call the cell raised before its detach is its step's ask and ends with the turn; a call after the detach is the task's", T, async () => {
+test("a call the cell raised before its detach moves to its task with the same id and still waits; a call after the detach is the task's", T, async () => {
     let early;
     const run = await detachedRun({ beforeStart: (wire, bg) => { early = wireCall(bg, wire, "fetch", [OTHER]); } });
-    const r = await early;
-    assert.match(JSON.stringify(r), /the run's turn ended before anyone answered/, JSON.stringify(r));
-    assert.ok(run.stepAsks().some((e) => e.asks.some((a) => a.kind === "fetch")), "the early call raised a step ask");
-    assert.deepEqual(run.taskAsks().filter((e) => e.ask.kind === "fetch"), [], "and no task ask");
-    const late = wireCall(run.bg, run.first, "fetch", [OTHER]);
-    await until(() => run.taskAsks().some((e) => e.ask.kind === "fetch" && e.ask.state === "pending"));
-    void late;
-    run.release();
-    await run.bg.context.__mlCancelAllRunsForTest();
+    try {
+        const stepCopy = () => run.stepAsks().flatMap((e) => e.asks).filter((a) => a.kind === "fetch").at(-1);
+        await until(() => stepCopy()?.state === "moved");
+        const step = stepCopy();
+        assert.equal(step.kind, "fetch", "the early call raised a step ask");
+        assert.equal(step.state, "moved", "the step's copy settled moved");
+        const tasks = run.taskAsks().filter((e) => e.ask.kind === "fetch" && e.ask.id === step.id);
+        assert.equal(tasks.at(-1)?.ask.state, "pending", JSON.stringify(tasks.map((e) => e.ask.state)) + " its task ask is pending under the step ask's id");
+        assert.deepEqual([...new Set(run.taskAsks().filter((e) => e.ask.kind === "fetch").map((e) => e.ask.id))], [step.id], "exactly one task ask of kind fetch");
+        assert.equal(await Promise.race([early.then(() => "settled"), sleep(100).then(() => "waiting")]), "waiting", "the early call is still waiting");
+        const late = wireCall(run.bg, run.first, "fetch", [OTHER]);
+        // the task shows one card at a time (the second is queued behind the first), so the early ask is refused for the late one to show
+        void run.bg.send({ type: "SET_APPROVAL", payload: { runId: run.hash, seq: tasks.at(-1).ask.task.seq, ask: step.id, decision: false } });
+        await until(() => run.taskAsks().some((e) => e.ask.kind === "fetch" && e.ask.id !== step.id && e.ask.state === "pending"));
+        void late;
+    } finally { run.release(); await run.bg.context.__mlCancelAllRunsForTest(); }
 });
 
 // --- the overlay's answer between turns ---
