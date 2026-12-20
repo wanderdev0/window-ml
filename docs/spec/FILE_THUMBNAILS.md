@@ -269,13 +269,17 @@ Against a hostile RUNTIME (the chat page's side; a runtime is untrusted input, S
 - **Cached per session**, keyed by `path`, `size` and `mtimeMs`, holding the picture or the refusal (so a refused file
   is not asked again on every scroll). Dropped when the folder closes, as the panel drops a closed folder's listing
   (`files-panel.tsx:8-9`: "dropped when they close it"), and when the session or the runtime changes. A `files-changed`
-  hint lists the folder again; an entry whose size or time moved misses the cache and asks again. Bounded at 200 entries
+  hint lists the folder again; an entry whose size or time moved misses the cache and asks again. An answer whose own
+  `size` or `mtimeMs` is not the listing's is not drawn, and is held as a refusal for the version listed, so that
+  version is not asked again until the listing moves. Bounded at 200 entries
   or 8 MB of data URLs, least recently drawn first **(proposed figures)**. Marked `// state: cache` (AGENTS.md, the
   state registry rule; `docs/dev/state.md`), a fourth copy of nothing: no other cache of file pictures exists (`node
   scripts/index.mjs 'thumb'` finds only the composer's attached-image strip, `ThumbStrip`,
   `src/sidebar/transcript/composer.tsx:181`, which holds the person's own pasted images, not a session's files).
-- **What draws.** The kind icon draws first and stays until a picture decodes in the page; then the picture takes the
-  icon's box (`object-fit: contain`, the tile's size unchanged, so the grid does not shift). On any failure, refusal,
+- **What draws.** A tile that may carry a picture reserves a 64 px box from its first paint, with the 40 px kind icon
+  centred in it (at 40 px the pictures were too small to tell apart). The icon draws first and stays until a picture
+  decodes in the page; then the picture takes the box (`object-fit: contain`, the tile's size unchanged, so the grid
+  does not shift). On any failure, refusal,
   timeout or an answer refused by rows 17 to 19, the icon stays and nothing says why: a tile is never an error. The
   hidden, read-only and "the model sees this as" marks (`RowNotes`) are unchanged. The tile's tip may add the source's
   pixel size ("4032 x 3024") through `cursorTipPlain`, never `title` (AGENTS.md, the tooltip rule) (proposed).
