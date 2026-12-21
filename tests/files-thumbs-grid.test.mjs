@@ -9,6 +9,7 @@ import "./stub-css.mjs";
 import { ChatStore } from "../src/chat/chat-store.ts";
 import { FakeHost } from "../src/chat/fake-host.ts";
 import { SESSION_CONTRACT_VERSION } from "../src/session/session-host.ts";
+import { thumbKey } from "../src/chat/files-thumbs.ts";
 
 const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, Event: dom.window.Event, ShadowRoot: dom.window.ShadowRoot });
@@ -29,8 +30,8 @@ const frame = () => new Promise((r) => setTimeout(r, 60));
 // fails on its own assertion.
 async function until(done, cap = 400) { for (let i = 0; i < cap && !done(); i++) await flush(1); }
 
-let FilesPanel, setFilesMode;
-before(async () => { ({ FilesPanel, setFilesMode } = await import("../src/chat/files-panel.tsx")); });
+let FilesPanel, FilesPanelView, FilesTree, setFilesMode;
+before(async () => { ({ FilesPanel, FilesPanelView, FilesTree, setFilesMode } = await import("../src/chat/files-panel.tsx")); });
 
 const KEY = "r:aaaa0001";
 const runtime = { id: "r", name: "r", kind: "browser", online: true, contractVersion: SESSION_CONTRACT_VERSION, capabilities: { chat: true, agent: true, fileThumbnails: true }, grants: [{ scope: "view" }, { scope: "drive" }] };
@@ -236,4 +237,105 @@ test("a handle folder's one image file is asked for under the handle folder's pa
     assert.deepEqual(asked(), ["attached/3fa91c2/photo.png"]);
     assert.equal(state("photo.png"), "drawn");
     assert.ok(tile("photo.png").querySelector("img.fp-thumb"));
+});
+
+// --- the panel's own tree: a mount, a closed folder, a changed session, a tile that scrolls away ---
+// These drive a FilesTree and the grid drawn from it (the panel's two halves), so a test can read its loader: what waits, what is cached.
+
+let tree, draw, watched, release;
+/** A tree over the fake host, its grid drawn in `agent`. The viewport is a recorded one: every tile reports in view when watched,
+ *  and a test can report one out of view through `watched`. `hold` keeps every thumbnail answer back until `release()`. */
+async function treeSetup(t, children, { mount, hold = false } = {}) {
+    const realIO = globalThis.IntersectionObserver;
+    watched = [];
+    globalThis.IntersectionObserver = class { constructor(cb) { this.cb = cb; } observe(el) { watched.push({ el, cb: this.cb }); queueMicrotask(() => this.cb([{ target: el, isIntersecting: true }])); } disconnect() {} };
+    t.after(() => { globalThis.IntersectionObserver = realIO; });
+    decodeMode = "ok"; decodes.length = 0; held.length = 0;
+    host = new FakeHost({ runtimes: [runtime], sessions: [{ summary }] });
+    host.setFiles(KEY, [{ name: "agent", children }]);
+    release = hold ? host.holdThumbnails() : () => undefined;
+    store = new ChatStore(host);
+    store.start(); await flush();
+    store.open(KEY); await flush();
+    root = document.createElement("div");
+    document.body.innerHTML = ""; document.body.appendChild(root);
+    tree = new FilesTree(store, KEY, mount);
+    draw = () => render(h(FilesPanelView, { dirs: Object.fromEntries(tree.dirs.value), mode: "grid", cwd: "agent", mount, thumbs: tree.thumbs }), root);
+    tree.open(""); tree.open("agent");
+    await settle(() => { const d = tree.dirs.value.get("agent"); return !!d && !d.loading; });
+}
+/** `until`, drawing the grid again at each step so the tiles follow the tree. */
+const settle = (done, cap = 400) => until(() => { draw?.(); return done(); }, cap);
+const cached = (name, over = {}) => tree.thumbs.cache.has(thumbKey(`agent/${name}`, over.size ?? 100, over.mtimeMs ?? 1795100000000));
+
+test("a mount listed in the grid is asked no thumbnail even from a runtime that draws them: each tile is the kind icon", async (t) => {
+    await treeSetup(t, [file("a.png"), file("b.jpg")], { mount: "files" });
+    assert.equal(runtime.capabilities.fileThumbnails, true);
+    await settle(() => !!tile("a.png") && !!tile("b.jpg"));
+    assert.ok(tile("a.png") && tile("b.jpg"), "both tiles are drawn");
+    // nothing must happen: poll a bounded stretch (long enough for the tiles' effects to run) that ends early only if a request goes out
+    await settle(() => asked().length > 0);
+    assert.deepEqual(asked(), [], "no thumbnail request");
+    assert.equal(tree.thumbs.inFlight, 0);
+    assert.deepEqual(tree.thumbs.waiting, []);
+    for (const n of ["a.png", "b.jpg"]) {
+        assert.equal(state(n), "icon", n);
+        assert.equal(tile(n).querySelector("img"), null, n);
+        assert.ok(tile(n).querySelector(".fp-kind-icon"), `${n} is the kind icon`);
+    }
+});
+
+test("closing a folder withdraws its queued requests and drops the pictures it held", async (t) => {
+    await treeSetup(t, [file("a.png")]);
+    await settle(() => state("a.png") === "drawn");
+    assert.ok(cached("a.png"), "a picture is held");
+    release = host.holdThumbnails();
+    host.setFiles(KEY, [{ name: "agent", children: [file("a.png"), ...Array.from({ length: 6 }, (_, i) => file(`p${i}.png`))] }]);
+    tree.relist(["agent"]);
+    await settle(() => asked().length === 5 && tree.thumbs.waiting.length === 2);
+    assert.equal(asked().length, 5, "a.png and the four in the window");
+    assert.equal(tree.thumbs.waiting.length, 2, "two more are queued");
+    tree.close("agent");
+    assert.deepEqual(tree.thumbs.waiting, [], "the queued requests are withdrawn");
+    assert.equal(cached("a.png"), false, "and the picture is no longer held");
+    release();
+    await settle(() => tree.thumbs.inFlight === 0);
+    assert.equal(asked().length, 5, "a withdrawn request is never sent");
+    for (let i = 0; i < 6; i++) assert.equal(cached(`p${i}.png`), false, `p${i}.png`);
+});
+
+test("clearing the tree (the session or the runtime changed) drops its pictures and discards an answer still on its way", async (t) => {
+    await treeSetup(t, [file("a.png")]);
+    await settle(() => state("a.png") === "drawn");
+    assert.ok(cached("a.png"), "a picture is held");
+    release = host.holdThumbnails();
+    host.setFiles(KEY, [{ name: "agent", children: [file("a.png"), file("p.png")] }]);
+    tree.relist(["agent"]);
+    await settle(() => asked().includes("agent/p.png") && tree.thumbs.inFlight === 1);
+    assert.equal(tree.thumbs.inFlight, 1, "p.png is in flight");
+    tree.clear();
+    assert.equal(cached("a.png"), false, "the picture is no longer held");
+    // the same folder listed again, so the late answer's path is shown once more and only the tree's generation can refuse it
+    tree.open(""); tree.open("agent");
+    await settle(() => { const d = tree.dirs.value.get("agent"); return !!d && !d.loading; });
+    release();
+    await settle(() => tree.thumbs.inFlight === 0);
+    assert.equal(cached("p.png"), false, "nothing was cached from the answer that was on its way");
+    assert.equal(state("p.png") === "drawn", false, "and nothing is drawn from it");
+    assert.equal(asked().filter((p) => p === "agent/p.png").length, 1);
+});
+
+test("a tile that leaves the scroll box before its request is sent is withdrawn from the queue and never sent", async (t) => {
+    const files = Array.from({ length: 5 }, (_, i) => file(`p${i}.png`));
+    await treeSetup(t, files, { hold: true });
+    await settle(() => asked().length === 4 && tree.thumbs.waiting.length === 1);
+    assert.deepEqual(tree.thumbs.waiting, ["agent/p4.png"], "the fifth waits for a slot");
+    const w = watched.findLast((o) => o.el.querySelector(".fp-name")?.textContent === "p4.png");
+    assert.ok(w, "its tile is watched");
+    w.cb([{ target: w.el, isIntersecting: false }]);
+    assert.deepEqual(tree.thumbs.waiting, [], "it left the box: no longer waiting");
+    release();
+    await settle(() => ["p0", "p1", "p2", "p3"].every((n) => state(`${n}.png`) === "drawn"));
+    await settle(() => asked().includes("agent/p4.png"), 40);
+    assert.deepEqual(asked().sort(), ["agent/p0.png", "agent/p1.png", "agent/p2.png", "agent/p3.png"], "p4.png was never sent");
 });
