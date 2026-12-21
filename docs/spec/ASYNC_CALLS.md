@@ -1481,7 +1481,7 @@ and changes nothing.
 
 ### What a detached cell can still ask for (DECIDED 2026-12-20; (A) built, (B) not built)
 
-**Status: DECIDED; (A) BUILT (branch `feat/detached-ask-moves`), (B) not built.** Two gaps the wiring left, found by e4's rows on #2549: an ask the cell raised before it
+**Status: DECIDED; (A) BUILT, (B) not built.** Two gaps the wiring left, found by e4's rows on #2549: an ask the cell raised before it
 detached, and an `ml.sh` call it makes between turns. Shane decided the first (the ask moves to the deck) and that a
 Stop ends the turn, never background work; the coordinator ruled the rest. The async lane builds both, (A) first, each
 after e4's row list is with the coordinator; for both, e4's rows are live before the build PR merges ((A) changes who can
@@ -1490,12 +1490,12 @@ answer a cell's call gets is one that exists today.
 
 #### (A) An ask still waiting when its cell detaches moves to the deck
 
-Today the ask was raised under the step (`raiseKept`, `sw-asks.ts`), and the cell's call waits on it. After the detach,
-inside the turn, an Approve finds no running step and ends `ended` with `STEP_NOT_RUNNING`, so the call is not made,
-while a Deny keeps its outcome; at the turn's end, `hostAsks`' settle ends it with "the run's turn ended before anyone
-answered". A cell blocked on an approval is refused although the person never said no.
+Before (A), the ask was raised under the step (`raiseKept`, `sw-asks.ts`), and the cell's call waited on it. After the
+detach, inside the turn, an Approve found no running step and ended `ended` with `STEP_NOT_RUNNING`, so the call was not
+made, while a Deny kept its outcome; at the turn's end, `hostAsks`' settle ended it with "the run's turn ended before
+anyone answered". A cell blocked on an approval was refused although the person never said no.
 
-The change:
+What holds now:
 1. **At the detach** of a `python_exec` or isolated-world `exec` cell, in the worker and before the step's DONE, every
    waiting ask of that step's seq is handed to the task's asks. A step is one call, so its asks are that cell's (a
    change to concurrent rounds would key this by call). A detach that fails midway leaves the ask with the step: it is
@@ -1510,8 +1510,9 @@ The change:
    call's arrival plus `ASK_WAIT_MS`: the five minutes count from the arrival, never from the move. One whose five
    minutes ran out at the instant of the move settles `timeout` with the existing "nobody answered in time".
 5. **The decision order runs at the move** ("The order a task's call is decided in"): a policy that now decides it
-   settles it; `on_ask: "refuse"` refuses it, and the step's copy then shows `OPTION_REFUSED`, not a bare `moved`. Deny
-   the rest cannot be set yet, the task being new.
+   settles it: a deny refuses it without asking, and an allow runs the call once with no card and writes a run log line;
+   a judge that throws leaves the ask to the person. `on_ask: "refuse"` refuses it, and the step's copy then shows
+   `OPTION_REFUSED`, not a bare `moved`. Deny the rest cannot be set yet, the task being new.
 6. **It counts** toward the task's 64 and the run's 8; a move past the 8 settles `limit` with `WAITING_REFUSED`. Several
    asks of one step (Python's `asyncio`) move in the order they were raised: the first shows, the rest queue behind it.
 7. Asks of a step that did not detach still end at the turn's end, as today. "After a worker eviction" applies to a
