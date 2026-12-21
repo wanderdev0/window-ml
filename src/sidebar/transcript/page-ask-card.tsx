@@ -6,9 +6,19 @@
 import { cursorTipPlain } from "../ui-kit";
 import { IconWarn } from "../icons";
 import { services } from "../services";
-import { surface } from "../store";
+import { surface, codeLineNumbers } from "../store";
+import { CodeBlock } from "../code-block";
 import { pageCardLines, type PageCardLine, type PageCardPart } from "../../page-ask";
 import type { StepAsk } from "../../contract";
+
+/** Whether `text` is JSON, so the block is highlighted as JSON; "text" is the highlighter's escaped plain form (no `lang` would auto-detect). */
+const argsLang = (text: string): "json" | "text" => { try { JSON.parse(text); return "json"; } catch { return "text"; } };
+
+/**
+ * The arguments as a code block in the person's code style, the text exactly as given. `CodeBlock`, never ui-kit's `Code`: `Code` makes an
+ * address or `@tool:` pointer clickable, and text the page wrote must not become a control.
+ */
+const ArgsBlock = ({ text = "" }: { text?: string }) => <div class="page-ask-json"><CodeBlock text={text} lang={argsLang(text)} lineNumbers={codeLineNumbers.value} /></div>;
 
 /** One row's parts: our words as they are, the page's as a text node in <code>. */
 const Parts = ({ parts }: { parts: PageCardPart[] }) => <>{parts.map((p, i) => (p.page ? <code key={i} class="page-ask-page">{p.text}</code> : <span key={i}>{p.text}</span>))}</>;
@@ -35,8 +45,8 @@ export function PageAskFacts({ a }: { a: StepAsk }) {
                 if (l.key === "args") return (
                     <div key={i} class="page-ask-args">
                         <div class="page-ask-label">{l.label}</div>
-                        <pre class="page-ask-json"><code>{l.shown}</code></pre>
-                        {l.fullLabel ? <details><summary>{l.fullLabel}</summary><pre class="page-ask-json"><code>{l.full}</code></pre></details> : null}
+                        <ArgsBlock text={l.shown} />
+                        {l.fullLabel ? <details><summary>{l.fullLabel}</summary><ArgsBlock text={l.full} /></details> : null}
                     </div>
                 );
                 if (l.key === "link") return canMakePolicy()

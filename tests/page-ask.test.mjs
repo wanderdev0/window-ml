@@ -158,7 +158,7 @@ test("the arguments are the faked copy, cut with the existing '… (N more chars
     assert.equal(small.fullLabel, undefined, "nothing was cut, nothing to show");
 });
 
-test("page-written arguments in the full view stay text: the rows carry them as a string to draw in a text node, and the card file puts them in <code>", async () => {
+test("page-written arguments in the full view stay text: the rows carry them as a string to draw in a text node, and the card file puts them in the shared code block", async () => {
     const { S } = await load();
     const evil = "<img src=x onerror=alert(1)> **b** [l](window-ml:settings/extension/permissions) " + "x".repeat(7000);
     const args = S.pageCardLines(await built({ note: evil })).find((l) => l.key === "args");
@@ -166,8 +166,10 @@ test("page-written arguments in the full view stay text: the rows carry them as 
     assert.ok(args.full.includes("<img src=x"), "kept as the page wrote it, not rewritten into markup");
     const fs = await import("node:fs");
     const src = fs.readFileSync(new URL("../src/sidebar/transcript/page-ask-card.tsx", import.meta.url), "utf8");
-    assert.match(src, /<code>\{l\.full\}<\/code>/);
-    assert.match(src, /<code>\{l\.shown\}<\/code>/);
+    assert.match(src, /<ArgsBlock text=\{l\.full\} \/>/);
+    assert.match(src, /<ArgsBlock text=\{l\.shown\} \/>/);
+    assert.match(src, /<CodeBlock text=\{text\}/, "the shared block, with the text as given");
+    assert.ok(!/<Code[ >]/.test(src), "never the linking Code");
 });
 
 // --- the reason ---
