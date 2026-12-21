@@ -856,10 +856,10 @@ test("desktop: a run says which tab it is driving, and peeks at it", async () =>
     await page.close();
 });
 
-test("desktop: a run whose tab has closed still says which page it was on", async () => {
+test("desktop: a run whose tab has closed draws no page in its sub-line, not the old host", async () => {
     const { page } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
     await beforeDetachedResume(page);
-    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveText("flights.example");
+    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveCount(0);
     // No tab to capture, so nothing offers to look at one.
     await expect(page.locator(".chat-peek")).toHaveCount(0);
     await expect(page.locator(".chat-resume")).toBeVisible();
@@ -4389,10 +4389,10 @@ test("the attach form offers the tab picked last time when it opens again, and s
     await page.close();
 });
 
-test("a run whose tab closed, on the demo runtime (detachedResume), still says which page it was on and offers the composer and its chip, not the bar", async () => {
+test("a run whose tab closed, on the demo runtime (detachedResume), draws no old host and offers the composer and its chip, not the bar", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CAPPED)}`);
     // The twin of the closed-tab rows pinned to `beforeDetachedResume`: what the default runtime draws on the same state.
-    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveText("flights.example");
+    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveCount(0);
     await expect(page.locator(".chat-peek")).toHaveCount(0);
     await expect(page.locator(".chat-resume")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Resume on a page" })).toHaveCount(0);
@@ -4512,7 +4512,7 @@ test("the device's name is in the sub-line only when two runtimes are known, and
         await expect(page.locator(sub), `${name}: four runtimes`).toContainText("Work laptop");
         await knowOnly(page, ["laptop"]);
         await expect(page.locator(sub), `${name}: one runtime hides the name`).not.toContainText("Work laptop");
-        await expect(page.locator(sub + " .chat-page"), "and keeps the page").toHaveText("flights.example");
+        await expect(page.locator(sub + " .chat-pagepick"), "and keeps the page pick (the tab closed: no old host)").toHaveText("page: none ▾");
         await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", { online: true }));
         expect(errors).toEqual([]);
         await page.close();
@@ -4548,9 +4548,10 @@ test("the composer draws no page pick in any state; the header draws it and a bu
     await expect(page.locator(".composer")).toBeVisible();
     await expect(composerPick).toHaveCount(0);
     await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
-    // Busy: the header shows the read-only chip (the page the run has), with no pick.
+    // Busy, no tab: the header says picking waits, with no chip of the old page and no pick.
     await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "running" }), CAPPED);
-    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveText("flights.example");
+    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveCount(0);
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-wait")).toHaveText("page: none · picking a tab waits for the turn to end");
     await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveCount(0);
     await expect(composerPick).toHaveCount(0);
     // On a tab, between turns: still none in the composer, a pick in the header.
@@ -4569,7 +4570,9 @@ test("the composer draws no page pick in any state; the header draws it and a bu
 for (const [name, viewport, touch] of [["compact 460px", { width: 460, height: 900 }, false], ["phone 390px", PHONE, true]]) {
     test(`${name}, two runtimes and the pick showing: no dot of the sub-line is left at the end of a line`, async () => {
         const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CAPPED)}`, null, touch);
-        await expect(page.locator(".chat-head-sub .chat-pagepick-go")).toBeVisible();
+        // A tab with a long title: with the one page element, "device · page: none ▾" fits one line, so the title is what makes the line wrap.
+        await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search results for the cheapest flights from Lisbon to Reykjavik", tabId: 9 } }), CAPPED);
+        await expect(page.locator(".chat-head-sub .chat-pagepick-go")).toContainText("Fare search results");
         // MEASURED: everything after each dot, up to the end of its part, lies on the dot's own line, so no wrap falls between a dot
         // and the text it leads. (The part's own top would not do: a part split across lines starts on the dot's line too.)
         const rows = await page.evaluate(() => [...document.querySelectorAll(".chat-head-sub .chat-where-sep")].map((sep) => {
@@ -4578,7 +4581,7 @@ for (const [name, viewport, touch] of [["compact 460px", { width: 460, height: 9
             range.setEndAfter(sep.parentElement.lastChild);
             return { sepTop: Math.round(sep.getBoundingClientRect().top), textTops: [...new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)))] };
         }));
-        expect(rows.length, "device, chip and pick: two dots").toBe(2);
+        expect(rows.length, "device and pick: one dot").toBe(1);
         // Within half a line (a button's box sits a couple of pixels above its text); a wrap moves the text a whole line (~18px).
         for (const r of rows) { for (const t of r.textTops) expect(Math.abs(t - r.sepTop), JSON.stringify(rows)).toBeLessThan(8); }
         // And the line does wrap at this width, so the row means something: the parts are not all on one line.
@@ -4588,6 +4591,21 @@ for (const [name, viewport, touch] of [["compact 460px", { width: 460, height: 9
         await page.close();
     });
 }
+
+test("compact 460px: the sub-line shows exactly one page element, the pick with no old host for a run whose tab closed, and the pick with the title for a live tab", async () => {
+    const { page, errors } = await open({ width: 460, height: 900 }, `#/s/${encodeURIComponent(CAPPED)}`);
+    const one = page.locator(".chat-head-sub .chat-page, .chat-head-sub .chat-pagepick");
+    // CAPPED's tab closed: its summary still holds the url, with no tabId.
+    await expect(one).toHaveCount(1);
+    await expect(one).toHaveText("page: none ▾");
+    expect(await page.locator(".chat-head-sub").innerText()).not.toContain("flights.example");
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search", tabId: 9 } }), CAPPED);
+    await expect(one).toHaveCount(1);
+    await expect(one).toHaveText("Fare search ▾");
+    expect(await page.locator(".chat-head-sub").innerText()).not.toContain("fares.example");
+    expect(errors).toEqual([]);
+    await page.close();
+});
 
 test("compact: the header's page pick opens the attach form, and the composer holds none", async () => {
     const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CAPPED)}`);

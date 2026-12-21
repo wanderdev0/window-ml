@@ -15,17 +15,23 @@ export function showsDeviceName(store: ChatStore): boolean {
 }
 
 /**
- * The page a session works on, in the sub-line, as separate parts (`partsOf`): the read-only chip of its page as ever (it brings the run's tab
- * forward), and beside it the PAGE PICK where this device may pick one now, which opens the attach form through `onPick`. A run with no page
- * has only the pick, or what the pick says (`page: none`, or that picking waits for the turn to end). Picking is allowed between
- * turns, where the runtime lets a run change its page and this device may resume the session (`pagePickState`); a busy run shows the chip.
+ * The page a session works on, in the sub-line, as separate parts (`partsOf`): AT MOST ONE page element, whatever the run's state, because
+ * a run either has a tab or has none. "Has a tab" is `summary.page?.tabId != null`.
+ * - A tab, and picking allowed now (between turns, this device may resume, and the runtime can detach the tab): only the PAGE PICK, the tab's
+ *   title or host with a `▾`, which opens the attach form through `onPick`.
+ * - A tab, picking not allowed now (a turn is going, this device may not resume, or no detach): only the read-only chip of that page, which brings
+ *   the run's tab forward (`tabFocus`).
+ * - No tab, whether there never was a page or the tab closed and left its old url in `summary.page`: the old page's host is never drawn. Only what
+ *   the pick says with no page: `page: none ▾`, the waiting note while a turn is going, plain `page: none` where this device may not pick, and
+ *   nothing where `pagePickState` is null.
  */
 function pageParts(store: ChatStore, rt: RuntimeInfo | undefined, summary: SessionSummary | undefined, sessionKey: SessionKey, onPick: () => void): ComponentChildren[] {
     const pick = pagePickState(rt, sessionKey, summary, store.host.self);
     const page = summary?.page;
-    const chip = page ? <PageChip page={page} onShow={tabFocus(store, rt, summary)} /> : null;
-    if (pick && pick.canPick && !pick.busy && (!pick.onTab || pick.detachTab)) return [chip, <PagePick page={page} busy={false} detachTab={pick.detachTab} onPick={onPick} />].filter(Boolean);
-    if (chip) return [chip];
+    if (page?.tabId != null) {
+        if (pick && pick.canPick && !pick.busy && (!pick.onTab || pick.detachTab)) return [<PagePick page={page} busy={false} detachTab={pick.detachTab} onPick={onPick} />];
+        return [<PageChip page={page} onShow={tabFocus(store, rt, summary)} />];
+    }
     return pick ? [<PagePick busy={pick.busy} detachTab={pick.detachTab} onPick={pick.canPick ? onPick : undefined} />] : [];
 }
 
