@@ -547,6 +547,7 @@ export function SessionPane({ store, sessionKey, narrow, extras, native, onGate 
                     {s && ready ? <HistoryPaint.Provider value={firstPaint}><DetailView hash={sessionKey} /></HistoryPaint.Provider>
                         : s ? <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />
                         : !summary && !rt ? <div class="empty">Session not found.</div>
+                        : store.empty.value.has(sessionKey) ? <div class="empty">This session's start was not recorded, so there is nothing to show.</div>
                             : <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />}
                 </div>
             </div>

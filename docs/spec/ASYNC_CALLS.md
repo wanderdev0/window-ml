@@ -742,6 +742,11 @@ subscriptions, when built, feed the same queue.
 that finishes after the Stop starts a turn, as rule 4b says. This is today's behaviour, it matches Claude Code, and it
 is kept. Stop needs no extra warning.
 
+A Stop leaves a detached task's waiting ask in place, since it ends only the turn: the ask stays pending and
+answerable until the task's own end, the person's answer or its wait settles it (`cancelBackgroundRun`,
+`background.ts`). A site that loses the agent level during a turn is not a Stop, and that run's waiting task asks
+still settle (`dropRevoked` passes `{ tasks: true }`).
+
 One exception (the coordinator's ruling of 2026-12-14, on ruling (b)): a task the PERSON stopped from the task list
 starts no turn, even when the task's own end won the race against the cancel. The model reads it as a fact at its
 next turn. It is built with the task list's Stop (ruling b).
@@ -1628,6 +1633,15 @@ the model reads changes for it.
   stored. Notifications carry nothing beyond what NOTIFICATIONS.md allows.
 - **`site` is display only.** The `site` field on a task ask is display only, as item I of the card's plan rules it:
   no decision reads it.
+  A task ask carries its call's `site` for display only, kept when `askSiteIn` accepts it against the cell code the task's
+  row keeps (`cell`, at most 64 KiB of UTF-16 units, set at detach for a python_exec cell, stored with the row, never in a
+  model view), as an attached step's ask keeps it; with no such code, or a row stored before the field, it carries none.
+  The code is stored only while the task runs, and only when the registry has been read and finds no registered value in
+  it; a cell it withholds stays in memory, and its asks show no site at all (the offsets are the raw cell's, the copy a
+  card boxes them in may differ in length), nor does an ask raised while the registry is cold. When storage refuses the
+  table with its cells, the write is retried once without them (logged `persist-failed` / `quota-cells-dropped`), and an
+  ask raised from a table read back after that shows no site. An ask already waiting keeps the `site` its stored record
+  holds.
 - **Upgrade.** A task row and saved step events written before slice 1 (no `task`, `by`, `rest` or `taskEnd`; no
   wire client or seq in the row) read under slice 1 as they read today: a running task with no waiting ask, and asks
   drawn as attached asks.

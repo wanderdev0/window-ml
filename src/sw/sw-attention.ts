@@ -20,7 +20,9 @@ export type AttentionCode =
     // Programs on this machine: no process host has answered in this profile, and a run has already happened.
     | "host-not-connected"
     // The installed process host is older than the one this build pins.
-    | "host-outdated";
+    | "host-outdated"
+    // The connected host is not keeping its record of hidden files (`hello.held`); Settings says why, nothing else does.
+    | "host-record-not-kept";
 
 /** How long an answer about the backend stands before a page connecting asks again. */
 const BACKEND_TTL_MS = 60_000;
@@ -33,7 +35,7 @@ let backendOk: boolean | null = null;
 let backendAt = 0;
 let probing: Promise<void> | null = null;
 /** `archiveOn` answers null until the setting has been read: no archive code is a guess. */
-let deps: { archiveOn: () => boolean | null; onChange: () => void; pythonMissing?: () => boolean; hostMissing?: () => boolean; hostOutdated?: () => boolean } | null = null;
+let deps: { archiveOn: () => boolean | null; onChange: () => void; pythonMissing?: () => boolean; hostMissing?: () => boolean; hostOutdated?: () => boolean; hostRecordNotKept?: () => boolean } | null = null;
 
 /** The codes as they stand now, in a fixed order; empty until the first read. */
 export function attentionCodes(): AttentionCode[] {
@@ -65,6 +67,7 @@ export function recomputeAttention(): void {
     const outdated = !!deps.hostOutdated?.();
     if (deps.hostMissing?.() && !outdated) next.push("host-not-connected");
     if (outdated) next.push("host-outdated");
+    if (deps.hostRecordNotKept?.()) next.push("host-record-not-kept");
     if (cfg && cfg.priceSnapshotUrl.trim() && !electricityPriceSet(cfg)) next.push("spend-no-electricity-price");
     if (next.join() === codes.join()) return;
     codes = next;
@@ -111,7 +114,7 @@ async function readConfig(): Promise<void> {
  * then on. `archiveOn` is the session store's reading of the setting; `onChange` re-sends the runtime's description.
  * The archive folder's own changes arrive through `recomputeAttention`, called by whoever hears them.
  */
-export function watchAttention(opts: { archiveOn: () => boolean | null; onChange: () => void; pythonMissing?: () => boolean; hostMissing?: () => boolean; hostOutdated?: () => boolean }): void {
+export function watchAttention(opts: { archiveOn: () => boolean | null; onChange: () => void; pythonMissing?: () => boolean; hostMissing?: () => boolean; hostOutdated?: () => boolean; hostRecordNotKept?: () => boolean }): void {
     deps = opts;
     // The backend is asked only when a page connects (`refreshBackendAttention`) or its settings change: a worker
     // stopped when idle starts again often, and a fetch at every start would be traffic nobody reads.

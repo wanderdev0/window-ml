@@ -378,4 +378,7 @@ The held-record line reads the connecting hello: `heldNotice` (held-notice.ts, t
 `hello.held` into one Settings line, `ShellStatus.heldNotice`, drawn as `.shell-held` under the status. It is absent for
 a host older than 0.13.1 and for `{ kept: true }`; every other shape gives the line, an unknown `why` the default
 sentence. The capabilities never carry it (`shellCapabilities` picks its keys), and `tests/held-notice.test.mjs` asserts
-both.
+both. What crosses instead is the attention code `host-record-not-kept` (`suggests`, the same Settings fix as
+`host-outdated`), reported exactly while `heldNotice` is set (`hostRecordNotKept`): the chat page and the phone get the
+code and its title, and the why stays in Settings. It is the person's alone: `ml.current` leaves it out (`PERSON_ONLY`,
+current-runtime.ts), so no model or run is told the record's state (`tests/held-attention.test.mjs`).
