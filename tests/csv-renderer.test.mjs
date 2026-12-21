@@ -134,6 +134,9 @@ test("under a stored head the leading gap counts records, not the header; a dele
     const one = await drawn(csvRowsView([gap(1), del("a,1", 2), add("a,2", 2)], "id,qty"));
     assert.equal(one.el.querySelector(".csvr-gap"), null, "a gap over the header alone drew an empty gap");
     one.done();
+    const two = await drawn(csvRowsView([gap(5), del("a,1", 6), add("a,2", 6), gap(4), del("b,1", 11), add("b,2", 11)], "id,qty"));
+    assert.deepEqual([...two.el.querySelectorAll(".csvr-gap")].map((g) => g.textContent), ["⋮ 4 unchanged records", "⋮ 4 unchanged records"], "a gap after the first lost a record");
+    two.done();
     const gone = close("agent/x.csv", "id,p\nr1,a\nr2,b\n", undefined);
     assert.equal("head" in gone, false, "a deleted file whose rows hold line 1 stored a head");
     const { el, done } = await drawn(csvRowsView(gone.rows, gone.head));
