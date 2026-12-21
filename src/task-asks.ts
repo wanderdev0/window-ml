@@ -1,6 +1,8 @@
 // task-asks.ts — a detached task's asks as every reader holds and draws them: the sidebar, the chat page and both exports.
 
 import type { AskState, StepAsk } from "./contract";
+import type { AskSite } from "./contract/contract-debug";
+import { askSiteOf, cellCodeOf } from "./ask-site";
 
 /** A task ask as a reader holds it: `task` is always set. */
 export type HeldTaskAsk = StepAsk & { task: NonNullable<StepAsk["task"]> };
@@ -273,4 +275,108 @@ export function taskRefusedLines(asks: readonly HeldTaskAsk[]): string[] {
         counts.set(key, c);
     }
     return [...counts.values()].map(({ cause, n }) => { const w = REFUSED_WHY[cause]; return n === 1 ? `${w.one} refused without asking you${w.why}` : `${n} ${w.many} refused without asking you${w.why}`; });
+}
+
+// --- the cell's code on the card ---
+
+/** The most characters one drawn line of a task card's excerpt holds, the ellipses of a cut included. */
+export const EXCERPT_LINE_CAP = 240;
+
+/** The lines drawn either side of the call's span. */
+const EXCERPT_CONTEXT = 2;
+
+/** What a task card draws of its cell: `lines` from line `first` (1-based) of the cell, and the `mark` as the span of those
+ *  DRAWN lines (the cell's line numbers; the columns are the clipped text's own, an ellipsis counted as one). */
+export interface TaskAskExcerpt { first: number; lines: string[]; mark: AskSite }
+
+const isLow = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff;
+const isHigh = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
+
+/** One line cut to {@link EXCERPT_LINE_CAP}: the window `[s, e)` of `t`, an ellipsis where a side was cut, the cut never inside a surrogate pair. */
+function windowOf(t: string, s: number, e: number): { text: string; s: number; e: number } {
+    if (s > 0 && isLow(t.charCodeAt(s))) s--;
+    const room = (): number => EXCERPT_LINE_CAP - (s > 0 ? 1 : 0) - (e < t.length ? 1 : 0);
+    if (e - s > room()) e = s + room();
+    if (e < t.length && e > s && isHigh(t.charCodeAt(e - 1))) e--;
+    while (e - s > room()) e--;
+    if (e < t.length && e > s && isHigh(t.charCodeAt(e - 1))) e--;
+    return { text: (s > 0 ? "…" : "") + t.slice(s, e) + (e < t.length ? "…" : ""), s, e };
+}
+
+/** A line cut from its start (a context line, or one with no mark on it). */
+const headOf = (t: string): { text: string; s: number; e: number } => t.length <= EXCERPT_LINE_CAP ? { text: t, s: 0, e: t.length } : windowOf(t, 0, EXCERPT_LINE_CAP - 1);
+
+/**
+ * A line cut so that columns `from` to `to` of it are in view where they fit: the start of the mark always is. The line's
+ * start when the mark ends inside it, else the line's end when the mark starts inside that, else a window about the mark; a
+ * mark longer than the window shows its start.
+ */
+function aroundOf(t: string, from: number, to: number): { text: string; s: number; e: number } {
+    const n = t.length, body = EXCERPT_LINE_CAP - 1;   // the room left by one ellipsis
+    if (n <= EXCERPT_LINE_CAP) return { text: t, s: 0, e: n };
+    to = Math.min(to, n);
+    if (to <= body) return windowOf(t, 0, body);
+    if (from >= n - body) return windowOf(t, n - body, n);
+    const mid = EXCERPT_LINE_CAP - 2, len = to - from;
+    if (from === 0) return windowOf(t, 0, body);
+    const s = len <= mid ? Math.min(Math.max(from - Math.floor((mid - len) / 2), 1), n - 1 - mid) : from;
+    return windowOf(t, s, s + mid);
+}
+
+/**
+ * The lines of a cell a detached task's card shows around the call it is waiting at: {@link EXCERPT_CONTEXT} lines either
+ * side of the site's span, clamped to the code, with the span as a mark. DISPLAY ONLY, on the same convention as `askSiteOf`
+ * (lines from 1, columns from 0, the end exclusive); the site is held to the code and nothing is drawn when it does not
+ * fit, as `askSiteIn` holds it to the worker's. The mark is returned in the DRAWN lines' columns.
+ *
+ * A drawn line is held to {@link EXCERPT_LINE_CAP}. Past it a line is a window of itself with an ellipsis at each end
+ * that was cut, never inside a surrogate pair. A context line is cut from its start. A line the span starts on is
+ * windowed so the span's start is in view and, where it fits, its end; a span longer than the window shows its start and
+ * the mark runs on to the ellipsis that ends the line. A later line of a span over several lines is cut from its start, and
+ * a mark that ends past the cut ends at the cut. With `whole`, no line is cut and the mark is the site's own.
+ * @param code the cell's code, the copy whose lines are drawn
+ * @param site the task ask's `site`, untrusted in shape
+ * @param whole draw every line of the cell, whole
+ * @returns what to draw, or undefined when there is no site that holds to the code
+ */
+export function taskAskExcerpt(code: string | undefined, site: unknown, whole = false): TaskAskExcerpt | undefined {
+    const span = askSiteOf(site);
+    if (!span || typeof code !== "string") return undefined;
+    const all = code.split("\n");
+    if (span.line > all.length || span.endLine > all.length) return undefined;
+    if (span.col > all[span.line - 1].length || span.endCol > all[span.endLine - 1].length) return undefined;
+    if (whole) return { first: 1, lines: all, mark: span };
+    const first = Math.max(1, span.line - EXCERPT_CONTEXT), last = Math.min(all.length, span.endLine + EXCERPT_CONTEXT);
+    const mark = { ...span };
+    const lines: string[] = [];
+    for (let n = first; n <= last; n++) {
+        const t = all[n - 1];
+        if (n === span.line) {
+            const to = n === span.endLine ? span.endCol : t.length;
+            const w = aroundOf(t, span.col, to);
+            lines.push(w.text);
+            const at = (c: number): number => Math.min(c - w.s + (w.s > 0 ? 1 : 0), w.text.length);
+            mark.col = at(span.col);
+            if (n === span.endLine) mark.endCol = at(span.endCol);
+        } else {
+            const w = headOf(t);
+            lines.push(w.text);
+            if (n === span.endLine) mark.endCol = Math.min(span.endCol, w.text.length);
+        }
+    }
+    return { first, lines, mark };
+}
+
+/**
+ * The code a task card draws its excerpt from: the python_exec step's code as its In block draws it, held to the raw `code`
+ * argument the site's offsets are into. When the two differ in length (a reformatted copy) the offsets would box the wrong
+ * text, so there is no code and the card draws no site at all.
+ * @param st the step the task detached from
+ * @returns the code to draw, or undefined
+ */
+export function taskAskCellCode(st: { tool?: unknown; arguments?: unknown; renderIn?: { type?: unknown; code?: unknown } } | undefined): string | undefined {
+    const raw = cellCodeOf(st);
+    if (raw === undefined) return undefined;
+    const drawn = st?.renderIn?.type === "python-in" && typeof st.renderIn.code === "string" ? st.renderIn.code : raw;
+    return drawn.length === raw.length ? drawn : undefined;
 }

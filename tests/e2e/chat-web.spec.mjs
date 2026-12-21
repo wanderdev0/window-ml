@@ -5496,14 +5496,14 @@ test("a detached task's ask that carries a site draws the excerpt with the call 
     await raiseDeckAsk(page, 1, "t1", { code, site: { line: 4, col: 10, endLine: 4, endCol: 10 + call.length } });
     const excerpt = page.locator(".task-ask-deck .task-ask-card .task-ask-excerpt");
     await expect(excerpt).toHaveCount(1);
-    await expect(excerpt.locator(".site-box")).toHaveText(call);
+    await expect.poll(() => excerpt.locator(".site-box").evaluateAll((els) => els.map((e) => e.textContent).join(""))).toBe(call);
     await expect(excerpt.locator(".cline")).toHaveCount(5);
     await expect(excerpt.getByText("import os")).toHaveCount(0);
     const toggle = page.locator(".task-ask-card").getByRole("button", { name: "Show the whole cell", exact: true });
     await toggle.click();
     await expect(excerpt.locator(".cline")).toHaveCount(7);
     await expect(excerpt.getByText("import os")).toHaveCount(1);
-    await expect(excerpt.locator(".site-box")).toHaveText(call);
+    await expect.poll(() => excerpt.locator(".site-box").evaluateAll((els) => els.map((e) => e.textContent).join(""))).toBe(call);
     await page.locator(".task-ask-card").getByRole("button", { name: "Hide the whole cell", exact: true }).click();
     await expect(excerpt.locator(".cline")).toHaveCount(5);
     expect(errors, "no page errors").toEqual([]);

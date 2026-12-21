@@ -112,7 +112,7 @@ test("a mark in the middle of a long line is in view with its text intact, ellip
 });
 
 test("a mark near the start of a long line keeps the line's start", () => {
-    const ex = excerptOf(["r = await ml.sh.run(['x'])" + "z".repeat(400)], 1, 10, 25);
+    const ex = excerptOf(["r = await ml.sh.run(['x'])" + "z".repeat(400)], 1, 10, 26);
     assert.equal(boxed(ex), "ml.sh.run(['x'])");
     assert.ok(ex.lines[0].startsWith("r = await ") && ex.lines[0].endsWith("…"));
 });

@@ -141,6 +141,7 @@ export interface CodeProps { text: string; lang?: string; format?: boolean; mark
     /** where the cell paused, in THIS text's own lines (1-based) and columns (0-based, the end exclusive), already held to it:
      *  an arrow in the gutter of the line each call starts on, its rows tinted, the span boxed. A list when several asks wait. Display only. */ pause?: PauseSite | PauseSite[];
     onMap?: (map: number[] | null) => void;
+    /** the number the first line is drawn with, where the text is lines from further down a longer text (1 when absent) */ first?: number;
     /** what makes an address or `@tool:` pointer in the code clickable; absent, none is (a page with no panel) */ links?: CodeLinks }
 
 /** A CODE BLOCK — syntax-highlighted, optionally line-numbered, and the one place a line can be MARKED
@@ -150,7 +151,7 @@ export interface CodeProps { text: string; lang?: string; format?: boolean; mark
  *
  *  Everything the panel's setting and tooltip decide comes in as props (`lineNumbers`, `markTip`), so a page with no
  *  panel draws the same block; `Code` is the panel's, with both filled in. */
-export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTitle, notes, pause: pauseIn, onMap, links, lineNumbers = false, markTip }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
+export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTitle, notes, pause: pauseIn, onMap, first = 1, links, lineNumbers = false, markTip }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
     const src = displaySource(text, lang, format, marks);
     const pause = pauseIn ? (Array.isArray(pauseIn) ? pauseIn : [pauseIn]) : [];
     const lit = hotAsk.value;
@@ -202,7 +203,7 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
                 <span class={`cline${markLine === i + 1 ? " cline-fail" : ""}${pause.some((p) => i + 1 >= p.line && i + 1 <= p.endLine) ? " cline-paused" : ""}`} key={i}
                     {...(markLine === i + 1 && markTitle && markTip ? markTip(markTitle) : {})}
                     {...(lineIds ? { "data-line": String(i + 1) } : {})}>
-                    <span class="lno">{pause.some((p) => p.line === i + 1) ? <span class="cline-pause-arrow" role="img" aria-label={PAUSED_AT_LABEL} /> : null}{i + 1}</span>
+                    <span class="lno">{pause.some((p) => p.line === i + 1) ? <span class="cline-pause-arrow" role="img" aria-label={PAUSED_AT_LABEL} /> : null}{i + first}</span>
                     <span class="lcode" dangerouslySetInnerHTML={{ __html: ln || " " }} />
                     {/* The marked line's explanation FOLLOWS THE CURSOR (see cursorTip): a code line is as
                         wide as the block, so an anchored tip can sit half a panel from the pointer that

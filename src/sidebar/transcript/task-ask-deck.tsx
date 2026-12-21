@@ -8,17 +8,17 @@
 // answers for DECK_INPUT_HOLD_MS, and a press answers only the card it began on. Answers key on `task.seq`. No product
 // caller raises a task ask until the wiring PR.
 
-import { useEffect } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { rev, sessionMap } from "../store";
 import { ASK_ID } from "../../approval-key";
-import { decidedSteps, sendApproval, askKey, cursorTipPlain, CardDeck } from "../ui-kit";
+import { decidedSteps, sendApproval, askKey, cursorTipPlain, CardDeck, Code } from "../ui-kit";
 import { ApprovalRow } from "./approval-row";
 import { services } from "../services";
 import { FactList, askLines } from "./ask-card";
 import { IconWarn } from "../icons";
 import { scrollToStepSeq } from "./step-scroll";
 import {
-    TASK_ASK_HEADER, TASK_ASK_LOST, TASK_ASK_TIPS, taskAskExpiryLine, taskAskLine, taskAskSubline, taskCardLook, taskSeqOf,
+    TASK_ASK_HEADER, TASK_ASK_LOST, TASK_ASK_TIPS, taskAskCellCode, taskAskExcerpt, taskAskExpiryLine, taskAskLine, taskAskSubline, taskCardLook, taskSeqOf,
     type HeldTaskAsk,
 } from "../../task-asks";
 import { DECK_INPUT_HOLD_MS, deckAccepts, deckDue, deckOpen, deckOrder, deckTimeLeft, deckWake, type DeckFront } from "../../task-ask-deck";
@@ -172,6 +172,7 @@ function DeckCard({ a, hash, now, held }: { a: HeldTaskAsk; hash: string; now: n
             </span>
             {a.why ? <div class="appr-note" {...cursorTipPlain(a.why.detail)}><IconWarn /><span>{a.why.line}</span></div> : null}
             <FactList lines={askLines(a)} />
+            <CellExcerpt a={a} hash={hash} />
             {open && left ? <span class="task-ask-left">{left}</span> : null}
             {expiry ? <span class="task-ask-expiry">{expiry}</span> : null}
             {open
@@ -181,6 +182,22 @@ function DeckCard({ a, hash, now, held }: { a: HeldTaskAsk; hash: string; now: n
                         ? { label: `Deny the rest of step ${a.task.localStep}'s cell`, answer: () => answer(false, undefined, true) }
                         : undefined} />
                 : null}
+        </div>
+    );
+}
+
+/** The cell's code around the call a task card waits at, through the code block the step's In block uses, with the call boxed
+ *  and a button for the whole cell. Nothing when the ask has no site that holds to the step's code. DISPLAY ONLY. */
+function CellExcerpt({ a, hash }: { a: HeldTaskAsk; hash: string }) {
+    const [whole, setWhole] = useState(false);
+    const code = taskAskCellCode(sessionMap.get(hash)?.steps?.find((s) => s.step === a.task.step && s.tool === "python_exec"));
+    const ex = taskAskExcerpt(code, a.site, whole);
+    if (!ex) return null;
+    const at = (n: number): number => n - ex.first + 1;
+    return (
+        <div class="task-ask-excerpt">
+            <Code text={ex.lines.join("\n")} lang="python" first={ex.first} pause={{ line: at(ex.mark.line), col: ex.mark.col, endLine: at(ex.mark.endLine), endCol: ex.mark.endCol }} />
+            <button type="button" class="task-ask-excerpt-toggle" aria-expanded={whole} onClick={() => setWhole(!whole)}>{whole ? "Hide the whole cell" : "Show the whole cell"}</button>
         </div>
     );
 }
