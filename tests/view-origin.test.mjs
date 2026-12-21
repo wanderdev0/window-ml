@@ -28,12 +28,13 @@ const tree = () => checkTemplate(TPL).tree;
 // --- the one class function: a builtin is direct only where it says so ---
 
 test("pointerOriginClass: a builtin is direct only where its declaration says direct; exec, python_exec and the tools that return no value of a call are computed", () => {
-    for (const t of ["fetch_url", "findByText", "pageInfo", "look", "locate", "agent_api_docs", "read_pages"]) {
+    for (const t of ["fetch_url", "findByText", "pageInfo", "agent_api_docs", "read_pages"]) {
         assert.equal(pointerOriginClass(t), "direct", t);
         assert.equal(builtinTool(t).direct, true, t);
     }
     // dereference reads a pointer the run holds, whatever minted it (an exec's included): its piped pointer is not a direct call's output.
-    for (const t of ["exec", "python_exec", "dereference", "compile_view", "task", "answer", "click", "navigate", "change_setting"]) {
+    // look and locate answer a question the model wrote, so their text can be steered to any string: not a copy.
+    for (const t of ["exec", "python_exec", "dereference", "look", "locate", "compile_view", "task", "answer", "click", "navigate", "change_setting"]) {
         assert.equal(pointerOriginClass(t), "computed", t);
         assert.notEqual(builtinTool(t)?.direct, true, t);
     }

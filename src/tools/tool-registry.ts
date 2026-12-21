@@ -108,8 +108,8 @@ defineBuiltinTool({ name: "exec", factories: ["src/tools/tools.ts"], gated: true
 defineBuiltinTool({ name: "answer", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "worker", cardLine: null });
 defineBuiltinTool({ name: "dereference", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "loop", cardLine: null });
 
-defineBuiltinTool({ name: "look", factories: ["src/tools/builtin-tools.ts", "src/ml/ml-vision.ts"], gated: false, citable: true, realm: "worker", direct: true, cardLine: SHOTS });
-defineBuiltinTool({ name: "locate", factories: ["src/tools/builtin-tools.ts"], gated: false, citable: true, realm: "worker", direct: true, cardLine: SHOTS });
+defineBuiltinTool({ name: "look", factories: ["src/tools/builtin-tools.ts", "src/ml/ml-vision.ts"], gated: false, citable: true, realm: "worker", cardLine: SHOTS });
+defineBuiltinTool({ name: "locate", factories: ["src/tools/builtin-tools.ts"], gated: false, citable: true, realm: "worker", cardLine: SHOTS });
 defineBuiltinTool({ name: "click", factories: ["src/tools/builtin-tools.ts"], gated: true, citable: false, realm: "page", cardLine: CLICK_TYPE });
 defineBuiltinTool({ name: "type", factories: ["src/tools/builtin-tools.ts"], gated: true, citable: false, realm: "page", cardLine: CLICK_TYPE });
 
