@@ -1321,6 +1321,9 @@ function startResize(e: PointerEvent): void {
 // the post itself would tell it the extension is there (SITE_PRESENCE.md step 2).
 function handshake(): void {
     whenEverOpen(() => {
+        // Waking from dormant (off mode, no listing, until now): what bus.ts held before a first `present` was made
+        // while nothing was to be reported, so `gone` drops it first. Sent only here, where a message goes out anyway.
+        if (dropHeld) { dropHeld = false; toPage({ __mlSidebar: "gone" }); }
         toPage({ __mlSidebar: "present" });
         // Only the overlay has an iframe app to hand back `ready`; everywhere else the bus goes live at once. An overlay
         // whose app is already up says `ready` again too: injected.js put in after the page loaded (an origin allowed
@@ -1580,8 +1583,10 @@ function teardown(): void {
 // handshake() posts `ready` itself (no iframe app to wait for).
 let mode: DebugMode = "off";
 let started = false;   // force the first applyMode to run even when the stored mode equals the initial "off"
+let dropHeld = false;  // state: plumbing — the next handshake first tells the bus to drop its pre-present hold
 function applyMode(next: DebugMode): void {
     if (started && next === mode) return;
+    if (started && !busLive()) dropHeld = true;   // a dormant bus about to wake: see handshake()
     started = true;
     teardown();
     mode = next;
@@ -1656,6 +1661,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
         if (next !== listPageSessions && started && mode === "off") {
             if (next) {
                 listPageSessions = true;
+                dropHeld = true;   // waking from dormant: see handshake()
                 try { void chrome.runtime.sendMessage({ type: "ML_DEBUG_RESET" }).catch(() => {}); } catch { /* context gone */ }
                 handshake();
             } else {

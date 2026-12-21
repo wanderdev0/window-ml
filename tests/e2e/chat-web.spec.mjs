@@ -4631,6 +4631,33 @@ test("files panel, desktop: closed until opened, a folder lists on opening, and 
     await page.close();
 });
 
+test("files panel, grid: every tile's icon box is the same height and every name the same distance from its tile's top, whatever its thumbnail state", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    const f = (name, n, o = {}) => ({ name, size: 20000 + n * 777, mtimeMs: 1795100000000 + n * 1000, ...o });
+    // One folder holding a tile in each state: drawn (png, jpeg, webp), never asked (svg, txt, csv), refused, failed,
+    // masked, hidden, and a folder.
+    const children = [
+        f("plot.png", 0), f("photo.jpg", 1), f("icon.webp", 2), f("logo.svg", 3), f("notes.txt", 4), f("data.csv", 5),
+        f("secret.png", 6, { thumb: "refuse" }), f("broken.png", 7, { thumb: "error" }), f("[REDACTED:key].png", 8),
+        f("hidden.png", 9, { hidden: true }), { name: "plots", children: [] },
+    ];
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, [{ name: "agent", children }]]);
+    await page.locator(".chat-files-btn").click();
+    await page.getByRole("radio", { name: "Grid view" }).click();
+    await page.locator(".fp-tile", { hasText: "agent" }).first().click();
+    await expect(page.locator('.fp-tile[data-thumb="drawn"]')).toHaveCount(3);
+    const asked = async () => (await page.evaluate(() => globalThis.__chatFake.commands)).filter((c) => c.type === "files.thumbnail").length;
+    await expect.poll(asked).toBe(5);
+    const tiles = await page.locator(".fp-tile").evaluateAll((ts) => ts.map((t) => {
+        const r = t.getBoundingClientRect(), box = t.querySelector(".fp-tile-icon").getBoundingClientRect(), name = t.querySelector(".fp-name");
+        return { name: name.textContent, thumb: t.dataset.thumb, box: Math.round(box.height), nameTop: Math.round(name.getBoundingClientRect().top - r.top) };
+    }));
+    expect(tiles.map((t) => t.name).sort()).toEqual([...children.map((c) => c.name)].sort());
+    for (const t of tiles) expect(t, `${t.name} (${t.thumb})`).toMatchObject({ box: tiles[0].box, nameTop: tiles[0].nameTop });
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- the files panel's views and path bar: a tree, a list or a grid of one folder, and a bar that only navigates ---
 
 test("files panel views: the list sorts with folders first and says so in aria-sort, the grid draws kind icons, and the view survives a reload", async () => {
@@ -5703,13 +5730,13 @@ test("a detached task's ask on the chat page draws Approve and Deny and no Deny-
 // (CardDeck's head, ui-kit.tsx; sidebar.css `.task-ask-deck-head`): the second card's arrival moves nothing under the pointer.
 
 /** Raise detached task ask number `n` (1-based) on the session: the first also emits the step and result it hangs from. */
-async function raiseDeckAsk(page, n, taskId = `t${n}`) {
-    await page.evaluate(([k, n, taskId]) => {
+async function raiseDeckAsk(page, n, taskId = `t${n}`, cell = {}) {
+    await page.evaluate(([k, n, taskId, cell]) => {
         const hash = k.split(":").pop();
         const base = (m, extra) => ({ id: `${hash}-d${m}`, ts: Date.now() + m, save: true, session: { hash, turn: 1 }, ...extra });
         const now = Date.now();
         if (n === 1) {
-            globalThis.__chatFake.emit(k, base(1, { kind: "agent-step", step: 3, seq: 7, localStep: 2, tool: "python_exec", arguments: { code: "await ml.sh.run(['git', 'status'])" }, result: "detached: running as task t1", approval: "sandbox" }));
+            globalThis.__chatFake.emit(k, base(1, { kind: "agent-step", step: 3, seq: 7, localStep: 2, tool: "python_exec", arguments: { code: cell.code ?? "await ml.sh.run(['git', 'status'])" }, result: "detached: running as task t1", approval: "sandbox" }));
             globalThis.__chatFake.emit(k, base(2, { kind: "agent-result", summary: "started it", steps: 3, hitCap: false }));
         }
         globalThis.__chatFake.emit(k, base(10 + n, { kind: "agent-task-ask", ask: {
@@ -5719,8 +5746,9 @@ async function raiseDeckAsk(page, n, taskId = `t${n}`) {
                 effects: "unknown", described: false, why: ["the program's version was not reported"], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox",
             }, state: "pending", raisedAt: now + n,
             task: { id: taskId, step: 3, localStep: 2, seq: 6 + n, detachedAt: now - 60_000 }, expiresAt: now + 300_000,
+            ...(cell.site ? { site: cell.site } : {}),
         } }));
-    }, [WAITING, n, taskId]);
+    }, [WAITING, n, taskId, cell]);
 }
 /** The shown card's top edge and its Approve button's box, the two things that must not move when the count appears. */
 async function deckGeometry(page) {
@@ -5872,7 +5900,16 @@ for (const calm of [true, false]) {
         await expect(row.locator(".stedits-head")).toHaveText("edited 1 file");
         await row.locator(".stedits-head").click();
         await expect(row.locator(".stedits-path")).toHaveText(["agent/fares.csv"]);
-        await expect(row).toContainText("TP,112");
+        // A CSV draws as its grid of records first (csv-renderer.tsx); the calm view hides the switch, the full view's
+        // raw half is the line rows.
+        await expect(row.locator(".r-df-table tbody tr").nth(1).locator("td")).toHaveText(["+2", "TP", "112"]);
+        const toggle = row.locator(".rr-toggle");
+        if (calm) await expect(toggle).toBeHidden();
+        else {
+            await toggle.getByRole("button", { name: "raw", exact: true }).click();
+            await expect(row.locator(".r-df-table")).toHaveCount(0);
+            await expect(row).toContainText("TP,112");
+        }
         await page.close();
         expect(errors).toEqual([]);
     });
@@ -5887,3 +5924,26 @@ for (const calm of [true, false]) {
         expect(errors).toEqual([]);
     });
 }
+
+// --- a detached task's ask on the chat page draws the cell's code around the call ---
+
+test("a detached task's ask that carries a site draws the excerpt with the call marked, and the toggle shows and hides the whole cell", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    const call = "ml.sh.run(['git', 'status'])";
+    const code = ["import os", "a = 1", "b = 2", `r = await ${call}`, "c = 3", "d = 4", "print(r)"].join("\n");
+    await raiseDeckAsk(page, 1, "t1", { code, site: { line: 4, col: 10, endLine: 4, endCol: 10 + call.length } });
+    const excerpt = page.locator(".task-ask-deck .task-ask-card .task-ask-excerpt");
+    await expect(excerpt).toHaveCount(1);
+    await expect.poll(() => excerpt.locator(".site-box").evaluateAll((els) => els.map((e) => e.textContent).join(""))).toBe(call);
+    await expect(excerpt.locator(".cline")).toHaveCount(5);
+    await expect(excerpt.getByText("import os")).toHaveCount(0);
+    const toggle = page.locator(".task-ask-card").getByRole("button", { name: "Show the whole cell", exact: true });
+    await toggle.click();
+    await expect(excerpt.locator(".cline")).toHaveCount(7);
+    await expect(excerpt.getByText("import os")).toHaveCount(1);
+    await expect.poll(() => excerpt.locator(".site-box").evaluateAll((els) => els.map((e) => e.textContent).join(""))).toBe(call);
+    await page.locator(".task-ask-card").getByRole("button", { name: "Hide the whole cell", exact: true }).click();
+    await expect(excerpt.locator(".cline")).toHaveCount(5);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});

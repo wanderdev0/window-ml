@@ -15,6 +15,7 @@ import { capTitle } from "../session/session-title";
 import { b64Bytes, checkFilesField, frameFiles, isPdfFile, type FramedFile } from "../attached-files";
 import type { SentFile } from "../contract/contract-run";
 import { holds } from "./grants";
+import { fakePng } from "./fake-png";
 
 interface Logged { cursor: number; event: MlDebugEvent }
 interface Held {
@@ -78,6 +79,8 @@ let nextFakeTabId = 90;
 /** One node of the scriptable `/files/` tree `files.list` answers from: a folder holds `children`, a file does not. */
 export interface FakeFsNode extends Omit<FileListEntry, "kind" | "size" | "mtimeMs" | "hidden" | "readonly"> {
     children?: FakeFsNode[];
+    /** how `files.thumbnail` answers for this file: `refuse` is `forbidden`, `error` a failure; absent, an image by its extension is drawn */
+    thumb?: "refuse" | "error";
     size?: number;
     mtimeMs?: number;
     hidden?: boolean;
@@ -140,6 +143,13 @@ export class FakeHost implements SessionHost {
     filesCountsAgent = true;
     /** does it list files at all? Off, `files.list` is `unsupported` */
     filesListed = true;
+    /** does it draw thumbnails (`files.thumbnail`)? Off, the command is `unsupported`; the capability is the runtime's own flag */
+    filesThumbnails = true;
+    /** how many `files.thumbnail` commands are unanswered now, and the most there were at once: what a grid's window of four is checked against */
+    thumbsOut = 0;
+    thumbsMaxOut = 0;
+    /** how long a `files.thumbnail` takes to answer, in ms (0: as any command) */
+    thumbDelayMs = 0;
     /** does it list as for this browser's own pages (`detail`: stored names, deciding rules)? Off, as for a hub client */
     filesDetail = true;
     /** does a listing of `attached/` carry a one-file handle folder's file as `only`? Off, as a runtime from before it */
@@ -185,9 +195,12 @@ export class FakeHost implements SessionHost {
 
     constructor(opts: { self?: Principal; runtimes: RuntimeInfo[]; sessions?: { summary: SessionSummary; events?: MlDebugEvent[] }[]; archived?: { summary: SessionSummary; events?: MlDebugEvent[] }[]; latencyMs?: number; streamMs?: number;
         /** runtimes to report as this client's own (`isLocal`), as a page that hosts a runtime would */
-        local?: RuntimeId[] }) {
+        local?: RuntimeId[];
+        /** whether the runtimes list `fileThumbnails` and draw them (default true); false removes the capability and answers `files.thumbnail` as unsupported */
+        thumbnails?: boolean }) {
         this.self = opts.self ?? { id: "fake-device", kind: "device", name: "This device" };
-        this._runtimes = opts.runtimes;
+        this.filesThumbnails = opts.thumbnails !== false;
+        this._runtimes = opts.runtimes.map((r) => this.withThumbs(r));
         this.latencyMs = opts.latencyMs ?? 0;
         this.streamMs = opts.streamMs ?? 0;
         this.local = new Set(opts.local ?? []);
@@ -264,7 +277,7 @@ export class FakeHost implements SessionHost {
 
     /** Replace a runtime's info (online, grants, capabilities…). */
     setRuntime(id: RuntimeId, patch: Partial<RuntimeInfo>): void {
-        this._runtimes = this._runtimes.map((r) => (r.id === id ? { ...r, ...patch } : r));
+        this._runtimes = this._runtimes.map((r) => (r.id === id ? this.withThumbs({ ...r, ...patch }) : r));
         const list = this._runtimes;
         for (const l of this.runtimeL) this.later(() => l(list));
     }
@@ -274,6 +287,32 @@ export class FakeHost implements SessionHost {
         this._runtimes = this._runtimes.filter((r) => r.id !== id);
         const list = this._runtimes;
         for (const l of this.runtimeL) this.later(() => l(list));
+    }
+
+    /** A runtime as this fake reports it: its own capabilities, less `fileThumbnails` when the fake was built without thumbnails. */
+    private withThumbs(r: RuntimeInfo): RuntimeInfo {
+        if (this.filesThumbnails) return r;
+        const { fileThumbnails: _drop, ...caps } = r.capabilities;
+        return { ...r, capabilities: caps };
+    }
+
+    private heldThumbs: { release: () => void }[] | null = null;
+    private thumbHolds = 0;
+
+    /** Hold every `files.thumbnail` answer from now on, in order; the returned function releases them. For a test that has
+     *  to see a request in flight while the listing changes. */
+    holdThumbnails(): () => void {
+        this.thumbHolds++;
+        this.heldThumbs ??= [];
+        let done = false;
+        return () => {
+            if (done) return;
+            done = true;
+            if (--this.thumbHolds > 0) return;
+            const q = this.heldThumbs ?? [];
+            this.heldThumbs = null;
+            for (const h of q) h.release();
+        };
     }
 
     /** Add (or replace) a session and its history. */
@@ -317,6 +356,40 @@ export class FakeHost implements SessionHost {
     filesChanged(key: SessionKey, dirs?: string[]): void {
         const m: SessionStreamMessage = { type: "files-changed", session: parseSessionKey(key)!, ...(dirs ? { dirs } : {}) };
         this.inject(key, m);
+    }
+
+    /** `files.thumbnail`: a small PNG drawn from the file's name, with the refusals the real command gives for a hidden file,
+     *  a folder, a missing path and a kind it draws nothing for. */
+    private thumbnail(key: SessionKey | undefined, c: Extract<Command, { type: "files.thumbnail" }>): CommandResult<"files.thumbnail"> {
+        const bad = (code: "invalid" | "not-found" | "unsupported" | "forbidden", message: string) => ({ ok: false as const, error: { code, message } });
+        if (!this.filesThumbnails) return bad("unsupported", "this runtime draws no thumbnails");
+        if (c.mount && c.mount !== "files") return bad("unsupported", "the only mount with thumbnails is files");
+        let level: FakeFsNode[] | undefined = (key && this.filesOf.get(key)) || DEMO_FILES;
+        let node: FakeFsNode | undefined;
+        const stored: string[] = [];
+        for (const part of c.path.split("/").filter(Boolean)) {
+            if (!level) return bad("not-found", "no such file");
+            if (level.filter((n) => n.name === part).length > 1) return bad("invalid", "this file cannot be read: its name is shared by two entries");
+            node = level.find((n) => n.name === part);
+            if (!node) return bad("not-found", "no such file");
+            stored.push(node.realName ?? node.name);
+            if (node.hidden || this.ruleFor(key, stored.join("/"))?.effect === "hide") return bad("forbidden", "this file is hidden");
+            level = node.children;
+        }
+        if (!node || node.children) return bad("invalid", "not a file");
+        if (node.thumb === "refuse") return bad("forbidden", "this file is hidden");
+        if (node.thumb === "error") return { ok: false, error: { code: "failed", message: "the image could not be drawn" } };
+        const ext = node.name.slice(node.name.lastIndexOf(".") + 1).toLowerCase();
+        if (!["png", "jpg", "jpeg", "gif", "webp", "bmp"].includes(ext)) return bad("unsupported", "no thumbnail for this kind of file");
+        let h = 0;
+        for (const ch of node.name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+        const hue = (n: number): [number, number, number] => [90 + ((h >> n) & 127), 110 + ((h >> (n + 3)) & 105), 130 + ((h >> (n + 5)) & 100)];
+        const landscape = (h & 1) === 0;
+        const w = landscape ? 96 : 54, ht = landscape ? 54 : 96;
+        return { ok: true, data: {
+            image: fakePng(w, ht, hue(0), hue(8)), width: w, height: ht,
+            source: { width: w * 42, height: ht * 42, format: "png" }, size: node.size ?? 0, mtimeMs: node.mtimeMs ?? DEMO_MTIME,
+        } };
     }
 
     private listFiles(key: SessionKey | undefined, c: Extract<Command, { type: "files.list" }>): CommandResult<"files.list"> {
@@ -456,6 +529,15 @@ export class FakeHost implements SessionHost {
 
     async send<C extends Command>(command: C, opts?: { signal?: AbortSignal }): Promise<CommandResult<C["type"]>> {
         this.commands.push(command);
+        if (command.type === "files.thumbnail") {
+            this.thumbsMaxOut = Math.max(this.thumbsMaxOut, ++this.thumbsOut);
+            try {
+                await new Promise<void>((r) => this.later(r));
+                if (this.thumbDelayMs > 0) await new Promise<void>((r) => setTimeout(r, this.thumbDelayMs));
+                if (this.heldThumbs) await new Promise<void>((release) => this.heldThumbs!.push({ release }));
+            } finally { this.thumbsOut--; }
+            return this.answer(command) as CommandResult<C["type"]>;
+        }
         await new Promise<void>((r) => this.later(r));
         if (opts?.signal?.aborted) return { ok: false, error: { code: "aborted", message: "" } };
         return this.answer(command) as CommandResult<C["type"]>;
@@ -505,6 +587,8 @@ export class FakeHost implements SessionHost {
         switch (c.type) {
             case "files.list":
                 return this.listFiles(key, c);
+            case "files.thumbnail":
+                return this.thumbnail(key, c);
             case "policy.files":
                 return this.policyFiles(key, c);
             case "side.call":

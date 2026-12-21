@@ -20,7 +20,7 @@
 import type { EffectsData, Placement } from "../effects";
 import type { ApprovalDecision, AskState, StepAsk } from "../contract";
 export type { AskState, StepAsk };
-import { pendingApprovals, type PendingApprovalDescriptor } from "./sw-consent";
+import { pendingApprovals, rejudgeApproval, type PendingApprovalDescriptor } from "./sw-consent";
 import type { PolicyConsumer } from "./sw-policies";
 import { recordRunLog, runLog } from "./sw-run-log";
 import { flatDetail } from "../log/run-log";
@@ -93,6 +93,7 @@ const runs = new Map<string, AskRun>();   // state: plumbing — the runs a turn
 const enders = new Map<string, (state: "ended", note: string) => void>();   // state: plumbing — how each pending ask is ended without the person, by its key
 const asksByStep = new Map<string, StepAsk[]>();   // state: plumbing — each running step's asks, history included, so a re-emit carries them all; pending ones are `run.approvals`, and the history is on the step event
 const limitLogged = new Set<string>();   // state: plumbing — each step (`runId:seq`) whose refusal past MAX_ASKS_PER_STEP is already in the run log: a script past the cap writes one record, not one per call
+const movers = new Map<string, (taskId: string) => boolean>();   // state: plumbing — how each waiting step ask moves to its cell's task at the detach ({@link moveStepAsks}), by its key; dies with the ask
 const rawFacts = new WeakMap<StepAsk, Record<string, unknown>>();   // state: plumbing — a waiting ask's facts before the stored scrub, for the live card; deleted when it settles
 
 /** What an ask keeps when the stored scrub itself failed: no fact at all. */
@@ -152,6 +153,7 @@ export function hostAsks(run: AskRun): () => void {
     return () => {
         if (runs.get(run.runId) === run) runs.delete(run.runId);
         for (const [key, end] of [...enders]) if (key.startsWith(`${run.runId}:`)) end("ended", "the run's turn ended before anyone answered");
+        for (const k of [...movers.keys()]) if (k.startsWith(`${run.runId}:`)) movers.delete(k);
         for (const k of [...asksByStep.keys()]) if (k.startsWith(`${run.runId}:`)) asksByStep.delete(k);
         for (const k of [...limitLogged]) if (k.startsWith(`${run.runId}:`)) limitLogged.delete(k);
     };
@@ -191,6 +193,28 @@ export type AskRequest = { kind: string; placement?: Placement; why?: import("..
     | { consumer: PolicyConsumer; facts: Record<string, unknown> & { effects: EffectsData } }
     | { consumer?: undefined; facts: Record<string, unknown> }
 );
+
+/**
+ * Hand every ask still waiting on step `seq` to the task its cell detached as, in the order they were raised, before the
+ * step's DONE (ASYNC_CALLS.md, "What a detached cell can still ask for", (A)). Each keeps its id, key and waiting call;
+ * the step's copy settles `moved`. One that cannot move (the run hosts no task asks, the move failed) stays with the step.
+ * Never throws: the detach goes on either way.
+ * @param runId the run
+ * @param seq the step's OFFSET seq, as the task row keeps it
+ * @param taskId the task's id, from detachTask
+ * @returns how many moved or were settled at the move
+ */
+export function moveStepAsks(runId: string, seq: number, taskId: string): number {
+    let n = 0;
+    for (const e of [...(asksByStep.get(`${runId}:${seq}`) ?? [])]) {
+        if (e.state !== "pending") continue;
+        try { if (movers.get(`${runId}:${seq}#${e.id}`)?.(taskId)) n++; } catch { /* it stays with the step */ }
+    }
+    return n;
+}
+
+/** What a move learns from {@link raiseTaskKept} while it runs synchronously: settled at once, or a failed first event. */
+interface MoveOut { sync: boolean; settled?: AskOutcome; failed?: true }
 
 /** Why a step ask ends with no answer when no step of its run runs under its seq: at its raise, or at a late approve. */
 export const STEP_NOT_RUNNING = "no step of this run is running under that seq";
@@ -270,6 +294,7 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
             clearTimeout(timer);
             run.signal.removeEventListener("abort", onAbort);
             enders.delete(key);
+            movers.delete(key);
             if (pendingApprovals.get(key)?.descriptor === descriptor) pendingApprovals.delete(key);
             // The note is the person's words or ours, the policy's label the person's: the event keeps both through the
             // same scrub as the facts.
@@ -282,6 +307,43 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
             : setTimeout(() => finish("timeout", "nobody answered in time"), wait);
         run.signal.addEventListener("abort", onAbort);
         enders.set(key, finish);
+        // The detach of this step's cell hands the ask to its task: the same id, key and waiting call (ASYNC_CALLS.md,
+        // "What a detached cell can still ask for", (A)). False: it stays with the step, never in both places.
+        movers.set(key, (taskId) => {
+            if (done) return false;
+            const mine = pendingApprovals.get(key);
+            if (!mine || mine.descriptor !== descriptor) return false;
+            // The decision order first, while the step still runs: a policy that now decides it answers it here, no card.
+            // Facts a policy cannot read (a judge that throws) are left to the person, as no policy deciding them is.
+            let ruled = false;
+            try { ruled = rejudgeApproval(key); } catch { ruled = false; }
+            if (ruled) return true;
+            const out: MoveOut = { sync: true };
+            let moved: Promise<AskOutcome> | null;
+            try { moved = raiseTaskKept(runId, seq, ask, { id: taskId, arrivedAt: raisedAt }, facts, entry.facts, entry.why, { id, raisedAt, out }); } catch { moved = null; }
+            out.sync = false;
+            if (!moved || out.failed) {
+                if (pendingApprovals.get(key) !== mine) pendingApprovals.set(key, mine);
+                return false;
+            }
+            done = true;
+            clearTimeout(timer);
+            run.signal.removeEventListener("abort", onAbort);
+            enders.delete(key);
+            movers.delete(key);
+            // Settled at the move, no task gate took the key: the step's own gate goes, or it waits on with nothing behind it.
+            if (pendingApprovals.get(key) === mine) pendingApprovals.delete(key);
+            rawFacts.delete(entry);
+            // Settled at the move (on_ask refuse, the run's waiting asks, its five minutes): the step's copy says how.
+            const now = out.settled;
+            entry.state = now ? now.state : "moved";
+            entry.answeredAt = Date.now();
+            if (now?.note) entry.note = now.note;
+            run.emit(seq, list.map((a) => ({ ...a })), liveCopies(list));
+            recordRunLog(runId, { ...(now ? { level: "warn" as const } : {}), subsystem: "consent", kind: "ask", reason: entry.state, ms: entry.answeredAt - raisedAt, detail: { kind: entry.kind, seq, task: taskId } });
+            void moved.then(resolve);
+            return true;
+        });
         // `arguments` is what a reader of the pending gates gets (`run.approvals`, which the model may read, and the
         // external approver, whose list puts it in `facts` too: externalApprovals): the kept copy. `facts` is what a
         // policy judges: the raw copy, in this worker only.
@@ -413,7 +475,7 @@ export function hostTaskAsks(run: TaskAskRun): () => void {
 function raiseTaskAsk(runId: string, seq: number, ask: AskRequest, task: { id: string; arrivedAt: number }): Promise<AskOutcome> {
     const facts = plainCopy(ask.facts);
     return withKept(taskRuns.get(runId), { facts, why: ask.why ? { ...ask.why } : undefined }, { facts: FACTS_WITHHELD, why: undefined },
-        (k) => raiseTaskKept(runId, seq, ask, { id: String(task.id), arrivedAt: task.arrivedAt }, facts, k.facts, k.why)) as Promise<AskOutcome>;
+        (k) => raiseTaskKept(runId, seq, ask, { id: String(task.id), arrivedAt: task.arrivedAt }, facts, k.facts, k.why)!) as Promise<AskOutcome>;
 }
 
 /** The `refused` causes a no-card task-ask refusal records, each the StepAsk's own `refused` value, verbatim. */
@@ -440,17 +502,19 @@ export function taskAskLogOf(state: string, refused: unknown): { kind: "task-ask
  * @param kept the facts as the event keeps them
  * @param why why it asks, as kept
  */
-function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: string; arrivedAt: number }, facts: Record<string, unknown>, kept: Record<string, unknown>, why: AskRequest["why"]): Promise<AskOutcome> {
-    const raisedAt = Date.now();
+function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: string; arrivedAt: number }, facts: Record<string, unknown>, kept: Record<string, unknown>, why: AskRequest["why"],
+    moving?: { id: string; raisedAt: number; out: MoveOut }): Promise<AskOutcome> | null {
+    const raisedAt = moving?.raisedAt ?? Date.now();
     const run = taskRuns.get(runId);
     const ended = (state: AskOutcome["state"], note: string): AskOutcome => ({ allowed: false, state, note, raisedAt, answeredAt: raisedAt, waitedMs: 0 });
-    if (!run) return Promise.resolve(ended("ended", "the run is not running here"));
+    // A move the task cannot host leaves the ask with its step.
+    if (!run) return moving ? null : Promise.resolve(ended("ended", "the run is not running here"));
     // A stored ask read back and not swept yet is settled first, at once and in the same turn as the row is looked up, so
     // a new card never takes its place on the row. The call waits for nothing: no read, no sandbox, no sweep in flight. A
     // task whose row is not read yet has no row here: its call settles ended below, and its stored ask is the sweep's.
     if (storedTaskAsksLeft(runId)) settleStored(runId, takeReadTaskAsks(runId));
     const row = taskRowsOf(runId).find((r) => r.id === task.id);
-    if (!row || row.status !== "running") return Promise.resolve(ended("ended", "the run is not running here"));
+    if (!row || row.status !== "running" || (moving && row.step !== seq)) return moving ? null : Promise.resolve(ended("ended", "the run is not running here"));
     // The ask is keyed, logged and answered under the seq the task was detached in, as its row keeps it: a task is the one
     // call of one step, and the row is the worker's own record of which, where the caller's seq is only what it passed.
     seq = row.step ?? seq;
@@ -461,9 +525,14 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     // An earlier worker's Deny the rest comes back from the row.
     const st = taskStates.get(stateKey) ?? taskStates.set(stateKey, { showing: false, queue: [], rest: row.rest === true, count: 0 }).get(stateKey)!;
     // Its end was decided before the table says so (a result being scrubbed, a cancel in flight): it is not running.
-    if (st.ended || taskEndDecided(runId, task.id)) return Promise.resolve(ended("ended", "the run is not running here"));
-    if (!run.unattended && st.count >= MAX_ASKS_PER_STEP) return Promise.resolve(pastLimit(run, st, runId, seq, task.id, ask.kind, raisedAt));
-    const id = `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
+    if (st.ended || taskEndDecided(runId, task.id)) return moving ? null : Promise.resolve(ended("ended", "the run is not running here"));
+    if (!run.unattended && st.count >= MAX_ASKS_PER_STEP) {
+        const past = pastLimit(run, st, runId, seq, task.id, ask.kind, raisedAt);
+        if (moving?.out.sync) moving.out.settled = past;
+        return Promise.resolve(past);
+    }
+    // A moved ask keeps its step's id, so the step card's answer and the deck card's resolve one gate.
+    const id = moving?.id ?? `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
     const step = row.stepNo ?? seq;
     // Where the cell paused, kept only when it is a call of the asking member in the cell code THIS task's row keeps. Display only.
     // None for a cell holding a registered value, or while the registry is cold: the offsets are the raw cell's, and the copy
@@ -485,7 +554,9 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
         const log = taskAskLogOf(state, entry.refused);
         recordRunLog(runId, { ...(state === "allowed" ? {} : { level: "warn" as const }), subsystem: "consent", kind: log.kind, reason: log.reason, ms: entry.answeredAt - raisedAt,
             detail: log.kind === "task-ask-refused" ? { kind: entry.kind, seq, cause: log.cause } : { kind: entry.kind, seq } });
-        return { allowed: state === "allowed", state, ...(entry.note ? { note: entry.note } : {}), raisedAt, answeredAt: entry.answeredAt, waitedMs: entry.answeredAt - raisedAt, askId: entry.id };
+        const outcome: AskOutcome = { allowed: state === "allowed", state, ...(entry.note ? { note: entry.note } : {}), raisedAt, answeredAt: entry.answeredAt, waitedMs: entry.answeredAt - raisedAt, askId: entry.id };
+        if (moving?.out.sync) moving.out.settled = outcome;
+        return outcome;
     };
     /** Settled with no card: one event, never pending. */
     const bornSettled = (state: AskOutcome["state"], note: string, refused?: StepAsk["refused"], taskEnd?: TaskEndKind): AskOutcome => {
@@ -553,7 +624,20 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
                     finish("denied", o.feedback, o.rest === true && o.source === "user", undefined, answeringPolicy(o));
                 },
             });
-            emit();
+            if (moving?.out.sync) {
+                // A move whose first event fails is undone here: the ask stays with its step, its one gate the step's.
+                try { emit(); } catch {
+                    clearTimeout(timer);
+                    taskEnders.delete(key);
+                    if (st.ender === ender) st.ender = undefined;
+                    if (pendingApprovals.get(key)?.descriptor === descriptor) pendingApprovals.delete(key);
+                    rawFacts.delete(entry);
+                    st.showing = false;
+                    st.count--;
+                    moving.out.failed = true;
+                    return;
+                }
+            } else emit();
             // The row keeps what the event keeps of it, so a worker that dies before it settles leaves it to the sweep.
             noteTaskAsk(runId, task.id, { askWaiting: { ...entry } });
         };

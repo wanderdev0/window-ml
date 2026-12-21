@@ -35,13 +35,14 @@ export const DATA_URL = "https://data.example/report.csv";
  *   `onStep(bg, event)` sees each step event on the run's tab (a nested ask arrives this way); `beforeModel(n, bg)` is
  *   awaited before the model's `n`th answer (from 0), so the turn stays live while it runs; `respond(fetchCall)` answers
  *   a fetch first when it returns a response (a server's tool endpoints); `openTabs` is the browser's tab list, which a
- *   row may empty to close the run's tab; `keep` saves the session, so a second worker over the same `idb` lists it;
+ *   row may empty to close the run's tab; `keep` saves the session, so a second worker over the same `idb` lists it; `onDebuggerCommand(method, params)` scripts the
+ *   debugger (an isolated exec held on its `Runtime.evaluate`);
  *   `approveRun` a start approval record (sw-start-approval.ts `StartApproval`) for the run, whose id the worker then mints
  *   as `"5a" x 16` (`APPROVED_RUN_ID`), so the run is one a site started and `dropRevoked` can reach it
  * @returns the worker, the PY_RUN messages, the tool results the model was last handed, every model call's messages in
  *   order (`asked`), and the run's hash
  */
-export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n", bodies = {}, mode = "readonly", url = DATA_URL, siteGate = true, calls: script, local, store = false, budgetMB, idb, pageAnswer, configExtra = {}, onNative, onStep, dialectInside, onPyDelete, files, onEvent, beforeModel, respond, openTabs = [SITE], keep = false, pyAnswer, holdGates, approveRun } = {}) {
+export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n", bodies = {}, mode = "readonly", url = DATA_URL, siteGate = true, calls: script, local, store = false, budgetMB, idb, pageAnswer, configExtra = {}, onNative, onStep, dialectInside, onPyDelete, files, onEvent, beforeModel, respond, openTabs = [SITE], keep = false, pyAnswer, onDebuggerCommand, holdGates, approveRun } = {}) {
     let turns = 0;
     const pyRuns = [];
     const calls = script ?? [
@@ -54,6 +55,7 @@ export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n
         ...(approveRun ? { session: { ml_start_approved: { [approveRun.runId]: approveRun } } } : {}),
         config: { ...config, ...(budgetMB == null ? {} : { valueStoreBudgetMB: budgetMB }), ...configExtra }, siteGate, openTabs, local,
         ...(onNative ? { onNative } : {}),
+        ...(onDebuggerCommand ? { onDebuggerCommand } : {}),
         ...(dialectInside ? { dialectInside } : {}),
         ...(onPyDelete ? { onPyDelete } : {}),
         ...(store || idb ? { indexedDB: idb ?? new IDBFactory() } : {}),

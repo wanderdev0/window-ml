@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+const V = { cls: "verbatim" };   // a direct tool call's output: these rows draw the template, the class is view-origin.test.mjs's
 const { checkTemplate } = await import("../src/view/view-compile.ts");
 const { checkAgainst } = await import("../src/view/view-value.ts");
 const { renderView } = await import("../src/view/view-render.ts");
@@ -149,7 +150,7 @@ test("the reference render draws what tsc's emit draws, over a seeded corpus, bu
         assert.deepEqual(l1.errors, [], `case ${i}: the generator writes admitted templates\n${c.src}`);
         const l2 = checkAgainst(l1, c.value);
         assert.deepEqual(l2.errors, [], `case ${i}: level 2 accepts the generated value\n${c.src}\n${JSON.stringify(c.value)}`);
-        const ours = oursForm(renderView(l1.tree, c.value), seen);
+        const ours = oursForm(renderView(l1.tree, c.value, V), seen);
         assert.deepEqual(ours, reactForm(theirs[i]), `case ${i}\n${c.src}\n${JSON.stringify(c.value)}`);
         seen.compared++;
         seen.items += c.value.items.length;
@@ -160,7 +161,7 @@ test("the reference render draws what tsc's emit draws, over a seeded corpus, bu
 });
 
 test("the two departures, stated once each: null and booleans draw their JSON text; ABSENT draws the marker", () => {
-    const one = (src, value) => { const l1 = checkTemplate(src); assert.deepEqual(checkAgainst(l1, value).errors, []); return renderView(l1.tree, value); };
+    const one = (src, value) => { const l1 = checkTemplate(src); assert.deepEqual(checkAgainst(l1, value).errors, []); return renderView(l1.tree, value, V); };
     const d = one("({ data }) => <Text>{data.a} {data.b} {data.c?.x} {data.n}</Text>", { a: null, b: false, n: 19.5 });
     assert.deepEqual(d.children.filter(c => c.cls !== "literal").map(c => [c.cls, c.text ?? null]),
         [["verbatim", "null"], ["verbatim", "false"], ["absent", null], ["verbatim", "19.5"]]);
@@ -169,7 +170,7 @@ test("the two departures, stated once each: null and booleans draw their JSON te
 });
 
 test("an inline link keeps the JSX whitespace around it: on one line the spaces are drawn, across lines they are not", () => {
-    const one = (src) => { const l1 = checkTemplate(src); assert.deepEqual(l1.errors, [], src); return renderView(l1.tree, { u: "https://a.example/", n: 3 }); };
+    const one = (src) => { const l1 = checkTemplate(src); assert.deepEqual(l1.errors, [], src); return renderView(l1.tree, { u: "https://a.example/", n: 3 }, V); };
     const flat = (d) => d.children.map(c => "name" in c ? `<${c.name} ${c.attrs.href.text}>${flat(c)}</${c.name}>` : c.text).join("|");
     assert.equal(flat(one("({ data }) => <Text>at <Link href={data.u}>{data.n}</Link> now</Text>")), "at |<Link https://a.example/>3</Link>| now");
     assert.equal(flat(one("({ data }) => <Text>\n  at\n  <Link href={data.u}>here</Link>\n  now\n</Text>")), "at|<Link https://a.example/>here</Link>|now");
@@ -181,7 +182,7 @@ test("an inline link keeps the JSX whitespace around it: on one line the spaces 
 
 test("a fragment draws as a Stack at the root, and its children stand in place when it is nested", () => {
     const shape = (d) => "name" in d ? `${d.name}[${d.children.map(shape).join(",")}]` : d.text ?? d.cls;
-    const one = (src) => { const l1 = checkTemplate(src); assert.deepEqual(checkAgainst(l1, { n: 1 }).errors, [], src); return shape(renderView(l1.tree, { n: 1 })); };
+    const one = (src) => { const l1 = checkTemplate(src); assert.deepEqual(checkAgainst(l1, { n: 1 }).errors, [], src); return shape(renderView(l1.tree, { n: 1 }, V)); };
     assert.equal(one("({ data }) => <><Text>a</Text><Text>{data.n}</Text></>"), "Stack[Text[a],Text[1]]");
     assert.equal(one("({ data }) => <Stack><><Text>a</Text><Text>b</Text></></Stack>"), "Stack[Text[a],Text[b]]");
     assert.equal(one("({ data }) => <><Text>a</Text><><Text>b</Text></></>"), "Stack[Text[a],Text[b]]");

@@ -14,6 +14,7 @@
 // terminate; no pause → our script was idle at an await. Unarmed, nothing is ever sent: a terminate that is not answered
 // lands on the next script on the thread, whoever's it is. Every verdict also refuses the script's further `ml.*` calls.
 
+import { moveStepAsks } from "./sw-asks";
 import { detachTask, firstLine, TASK_AWAIT_MAX_MS, type TaskExecutor, type TaskOutcome } from "./sw-tasks";
 import { CDP_EXEC_CAP_MS, ensureDebuggerAttached, holdDebugger, touchDebugger } from "./sw-cdp";
 import { recordRunLog } from "./sw-run-log";
@@ -424,6 +425,8 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
             };
             // Through the debugger the cancel ends the script; in the userScripts world it only stops the run waiting (rule 3).
             const id = detachTask(o.runId, { tool: "exec", startedMs: t0, leaseMs, expectMs: o.expectMs, ...(o.code !== undefined ? { what: firstLine(o.code) || "exec" } : {}), ...(o.seq !== undefined ? { step: o.seq } : {}), stopCost: o.how === "cdp" ? "kills-process" : "stops-waiting", exec });
+            // What the cell is waiting on the person for goes on waiting as the task's, before the step's DONE.
+            if (o.seq !== undefined) moveStepAsks(o.runId, o.seq, id);
             o.onDetach?.(id);
             capTimer = setTimeout(() => void cancelOnce("cap"), Math.max(0, EXEC_DETACHED_MAX_MS - (Date.now() - t0)));
             const armedNow = arm ? await Promise.race([arm.armed, sleep(EXEC_ARM_MS, false)]) : false;

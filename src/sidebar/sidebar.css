@@ -1549,6 +1549,18 @@ html[data-calm] .appr-note svg { color: inherit; }
 .stedits-path { font-family: var(--mono, ui-monospace, monospace); overflow-wrap: anywhere; }
 .stedits-note { color: var(--fg-faint); }
 .stedits-diff { margin: 4px 0 0; max-height: 24em; overflow: auto; }
+/* A file whose type draws a view (csv-renderer.tsx): the grid of removed, added and replaced records, inside the table
+   view's own `.r-df-scroll > .r-df-table` markup; the row's sign and the cells that differ in a replaced pair. */
+.stedits-view { margin: 4px 0 0; max-height: 24em; overflow: auto; }
+/* The rendered|raw switch sits at the right end of the file's name line. */
+.stedits-name .rr-toggle { margin: 0 0 0 auto; align-self: center; }
+.r-df-table.csvr tr.csvr-del td { background: color-mix(in srgb, var(--err) 10%, transparent); }
+.r-df-table.csvr tr.csvr-add td { background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.r-df-table.csvr tr.csvr-del td.csvr-cell-diff { background: color-mix(in srgb, var(--err) 26%, transparent); }
+.r-df-table.csvr tr.csvr-add td.csvr-cell-diff { background: color-mix(in srgb, var(--ok) 26%, transparent); }
+.r-df-table.csvr tr.csvr-same td { color: var(--fg-dim); }
+.r-df-table.csvr tr.csvr-gap td { color: var(--fg-faint); font-style: italic; }
+.r-df-table.csvr td.r-df-idx { color: var(--fg-faint); font-variant-numeric: tabular-nums; }
 /* The opened row's choice between every file as a list and one file at a time as cards (a CardDeck), shown with two
    files or more. */
 .stedits-mode { display: inline-flex; align-self: flex-start; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
@@ -3468,6 +3480,12 @@ html[data-focus] .action-verb { font-weight: 500; }
 .view-drawn .view-list { margin: 0; padding-left: 1.2em; }
 .view-drawn .view-v { border-bottom: 1px dashed var(--cite); background: color-mix(in srgb, var(--cite) 12%, transparent); padding: 0 2px; border-radius: 3px; }
 .view-drawn .view-href-v { text-decoration-style: dashed; text-decoration-color: var(--cite); }
+/* A value the run's code made (COMPUTED, a channel of its own): a dotted underline in the warning hue over no tint, so it
+   cannot be read as the dashed, tinted copied mark above. */
+.view-drawn .view-c { border-bottom: 2px dotted var(--warn); padding: 0 2px; cursor: help; }
+.view-drawn .view-c[role="button"] { cursor: pointer; }
+.view-drawn .view-href-c { text-decoration-style: dotted; text-decoration-color: var(--warn); }
+.view-computed-code { margin: 4px 0 0; max-height: 12em; overflow: auto; white-space: pre-wrap; font-size: 11px; }
 .view-drawn .view-absent, .view-drawn .view-capped { color: var(--fg-dim); font-style: italic; }
 .view-frame { margin-top: 4px; font-size: 11px; color: var(--fg-faint); }
 /* The model's caption → a small caption under a block citation (the "reps"/"regions"/"totals & breakdown" labels). */
@@ -3592,6 +3610,10 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 8px); right: .7em; }
 }
 @media (prefers-reduced-motion: reduce) { .task-ask-card { animation: none; } }
 /* A task card's subline (which step detached the cell, and when), its time left and its expiry line. */
+/* A task card's excerpt of the cell around the call it waits at: the step's code block, drawn small, scrolled sideways rather than wrapped, over a link-like button that shows the whole cell. */
+.task-ask-excerpt { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; max-width: 100%; }
+.task-ask-excerpt .code { align-self: stretch; margin: 0; max-height: 22em; overflow: auto; font-size: 0.84em; }
+.task-ask-excerpt-toggle { background: none; border: 0; padding: 2px 0; color: var(--fg-dim); font: inherit; font-size: 0.84em; text-decoration: underline dotted; cursor: pointer; }
 .task-ask-sub, .task-ask-expiry, .task-ask-left { color: var(--fg-dim); font-size: 0.84em; }
 /* The subline's link to the step that detached the cell. */
 .task-ask-step-link { color: inherit; text-decoration: underline dotted; }
