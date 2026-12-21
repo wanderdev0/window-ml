@@ -2497,6 +2497,24 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 }
 /* The buttons' place in a card on its way out: held (so the card keeps its height) and not seen. */
 .chat.calm .ask-leave-row { visibility: hidden; pointer-events: none; }
+/* THE TASK-ASK DECK (task-ask-deck.tsx) moves on the calm view's ordinary beat (`--calm-flow-ms`, 260ms: no code is being read
+   while it moves, so it does not take the approval card's longer one). IN: the card opens from nothing as it fades, as an approval
+   does. OUT: when the last card goes, the deck is drawn once more as it was (`.leaving`, CardDeck's `leaving`) and folds away on the
+   exit's own curve, so what is under it settles instead of jumping by the deck's height; its buttons keep their place unseen. A CARD
+   REPLACING A CARD in a deck that stays (`.swap`) only fades, from 30% so the deck does not blink empty: opening it from nothing collapsed the whole deck for a frame. */
+.chat.calm .task-ask-card { animation: chat-ask-in calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.4, 0, .2, 1) backwards; }
+.chat.calm .task-ask-card.swap { animation: task-ask-swap 180ms ease-out backwards; }
+@keyframes task-ask-swap { from { opacity: .3; } }
+.chat.calm .task-ask-deck.leaving { overflow: hidden; pointer-events: none; animation: chat-ask-leave calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.4, 0, .2, 1) forwards; }
+.chat.calm .task-ask-deck.leaving .appr-row { visibility: hidden; }
+/* The count and arrows fade in with the second card; the foot's lines open the way a card does, so a card that stops waiting adds its line without a jump. */
+.chat.calm .task-ask-deck-head { animation: task-ask-head-in 180ms ease-out backwards; }
+@keyframes task-ask-head-in { from { opacity: 0; } }
+.chat.calm .task-ask-deck-foot > div { animation: chat-ask-in calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.4, 0, .2, 1) backwards; }
+@media (prefers-reduced-motion: reduce) {
+    .chat.calm .task-ask-card, .chat.calm .task-ask-card.swap, .chat.calm .task-ask-deck-head, .chat.calm .task-ask-deck-foot > div { animation: none; }
+    .chat.calm .task-ask-deck.leaving { animation: none; }
+}
 @keyframes chat-streak-bump {
     0% { transform: scale(1); }
     40% { transform: scale(1.14); }
