@@ -410,8 +410,11 @@ test("RED TEAM (panel mounts): a symlink, at stat time or swapped in between sta
         }
         assert.equal(w.host.bytesReturned(path), 0, `${path}: bytes came back from the host`);
     }
-    // The swap-after file was stat'ed again at most once more than the fetch attempts (one fresh stat, one retry).
-    assert.ok((AT.get("swap-after") ?? 0) >= 2, "control: the file was stat'ed, then fetched with its basis: the swap happened between them");
+    // The hook counts fetches of swap-after: the thumbnail request stats the file, fetches once (the swap happens between
+    // its stat and its fetch), takes one fresh stat and refuses; the preview request sees the symlink at its stat and
+    // fetches nothing. So the count is at least 1 and at most 2 (at most one retry).
+    const fetches = AT.get("swap-after") ?? 0;
+    assert.ok(fetches >= 1 && fetches <= 2, `control: the file was fetched after its basis stat, at most one retry (fetches: ${fetches})`);
     // Positive control: a stable file is read.
     await thumb(w, w.hash, token, "ok.png");
     assert.ok(w.host.bytesReturned("ok.png") > 0, "control: a stable file's bytes are fetched");
@@ -680,8 +683,16 @@ test("RED TEAM (panel mounts): more than 64 thumbnail requests for one page, or 
         let past = 0;
         for (const n of names) {
             const r = await thumb(w, w.hash, token, n);
-            if (w.host.calls.some((c) => c.call === "stat" && c.args.path === n)) readPaths.add(n);
-            if (r.ok === false) { assert.equal(r.error?.code, "unavailable", `${n}: ${JSON.stringify(r)}`); past++; }
+            const read = w.host.calls.some((c) => c.call === "stat" && c.args.path === n);
+            if (read) {
+                // The fixture bytes are not a raster, so a request inside the cap that reaches the host answers unsupported.
+                readPaths.add(n);
+                assert.ok(r.ok === true || r.error?.code === "unsupported", `${n}: a host-read request inside the cap answered ${JSON.stringify(r)}`);
+            } else {
+                assert.equal(r.ok, false, `${n}: ${JSON.stringify(r)}`);
+                assert.equal(r.error?.code, "unavailable", `${n}: ${JSON.stringify(r)}`);
+                past++;
+            }
         }
         assert.ok(readPaths.size <= 64, `the host was read for ${readPaths.size} paths of one page`);
         assert.ok(readPaths.size > 0, "control: the first request was read");
