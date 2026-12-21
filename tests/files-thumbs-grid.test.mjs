@@ -82,6 +82,7 @@ test("the icon stays until the decode resolves, and stays for good when it fails
     decodeMode = "fail";
     host.setFiles(KEY, [{ name: "agent", children: [file("a.png")] }]);
     await relist();
+    await until(() => decodes.length > 0); await flush(10);   // the tile's effect runs on a timer: wait for the decode to be tried, not a fixed time
     assert.equal(state("a.png"), "icon");
     assert.equal(decodes.length > 0, true);
     assert.equal(tile("a.png").querySelector("img"), null);
@@ -94,6 +95,7 @@ test("a tile is the icon, with no picture, while its decode is pending, and the 
     decodeMode = "hold";
     host.setFiles(KEY, [{ name: "agent", children: [file("a.png")] }]);
     await relist();
+    await until(() => held.length > 0);
     assert.equal(asked().length > 0, true, "the picture was fetched");
     assert.equal(held.length, 1, "and its decode is out");
     assert.equal(state("a.png"), "icon");
@@ -109,6 +111,7 @@ test("a failed decode is held as a refusal: a relist and a fresh render of the g
     decodeMode = "fail";
     host.setFiles(KEY, [{ name: "agent", children: [file("a.png")] }]);
     await relist();
+    await until(() => decodes.length > 0); await flush(10);
     assert.equal(state("a.png"), "icon");
     const n = decodes.length, m = asked().length;
     assert.ok(n > 0);
@@ -126,6 +129,7 @@ test("a failed decode is held as a refusal: a relist and a fresh render of the g
 
 test("a refused or failed file keeps its icon with no message, and is not asked again on a later render", async () => {
     await setup([file("a.png", { thumb: "refuse" }), file("b.png", { thumb: "error" }), file("c.png")]);
+    await until(() => asked().length === 3 && state("c.png") === "drawn");   // every tile's effect has run and every answer is in
     assert.equal(state("a.png"), "icon");
     assert.equal(state("b.png"), "icon");
     assert.equal(state("c.png"), "drawn");
@@ -147,17 +151,19 @@ test("a runtime without the capability is asked nothing and its grid looks as be
     assert.equal(state("c.png"), "icon");
 });
 
-test("at most four requests are out at once, and the tiles after them are asked as answers come", async () => {
+test("at most four requests are out at once, and the tiles after them are asked as answers come", async (t) => {
     const files = Array.from({ length: 9 }, (_, i) => file(`p${i}.png`));
     decodeMode = "ok";
     host = null;
     await setup([]);
     const release = host.holdThumbnails();
+    t.after(release);   // a failed assertion must not leave the hold on the shared per-runtime lane
     host.setFiles(KEY, [{ name: "agent", children: files }]);
     await relist();
+    await until(() => asked().length >= 4); await flush(10);
     assert.equal(asked().length, 4);
     assert.equal(host.thumbsMaxOut, 4);
-    release(); await flush(30);
+    release(); await until(() => asked().length === 9 && files.every((f) => state(f.name) === "drawn"));
     assert.equal(asked().length, 9);
     assert.ok(host.thumbsMaxOut <= 4);
     for (const f of files) assert.equal(state(f.name), "drawn", f.name);
@@ -176,11 +182,13 @@ test("a file hidden after its picture was drawn goes back to its icon at the nex
     assert.equal(asked().length, before);
 });
 
-test("a request in flight when its file is hidden or deleted draws nothing and leaves nothing in the cache", async () => {
+test("a request in flight when its file is hidden or deleted draws nothing and leaves nothing in the cache", async (t) => {
     await setup([]);
     const release = host.holdThumbnails();
+    t.after(release);
     host.setFiles(KEY, [{ name: "agent", children: [file("a.png"), file("b.png")] }]);
     await relist();
+    await until(() => asked().length >= 2);
     assert.deepEqual(asked().sort(), ["agent/a.png", "agent/b.png"]);
     host.setFiles(KEY, [{ name: "agent", children: [file("a.png", { hidden: true })] }]);   // a hidden, b deleted
     await relist();
@@ -249,7 +257,7 @@ async function treeSetup(t, children, { mount, hold = false } = {}) {
     const realIO = globalThis.IntersectionObserver;
     watched = [];
     globalThis.IntersectionObserver = class { constructor(cb) { this.cb = cb; } observe(el) { watched.push({ el, cb: this.cb }); queueMicrotask(() => this.cb([{ target: el, isIntersecting: true }])); } disconnect() {} };
-    t.after(() => { globalThis.IntersectionObserver = realIO; });
+    t.after(() => { globalThis.IntersectionObserver = realIO; release(); });   // and any hold, so a failed row leaves none on the shared lane
     decodeMode = "ok"; decodes.length = 0; held.length = 0;
     host = new FakeHost({ runtimes: [runtime], sessions: [{ summary }] });
     host.setFiles(KEY, [{ name: "agent", children }]);
