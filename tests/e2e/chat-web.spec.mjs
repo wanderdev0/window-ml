@@ -5538,7 +5538,7 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
         await raiseDeckAsk(page, 1);
         await stillDeck(page);
         await page.locator(".task-ask-deck").scrollIntoViewIfNeeded();
-        // Deterministic half: answer, find the deck still mounted two frames later, and seek its animation to five points.
+        // Deterministic half: answer, find the deck still mounted two frames later, and seek its animation to eleven points, a tenth of the beat apart.
         const seek = await page.evaluate(async (deny) => {
             const msgs = document.querySelectorAll(".chat-transcript .msg");
             const above = () => msgs[msgs.length - 1].getBoundingClientRect().top;
@@ -5551,7 +5551,7 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
             const total = Math.max(0, ...anims.map((a) => a.effect.getComputedTiming().endTime));
             for (const a of anims) a.pause();
             const points = [];
-            for (const f of [0, 0.25, 0.5, 0.75, 1]) {
+            for (const f of [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]) {
                 for (const a of anims) a.currentTime = f * total;
                 points.push({ f, above: above(), deckH: deck.getBoundingClientRect().height });
             }
@@ -5572,7 +5572,7 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
         for (const p of rest) {
             expect(p.above, `the content above never goes back up (f=${p.f})`).toBeGreaterThanOrEqual(prev.above - 0.5);
             expect(p.deckH, `the deck only shrinks (f=${p.f})`).toBeLessThanOrEqual(prev.deckH + 0.5);
-            expect(p.above - prev.above, `no step of the fold is most of the travel (f=${p.f})`).toBeLessThanOrEqual(travel * 0.6);
+            expect(p.above - prev.above, `no step of the fold is a jump (f=${p.f})`).toBeLessThanOrEqual(travel * 0.3);
             prev = p;
         }
         // Real-time half: the deck leaves by itself, and nothing sits where it was.
@@ -5594,7 +5594,7 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
         await recordDeck(page);
         await card.getByRole("button", { name: "Deny", exact: true }).click();
         await expect(page.locator(".task-ask-card")).not.toHaveAttribute("data-ask-id", "a00000000000000000000000" + "1");
-        await expect.poll(() => page.evaluate(() => window.__deckRows.at(-1)?.cardAnims), "the new card's fade ends").toBe(0);
+        await expect.poll(() => page.evaluate(() => window.__deckRows.some((r) => r.cardAnims > 0) && window.__deckRows.at(-1).cardAnims === 0), "the new card's fade ran and ended").toBe(true);
         const rows = (await stopDeck(page)).filter((r) => r.decks > 0);
         expect(Math.min(...rows.map((r) => r.deckH)), "the deck never collapses while the next card arrives").toBeGreaterThan(full * 0.9);
         expect(Math.max(...rows.map((r) => Math.abs(r.scrollH - rows[0].scrollH))), "nothing below or above is pushed").toBeLessThanOrEqual(full * 0.1);
@@ -5618,7 +5618,7 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
         await recordDeck(page);
         await endDeckAsk(page, 2);
         await expect(page.locator(".task-ask-deck-foot > div")).toHaveCount(1);
-        await expect.poll(() => page.evaluate(() => window.__deckRows.at(-1)?.footAnims), "the foot line's opening ends").toBe(0);
+        await expect.poll(() => page.evaluate(() => window.__deckRows.some((r) => r.footAnims > 0) && window.__deckRows.at(-1).footAnims === 0), "the foot line's opening ran and ended").toBe(true);
         const rows = (await stopDeck(page)).filter((r) => r.footH !== null);
         const full = rows[rows.length - 1].footH;
         expect(full, "a foot line was drawn").toBeGreaterThan(10);

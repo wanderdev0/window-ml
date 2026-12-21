@@ -20,6 +20,7 @@ import { useTipPlacement } from "./use-tip";
 import { watchTrigger } from "./tooltip-layer";
 import { IconCopy, IconCheck, IconSheet, IconChevron } from "./icons";
 import { useCopy } from "./copy-hash";
+import { afterOwnAnimations } from "./after-animations";
 import { CodeProps, CodeBlock } from "./code-block";
 import { pkgCardRows } from "./card/pkg-card-view";
 
@@ -632,6 +633,9 @@ const WHEEL_STEP = 40;
 /** Wheel events this soon after a wheel move are the same gesture and move nothing more. */
 const WHEEL_GESTURE_MS = 300;
 
+/** How long a leaving deck waits for its own animation before it is let go anyway: the exit is ~260ms, so this only ever fires for an animation that never ends (a paused one, a tab that draws no frames). */
+export const DECK_EXIT_FALLBACK_MS = 600;
+
 /**
  * A DECK of cards with one shown at a time: "{i} of {m}" between previous and next above the shown card (drawn only
  * with two or more cards; the root then also carries `has-head`, so a caller can lay the head out by CSS), moved by
@@ -644,15 +648,26 @@ const WHEEL_GESTURE_MS = 300;
  * @param prevLabel the previous button's name and tip; nextLabel the next one's
  * @param cls the caller's class prefix: root, head, previous, count and next also carry `cls`, `cls-head`, `cls-prev`,
  *   `cls-count` and `cls-next`
+ * @param leaving the deck is on its way out: the root carries `leaving` (the stylesheet animates it away), is inert and hidden from
+ *   assistive technology, and `onGone` is called once its own animations have ended, or after {@link DECK_EXIT_FALLBACK_MS}
+ * @param onGone what to do when a leaving deck's exit is over (the caller stops drawing it); called more than once is harmless
  * @group primitives, controls
  * @gallery {"index": 1, "count": 3, "label": "Example cards", "prevLabel": "Previous card", "nextLabel": "Next card", "children": "The second card of three"}
  * @gallery at the first card {"index": 0, "count": 2, "label": "Example cards", "prevLabel": "Previous card", "nextLabel": "Next card", "children": "The first card of two"}
  */
-export function CardDeck({ index, count, onMove, label, prevLabel, nextLabel, cls, children }: {
+export function CardDeck({ index, count, onMove, label, prevLabel, nextLabel, cls, leaving, onGone, children }: {
     index: number; count: number; onMove(to: number): void; label: string; prevLabel: string; nextLabel: string;
-    cls?: string; children?: ComponentChildren;
+    cls?: string; leaving?: boolean; onGone?: () => void; children?: ComponentChildren;
 }) {
     const lastWheel = useRef(-Infinity);   // state: ui — when the last wheel move happened, so one gesture moves one card
+    const root = useRef<HTMLDivElement>(null);   // state: plumbing — the root, for the exit's animations
+    // The exit keeps the deck mounted until its own animation ends; the timer is for the one that never does.
+    useEffect(() => {
+        if (!leaving || !onGone) return;
+        const t = setTimeout(onGone, DECK_EXIT_FALLBACK_MS);
+        const stop = afterOwnAnimations(root.current, onGone);
+        return () => { clearTimeout(t); stop(); };
+    }, [leaving]);
     const part = (p: string): string => (cls ? `card-deck${p} ${cls}${p}` : `card-deck${p}`);
     const go = (to: number): void => { if (to >= 0 && to < count && to !== index) onMove(to); };
     const onKey = (e: KeyboardEvent): void => {
@@ -667,7 +682,8 @@ export function CardDeck({ index, count, onMove, label, prevLabel, nextLabel, cl
         go(e.deltaX > 0 ? index + 1 : index - 1);
     };
     return (
-        <div class={count > 1 ? `${part("")} has-head` : part("")} role="region" aria-label={label} tabIndex={0} onKeyDown={onKey} onWheel={onWheel}>
+        <div ref={root} class={`${count > 1 ? `${part("")} has-head` : part("")}${leaving ? " leaving" : ""}`} role="region" aria-label={label} tabIndex={0} onKeyDown={onKey} onWheel={onWheel}
+            {...(leaving ? { inert: true, "aria-hidden": "true" } : {})}>
             {count > 1 ? <div class={part("-head")}>
                 <button class={part("-prev")} aria-label={prevLabel} {...cursorTipOn(prevLabel)} disabled={index <= 0} onClick={() => go(index - 1)}><IconChevron /></button>
                 <span class={part("-count")}>{index + 1} of {count}</span>
