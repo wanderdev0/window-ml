@@ -371,6 +371,36 @@ test("a policy-allowed ml.sh.run from a task the person stops while the call is 
     });
 });
 
+test("a policy-allowed ml.sh.run from a task whose row is read back done while the call is judged is refused and starts no process", async () => {
+    await row({}, async (c, h) => {
+        h.hold("spawn");
+        const p = c.call("sh.run", [["python3", "x.py"]]);
+        await until(() => h.sent("spawn"));
+        assert.equal(c.status(), "running", "positive control: the call is in flight on a running task");
+        dropAllTaskMemory();
+        STORED[`ml_tasks:${c.runId}`] = [{ v: 1, id: c.taskId, tool: "python_exec", startedMs: Date.now() - 1000, leaseMs: 1, expectMs: null, status: "done", result: null, text: "it ended", delivered: false, endedMs: Date.now() - 500, code: null }];
+        try { await hydrateTasks(c.runId); } finally { delete STORED[`ml_tasks:${c.runId}`]; }
+        assert.equal(c.status(), "done", "positive control: the row reads back done");
+        await h.release("spawn");
+        refusedExactly(await p, `ml.sh ${ENDED}`, "sh.run");
+        assertNoEffect(h, "sh.run");
+    });
+});
+
+test("a policy-allowed ml.sh.run from a task dropped from the table while the call is judged is refused and starts no process", async () => {
+    await row({}, async (c, h) => {
+        h.hold("spawn");
+        const p = c.call("sh.run", [["python3", "x.py"]]);
+        await until(() => h.sent("spawn"));
+        assert.equal(c.status(), "running", "positive control: the call is in flight on a running task");
+        dropAllTaskMemory();
+        assert.equal(taskRowsOf(c.runId).length, 0, "positive control: the table holds nothing");
+        await h.release("spawn");
+        refusedExactly(await p, `ml.sh ${ENDED}`, "sh.run");
+        assertNoEffect(h, "sh.run");
+    });
+});
+
 test("a policy-allowed ml.sh.run from a task the model cancels while the call is judged is refused and starts no process", async () => {
     const hc = heldCancel();
     await row({ cancel: hc.cancel }, async (c, h) => {
