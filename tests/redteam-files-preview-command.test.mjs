@@ -17,6 +17,7 @@ import { SessionIndex } from "../src/session/session-index.ts";
 import { createCommandHandler } from "../src/session/session-commands.ts";
 import { FILE_PREVIEW_MAX, COMMAND_SCOPE } from "../src/session/session-host.ts";
 import { PREVIEW_SENTENCE } from "../src/session/files-preview.ts";
+import { MOUNT_SENTENCE } from "../src/session/files-mounts.ts";
 
 const T = { timeout: 5000 };
 const ALPHABET = "BFGHJLPQSUVWXYZ";
@@ -250,21 +251,32 @@ test("RED TEAM (preview R9): another runtime's session and an unknown session ar
     assert.ok(passed === undefined || (typeof passed === "number" && passed > 0 && passed <= FILE_PREVIEW_MAX), `no caller max reaches the reader: ${String(passed)}`);
 });
 
-// --- R13: the shelf half never reads the host when no mount is named ---
+// --- R13: the shelf half never reads the host; mount "files" is unsupported, any other mount is a root's token or invalid ---
 
-test("RED TEAM (preview R13): without mount a root-like path is a store path refused not-found with PREVIEW_SENTENCE.noSuchFile and a counting host seam gets zero calls; with mount the shelf answers unsupported until the host half lands", { ...T }, async () => {
+test("RED TEAM (preview R13): without mount a root-like path is a store path refused not-found with PREVIEW_SENTENCE.noSuchFile and a counting host seam gets zero calls; with mount \"files\" the shelf answers unsupported with PREVIEW_SENTENCE.noRuntime, and any other mount no root answers to is invalid with MOUNT_SENTENCE.unknown", { ...T }, async () => {
     // A root's name is not a folder in the shelf's store: sent as a path with no `mount`, it resolves to no store file.
     const ROOT_PATHS = ["attached/project/notes.txt", "agent/out/x.txt", "mounted-root/notes.txt", "files/notes.txt", "project/notes.txt"];
     const STORE = "attached/h1/notes.txt";
     const hostCalls = [];
+    const mountCalls = [];
     const index = new SessionIndex({ runtime: "local", spawn: "w1" });
     index.ingest(startEvent(HASH), { tabId: 1, trusted: true });
+    // A PanelMounts-shaped fake over a host that lists no root: roots() names nothing, and preview() answers every token
+    // as PanelMounts does for a token its own map does not hold. Not an async function: the command would throw on
+    // `.preview` and land in its catch with `unavailable`, which tests the fake instead of the rule.
+    const noRoots = {
+        roots: async (...a) => { mountCalls.push(["roots", ...a]); return []; },
+        preview: async (...a) => { mountCalls.push(["preview", ...a]); return { fail: "invalid", message: MOUNT_SENTENCE.unknown }; },
+        list: async (...a) => { mountCalls.push(["list", ...a]); return { fail: "invalid", message: MOUNT_SENTENCE.unknown }; },
+        thumbnail: async (...a) => { mountCalls.push(["thumbnail", ...a]); return { fail: "invalid", message: MOUNT_SENTENCE.unknown }; },
+        release: async (...a) => { mountCalls.push(["release", ...a]); },
+        touches: (...a) => { mountCalls.push(["touches", ...a]); return false; },
+    };
     const host = {
-        panelMounts: async (...a) => { hostCalls.push(["panelMounts", ...a]); return []; },
         previewMount: async (...a) => { hostCalls.push(["previewMount", ...a]); return undefined; },
         mounts: async (...a) => { hostCalls.push(["mounts", ...a]); return []; },
     };
-    const makeDeps = (previewFile) => new Proxy({ runtime: "local", index, ownsRuntime: undefined, ...host, previewFile }, {
+    const makeDeps = (previewFile, panelMounts) => new Proxy({ runtime: "local", index, ownsRuntime: undefined, ...host, previewFile, panelMounts }, {
         get(t, k) {
             if (typeof k !== "string" || k in t) return t[k];
             return async (...a) => { hostCalls.push([k, ...a]); return undefined; };
@@ -283,20 +295,42 @@ test("RED TEAM (preview R13): without mount a root-like path is a store path ref
         noLeak(r, [path, HASH, "notes.txt"], `without mount ${JSON.stringify(path)}`);
     }
     assert.deepEqual(hostCalls, [], `no host or mount seam was called without mount: ${JSON.stringify(hostCalls)}`);
+    assert.deepEqual(mountCalls, [], "no mounts-layer call was made without mount");
     assert.deepEqual(storeAsked.map((a) => a[0]), ROOT_PATHS.map(() => "previewFile"), "only the shelf's store reader was asked, once per root-like path");
     // Positive control: an ordinary shelf path is answered.
     assert.equal((await run(preview(STORE))).ok, true, "a store path previews through the shelf");
-    // With `mount`, until files-host's half lands, the shelf refuses unsupported and asks no host seam or store reader.
-    for (const mount of ["project", "attached", "files", "m0unt"]) {
+    // `mount: "files"` is the shelf by name only: unsupported with PREVIEW_SENTENCE.noRuntime, asking no host seam, no
+    // mounts layer and no store reader.
+    {
         const asked = [];
-        const withMount = createCommandHandler(makeDeps(shelfReader(asked)));
-        const r = await withMount(preview("notes.txt", { mount }));
-        assert.deepEqual(r, { ok: false, error: { code: "unsupported", message: PREVIEW_SENTENCE.noRuntime } }, `mount ${mount}: the shelf half answers unsupported with PREVIEW_SENTENCE.noRuntime`);
+        const withMount = createCommandHandler(makeDeps(shelfReader(asked), noRoots));
+        const r = await withMount(preview("notes.txt", { mount: "files" }));
+        assert.deepEqual(r, { ok: false, error: { code: "unsupported", message: PREVIEW_SENTENCE.noRuntime } }, "mount files: the shelf answers unsupported with PREVIEW_SENTENCE.noRuntime");
         assert.notEqual(r.error?.message, "files.preview is not available on this browser yet", "not the dispatcher's own unsupported");
         assert.equal("data" in r, false);
-        assert.equal(asked.length, 0, `mount ${mount}: the store reader was asked for a mount path`);
+        assert.equal(asked.length, 0, "mount files: the store reader was asked for a mount path");
+        noLeak(r, ["files", "notes.txt", HASH], "mount files");
     }
-    assert.deepEqual(hostCalls, [], `with mount no host seam was called on the shelf: ${JSON.stringify(hostCalls)}`);
+    assert.deepEqual(mountCalls, [], "mount files did not reach the mounts layer");
+    // Any other mount that no root answers to is invalid with MOUNT_SENTENCE.unknown: the mounts layer is asked for the
+    // token, the host's previewMount seam and the store reader are not, and the refusal names neither mount nor path.
+    for (const mount of ["project", "attached", "m0unt"]) {
+        const asked = [];
+        const path = `notes-${mount}.txt`;
+        const before = mountCalls.length;
+        const withMount = createCommandHandler(makeDeps(shelfReader(asked), noRoots));
+        const r = await withMount(preview(path, { mount }));
+        assert.deepEqual(r, { ok: false, error: { code: "invalid", message: MOUNT_SENTENCE.unknown } }, `mount ${mount}: no root answers to it, so invalid with MOUNT_SENTENCE.unknown: ${JSON.stringify(r)}`);
+        assert.notEqual(r.error?.message, "files.preview is not available on this browser yet", "not the dispatcher's own unsupported");
+        assert.equal("data" in r, false);
+        noLeak(r, [mount, path, HASH, "notes-"], `mount ${mount}`);
+        assert.equal(asked.length, 0, `mount ${mount}: the store reader was asked for a mount path`);
+        const mine = mountCalls.slice(before);
+        assert.deepEqual(mine.map((c) => c[0]), ["preview"], `mount ${mount}: only PanelMounts.preview was asked: ${JSON.stringify(mine)}`);
+        assert.deepEqual(mine[0].slice(1, 4), [HASH, mount, path], `mount ${mount}: the mounts layer got the session hash, the token and the path`);
+        assert.equal(mine[0][4], FILE_PREVIEW_MAX, `mount ${mount}: the mounts layer got the bound, not a caller value`);
+    }
+    assert.deepEqual(hostCalls, [], `with mount no host seam (previewMount included) was called: ${JSON.stringify(hostCalls)}`);
 });
 
 // --- R14: two sessions reading the same path name each get their own answer; the handler caches nothing ---
