@@ -2506,12 +2506,13 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
    deck clips while it does, and DeckView eases its height between the two cards over the same beat. */
 .chat.calm .task-ask-card { animation: chat-ask-in calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.4, 0, .2, 1) backwards; }
 .chat.calm .task-ask-card.swap { animation: none; }
-.astep-approve.ask.task-ask-ghost { position: absolute; margin: 0; box-sizing: border-box; pointer-events: none; }
+.astep-approve.ask.task-ask-ghost { position: absolute; margin: 0; box-sizing: border-box; pointer-events: none; background: var(--panel); box-shadow: 0 0 0 1px var(--border), 0 6px 18px rgb(0 0 0 / .18); }
 .chat.calm .task-ask-deck > .task-ask-ghost { animation: task-ask-out 200ms cubic-bezier(.4, 0, .2, 1) both; }
 .chat.calm .task-ask-deck > .task-ask-ghost.back { animation-name: task-ask-out-back; }
 .chat.calm .task-ask-deck:has(> .task-ask-ghost) { overflow: hidden; }
-@keyframes task-ask-out { to { transform: translateX(-100%); opacity: 0; } }
-@keyframes task-ask-out-back { to { transform: translateX(100%); opacity: 0; } }
+/* Opaque for most of the travel (the card's own `--panel` surface covers the one under it) and faded only near the end. */
+@keyframes task-ask-out { 60% { opacity: 1; } to { transform: translateX(-100%); opacity: 0; } }
+@keyframes task-ask-out-back { 60% { opacity: 1; } to { transform: translateX(100%); opacity: 0; } }
 .chat.calm .task-ask-deck.leaving { overflow: hidden; pointer-events: none; animation: chat-ask-leave calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.4, 0, .2, 1) forwards; }
 .chat.calm .task-ask-deck.leaving .appr-row { visibility: hidden; }
 /* The count and arrows fade in with the second card; the foot's lines open the way a card does, so a card that stops waiting adds its line without a jump. */
