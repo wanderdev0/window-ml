@@ -142,6 +142,17 @@ test("the workflow is still named tests (merge-when-green gates on that name)", 
     assert.match(WORKFLOW, /^name: tests$/m);
 });
 
+test("every cache restore-keys is a prefix of its own step's key", () => {
+    const steps = WORKFLOW.split(/\n(?=\s+- (?:name|uses|run):)/).filter((s) => /^\s+restore-keys:/m.test(s));
+    assert.ok(steps.length >= 2, "found the cache steps");
+    for (const step of steps) {
+        const key = step.match(/^\s+key:\s*(\S.*)$/m)?.[1].trim();
+        const restore = step.match(/^\s+restore-keys:\s*(\S.*)$/m)?.[1].trim();
+        assert.ok(key && restore, "the cache step has a key and a restore-key");
+        assert.ok(key.startsWith(restore), `restore-key ${restore} is a prefix of key ${key}`);
+    }
+});
+
 test("unit-shard runs SHARD_COUNT shards, each its --shard=k/N slice, and uploads its timing file", () => {
     const job = jobBlock("unit-shard");
     assert.match(job, new RegExp(`shard: \\[${Array.from({ length: SHARD_COUNT }, (_, i) => i + 1).join(", ")}\\]`), "the matrix matches SHARD_COUNT");
