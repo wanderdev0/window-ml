@@ -3588,16 +3588,16 @@ html[data-focus] .action-verb { font-weight: 500; }
 .card-deck-prev:disabled, .card-deck-next:disabled { opacity: 0.35; cursor: default; }
 /* A card deck's "i of m". */
 .card-deck-count { font-variant-numeric: tabular-nums; }
-/* The task-ask deck's head (CardDeck's, drawn only at two or more cards) sits over the shown card's top-right corner, out
-   of flow: the second card's arrival moves neither the card's top edge nor its buttons. The header always keeps the head's
-   room, so it wraps the same at one card as at two (reserving it only under `.has-head` moved the card's top at phone width). */
+/* The task-ask deck's head (DeckHead, drawn inside EACH card at two or more cards) sits over the card's top-right corner, out
+   of flow: the second card's arrival moves neither the card's top edge nor its buttons, and a card sliding away carries its own count.
+   The header always keeps the head's room, so it wraps the same at one card as at two (reserving it only under `.has-head` moved the card's top at phone width). */
 .task-ask-deck { position: relative; }
-/* `top` centres the 28px head on the title's first line box, in the head's em (0.84 of the card's font; the title is 0.9 of it):
-   full view = 4px card margin + 1px border + 6px padding + half the title's 1.5 line (.804em) - 14px;
-   calm = 6px margin + .82em padding (.976em here) + half the title's 1.7 line (.911em) - 14px. chat-web.spec.mjs holds both to 1px. */
-.task-ask-deck-head { position: absolute; top: calc(.804em - 3px); right: 2px; z-index: 1; gap: 2px; }
-.task-ask-card > .appr-ask { padding-inline-end: 8.5em; }
-html[data-calm] .task-ask-deck-head { top: calc(1.887em - 8px); right: .7em; }
+/* `top` centres the 28px head on the title's first line box, in the head's em (0.84 of the card's font; the title is 0.9 of it), from the card's padding edge:
+   full view = 6px padding + half the title's 1.5 line (.804em) - 14px - 0 (the card's 4px margin and 1px border are outside it: -5px more);
+   calm = .82em padding (.976em here) + half the title's 1.7 line (.911em) - 14px. chat-web.spec.mjs holds both to 1px. */
+.task-ask-deck-head { position: absolute; top: calc(.804em - 8px); right: 1px; gap: 2px; }
+.task-ask-card > .appr-ask, .task-ask-ghost > .appr-ask { padding-inline-end: 8.5em; }
+html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
 /* The task-ask deck's arrows are real touch targets (28px, a 16px chevron): the 11px chevron of the shared deck read as too small
    over an approval card. Only this deck: the edits row keeps CardDeck's quiet arrows. */
 .task-ask-deck-prev, .task-ask-deck-next { min-width: 28px; min-height: 28px; padding: 6px; align-items: center; justify-content: center; border-radius: 6px; }
