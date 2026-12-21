@@ -1315,9 +1315,11 @@ to the hiding rules (`src/background.ts:1897`). It is never sent at the end of a
   every session shows the same roots, which is what Q1's "the roots the session holds" means.
 - **The roots listing.** `files.list` of `files` at `path: ""` answers, beside `count`, `mounts: [{ token, name }]`,
   one per root, while a host is connected and has a root. The field is absent otherwise, and an older client ignores
-  it. `name` is the root's last path segment. Where two roots share one, each is named by its last two segments
-  (`work/proj`). A hub client gets the same `token` and `name`, and never the full path. Listing the roots mounts
-  nothing.
+  it. `name` is the root's last path segment only. Roots that share one get a number suffix in settings order
+  (`work`, `work (2)`), so no parent segment reaches any client (ruled 2026-12-21). A hub client gets the same `token`
+  and `name`, and never the full path. Listing the roots mounts nothing.
+- **Only a person's command gets `mounts`** (ruled 2026-12-21). A run, `ml.fs`, a tool or a page message reaching
+  `files.list` of `files` at `path: ""` gets the shelf's answer, with no `mounts` field.
 - **The mount.** The runtime makes it, under the session's own stamp, on the first `files.list` naming a root's token.
   It uses `mode: "ro"`, with no `uploads` and no `create`. A client never sends a path to mount.
 - **A panel mount writes nothing into the folder**: no marker, no `info/exclude` line, no record and no temp file.
@@ -1421,10 +1423,11 @@ runtime's, and a run's `ml.sh` call never sees it.
 requires runs before the code PR merges. Each row below is written as a test that fails first:
 
 1. A forged token, and another session's token, are refused as a path outside the mount, and the host is not called.
-2. A token used again after `MountReplaced`, `UnknownMount` or a host reconnect is unknown.
+2. A token used again after `MountReplaced`, `UnknownMount`, a host reconnect or a worker restart is unknown.
 3. A cursor forged, edited, or reused across tokens, sessions or paths is `invalid`.
 4. `..`, `//`, `.`, an empty segment and a leading `/` in `path` are refused before the host is called.
-5. A symlink swapped in between `stat` and `fetch` yields no bytes: `IsSymlink` or `ChangedSinceJudged`.
+5. A symlink present at `stat` time, and one swapped in between `stat` and `fetch`, yield no bytes: `IsSymlink` or
+   `ChangedSinceJudged`.
 6. A hidden path asked for directly, by thumbnail or preview, reads no bytes. So does a path hidden by a rule added
    between the listing and the request.
 7. A `secret` path asked for directly reads no bytes.
@@ -1434,11 +1437,12 @@ requires runs before the code PR merges. Each row below is written as a test tha
 11. A run, `ml.fs`, a tool or a page message reaching any of the three commands with a mount token is refused.
 12. More than 64 thumbnail requests for one page, or more than four in flight, never makes more host reads than the
     bound.
-13. Listing and thumbnailing a root leaves the folder's entries and bytes unchanged: no marker, no exclude line and no
-    temp file appear.
+13. Listing, thumbnailing and previewing a root leave the folder's entries and bytes unchanged: no marker, no exclude
+    line and no temp file appear.
 14. A client opening many sessions and roots never brings the host connection to `Busy`: past `PANEL_MOUNTS_MAX`,
     the least recently listed panel mount is released first.
-15. A roots listing carries each root's `name` and `token` only. A hub client never gets a root's full path.
+15. A roots listing carries each root's `name` and `token` only. A hub client never gets a root's full path. A host
+    reached over the hub is never asked, and the roots listing then carries no `mounts`.
 
 #### A `python_install` candidate worker
 

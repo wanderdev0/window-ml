@@ -720,6 +720,10 @@ export type Command =
      *  (FILE_THUMBNAILS.md): `path` is a shown path of a FILE with no leading slash; `mount` defaults to `files`. No size
      *  parameter: the runtime draws at most THUMB_SIDE px on a side. From the person's own clients only. */
     | { type: "files.thumbnail"; session: SessionId; path: string; mount?: string }
+    /** The start of one file under a session's `/files/`, or of a root's file by its `mount` token, read through the
+     *  runtime's reader and drawn and dropped (FILE_ATTACHMENTS.md, "The preview"): `max` is a request the runtime clamps
+     *  to its own bound. This browser's own pages only; a hub client is refused. */
+    | { type: "files.preview"; session: SessionId; path: string; max?: number; mount?: string }
     /** A small model call on the client's behalf, for work the UI does about a session: its title, a block
      *  summary, `explain` notes. The runtime always uses its UTILITY model profile and caps `maxTokens`; the client
      *  cannot choose a model, so this cannot become a way to run arbitrary generations on someone's main model. */
@@ -766,6 +770,26 @@ export interface FilesListing {
     /** the root (`path: ""`) only: how many files the session holds. A client never presents `attached` alone as the
      *  total; `agent` is absent where this runtime does not count the files a run made. */
     count?: { attached: number; agent?: number };
+    /** The root (`path: ""`) of `files`, to a person's command only, while a local host is connected and has a root: one
+     *  entry per `ml.sh` root, listed by its `token` as `mount` (FILE_ATTACHMENTS.md, "The browser over a folder on
+     *  disk"). Absent otherwise. */
+    mounts?: FilesMountRoot[];
+}
+
+/** One root the files panel may list: an opaque token minted by the runtime, never reused, and the root's last path
+ *  segment (a number suffix on a repeat). Never the root's path. */
+export interface FilesMountRoot { token: string; name: string }
+
+/** The answer to `files.preview`: at most the runtime's bound read from the file's start, drawn and dropped. */
+export interface FilePreview {
+    /** the file's size in bytes, from the read's own stat */
+    size: number;
+    /** the bytes read as UTF-8 text; absent for a binary file, which is shown by kind and size only */
+    text?: string;
+    /** how many bytes were read */
+    read: number;
+    /** whether the read stopped at the bound before the end of the file */
+    stopped: boolean;
 }
 
 /** The answer to `files.thumbnail`: a WebP the runtime drew, at most 48 KiB of image bytes and 160 px on its longest
@@ -846,6 +870,7 @@ export const COMMAND_SCOPE: { readonly [T in CommandType]: Scope } = {
     "files.list": "view",
     // A 160 px picture of a file the session holds says less than `session.backfill` (view) already shows.
     "files.thumbnail": "view",
+    "files.preview": "view",
     "side.call": "drive",
 };
 
@@ -1076,6 +1101,7 @@ export interface CommandResultData {
     "policy.files": { id: string } | { removed: true } | { removed: false; confirm: { exposes: string[] } };
     "files.list": FilesListing;
     "files.thumbnail": FileThumbnail;
+    "files.preview": FilePreview;
     /** `structured` is the parsed JSON when a `schema` was sent */
     "side.call": { content: string; structured?: unknown; usage?: TokenUsage | null };
 }

@@ -5,6 +5,7 @@
 //
 // Pure over its dependencies (`CommandDeps`), which sw-sessions.ts and background.ts fill in with the real ones, so
 // every command's decisions are tested in Node without a browser (tests/session-commands.test.mjs).
+import type { PanelMounts } from "./files-mounts";
 import type { NeutralMessage } from "../contract/contract-chat";
 import { MAX_CONTINUE_STEPS } from "../agent/step-budget";
 import { AGENT_START_PAGE } from "../contract/contract-config";
@@ -157,6 +158,9 @@ export interface CommandDeps {
     /** a small picture of one image file of a session's `/files/`, drawn in the offscreen document
      *  (files-thumb-serve.ts); the command's own failure with its fixed sentence, or the picture */
     thumbnailFile?(hash: string, path: string): Promise<FilesThumbAnswer>;
+    /** the read-only panel mounts over the `ml.sh` roots (files-mounts.ts): a `files.list`, `files.thumbnail` or
+     *  `files.preview` naming a root's token goes here, and a person's roots listing gets its `mounts` from it */
+    panelMounts?: PanelMounts;
     /** name a session (a capped, non-empty title), or with null return it to a generated title */
     renameSession(hash: string, title: string | null): void;
     /** every event this runtime still holds for a session, oldest first; empty when it holds none */
