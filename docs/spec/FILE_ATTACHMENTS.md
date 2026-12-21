@@ -1297,8 +1297,9 @@ RULED 2026-11-17 (Shane's idea, the details the coordinator's calls, in the coor
 
 #### The browser over a folder on disk (item 8's slice)
 
-PROPOSED (2026-12-21; the plan ruled by the coordinator the same day, its Q1 to Q8 and seven limits). NOT BUILT. It
-specs item 8's two halves, the listing and the change hint, plus thumbnails and previews of a file in such a folder.
+PROPOSED (2026-12-21; the plan ruled by the coordinator the same day, its Q1 to Q8 and seven limits). BUILT the same
+day except the change hint ("As built", at the end of this section). It specs item 8's two halves, the listing and
+the change hint, plus thumbnails and previews of a file in such a folder.
 It adds no host call and changes no host protocol: every call below is in window-ml-host's PROTOCOL.md, "Mounts". The
 panel is the chat page's (#2599); this section is what the runtime asks the host for and what it answers the panel.
 
@@ -1443,6 +1444,32 @@ requires runs before the code PR merges. Each row below is written as a test tha
     the least recently listed panel mount is released first.
 15. A roots listing carries each root's `name` and `token` only. A hub client never gets a root's full path. A host
     reached over the hub is never asked, and the roots listing then carries no `mounts`.
+
+**As built** (2026-12-21, `src/session/files-mounts.ts`, wired in `src/sw/sw-files-mounts.ts`). Where it differs from
+the text above, this is what the code does:
+
+- **A gone token is `invalid`, the first time too.** A token whose connection closed, or whose mount the host answered
+  `UnknownMount` or `MountReplaced` for, is dropped and answers `invalid` with "no such folder: list the roots again".
+  Q3's `unsupported` "not connected" is answered only by the roots listing, which then carries no `mounts`. A
+  connection that closes during a read answers `unavailable` with "the folder's host is not connected". Row 2 holds
+  either way, and a token lookup never asks whether a host is connected.
+- **A mount that is not a string**, or any mount other than `files` from a sender that is not a person, is `invalid`
+  as an unknown token, before the mounts layer sees it.
+- **Preview.** `files.preview` takes `max`, clamped to `FILE_PREVIEW_MAX` (256 KiB). On a mount it is judged as a
+  thumbnail is, with the host's 64 MiB `fetch` cap in place of `THUMB_SOURCE_MAX`. A file over that cap answers
+  `invalid` with the preview's too-large sentence, after the `stat` and before a byte is read. Inside it, at most
+  `max` bytes are read; `stopped` says the file is longer. An incomplete trailing UTF-8 sequence is dropped, a binary
+  file gets no text, and the text is masked as the model's would be (`forModel`). A mask that fails answers
+  `unavailable`. A hub sender gets `unsupported`. Without a `mount`, `files.preview` answers `unsupported`: the
+  shelf's half is ml-fs's.
+- **Row 9 extended.** The bound is judged on the host's `stat` size before any `fetch`, for a thumbnail and a preview,
+  and a thumbnail's bytes are judged again (header, pixel bound) after the head is read.
+- **Release.** The session server calls `unwatched(hash)` when no client subscribes to a session any more (a port
+  disconnect or an `unsub`), and the session's panel mounts are released then.
+- **The shelf half never reads a folder through the host.** A path in `files` with no `mount` is the shelf's, and no
+  code path turns it into a host `mount`, `stat`, `list` or `fetch`.
+- **Not built: the change hint** ("The change hint", above). `PanelMounts.touches(hash, cwd, writePaths)` answers
+  whether a call reached a listed root, but no `ml.sh` call asks it yet, so a change is seen at the next listing.
 
 #### A `python_install` candidate worker
 

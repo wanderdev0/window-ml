@@ -978,7 +978,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if (s.error) return s.error;
             const onMount = c.mount !== undefined && c.mount !== "files";
             // A mount token is a person's (ruling B): anything else naming one is refused before the mounts layer sees it.
-            if (onMount && !personOf(from)) return fail("invalid", MOUNT_SENTENCE.unknown);
+            if (onMount && (!personOf(from) || typeof c.mount !== "string")) return fail("invalid", MOUNT_SENTENCE.unknown);
             if (!onMount && !deps.listFiles) return fail("unsupported", "this runtime lists no files");
             if (onMount && !deps.panelMounts) return fail("invalid", MOUNT_SENTENCE.unknown);
             if (typeof c.path !== "string" || (onMount && !inMount(c.path))) return fail("invalid", "path is a directory under /files/, \"\" for the root");
@@ -990,7 +990,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const detail = from.via === "this browser";
             const opts = { ...(c.cursor !== undefined ? { cursor: c.cursor } : {}), ...(c.limit !== undefined ? { limit: c.limit } : {}), ...(detail ? { detail } : {}) };
             if (onMount) {
-                try { r = await deps.panelMounts!.list(s.id.hash, String(c.mount), c.path, opts); }
+                try { r = await deps.panelMounts!.list(s.id.hash, c.mount as string, c.path, opts); }
                 catch { return fail("unavailable", MOUNT_SENTENCE.unavailable); }
                 if (!r || typeof r !== "object") return fail("unavailable", MOUNT_SENTENCE.unavailable);
                 return "ok" in r ? ok(r.ok) : fail(r.fail, r.message);
@@ -1012,12 +1012,12 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const s = session(c);
             if (s.error) return s.error;
             if (c.mount !== undefined && c.mount !== "files") {
-                if (!personOf(from) || !deps.panelMounts) return fail("invalid", MOUNT_SENTENCE.unknown);
+                if (!personOf(from) || !deps.panelMounts || typeof c.mount !== "string") return fail("invalid", MOUNT_SENTENCE.unknown);
                 // A mount's bytes are drawn only for the device that holds the folder.
                 if (from.via !== "this browser") return fail("unsupported", PREVIEW_SENTENCE.hub);
                 if (!isFilePath(c.path)) return fail("invalid", THUMB_SENTENCE.path);
                 let m;
-                try { m = await deps.panelMounts.thumbnail(s.id.hash, String(c.mount), c.path); }
+                try { m = await deps.panelMounts.thumbnail(s.id.hash, c.mount, c.path); }
                 catch { return fail("unavailable", THUMB_SENTENCE.unavailable); }
                 if (!m || typeof m !== "object") return fail("unavailable", THUMB_SENTENCE.unavailable);
                 return "ok" in m ? ok(m.ok) : fail(m.fail, m.message);
@@ -1041,13 +1041,13 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if (s.error) return s.error;
             // The shelf's half is ml-fs's; until it lands, a preview without a mount token has no runtime to read it.
             if (c.mount === undefined || c.mount === "files") return fail("unsupported", PREVIEW_SENTENCE.noRuntime);
-            if (!personOf(from) || !deps.panelMounts) return fail("invalid", MOUNT_SENTENCE.unknown);
+            if (!personOf(from) || !deps.panelMounts || typeof c.mount !== "string") return fail("invalid", MOUNT_SENTENCE.unknown);
             if (from.via !== "this browser") return fail("unsupported", PREVIEW_SENTENCE.hub);
             if (!isFilePath(c.path)) return fail("invalid", PREVIEW_SENTENCE.path);
             if (c.max !== undefined && (typeof c.max !== "number" || !Number.isInteger(c.max) || c.max < 1)) return fail("invalid", PREVIEW_SENTENCE.max);
             const max = Math.min(c.max ?? FILE_PREVIEW_MAX, FILE_PREVIEW_MAX);
             let m;
-            try { m = await deps.panelMounts.preview(s.id.hash, String(c.mount), c.path, max); }
+            try { m = await deps.panelMounts.preview(s.id.hash, c.mount, c.path, max); }
             catch { return fail("unavailable", PREVIEW_SENTENCE.unavailable); }
             if (!m || typeof m !== "object") return fail("unavailable", PREVIEW_SENTENCE.unavailable);
             return "ok" in m ? ok(m.ok) : fail(m.fail, m.message);
