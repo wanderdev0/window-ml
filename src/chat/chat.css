@@ -294,6 +294,7 @@ html, body, #root { height: 100%; }
 /* The web adapter's full-size image. */
 .chat-lightbox { position: fixed; inset: 0; background: rgb(0 0 0 / .85); display: flex; align-items: center; justify-content: center; z-index: 60; cursor: zoom-out; }
 .chat-lightbox img { max-width: 96vw; max-height: 96vh; object-fit: contain; }
+.chat-overlay-pic { display: contents; }
 
 /* STARTING A SESSION: the list header's `+` and the form behind it (src/chat/new-session.tsx). The form takes the
    main pane on a wide screen and the whole width on a phone, so it is the same component either way. */
@@ -1181,6 +1182,22 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
     background: color-mix(in srgb, var(--panel) 80%, transparent); border-radius: 10px; backdrop-filter: blur(6px);
 }
 .chat-lightbox-bar .hbtn { color: var(--fg); min-width: 34px; min-height: 34px; }
+
+/* THE FILE OVERLAY (src/chat/file-preview.tsx) on the same backdrop as the image: a bar across the top with the file's NAME at
+   the left and its controls at the right, one line under it when a read stopped short, then the body, which scrolls. */
+.chat-lightbox.chat-overlay-named { flex-direction: column; align-items: stretch; justify-content: flex-start; cursor: default; }
+.chat-overlay-bar { display: flex; align-items: center; gap: 12px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; background: color-mix(in srgb, var(--panel) 90%, transparent); border-bottom: 1px solid var(--border); flex: none; }
+.chat-overlay-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--fg); }
+.chat-overlay-ctl { display: flex; align-items: center; gap: 6px; flex: none; }
+.chat-overlay-ctl .hbtn { color: var(--fg); min-width: 34px; min-height: 34px; }
+.chat-overlay-notice { flex: none; padding: 6px 14px; font-size: .88em; color: var(--fg-dim); background: color-mix(in srgb, var(--panel) 80%, transparent); }
+.chat-overlay-body { flex: 0 1 auto; min-height: 0; overflow: auto; margin: 10px 12px 12px; padding: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; color: var(--fg); }
+.chat-preview-note { margin: 4px 2px; color: var(--fg-dim); overflow-wrap: anywhere; }
+.chat-preview-lines { margin: 0; white-space: pre; font-family: ui-monospace, monospace; }
+.chat-preview-rendered { overflow: auto; }
+.chat-preview-switch { display: flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+.chat-preview-opt { background: none; border: none; color: var(--fg-dim); padding: 5px 10px; cursor: pointer; font: inherit; font-size: .88em; }
+.chat-preview-opt.on { background: color-mix(in srgb, var(--fg) 14%, transparent); color: var(--fg); }
 
 /* ROOM. Everything above is about what is on the page; this is about how tightly it is packed. A transcript read
    at arm's length wants more air between one thing and the next than a panel docked beside a page does, and the
@@ -2630,6 +2647,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-more:hover { color: var(--fg); }
 /* A row's hide and show menu: the `⋮` beside the row, shown with the pointer or the focus (always on a touch screen), and
    its sheet placed fixed from the button's rect, as the session row's is, because the panel scrolls and clips. */
+.fp-row.fp-file[tabindex="0"] { cursor: pointer; }
+.fp-row.fp-file[tabindex="0"]:hover, .fp-row.fp-file[tabindex="0"]:focus-visible { background: var(--panel-2); outline: none; }
 .fp-row-wrap { display: flex; align-items: center; min-width: 0; }
 .fp-row-wrap > .fp-row { flex: 1 1 auto; }
 /* The list: one folder as a table, the header sorting by its column. */
@@ -2641,7 +2660,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-sort-mark { font-size: .7em; margin-left: 4px; }
 .fp-lrow > td { padding: 3px 6px; vertical-align: middle; }
 .fp-lrow.fp-dir:not(.fp-shared) { cursor: pointer; }
-.fp-lrow.fp-dir:not(.fp-shared):hover, .fp-lrow:focus-visible { background: var(--panel-2); outline: none; }
+.fp-lrow.fp-file[tabindex="0"] { cursor: pointer; }
+.fp-lrow.fp-dir:not(.fp-shared):hover, .fp-lrow.fp-file[tabindex="0"]:hover, .fp-lrow:focus-visible { background: var(--panel-2); outline: none; }
 .fp-lname { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 14em; }
 .fp-lrow > .fp-size, .fp-lrow > .fp-time, .fp-lkind { white-space: nowrap; }
 .fp-lkind { color: var(--fg-faint); font-size: .86em; }
@@ -2652,7 +2672,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-tilewrap { position: relative; min-width: 0; }
 .fp-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; box-sizing: border-box; padding: 10px 6px 8px; border: none; border-radius: 8px; background: none; color: var(--fg); font: inherit; font-size: .88em; text-align: center; min-width: 0; }
 .fp-tile.fp-dir:not(.fp-shared) { cursor: pointer; }
-.fp-tile.fp-dir:not(.fp-shared):hover { background: var(--panel-2); }
+.fp-tile.fp-dir:not(.fp-shared):hover, button.fp-tile.fp-file:hover { background: var(--panel-2); }
+button.fp-tile.fp-file { cursor: pointer; }
 .fp-tile .fp-name { flex: 0 0 auto; max-width: 100%; text-align: center; }
 /* Every tile's icon box is the same 64 px, the kind icon centred in it, whatever the tile's state (a folder, a file never asked for, a thumbnail drawn, pending, refused or failed), so names line up across a row and a picture arriving moves nothing. */
 .fp-tile-icon { display: inline-flex; position: relative; width: 64px; height: 64px; align-items: center; justify-content: center; color: var(--fg-faint); }

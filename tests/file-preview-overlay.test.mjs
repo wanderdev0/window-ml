@@ -1,0 +1,342 @@
+// file-preview-overlay.test.mjs — the chat page's file overlay (src/chat/file-preview.tsx, over overlay-shell.tsx) opened from the files
+// panel: the shell's name, switch, Esc and backdrop; each body state; what may open it; that the bytes it read live only while it is
+// open (R14); what the next listing of the file's folder does to it; and a late answer. Over the fake host, as files-panel.test.mjs.
+import { test, before, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import { createRequire } from "node:module";
+import "./stub-css.mjs";
+import { ChatStore } from "../src/chat/chat-store.ts";
+import { FakeHost } from "../src/chat/fake-host.ts";
+import { SESSION_CONTRACT_VERSION } from "../src/session/session-host.ts";
+
+const dom = new JSDOM("<body></body>", { pretendToBeVisual: true, url: "https://chat.test/" });
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, Event: dom.window.Event, ShadowRoot: dom.window.ShadowRoot, KeyboardEvent: dom.window.KeyboardEvent,
+    addEventListener: dom.window.addEventListener.bind(dom.window), removeEventListener: dom.window.removeEventListener.bind(dom.window) });
+const { h, render } = createRequire(import.meta.url)("preact");
+const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
+const frame = () => new Promise((r) => setTimeout(r, 60));
+async function until(done, cap = 400) { for (let i = 0; i < cap && !done(); i++) await flush(1); }
+
+let FilesPanel, filesMode, filesOpen, FilePreviewOverlay, filePreviewOpen, closeFilePreview, openFilePreview, Lightbox, lightboxSrc, requestFileGoTo;
+before(async () => {
+    ({ FilesPanel, filesMode, filesOpen } = await import("../src/chat/files-panel.tsx"));
+    ({ FilePreviewOverlay, filePreviewOpen, closeFilePreview, openFilePreview } = await import("../src/chat/file-preview.tsx"));
+    ({ Lightbox } = await import("../src/chat/chat-app.tsx"));
+    ({ lightboxSrc } = await import("../src/chat/platform.ts"));
+    ({ requestFileGoTo } = await import("../src/sidebar/transcript/file-goto.ts"));
+});
+
+const KEY = "r:aaaa0001";
+const runtime = { id: "r", name: "r", kind: "browser", online: true, contractVersion: SESSION_CONTRACT_VERSION, capabilities: { chat: true, agent: true, filePreview: true }, grants: [{ scope: "view" }, { scope: "drive" }] };
+const summary = { id: { runtime: "r", hash: "aaaa0001" }, kind: "agent", status: "running", task: "t", createdTs: 1000, lastTs: 1000, pendingApprovals: 0, saved: true };
+const file = (name, over = {}) => ({ name, size: 100, mtimeMs: 1795100000000, ...over });
+const MARK = `MARK-${Math.random().toString(36).slice(2)}-${Date.now()}`;
+const CSV = `name,qty\n${MARK},1\nb,2\nc,3\n`;
+const previews = () => host.commands.filter((c) => c.type === "files.preview");
+
+let host, store, root, over;
+async function setup(tree, opts = {}) {
+    host = new FakeHost({ runtimes: [opts.runtime ?? runtime], sessions: [{ summary }] });
+    host.setFiles(KEY, tree);
+    store = new ChatStore(host);
+    store.start();
+    await flush();
+    store.open(KEY);
+    await flush();
+    if (root) render(null, root);
+    if (over) render(null, over);
+    document.body.innerHTML = "";
+    root = document.createElement("div");
+    over = document.createElement("div");
+    document.body.append(root, over);
+    render(h(FilesPanel, { store, sessionKey: KEY, narrow: false }), root);
+    render(h(FilePreviewOverlay, { store }), over);
+    await frame();
+    await flush();
+}
+const TREE = () => [
+    file("data.csv", { preview: { text: CSV } }),
+    file("notes.txt", { preview: { text: `first\nsecond ${MARK}\nthird\n` } }),
+    file("blob.bin", { size: 2048, preview: {} }),
+    file("big.txt", { size: 900_000, preview: { text: "start of a long file\n", read: 262144, size: 900_000, stopped: true } }),
+    file("locked.txt", { preview: { refuse: "This file cannot be shown." } }),
+    file("keys.env", { hidden: true, preview: { text: "SECRET" } }),
+    file("twin.txt", { preview: { text: "one" } }), file("twin.txt", { preview: { text: "two" } }),
+];
+const rowOf = (label) => [...root.querySelectorAll(".fp-row")].find((r) => r.querySelector(".fp-name")?.textContent === label);
+const dialog = () => document.querySelector('[role="dialog"]');
+const click = async (el) => { assert.ok(el, "no such element"); el.dispatchEvent(new dom.window.Event("click", { bubbles: true })); await flush(); };
+const esc = async () => { dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await flush(); };
+const openFile = async (name) => { await click(rowOf(name)); await until(() => dialog() && !/Loading/.test(dialog().textContent)); };
+
+beforeEach(() => { filesOpen.value = false; filesMode.value = "tree"; filePreviewOpen.value = null; lightboxSrc.value = null; });
+afterEach(() => { filePreviewOpen.value = null; });
+
+// --- the shell: name at the left, controls at the right, Esc and the backdrop close, the body does not ---
+
+test("the bar has the file's name at the left and the rendered/raw switch then Close at the right", async () => {
+    await setup(TREE());
+    await openFile("data.csv");
+    const d = dialog();
+    assert.equal(d.getAttribute("aria-label"), "File data.csv");
+    const bar = d.querySelector(".chat-overlay-bar");
+    assert.equal(bar.firstElementChild.textContent, "data.csv", "the name is the first thing in the bar");
+    const ctl = bar.querySelector(".chat-overlay-ctl");
+    assert.equal(bar.lastElementChild, ctl);
+    const kids = [...ctl.children];
+    assert.ok(kids[0].classList.contains("chat-preview-switch"), "the switch comes first");
+    assert.equal(kids[kids.length - 1].getAttribute("aria-label"), "Close", "Close is last");
+});
+
+test("Esc closes the overlay", async () => {
+    await setup(TREE());
+    await openFile("notes.txt");
+    await esc();
+    assert.equal(dialog(), null);
+    assert.equal(filePreviewOpen.value, null);
+});
+
+test("a click on the backdrop closes it, a click in the body or the bar does not", async () => {
+    await setup(TREE());
+    await openFile("notes.txt");
+    await click(dialog().querySelector(".chat-overlay-body"));
+    assert.ok(dialog(), "the body keeps it open");
+    await click(dialog().querySelector(".chat-overlay-bar"));
+    assert.ok(dialog(), "the bar keeps it open");
+    await click(dialog());
+    assert.equal(dialog(), null, "the backdrop closes it");
+});
+
+test("the image lightbox still opens on the shell, has Save and Close, and Esc closes it", async () => {
+    const saved = [];   // Save fetches the data: URL, which jsdom cannot; the click is checked to not close the dialog
+    const box = document.createElement("div");
+    document.body.appendChild(box);
+    const png = "data:image/png;base64,iVBORw0KGgo=";
+    render(h(Lightbox, { platform: { saveFile: (n, b) => saved.push([n, b]) } }), box);
+    lightboxSrc.value = png;
+    await flush();
+    const d = box.querySelector('[role="dialog"]');
+    assert.equal(d.getAttribute("aria-label"), "Image");
+    assert.equal(d.querySelector(".chat-overlay-name"), null, "an image has no name");
+    assert.ok(d.querySelector(".chat-lightbox-bar [aria-label='Save this image']"));
+    assert.equal(d.querySelector("img").getAttribute("src"), png);
+    await click(d.querySelector("[aria-label='Save this image']"));
+    assert.ok(box.querySelector('[role="dialog"]'), "Save does not close it");
+    await frame();   // the shell's Esc listener is installed after paint
+    await esc();
+    assert.equal(box.querySelector('[role="dialog"]'), null, "Esc closes it");
+    lightboxSrc.value = png;
+    await flush();
+    await click(box.querySelector("[aria-label='Close']"));
+    assert.equal(lightboxSrc.value, null, "Close closes it");
+    render(null, box);
+});
+
+// --- the body: one state per kind of answer ---
+
+test("CSV text draws the grid, and the switch shows the numbered lines and back", async () => {
+    await setup(TREE());
+    await openFile("data.csv");
+    const d = dialog();
+    assert.ok(d.querySelector("table.csvr"), "the grid is drawn first");
+    assert.equal(d.querySelector(".chat-preview-lines"), null);
+    const [rendered, raw] = d.querySelectorAll(".chat-preview-opt");
+    assert.equal(rendered.getAttribute("aria-checked"), "true");
+    await click(raw);
+    assert.equal(d.querySelector("table.csvr"), null);
+    const lines = [...d.querySelectorAll(".chat-preview-lines .cline")].map((l) => l.textContent);
+    assert.deepEqual(lines.slice(0, 2), ["1name,qty", `2${MARK},1`]);
+    await click(d.querySelectorAll(".chat-preview-opt")[0]);
+    assert.ok(d.querySelector("table.csvr"));
+});
+
+test("a .txt draws numbered lines and no switch", async () => {
+    await setup(TREE());
+    await openFile("notes.txt");
+    const d = dialog();
+    assert.deepEqual([...d.querySelectorAll(".cline")].map((l) => l.textContent), ["1first", `2second ${MARK}`, "3third"]);
+    assert.equal(d.querySelector(".chat-preview-switch"), null);
+    assert.equal(d.querySelector("table"), null);
+});
+
+test("a binary file says it is not a text file and its size", async () => {
+    await setup(TREE());
+    await openFile("blob.bin");
+    assert.match(dialog().querySelector(".chat-preview-note").textContent, /^Not a text file, 2\.00 KiB$/);
+});
+
+test("a read that stopped says the first <read> of <size> in one line, and nothing else about the file", async () => {
+    await setup(TREE());
+    await openFile("big.txt");
+    const notes = dialog().querySelectorAll(".chat-overlay-notice");
+    assert.equal(notes.length, 1);
+    assert.match(notes[0].textContent, /^Showing the first 256(\.0)? KiB of 8\d\d(\.\d)? KiB$/);
+    assert.doesNotMatch(dialog().textContent, /\b(lines|records|rows)\b/i, "no count of the file's lines or records");
+});
+
+test("a refusal draws the runtime's sentence as text, and Loading shows while it is asked", async () => {
+    await setup(TREE());
+    const release = host.holdPreviews();
+    await click(rowOf("locked.txt"));
+    assert.match(dialog().textContent, /Loading/);
+    release();
+    await until(() => !/Loading/.test(dialog().textContent));
+    const note = dialog().querySelector(".chat-preview-note");
+    assert.equal(note.textContent, "This file cannot be shown.");
+    assert.equal(note.getAttribute("role"), "alert");
+});
+
+// --- what opens it ---
+
+test("a click or Enter on a file row opens it, in the tree, the list and the grid", async () => {
+    await setup(TREE());
+    rowOf("notes.txt").dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await until(() => dialog());
+    assert.ok(dialog(), "Enter in the tree");
+    closeFilePreview();
+    await flush();
+    filesMode.value = "list";
+    await frame();
+    await click([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "notes.txt"));
+    await until(() => dialog());
+    assert.equal(dialog().getAttribute("aria-label"), "File notes.txt", "a list row");
+    closeFilePreview();
+    await flush();
+    filesMode.value = "grid";
+    await frame();
+    await click([...root.querySelectorAll(".fp-tile")].find((r) => r.querySelector(".fp-name").textContent === "data.csv"));
+    await until(() => dialog());
+    assert.equal(dialog().getAttribute("aria-label"), "File data.csv", "a grid tile");
+});
+
+test("a hidden file and a name two files share never call filePreview", async () => {
+    await setup(TREE());
+    await click(rowOf("keys.env"));
+    for (const t of [...root.querySelectorAll(".fp-row")].filter((r) => r.querySelector(".fp-name")?.textContent === "twin.txt")) await click(t);
+    filesMode.value = "grid";
+    await frame();
+    for (const t of [...root.querySelectorAll(".fp-tile")].filter((r) => ["keys.env", "twin.txt"].includes(r.querySelector(".fp-name").textContent))) await click(t);
+    await flush();
+    assert.equal(dialog(), null);
+    assert.equal(previews().length, 0);
+});
+
+test("a runtime that lists no filePreview has no opener; the runtime refuses a mount path", async () => {
+    await setup(TREE(), { runtime: { ...runtime, capabilities: { chat: true, agent: true } } });
+    await click(rowOf("notes.txt"));
+    assert.equal(rowOf("notes.txt").getAttribute("tabindex"), null);
+    assert.equal(dialog(), null);
+    assert.equal(previews().length, 0);
+    // The panel only ever draws the shelf; a mount path is what the runtime refuses.
+    await setup(TREE());
+    const r = await host.send({ type: "files.preview", session: summary.id, path: "notes.txt", mount: "m" });
+    assert.equal(r.ok, false);
+});
+
+test("a \"go to\" that finds exactly one file of the name opens its overlay", async () => {
+    await setup(TREE());
+    requestFileGoTo("aaaa0001", "notes.txt");
+    await until(() => dialog(), 600);
+    assert.equal(dialog()?.getAttribute("aria-label"), "File notes.txt");
+});
+
+// --- R14: the bytes are in memory only, while the overlay is open ---
+
+test("R14: no storage key or value, no indexedDB call and no console line holds the file's text, open or after it closes", async () => {
+    const idb = [];
+    globalThis.indexedDB = { open: (...a) => { idb.push(a); throw new Error("no idb"); } };
+    dom.window.indexedDB = globalThis.indexedDB;
+    const logs = [];
+    const real = {};
+    for (const k of ["log", "info", "warn", "error", "debug"]) { real[k] = console[k]; console[k] = (...a) => logs.push(a.map(String).join(" ")); }
+    try {
+        await setup(TREE());
+        const scan = () => {
+            const seen = [];
+            for (const st of [dom.window.localStorage, dom.window.sessionStorage]) for (let i = 0; i < st.length; i++) { const k = st.key(i); seen.push(k, st.getItem(k)); }
+            return seen.join("\n");
+        };
+        await openFile("notes.txt");
+        assert.match(dialog().textContent, new RegExp(MARK), "the text is on screen while open");
+        assert.doesNotMatch(scan(), new RegExp(MARK), "open: storage");
+        closeFilePreview();
+        await flush();
+        assert.doesNotMatch(scan(), new RegExp(MARK), "closed: storage");
+        assert.equal(document.body.innerHTML.includes(MARK), false, "closed: the page holds none of it");
+        assert.equal(JSON.stringify(idb).includes(MARK), false);
+        assert.equal(logs.some((l) => l.includes(MARK)), false, "no console line");
+        assert.equal(filePreviewOpen.value, null);
+    } finally { for (const k of Object.keys(real)) console[k] = real[k]; delete globalThis.indexedDB; }
+});
+
+test("opening another file drops the previous text", async () => {
+    await setup(TREE());
+    await openFile("notes.txt");
+    assert.match(dialog().textContent, new RegExp(MARK));
+    openFilePreview(KEY, "blob.bin", "blob.bin");
+    await flush(2);
+    assert.doesNotMatch(dialog().textContent, new RegExp(MARK), "gone at once, before the next answer");
+    await until(() => /Not a text file/.test(dialog().textContent));
+});
+
+// --- the next listing ---
+
+test("a re-listing without the file shows the fixed sentence and none of the old text", async () => {
+    await setup(TREE());
+    await openFile("notes.txt");
+    host.setFiles(KEY, TREE().filter((f) => f.name !== "notes.txt"));
+    store.filesChanged(KEY);
+    await until(() => /no longer listed/.test(dialog()?.textContent ?? ""));
+    assert.equal(dialog().querySelector(".chat-preview-note").textContent, "This file is no longer listed.");
+    assert.equal(document.body.innerHTML.includes(MARK), false);
+});
+
+test("a re-listing that hides the file shows the fixed sentence and none of the old text", async () => {
+    await setup(TREE());
+    await openFile("notes.txt");
+    host.setFiles(KEY, TREE().map((f) => (f.name === "notes.txt" ? { ...f, hidden: true } : f)));
+    store.filesChanged(KEY);
+    await until(() => /hidden from the model/.test(dialog()?.textContent ?? ""));
+    assert.equal(dialog().querySelector(".chat-preview-note").textContent, "This file is hidden from the model now.");
+    assert.equal(document.body.innerHTML.includes(MARK), false);
+});
+
+test("a re-listing that still shows the file leaves its text", async () => {
+    await setup(TREE());
+    await openFile("notes.txt");
+    host.setFiles(KEY, TREE());
+    store.filesChanged(KEY);
+    await flush(20);
+    assert.match(dialog().textContent, new RegExp(MARK));
+});
+
+// --- a late answer ---
+
+test("an answer that arrives after the overlay closed is discarded", async () => {
+    await setup(TREE());
+    const release = host.holdPreviews();
+    await click(rowOf("notes.txt"));
+    closeFilePreview();
+    await flush();
+    release();
+    await flush(10);
+    assert.equal(dialog(), null);
+    assert.equal(document.body.innerHTML.includes(MARK), false);
+    openFilePreview(KEY, "blob.bin", "blob.bin");
+    await until(() => /Not a text file/.test(dialog()?.textContent ?? ""));
+    assert.equal(document.body.innerHTML.includes(MARK), false);
+});
+
+test("an answer for a file replaced by another open is discarded", async () => {
+    await setup(TREE());
+    const release = host.holdPreviews();
+    await click(rowOf("notes.txt"));
+    openFilePreview(KEY, "blob.bin", "blob.bin");
+    await flush();
+    release();
+    await until(() => /Not a text file/.test(dialog()?.textContent ?? ""));
+    await flush(10);
+    assert.equal(dialog().getAttribute("aria-label"), "File blob.bin");
+    assert.equal(document.body.innerHTML.includes(MARK), false, "the first file's text never replaced the second's answer");
+});

@@ -156,6 +156,9 @@ export interface RuntimeCapabilities {
     /** `files.thumbnail`: a small picture of one raster image under a session's `/files/`, drawn by this runtime
      *  (FILE_THUMBNAILS.md). Absent means the client asks nothing and draws the kind icon. */
     fileThumbnails?: boolean;
+    /** `files.preview`: the start of one file under a session's `/files/`, read through the runtime's reader and shown in the
+     *  file overlay. Absent means the client opens no preview. */
+    filePreview?: boolean;
     /** the boxes this runtime uses */
     boxes?: BoxRef[];
     /** the long-term session archive, present while it is switched on (`sessionArchive`). Reachable through
