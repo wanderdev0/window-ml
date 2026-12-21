@@ -1476,6 +1476,12 @@ that one, and Deny the rest on one task leaves the other task's waiting ask aski
 | The worker is evicted, the task survives | runs on (its kernel is in the offscreen document) | the cell's call fails at once with the restart text; the stored ask settles `ended`, `taskEnd: "ask-lost"`, at the next worker start (below); `cancelled` when the row says the person stopped it (the read-back sends the cancel again) |
 | The worker is evicted, the task ended or is gone (as its row reads back, the probe's answer first) | as read back | settles `ended` with the task's end as the row reads back: `finished` for done, `cancelled` for cancelled (a cancel the page's change or the run's end made included), `restart` for anything else (failed, orphaned at rehydration, a cell that ended unheard) |
 
+A call from a task whose row is not `running`, or whose end is decided (its end being recorded, a cancel that claimed
+it, the person's Stop of the task, the model's `task cancel` once asked), is refused on every path, a policy's allow
+included, with the words its card settles with: `the run is not running here`. It is checked where the call arrives
+(the wire, the isolated exec's guard) and again just before its effect (`ml.sh`'s start and its version probe, each
+`ml.sh.put` write, `ml.fetch`'s request), so a task that ends while its call is judged starts, writes and fetches nothing.
+
 An Approve that arrives after the ask settled runs nothing: `SET_APPROVAL` for a settled or unknown ask id is refused
 and changes nothing.
 
