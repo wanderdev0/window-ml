@@ -398,6 +398,23 @@ function expectAllSilent(drained) {
 // --- a run the person started on a page that may not use window.ml: what that page is lent ---
 
 test.describe("@security part 5: a page a run is on is lent nothing", () => {
+    test("off mode with listing off: an UNAPPROVED page and a HIDDEN page get no window message from the extension, and turning listing on sends them none either", async () => {
+        // The hostile site is unapproved, so it is a hidden page (no registered page scripts): one page covers both names.
+        const { fake, site, ext, close } = await setup();
+        try {
+            const page = await open(ext, site.url("evil.test"));
+            const other = await open(ext, site.url("approved.test"));
+            const heard = (p) => p.evaluate(() => window.__seen.filter((m) => JSON.stringify(m ?? null).includes("ml")).length);
+            expect(await heard(page), "before listing").toBe(0);
+            await ext.sw.evaluate(() => chrome.storage.sync.set({ listPageSessions: true }));
+            await page.waitForTimeout(1000);
+            for (const p of [page, other]) {
+                expect(await heard(p), "listing on sent a hidden page a message").toBe(0);
+                expect(await windowNamed(p, "__mlSidebar"), "a window message named __mlSidebar").toEqual({ live: true, named: false });
+            }
+        } finally { await close(); }
+    });
+
     test("a run the user started on an unapproved page: the page's own send of every former run-tab type, naming the run, gets silence on every route", async () => {
         const { fake, site, ext, close } = await setup();
         try {
