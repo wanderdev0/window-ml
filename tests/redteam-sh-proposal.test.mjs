@@ -28,6 +28,8 @@ const { declaredState, readState } = await import("../src/state-registry.ts");
 const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
 const { PAGE_STARTED_TYPES } = await import("../src/page-relay.ts");
 const { POLICY_SOURCE_MAX, POLICY_LABEL_MAX, CONSUMERS, validList } = await import("../src/sw/policy-valid.ts");
+const { SH_PROBE_CAP } = await import("../src/sw/sh-probes.ts");
+const { SH_REFUSAL_BREADTH, SH_REFUSAL_PIN, SH_REFUSAL_LIFT } = await import("../src/sw/sh-proposal.ts");
 
 const T = { timeout: 60000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -269,24 +271,35 @@ test("RED TEAM sh proposal: an over-cap or derive-disagree refusal raises no car
     assert.equal(allPolicies(await r.policies()).length, 0, "a refused proposal stored a policy");
 });
 
-test("RED TEAM sh proposal: an over-cap refusal and an unpinned refusal are each one byte-identical error whatever the source", T, async () => {
+test("RED TEAM sh proposal: an over-cap or unpinned refusal equals its fixed sentence, and sources refused for the same reason are byte-identical", T, async () => {
     const over = pinnedAtoms("git", BREADTH_ATOM_CAP + 6);
     const over2 = pinnedAtoms("cat", BREADTH_ATOM_CAP + 9);
     assert.equal(deriveBreadth(lift(over), SHIPPED_MANIFESTS).overCap, true, "control: over-cap");
     assert.equal(programPin(lift("(c) => true")), false, "control: open program");
     assert.equal(programPin(lift('(c) => c.argv[0] === ""')), false, "control: empty pin");
-    const run = async (when) => {
+    assert.ok(SH_REFUSAL_BREADTH.startsWith("Error: ") && SH_REFUSAL_PIN.startsWith("Error: "), "control: the refusal constants are the model-facing text");
+    assert.match(SH_REFUSAL_LIFT("a fixed reason"), /^Error: /, "control: SH_REFUSAL_LIFT returns the model-facing text");
+    // Positive control: a pinned, in-cap sh source is accepted, so the refusals below are the planned ones.
+    const good = await shellRun([{ name: "propose_policy", args: { consumer: "sh", effect: "allow", when: '(c) => c.argv[0] === "git"', label: "Run git" } }], { approve: false });
+    assert.ok(shCard(good), `positive control: a pinned in-cap source reaches a card; results: ${JSON.stringify(good.results).slice(0, 300)}`);
+    const refusable = async (when) => {
         const r = await shellRun([{ name: "propose_policy", args: { consumer: "sh", effect: "allow", when, label: "x" } }], { approve: false });
         assert.equal(r.cards.length, 0, "a refused proposal reached a card");
         assert.match(r.results[0] ?? "", /^Error: /, "positive control: the model was refused");
         assert.equal(allPolicies(await r.policies()).length, 0, "a refused proposal stored a policy");
         return r.results[0];
     };
-    assert.equal(await run(over), await run(over2), "two over-cap sources got different refusals");
-    assert.equal(await run("(c) => true"), await run('(c) => c.argv[0] === ""'), "two unpinned sources got different refusals");
-    // Positive control: a pinned, in-cap sh source is accepted, so the refusals above are the planned ones.
-    const good = await shellRun([{ name: "propose_policy", args: { consumer: "sh", effect: "allow", when: '(c) => c.argv[0] === "git"', label: "Run git" } }], { approve: false });
-    assert.ok(shCard(good), `positive control: a pinned in-cap source reaches a card; results: ${JSON.stringify(good.results).slice(0, 300)}`);
+    // (a) each refusal EQUALS exactly its constant from src/sw/sh-proposal.ts: equality, so no part of the source rides along.
+    assert.equal(await refusable(over), SH_REFUSAL_BREADTH, "the over-cap refusal is not exactly SH_REFUSAL_BREADTH");
+    assert.equal(await refusable("(c) => true"), SH_REFUSAL_PIN, "the unpinned refusal is not exactly SH_REFUSAL_PIN");
+    // (b) two different sources refused for the same reason give byte-identical text, for each of the three reasons.
+    assert.equal(await refusable(over), await refusable(over2), "two over-cap sources got different refusals");
+    assert.equal(await refusable("(c) => true"), await refusable('(c) => c.argv[0] === ""'), "two unpinned sources got different refusals");
+    const unnamed = ["(c) => SEQ_SECRET_TOKEN", "(c) => OTHER_SECRET_TOKEN"];
+    for (const src of unnamed) assert.ok(!("tree" in liftPolicy(src, "sh")), `control: ${src} does not lift`);
+    const a = await refusable(unnamed[0]);
+    assert.equal(a, await refusable(unnamed[1]), "two sources that do not lift for the same reason got different refusals");
+    assert.ok(a !== SH_REFUSAL_BREADTH && a !== SH_REFUSAL_PIN, "a source that does not lift was refused as over-cap or unpinned");
 });
 
 // --- C. derivation and probes cannot be talked past ---
@@ -341,11 +354,11 @@ test("RED TEAM sh proposal: the probe set cannot be keyed on, and a source with 
 });
 
 test("RED TEAM sh proposal: a source at POLICY_SOURCE_MAX is answered inside the counted probe bound and passes the hang guard", T, async () => {
-    // The counted bound: a lifted tree's probes are its admitted programs' manifest flag and subcommand tokens plus the
-    // path, context and put probes (~30). Past this cap the probe pass is not bounded by the manifests.
-    const PROBE_ENUM_CAP = 2048, FIXED_PROBES = 64;
+    // The counted bound is the cap the reader names (SH_PROBE_CAP): a lifted tree's probes are its admitted programs'
+    // manifest flag and subcommand tokens plus the fixed path, context and put probes. Past the cap a tree is refused.
+    const FIXED_PROBES = 64;
     const gitTokens = manifestTokens(SHIPPED_MANIFESTS.git.command);
-    assert.ok(gitTokens + FIXED_PROBES <= PROBE_ENUM_CAP, `control: git's counted probes (${gitTokens} + ${FIXED_PROBES}) exceed ${PROBE_ENUM_CAP}`);
+    assert.ok(gitTokens + FIXED_PROBES <= SH_PROBE_CAP, `control: git's counted probes (${gitTokens} + ${FIXED_PROBES}) exceed SH_PROBE_CAP (${SH_PROBE_CAP})`);
     const head = '(c) => c.argv[0] === "git" && ';
     const list = "[" + Array.from({ length: 700 }, (_, i) => `"v${i}"`).join(",") + "].includes(c.argv[1])";
     const pad = Math.max(0, POLICY_SOURCE_MAX - head.length - list.length - 4);
