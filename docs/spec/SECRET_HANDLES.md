@@ -339,8 +339,11 @@ on real captured output in its PR.
   step hook's `forModel` and `forPerson` and the page-answer clip (`cutSnapshot`, which then reads the whole answer)
   take it, and so does every message of a request `forBackendFromPage` scrubs where it leaves the worker for the
   backend: a page-started model request, whose messages the page composed, and an extension frame's `extend: "utility"`
-  request, which leaves through the same scrub point and takes the same match. Every other text, a form whose core is
-  under 8 characters and the config fields' forms keep the exact match.
+  request, which leaves through the same scrub point and takes the same match. A call's arguments there are matched on
+  their decoded strings: an object argument's keys and string values, and those of a string argument that parses as
+  JSON, take the match on the decoded text and are written back as valid JSON; a string argument that does not parse
+  is matched as text. Every other text, a form whose core is under 8 characters and the config fields' forms keep the
+  exact match.
 - **The GitHub token's shape** (`GITHUB_TOKEN_SHAPES` in `src/secret-scrub.ts`, the one source for the match and the cut
   head's hold) has no word boundary on either side: a letter, digit or `_` glued before `gh` or after the body, or a
   registered value replaced there, no longer lets a token through. A match is a prefix and its body's run, up to 255
