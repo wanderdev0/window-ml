@@ -4663,7 +4663,7 @@ test("files panel, phone width: the header holds the button and does not overflo
     // A dock panel at phone width is the dock's one full-screen region, with its tab and the tab's ✕.
     await expect(page.locator(".chat-dock.full .fp")).toBeVisible();
     await expect(page.locator(".chat-dock.full").getByRole("tab", { name: "Files" })).toBeVisible();
-    await expect(page.locator(".chat-dock.full").getByRole("button", { name: "Close Files" })).toBeVisible();
+    await expect(page.locator(".chat-dock.full").getByRole("button", { name: "Close Files", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.close();
@@ -4691,6 +4691,55 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["narrow", SPLIT]]) {
         await page.close();
     });
 }
+
+test("files panel at full screen: the ⋮ is a Close button, reachable by Tab and Enter, and widening the window brings the ⋮ menu back", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`);
+    await page.locator(".chat-files-btn").click();
+    const dock = page.locator(".chat-dock.full");
+    await expect(dock.locator(".fp")).toBeVisible();
+    const close = dock.getByRole("button", { name: "Close files", exact: true });
+    await expect(close).toBeVisible();
+    await expect(close).not.toHaveAttribute("title");
+    await expect(dock.getByRole("button", { name: "Files options" })).toHaveCount(0);
+    // Tab from the panel's own tab reaches it, and Enter on it closes the panel.
+    await dock.getByRole("tab", { name: "Files" }).focus();
+    let reached = false;
+    for (let i = 0; i < 30 && !reached; i++) {
+        await page.keyboard.press("Tab");
+        reached = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Close files");
+    }
+    expect(reached, "Tab never reached Close files").toBe(true);
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".fp")).toHaveCount(0);
+    // A click closes it too, and out of full screen the ⋮ is back.
+    await page.locator(".chat-files-btn").click();
+    await expect(close).toBeVisible();
+    await close.click();
+    await expect(page.locator(".fp")).toHaveCount(0);
+    await page.locator(".chat-files-btn").click();
+    await expect(dock.locator(".fp")).toBeVisible();
+    await page.setViewportSize(DESKTOP);
+    await expect(page.locator(".chat-dock.full")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Close files", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Files options" })).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel at desktop width: the ⋮ menu opens fully inside the window", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    await page.locator(".chat-files-btn").click();
+    await page.getByRole("button", { name: "Files options" }).click();
+    const menu = page.getByRole("menu", { name: "Files options" });
+    await expect(menu).toBeVisible();
+    const r = await menu.evaluate((el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: innerWidth, h: innerHeight }; });
+    expect(r.l, JSON.stringify(r)).toBeGreaterThanOrEqual(0);
+    expect(r.t, JSON.stringify(r)).toBeGreaterThanOrEqual(0);
+    expect(r.r, JSON.stringify(r)).toBeLessThanOrEqual(r.w);
+    expect(r.b, JSON.stringify(r)).toBeLessThanOrEqual(r.h);
+    expect(errors).toEqual([]);
+    await page.close();
+});
 
 // --- drafts: what was typed survives the renderer crashing ---
 

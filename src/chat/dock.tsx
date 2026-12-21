@@ -29,6 +29,7 @@ import {
     type DockGroup, type DockLayout, type PanelKind, type PanelKinds, type DockNode, type DockPanelId, type DockPath, type DockSide, type DockTarget,
 } from "./dock-layout";
 import { useDismiss } from "../sidebar/use-dismiss";
+import { cursorTipPlain } from "../sidebar/ui-kit";
 
 /** One panel the page has open, as the dock draws it. */
 export interface DockPanel {
@@ -358,6 +359,17 @@ function DockMenu({ ctx, panel, side, zoomed, full }: { ctx: DockCtx; panel: Doc
         const name = g.group.tabs.map((id) => ctx.byId.get(id)?.title ?? id).join(" · ");
         return { key: `${s}:${g.path.join(".")}`, name, own: g.group.tabs.includes(panel.id), tab, splits };
     })).filter((g) => canDrop(ctx.layout, panel.id, g.tab) || g.splits.some((x) => canDrop(ctx.layout, panel.id, x.t)));
+    // FULL SCREEN (a phone, or any narrow page) the menu has nothing to offer but Close: no dock side, no zoom, no group to
+    // move next to. So the ⋮ is a Close button, which also keeps it from opening upward off the top of the page.
+    if (full) {
+        const label = `Close ${panel.title.toLowerCase()}`;
+        return (
+            <div class="dock-menu">
+                <button class="hbtn" aria-label={label} {...cursorTipPlain(label)}
+                    onClick={() => { if (zoomed) maximized.value = null; panel.close(); }}><IconClose /></button>
+            </div>
+        );
+    }
     return (
         <div class="dock-menu" ref={wrap}>
             <button class="tt hbtn" aria-label={`${panel.title} options`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
