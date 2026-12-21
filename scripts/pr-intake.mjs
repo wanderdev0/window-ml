@@ -7,7 +7,7 @@
 // so this runs them and prints one line per check.
 //
 //   node scripts/pr-intake.mjs 2564                  # the report; exit 0 all ok/info, 1 any flag, 2 a tool error
-//   node scripts/pr-intake.mjs 2564 --json           # the same as one object {pr, head, class, checks, armLine}
+//   node scripts/pr-intake.mjs 2564 --json           # the same as one object {pr, head, class, checks, armLine}; a flag carries `to`
 //   node scripts/pr-intake.mjs --all [--json]        # the BOARD: one row per open PR, then main's lines; exit 0, 2 when any row is a tool error
 //   … --repo owner/name                              # default wanderdev0/window-ml
 //   … --session <id>                                 # your session id, filled into the arm line
@@ -505,13 +505,61 @@ export function prDiffArgs(baseRef, headRef, dir) {
     return ["diff", "-U0", "--no-renames", `${baseRef}...${headRef}`, "--", dir];
 }
 
-/** The report as text: one `level  name: detail` line per check, its items indented, then the arm line. */
+// --- who a flag goes to ---
+
+/** The destinations, in the fixed order the summary line lists them. */
+export const DESTINATIONS = ["reviewer", "flaky-ci", "desk", "coordinator", "lane"];
+
+const CONFLICT_NOTE = "a code conflict edit is read by the reviewer who named the PR";
+
+/**
+ * THE ROUTING TABLE: which session each flag of the report goes to, by the check's name (the pr-intake skill's "Who a head
+ * goes to" and "Who everything else goes to" are the prose). An entry is `{to, note?}`, or a function of the check for
+ * the one check that holds several faults (`state`). A check not listed here goes to the coordinator.
+ */
+export const FLAG_DESTINATIONS = {
+    "verdict": { to: "reviewer", note: "the desk names one for a first review" },
+    "CI": { to: "flaky-ci" },
+    "conflict with main": { to: "desk", note: CONFLICT_NOTE },
+    "commits": { to: "desk", note: CONFLICT_NOTE },
+    "removed test lines": { to: "desk", note: "when no assertion changed; a removed or changed assertion goes to the coordinator" },
+    "red-team files": { to: "coordinator" },
+    "deleted tests": { to: "coordinator" },
+    "test hooks": { to: "coordinator" },
+    "hand-merge files": { to: "coordinator" },
+    "posts after the naming": { to: "coordinator" },
+    "closing keywords": { to: "lane" },
+    "footer": { to: "lane" },
+    // not OPEN is the coordinator's, DIRTY the desk's, a missing topic label the lane's; with several the first wins.
+    "state": (c) => /not OPEN/.test(c.detail) ? { to: "coordinator" } : /DIRTY/.test(c.detail) ? { to: "desk", note: CONFLICT_NOTE } : { to: "lane" },
+};
+
+/**
+ * Where one check's flag goes: `{to, note?}` from `FLAG_DESTINATIONS` (an unknown check name: the coordinator), or null
+ * for a check that is not a flag (a run merely in progress is `info`, a wait with no destination).
+ * @param {{name: string, level: string, detail?: string}} c
+ */
+export function destinationOf(c) {
+    if (c.level !== "flag") return null;
+    const e = FLAG_DESTINATIONS[c.name];
+    return (typeof e === "function" ? e(c) : e) || { to: "coordinator" };
+}
+
+/** `checks` with a `to` field on each flag. */
+export function withDestinations(checks) {
+    return checks.map((c) => { const d = destinationOf(c); return d ? { ...c, to: d.to } : c; });
+}
+
+/** The report as text: one `level  name: detail -> destination` line per check, its items indented, a summary line, then the arm line. */
 export function renderReport(checks, arm) {
-    const out = [];
+    const out = [], seen = new Set();
     for (const c of checks) {
-        out.push(`${c.level.padEnd(4)}  ${c.name}: ${c.detail}`);
+        const d = destinationOf(c);
+        if (d) seen.add(d.to);
+        out.push(`${c.level.padEnd(4)}  ${c.name}: ${c.detail}${d ? ` -> ${d.to}${d.note ? ` (${d.note})` : ""}` : ""}`);
         for (const i of c.items) out.push(`        ${i}`);
     }
+    if ([...seen].some((t) => t !== "reviewer")) out.push(`goes to: ${DESTINATIONS.filter((t) => seen.has(t)).join(", ")}`);
     out.push("", arm);
     return out.join("\n");
 }
@@ -739,7 +787,7 @@ function intake(n, repo, session, gh = GH, memo = {}) {
 export function finishReport(pr, files, checks, ci, { repo, session, gh = GH, memo = {} }) {
     if (ci.failedJobs.length) checks.push(ciVsMain(repo, ci.failedJobs, gh, memo, pr.headRefOid));
     const arm = armLine(checks, { pr: pr.number, session });
-    return { pr: pr.number, head: pr.headRefOid, class: classifyFiles(files.map((f) => f.filename)), checks, armLine: arm, _branch: pr.headRefName, _mergeState: pr.mergeStateStatus };
+    return { pr: pr.number, head: pr.headRefOid, class: classifyFiles(files.map((f) => f.filename)), checks: withDestinations(checks), armLine: arm, _branch: pr.headRefName, _mergeState: pr.mergeStateStatus };
 }
 
 /** The board: a row per open PR (one PR's fetches at a time), then main's lines. */

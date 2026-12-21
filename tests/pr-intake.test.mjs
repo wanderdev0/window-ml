@@ -677,3 +677,76 @@ test("the board's main lines: newest commit, newest and newest completed tests r
         `  #8  bbbbbbbb  ${"t".repeat(59)}…`,
     ].join("\n"));
 });
+
+// --- who a flag goes to ---
+
+const flagged = (name, detail = "d") => ({ name, level: "flag", detail, items: [] });
+const lineOf = (checks, name) => m.renderReport(checks, "ARM").split("\n").find((l) => l.includes(`  ${name}: `));
+
+test("each destination: the human line ends in it and the flag carries `to`", () => {
+    const rows = [
+        ["verdict", "reviewer", " -> reviewer (the desk names one for a first review)"],
+        ["CI", "flaky-ci", " -> flaky-ci"],
+        ["conflict with main", "desk", " -> desk (a code conflict edit is read by the reviewer who named the PR)"],
+        ["commits", "desk", " -> desk (a code conflict edit is read by the reviewer who named the PR)"],
+        ["removed test lines", "desk", " -> desk (when no assertion changed; a removed or changed assertion goes to the coordinator)"],
+        ["red-team files", "coordinator", " -> coordinator"],
+        ["deleted tests", "coordinator", " -> coordinator"],
+        ["test hooks", "coordinator", " -> coordinator"],
+        ["hand-merge files", "coordinator", " -> coordinator"],
+        ["posts after the naming", "coordinator", " -> coordinator"],
+        ["closing keywords", "lane", " -> lane"],
+        ["footer", "lane", " -> lane"],
+    ];
+    for (const [name, to, tail] of rows) {
+        const c = flagged(name);
+        assert.equal(m.withDestinations([c])[0].to, to, name);
+        assert.equal(lineOf([c], name), `flag  ${name}: d${tail}`, name);
+    }
+});
+
+test("the state flag goes by its fault: not OPEN to the coordinator, DIRTY to the desk, no label to the lane", () => {
+    assert.equal(m.destinationOf(flagged("state", "x; not OPEN (CLOSED)")).to, "coordinator");
+    assert.equal(m.destinationOf(flagged("state", "x; DIRTY: conflicts with base")).to, "desk");
+    assert.equal(m.destinationOf(flagged("state", "x; no topic label")).to, "lane");
+});
+
+test("an unknown flag kind goes to the coordinator", () => {
+    const c = flagged("something new");
+    assert.equal(m.withDestinations([c])[0].to, "coordinator");
+    assert.equal(lineOf([c], "something new"), "flag  something new: d -> coordinator");
+});
+
+test("a flag-free check has no destination, and a run merely in progress is a wait", () => {
+    const ci = m.judgeCi([run(1, "tests", "in_progress", null)], {}, []);
+    assert.equal(ci.level, "info");
+    assert.equal(m.destinationOf(ci), null);
+    assert.equal(m.destinationOf(ok("state")), null);
+});
+
+test("the summary line lists the distinct destinations in a fixed order, only when one is not the reviewer", () => {
+    const out = m.renderReport([flagged("footer"), flagged("verdict"), flagged("CI"), flagged("footer")], "ARM").split("\n");
+    assert.ok(out.includes("goes to: reviewer, flaky-ci, lane"), out.join("\n"));
+    assert.equal(out.at(-1), "ARM");
+});
+
+test("a report open only on verdict and CI prints no summary line and the same arm line", () => {
+    const checks = [{ ...ok("state"), detail: "d", items: [] }, flagged("verdict"), { name: "CI", level: "info", detail: "d", items: [] }];
+    const text = m.renderReport(checks, "not armable: verdict, CI");
+    assert.ok(!text.includes("goes to:"));
+    assert.ok(text.endsWith("\n\nnot armable: verdict, CI"));
+    assert.equal(m.exitCode(checks), 1);
+});
+
+test("the JSON report differs from before only by `to` on its flags", () => {
+    const pr = { number: 9, state: "OPEN", headRefOid: H, headRefName: "x", title: "feat: x", labels: [{ name: "@core" }], mergeStateStatus: "CLEAN", body: "text" };
+    const files = [{ filename: "src/a.ts", status: "modified", additions: 1, deletions: 0 }];
+    const ci = m.judgeCi([run(1, "tests", "completed", "success")], {}, []);
+    const checks = m.buildChecks(pr, [{ sha: H, parents: 1, message: "feat: x" }], files, [], ci, { commitChecks: [], clean: {}, ofMain: {} });
+    const before = JSON.parse(JSON.stringify(checks));
+    const r = m.finishReport(pr, files, checks, ci, { repo: R, session: "s", gh: fakeGh({}) });
+    assert.deepEqual(r.checks.map(({ to, ...rest }) => rest), before);
+    for (const c of r.checks) assert.equal("to" in c, c.level === "flag", c.name);
+    assert.equal(r.checks.find((c) => c.name === "footer").to, "lane");
+    assert.equal(r.checks.find((c) => c.name === "verdict").to, "reviewer");
+});
