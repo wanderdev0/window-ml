@@ -4579,7 +4579,7 @@ test("files panel views: the list sorts with folders first and says so in aria-s
     await expect(page.locator(".fp-tile .fp-kind-icon").first()).toBeVisible();
     await expect(page.locator(".fp-tile", { hasText: "out.json" }).locator(".fp-kind-code")).toHaveCount(1);
     await page.getByRole("button", { name: "Up to the parent folder" }).click();
-    await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("Files");
+    await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
     await page.reload();
     await page.locator(".chat").waitFor();
     await expect(page.getByRole("radio", { name: "Grid view" })).toHaveAttribute("aria-checked", "true");
@@ -5625,6 +5625,25 @@ for (const calm of [true, false]) {
         expect(errors).toEqual([]);
     });
 }
+
+// --- an edits row's file name opens the files panel at that file (FILE_ATTACHMENTS.md, "Opening a changed file from its edits row") ---
+
+test("edits row: Cmd or Ctrl-click on a file name opens the files panel at the file's folder with its row marked; a plain click does not", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD);
+    await emitEditsStep(page, 703, { files: [{ path: "agent/out.json", change: "edited", before: 600, after: 700, stat: "binary" }] });
+    const step = page.locator('[data-astep-seq="703"]');
+    await step.locator(".astep-head").click();
+    await step.locator(".stedits-head").click();
+    const name = step.locator(".stedits-path");
+    await name.click();
+    await expect(page.locator(".fp")).toHaveCount(0);
+    await name.click({ modifiers: ["ControlOrMeta"] });
+    await expect(page.locator(".fp-row.fp-target .fp-name")).toHaveText("out.json");
+    await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
+    await expect(page.locator(".fp-row", { hasText: "out.json" })).toBeFocused();
+    await page.close();
+    expect(errors).toEqual([]);
+});
 
 // --- a detached task's ask on the chat page draws the cell's code around the call ---
 

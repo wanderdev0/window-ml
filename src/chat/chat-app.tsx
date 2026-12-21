@@ -50,6 +50,7 @@ import type { ChatExtras } from "./extras";
 import { clientUi, lightboxSrc, type ClientPlatform } from "./platform";
 import { PageChip, PagePick, tabFocus } from "./page-chip";
 import { pagePickState } from "./page-pick-state";
+import { fileGoTo, fileGoToHere } from "../sidebar/transcript/file-goto";
 import { FilesButton, filesButtonShown, FilesPanel, filesOpen, loadFilesOpen, setFilesOpen } from "./files-panel";
 import { SessionList } from "./session-list";
 import { useNarrow } from "./narrow";
@@ -792,6 +793,9 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
     const filesKey = key && !mainView.value && !starting && filesOpen.value && store.filesCount.value.has(key) ? key : null;
     if (filesKey) panels.push({ id: "files", title: "Files", icon: <IconFile />, body: <FilesPanel key={filesKey} store={store} sessionKey={filesKey} />, close: () => setFilesOpen(false), kind: "user",
         tip: "The files this session holds: attached, made by the agent, and mounted" });
+    // An edits row's "go to" (file-goto.ts): this page answers it, and opening the panel for it is the person's own gesture.
+    useEffect(() => { fileGoToHere.value = true; return () => { fileGoToHere.value = false; }; }, []);
+    useEffect(() => fileGoTo.subscribe(() => { const a = fileGoTo.peek(); if (a && key && a.hash === parseSessionKey(key)?.hash) setFilesOpen(true); }), [key]);
     // The runtime whose settings this device may edit: one that reports `localSettings` and this device can draw.
     // Not gated on `online`: these read and write this browser's own storage, which needs no worker, and the browser
     // stops an idle worker every half minute, which took the Extension tab away with it.

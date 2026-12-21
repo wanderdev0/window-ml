@@ -12,6 +12,8 @@ const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
 for (const k of ["window", "document", "navigator", "HTMLElement", "Node", "Event", "MouseEvent", "getComputedStyle"]) globalThis[k] ??= dom.window[k];
 const { h, render } = createRequire(import.meta.url)("preact");
 const { StepEditsRow, STEP_EDITS_VIEWS_MAX } = await import("../src/sidebar/transcript/step-edits-row.tsx");
+const { fileGoTo, fileGoToHere, modHeld } = await import("../src/sidebar/transcript/file-goto.ts");
+const { cursorTip } = await import("../src/sidebar/ui-kit.tsx");
 const { ToolStep } = await import("../src/sidebar/transcript/agent-detail.tsx");
 
 const mount = () => { const el = document.createElement("div"); document.body.appendChild(el); return el; };
@@ -174,4 +176,80 @@ test(`at most STEP_EDITS_VIEWS_MAX steps keep their view: past it, the step set 
     root = await opened(`s:other-${STEP_EDITS_VIEWS_MAX - 1}`);
     assert.equal(seg(root, "Cards").getAttribute("aria-pressed"), "true", "the newest step's view was dropped");
     render(null, root);
+});
+
+// --- the "go to" gesture on a file name (FILE_ATTACHMENTS.md, "Opening a changed file from its edits row") ---
+
+const MAC = /Mac/i.test(navigator.platform || "");
+const nameOf = (root, path) => [...root.querySelectorAll(".stedits-path")].find((n) => n.textContent === path) ?? assert.fail(`no name ${path}`);
+const click = (el, init = {}) => el.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
+const modClick = (el) => click(el, MAC ? { metaKey: true } : { ctrlKey: true });
+const press = (el, key) => el.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+/** The tip text of a name, drawn from the node the row hands the tooltip. */
+const tipText = (el) => {
+    cursorTip.value = null;
+    for (const t of ["pointermove", "PointerMove"]) el.dispatchEvent(new dom.window.Event(t, { bubbles: true }));
+    const box = document.createElement("div");
+    render(cursorTip.value?.node, box);
+    return box.textContent;
+};
+const openedWith = async (props) => {
+    const root = mount();
+    render(h(StepEditsRow, { edits: EDITS, defaultOpen: true, ...props }), root);
+    await flush();
+    return root;
+};
+const reset = () => { fileGoTo.value = null; fileGoToHere.value = false; modHeld.value = false; };
+
+test("with the chat page mounted and a session hash, the gesture and Enter on a name request that file", async () => {
+    reset(); fileGoToHere.value = true;
+    const root = await openedWith({ hash: "aaaa0001" });
+    modClick(nameOf(root, "agent/a.py"));
+    assert.deepEqual({ hash: fileGoTo.value?.hash, path: fileGoTo.value?.path }, { hash: "aaaa0001", path: "agent/a.py" });
+    fileGoTo.value = null;
+    press(nameOf(root, "agent/b.bin"), "Enter");
+    assert.equal(fileGoTo.value?.path, "agent/b.bin");
+    reset(); render(null, root);
+});
+
+test("a plain click, another key, no chat page or no hash request nothing", async () => {
+    reset(); fileGoToHere.value = true;
+    let root = await openedWith({ hash: "aaaa0001" });
+    click(nameOf(root, "agent/a.py"));
+    press(nameOf(root, "agent/a.py"), "a");
+    assert.equal(fileGoTo.value, null);
+    render(null, root);
+    root = await openedWith({});   // no hash
+    modClick(nameOf(root, "agent/a.py")); press(nameOf(root, "agent/a.py"), "Enter");
+    assert.equal(fileGoTo.value, null, "no session hash");
+    render(null, root);
+    fileGoToHere.value = false;
+    root = await openedWith({ hash: "aaaa0001" });
+    modClick(nameOf(root, "agent/a.py")); press(nameOf(root, "agent/a.py"), "Enter");
+    assert.equal(fileGoTo.value, null, "a surface that does not answer the signal");
+    reset(); render(null, root);
+});
+
+test("the tip gains one line: what the gesture does where it exists, where to go where it does not", async () => {
+    reset(); fileGoToHere.value = true;
+    let root = await openedWith({ hash: "aaaa0001" });
+    const here = tipText(nameOf(root, "agent/a.py"));
+    assert.match(here, /^\/files\/agent\/a\.py/);
+    assert.match(here, MAC ? /\u2318-click or Enter: open in the files panel$/ : /Ctrl-click or Enter: open in the files panel$/);
+    render(null, root);
+    fileGoToHere.value = false;
+    root = await openedWith({ hash: "aaaa0001" });
+    assert.match(tipText(nameOf(root, "agent/a.py")), /Open this session in the chat page to see the file in its files panel\.$/);
+    reset(); render(null, root);
+});
+
+test("the name is drawn as a link only while the modifier is held and the gesture exists", async () => {
+    reset(); fileGoToHere.value = true;
+    const root = await openedWith({ hash: "aaaa0001" });
+    assert.ok(!nameOf(root, "agent/a.py").classList.contains("stedits-link"));
+    modHeld.value = true; await flush();
+    assert.ok(nameOf(root, "agent/a.py").classList.contains("stedits-link"));
+    fileGoToHere.value = false; await flush();
+    assert.ok(!nameOf(root, "agent/a.py").classList.contains("stedits-link"), "no gesture, no link");
+    reset(); render(null, root);
 });

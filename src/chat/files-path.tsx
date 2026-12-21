@@ -51,7 +51,9 @@ const IconPathEdit = () => (
  * @gallery root {"cwd": ""}
  * @gallery editing {"cwd": "agent", "editing": "agent/p"}
  */
-export function PathBar({ cwd, root = "Files", onGo, complete, onEnd, editing: startEditing }: {
+export function PathBar({ cwd, root = "Files", onGo, complete, onEnd, editing: startEditing, note }: {
+    /** a sentence shown where `onGo`'s message is, when nothing of the bar's own is (a "go to" that found no one file) */
+    note?: string | null;
     cwd: string;
     /** the root segment's label: the mount's (the shelf is "Files") */
     root?: string;
@@ -158,7 +160,7 @@ export function PathBar({ cwd, root = "Files", onGo, complete, onEnd, editing: s
                     <button class="hbtn fp-path-edit" aria-label="Edit path" onClick={() => setText(cwd)}><IconPathEdit /></button>
                 </div>
             )}
-            {err ? <div class="fp-path-err" role="alert">{err}</div> : null}
+            {err ?? note ? <div class="fp-path-err" role="alert">{err ?? note}</div> : null}
         </div>
     );
 }

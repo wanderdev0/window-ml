@@ -2570,6 +2570,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-crumb:hover { background: var(--panel-2); }
 .fp-path-edit { flex: 0 0 auto; min-width: 24px; min-height: 24px; }
 .fp-path-input { flex: 1 1 auto; min-width: 0; border: none; outline: none; background: none; color: var(--fg); font: inherit; font-size: .92em; padding: 6px 8px; }
+.fp-target, .fp-lrow.fp-target > td { background: var(--panel-2); }
+.fp-target { outline: 1px solid var(--accent); outline-offset: -1px; }
 .fp-path-err { color: var(--fg-dim); font-size: .88em; padding: 4px 4px 0; }
 /* The folders a typed path completes to, under the field. */
 .fp-path-list { position: absolute; left: 8px; right: 8px; top: calc(100% - 2px); z-index: 5; margin: 0; padding: 4px; list-style: none; max-height: 14em; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px color-mix(in srgb, var(--fg) 14%, transparent); }
