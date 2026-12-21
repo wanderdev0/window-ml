@@ -5421,6 +5421,26 @@ test("a detached task's deck arrows are at least 28px targets with a 16px chevro
     }
 });
 
+test("a detached task's deck head is centred on the title's first line, calm and full view, at phone and desktop width", async () => {
+    for (const calm of [true, false]) for (const size of [DESKTOP, PHONE]) {
+        const where = `${calm ? "calm" : "full"} view at ${size.width}`;
+        const { page, errors } = await open(size, `#s=${encodeURIComponent(WAITING)}`, { ...ORDINARY_FOLD, "view.calm": calm });
+        await raiseDeckAsk(page, 1);
+        await raiseDeckAsk(page, 2);
+        await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+        await page.waitForTimeout(400); // the card's entry animation moves it
+        const { head, line } = await page.evaluate(() => {
+            const h = document.querySelector(".task-ask-deck-head").getBoundingClientRect();
+            const t = document.querySelector(".task-ask-card > .appr-ask");
+            const top = t.getBoundingClientRect().top, lh = parseFloat(getComputedStyle(t).lineHeight);
+            return { head: (h.top + h.bottom) / 2, line: top + lh / 2 };
+        });
+        expect(Math.abs(head - line), `head centre ${head} vs the title's first line centre ${line}, ${where}`).toBeLessThanOrEqual(1);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    }
+});
+
 // --- a python_exec step's "edited N files" row on the chat page (FILE_ATTACHMENTS.md, "A cell's edits as diffs") ---
 // The chat page renders the transcript through the panel's own step view (DetailView → ToolStep → StepEditsRow), so a step
 // carrying `edits` draws the row here as in the sidebar. The fake host hands the store what a LOCAL reader gets, `edits`
