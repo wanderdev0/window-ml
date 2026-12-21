@@ -5712,7 +5712,7 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
         await page.close();
     });
 
-    test(`a detached task's answer to the shown card at ${name} swaps the card without collapsing the deck or moving the buttons`, async () => {
+    test(`a detached task's answer to the shown card at ${name} swaps the card in place without collapsing the deck or moving the buttons`, async () => {
         const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
         await raiseDeckAsk(page, 1);
         await raiseDeckAsk(page, 2);
@@ -5725,7 +5725,7 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
         await recordDeck(page);
         await card.getByRole("button", { name: "Deny", exact: true }).click();
         await expect(page.locator(".task-ask-card")).not.toHaveAttribute("data-ask-id", "a00000000000000000000000" + "1");
-        await expect.poll(() => page.evaluate(() => window.__deckRows.some((r) => r.cardAnims > 0) && window.__deckRows.at(-1).cardAnims === 0), "the new card's fade ran and ended").toBe(true);
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
         const rows = (await stopDeck(page)).filter((r) => r.decks > 0);
         expect(Math.min(...rows.map((r) => r.deckH)), "the deck never collapses while the next card arrives").toBeGreaterThan(full * 0.9);
         expect(Math.max(...rows.map((r) => Math.abs(r.scrollH - rows[0].scrollH))), "nothing below or above is pushed").toBeLessThanOrEqual(full * 0.1);
@@ -5733,10 +5733,8 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
         expect(Math.max(...ys) - Math.min(...ys), "Approve does not move").toBeLessThanOrEqual(2);
         const after = await deckGeometry(page);
         expect(Math.abs(after.top - before.top), "the card's top edge").toBeLessThanOrEqual(1);
-        // It did arrive with a fade, not by popping in.
-        const fresh = rows.find((r) => r.cardAnims > 0);
-        expect(fresh, "the swapped-in card ran an animation").toBeTruthy();
-        expect(fresh.cardOpacity, "from faded").toBeLessThan(1);
+        // It is in place from the first frame: no fade, no entry animation (the outgoing card moves, see the stack rows below).
+        expect(rows.every((r) => r.cardAnims === 0 && r.cardOpacity === 1), "the swapped-in card never animates").toBe(true);
         expect(errors, "no page errors").toEqual([]);
         await page.close();
     });

@@ -3595,7 +3595,7 @@ html[data-focus] .action-verb { font-weight: 500; }
    full view = 4px card margin + 1px border + 6px padding + half the title's 1.5 line (.804em) - 14px;
    calm = 6px margin + .82em padding (.976em here) + half the title's 1.7 line (.911em) - 14px. chat-web.spec.mjs holds both to 1px. */
 .task-ask-deck-head { position: absolute; top: calc(.804em - 3px); right: 2px; z-index: 1; gap: 2px; }
-.task-ask-card > .appr-ask { padding-inline-end: 8.5em; }
+.task-ask-card > .appr-ask, .task-ask-ghost > .appr-ask { padding-inline-end: 8.5em; }
 html[data-calm] .task-ask-deck-head { top: calc(1.887em - 8px); right: .7em; }
 /* The task-ask deck's arrows are real touch targets (28px, a 16px chevron): the 11px chevron of the shared deck read as too small
    over an approval card. Only this deck: the edits row keeps CardDeck's quiet arrows. */
