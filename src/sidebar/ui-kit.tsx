@@ -634,9 +634,21 @@ const WHEEL_STEP = 40;
 const WHEEL_GESTURE_MS = 300;
 
 
+/** A card deck's head: previous, "i of m", next. Drawn by {@link CardDeck} above the shown card, or by a caller inside each card (`headIn`). `go` is the deck's move, which ignores a target outside the deck. */
+export function DeckHead({ index, count, go, prevLabel, nextLabel, cls }: { index: number; count: number; go: (to: number) => void; prevLabel: string; nextLabel: string; cls?: string }) {
+    const part = (p: string): string => (cls ? `card-deck${p} ${cls}${p}` : `card-deck${p}`);
+    return (
+        <div class={part("-head")}>
+            <button class={part("-prev")} aria-label={prevLabel} {...cursorTipOn(prevLabel)} disabled={index <= 0} onClick={() => go(index - 1)}><IconChevron /></button>
+            <span class={part("-count")}>{index + 1} of {count}</span>
+            <button class={part("-next")} aria-label={nextLabel} {...cursorTipOn(nextLabel)} disabled={index >= count - 1} onClick={() => go(index + 1)}><IconChevron /></button>
+        </div>
+    );
+}
+
 /**
  * A DECK of cards with one shown at a time: "{i} of {m}" between previous and next above the shown card (drawn only
- * with two or more cards; the root then also carries `has-head`, so a caller can lay the head out by CSS), moved by
+ * with two or more cards, by default; the root then also carries `has-head`, so a caller can lay the head out by CSS), moved by
  * those buttons, by ←/→ while the deck has focus, or by a horizontal wheel (one card per gesture). It is CONTROLLED:
  * the caller holds which card is shown and draws it as `children`, and a move asks `onMove(to)` with `to` always a
  * card of the deck other than the shown one.
@@ -646,6 +658,7 @@ const WHEEL_GESTURE_MS = 300;
  * @param prevLabel the previous button's name and tip; nextLabel the next one's
  * @param cls the caller's class prefix: root, head, previous, count and next also carry `cls`, `cls-head`, `cls-prev`,
  *   `cls-count` and `cls-next`
+ * @param headIn the caller draws the head itself, inside each card, with {@link DeckHead} (the task-ask deck: a card that slides away carries its own count); the root still carries `has-head`
  * @param leaving the deck is on its way out: the root carries `leaving` (the stylesheet animates it away), is inert and hidden from
  *   assistive technology, and `onGone` is called once its own animations have ended or stalled ({@link afterOwnAnimations})
  * @param onGone what to do when a leaving deck's exit is over (the caller stops drawing it); called more than once is harmless
@@ -653,9 +666,9 @@ const WHEEL_GESTURE_MS = 300;
  * @gallery {"index": 1, "count": 3, "label": "Example cards", "prevLabel": "Previous card", "nextLabel": "Next card", "children": "The second card of three"}
  * @gallery at the first card {"index": 0, "count": 2, "label": "Example cards", "prevLabel": "Previous card", "nextLabel": "Next card", "children": "The first card of two"}
  */
-export function CardDeck({ index, count, onMove, label, prevLabel, nextLabel, cls, leaving, onGone, children }: {
+export function CardDeck({ index, count, onMove, label, prevLabel, nextLabel, cls, leaving, onGone, headIn, children }: {
     index: number; count: number; onMove(to: number): void; label: string; prevLabel: string; nextLabel: string;
-    cls?: string; leaving?: boolean; onGone?: () => void; children?: ComponentChildren;
+    cls?: string; headIn?: boolean; leaving?: boolean; onGone?: () => void; children?: ComponentChildren;
 }) {
     const lastWheel = useRef(-Infinity);   // state: ui — when the last wheel move happened, so one gesture moves one card
     const root = useRef<HTMLDivElement>(null);   // state: plumbing — the root, for the exit's animations
@@ -680,11 +693,7 @@ export function CardDeck({ index, count, onMove, label, prevLabel, nextLabel, cl
     return (
         <div ref={root} class={`${count > 1 ? `${part("")} has-head` : part("")}${leaving ? " leaving" : ""}`} role="region" aria-label={label} tabIndex={0} onKeyDown={onKey} onWheel={onWheel}
             {...(leaving ? { inert: true, "aria-hidden": "true" } : {})}>
-            {count > 1 ? <div class={part("-head")}>
-                <button class={part("-prev")} aria-label={prevLabel} {...cursorTipOn(prevLabel)} disabled={index <= 0} onClick={() => go(index - 1)}><IconChevron /></button>
-                <span class={part("-count")}>{index + 1} of {count}</span>
-                <button class={part("-next")} aria-label={nextLabel} {...cursorTipOn(nextLabel)} disabled={index >= count - 1} onClick={() => go(index + 1)}><IconChevron /></button>
-            </div> : null}
+            {count > 1 && !headIn ? <DeckHead index={index} count={count} go={go} prevLabel={prevLabel} nextLabel={nextLabel} cls={cls} /> : null}
             {children}
         </div>
     );

@@ -5514,7 +5514,7 @@ test("a detached task's deck at two cards has Tab-reachable arrows and a named c
     await expect(page.locator(".task-ask-deck .task-ask-card")).toHaveCount(1);
     await expect(page.locator(".task-ask-deck-prev, .task-ask-deck-next, .task-ask-deck-count"), "m = 1: no arrows, no count").toHaveCount(0);
     await raiseDeckAsk(page, 2);
-    const count = page.locator(".task-ask-deck-count");
+    const count = page.locator(".task-ask-card .task-ask-deck-count");   // the card's own: the outgoing copy after the move carries one too
     await expect(count).toHaveText("1 of 2");
     expect(await count.getAttribute("aria-hidden"), "the count is not hidden from assistive technology").toBeNull();
     expect((await count.textContent()).trim(), "its name is its text").toBe("1 of 2");
@@ -5523,7 +5523,7 @@ test("a detached task's deck at two cards has Tab-reachable arrows and a named c
     await expect(prev).toBeDisabled();
     await expect(next).toBeEnabled();
     for (const b of [prev, next]) expect(await b.getAttribute("tabindex"), "a real tab stop").not.toBe("-1");
-    // The head is the deck's first child, before the card's buttons in the DOM: from the deck region, one Tab skips the disabled previous arrow and lands on next; no fallback.
+    // The head is the card's first child, before its buttons in the DOM: from the deck region, one Tab skips the disabled previous arrow and lands on next; no fallback.
     await page.locator(".task-ask-deck").focus();
     await page.keyboard.press("Tab");
     const reached = await next.evaluate((el) => el === document.activeElement);

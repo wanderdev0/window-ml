@@ -2516,11 +2516,11 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .chat.calm .task-ask-deck.leaving { overflow: hidden; pointer-events: none; animation: chat-ask-leave calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.4, 0, .2, 1) forwards; }
 .chat.calm .task-ask-deck.leaving .appr-row { visibility: hidden; }
 /* The count and arrows fade in with the second card; the foot's lines open the way a card does, so a card that stops waiting adds its line without a jump. */
-.chat.calm .task-ask-deck-head { animation: task-ask-head-in 180ms ease-out backwards; }
+.chat.calm .task-ask-card:not(.swap) > .task-ask-deck-head { animation: task-ask-head-in 180ms ease-out backwards; }
 @keyframes task-ask-head-in { from { opacity: 0; } }
 .chat.calm .task-ask-deck-foot > div { animation: chat-ask-in calc(var(--calm-flow-ms) * 1ms) cubic-bezier(.4, 0, .2, 1) backwards; }
 @media (prefers-reduced-motion: reduce) {
-    .chat.calm .task-ask-card, .chat.calm .task-ask-card.swap, .chat.calm .task-ask-deck > .task-ask-ghost, .chat.calm .task-ask-deck-head, .chat.calm .task-ask-deck-foot > div { animation: none; }
+    .chat.calm .task-ask-card, .chat.calm .task-ask-card.swap, .chat.calm .task-ask-deck > .task-ask-ghost, .chat.calm .task-ask-card:not(.swap) > .task-ask-deck-head, .chat.calm .task-ask-deck-foot > div { animation: none; }
     .chat.calm .task-ask-deck.leaving { animation: none; }
 }
 @keyframes chat-streak-bump {

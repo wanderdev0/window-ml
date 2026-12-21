@@ -11,7 +11,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { focusMode, rev, sessionMap } from "../store";
 import { ASK_ID } from "../../approval-key";
-import { decidedSteps, sendApproval, askKey, cursorTipPlain, CardDeck, Code } from "../ui-kit";
+import { decidedSteps, sendApproval, askKey, cursorTipPlain, CardDeck, DeckHead, Code } from "../ui-kit";
 import { ApprovalRow } from "./approval-row";
 import { services } from "../services";
 import { afterOwnAnimations } from "../after-animations";
@@ -65,7 +65,7 @@ const lcFirst = (t: string): string => t.charAt(0).toLowerCase() + t.slice(1);
 const frontOf = (st: DeckState): DeckFront => ({ askId: st.shownAsk ?? "", changedAt: st.changedAt, byPerson: st.byPerson });
 
 /**
- * A run's waiting task asks as one deck at the bottom of the run: "{i} of {m}", previous and next, and the shown card
+ * A run's waiting task asks as one deck at the bottom of the run: the shown card, with "{i} of {m}", previous and next drawn inside it,
  * with its time left and its answers.
  * @gallery one task waiting {"hash":"g1","live":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":1766137260000,"task":{"id":"t1","step":3,"localStep":2,"seq":7,"detachedAt":1766137200000},"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":[],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}}]}
  * @gallery three tasks waiting {"hash":"g3","live":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":1766137260000,"task":{"id":"t1","step":3,"localStep":2,"seq":7,"detachedAt":1766137200000},"facts":{"argv":["git","--no-pager","status"]}},{"id":"a1123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":1766137270000,"task":{"id":"t2","step":5,"localStep":4,"seq":9,"detachedAt":1766137210000},"facts":{"argv":["ls","-la"]}},{"id":"a2123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":1766137280000,"task":{"id":"t3","step":6,"localStep":5,"seq":11,"detachedAt":1766137220000},"facts":{"argv":["make","test"]}}]}
@@ -168,7 +168,7 @@ function outgoingCopy(card: HTMLElement, back: boolean): HTMLElement {
 }
 
 /**
- * One frame of the deck: the head, the shown card, the foot, the announcement and the clock. Drawn again with `leaving` once its last card is gone, so the exit starts from the pixels the person last saw.
+ * One frame of the deck: the shown card (its head inside), the foot, the announcement and the clock. Drawn again with `leaving` once its last card is gone, so the exit starts from the pixels the person last saw.
  *
  * In the calm view a card REPLACING a card (answered, or moved to) is drawn like a stack: the new card is in place at once and the old one stays on as an overlay
  * (`.task-ask-ghost`, a copy taken before the redraw), slides away sideways and fades (left for an answer or a move forward, right for a move back), and is
@@ -214,8 +214,8 @@ function DeckView({ f, move, calm, leaving, onGone }: { f: DeckFrame; move: (to:
     useEffect(() => () => { stop.current?.(); heightAnim.current?.cancel(); }, []);
     return (
         <CardDeck cls="task-ask-deck" index={f.i} count={f.count} onMove={move} label="Calls from earlier cells waiting for you"
-            prevLabel="Previous call waiting" nextLabel="Next call waiting" leaving={leaving} onGone={onGone}>
-            <DeckCard key={f.shown.id} a={f.shown} hash={f.hash} now={f.now} held={f.held} swap={f.swap} cardRef={cardEl} />
+            prevLabel="Previous call waiting" nextLabel="Next call waiting" headIn leaving={leaving} onGone={onGone}>
+            <DeckCard key={f.shown.id} a={f.shown} hash={f.hash} now={f.now} held={f.held} swap={f.swap} cardRef={cardEl} i={f.i} count={f.count} move={move} />
             {f.foot.length ? <div class="task-ask-deck-foot">{f.foot.map((x) => <div key={x.id}>{x.text}</div>)}</div> : null}
             <span class="task-ask-deck-live" aria-live="polite">{f.live}</span>
             {leaving ? null : <DeckClock hash={f.hash} shown={f.shown} held={f.held} changedAt={f.changedAt} drawnAt={f.now} />}
@@ -223,8 +223,8 @@ function DeckView({ f, move, calm, leaving, onGone }: { f: DeckFrame; move: (to:
     );
 }
 
-/** The shown card: header, the subline with its link to the detaching step, the facts, time left, expiry, answers. */
-function DeckCard({ a, hash, now, held, swap, cardRef }: { a: HeldTaskAsk; hash: string; now: number; held: boolean; swap: boolean; cardRef: { current: HTMLDivElement | null } }) {
+/** The shown card: the deck's head ("i of m" with its arrows, at two or more cards; part of the card, so a copy of the card carries its own count), header, the subline with its link to the detaching step, the facts, time left, expiry, answers. */
+function DeckCard({ a, hash, now, held, swap, cardRef, i, count, move }: { a: HeldTaskAsk; hash: string; now: number; held: boolean; swap: boolean; cardRef: { current: HTMLDivElement | null }; i: number; count: number; move: (to: number) => void }) {
     const seq = taskSeqOf(a)!;
     const open = deckOpen(deckDue(a.expiresAt), now);
     const left = deckTimeLeft(a.expiresAt, now);
@@ -254,6 +254,7 @@ function DeckCard({ a, hash, now, held, swap, cardRef }: { a: HeldTaskAsk; hash:
     };
     return (
         <div ref={cardRef} class={`astep-approve ask task-ask-card${swap ? " swap" : ""}`} data-ask-id={a.id}>
+            {count > 1 ? <DeckHead index={i} count={count} go={(to) => { if (to >= 0 && to < count && to !== i) move(to); }} prevLabel="Previous call waiting" nextLabel="Next call waiting" cls="task-ask-deck" /> : null}
             <span class="appr-ask">{TASK_ASK_HEADER}</span>
             <span class="task-ask-sub">
                 {at < 0 ? sub : <>{sub.slice(0, at)}<a href="#" class="task-ask-step-link" onClick={reveal}>{stepText}</a>{sub.slice(at + stepText.length)}</>}
