@@ -3954,6 +3954,18 @@ test("the send hint, once typed past, keeps its line's height and gives up its w
     await page.close();
 });
 
+test("compact (mouse): the send hint stays, since keyboard hints are phone chrome a compact window keeps; a touch phone hides it", async () => {
+    const compact = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`);
+    await expect(compact.page.locator(".composer-foot .chint")).toBeVisible();
+    expect(compact.errors).toEqual([]);
+    await compact.page.close();
+    const phone = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, null, true);
+    await expect(phone.page.locator(".composer .cinput")).toBeVisible();
+    await expect(phone.page.locator(".composer-foot .chint")).toBeHidden();
+    expect(phone.errors).toEqual([]);
+    await phone.page.close();
+});
+
 // --- the fold rail: the line down an open call or an embedded output closes it, as an open group's does ---
 
 test("an open call's rail says what it does and closes it, through the same eased close", async () => {
