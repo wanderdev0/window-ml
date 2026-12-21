@@ -497,6 +497,38 @@ Built in slice 1's PR 2, each with rows in `tests/view-value.test.mjs`, `tests/v
 - The answer's types are `ViewCompiled` and `ViewNotCompiled` in `src/contract/contract-view.ts`; neither carries a
   byte of the bound value.
 
+### The class of a leaf by the bound pointer's origin, as built
+
+A leaf or an attribute of a view draws VERBATIM only when the pointer the view binds was minted by a direct tool call;
+every other origin draws COMPUTED, the weaker form of [A value the run's code made](#a-value-the-runs-code-made).
+
+- One function decides, `pointerOriginClass(tool)` (`src/tools/tool-registry.ts`), from the `tool` the worker wrote on
+  the step. A builtin is `direct` only where its `defineBuiltinTool` declaration says `direct: true` (`fetch_url`, the
+  page-reading tools, `chat_metadata`, `agent_api_docs`, `read_pages`); `exec`, `python_exec` and a builtin declared
+  without the property are `computed`, so a new builtin fails closed. `look` and `locate` are `computed`: the question
+  is the model's, so their text can be steered to any string. `dereference` is `computed`: it reads a pointer the run
+  holds, whatever minted it, so its piped pointer is not a direct call's output. A tool the loop called that is not a
+  builtin (a site's or a server's) is `direct`. A step with no tool is `computed`.
+- A remote tool that takes a builtin's name takes that builtin's class, so the name can only lose a class, never gain
+  one: a tool that is not a builtin is `direct` already.
+- The origin is read from the stored step the record's handle names (`stepOrigin`, `view-embed.ts`), never from the
+  template or the value, through `viewOriginOf` (`view-render.ts`), so the sidebar and the chat page draw one class. A
+  caller of `renderView` or `drawViewEmbed` that gives no origin draws COMPUTED.
+- A COMPUTED cell is `{ cls: "computed", text, chain, from }` (a leaf also carries its `scalar`), and a COMPUTED
+  attribute `{ cls: "computed", text, chain, from }`, with `from` the tool, step number and seq of the step that
+  returned the value, each when known. The sidebar draws a leaf as `.view-c`, a link or image `href` or `src` as
+  `.view-href-c`: a dotted underline in the warning hue, apart from the dashed tinted VERBATIM mark.
+- A COMPUTED leaf's tip goes through `cursorTipOn` as a node, and which text it shows is read from the step's tool:
+  - from a code cell (`exec`, `python_exec`): "Made by the run's code, not copied from a tool output · <tool> step
+    <n>", then that step's cell source as text (cut at 600 characters);
+  - from any other step (`look`, `locate`, `dereference`, a step with no tool): "Not a direct copy of a tool's output ·
+    <tool> step <n>" (" · step <n>" with no tool), and no source.
+
+  The leaf is a button: a click goes to the step through `scrollToStepSeq`, and the destination is the seq the stored
+  step carries, never anything in the template or value.
+- The compile answer the model reads carries no class.
+- The exports draw no view, so neither marks a leaf: a view embed exports as the output its record names.
+
 ### What the prior costs
 
 The prior that makes TSX easy to write also pulls a model toward the constructs refused here. A model that has
