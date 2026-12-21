@@ -99,12 +99,31 @@ test("TSV and CRLF lines parse as their records, numbers are right-aligned, a ga
     done();
 });
 
-test("the registry draws CSV and TSV rows only, and a throw in a renderer is nothing", () => {
+test("the registry draws CSV and TSV rows and whole text, and a throw in a renderer is nothing", () => {
     const rows = [same("id,qty", 1), del("a,1", 2), add("a,2", 2)];
     assert.ok(renderFile("csv", { form: "rows", rows }));
     assert.equal(renderFile("txt", { form: "rows", rows }), null);
-    assert.equal(renderFile("csv", { form: "whole text", text: "id,qty\na,1\n", ext: "csv", cut: false }), null, "the whole-text form is not declared yet");
     assert.equal(renderFile("csv", { form: "rows", rows: [null] }), null, "a renderer's throw reached the caller");
+});
+
+test("a whole-text CSV draws line 1 as its header and each line after it as one record, numbered by its line in the file", async () => {
+    const view = renderFile("csv", { form: "whole text", text: "id,qty\na,1\nb,2\n", ext: "csv", cut: false });
+    assert.ok(view, "the whole-text form drew nothing");
+    const { el, done } = await drawn(view);
+    assert.deepEqual([...el.querySelectorAll("thead th")].slice(1).map((t) => t.textContent), ["id", "qty"]);
+    const trs = [...el.querySelectorAll("tbody tr")];
+    assert.deepEqual(trs.map(cellsOf), [["a", "1"], ["b", "2"]]);
+    assert.deepEqual(trs.map((tr) => tr.querySelector("td.r-df-idx").textContent), ["2", "3"]);
+    done();
+});
+
+test("a cut whole text that ends inside a line drops that line, and draws nothing when the line opens a quote", async () => {
+    const cut = (text) => renderFile("csv", { form: "whole text", text, ext: "csv", cut: true });
+    const { el, done } = await drawn(cut("id,qty\na,1\nb,2"));
+    assert.deepEqual([...el.querySelectorAll("tbody tr")].map(cellsOf), [["a", "1"]], "the partial last line was drawn as a record");
+    done();
+    assert.equal(cut('id,qty\na,1\nb,"2'), null, "a cut inside a quoted field drew a grid");
+    assert.ok(renderFile("csv", { form: "whole text", text: "id,qty\na,1\nb,2", ext: "csv", cut: false }), "an uncut file with no final newline lost its last record");
 });
 
 // --- the head the close stores ---
