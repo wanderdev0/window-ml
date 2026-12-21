@@ -55,6 +55,22 @@ const theirs = (text: string): PageCardPart => ({ text, page: true });
 const isStr = (v: unknown): v is string => typeof v === "string";
 
 /**
+ * The value the card's tree view draws for a page tool's arguments, or undefined when the card offers no tree: the arguments are a
+ * string, the shown text was cut, or the text is not exactly what that value prints as (the tree would show something other than
+ * what the page receives). Checked against the text, never the other way round.
+ * @param args the facts' arguments
+ * @param shown the exact text the card shows
+ * @param cut whether `shown` is a cut of the whole
+ */
+export function argsTreeValue(args: unknown, shown: string | undefined, cut: boolean): { value: unknown } | undefined {
+    if (typeof args === "string" || cut || typeof shown !== "string") return undefined;
+    try {
+        const value: unknown = JSON.parse(shown);
+        return JSON.stringify(value, null, 2) === shown ? { value } : undefined;
+    } catch { return undefined; }
+}
+
+/**
  * The route the card's link opens, or undefined when the facts carry no whole rule (a tool with no descriptor gets no link).
  * Set only by the card's own click: no address parses to it (`parseAddress`) and `formatAddress` leaves it out.
  * @param facts the ask's facts

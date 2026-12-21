@@ -202,6 +202,6 @@ test("a second ask with a fresh id starts unmarked, and the entry of the first i
         draw([{ ...list[0], state: "allowed" }, list[1]]);
         await until(() => cards().length === 0, "both cards gone");
         assert.ok(!P.pageAskPresses.has(aid(900)), "the settled ask's entry is gone");
-        assert.equal(P.pageAskPresses.size, 0);
+        assert.deepEqual([...P.pageAskPresses.keys()], [], "no entry of this test is left");
     }, { asks });
 });
