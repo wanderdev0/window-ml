@@ -4541,7 +4541,7 @@ test("with one runtime and no page the sub-line is not drawn at all, at compact 
     }
 });
 
-test("the composer draws no page pick in any state; the header draws it and a busy run shows the read-only chip", async () => {
+test("the composer draws no page pick in any state; the header draws it, and a busy run with no tab says picking waits", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CAPPED)}`);
     const composerPick = page.locator(".composer .chat-pagepick");
     // Idle, no tab: the pick is in the header.
