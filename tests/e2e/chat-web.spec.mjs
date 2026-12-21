@@ -4709,6 +4709,25 @@ test("the Files row is in the session's ⋮ menu exactly when the runtime lists 
     }
 });
 
+test("the session header is short: a desktop window's header is at most 50px, and a phone's bar keeps its height", async () => {
+    for (const [label, viewport, prefs, touch] of [["wide header", DESKTOP, { "view.calm": false }, false], ["compact header", { width: 460, height: 900 }, null, false]]) {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`, prefs, touch);
+        await page.locator(".chat-head").waitFor();
+        const h = await page.locator(".chat-head").evaluate((el) => el.getBoundingClientRect().height);
+        expect(h, `${label}: header is ${h}px tall (was ~61px with 10px above and below the title block)`).toBeLessThanOrEqual(50);
+        // never below what a 36px icon button needs
+        expect(h, `${label}: ${h}px`).toBeGreaterThanOrEqual(40);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, null, true);
+    await page.locator(".chat-head").waitFor();
+    const h = await page.locator(".chat-head").evaluate((el) => el.getBoundingClientRect().height);
+    expect(h, `phone: the bar is ${h}px (out of scope for the trim)`).toBeGreaterThanOrEqual(70);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("files panel, grid: every tile's icon box is the same height and every name the same distance from its tile's top, whatever its thumbnail state", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
     const f = (name, n, o = {}) => ({ name, size: 20000 + n * 777, mtimeMs: 1795100000000 + n * 1000, ...o });

@@ -338,6 +338,11 @@ html, body, #root { height: 100%; }
 /* A narrow header's icons (the ⋮ beside the round back button) match it at any pointer: a mouse on a narrow window
    saw a 22px ⋮ beside a 36px back. */
 @media not (pointer: coarse) { .chat.narrow .chat-head .hbtn { min-width: 36px; min-height: 36px; border-radius: 50%; } }
+/* A DESKTOP WINDOW'S HEADER (wide, and compact: a narrow window with a mouse) is as tall as its two text lines plus a
+   little air, not the phone's 52px bar with 8-10px above and below: the title block's 1.5 line height and the bar's
+   padding made it ~61px, taller than the 36px buttons in it need. The phone keeps its bar, which is a touch target. */
+.chat:not(.phone) .chat-head { padding-top: 4px; padding-bottom: 4px; min-height: 0; }
+.chat:not(.phone) .chat-head-title { line-height: 1.3; }
 /* 44px is the touch minimum (Apple's 44pt), not a two-line row's height: at 56 a title-only row kept a second line's
    worth of empty space under it. A row with two lines grows to fit them. */
 .chat.phone .chat-row { padding: 10px 12px; min-height: 44px; }
