@@ -107,7 +107,8 @@ function base64Forms(value: string): string[] {
 
 /**
  * Every form a value is matched in: as written, JSON-escaped (with and without `\/`), percent-encoded, base64 (both
- * alphabets, three alignments) and shell-escaped (single-quoted and backslash style).
+ * alphabets, three alignments), shell-escaped (single-quoted and backslash style) and, for a value holding a double
+ * quote, with each double quote doubled.
  * @param value the secret
  * @returns the distinct forms, the value itself first
  */
@@ -115,6 +116,8 @@ export function valueForms(value: string): string[] {
     const json = JSON.stringify(value).slice(1, -1);
     const forms = [value, json, json.replace(/\//g, "\\/"), encodeURIComponent(value), ...base64Forms(value)];
     forms.push(value.replace(/'/g, "'\\''"), value.replace(/[^A-Za-z0-9_./:@%+,=-]/gu, "\\$&"));
+    // Last, so every earlier form keeps its place: a fake is derived from a form's index (secret-fake.ts `namedForms`).
+    if (value.includes('"')) forms.push(value.replace(/"/g, '""'));
     return [...new Set(forms)].filter((f) => f.length > 0);
 }
 
