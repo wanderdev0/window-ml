@@ -29,7 +29,7 @@ export const SH_LIFT_REASONS = [
     "a fact a rule cannot read",
     "a fact sent only on some calls",
     "the rule could not be read",
-    "a call the fragment does not have",
+    "a call the rule language does not have",
     "a comparison of a fact that is not a single value",
     "a comparison that is not a fact with a constant",
     "a const that is not a literal or a list of literals",
@@ -52,7 +52,7 @@ export const SH_LIFT_REASONS = [
     "an index into a list other than argv, or not by a constant",
     "an unanchored regex",
     "endsWith other than a host's subdomain",
-    "has of an operation or kind outside the algebra",
+    "has of an operation or kind the rule language does not know",
     "includes of something that is not a single fact",
     "optional chaining",
     "the function does not take one parameter",
@@ -98,6 +98,9 @@ const QUOTING: readonly [test: (w: string) => boolean, why: ShLiftReason][] = [
     [(w) => w.endsWith("is not a fact an atom reads"), "a fact a rule cannot read"],
     [(w) => w.includes("is sent only on some calls"), "a fact sent only on some calls"],
     [(w) => w.startsWith("lifter error"), "the rule could not be read"],
+    // Two of the lifter's fixed reasons, reworded for the model, matched whole.
+    [(w) => w === "a call the fragment does not have", "a call the rule language does not have"],
+    [(w) => w === "has of an operation or kind outside the algebra", "has of an operation or kind the rule language does not know"],
 ];
 
 /**
