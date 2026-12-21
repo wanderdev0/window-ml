@@ -50,6 +50,11 @@ todo("an sh proposal's card leads with the derived block, then the sentence rend
 todo("the derived block has one line per dimension and says when a list is empty");
 todo("the warning line names a runner flag, a writing or network flag, a path-valued flag, a path outside the folders given, a secret path and an unannotated program");
 todo("a proposal of an sh rule and a fetch rule draws each rule in its own section with its own note");
+todo("the card names the roots with the words Settings uses for them (\"workspace folders\"), read from the same text Settings draws");
+todo("every derived part of the card is drawn as plain text, never markdown or a link, with control and format characters made visible as on the page ask card, and each part capped with the cut marker");
+todo("a dimension whose list is cut says \"and N more\", and no warning item is ever dropped by a cap");
+todo("a dimension the reader could not derive says \"not known\" and adds a warning item, never the narrow value");
+todo("every dimension is always present, in a fixed order, so two cards compare line by line");
 
 // --- approval and judging ---
 
