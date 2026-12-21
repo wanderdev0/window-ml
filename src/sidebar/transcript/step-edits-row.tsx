@@ -3,7 +3,7 @@
 // there is none, as a list or as cards (one file at a time, CardDeck). Its words are step-edits-words.ts's, which the
 // Markdown export says too.
 
-import { useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import type { StepEdits } from "../../session/step-edits";
 import { stepEditNote, stepEditsLabel } from "../../session/step-edits-words";
 import { Disclosure } from "../disclosure";
@@ -13,6 +13,7 @@ import { useRawView } from "../raw-view";
 import { CardDeck, cursorTipPlain } from "../ui-kit";
 import { extOf, renderFile } from "./file-renderers";
 import { RawToggle } from "./user-text";
+import { fileGoToHere, hasGoToModifier, isMacPlatform, modHeld, requestFileGoTo, watchModifier } from "./file-goto";
 
 /** The highlighter's language for a file, from its name's extension, or plain text (no guessing over the rows). */
 const langOf = (path: string): string => languageOrText(extOf(path) || undefined);
@@ -35,15 +36,23 @@ function remember(key: string, v: EditsView): void {
 }
 
 /** One file of the row: its path, its sizes and why, and its diff when it has rows. */
-function EditFile({ f }: { f: StepEdits["files"][number] }) {
+function EditFile({ f, hash }: { f: StepEdits["files"][number]; hash?: string }) {
     // The file type's view of the stored rows, or null (the line rows, with no switch). The calm view hides the switch
     // and puts a block back on rendered when it is entered (useRawView).
     const view = useMemo(() => (f.rows?.length ? renderFile(extOf(f.path), { form: "rows", rows: f.rows, head: f.head }) : null), [f]);
     const [raw, setRaw] = useRawView();   // rendered by default when the file's type draws a view
+    // The "go to" gesture exists only where the chat page answers it, and only for a step of a known session.
+    const goto = fileGoToHere.value && !!hash;
+    useEffect(() => { if (goto) watchModifier(); }, [goto]);
+    const go = (e: Event) => { e.preventDefault(); e.stopPropagation(); requestFileGoTo(hash!, f.path); };
+    const key = isMacPlatform() ? "\u2318-click" : "Ctrl-click";
+    const tip = <>/files/{f.path}<span class="tt-note">{goto ? `${key} or Enter: open in the files panel` : "Open this session in the chat page to see the file in its files panel."}</span></>;
     const lines = f.rows?.length ? <DiffLines rows={f.rows} lang={langOf(f.path)} class="stedits-diff" /> : null;
     return (
         <div class="stedits-file">
-            <div class="stedits-name"><span class="stedits-path" tabIndex={0} {...cursorTipPlain(`/files/${f.path}`)}>{f.path}</span>
+            <div class="stedits-name"><span class={`stedits-path${goto && modHeld.value ? " stedits-link" : ""}`} tabIndex={0} {...cursorTipPlain(tip)}
+                onClick={goto ? (e) => { if (hasGoToModifier(e)) go(e); } : undefined}
+                onKeyDown={goto ? (e) => { if (e.key === "Enter") go(e); } : undefined}>{f.path}</span>
                 <span class="stedits-note">{stepEditNote(f)}</span>
                 {view ? <RawToggle raw={raw} onRaw={setRaw} tips={EDIT_RAW_TIPS} /> : null}</div>
             {view ? (raw ? lines : <div class="stedits-view">{view}</div>) : lines}
@@ -64,9 +73,10 @@ function EditFile({ f }: { f: StepEdits["files"][number] }) {
  * @param defaultOpen start opened (the gallery shows the files)
  * @param defaultCards start as cards, when the step has no view kept (the gallery)
  * @param viewKey the step's key (stepKey), under which its list or cards and its card are kept; none keeps nothing
+ * @param hash the step's session hash; with it, on the chat page, a file name opens in the files panel (Cmd or Ctrl-click, Enter)
  */
-export function StepEditsRow({ edits, defaultOpen = false, defaultCards = false, viewKey }: {
-    edits?: StepEdits; defaultOpen?: boolean; defaultCards?: boolean; viewKey?: string;
+export function StepEditsRow({ edits, defaultOpen = false, defaultCards = false, viewKey, hash }: {
+    edits?: StepEdits; defaultOpen?: boolean; defaultCards?: boolean; viewKey?: string; hash?: string;
 }) {
     const [open, setOpen] = useState(defaultOpen);   // state: ui — whether the row is opened
     const [view, setView] = useState<EditsView>(() => (viewKey ? views.get(viewKey) : undefined) ?? { cards: defaultCards, index: 0 });   // state: ui — this mount's copy of the step's kept view
@@ -87,9 +97,9 @@ export function StepEditsRow({ edits, defaultOpen = false, defaultCards = false,
                     {cards
                         ? <CardDeck cls="stedits-deck" index={index} count={files.length} onMove={(to) => set({ cards: true, index: to })}
                             label="Files this cell changed" prevLabel="Previous file" nextLabel="Next file">
-                            <EditFile f={files[index]!} />
+                            <EditFile f={files[index]!} hash={hash} />
                         </CardDeck>
-                        : files.map((f, i) => <EditFile key={i} f={f} />)}
+                        : files.map((f, i) => <EditFile key={i} f={f} hash={hash} />)}
                     {edits.more ? <div class="stedits-more dim">and {edits.more} more</div> : null}
                 </div> : null}
             </Disclosure>

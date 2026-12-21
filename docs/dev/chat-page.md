@@ -1148,6 +1148,18 @@ tab order while it is off screen. Only on a wide layout — a phone shows one pa
 list is a screen you go back to. The way back is a `☰` in the header of whatever pane is left, including the empty
 one, because a control that moves when nothing is open is a control you hunt for.
 
+### The task-ask deck's motion
+
+A detached task's ask deck (`task-ask-deck.tsx`, `CardDeck` in `ui-kit.tsx`) moves on the calm view's ordinary beat, `--calm-flow-ms` (260 ms), not the approval card's 420 ms: nothing is being read while it moves. The rules sit in `chat.css`, after `chat-ask-leave`.
+
+- **In.** The first card opens from nothing (`chat-ask-in`: height, margin and padding from 0, fading), so what is under it settles over the beat. The second ask's count and arrows fade in over the card's corner; they are out of flow, so the card neither moves nor restarts.
+- **A card replacing a card** (answered, or moved to with the arrows) only fades (`.swap`, 180 ms, from 30% so the deck does not blink empty). Opening it from nothing, as a first card does, collapsed the whole deck for a frame and clamped the scroller.
+- **Out.** When the last card goes the deck is drawn once more from its last frame (`DeckFrame`, kept in a ref), with `leaving` on the same DOM node (no remount, so no card replays its entry), and folds away on `chat-ask-leave`; its buttons keep their place unseen and it is `inert`. It stays mounted until its own animations end (`afterOwnAnimations`, which also lets go of one that stalls or of a hidden document), so a missed end leaves no ghost. A new ask during the exit draws a normal deck at once. The exit is the calm view's only: elsewhere the deck leaves in the frame the last card does.
+- **A foot line** (a card that stopped waiting without an answer here) opens the way a card does.
+- **Reduced motion** draws none of it; the exit then ends in the frame after the last card goes, the one unavoidable jump.
+
+Guarded by the `// --- a detached task's deck moves in and out smoothly ---` rows of `tests/e2e/chat-web.spec.mjs`: the fold is read by seeking its animation to eleven points, so it does not depend on the runner's frame rate.
+
 ## Not yet
 
 - `CompositeHost.events` attaches to the host that owns a runtime when it subscribes, and does not move if a
