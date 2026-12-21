@@ -3610,6 +3610,10 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 8px); right: .7em; }
 }
 @media (prefers-reduced-motion: reduce) { .task-ask-card { animation: none; } }
 /* A task card's subline (which step detached the cell, and when), its time left and its expiry line. */
+/* A task card's excerpt of the cell around the call it waits at: the step's code block, drawn small, scrolled sideways rather than wrapped, over a link-like button that shows the whole cell. */
+.task-ask-excerpt { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; max-width: 100%; }
+.task-ask-excerpt .code { align-self: stretch; margin: 0; max-height: 22em; overflow: auto; font-size: 0.84em; }
+.task-ask-excerpt-toggle { background: none; border: 0; padding: 2px 0; color: var(--fg-dim); font: inherit; font-size: 0.84em; text-decoration: underline dotted; cursor: pointer; }
 .task-ask-sub, .task-ask-expiry, .task-ask-left { color: var(--fg-dim); font-size: 0.84em; }
 /* The subline's link to the step that detached the cell. */
 .task-ask-step-link { color: inherit; text-decoration: underline dotted; }

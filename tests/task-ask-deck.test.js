@@ -457,3 +457,203 @@ test("at one card ArrowRight, ArrowLeft and a horizontal wheel throw nothing and
     assert.equal(shownId(w), aid(1));
     assert.equal(cards(w).length, 1);
 });
+
+// --- the cell's code on the card ---
+
+// The excerpt draws through `CodeBlock`, the path the step's In block takes: its rows are `.cline` (text in `.lcode`, number in
+// `.lno`) and its mark is `.site-box` (src/sidebar/code-block.tsx `boxLineHtml`, drawn by `CodeBlock`'s `pause`).
+const CALL1 = "ml.sh.run(['git', 'status'])";
+const CALL2 = "ml.sh.run(['git', 'log'])";
+const CELL = ["import os", "a = 1", "b = 2", `r = await ${CALL1}`, "c = 3", "d = 4", `s = await ${CALL2}`, "print(r, s)"].join("\n");
+/** The span of `needle`'s first occurrence on 1-based `line` of `code`. */
+const spanIn = (code, line, needle) => { const col = code.split("\n")[line - 1].indexOf(needle); return { line, col, endLine: line, endCol: col + needle.length }; };
+/** A run whose step 3 detached a cell holding `code` (its In block drawing `drawn`, which defaults to the same text), with `asks` raised. */
+async function detachedCode(hash, code, asks, drawn = code) {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart(hash, "count the lines"));
+    await w.dispatch(agentStep(hash, 3, { seq: 7, localStep: 2, tool: "python_exec", arguments: { code }, renderIn: { type: "python-in", mode: "script", code: drawn }, result: "detached: running as task t1", approval: "sandbox" }));
+    await w.dispatch(agentResult(hash, "started it", 3));
+    for (const a of asks) await w.dispatch(taskAsk(hash, a));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    return w;
+}
+const excerpt = (w) => shown(w)?.querySelector(".task-ask-excerpt") ?? null;
+const exLines = (w) => [...excerpt(w).querySelectorAll(".cline .lcode")].map((e) => e.textContent.replace(/^ $/, ""));
+const exNumbers = (w) => [...excerpt(w).querySelectorAll(".cline .lno")].map((e) => e.textContent.trim());
+const exMark = (w) => [...excerpt(w).querySelectorAll(".site-box")].map((e) => e.textContent).join("");
+const toggle = (w) => [...shown(w).querySelectorAll("button")].find((b) => /^(Show|Hide) the whole cell$/.test(b.textContent.trim()));
+const withSite = (n, site, over = {}) => ask(n, { site, ...over });
+
+test("an ask with a site on line 4 draws the excerpt of lines 2 to 6 numbered as the cell numbers them, the mark around exactly the call", async () => {
+    const w = await detachedCode("tde1", CELL, [withSite(1, spanIn(CELL, 4, CALL1))]);
+    assert.ok(excerpt(w), "no .task-ask-excerpt");
+    assert.deepEqual(exLines(w), CELL.split("\n").slice(1, 6));
+    assert.deepEqual(exNumbers(w), ["2", "3", "4", "5", "6"]);
+    assert.equal(exMark(w), CALL1);
+    assert.equal(toggle(w)?.textContent.trim(), "Show the whole cell");
+});
+
+test("Show the whole cell draws every line and Hide the whole cell goes back to the excerpt", async () => {
+    const w = await detachedCode("tde2", CELL, [withSite(1, spanIn(CELL, 4, CALL1))]);
+    await clickOnly(w, toggle(w));
+    assert.deepEqual(exLines(w), CELL.split("\n"));
+    assert.deepEqual(exNumbers(w), ["1", "2", "3", "4", "5", "6", "7", "8"]);
+    assert.equal(exMark(w), CALL1, "still marked");
+    assert.equal(toggle(w).textContent.trim(), "Hide the whole cell");
+    await clickOnly(w, toggle(w));
+    assert.deepEqual(exLines(w), CELL.split("\n").slice(1, 6));
+    assert.equal(toggle(w).textContent.trim(), "Show the whole cell");
+});
+
+test("an ask with no site draws no excerpt and no toggle, and its facts as before", async () => {
+    const w = await detachedCode("tde3", CELL, [ask(1)]);
+    assert.equal(excerpt(w), null);
+    assert.equal(toggle(w), undefined);
+    assert.match(shown(w).textContent, /git --no-pager status/);
+    assert.equal(btn(w, "yes").textContent.trim(), "Approve");
+});
+
+test("a stale site (a line past the stored code) draws no excerpt and no toggle", async () => {
+    const w = await detachedCode("tde4", CELL, [withSite(1, { line: 40, col: 0, endLine: 40, endCol: 5 })]);
+    assert.equal(excerpt(w), null);
+    assert.equal(toggle(w), undefined);
+});
+
+test("when the copy the step draws is not the length of the code the offsets are into, the site is dropped: no excerpt, no mark, no toggle", async () => {
+    const w = await detachedCode("tde5", CELL, [withSite(1, spanIn(CELL, 4, CALL1))], CELL + "\n");
+    assert.equal(excerpt(w), null);
+    assert.equal(toggle(w), undefined);
+    assert.equal(w.shadow.querySelector(".task-ask-deck .site-box"), null);
+    assert.equal(btn(w, "yes").textContent.trim(), "Approve", "the card still answers");
+});
+
+test("a step that is not a python_exec cell gives its ask no excerpt, whatever `code` its arguments carry", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("tde6", "count the lines"));
+    await w.dispatch(agentStep("tde6", 3, { seq: 7, localStep: 2, tool: "exec", arguments: { code: CELL }, result: "detached: running as task t1", approval: "sandbox" }));
+    await w.dispatch(agentResult("tde6", "started it", 3));
+    await w.dispatch(taskAsk("tde6", withSite(1, spanIn(CELL, 4, CALL1))));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    assert.equal(excerpt(w), null);
+    assert.equal(toggle(w), undefined);
+});
+
+test("two tasks detached from one step: each card's excerpt marks its own span", async () => {
+    const w = await detachedCode("tde7", CELL, [
+        withSite(1, spanIn(CELL, 4, CALL1), { expiresAt: Date.now() + 100_000 }),
+        withSite(2, spanIn(CELL, 7, CALL2), { expiresAt: Date.now() + 200_000 }),
+    ]);
+    assert.equal(shownId(w), aid(1), "the least time left first");
+    assert.equal(exMark(w), CALL1);
+    await next(w);
+    assert.equal(shownId(w), aid(2));
+    assert.equal(exMark(w), CALL2);
+    assert.deepEqual(exLines(w), CELL.split("\n").slice(4, 8));
+});
+
+test("a cell line holding markup is drawn as text in the excerpt: no element made of it, the text there literally", async () => {
+    const evil = `x = "<img src=x onerror=alert(1)>"`;
+    const code = ["import os", evil, "b = 2", `r = await ${CALL1}`, "c = 3", "d = 4"].join("\n");
+    const w = await detachedCode("tde8", code, [withSite(1, spanIn(code, 4, CALL1))]);
+    assert.ok(excerpt(w));
+    assert.equal(excerpt(w).querySelector("img"), null, "no img inside the excerpt");
+    assert.ok(exLines(w).includes(evil), "the line's text is there literally");
+    assert.equal(w.shadow.querySelector(".task-ask-deck img"), null);
+});
+
+test("a call line past 240 characters is cut in the excerpt with the call still boxed, and the whole cell shows it whole", async () => {
+    const long = "v = " + "9".repeat(400) + `; r = await ${CALL1}; ` + "8".repeat(100);
+    const code = ["a = 1", long, "b = 2"].join("\n");
+    const w = await detachedCode("tde9", code, [withSite(1, spanIn(code, 2, CALL1))]);
+    const drawn = exLines(w)[1];
+    assert.ok(drawn.length <= 240 && drawn.startsWith("…"), "the line is cut");
+    assert.equal(exMark(w), CALL1, "the mark is on the call in the cut line");
+    await clickOnly(w, toggle(w));
+    assert.equal(exLines(w)[1], long, "the whole cell shows the line whole");
+    assert.equal(exMark(w), CALL1);
+});
+
+test("a call that opens past 240 on a long line and closes on the next is boxed through the first row's last drawn character", async () => {
+    const head = "v = " + "9".repeat(400) + "; r = await ";
+    const code = ["a = 1", head + "ml.sh.run(['git',", "    'status'])", "b = 2"].join("\n");
+    const site = { line: 2, col: head.length, endLine: 3, endCol: "    'status'])".length };
+    const w = await detachedCode("tde12", code, [withSite(1, site)]);
+    const rows = [...excerpt(w).querySelectorAll(".cline")];
+    const drawn = rows[1].querySelector(".lcode").textContent;
+    assert.ok(drawn.length <= 240 && drawn.startsWith("…"), "the call's first line is cut at its start");
+    assert.ok(drawn.endsWith("ml.sh.run(['git',"), drawn);
+    const box1 = [...rows[1].querySelectorAll(".site-box")].map((e) => e.textContent).join("");
+    assert.equal(box1, "ml.sh.run(['git',", "the box runs through the row's last drawn character");
+    assert.equal([...rows[2].querySelectorAll(".site-box")].map((e) => e.textContent).join(""), "'status'])");
+});
+
+// --- the excerpt is coloured as the whole cell is, whatever was cut or opened above it ---
+
+/** What a drawn row's text is, token by token: the highlight classes it sits in (the call's box left out), adjacent pieces of one class joined. */
+function tokens(lcode) {
+    const out = [];
+    const walk = (node, cls) => {
+        for (const c of node.childNodes) {
+            if (c.nodeType === 3) {
+                const key = cls.join(" ");
+                if (out.length && out[out.length - 1].cls === key) out[out.length - 1].text += c.textContent; else out.push({ cls: key, text: c.textContent });
+            } else walk(c, [...cls, ...[...c.classList].filter((x) => x.startsWith("hljs-"))]);
+        }
+    };
+    walk(lcode, []);
+    return out;
+}
+const rowTokens = (w) => [...excerpt(w).querySelectorAll(".cline .lcode")].map(tokens);
+
+test("a long string line cut with an ellipsis does not change how the lines after it are coloured: they match the whole cell's", async () => {
+    const code = ["x = 1", "y = 2", "import os", `note = '${"long note ".repeat(30)}'`, `r = await ${CALL1}`, "print(r.stdout)", "done = True"].join("\n");
+    const w = await detachedCode("tde10", code, [withSite(1, spanIn(code, 5, CALL1))]);
+    const cut = rowTokens(w);
+    assert.equal(exLines(w).length, 5, "lines 3 to 7");
+    assert.ok(exLines(w)[1].endsWith("…"), "the string line is cut");
+    await clickOnly(w, toggle(w));
+    const whole = rowTokens(w);
+    for (const k of [2, 3, 4]) assert.deepEqual(cut[k], whole[k + 2], `cell line ${k + 3}`);
+    assert.ok(cut[2].some((t) => t.text === "await" && /hljs-keyword/.test(t.cls)), "await is a keyword");
+    assert.ok(!cut[3].some((t) => /hljs-string/.test(t.cls)), "print(r.stdout) is not inside a string");
+});
+
+test("a string opened above the excerpt's first line and closed inside it is coloured as the whole cell colours it", async () => {
+    const code = ["a = 1", 'doc = """open', "middle", "still in it", 'closes here"""', `r = await ${CALL1}`, "print(r)", "z = 1"].join("\n");
+    const w = await detachedCode("tde11", code, [withSite(1, spanIn(code, 6, CALL1))]);
+    assert.deepEqual(exLines(w), code.split("\n").slice(3, 8), "lines 4 to 8");
+    const cut = rowTokens(w);
+    await clickOnly(w, toggle(w));
+    const whole = rowTokens(w);
+    cut.forEach((t, k) => assert.deepEqual(t, whole[k + 3], `cell line ${k + 4}`));
+    assert.ok(cut[0].every((t) => /hljs-string/.test(t.cls)), "the line inside the string is a string");
+    assert.ok(cut[2].some((t) => t.text === "await" && /hljs-keyword/.test(t.cls)));
+});
+
+test("a cut with < and & at its boundary draws every character whole, the box on the call alone", async () => {
+    for (const [i, pre] of ["", "p"].entries()) {
+        const code = ["a = 1", `${pre}x = "${"&<".repeat(200)}"; r = await ${CALL1}`, "b = 2"].join("\n");
+        const w = await detachedCode(`tde12${i}`, code, [withSite(1, spanIn(code, 2, CALL1))]);
+        const drawn = exLines(w)[1];
+        assert.ok(drawn.startsWith("…") && drawn.length <= 240);
+        assert.equal(exMark(w), CALL1, `pre=${JSON.stringify(pre)}`);
+        assert.match(drawn, /^…[&<"]*[p"x = ]*[&<]*/, "the characters are the cell's own");
+        assert.equal(excerpt(w).querySelectorAll(".lcode")[1].innerHTML.replace(/<[^>]*>/g, "").replace(/&(lt|amp|gt|quot|#x27|#39);/g, "").includes("&"), false, "no entity was split");
+        assert.equal(excerpt(w).querySelector("img, script"), null);
+    }
+});
+
+test("the whole-cell state belongs to its card: expand on the first ask's card, move to the next, and that card is collapsed", async () => {
+    const w = await detachedCode("tde13", CELL, [
+        withSite(1, spanIn(CELL, 4, CALL1), { expiresAt: Date.now() + 100_000 }),
+        withSite(2, spanIn(CELL, 7, CALL2), { expiresAt: Date.now() + 200_000 }),
+    ]);
+    await clickOnly(w, toggle(w));
+    assert.equal(exLines(w).length, 8);
+    await next(w);
+    assert.equal(shownId(w), aid(2));
+    assert.equal(toggle(w).textContent.trim(), "Show the whole cell");
+    assert.deepEqual(exLines(w), CELL.split("\n").slice(4, 8));
+});

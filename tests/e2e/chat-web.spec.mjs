@@ -5404,13 +5404,13 @@ test("a detached task's ask on the chat page draws Approve and Deny and no Deny-
 // (CardDeck's head, ui-kit.tsx; sidebar.css `.task-ask-deck-head`): the second card's arrival moves nothing under the pointer.
 
 /** Raise detached task ask number `n` (1-based) on the session: the first also emits the step and result it hangs from. */
-async function raiseDeckAsk(page, n, taskId = `t${n}`) {
-    await page.evaluate(([k, n, taskId]) => {
+async function raiseDeckAsk(page, n, taskId = `t${n}`, cell = {}) {
+    await page.evaluate(([k, n, taskId, cell]) => {
         const hash = k.split(":").pop();
         const base = (m, extra) => ({ id: `${hash}-d${m}`, ts: Date.now() + m, save: true, session: { hash, turn: 1 }, ...extra });
         const now = Date.now();
         if (n === 1) {
-            globalThis.__chatFake.emit(k, base(1, { kind: "agent-step", step: 3, seq: 7, localStep: 2, tool: "python_exec", arguments: { code: "await ml.sh.run(['git', 'status'])" }, result: "detached: running as task t1", approval: "sandbox" }));
+            globalThis.__chatFake.emit(k, base(1, { kind: "agent-step", step: 3, seq: 7, localStep: 2, tool: "python_exec", arguments: { code: cell.code ?? "await ml.sh.run(['git', 'status'])" }, result: "detached: running as task t1", approval: "sandbox" }));
             globalThis.__chatFake.emit(k, base(2, { kind: "agent-result", summary: "started it", steps: 3, hitCap: false }));
         }
         globalThis.__chatFake.emit(k, base(10 + n, { kind: "agent-task-ask", ask: {
@@ -5420,8 +5420,9 @@ async function raiseDeckAsk(page, n, taskId = `t${n}`) {
                 effects: "unknown", described: false, why: ["the program's version was not reported"], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox",
             }, state: "pending", raisedAt: now + n,
             task: { id: taskId, step: 3, localStep: 2, seq: 6 + n, detachedAt: now - 60_000 }, expiresAt: now + 300_000,
+            ...(cell.site ? { site: cell.site } : {}),
         } }));
-    }, [WAITING, n, taskId]);
+    }, [WAITING, n, taskId, cell]);
 }
 /** The shown card's top edge and its Approve button's box, the two things that must not move when the count appears. */
 async function deckGeometry(page) {
@@ -5597,3 +5598,26 @@ for (const calm of [true, false]) {
         expect(errors).toEqual([]);
     });
 }
+
+// --- a detached task's ask on the chat page draws the cell's code around the call ---
+
+test("a detached task's ask that carries a site draws the excerpt with the call marked, and the toggle shows and hides the whole cell", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    const call = "ml.sh.run(['git', 'status'])";
+    const code = ["import os", "a = 1", "b = 2", `r = await ${call}`, "c = 3", "d = 4", "print(r)"].join("\n");
+    await raiseDeckAsk(page, 1, "t1", { code, site: { line: 4, col: 10, endLine: 4, endCol: 10 + call.length } });
+    const excerpt = page.locator(".task-ask-deck .task-ask-card .task-ask-excerpt");
+    await expect(excerpt).toHaveCount(1);
+    await expect.poll(() => excerpt.locator(".site-box").evaluateAll((els) => els.map((e) => e.textContent).join(""))).toBe(call);
+    await expect(excerpt.locator(".cline")).toHaveCount(5);
+    await expect(excerpt.getByText("import os")).toHaveCount(0);
+    const toggle = page.locator(".task-ask-card").getByRole("button", { name: "Show the whole cell", exact: true });
+    await toggle.click();
+    await expect(excerpt.locator(".cline")).toHaveCount(7);
+    await expect(excerpt.getByText("import os")).toHaveCount(1);
+    await expect.poll(() => excerpt.locator(".site-box").evaluateAll((els) => els.map((e) => e.textContent).join(""))).toBe(call);
+    await page.locator(".task-ask-card").getByRole("button", { name: "Hide the whole cell", exact: true }).click();
+    await expect(excerpt.locator(".cline")).toHaveCount(5);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
