@@ -5552,14 +5552,14 @@ test("a detached task's deck head is centred on the title's first line, calm and
 /** Answer the shown card with Deny from inside the page, so a test can look at the very next frames without a round trip. */
 const DENY_IN_PAGE = `[...document.querySelectorAll(".task-ask-card button")].find((b) => b.textContent.trim() === "Deny").click()`;
 /** End ask number `n` the way the worker does when its cell finishes: the same ask, no longer pending. */
-async function endDeckAsk(page, n) {
+async function endDeckAsk(page, n, key = WAITING) {
     await page.evaluate(([k, n]) => {
         const hash = k.split(":").pop();
         const now = Date.now();
         globalThis.__chatFake.emit(k, { id: `${hash}-e${n}`, ts: now, save: true, session: { hash, turn: 1 }, kind: "agent-task-ask", ask: {
             id: `a00000000000000000000000${n}`, kind: "sh", facts: { argv: ["git", "--no-pager", "status"] }, state: "ended", taskEnd: "finished", raisedAt: now,
             task: { id: `t${n}`, step: 3, localStep: 2, seq: 6 + n, detachedAt: now - 60_000 }, expiresAt: now + 300_000 } });
-    }, [WAITING, n]);
+    }, [key, n]);
 }
 /** Record the deck, once per drawn frame, until `window.__deckStop` is set: its box and class, the card's opacity and animations, the Approve button, the head, the foot rows, and the content above (the last message). */
 async function recordDeck(page) {
@@ -5764,6 +5764,34 @@ test("a detached task's deck whose exit animation stalls is taken away anyway (a
     await page.evaluate(DENY_IN_PAGE);
     await expect(page.locator(".task-ask-deck")).toHaveCount(0, { timeout: 4000 });
     expect(Date.now() - t0, "it waited for the animation, then the stall check let go").toBeGreaterThanOrEqual(900);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("a detached task's waiting card is not folded away inside the next session when the person switches to one with no asks", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    // B has a task ask too, but a settled one: its detail draws a TaskAskDeck that waits on nothing, in the place A's drew its card.
+    // B is opened first so the store holds it, then the person goes back to A.
+    await page.evaluate((k) => { location.hash = `#s=${encodeURIComponent(k)}`; }, POINTERS);
+    await expect(page).toHaveURL(new RegExp(encodeURIComponent(POINTERS)));
+    await endDeckAsk(page, 3, POINTERS);
+    await page.evaluate((k) => { location.hash = `#s=${encodeURIComponent(k)}`; }, WAITING);
+    await expect(page).toHaveURL(new RegExp(encodeURIComponent(WAITING)));
+    await raiseDeckAsk(page, 1);
+    await stillDeck(page);
+    await recordDeck(page);
+    await page.waitForTimeout(100);   // a few frames of A's deck on the record
+    // The detail view is not remounted by a switch, so the deck's last frame of A is still in its ref.
+    await page.evaluate((k) => { location.hash = `#s=${encodeURIComponent(k)}`; }, POINTERS);
+    await expect(page).toHaveURL(new RegExp(encodeURIComponent(POINTERS)));
+    await expect(page.locator(".chat-transcript .msg").first()).toBeVisible();
+    await page.waitForTimeout(900);   // longer than the exit would take
+    expect(await page.evaluate(() => window.__deckRows.length), "frames were recorded").toBeGreaterThan(10);
+    const rows = await stopDeck(page);
+    expect(rows.some((r) => r.decks > 0 && !r.leaving), "A's deck was drawn before the switch").toBe(true);
+    // A's deck is swapped out with its session; folding it away inside B (a frame with the deck marked leaving) is the defect.
+    expect(rows.filter((r) => r.leaving).length, "frames with a leaving deck after the switch to the other session").toBe(0);
+    expect(rows.at(-1).decks, "nothing of A's deck is left in B").toBe(0);
     expect(errors, "no page errors").toEqual([]);
     await page.close();
 });
