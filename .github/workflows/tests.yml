@@ -1088,8 +1088,8 @@ jobs:
           publish || publish
 
   # iOS needs a macOS runner, which is an order of magnitude dearer per minute, and the thing it catches is a
-  # packaging break rather than a behaviour one. So it runs nightly and on demand rather than on every PR, the same
-  # bargain the real-model job makes: the cost is a break found within a day instead of within a push.
+  # packaging break rather than a behaviour one. So it runs nightly and on demand rather than on every PR: the
+  # cost is a break found within a day instead of within a push.
   mobile-ios:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: macos-latest

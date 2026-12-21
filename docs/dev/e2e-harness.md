@@ -516,7 +516,7 @@ thing. The parts:
   are tagged **`@real-ok`**, and a `beforeEach` SKIPS every other test in the file when
   `E2E_BACKEND` is set: the rest script an exact turn sequence and read `fake.calls()` back, so
   they cannot mean anything against a real model — and without the skip they dereferenced a null
-  `fake` and failed, which reads as a product bug in the nightly real-model job. Tag a new test
+  `fake` and failed, which reads as a product bug in the real-model job. Tag a new test
   `@real-ok` only if it guards its fake usage (`if (fake) …`) and asserts on the run's own result.
 - **The self-tools** (details and gotchas: `docs/dev/e2e-harness.md`; each has a skill in `.claude/skills/`):
   `observe.mjs` drives ONE agent run and writes `run.md`/`run.json`/screenshots — how a model debugs the
