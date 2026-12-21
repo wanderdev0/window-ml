@@ -15,7 +15,7 @@
 // lands on the next script on the thread, whoever's it is. Every verdict also refuses the script's further `ml.*` calls.
 
 import { moveStepAsks } from "./sw-asks";
-import { detachTask, firstLine, TASK_AWAIT_MAX_MS, TASK_NOT_RUNNING, taskCallEnded, type TaskExecutor, type TaskOutcome } from "./sw-tasks";
+import { detachTask, firstLine, TASK_AWAIT_MAX_MS, type TaskExecutor, type TaskOutcome } from "./sw-tasks";
 import { CDP_EXEC_CAP_MS, ensureDebuggerAttached, holdDebugger, touchDebugger } from "./sw-cdp";
 import { recordRunLog } from "./sw-run-log";
 import { runControllers, runInboxes } from "./sw-runs";
@@ -367,7 +367,6 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
     let innerMs = 0, innerOpen = 0, innerSince = 0;
     let detached = false, ended = false, cancelling = false;
     let contextId: number | undefined;
-    let taskId: string | undefined;   // the task it became at its detach
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settleTask: ((x: { ok: R } | { err: unknown } | { cancelled: string; confirmed: boolean }) => void) | undefined;
     return new Promise<R | ExecDetached>((resolve, reject) => {
@@ -384,9 +383,8 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
         const ctl: ExecLeaseCtl = {
             tag,
             ...(o.onStream ? { stream: (text: string, ts?: number) => { tail.push(text); if (!detached) o.onStream?.(text, ts); } } : {}),
-            // Once a task, its calls are refused when it is not running or its end is decided (ASYNC_CALLS.md), a policy's allow included.
-            guard: (serve) => (req) => (cancelling ? Promise.resolve({ error: REFUSED })
-                : taskId !== undefined && taskCallEnded(o.runId, taskId) ? Promise.resolve({ error: TASK_NOT_RUNNING }) : serve(req)),
+            // Every end of its task cancels the lease first (`cancelOnce`), so this refuses each call from then on, a policy's allow included.
+            guard: (serve) => (req) => (cancelling ? Promise.resolve({ error: REFUSED }) : serve(req)),
             inner: async (f) => {
                 if (innerOpen++ === 0) { innerSince = Date.now(); if (timer) { clearTimeout(timer); timer = undefined; } }
                 try { return await f(); } finally { if (--innerOpen === 0) { innerMs += Date.now() - innerSince; check(); } }
@@ -430,7 +428,6 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
             const id = detachTask(o.runId, { tool: "exec", startedMs: t0, leaseMs, expectMs: o.expectMs, ...(o.code !== undefined ? { what: firstLine(o.code) || "exec" } : {}), ...(o.seq !== undefined ? { step: o.seq } : {}), stopCost: o.how === "cdp" ? "kills-process" : "stops-waiting", exec });
             // What the cell is waiting on the person for goes on waiting as the task's, before the step's DONE.
             if (o.seq !== undefined) moveStepAsks(o.runId, o.seq, id);
-            taskId = id;
             o.onDetach?.(id);
             capTimer = setTimeout(() => void cancelOnce("cap"), Math.max(0, EXEC_DETACHED_MAX_MS - (Date.now() - t0)));
             const armedNow = arm ? await Promise.race([arm.armed, sleep(EXEC_ARM_MS, false)]) : false;

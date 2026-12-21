@@ -1479,8 +1479,10 @@ that one, and Deny the rest on one task leaves the other task's waiting ask aski
 A call from a task whose row is not `running`, or whose end is decided (its end being recorded, a cancel that claimed
 it, the person's Stop of the task, the model's `task cancel` once asked), is refused on every path, a policy's allow
 included, with the words its card settles with: `the run is not running here`. It is checked where the call arrives
-(the wire, the isolated exec's guard) and again just before its effect (`ml.sh`'s start and its version probe, each
-`ml.sh.put` write, `ml.fetch`'s request), so a task that ends while its call is judged starts, writes and fetches nothing.
+(the wire) and again just before its effect (`ml.sh`'s start and its version probe, each `ml.sh.put` write,
+`ml.fetch`'s request), so a task that ends while its call is judged starts, writes and fetches nothing. A detached
+`exec`'s task is ended only through its lease's cancel, from which its guard refuses every served call with the exec's
+own words.
 
 An Approve that arrives after the ask settled runs nothing: `SET_APPROVAL` for a settled or unknown ask id is refused
 and changes nothing.

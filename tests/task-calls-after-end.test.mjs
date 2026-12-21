@@ -524,4 +524,3 @@ test("a policy-allowed ml.sh call served to a detached isolated exec whose turn 
     } finally { await r.release(); }
 });
 
-test("a call served to a detached isolated exec whose task is not running, with its lease not cancelling, is refused with TASK_NOT_RUNNING", { todo: "unreachable with the harness: every end of an exec's task runs the lease's cancel, which sets `cancelling` and answers its own refusal before the task check" });
