@@ -29,8 +29,9 @@ test.afterAll(async () => { await browser?.close(); server?.close(); });
 /** A fresh page at a viewport, failing the test on any page error. `prefs` seeds this device's stored view
  *  preferences before the first paint (the web adapter keeps them in localStorage under `wml-chat:`), which is
  *  how a test says which READING RULES it is about rather than inheriting whatever the defaults happen to be. */
-async function open(viewport, hash = "", prefs = null) {
-    const page = await browser.newPage({ viewport });
+async function open(viewport, hash = "", prefs = null, touch = false) {
+    // `touch`: the PRIMARY input is a finger (coarse, no hover), which is what makes a narrow window a phone and not a compact one (src/chat/narrow.ts).
+    const page = touch ? await (await browser.newContext({ viewport, hasTouch: true, isMobile: true })).newPage() : await browser.newPage({ viewport });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     if (prefs) await page.addInitScript((p) => {
@@ -96,7 +97,7 @@ test("phone: nothing says its piece only on hover @mobile", async () => {
 });
 
 test("phone: the list first, a session on its own, approve through the runtime, and back @mobile", async () => {
-    const { page, errors } = await open(PHONE);
+    const { page, errors } = await open(PHONE, "", null, true);
     // One pane: the list, grouped by runtime, with the open approval badged.
     await expect(page.locator(".chat-main")).toHaveCount(0);
     await expect(page.locator(".chat-rt", { hasText: "Lab box" }).locator(".chat-chip")).toHaveText("view only");
@@ -4742,7 +4743,8 @@ test("files panel at desktop width: the ⋮ menu opens fully inside the window",
 });
 
 test("the full-screen sessions list: opening a gear submenu leaves the page where it was", async () => {
-    const { page, errors } = await open(SPLIT);
+    // A touch screen at a split view's width: the sheet menus are the phone's, so this is the slide-over's test.
+    const { page, errors } = await open(SPLIT, "", null, true);
     await page.locator(".chat-list").waitFor();
     // What the page looks like: the list and its head and first row where they are, and nothing in the document scrolled.
     const layout = () => page.evaluate(() => {
@@ -4766,6 +4768,72 @@ test("the full-screen sessions list: opening a gear submenu leaves the page wher
     const r = await sub.evaluate((el) => { const b = el.closest(".chat-menu").getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: innerWidth, h: innerHeight }; });
     expect(r.l).toBeGreaterThanOrEqual(0); expect(r.t).toBeGreaterThanOrEqual(0);
     expect(r.r).toBeLessThanOrEqual(r.w); expect(r.b).toBeLessThanOrEqual(r.h);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the three layouts: a narrow window with a mouse is COMPACT (desktop header, popover menus), with a finger it is the PHONE ---
+
+test("compact (460px, mouse): the header keeps the desktop order and a gear submenu is a popover inside the window", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`);
+    await expect(page.locator(".chat")).toHaveClass(/\bcompact\b/);
+    await expect(page.locator(".chat")).not.toHaveClass(/\bphone\b/);
+    // The header reads title, then the sub-line, then the model at the RIGHT: the model is not the title slot.
+    const head = await page.evaluate(() => {
+        const box = (sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r && { l: r.left, r: r.right }; };
+        return { title: box(".chat-head-title > b"), model: box(".chat-head-model"), inTitle: !!document.querySelector(".chat-head-title .chat-head-model") };
+    });
+    expect(head.inTitle).toBe(false);
+    expect(head.title, "the title is drawn").toBeTruthy();
+    expect(head.model.l, JSON.stringify(head)).toBeGreaterThanOrEqual(head.title.r);
+    // A submenu opens BESIDE the gear's sheet as a second menu (role menu), not as a page that replaces it.
+    await page.locator(".chat-sheet-back").click();
+    await page.locator(".chat-gear-btn").first().click();
+    await page.getByRole("menuitem", { name: /^Theme for this page/ }).click();
+    const fly = page.getByRole("menu", { name: "Theme for this page" });
+    await expect(fly).toBeVisible();
+    await expect(page.getByRole("group", { name: "Theme for this page" })).toHaveCount(0);
+    const r = await fly.evaluate((el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: innerWidth, h: innerHeight }; });
+    expect(r.l, JSON.stringify(r)).toBeGreaterThanOrEqual(0); expect(r.t, JSON.stringify(r)).toBeGreaterThanOrEqual(0);
+    expect(r.r, JSON.stringify(r)).toBeLessThanOrEqual(r.w); expect(r.b, JSON.stringify(r)).toBeLessThanOrEqual(r.h);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("phone (390px, touch): the model leads the header and a gear submenu slides over the sheet, as before @mobile", async () => {
+    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, null, true);
+    await expect(page.locator(".chat")).toHaveClass(/\bphone\b/);
+    await expect(page.locator(".chat")).not.toHaveClass(/\bcompact\b/);
+    await expect(page.locator(".chat-head-title .chat-head-model")).toBeVisible();
+    await expect(page.locator(".chat-head-title > b")).toHaveCount(0);
+    await page.getByRole("button", { name: "Back to sessions" }).click();
+    await page.locator(".chat-gear-btn").first().click();
+    await page.getByRole("menuitem", { name: /^Theme for this page/ }).click();
+    await expect(page.getByRole("group", { name: "Theme for this page" })).toBeVisible();
+    await expect(page.getByRole("menu", { name: "Theme for this page" })).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the layout follows a live change of the window and of the primary pointer, with no reload", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    const cls = () => page.locator(".chat").getAttribute("class");
+    await expect(page.locator(".chat")).not.toHaveClass(/\b(narrow|compact|phone)\b/);
+    await page.evaluate(() => { window.__same = document.querySelector(".chat"); });
+    await page.setViewportSize(SPLIT);
+    await expect(page.locator(".chat")).toHaveClass(/\bcompact\b/);
+    // The primary input turns to touch (a tablet docked or undocked): the same page becomes the phone's.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setEmitTouchEventsForMouse", { enabled: true, configuration: "mobile" });
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await expect(page.locator(".chat")).toHaveClass(/\bphone\b/);
+    await expect(page.locator(".chat")).not.toHaveClass(/\bcompact\b/);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await cdp.send("Emulation.setEmitTouchEventsForMouse", { enabled: false });
+    await expect(page.locator(".chat")).toHaveClass(/\bcompact\b/);
+    await page.setViewportSize(DESKTOP);
+    await expect.poll(cls).not.toMatch(/\b(narrow|compact|phone)\b/);
+    expect(await page.evaluate(() => window.__same === document.querySelector(".chat")), "the page did not reload or remount").toBe(true);
     expect(errors).toEqual([]);
     await page.close();
 });

@@ -42,6 +42,9 @@ html, body, #root { height: 100%; }
     grid-template-rows: minmax(0, 1fr);
 }
 .chat.narrow { grid-template-columns: minmax(0, 1fr); }
+/* THREE LAYOUTS (narrow.ts `useLayout`): `.narrow` is one pane at a time (compact and phone both carry it) and holds the geometry;
+   `.phone` is a touch screen's chrome on top of it (touch-sized targets, no keyboard hints); `.compact` is a narrow window
+   with a mouse or trackpad, which keeps the desktop's sizes and its popover menus. */
 .chat-list, .chat-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .chat-list { border-right: 1px solid var(--border); background: var(--bg); }
 .chat.narrow .chat-list { border-right: none; }
@@ -318,17 +321,17 @@ html, body, #root { height: 100%; }
 @media not (pointer: coarse) { .chat.narrow .chat-head .hbtn { min-width: 36px; min-height: 36px; border-radius: 50%; } }
 /* 44px is the touch minimum (Apple's 44pt), not a two-line row's height: at 56 a title-only row kept a second line's
    worth of empty space under it. A row with two lines grows to fit them. */
-.chat.narrow .chat-row { padding: 10px 12px; min-height: 44px; }
+.chat.phone .chat-row { padding: 10px 12px; min-height: 44px; }
 .chat.narrow .chat-transcript { padding: 8px 10px; --pt: 8px; --pb: 8px; }
 /* The step pill sits over a turn's first line, which a panel's wide first line leaves room for and a phone's does not:
    floated, the text and the step row flow around it instead of under it. */
 .chat.narrow .aturn-head { position: static; float: right; margin: 0 -2px 2px 6px; }
 .chat.narrow .composer { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
-.chat.narrow .cbtn { min-width: 40px; min-height: 40px; }
-.chat.narrow .appr-btn { min-height: 40px; }
-.chat.narrow .chat-start.hbtn { min-width: 40px; min-height: 40px; }
-.chat.narrow .chat-new-field > select,
-.chat.narrow .chat-new-field > input { min-height: 44px; }
+.chat.phone .cbtn { min-width: 40px; min-height: 40px; }
+.chat.phone .appr-btn { min-height: 40px; }
+.chat.phone .chat-start.hbtn { min-width: 40px; min-height: 40px; }
+.chat.phone .chat-new-field > select,
+.chat.phone .chat-new-field > input { min-height: 44px; }
 
 /* ============================ THE LIST PANE, SHOWN OR HIDDEN ============================
    Gemini's move, and it is the right one for a page whose body is prose: the list is navigation, and navigation you
@@ -1309,7 +1312,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 
 /* The send hint goes at a phone's width: there Enter makes a line and the button sends, so a line explaining the
    keyboard is advice about a keyboard that is not there. */
-.chat.narrow .chint { display: none; }
+.chat.phone .chint { display: none; }
 
 /* THE RULE ABOUT WHAT HIDES. Anything you go LOOKING for stays put; only what belongs to a thing you are reading
    arrives with the pointer. The reply's copy and the composer's counters are the first kind — quiet, but there —
@@ -1417,7 +1420,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .sg-more { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; opacity: 0; transition: opacity .15s ease; }
 .tp-group-wrap:hover .sg-more, .tp-group-wrap:focus-within .sg-more, .sg-more.on { opacity: 1; }
 @media (hover: none), (pointer: coarse) { .sg-more { opacity: .7; } }
-.chat.narrow .sg-more { opacity: .7; }
+.chat.phone .sg-more { opacity: .7; }
 /* The badge a FOLDED session group wears on its header for a running or unread session inside. */
 .sg-attn { display: inline-flex; align-items: center; gap: 4px; margin-left: -2px; font-size: 11px; color: var(--fg-dim); }
 .sg-attn i { width: 7px; height: 7px; border-radius: 50%; background: var(--gc); animation: sg-pulse 1.6s ease-in-out infinite; }
@@ -1469,7 +1472,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
     .chat-row-wrap .chat-row .time { display: none; }
 }
 .chat.narrow .chat-row-wrap .chat-row { padding-right: 44px; }
-.chat.narrow .chat-row-more { opacity: .7; }
+.chat.phone .chat-row-more { opacity: .7; }
 
 /** The row menu, placed fixed from its button (row-menu.tsx), so a scrolling, clipping list cannot cut it off. Its
  *  look is `.chat-menu`, shared with the gear's. */
@@ -1926,7 +1929,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
     transition: opacity .4s cubic-bezier(.4, 0, .2, 1), transform .4s cubic-bezier(.4, 0, .2, 1), visibility 0s .4s;
 }
 @media (prefers-reduced-motion: reduce) { .chat-start-hint.retired { transition: none; } }
-.chat.narrow .chat-start-hint { display: none; }
+.chat.phone .chat-start-hint { display: none; }
 
 /* The top of a transcript that does not reach its start (`EarlierEdge`): a quiet line that loads earlier events as it
    scrolls into view, or says why it cannot. Never styled like `.chat-truncated`, which says they are gone. */

@@ -17,9 +17,12 @@ The spec is [`docs/spec/CHAT_PAGE.md`](../spec/CHAT_PAGE.md) and the contract it
 | `fake-host.ts` | A scripted host with real epochs and cursors, for tests, the web build and demos. |
 | `demo-world.ts` | The fake host's runtimes and sessions: one of each state the page has to draw. |
 | `chat-app.tsx`, `chat.css` | The page: list and session, two panes or one. |
+| `narrow.ts` | Which of the three layouts a window gets (`useLayout`: wide, compact, phone), and `useNarrow`, the one-pane-at-a-time width query. |
 | `view-mode.tsx` | How much machinery the page shows (calm), whether the list pane is open, and the two controls that flip them. |
 | `web.tsx`, `chat.html` | The web entry, built to `dist-web/` by `scripts/build-web.mjs`. |
 | `local-host.ts` | This browser as a `SessionHost`: the client of the background's `ml-sessions` port, reconnecting when the worker is evicted. |
+
+**Three layouts, not two** (`narrow.ts`). `.chat.narrow` means ONE PANE AT A TIME (width <= `NARROW_PX`) and carries the geometry: the single grid column, the back arrows, the full-screen docks. `.chat.phone` is a touch screen's chrome on top of it, and `.chat.compact` a narrow window whose PRIMARY input is a mouse or trackpad (a desktop browser in split view). `layoutOf` decides, and only `(pointer: coarse) and (hover: none)` together make a phone: a touch laptop's primary pointer is its trackpad, a tablet in split view's is the finger. The phone app's shell is a phone at any width (`useLayout(true)`). The hook follows a resize or a change of the primary pointer without a reload. A read of `narrow` is pane logic (stays); the model leading the header, the slide-over inside a menu (`MenuGroup`), touch-sized targets and the keyboard hints hidden are phone chrome (`layout === "phone"`, `.chat.phone`). A compact window keeps the desktop header order (title, sub-line, model at the right) and the flyout menus. `tests/chat-layout.test.mjs` holds the rule over every combination.
 
 The address is the hash (`route.ts`): `#/s/<runtime:hash>`, `#/search`, `#/attention`, `#/settings[/<tab>[/<anchor>]]`. An
 anchor (`#/settings/extension/backup`) names a block inside a tab; `settingsAnchor` carries it to the settings view,

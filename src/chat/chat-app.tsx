@@ -52,7 +52,7 @@ import { PageChip, PagePick, tabFocus } from "./page-chip";
 import { pagePickState } from "./page-pick-state";
 import { FilesButton, filesButtonShown, FilesPanel, filesOpen, loadFilesOpen, setFilesOpen } from "./files-panel";
 import { SessionList } from "./session-list";
-import { useNarrow } from "./narrow";
+import { useLayout, type Layout } from "./narrow";
 import { keepsFollow, pinGlide } from "./pin-glide";
 import { SessionWaiting } from "./session-waiting";
 
@@ -284,8 +284,11 @@ function EarlierEdge({ store, sessionKey, scroller, rtName, truncated }: {
  * transcript: the phone app's shell draws the header, the waiting bar and the composer itself (src/chat/native-embed.tsx,
  * docs/spec/NATIVE_SHELL.md), and the title leads the transcript as it does on a wide calm page.
  */
-export function SessionPane({ store, sessionKey, narrow, extras, native, onGate }: { store: ChatStore; sessionKey: SessionKey; narrow: boolean; extras?: ChatExtras; native?: boolean; onGate?: (away: boolean) => void }) {
+export function SessionPane({ store, sessionKey, layout, extras, native, onGate }: { store: ChatStore; sessionKey: SessionKey; layout: Layout; extras?: ChatExtras; native?: boolean; onGate?: (away: boolean) => void }) {
     const r = rev.value;   // subscribe: the transcript changes by rev, and this pane must re-render with it
+    // ONE PANE AT A TIME (compact and phone) is the pane's own logic; the PHONE's chrome (the model leading the header) is the layout's.
+    const narrow = layout !== "wide";
+    const phone = layout === "phone";
     const id = parseSessionKey(sessionKey);
     const summary = store.index.value.get(sessionKey);
     const rt = id ? store.runtimes.value.find((x) => x.id === id.runtime) : undefined;
@@ -518,14 +521,14 @@ export function SessionPane({ store, sessionKey, narrow, extras, native, onGate 
                         spent on it again says nothing new, where the model is what the next reply comes from. The
                         title is still one tap away, at the top of the ⋮ menu. */}
                     <span class="chat-head-title">
-                        {narrow && summary?.model && rt ? <ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} /> : <b>{truncate(title, 120)}</b>}
+                        {phone && summary?.model && rt ? <ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} /> : <b>{truncate(title, 120)}</b>}
                         <span class="chat-head-sub">
                             {rt?.name ?? id?.runtime}
                             {summary?.page ? <> · <PageChip page={summary.page} onShow={tabFocus(store, rt, summary)} /></> : null}
                         </span>
                     </span>
                     <span class="sp" />
-                    {!narrow && !modelBelow && summary?.model && rt ? <ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} /> : null}
+                    {!phone && !modelBelow && summary?.model && rt ? <ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} /> : null}
                     {narrow ? <><FilesButton store={store} sessionKey={sessionKey} /><SessionMenu store={store} s={summary} rt={rt} title={summary?.model ? title : undefined} sessionKey={sessionKey} partial={partial} /></>
                         : <>
                             <DeviceViews extras={extras} rt={rt} />
@@ -740,7 +743,8 @@ function Lightbox({ platform }: { platform: ClientPlatform }) {
 export function ChatApp({ store, platform, extras }: { store: ChatStore; platform: ClientPlatform; extras?: ChatExtras }) {
     store.ui = clientUi(platform);
     loadFilesOpen(platform.prefs);
-    const narrow = useNarrow();
+    const layout = useLayout(platform.kind === "native");
+    const narrow = layout !== "wide";
     useHashRoute();
     const v = view.value;
     const key = v.name === "detail" ? v.hash : null;
@@ -819,7 +823,7 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
     const browserSettings = settingsRt ? extras?.settings?.(settingsRt.id) : null;
     const housekeeping = settingsRt ? extras?.housekeeping?.(settingsRt.id) : null;
     return (
-        <div class={`chat${narrow ? " narrow" : ""}${calm.value ? " calm" : ""}${!narrow && !listOpen.value ? " list-hidden" : ""}${startFieldShown.value ? " start-field" : ""}`}
+        <div class={`chat${narrow ? " narrow" : ""}${layout === "phone" ? " phone" : layout === "compact" ? " compact" : ""}${calm.value ? " calm" : ""}${!narrow && !listOpen.value ? " list-hidden" : ""}${startFieldShown.value ? " start-field" : ""}`}
             style={{ "--code-fs": `${codeSize.value}px`, "--panel-fs": `${panelSize.value}px` }}>
             <ContextMenu />
             <CursorTipLayer />
@@ -844,7 +848,7 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
                             onStarted={(k) => { setStarting(null); openSession(k); }} />
                     </main>
                 )
-                    : key ? <SessionPane store={store} sessionKey={key} narrow={narrow} />
+                    : key ? <SessionPane store={store} sessionKey={key} layout={layout} />
                         : !narrow ? (
                             <main class="chat-main">
                                 {/* The same shape as an open session: nothing across the top on a calm page, the
