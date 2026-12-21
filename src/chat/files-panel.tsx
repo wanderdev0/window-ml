@@ -242,7 +242,7 @@ export class FilesTree {
     }
 }
 
-/** How many files the header button says, and the words for it: with only `attached` known it never presents that as the
+/** How many files the session menu's Files row says, and the words for it: with only `attached` known it never presents that as the
  *  total, so the name says "attached". */
 export function filesLabel(count: { attached: number; agent?: number }): { n: number; text: string } {
     const n = count.agent == null ? count.attached : count.attached + count.agent;
@@ -250,30 +250,9 @@ export function filesLabel(count: { attached: number; agent?: number }): { n: nu
     return { n, text: count.agent == null ? `${n} attached ${noun(n)}` : `${n} ${noun(n)}` };
 }
 
-/** Whether {@link FilesButton} draws for a session: the runtime has given it a file count. The session pane reads the
- * same test to put `has-corner-files` on `.chat-main`, so the class and the button cannot disagree. */
+/** Whether the session menu offers its Files row: the runtime has given the session a file count (it answers `files.list` as unsupported, or has not answered yet, otherwise). */
 export function filesButtonShown(store: ChatStore, sessionKey: SessionKey): boolean {
     return !!store.filesCount.value.get(sessionKey);
-}
-
-/**
- * The header button: the files icon, opening and closing the panel; the session's file count is in its tip and label. Absent where the runtime
- * has not said (it answers `files.list` as unsupported, or has not answered yet).
- *
- * @group chat
- * @gallery none needs a ChatStore that has been told a count
- */
-export function FilesButton({ store, sessionKey }: { store: ChatStore; sessionKey: SessionKey }) {
-    if (!filesButtonShown(store, sessionKey)) return null;
-    const count = store.filesCount.value.get(sessionKey)!;
-    const { text } = filesLabel(count);
-    const on = filesOpen.value;
-    return (
-        <button class={`hbtn chat-files-btn${on ? " on" : ""}`} aria-label={text} aria-expanded={on} aria-pressed={on}
-            {...cursorTipPlain(text)} onClick={() => setFilesOpen(!on)}>
-            <IconFile />
-        </button>
-    );
 }
 
 /** One row of any file browser: the kind's icon (and a chevron for a folder), the name, the size, the time. `handle`: the

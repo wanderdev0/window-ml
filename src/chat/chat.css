@@ -2600,10 +2600,6 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
    and is the only part that is ours; removing it leaves the base row unchanged. Colours are the page's own tokens, so
    the calm view's light and dark both apply; `mobile/` reads the same tokens and needs nothing new. */
 .chat-more-corner { display: flex; align-items: center; gap: 4px; }
-/* The header button (files-panel.tsx) is an `.hbtn`: a round icon button like the ⋮ beside it, sized by the same header rules, so its
-   hover is a circle. It was a pill of its own (padding and a 15-18px radius), which drew an oval on hover once the count left it. */
-/* The approval bar clears the corner it shares with this button, as it clears the ⋮ alone. */
-.chat-main.has-corner-files > .chat-waiting { padding-right: 132px; }
 
 /* The files panel (files-panel.tsx): a Dock panel (dock.tsx) holding a session's /files/: a path bar, then a tree, a list or a
    grid of rows (name, size, time) with window.ml's marks (hidden, read-only, the name the model sees) after the name. The

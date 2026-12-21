@@ -98,7 +98,7 @@ export class ChatStore {
      */
     private readonly deferred = new Map<SessionKey, { feed: SessionFeed; epoch: string; from: number; pages: { pos?: number; event: MlDebugEvent }[][] }>();
     /** How many files each session holds, as the root `files.list` last said (`count`); absent until asked, and after a
-     *  runtime that answered `unsupported`: the files button is drawn only for a session with an entry. */
+     *  runtime that answered `unsupported`: the session menu offers Files only for a session with an entry. */
     private readonly _filesCount = signal<ReadonlyMap<SessionKey, NonNullable<FilesListing["count"]>>>(new Map());
     /** Sessions whose root count is being asked now, and those that changed again meanwhile (asked once more after). */
     private readonly countAsking = new Map<SessionKey, boolean>();
