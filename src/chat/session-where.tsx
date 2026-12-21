@@ -24,10 +24,13 @@ export function showsDeviceName(store: ChatStore): boolean {
  * - No tab, whether there never was a page or the tab closed and left its old url in `summary.page`: the old page's host is never drawn. Only what
  *   the pick says with no page: `page: none ▾`, the waiting note while a turn is going, plain `page: none` where this device may not pick, and
  *   nothing where `pagePickState` is null.
+ * - No `onPick` (the phone app's embed, whose own shell draws the page chip and its sheet): never a pick, which would be a second, dead control
+ *   under the same name; only the read-only chip of a run's tab, as before the pick moved here.
  */
-function pageParts(store: ChatStore, rt: RuntimeInfo | undefined, summary: SessionSummary | undefined, sessionKey: SessionKey, onPick: () => void): ComponentChildren[] {
+function pageParts(store: ChatStore, rt: RuntimeInfo | undefined, summary: SessionSummary | undefined, sessionKey: SessionKey, onPick: (() => void) | undefined): ComponentChildren[] {
     const pick = pagePickState(rt, sessionKey, summary, store.host.self);
     const page = summary?.page;
+    if (!onPick) return page?.tabId != null ? [<PageChip page={page} onShow={tabFocus(store, rt, summary)} />] : [];
     if (page?.tabId != null) {
         if (pick && pick.canPick && !pick.busy && (!pick.onTab || pick.detachTab)) return [<PagePick page={page} busy={false} detachTab={pick.detachTab} onPick={onPick} />];
         return [<PageChip page={page} onShow={tabFocus(store, rt, summary)} />];
@@ -39,7 +42,7 @@ function pageParts(store: ChatStore, rt: RuntimeInfo | undefined, summary: Sessi
  * The sub-line's content: the device's name when `showsDeviceName`, then the page's parts, or null when there is nothing. Each part is one
  * unbreakable `.chat-where-part` and carries the dot that precedes it, so a wrapped line always breaks BEFORE a dot, never after it.
  */
-export function sessionWhere(store: ChatStore, rt: RuntimeInfo | undefined, id: SessionId | null, summary: SessionSummary | undefined, sessionKey: SessionKey, onPick: () => void): ComponentChildren {
+export function sessionWhere(store: ChatStore, rt: RuntimeInfo | undefined, id: SessionId | null, summary: SessionSummary | undefined, sessionKey: SessionKey, onPick: (() => void) | undefined): ComponentChildren {
     const name = showsDeviceName(store) ? rt?.name ?? id?.runtime : null;
     const parts = [...(name ? [name] : []), ...pageParts(store, rt, summary, sessionKey, onPick)];
     if (!parts.length) return null;

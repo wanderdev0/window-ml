@@ -449,7 +449,8 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     useEffect(() => { setResuming(false); setAttaching(false); }, [sessionKey]);
     const title = summary?.title || s?.title || summary?.task || s?.task || "Session";
     // WHERE IT RUNS, for the header's sub-line and the transcript's first line: the device only when there are several, and the page pick.
-    const where = sessionWhere(store, rt, id, summary, sessionKey, () => setAttaching(true));
+    // The phone app draws the page chip and its sheet natively: the embed gets no pick (a second "Pick a tab" control there is dead).
+    const where = sessionWhere(store, rt, id, summary, sessionKey, native ? undefined : () => setAttaching(true));
     const waiting = (summary?.pendingApprovals ?? 0) > 0 && !!rt && mayCommand(rt, "approval.answer", { key: sessionKey, summary }, store.host.self);
     const jumpToApproval = () => (scroller.current?.querySelector(".astep-approve") as HTMLElement | null)?.scrollIntoView({ block: "center", behavior: "smooth" });
     // The bar at the top exists for a gate several screens down a long run. When the gate is ON SCREEN it says,
