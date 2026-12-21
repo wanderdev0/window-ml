@@ -29,8 +29,9 @@ test.afterAll(async () => { await browser?.close(); server?.close(); });
 /** A fresh page at a viewport, failing the test on any page error. `prefs` seeds this device's stored view
  *  preferences before the first paint (the web adapter keeps them in localStorage under `wml-chat:`), which is
  *  how a test says which READING RULES it is about rather than inheriting whatever the defaults happen to be. */
-async function open(viewport, hash = "", prefs = null) {
-    const page = await browser.newPage({ viewport });
+async function open(viewport, hash = "", prefs = null, touch = false) {
+    // `touch`: the PRIMARY input is a finger (coarse, no hover), which is what makes a narrow window a phone and not a compact one (src/chat/narrow.ts).
+    const page = touch ? await (await browser.newContext({ viewport, hasTouch: true, isMobile: true })).newPage() : await browser.newPage({ viewport });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     if (prefs) await page.addInitScript((p) => {
@@ -96,7 +97,7 @@ test("phone: nothing says its piece only on hover @mobile", async () => {
 });
 
 test("phone: the list first, a session on its own, approve through the runtime, and back @mobile", async () => {
-    const { page, errors } = await open(PHONE);
+    const { page, errors } = await open(PHONE, "", null, true);
     // One pane: the list, grouped by runtime, with the open approval badged.
     await expect(page.locator(".chat-main")).toHaveCount(0);
     await expect(page.locator(".chat-rt", { hasText: "Lab box" }).locator(".chat-chip")).toHaveText("view only");
@@ -855,10 +856,10 @@ test("desktop: a run says which tab it is driving, and peeks at it", async () =>
     await page.close();
 });
 
-test("desktop: a run whose tab has closed still says which page it was on", async () => {
+test("desktop: a run whose tab has closed draws no page in its sub-line, not the old host", async () => {
     const { page } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
     await beforeDetachedResume(page);
-    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveText("flights.example");
+    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveCount(0);
     // No tab to capture, so nothing offers to look at one.
     await expect(page.locator(".chat-peek")).toHaveCount(0);
     await expect(page.locator(".chat-resume")).toBeVisible();
@@ -1661,7 +1662,7 @@ test("a cursor tip paints over the dialog and the popover it was hovered in", as
     // The tip was under the modal: `.chat .cursor-tip { z-index: 70 }` outranked the tip's own layer and sat below the
     // backdrop's 80, so the "Pick a tab" (i) opened its tip behind the card.
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
-    await page.locator(".composer .chat-pagepick-go").click();
+    await page.locator(".chat-lede-sub .chat-pagepick-go").click();
     const dialog = page.getByRole("dialog", { name: "Pick a tab" });
     await expect(dialog).toBeVisible();
     expect(await tipIsOnTop(page, dialog.getByRole("button", { name: "What carries over" })), "the (i) tip over the dialog").toBe(true);
@@ -3953,6 +3954,18 @@ test("the send hint, once typed past, keeps its line's height and gives up its w
     await page.close();
 });
 
+test("compact (mouse): the send hint stays, since keyboard hints are phone chrome a compact window keeps; a touch phone hides it", async () => {
+    const compact = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`);
+    await expect(compact.page.locator(".composer-foot .chint")).toBeVisible();
+    expect(compact.errors).toEqual([]);
+    await compact.page.close();
+    const phone = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, null, true);
+    await expect(phone.page.locator(".composer .cinput")).toBeVisible();
+    await expect(phone.page.locator(".composer-foot .chint")).toBeHidden();
+    expect(phone.errors).toEqual([]);
+    await phone.page.close();
+});
+
 // --- the fold rail: the line down an open call or an embedded output closes it, as an open group's does ---
 
 test("an open call's rail says what it does and closes it, through the same eased close", async () => {
@@ -4347,18 +4360,18 @@ test("a row marks its background tasks in both views, and draws nothing for a lo
     }
 });
 
-test("a run with no tab shows a banner, keeps the composer, and the page chip beside send opens the attach form", async () => {
+test("a run with no tab shows a banner, keeps the composer, and the page pick in the header opens the attach form", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
     // The demo runtime resumes with no tab (`detachedResume`), so a run whose tab closed keeps its composer, not the bar.
     await expect(page.locator(".chat-resume")).toHaveCount(0);
-    await expect(page.locator(".composer .chat-pagepick-go")).toHaveText("page: none ▾");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
 
     await setBackground(page, CAPPED, { running: 1, waiting: 0, noTab: true });
     await expect(page.locator(".chat-notab")).toContainText("This run has no tab. 1 running in background. A result is read at its next turn.");
     await expect(page.locator(".chat-notab")).toContainText("A message sent here starts its next turn, with no page.");
     // The banner says; the chip acts. "Bring it here" is gone.
     await expect(page.locator(".chat-notab button")).toHaveCount(0);
-    await page.locator(".composer .chat-pagepick-go").click();
+    await page.locator(".chat-lede-sub .chat-pagepick-go").click();
     await expect(page.locator(".chat-dialog h2")).toHaveText("Pick a tab");
     await expect(page.locator(".chat-dialog .tp-pill-tab")).toBeVisible();
     // Over the composer, not in its place: the bar stays under the backdrop.
@@ -4370,7 +4383,7 @@ test("a run with no tab shows a banner, keeps the composer, and the page chip be
 test("the attach form offers the tab picked last time when it opens again, and so does the start page", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
     const pill = page.locator(".chat-dialog .tp-pill-tab");
-    await page.locator(".composer .chat-pagepick-go").click();
+    await page.locator(".chat-lede-sub .chat-pagepick-go").click();
     await expect(pill).toContainText("The front page");
     await pill.click();
     await page.locator(".tp-pop .tp-title", { hasText: "Your cart" }).click();
@@ -4379,7 +4392,7 @@ test("the attach form offers the tab picked last time when it opens again, and s
     await expect(page.locator(".chat-dialog")).toHaveCount(0);
 
     await page.reload();
-    await page.locator(".composer .chat-pagepick-go").click();
+    await page.locator(".chat-lede-sub .chat-pagepick-go").click();
     await expect(pill, "the pick outlives the dialog and a reload").toContainText("Your cart");
     await page.locator(".chat-dialog-actions .btn", { hasText: "Cancel" }).click();
     await page.goto(page.url().replace(/#.*$/, "#/"));
@@ -4388,15 +4401,15 @@ test("the attach form offers the tab picked last time when it opens again, and s
     await page.close();
 });
 
-test("a run whose tab closed, on the demo runtime (detachedResume), still says which page it was on and offers the composer and its chip, not the bar", async () => {
+test("a run whose tab closed, on the demo runtime (detachedResume), draws no old host and offers the composer and its chip, not the bar", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CAPPED)}`);
     // The twin of the closed-tab rows pinned to `beforeDetachedResume`: what the default runtime draws on the same state.
-    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveText("flights.example");
+    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveCount(0);
     await expect(page.locator(".chat-peek")).toHaveCount(0);
     await expect(page.locator(".chat-resume")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Resume on a page" })).toHaveCount(0);
     await expect(page.locator(".composer")).toBeVisible();
-    await expect(page.locator(".composer .chat-pagepick-go")).toHaveText("page: none ▾");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
     // One way forward, not two (the pinned row's rule): a send resumes it with no tab, so Continue is not offered.
     await expect(page.locator(".continue-wrap")).toHaveCount(0);
     expect(errors).toEqual([]);
@@ -4437,19 +4450,36 @@ test("the first send to a run whose tab closed resumes it with no tab; a refused
     await expect.poll(sent).toEqual(["session.resume", "session.resume", "session.send"]);
     await expect(box).toHaveValue("");
     await expect(page.locator(".chat-notab")).toContainText("This run has no tab.");
-    await expect(page.locator(".composer .chat-pagepick-go")).toHaveText("page: none ▾");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
     expect(errors).toEqual([]);
     await page.close();
 });
 
 test("the page chip waits for a running turn to end, and reads the tab's title on a run with a tab", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
-    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "running" }), CAPPED);
-    await expect(page.locator(".composer .chat-pagepick-wait")).toHaveText("page: none · picking a tab waits for the turn to end");
-    await expect(page.locator(".composer .chat-pagepick-go")).toHaveCount(0);
+    // A run with no page at all: nothing to show as a read-only chip, so the header says picking waits. (With a page, a busy run shows the chip.)
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "running", page: undefined }), CAPPED);
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-wait")).toHaveText("page: none · picking a tab waits for the turn to end");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveCount(0);
     await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search", tabId: 9 } }), CAPPED);
     // The demo runtime says `detachTab`, so a run with a tab opens the picker, whose "No tab" row detaches it.
-    await expect(page.locator(".composer .chat-pagepick")).toHaveText("Fare search ▾");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick")).toHaveText("Fare search ▾");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a running run that has its page shows the read-only chip and no pick, and a click on the chip brings the tab forward and opens no picker", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "running", page: { url: "https://fares.example/search", title: "Fare search", tabId: 41 } }), CAPPED);
+    const chip = page.locator(".chat-lede-sub .chat-page");
+    await expect(chip).toBeVisible();
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveCount(0);
+    await expect(page.locator(".chat-pagepick-go")).toHaveCount(0);
+    await chip.click();
+    // The click is handled (it asked the runtime to bring the tab forward), and no tab can be picked while the turn runs.
+    await expect.poll(() => commands(page)).toContainEqual({ type: "tab.focus", runtime: "laptop", tabId: 41 });
+    await expect(page.getByRole("heading", { name: "Pick a tab" })).toHaveCount(0);
+    await expect(page.locator(".chat-dialog")).toHaveCount(0);
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -4457,7 +4487,7 @@ test("the page chip waits for a running turn to end, and reads the tab's title o
 test("the attach form on a run with a tab says what a detach keeps once No tab is chosen, and what a move keeps before", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
     await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search", tabId: 9 } }), CAPPED);
-    await page.locator(".composer .chat-pagepick").click();
+    await page.locator(".chat-lede-sub .chat-pagepick").click();
     await expect(page.locator(".chat-dialog h2")).toHaveText("Pick a tab");
     const info = page.locator(".chat-dialog-title .appr-info"), lost = page.locator('[data-field="lost"]');
     await info.click();
@@ -4478,6 +4508,122 @@ test("a device without the grant to resume gets no page picker and no Bring it h
     await expect(page.locator(".chat-notab")).toHaveText("This run has no tab.");
     await expect(page.locator(".chat-pagepick-go")).toHaveCount(0);
     await expect(page.locator(".chat-notab button")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the header's one device and its page pick ---
+
+const knowOnly = (page, ids) => page.evaluate((keep) => { for (const id of ["laptop", "lab-box", "desk-pc", "old-mac"]) if (!keep.includes(id)) globalThis.__chatFake.removeRuntime(id); }, ids);
+const whereOf = (page) => page.locator(".chat-lede-sub, .chat-head-sub").first();
+
+test("the device's name is in the sub-line only when two runtimes are known, and an offline second one keeps it", async () => {
+    for (const [name, viewport, sub] of [["wide: the transcript's first line", DESKTOP, ".chat-lede-sub"], ["compact: the header", SPLIT, ".chat-head-sub"]]) {
+        // CAPPED has a page, so the sub-line exists at one runtime too (the page is what it says then).
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CAPPED)}`);
+        await expect(page.locator(sub), `${name}: four runtimes`).toContainText("Work laptop");
+        await knowOnly(page, ["laptop"]);
+        await expect(page.locator(sub), `${name}: one runtime hides the name`).not.toContainText("Work laptop");
+        await expect(page.locator(sub + " .chat-pagepick"), "and keeps the page pick (the tab closed: no old host)").toHaveText("page: none ▾");
+        await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", { online: true }));
+        expect(errors).toEqual([]);
+        await page.close();
+        // Two known: shown; the second going offline keeps it.
+        const two = await open(viewport, `#/s/${encodeURIComponent(CAPPED)}`);
+        await knowOnly(two.page, ["laptop", "desk-pc"]);
+        await expect(two.page.locator(sub), `${name}: two runtimes show it`).toContainText("Work laptop");
+        await two.page.evaluate(() => globalThis.__chatFake.setRuntime("desk-pc", { online: false }));
+        await expect(two.page.locator(sub), `${name}: the second going offline keeps it`).toContainText("Work laptop");
+        await two.page.evaluate(() => globalThis.__chatFake.setRuntime("desk-pc", { online: true }));
+        await expect(two.page.locator(sub)).toContainText("Work laptop");
+        expect(two.errors).toEqual([]);
+        await two.page.close();
+    }
+});
+
+test("with one runtime and no page the sub-line is not drawn at all, at compact and at wide", async () => {
+    for (const [viewport, sub] of [[SPLIT, ".chat-head-sub"], [DESKTOP, ".chat-lede-sub"]]) {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`);
+        await knowOnly(page, ["laptop"]);
+        // A chat has no page. The head draws no empty line; the transcript's first line keeps only the model, with no leading dot.
+        if (sub === ".chat-head-sub") await expect(page.locator(sub)).toHaveCount(0);
+        else expect((await page.locator(".chat-lede-sub").innerText()).trim().startsWith("·")).toBe(false);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("the composer draws no page pick in any state; the header draws it, and a busy run with no tab says picking waits", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CAPPED)}`);
+    const composerPick = page.locator(".composer .chat-pagepick");
+    // Idle, no tab: the pick is in the header.
+    await expect(page.locator(".composer")).toBeVisible();
+    await expect(composerPick).toHaveCount(0);
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
+    // Busy, no tab: the header says picking waits, with no chip of the old page and no pick.
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "running" }), CAPPED);
+    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveCount(0);
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-wait")).toHaveText("page: none · picking a tab waits for the turn to end");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveCount(0);
+    await expect(composerPick).toHaveCount(0);
+    // On a tab, between turns: still none in the composer, a pick in the header.
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search", tabId: 9 } }), CAPPED);
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("Fare search ▾");
+    await expect(composerPick).toHaveCount(0);
+    // This device may not resume: no pick anywhere, the chip stays.
+    await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", { grants: [{ scope: "view" }] }));
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveCount(0);
+    await expect(composerPick).toHaveCount(0);
+    await expect(page.locator(".chat-lede-sub .chat-page")).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+for (const [name, viewport, touch] of [["compact 460px", { width: 460, height: 900 }, false], ["phone 390px", PHONE, true]]) {
+    test(`${name}, two runtimes and the pick showing: no dot of the sub-line is left at the end of a line`, async () => {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CAPPED)}`, null, touch);
+        // A tab with a long title: with the one page element, "device · page: none ▾" fits one line, so the title is what makes the line wrap.
+        await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search results for the cheapest flights from Lisbon to Reykjavik", tabId: 9 } }), CAPPED);
+        await expect(page.locator(".chat-head-sub .chat-pagepick-go")).toContainText("Fare search results");
+        // MEASURED: everything after each dot, up to the end of its part, lies on the dot's own line, so no wrap falls between a dot
+        // and the text it leads. (The part's own top would not do: a part split across lines starts on the dot's line too.)
+        const rows = await page.evaluate(() => [...document.querySelectorAll(".chat-head-sub .chat-where-sep")].map((sep) => {
+            const range = document.createRange();
+            range.setStartAfter(sep);
+            range.setEndAfter(sep.parentElement.lastChild);
+            return { sepTop: Math.round(sep.getBoundingClientRect().top), textTops: [...new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)))] };
+        }));
+        expect(rows.length, "device and pick: one dot").toBe(1);
+        // Within half a line (a button's box sits a couple of pixels above its text); a wrap moves the text a whole line (~18px).
+        for (const r of rows) { for (const t of r.textTops) expect(Math.abs(t - r.sepTop), JSON.stringify(rows)).toBeLessThan(8); }
+        // And the line does wrap at this width, so the row means something: the parts are not all on one line.
+        const tops = await page.evaluate(() => [...new Set([...document.querySelectorAll(".chat-head-sub .chat-where-part")].map((p) => Math.round(p.getBoundingClientRect().top)))]);
+        expect(tops.length, "the sub-line wrapped").toBeGreaterThan(1);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("compact 460px: the sub-line shows exactly one page element, the pick with no old host for a run whose tab closed, and the pick with the title for a live tab", async () => {
+    const { page, errors } = await open({ width: 460, height: 900 }, `#/s/${encodeURIComponent(CAPPED)}`);
+    const one = page.locator(".chat-head-sub .chat-page, .chat-head-sub .chat-pagepick");
+    // CAPPED's tab closed: its summary still holds the url, with no tabId.
+    await expect(one).toHaveCount(1);
+    await expect(one).toHaveText("page: none ▾");
+    expect(await page.locator(".chat-head-sub").innerText()).not.toContain("flights.example");
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search", tabId: 9 } }), CAPPED);
+    await expect(one).toHaveCount(1);
+    await expect(one).toHaveText("Fare search ▾");
+    expect(await page.locator(".chat-head-sub").innerText()).not.toContain("fares.example");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("compact: the header's page pick opens the attach form, and the composer holds none", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CAPPED)}`);
+    await expect(page.locator(".composer .chat-pagepick")).toHaveCount(0);
+    await page.locator(".chat-head-sub .chat-pagepick-go").click();
+    await expect(page.locator(".chat-dialog h2")).toHaveText("Pick a tab");
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -4771,7 +4917,8 @@ test("files panel at desktop width: the ⋮ menu opens fully inside the window",
 });
 
 test("the full-screen sessions list: opening a gear submenu leaves the page where it was", async () => {
-    const { page, errors } = await open(SPLIT);
+    // A touch screen at a split view's width: the sheet menus are the phone's, so this is the slide-over's test.
+    const { page, errors } = await open(SPLIT, "", null, true);
     await page.locator(".chat-list").waitFor();
     // What the page looks like: the list and its head and first row where they are, and nothing in the document scrolled.
     const layout = () => page.evaluate(() => {
@@ -4795,6 +4942,209 @@ test("the full-screen sessions list: opening a gear submenu leaves the page wher
     const r = await sub.evaluate((el) => { const b = el.closest(".chat-menu").getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: innerWidth, h: innerHeight }; });
     expect(r.l).toBeGreaterThanOrEqual(0); expect(r.t).toBeGreaterThanOrEqual(0);
     expect(r.r).toBeLessThanOrEqual(r.w); expect(r.b).toBeLessThanOrEqual(r.h);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the three layouts: a narrow window with a mouse is COMPACT (desktop header, popover menus), with a finger it is the PHONE ---
+
+test("compact (460px, mouse): the header keeps the desktop order and a gear submenu is a popover inside the window", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`);
+    await expect(page.locator(".chat")).toHaveClass(/\bcompact\b/);
+    await expect(page.locator(".chat")).not.toHaveClass(/\bphone\b/);
+    // The header reads title, then the sub-line, then the model at the RIGHT: the model is not the title slot.
+    const head = await page.evaluate(() => {
+        const box = (sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r && { l: r.left, r: r.right }; };
+        return { title: box(".chat-head-title > b"), model: box(".chat-head-model"), inTitle: !!document.querySelector(".chat-head-title .chat-head-model") };
+    });
+    expect(head.inTitle).toBe(false);
+    expect(head.title, "the title is drawn").toBeTruthy();
+    expect(head.model.l, JSON.stringify(head)).toBeGreaterThanOrEqual(head.title.r);
+    // A submenu opens BESIDE the gear's sheet as a second menu (role menu), not as a page that replaces it.
+    await page.locator(".chat-sheet-back").click();
+    await page.locator(".chat-gear-btn").first().click();
+    await page.getByRole("menuitem", { name: /^Theme for this page/ }).click();
+    const fly = page.getByRole("menu", { name: "Theme for this page" });
+    await expect(fly).toBeVisible();
+    await expect(page.getByRole("group", { name: "Theme for this page" })).toHaveCount(0);
+    const r = await fly.evaluate((el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: innerWidth, h: innerHeight }; });
+    expect(r.l, JSON.stringify(r)).toBeGreaterThanOrEqual(0); expect(r.t, JSON.stringify(r)).toBeGreaterThanOrEqual(0);
+    expect(r.r, JSON.stringify(r)).toBeLessThanOrEqual(r.w); expect(r.b, JSON.stringify(r)).toBeLessThanOrEqual(r.h);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("phone (390px, touch): the model leads the header and a gear submenu slides over the sheet, as before @mobile", async () => {
+    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, null, true);
+    await expect(page.locator(".chat")).toHaveClass(/\bphone\b/);
+    await expect(page.locator(".chat")).not.toHaveClass(/\bcompact\b/);
+    await expect(page.locator(".chat-head-title .chat-head-model")).toBeVisible();
+    await expect(page.locator(".chat-head-title > b")).toHaveCount(0);
+    await page.getByRole("button", { name: "Back to sessions" }).click();
+    await page.locator(".chat-gear-btn").first().click();
+    await page.getByRole("menuitem", { name: /^Theme for this page/ }).click();
+    await expect(page.getByRole("group", { name: "Theme for this page" })).toBeVisible();
+    await expect(page.getByRole("menu", { name: "Theme for this page" })).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the layout follows a live change of the window and of the primary pointer, with no reload", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    const cls = () => page.locator(".chat").getAttribute("class");
+    await expect(page.locator(".chat")).not.toHaveClass(/\b(narrow|compact|phone)\b/);
+    await page.evaluate(() => { window.__same = document.querySelector(".chat"); });
+    await page.setViewportSize(SPLIT);
+    await expect(page.locator(".chat")).toHaveClass(/\bcompact\b/);
+    // The primary input turns to touch (a tablet docked or undocked): the same page becomes the phone's.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setEmitTouchEventsForMouse", { enabled: true, configuration: "mobile" });
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await expect(page.locator(".chat")).toHaveClass(/\bphone\b/);
+    await expect(page.locator(".chat")).not.toHaveClass(/\bcompact\b/);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await cdp.send("Emulation.setEmitTouchEventsForMouse", { enabled: false });
+    await expect(page.locator(".chat")).toHaveClass(/\bcompact\b/);
+    await page.setViewportSize(DESKTOP);
+    await expect.poll(cls).not.toMatch(/\b(narrow|compact|phone)\b/);
+    expect(await page.evaluate(() => window.__same === document.querySelector(".chat")), "the page did not reload or remount").toBe(true);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- compact: the back arrow opens the session list over the chat; it never navigates ---
+
+const drawerOf = (page) => page.getByRole("dialog", { name: "Sessions" });
+const arrowOf = (page) => page.locator(".chat-head .chat-sheet-back");
+
+test("compact: a session opened from Settings has an arrow that shows the sessions over it, and never lands on Settings", async () => {
+    // THE CAUSE: opening a session from Settings -> Runtimes -> Storage pushes `#/s/<key>` ON TOP of `#/settings/runtimes`, and the
+    // arrow called `history.back()` whenever the page itself had pushed that entry, which returns to the page BEFORE the session.
+    const { page, errors } = await open(SPLIT, "#/settings/runtimes");
+    await page.getByRole("button", { name: /^Open KV cache size at 32k/ }).click();
+    await expect(page).toHaveURL(/#\/s\/laptop%3A7b21d4e8$/);
+    const entries = await page.evaluate(() => history.length);
+    await arrowOf(page).click();
+    await expect(drawerOf(page)).toBeVisible();
+    await expect(page).toHaveURL(/#\/s\/laptop%3A7b21d4e8$/);
+    await expect(page.locator(".chat-sheet-title")).toHaveCount(0);
+    expect(await page.evaluate(() => history.length), "the arrow added no history entry").toBe(entries);
+    // The scrim closes it, and the session is still the page.
+    await page.mouse.click(SPLIT.width - 6, 300);
+    await expect(drawerOf(page)).toHaveCount(0);
+    await expect(page.locator(".chat-main")).toHaveAttribute("data-session", CHAT);
+    expect(await page.evaluate(() => location.hash)).toBe(`#/s/${encodeURIComponent(CHAT)}`);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("compact: the arrow is 'Show sessions', opens a drawer of min(320px, 85vw) with focus inside, and Escape returns focus to the arrow", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`);
+    const arrow = arrowOf(page);
+    await expect(arrow).toHaveAccessibleName("Show sessions");
+    await expect(arrow).toHaveAttribute("aria-expanded", "false");
+    const hash = await page.evaluate(() => location.hash), entries = await page.evaluate(() => history.length);
+    await arrow.click();
+    const drawer = drawerOf(page);
+    await expect(drawer).toBeVisible();
+    await expect(arrow).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => drawer.evaluate((el) => Math.round(el.getBoundingClientRect().width)), "the slide has finished").toBe(320);
+    // It slides in from the left over the chat; a scrim covers the rest of the window.
+    await expect.poll(() => drawer.evaluate((el) => Math.round(el.getBoundingClientRect().left)), "the slide has finished").toBe(0);
+    const geo = await page.evaluate(() => {
+        const d = document.querySelector(".chat-drawer").getBoundingClientRect(), sc = document.querySelector(".chat-scrim").getBoundingClientRect();
+        return { left: d.left, top: d.top, bottom: d.bottom, h: innerHeight, scrimW: sc.width, scrimH: sc.height, w: innerWidth };
+    });
+    expect(geo.left).toBe(0); expect(geo.top).toBe(0); expect(geo.bottom).toBe(geo.h);
+    expect(geo.scrimW).toBe(geo.w); expect(geo.scrimH).toBe(geo.h);
+    expect(await drawer.evaluate((el) => el.contains(document.activeElement)), "focus moved into the list").toBe(true);
+    // Tab stays in the list.
+    for (let i = 0; i < 40; i++) await page.keyboard.press("Tab");
+    expect(await drawer.evaluate((el) => el.contains(document.activeElement)), "Tab cycled inside the drawer").toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveCount(0);
+    await expect(arrow).toBeFocused();
+    expect(await page.evaluate(() => location.hash)).toBe(hash);
+    expect(await page.evaluate(() => history.length)).toBe(entries);
+    // The arrow again closes it: it is covered by the drawer, so the click is dispatched to it directly.
+    await arrow.click();
+    await expect(drawer).toBeVisible();
+    await arrow.dispatchEvent("click");
+    await expect(drawer).toHaveCount(0);
+    // A narrower window: 85vw wins over 320.
+    await page.setViewportSize({ width: 340, height: 700 });
+    await arrow.click();
+    await expect.poll(() => drawer.evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(Math.round(340 * 0.85));
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("compact: picking a session in the drawer opens it and closes the drawer, with no new history of the arrow's own", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`);
+    await arrowOf(page).click();
+    await expect(drawerOf(page)).toBeVisible();
+    await drawerOf(page).locator(`.chat-row[data-session="${WAITING}"]`).last().click();
+    await expect(drawerOf(page)).toHaveCount(0);
+    await expect(page.locator(".chat-main")).toHaveAttribute("data-session", WAITING);
+    await expect(page).toHaveURL(/#\/s\/laptop%3A3f9a0c21$/);
+    // The row of the session already open also closes it.
+    await arrowOf(page).click();
+    await drawerOf(page).locator(`.chat-row[data-session="${WAITING}"]`).last().click();
+    await expect(drawerOf(page)).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("compact, UPGRADE: a list the old code saved as hidden stays a closed drawer, opening it writes nothing, and widening shows the saved choice", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`, { "view.list": false });
+    const saved = () => page.evaluate(() => localStorage.getItem("wml-chat:view.list"));
+    expect(await saved()).toBe("false");
+    await expect(drawerOf(page)).toHaveCount(0);
+    await arrowOf(page).click();
+    await expect(drawerOf(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawerOf(page)).toHaveCount(0);
+    expect(await saved(), "opening and closing the drawer never writes the list's saved state").toBe("false");
+    await page.setViewportSize(DESKTOP);
+    await expect(page.locator(".chat")).toHaveClass(/list-hidden/);
+    await expect(page.locator(".chat-rail")).toBeVisible();
+    // And a list saved as OPEN is a closed drawer too, then the list beside the chat when wide.
+    const other = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`, { "view.list": true });
+    await expect(drawerOf(other.page)).toHaveCount(0);
+    await other.page.setViewportSize(DESKTOP);
+    await expect(other.page.locator(".chat")).not.toHaveClass(/list-hidden/);
+    await expect(other.page.locator(".chat-list")).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close(); await other.page.close();
+});
+
+test("compact, reduced motion: the drawer is in place at once, and nothing animates", async () => {
+    const ctx = await browser.newContext({ viewport: SPLIT, reducedMotion: "reduce" });
+    const page = await ctx.newPage();
+    await page.goto(server.url + `#/s/${encodeURIComponent(CHAT)}`);
+    await page.locator(".chat").waitFor();
+    await arrowOf(page).click();
+    const drawer = drawerOf(page);
+    await expect(drawer).toBeVisible();
+    const state = await drawer.evaluate((el) => ({ left: el.getBoundingClientRect().left, running: el.getAnimations({ subtree: false }).length, scrim: document.querySelector(".chat-scrim").getAnimations().length }));
+    expect(state).toEqual({ left: 0, running: 0, scrim: 0 });
+    await page.keyboard.press("Escape");
+    // Unmounted within two animation frames, the layer node and not only the dialog: the CSS already hides a closing
+    // layer under reduced motion, so the dialog's role goes at once even when the component keeps the layer mounted for
+    // the slide's DRAWER_MS (sessions-drawer.tsx). Counted in frames, not milliseconds, so a slow runner cannot redden it.
+    const stillThere = await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(!!document.querySelector(".chat-drawer-layer"))))));
+    expect(stillThere).toBe(false);
+    await expect(drawer).toHaveCount(0);
+    await ctx.close();
+});
+
+test("phone (touch): the arrow is still 'Back to sessions' and there is no drawer @mobile", async () => {
+    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, null, true);
+    await expect(page.getByRole("button", { name: "Back to sessions" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Show sessions" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Back to sessions" }).click();
+    await expect(page.locator(".chat-list")).toBeVisible();
+    await expect(drawerOf(page)).toHaveCount(0);
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -5263,7 +5613,7 @@ test("pause marks, upgrade: an ask stored with no site, or with a field this bui
 // --- the draft mark: a session holding unsent text says so on its list row (docs/spec/DRAFTS.md, G1) ---
 
 test("phone: a session holding unsent text is marked on its list row, and the mark goes when the box is cleared @mobile", async () => {
-    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`);
+    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, null, true);
     const box = page.locator(".composer .cinput");
     const mark = row(page, CHAT).getByRole("img", { name: "Unsent draft" });
     await box.fill("not sent yet");
