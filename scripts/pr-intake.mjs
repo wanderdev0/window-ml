@@ -312,18 +312,19 @@ export function resolveVerdict(comments, commits, head) {
     if (!marks.length) return { level: "flag", state: none, detail: "no verdict: no post says `Named <sha>, no change asked.` or `Reviewed at <sha>, change asked.`" };
     const last = marks[marks.length - 1];
     const id = last.c.id;
-    if (last.kind === "asked") return { level: "flag", state: "change asked", id, detail: `change asked at ${last.sha.slice(0, 8)} (post ${id}) is the latest verdict` };
-    if (last.sha === head) return { level: "ok", state: "named", id, detail: `named at the head ${head.slice(0, 8)} (post ${id})` };
+    const atHead = last.sha === head;
+    if (last.kind === "asked") return { level: "flag", state: "change asked", id, atHead, detail: `change asked at ${last.sha.slice(0, 8)} (post ${id}) is the latest verdict` };
+    if (atHead) return { level: "ok", state: "named", id, atHead, detail: `named at the head ${head.slice(0, 8)} (post ${id})` };
     const at = commits.findIndex((c) => c.sha === last.sha);
-    if (at < 0) return { level: "flag", state: none, id, detail: `named ${last.sha.slice(0, 8)} (post ${id}) is stale: not a commit of this PR` };
+    if (at < 0) return { level: "flag", state: none, id, atHead, detail: `named ${last.sha.slice(0, 8)} (post ${id}) is stale: not a commit of this PR` };
     const after = commits.slice(at + 1);
     const bad = after.find((c) => !(c.parents >= 2 && c.clean === true && c.ofMain === true));
     if (bad) {
         const why = bad.parents < 2 ? "a commit that is not a merge of main"
             : bad.clean !== true ? "a merge that carries a conflict edit" : "a merge of a branch other than main";
-        return { level: "flag", state: none, id, detail: `named ${last.sha.slice(0, 8)} (post ${id}) is stale: ${bad.sha.slice(0, 8)} after it is ${why}` };
+        return { level: "flag", state: none, id, atHead, detail: `named ${last.sha.slice(0, 8)} (post ${id}) is stale: ${bad.sha.slice(0, 8)} after it is ${why}` };
     }
-    return { level: "ok", state: "named", id, detail: `named ${last.sha.slice(0, 8)} (post ${id}); ${after.length} clean merge(s) of main since` };
+    return { level: "ok", state: "named", id, atHead, detail: `named ${last.sha.slice(0, 8)} (post ${id}); ${after.length} clean merge(s) of main since` };
 }
 
 /**
@@ -515,10 +516,13 @@ const CONFLICT_NOTE = "a code conflict edit is read by the reviewer who named th
 /**
  * THE ROUTING TABLE: which session each flag of the report goes to, by the check's name (the pr-intake skill's "Who a head
  * goes to" and "Who everything else goes to" are the prose). An entry is `{to, note?}`, or a function of the check for
- * the one check that holds several faults (`state`). A check not listed here goes to the coordinator.
+ * the checks whose fault decides it (`state`, `verdict`). A check not listed here goes to the coordinator.
  */
 export const FLAG_DESTINATIONS = {
-    "verdict": { to: "reviewer", note: "the desk names one for a first review" },
+    // no verdict at all: a first review; a change asked at the head: the lane repairs; a verdict at an older head: a re-review.
+    "verdict": (c) => c.atHead === undefined ? { to: "reviewer", note: "the desk names one for a first review" }
+        : c.state === "change asked" && c.atHead ? { to: "lane", note: "repair, then back to the reviewer who asked" }
+        : { to: "reviewer", note: "re-review by the reviewer who asked; a clean merge of main needs none" },
     "CI": { to: "flaky-ci" },
     "conflict with main": { to: "desk", note: CONFLICT_NOTE },
     "commits": { to: "desk", note: CONFLICT_NOTE },
@@ -642,7 +646,7 @@ export function buildChecks(pr, commits, files, comments, ci, gitInfo) {
 
     checks.push(check("comments", "info", `${comments.length} post(s)`, comments.map((c) => `${c.id}  ${c.created_at}  ${c.kind}  ${firstLine(c.body)}`)));
     const v = resolveVerdict(comments, commits.map((c) => ({ sha: c.sha, parents: c.parents, clean: gitInfo.clean[c.sha], ofMain: (gitInfo.ofMain || {})[c.sha] })), pr.headRefOid);
-    checks.push({ ...check("verdict", v.level, v.detail), state: v.state });
+    checks.push({ ...check("verdict", v.level, v.detail), state: v.state, atHead: v.atHead });
     if (v.state === "named") {
         const { read, after } = postsAroundNaming(comments, v.id);
         checks.push({ ...check("posts after the naming", after.length ? "flag" : "ok", after.length ? "the naming did not see these: read them, then name again" : "none", after.map((id) => `post after the naming: ${id}`)), read });

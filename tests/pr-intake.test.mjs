@@ -685,7 +685,6 @@ const lineOf = (checks, name) => m.renderReport(checks, "ARM").split("\n").find(
 
 test("each destination: the human line ends in it and the flag carries `to`", () => {
     const rows = [
-        ["verdict", "reviewer", " -> reviewer (the desk names one for a first review)"],
         ["CI", "flaky-ci", " -> flaky-ci"],
         ["conflict with main", "desk", " -> desk (a code conflict edit is read by the reviewer who named the PR)"],
         ["commits", "desk", " -> desk (a code conflict edit is read by the reviewer who named the PR)"],
@@ -743,10 +742,30 @@ test("the JSON report differs from before only by `to` on its flags", () => {
     const files = [{ filename: "src/a.ts", status: "modified", additions: 1, deletions: 0 }];
     const ci = m.judgeCi([run(1, "tests", "completed", "success")], {}, []);
     const checks = m.buildChecks(pr, [{ sha: H, parents: 1, message: "feat: x" }], files, [], ci, { commitChecks: [], clean: {}, ofMain: {} });
-    const before = JSON.parse(JSON.stringify(checks));
+    const before = checks.map((c) => ({ ...c }));
     const r = m.finishReport(pr, files, checks, ci, { repo: R, session: "s", gh: fakeGh({}) });
     assert.deepEqual(r.checks.map(({ to, ...rest }) => rest), before);
     for (const c of r.checks) assert.equal("to" in c, c.level === "flag", c.name);
     assert.equal(r.checks.find((c) => c.name === "footer").to, "lane");
     assert.equal(r.checks.find((c) => c.name === "verdict").to, "reviewer");
+});
+
+test("the verdict flag goes by its state: none to a first review, a change asked at the head to the lane, an older head to a re-review", () => {
+    const v = (comments, head = H, commits = [{ sha: H, parents: 1 }]) => {
+        const r = m.resolveVerdict(comments, commits, head);
+        return { name: "verdict", level: r.level, detail: r.detail, items: [], state: r.state, atHead: r.atHead };
+    };
+    const FIRST = " -> reviewer (the desk names one for a first review)", REREVIEW = " -> reviewer (re-review by the reviewer who asked; a clean merge of main needs none)";
+    const none = v([]);
+    assert.equal(lineOf([none], "verdict"), `flag  verdict: ${none.detail}${FIRST}`);
+    const asked = v([{ id: 1, created_at: "2026-01-01", body: `Reviewed at ${H}, change asked.` }]);
+    assert.equal(asked.state, "change asked");
+    assert.equal(lineOf([asked], "verdict"), `flag  verdict: ${asked.detail} -> lane (repair, then back to the reviewer who asked)`);
+    assert.equal(m.withDestinations([asked])[0].to, "lane");
+    const askedOld = v([{ id: 1, created_at: "2026-01-01", body: `Reviewed at ${A}, change asked.` }]);
+    assert.equal(lineOf([askedOld], "verdict"), `flag  verdict: ${askedOld.detail}${REREVIEW}`);
+    const namedOld = v([{ id: 1, created_at: "2026-01-01", body: `Named ${A}, no change asked.` }], H, [{ sha: A, parents: 1 }, { sha: H, parents: 1 }]);
+    assert.equal(namedOld.level, "flag");
+    assert.equal(lineOf([namedOld], "verdict"), `flag  verdict: ${namedOld.detail}${REREVIEW}`);
+    assert.equal(m.withDestinations([namedOld])[0].to, "reviewer");
 });
