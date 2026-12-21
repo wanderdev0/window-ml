@@ -15,10 +15,10 @@ export const PAGE_LISTING_BYTES = 8192;
 /**
  * A page tool's name as a sentence quotes it: the bundle, the name cut to `PAGE_NAME_CUT`, as a JSON string with every
  * unprinted character shown as the listing shows it.
- * @param name the name the page gave
+ * @param name the name the page gave; none for the listing call, which is labelled `"@page"`
  */
-export function pageToolLabel(name: string): string {
-    return shownUnprinted(JSON.stringify(`${PAGE_BUNDLE}.${name.slice(0, PAGE_NAME_CUT)}`));
+export function pageToolLabel(name?: string): string {
+    return shownUnprinted(JSON.stringify(name === undefined ? PAGE_BUNDLE : `${PAGE_BUNDLE}.${name.slice(0, PAGE_NAME_CUT)}`));
 }
 
 /**
@@ -37,6 +37,17 @@ export function pageListingHeader(origin: string): string {
 export function pageToolNotShown(name: string, bytes: number): string {
     return `${name} (${bytes} bytes, not shown)`;
 }
+
+/**
+ * The listing's one final line when some tools fit neither as an entry nor as a not-shown line: a count, no name.
+ * @param k the tools only counted
+ */
+export function pageToolsNotListed(k: number): string {
+    return `${k} more tools not listed.`;
+}
+
+/** The most UTF-8 bytes the listing call gives: `PAGE_LISTING_BYTES`, then a newline and the longest final line. */
+export const PAGE_LISTING_MAX_BYTES = PAGE_LISTING_BYTES + 1 + new TextEncoder().encode(pageToolsNotListed(256)).length;
 
 /**
  * What ends a tool's help cut at `PAGE_LISTING_BYTES`.
@@ -97,16 +108,19 @@ function shownUnprinted(s: string): string {
 /** The answer to `ml.dynamicTools(<bundle>)` for any bundle but "@page": server bundles have no listing. */
 export const PAGE_LISTING_ONLY = `ml.dynamicTools: only "${PAGE_BUNDLE}" has a listing.`;
 
-/** The refusals of an "@page" call, each one sentence the model reads. */
+/** Why a run's page tools were dropped; the run keeps it, and the listing call and every later call answer with its refusal. */
+export type PageToolsDropCause = "origin" | "offer" | "approval";
+
+/** The refusals of an "@page" call (a name) or of the listing call (no name), each one sentence the model reads. */
 export const PAGE_REFUSAL = {
     /** The tab's top frame is on another origin; the run's page tools are dropped. */
-    originChanged: (name: string, origin: string) => `ml.dynamicTools: ${pageToolLabel(name)} refused: the tab is no longer on ${origin}, so its tools were dropped from this run.`,
+    originChanged: (name: string | undefined, origin: string) => `ml.dynamicTools: ${pageToolLabel(name)} refused: the tab is no longer on ${origin}, so its tools were dropped from this run.`,
     /** The page reloaded or offered again since the run's assembly; the run's page tools are dropped. */
-    offerChanged: (name: string) => `ml.dynamicTools: ${pageToolLabel(name)} refused: the page reloaded or changed its offer since this run started, so its tools were dropped from this run.`,
+    offerChanged: (name: string | undefined) => `ml.dynamicTools: ${pageToolLabel(name)} refused: the page reloaded or changed its offer since this run started, so its tools were dropped from this run.`,
     /** The origin may no longer use window.ml; the run's page tools are dropped. */
-    deApproved: (name: string, origin: string) => `ml.dynamicTools: ${pageToolLabel(name)} refused: ${origin} may no longer offer tools to this run, so its tools were dropped from this run.`,
+    deApproved: (name: string | undefined, origin: string) => `ml.dynamicTools: ${pageToolLabel(name)} refused: ${origin} may no longer offer tools to this run, so its tools were dropped from this run.`,
     /** A detached cell or a task called; refused before any tab is read. The run keeps its page tools. */
-    detached: (name: string) => `ml.dynamicTools: ${pageToolLabel(name)} refused: a page's tools are not called from a detached cell or task.`,
+    detached: (name: string | undefined) => `ml.dynamicTools: ${pageToolLabel(name)} refused: a page's tools are not called from a detached cell or task.`,
     /** The arguments cannot be shown on the card exactly as they would be sent; refused before the policy. The run keeps its page tools. */
-    unshowable: (name: string) => `ml.dynamicTools: ${pageToolLabel(name)} refused: its arguments cannot be shown to the person exactly as they would be sent, so nothing was sent. Pass plain JSON with distinct keys.`,
+    unshowable: (name: string | undefined) => `ml.dynamicTools: ${pageToolLabel(name)} refused: its arguments cannot be shown to the person exactly as they would be sent, so nothing was sent. Pass plain JSON with distinct keys.`,
 } as const;
