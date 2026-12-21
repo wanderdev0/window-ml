@@ -1642,6 +1642,12 @@ the model reads changes for it.
   table with its cells, the write is retried once without them (logged `persist-failed` / `quota-cells-dropped`), and an
   ask raised from a table read back after that shows no site. An ask already waiting keeps the `site` its stored record
   holds.
+  The card draws the cell's code around the call, two lines either side of the span, through the step's own code block,
+  each drawn line held to 240 UTF-16 units with an "…" at each end that was cut, never inside a surrogate pair. A
+  context line is cut from its start. The line the span starts on is windowed so the span's start is in view, and its end
+  too where it fits. The mark follows the cut, and a span longer than the window runs to the closing "…". "Show the whole
+  cell" draws every line whole with the mark kept; the cut is display only. A card draws no site at all when the copy
+  the step draws differs in length from the raw `code` the offsets are into.
 - **Upgrade.** A task row and saved step events written before slice 1 (no `task`, `by`, `rest` or `taskEnd`; no
   wire client or seq in the row) read under slice 1 as they read today: a running task with no waiting ask, and asks
   drawn as attached asks.
