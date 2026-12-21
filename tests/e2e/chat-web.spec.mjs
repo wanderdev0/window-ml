@@ -4456,6 +4456,22 @@ test("the page chip waits for a running turn to end, and reads the tab's title o
     await page.close();
 });
 
+test("a running run that has its page shows the read-only chip and no pick, and a click on the chip brings the tab forward and opens no picker", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "running", page: { url: "https://fares.example/search", title: "Fare search", tabId: 41 } }), CAPPED);
+    const chip = page.locator(".chat-lede-sub .chat-page");
+    await expect(chip).toBeVisible();
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveCount(0);
+    await expect(page.locator(".chat-pagepick-go")).toHaveCount(0);
+    await chip.click();
+    // The click is handled (it asked the runtime to bring the tab forward), and no tab can be picked while the turn runs.
+    await expect.poll(() => commands(page)).toContainEqual({ type: "tab.focus", runtime: "laptop", tabId: 41 });
+    await expect(page.getByRole("heading", { name: "Pick a tab" })).toHaveCount(0);
+    await expect(page.locator(".chat-dialog")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("the attach form on a run with a tab says what a detach keeps once No tab is chosen, and what a move keeps before", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
     await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search", tabId: 9 } }), CAPPED);
