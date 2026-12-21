@@ -26,6 +26,7 @@ import { promptLine, type PromptDisplay } from "../../contract/contract-run";
 import { sentAsIsNames } from "../transcript/turn-scan";
 import { fileSummary } from "../../attached-files";
 import { splitAnswer, hasTokens, resolveTokenStep } from "../../pointers/answer-tokens";
+import { findViewRecord, viewNotInSession } from "../../view/view-embed";
 import { runStats, fmtTokPerSec } from "../../contract/contract-chat";
 import { fmtDur, timedText } from "../timestamps";
 import { BUILD_INFO } from "../../build-info.gen";
@@ -86,8 +87,12 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
     const flush = () => { if (buf.trim()) d.prose(buf); buf = ""; };
     for (const seg of splitAnswer(text, isAlias)) {
         if (seg.kind === "prose") { buf += seg.text; continue; }
-        const step = resolveTokenStep(seg.id, s.steps || []) as AgentStep | null;
-        if (!step) { buf += ` ⟨unresolved @tool:${seg.id}⟩ `; continue; }
+        // A bare `@view:` embed exports as the output its record names, as a `| view:` embed does (a view is not drawn
+        // here); an id no step of this run minted is said so.
+        const viewOut = seg.bare ? findViewRecord(s.steps || [], s.hash.slice(s.hash.lastIndexOf(":") + 1), seg.view ?? "")?.handle.match(/^@tool:(\S+)$/)?.[1] : undefined;
+        if (seg.bare && !viewOut) { buf += ` ⟨${viewNotInSession(seg.view ?? "")}⟩ `; continue; }
+        const step = resolveTokenStep(viewOut ?? seg.id, s.steps || []) as AgentStep | null;
+        if (!step) { buf += ` ⟨unresolved @tool:${viewOut ?? seg.id}⟩ `; continue; }
         // LINK form `[label](@tool:…)` — a jump-to-output in the live UI; a static export can't jump, so it
         // renders the label as plain text (the output itself is in the step trace, recoverable). Only the EMBED
         // form `![…]` expands the output here.

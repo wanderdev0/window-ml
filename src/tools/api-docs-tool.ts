@@ -47,6 +47,21 @@ export function agentHiddenWhy(hasTool?: (name: string) => boolean): Map<string,
     ]);
 }
 
+/** What `agent_api_docs({ members: [name] })` answers for a tool of this run that is not an `ml` member: where its docs are. */
+export const toolNotMember = (name: string): string => `${name} is a tool, not an ml member: agent_api_docs({ tool: "${name}" })`;
+
+/**
+ * The names in a `members` request that are tools this run has, trimmed as written: a model asks for a tool's docs as
+ * a member (`members: ["compile_view"]`). None without `hasTool`, so a run whose toolset is unknown claims no tool.
+ * @param members the request's `members`, as the model sent them
+ * @param hasTool whether this run's toolset has a tool by that name
+ * @returns the names to redirect
+ */
+export function toolsAskedAsMembers(members: unknown, hasTool?: (name: string) => boolean): string[] {
+    if (!hasTool || !Array.isArray(members)) return [];
+    return members.filter((m): m is string => typeof m === "string").map((m) => m.trim()).filter((m) => m && hasTool(m));
+}
+
 /** Where `agent_api_docs` reads the two runtime facts it reports. Either may reject or return null: it says less. */
 export interface DocsSource {
     /** How the person opens the HUD on this install (GET_INVOCATION). */
@@ -399,6 +414,9 @@ export function apiDocsTool(define: typeof defineTool, src: DocsSource): MlTool 
             const absent = ctx?.hasTool ? hiddenMlMembers(ctx.hasTool) : new Map<string, string>();
             const parts = absent.size ? withoutMembers(ML_API_PARTS, [...absent.keys()]) : ML_API_PARTS;
             for (const [member, why] of agentHiddenWhy(ctx?.hasTool)) absent.set(member, why);
+            // A tool of this run asked for as a member is pointed at its own docs, not answered "Not found". A member of
+            // that name still wins (`expand` reads a reason only for a miss), and a tool the run lacks stays a miss.
+            for (const name of toolsAskedAsMembers(args.members, ctx?.hasTool)) if (!absent.has(name)) absent.set(name, toolNotMember(name));
             const pipe = typeof args.pipe === "string" ? args.pipe.trim() : "";
             // A piped call skips the burst memory both ways: the model sees only what the pipe lets through, so
             // nothing counts as shown, and the pipe reads the sections themselves, never their one-line stubs.
