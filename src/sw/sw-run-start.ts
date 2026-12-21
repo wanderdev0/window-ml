@@ -141,7 +141,7 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     // `task` wherever a call can detach: an ml.sh call, a python_exec cell past its lease (sw-python-task.ts), or an
     // isolated exec past its (sw-exec-task.ts).
     const base = [...(recipe.options.tools ?? (ml as { domTools?: { name: string }[] }).domTools ?? []), ...(recipe.options.extraTools ?? [])];
-    const extraTools = [...(recipe.options.extraTools ?? []), proposePolicyTool(defineTool), changeSettingTool(defineTool), ...(shellOn ? [proposeManifestTool(defineTool), proposeFilesRuleTool(defineTool)] : []), ...(offersTask(shellOn, base.map((t) => t?.name)) ? [taskTool(defineTool)] : []),
+    const extraTools = [...(recipe.options.extraTools ?? []), proposePolicyTool(defineTool, undefined, { shell: shellOn }), changeSettingTool(defineTool), ...(shellOn ? [proposeManifestTool(defineTool), proposeFilesRuleTool(defineTool)] : []), ...(offersTask(shellOn, base.map((t) => t?.name)) ? [taskTool(defineTool)] : []),
         ...(OFFER_PYTHON_INSTALL ? [pythonInstallTool(defineTool)] : []), ...(OFFER_COMPILE_VIEW ? [compileViewTool(defineTool)] : [])];
     const asm = await assembleRun(ml, recipe.task, { ...recipe.options, extraTools, ...(shellOn ? { shell: true } : {}), ...(opts.answer ? { answer: true } : {}), functionSurface });
     const rebuild = rebuildFor(asm, true, "worker");
@@ -151,7 +151,7 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     const names = asm.toolset.map((t) => t.name);
     // The tab read at each use: the run host re-points the tools when the run moves or its tab is replaced (retabWorkerRun).
     const tabNow = (): number => workerRunTab(runId) ?? tabId;
-    registerLocalTools(runId, [...asm.toolset.filter((t) => !!t.remote), ...buildWorkerTools(runId, tabId, () => pageUrlShown(tabNow(), url), names, pyMediaFor(runId, tabNow))],
+    registerLocalTools(runId, [...asm.toolset.filter((t) => !!t.remote), ...buildWorkerTools(runId, tabId, () => pageUrlShown(tabNow(), url), names, pyMediaFor(runId, tabNow), shellOn)],
         { model: asm.runModel, driverSees: asm.driverSees, visionModel: asm.runVisionModel });
     // Marked worker-built BEFORE its id reaches the page (the push below carries it): from then on a page's own
     // START_RUN, RESUME_RUN or INJECT_MESSAGE naming it is refused, so the page cannot host its own run under the hash
