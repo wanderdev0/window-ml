@@ -22,7 +22,13 @@ async function flew({ call, stream, delay = 200, emit }) {
     const ext = await launchExtension();
     try {
         await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off", autoApproveReadonly: false });
-        fake.setScript([{ tool: "exec", args: { js: PACKED }, ...(emit ? { emit } : call === "fragments" ? { emit: Array.from({ length: 14 }, () => ({ kind: "call" })) } : call === "two" ? { emit: [{ kind: "call" }, { kind: "call" }] } : {}) }, { content: "done" }]);
+        // Hold the reply until the chat is showing the run's transcript: a live block is drawn only while the page watches
+        // the call arrive, and a loaded runner can otherwise land the whole short call before the row click has mounted
+        // the transcript, leaving nothing to fly from.
+        let release;
+        const watching = new Promise((r) => { release = r; });
+        const first = { tool: "exec", args: { js: PACKED }, ...(emit ? { emit } : call === "fragments" ? { emit: Array.from({ length: 14 }, () => ({ kind: "call" })) } : call === "two" ? { emit: [{ kind: "call" }, { kind: "call" }] } : {}) };
+        fake.setScript([async () => { await watching; return first; }, { content: "done" }]);
         const chat = await ext.context.newPage();
         const errors = [];
         chat.on("pageerror", (e) => errors.push(e.message));
@@ -41,6 +47,8 @@ async function flew({ call, stream, delay = 200, emit }) {
         void site1.evaluate((s) => window.ml.agent("rename the page", { env: false, approvalRouting: "both", stream: s }), stream).catch(() => {});
         await chat.bringToFront();   // the site's tab opened after it; the chat is the one being sampled (see chat-transitions.spec.mjs)
         await chat.locator(".chat-row", { hasText: "rename the page" }).click();
+        await expect(chat.locator(".chat-transcript .msg.user", { hasText: "rename the page" })).toBeVisible({ timeout: 30_000 });
+        release();
         await expect(chat.locator(".astep-approve")).toBeVisible({ timeout: 30_000 });
         await chat.waitForTimeout(600);   // past the beat: a layer that is going to draw has drawn
         expect(errors).toEqual([]);

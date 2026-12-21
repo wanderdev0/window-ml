@@ -25,7 +25,7 @@ import type { PolicyConsumer } from "./sw-policies";
 import { recordRunLog, runLog } from "./sw-run-log";
 import { flatDetail } from "../log/run-log";
 import { forStored } from "./sw-scrub";
-import { endedAsksSettled, noteTaskAsk, settleEndedAsksWith, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDecided, hydrateTasks, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
+import { endedAsksSettled, noteTaskAsk, settleEndedAsksWith, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDecided, hydrateTasks, storableCell, taskCellOf, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
 import { askSiteIn } from "../ask-site";
 import { MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS } from "../task-asks";
 export { ASK_ID, approvalKey } from "../approval-key";
@@ -465,7 +465,12 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     if (!run.unattended && st.count >= MAX_ASKS_PER_STEP) return Promise.resolve(pastLimit(run, st, runId, seq, task.id, ask.kind, raisedAt));
     const id = `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
     const step = row.stepNo ?? seq;
-    const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt,
+    // Where the cell paused, kept only when it is a call of the asking member in the cell code THIS task's row keeps. Display only.
+    // None for a cell holding a registered value, or while the registry is cold: the offsets are the raw cell's, and the copy
+    // the card boxes them in may differ in length.
+    const cell = taskCellOf(runId, task.id);
+    const site = cell !== undefined && storableCell(cell) ? askSiteIn(cell, ask.site) : undefined;
+    const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(site ? { site } : {}),
         ...(run.routing === "external" ? { external: true as const } : {}),
         task: { id: task.id, seq, step, localStep: row.localStep ?? seq, detachedAt: row.startedMs + row.leaseMs }, expiresAt };
     const emit = (): void => { const copy = { ...entry }; const raw = entry.state === "pending" ? rawFacts.get(entry) : undefined; run.emit({ kind: "agent-task-ask", ask: copy }, raw ? { ...copy, facts: raw } : { ...copy }); };

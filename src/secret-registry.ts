@@ -107,7 +107,8 @@ function base64Forms(value: string): string[] {
 
 /**
  * Every form a value is matched in: as written, JSON-escaped (with and without `\/`), percent-encoded, base64 (both
- * alphabets, three alignments) and shell-escaped (single-quoted and backslash style).
+ * alphabets, three alignments), shell-escaped (single-quoted and backslash style) and, for a value holding a double
+ * quote, with each double quote doubled.
  * @param value the secret
  * @returns the distinct forms, the value itself first
  */
@@ -115,6 +116,8 @@ export function valueForms(value: string): string[] {
     const json = JSON.stringify(value).slice(1, -1);
     const forms = [value, json, json.replace(/\//g, "\\/"), encodeURIComponent(value), ...base64Forms(value)];
     forms.push(value.replace(/'/g, "'\\''"), value.replace(/[^A-Za-z0-9_./:@%+,=-]/gu, "\\$&"));
+    // Last, so every earlier form keeps its place: a fake is derived from a form's index (secret-fake.ts `namedForms`).
+    if (value.includes('"')) forms.push(value.replace(/"/g, '""'));
     return [...new Set(forms)].filter((f) => f.length > 0);
 }
 
@@ -243,7 +246,7 @@ function isSpace(c: number): boolean {
 /**
  * The whitespace-tolerant match: each registered form's whitespace-free core, at least {@link REGISTRY_MIN_VALUE}
  * characters, found in the text with its whitespace ignored. A hit runs from the first matched character to the last
- * (whitespace outside it is kept), and one that starts inside a marker already written is not one. Found by one
+ * (whitespace outside it is kept), and one that overlaps a marker already written is not one. Found by one
  * `indexOf` scan per core over the text with its whitespace taken out, mapped back to the text's offsets.
  * @param text the raw text
  * @param subs the registered forms (`registrySubs`)
@@ -262,17 +265,20 @@ function looseHits(text: string, subs: readonly RegistrySub[]): ShapeHit[] {
     for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); if (!isSpace(c)) { codes[n] = c; at[n++] = i; } }
     let proj = "";
     for (let k = 0; k < n; k += 8192) proj += String.fromCharCode(...codes.subarray(k, Math.min(n, k + 8192)));
-    // A marker holds no whitespace (REGISTRY_NAME, SHOWN_MARKERS), so it is whole in the projection and found there.
-    const written: [number, number][] = [...proj.matchAll(WRITTEN)].map((m) => [m.index, m.index + m[0].length]);
-    const inMarker = (i: number): boolean => {
+    // The markers already written (WRITTEN, the list the scrub writes from, some with spaces inside), found on the text
+    // and mapped to the projection: a hit that overlaps one at all is not one.
+    const lowerBound = (x: number): number => { let lo = 0, hi = n; while (lo < hi) { const mid = (lo + hi) >> 1; if (at[mid] < x) lo = mid + 1; else hi = mid; } return lo; };
+    const written: [number, number][] = [...text.matchAll(WRITTEN)].map((m) => [lowerBound(m.index), lowerBound(m.index + m[0].length)]);
+    const overlapsMarker = (i: number, j: number): boolean => {
+        // The first marker ending after i, and whether it starts before j (markers are disjoint and in order).
         let lo = 0, hi = written.length;
-        while (lo < hi) { const mid = (lo + hi) >> 1; if (written[mid][0] < i) lo = mid + 1; else hi = mid; }
-        return lo > 0 && i < written[lo - 1][1];
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (written[mid][1] <= i) lo = mid + 1; else hi = mid; }
+        return lo < written.length && written[lo][0] < j;
     };
     const hits: ShapeHit[] = [];
     for (const [core, s] of cores) {
         for (let i = proj.indexOf(core); i >= 0; i = proj.indexOf(core, i + 1)) {
-            if (!inMarker(i)) hits.push({ start: at[i], end: at[i + core.length - 1] + 1, put: s.put, name: s.name, rank: 2, loose: true });
+            if (!overlapsMarker(i, i + core.length)) hits.push({ start: at[i], end: at[i + core.length - 1] + 1, put: s.put, name: s.name, rank: 2, loose: true });
         }
     }
     return hits;

@@ -1,0 +1,133 @@
+{
+  "about": "Steps as the build before the view-draw repair (2026-12-20) saved them: an exec step whose exec-out render carries the whole value past the model's 500-character cut, a python_exec step whose python-out render does, and a fetch_url step with no render at all (as an older session saved it), each with a view compiled over it and an answer embedding all three with `| view:`. That build drew only the python one as a view. Read by tests/sidebar-view-embed.test.js.",
+  "events": [
+    {
+      "kind": "agent",
+      "id": "e2c4a6b8",
+      "ts": 1766200000000,
+      "save": false,
+      "session": {
+        "hash": "e2c4a6b8",
+        "turn": 0
+      },
+      "task": "hotels",
+      "model": "m",
+      "maxSteps": 10,
+      "config": null
+    },
+    {
+      "kind": "agent-step",
+      "id": "e2c4a6b8",
+      "ts": 1766200000001,
+      "save": false,
+      "session": {
+        "hash": "e2c4a6b8",
+        "turn": 1
+      },
+      "step": 1,
+      "seq": 1,
+      "tool": "exec",
+      "token": "abcdef5",
+      "arguments": {
+        "js": "return hotels"
+      },
+      "result": "{\"hotels\":[{\"name\":\"Hotel Axxxxxxxxxx\",\"price\":80,\"url\":\"https://example.com/h0\"},{\"name\":\"Hotel Bxxxxxxxxxx\",\"price\":81,\"url\":\"https://example.com/h1\"},{\"name\":\"Hotel Cxxxxxxxxxx\",\"price\":82,\"url\":\"https://example.com/h2\"},{\"name\":\"Hotel Dxxxxxxxxxx\",\"price\":83,\"url\":\"https://example.com/h3\"},{\"name\":\"Hotel Exxxxxxxxxx\",\"price\":84,\"url\":\"https://example.com/h4\"},{\"name\":\"Hotel Fxxxxxxxxxx\",\"price\":85,\"url\":\"https://example.com/h5\"},{\"name\":\"Hotel Gxxxxxxxxxx\",\"price\":86,\"url\":\"https://example.c… [first 500 of 866 chars]",
+      "renderOut": {
+        "type": "exec-out",
+        "value": "{\"hotels\":[{\"name\":\"Hotel Axxxxxxxxxx\",\"price\":80,\"url\":\"https://example.com/h0\"},{\"name\":\"Hotel Bxxxxxxxxxx\",\"price\":81,\"url\":\"https://example.com/h1\"},{\"name\":\"Hotel Cxxxxxxxxxx\",\"price\":82,\"url\":\"https://example.com/h2\"},{\"name\":\"Hotel Dxxxxxxxxxx\",\"price\":83,\"url\":\"https://example.com/h3\"},{\"name\":\"Hotel Exxxxxxxxxx\",\"price\":84,\"url\":\"https://example.com/h4\"},{\"name\":\"Hotel Fxxxxxxxxxx\",\"price\":85,\"url\":\"https://example.com/h5\"},{\"name\":\"Hotel Gxxxxxxxxxx\",\"price\":86,\"url\":\"https://example.com/h6\"},{\"name\":\"Hotel Hxxxxxxxxxx\",\"price\":87,\"url\":\"https://example.com/h7\"},{\"name\":\"Hotel Ixxxxxxxxxx\",\"price\":88,\"url\":\"https://example.com/h8\"},{\"name\":\"Hotel Jxxxxxxxxxx\",\"price\":89,\"url\":\"https://example.com/h9\"},{\"name\":\"Hotel Kxxxxxxxxxx\",\"price\":90,\"url\":\"https://example.com/h10\"},{\"name\":\"Hotel Lxxxxxxxxxx\",\"price\":91,\"url\":\"https://example.com/h11\"}]}",
+        "valueSeen": 500
+      }
+    },
+    {
+      "kind": "agent-step",
+      "id": "e2c4a6b8",
+      "ts": 1766200000002,
+      "save": false,
+      "session": {
+        "hash": "e2c4a6b8",
+        "turn": 2
+      },
+      "step": 2,
+      "seq": 2,
+      "tool": "python_exec",
+      "token": "bcdef06",
+      "arguments": {
+        "code": "hotels"
+      },
+      "result": "{\"hotels\":[{\"name\":\"Hotel Axxxxxxxxxx\",\"price\":80,\"url\":\"https://example.com/h0\"},{\"name\":\"Hotel Bxxxxxxxxxx\",\"price\":81,\"url\":\"https://example.com/h1\"},{\"name\":\"Hotel Cxxxxxxxxxx\",\"price\":82,\"url\":\"https://example.com/h2\"},{\"name\":\"Hotel Dxxxxxxxxxx\",\"price\":83,\"url\":\"https://example.com/h3\"},{\"name\":\"Hotel Exxxxxxxxxx\",\"price\":84,\"url\":\"https://example.com/h4\"},{\"name\":\"Hotel Fxxxxxxxxxx\",\"price\":85,\"url\":\"https://example.com/h5\"},{\"name\":\"Hotel Gxxxxxxxxxx\",\"price\":86,\"url\":\"https://example.c… [first 500 of 866 chars]",
+      "renderOut": {
+        "type": "python-out",
+        "stdout": "{\"hotels\":[{\"name\":\"Hotel Axxxxxxxxxx\",\"price\":80,\"url\":\"https://example.com/h0\"},{\"name\":\"Hotel Bxxxxxxxxxx\",\"price\":81,\"url\":\"https://example.com/h1\"},{\"name\":\"Hotel Cxxxxxxxxxx\",\"price\":82,\"url\":\"https://example.com/h2\"},{\"name\":\"Hotel Dxxxxxxxxxx\",\"price\":83,\"url\":\"https://example.com/h3\"},{\"name\":\"Hotel Exxxxxxxxxx\",\"price\":84,\"url\":\"https://example.com/h4\"},{\"name\":\"Hotel Fxxxxxxxxxx\",\"price\":85,\"url\":\"https://example.com/h5\"},{\"name\":\"Hotel Gxxxxxxxxxx\",\"price\":86,\"url\":\"https://example.com/h6\"},{\"name\":\"Hotel Hxxxxxxxxxx\",\"price\":87,\"url\":\"https://example.com/h7\"},{\"name\":\"Hotel Ixxxxxxxxxx\",\"price\":88,\"url\":\"https://example.com/h8\"},{\"name\":\"Hotel Jxxxxxxxxxx\",\"price\":89,\"url\":\"https://example.com/h9\"},{\"name\":\"Hotel Kxxxxxxxxxx\",\"price\":90,\"url\":\"https://example.com/h10\"},{\"name\":\"Hotel Lxxxxxxxxxx\",\"price\":91,\"url\":\"https://example.com/h11\"}]}",
+        "seen": 500
+      }
+    },
+    {
+      "kind": "agent-step",
+      "id": "e2c4a6b8",
+      "ts": 1766200000003,
+      "save": false,
+      "session": {
+        "hash": "e2c4a6b8",
+        "turn": 3
+      },
+      "step": 3,
+      "seq": 3,
+      "tool": "fetch_url",
+      "token": "cdef017",
+      "arguments": {
+        "url": "https://example.com/h.json"
+      },
+      "result": "{\"hotels\":[{\"name\":\"Hotel Axxxxxxxxxx\",\"price\":80,\"url\":\"https://example.com/h0\"},{\"name\":\"Hotel Bxxxxxxxxxx\",\"price\":81,\"url\":\"https://example.com/h1\"},{\"name\":\"Hotel Cxxxxxxxxxx\",\"price\":82,\"url\":\"https://example.com/h2\"},{\"name\":\"Hotel Dxxxxxxxxxx\",\"price\":83,\"url\":\"https://example.com/h3\"},{\"name\":\"Hotel Exxxxxxxxxx\",\"price\":84,\"url\":\"https://example.com/h4\"},{\"name\":\"Hotel Fxxxxxxxxxx\",\"price\":85,\"url\":\"https://example.com/h5\"},{\"name\":\"Hotel Gxxxxxxxxxx\",\"price\":86,\"url\":\"https://example.c… [first 500 of 866 chars]"
+    },
+    {
+      "kind": "agent-step",
+      "id": "e2c4a6b8",
+      "ts": 1766200000004,
+      "save": false,
+      "session": {
+        "hash": "e2c4a6b8",
+        "turn": 4
+      },
+      "step": 4,
+      "seq": 4,
+      "tool": "exec",
+      "arguments": {
+        "js": "compile three"
+      },
+      "result": "[\"@view:8e34b31\",\"@view:0ade8d8\",\"@view:b9c0b72\"]",
+      "views": [
+        {
+          "view": "@view:8e34b31",
+          "template": "({ data }) => <List>{data.hotels.map(h => <Li key={h.name}><Link href={h.url}>{h.name}</Link> from {h.price}</Li>)}</List>",
+          "handle": "@tool:abcdef5",
+          "n": 0
+        },
+        {
+          "view": "@view:0ade8d8",
+          "template": "({ data }) => <List>{data.hotels.map(h => <Li key={h.name}><Link href={h.url}>{h.name}</Link> from {h.price}</Li>)}</List>",
+          "handle": "@tool:bcdef06",
+          "n": 1
+        },
+        {
+          "view": "@view:b9c0b72",
+          "template": "({ data }) => <List>{data.hotels.map(h => <Li key={h.name}><Link href={h.url}>{h.name}</Link> from {h.price}</Li>)}</List>",
+          "handle": "@tool:cdef017",
+          "n": 2
+        }
+      ]
+    },
+    {
+      "kind": "agent-result",
+      "id": "e2c4a6b8",
+      "ts": 1766200000100,
+      "save": false,
+      "session": {
+        "hash": "e2c4a6b8",
+        "turn": 4
+      },
+      "summary": "![view 0](@tool:abcdef5 | view:8e34b31)\n\n![view 1](@tool:bcdef06 | view:0ade8d8)\n\n![view 2](@tool:cdef017 | view:b9c0b72)",
+      "steps": 4,
+      "hitCap": false
+    }
+  ]
+}

@@ -88,6 +88,42 @@ test("valueForms: no shell form when it equals the value", () => {
     assert.equal(f.filter((x) => x === "abc_def.ghi/jkl").length, 1);
 });
 
+// --- the doubled-quote form of a value holding a double quote ---
+
+test("a value with double quotes is also matched with each quote doubled, in scrubRegistry and scrubAll", () => {
+    for (const v of ['ab"cdefgh', 'pass"wo"rd12']) {
+        const subs = subsOf(e("DQ", v));
+        const doubled = v.replace(/"/g, '""');
+        assert.ok(valueForms(v).includes(doubled), v);
+        const text = `x "${doubled}" y`;
+        assert.equal(scrubRegistry(text, subs).text, 'x "[REDACTED:DQ]" y');
+        assert.equal(R.scrubAll(text, [], subs).text, 'x "[REDACTED:DQ]" y');
+    }
+});
+
+test("valueForms of a value with no double quote is exactly what it was", () => {
+    assert.deepEqual(valueForms("it's $ecret!!"), ["it's $ecret!!", "it's%20%24ecret!!", "aXQncyAkZWNyZXQhI", "l0J3MgJGVjcmV0IS", "pdCdzICRlY3JldCEh", "it'\\''s $ecret!!", "it\\'s\\ \\$ecret\\!\\!"]);
+});
+
+test("a value of only quotes: sixteen quotes are masked, and the eight-quote raw form still is", () => {
+    const subs = subsOf(e("Q", '""""""""'));
+    assert.deepEqual(valueForms('""""""""').slice(0, 2), ['"'.repeat(8), '\\"'.repeat(8)]);
+    assert.ok(valueForms('""""""""').includes('"'.repeat(16)));
+    assert.equal(scrubRegistry(`a ${'"'.repeat(16)} b`, subs).text, "a [REDACTED:Q] b");
+    assert.equal(scrubRegistry(`a ${'"'.repeat(8)} b`, subs).text, "a [REDACTED:Q] b");
+});
+
+test("upgrade: an entry stored as { name, value } yields the doubled form once the registry is read from storage", async () => {
+    const stored = [{ name: "DQ", value: 'ab"cdefgh' }];
+    const prev = globalThis.chrome;
+    globalThis.chrome = { storage: { local: { get: async () => ({ ml_secret_registry: stored }) }, onChanged: { addListener() {} } } };
+    try {
+        const W = await import("../src/sw/sw-secret-registry.ts?doubled-quote-upgrade");
+        await W.registryReady();
+        assert.ok(W.registrySubsNow().some((s) => s.find === 'ab""cdefgh' && s.name === "DQ"));
+    } finally { globalThis.chrome = prev; }
+});
+
 // --- scrubbing a text ---
 
 test("scrubRegistry: the spec's discriminating case", () => {
@@ -280,6 +316,62 @@ test("loose: a clip's cut moves off a span longer than any form, read on the who
     assert.equal(tail.text, "b".repeat(10));
     // A whole text that fits keeps the span as its marker.
     assert.equal(R.scrubClip(raw, raw.length, "head", [], PW(), false, true).text, "a".repeat(10) + "[REDACTED:PW]" + "b".repeat(10));
+});
+
+test("loose: each whitespace character JS \\s holds beyond the ASCII space splits a value and is still one marker", () => {
+    for (const ws of ["\v", "\f", " ", " ", " ", " ", " ", " ", " ", " ", " ", "　", "﻿"]) {
+        const r = R.scrubAll(`a hunter2-${ws}swordfish b`, [], PW(), false, true);
+        assert.equal(r.text, "a [REDACTED:PW] b", JSON.stringify(ws));
+        assert.equal(r.spread, 1, JSON.stringify(ws));
+    }
+});
+
+test("loose: a registered value that holds whitespace is matched through its whitespace-free core", () => {
+    const subs = subsOf(e("SPACED", "hunter2 swordfish"));
+    for (const t of ["hunter2swordfish", "hunter2\n\tswordfish", "hunter2 swordfish"]) assert.equal(R.scrubAll(`a ${t} b`, [], subs, false, true).text, "a [REDACTED:SPACED] b", JSON.stringify(t));
+});
+
+test("loose: a core of exactly 8 characters is matched loose; a core of 7 keeps the exact match", () => {
+    assert.equal(R.scrubAll("x abcdefgh y", [], subsOf(e("EIGHT", "abcd efgh")), false, true).text, "x [REDACTED:EIGHT] y");
+    assert.equal(R.scrubAll("x abcdefg y", [], subsOf(e("SEVEN", "abc defg")), false, true).text, "x abcdefg y");
+});
+
+test("loose: a span found only loose before an exact hit is counted as spread, the exact one not", () => {
+    const r = R.scrubAll("a hunter2- swordfish b hunter2-swordfish c", [], PW(), false, true);
+    assert.equal(r.text, "a [REDACTED:PW] b [REDACTED:PW] c");
+    assert.equal(r.spread, 1);
+});
+
+test("loose: a hit never starts, ends or lies inside a marker the scrub writes, spaced ones included; a second scrub changes nothing", () => {
+    const markers = [...SCRUB.SHOWN_MARKERS.filter((m) => m !== "[REDACTED"), "[REDACTED]", "[REDACTED:OTHER]"];
+    for (const m of markers) {
+        const bare = m.replace(/\s/g, "");
+        const inner = bare.slice(1, -1).padEnd(8, "Q");
+        const entries = [e("INNER", inner), e("ENDS", `zzzzzzzz${bare.slice(0, 4)}`), e("STARTS", `${bare.slice(-4)}yyyyyyyy`)];
+        const subs = subsOf(...entries);
+        const text = `zzzzzzzz ${m}yyyyyyyy and hunter2- swordfish`;
+        const once = R.scrubAll(text, [], [...subs, ...PW()], false, true);
+        assert.ok(once.text.includes(m), `${m}: ${once.text}`);
+        assert.equal(once.text, `zzzzzzzz ${m}yyyyyyyy and [REDACTED:PW]`, m);
+        assert.equal(R.scrubAll(once.text, [], [...subs, ...PW()], false, true).text, once.text, `${m}: a second scrub`);
+    }
+});
+
+test("loose: a hit that overlaps a marker by one character at either edge is not one, for a spaced and an unspaced marker", () => {
+    const spaced = SCRUB.SHOWN_MARKERS.find((m) => /\s/.test(m));
+    assert.ok(spaced, "a marker with whitespace inside exists");
+    for (const m of [spaced, "[REDACTED:OTHER]"]) {
+        const subs = subsOf(e("ENDS", "zzzzzzz["), e("STARTS", "]yyyyyyy"));
+        for (const text of [`zzzzzzz ${m} q`, `q ${m}yyyyyyy`]) {
+            assert.equal(R.scrubAll(text, [], subs, false, true).text, text, `${m}: ${text}`);
+        }
+    }
+});
+
+test("loose: an exact hit starting where a loose span ends leaves that span counted as spread", () => {
+    const r = R.scrubAll("a hunter2- swordfishhunter2-swordfish b", [], PW(), false, true);
+    assert.equal(r.text, "a [REDACTED:PW][REDACTED:PW] b");
+    assert.equal(r.spread, 1);
 });
 
 // --- raw bytes ---
