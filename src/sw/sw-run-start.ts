@@ -61,9 +61,10 @@ import { PlacementRefused } from "../privacy-placement";
  *  slice 4): an approved card is installed into the run's own Python worker. */
 export const OFFER_PYTHON_INSTALL = true;
 
-/** Whether a run the worker builds offers `compile_view` (PROVENANCE_TEMPLATES.md, slice 1). Off until the `| view:`
- *  embed draws a compiled view (PR 6): before that a compile leads to nothing the person sees, so no run pays its text. */
-export const OFFER_COMPILE_VIEW = false;
+/** Whether a run the worker builds offers `compile_view` (PROVENANCE_TEMPLATES.md, slice 1). On since the `| view:` embed
+ *  draws a compiled view. Only a run built here gains it: a resumed run keeps the tools stored when it was built, so a
+ *  session that started without it is not offered it mid-session, and a page-built run never is (`PAGE_RUN_UNUSABLE_BUILTINS`). */
+export const OFFER_COMPILE_VIEW = true;
 
 /** What a run is given when the person set no step budget: the same default `ml.agent` and `createAgent` use. */
 const DEFAULT_MAX_STEPS = 10;

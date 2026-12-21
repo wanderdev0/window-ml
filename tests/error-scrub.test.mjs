@@ -333,6 +333,23 @@ test("page: a secret the 300-character body cut lands inside leaves no prefix of
     }
 });
 
+test("page: a registered value as the model is sent as the marker, and the unknown-model error names no value", T, async () => {
+    const VALUE = "REALSECRET-4b1d-77";
+    for (const [what, cfg] of [["the backend's 404", { ...config, modelFilter: "" }], ["the model filter's refusal", config]]) {
+        const bodies = [];
+        const bg = loadBackground({ config: cfg, local: { ml_secret_registry: [{ name: "PLUG_PASSWORD", value: VALUE }] }, onFetch: (call) => {
+            if (call.url.endsWith("/api/models")) return modelList();
+            if (call.body) bodies.push(JSON.stringify(call.body));
+            return jsonResponse({ error: `model '${call.body?.model}' not found` }, 404);
+        } });
+        await flush();
+        const res = await bg.send({ type: "FETCH_LLM", payload: { messages: [{ role: "user", content: "hi" }], model: `m-${VALUE}` } }, structuredClone(PAGE));
+        assert.ok(res.error, what);
+        assert.ok(!res.error.includes(VALUE.slice(0, 10)), `${what}: ${res.error}`);
+        assert.ok(!bodies.some((b) => b.includes(VALUE.slice(0, 10))), `${what}: ${bodies.join("\n")}`);
+    }
+});
+
 test("page: a server tool's transport error (the endpoint's echoed body) names no secret", T, async () => {
     const s = secretsOf(config);
     assert.deepEqual(leaksIn(scrubErrors({ data: { ok: false, transportError: `the tool endpoint returned 500: ${URL_} ${KEY}` } }, s)), []);
