@@ -208,6 +208,12 @@ transcript to show. Retry (`ChatStore.retry`) drops the subscription and makes i
 reaches no run. The runtime's name is its own text: a text node in a `<bdi>`, bounded by `WAIT_NAME_MAX`, with a fixed phrase
 when there is none.
 
+A subscription that HEARS something but forms no session is a different case: its history arrived (`backfilled`) and the
+shared reducer built nothing from it, as when a run's first `chat` event never reached its runtime's index and all it
+holds is a `chat-result` with no turn to put it in. That session is in `ChatStore.empty`, and the pane says "This
+session's start was not recorded, so there is nothing to show." instead of "Loading…" with no end. An event that forms
+the session takes it out again, and so do a reset and the session going.
+
 ## Rendering by capability and grant
 
 The page never branches on "is it local". A runtime without a `session.send` grant gets no composer and a sentence

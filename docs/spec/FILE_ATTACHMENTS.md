@@ -1278,6 +1278,7 @@ RULED 2026-11-17 (Shane's idea, the details the coordinator's calls, in the coor
      from a call's end and from a commit to the shelf; a change made outside a call is seen at the next listing.
    - **Named cost.** The hint is a hint: a change made while no client is connected, or while the host is away, is
      seen at the next listing, never replayed. A tree may be out of date between a change and its hint.
+   - PROPOSED 2026-12-21: the slice's spec is "The browser over a folder on disk (item 8's slice)", below.
    - **Open, for the slice's own spec:** the coalescing window, which roots are watched beyond the session's own
      folder (the sync watches that folder only), and what a watch that overflows or dies reports.
 9. **A handle folder of one file is drawn as that file** (the coordinator, 2026-11-29). Every attachment lives at
@@ -1293,6 +1294,151 @@ RULED 2026-11-17 (Shane's idea, the details the coordinator's calls, in the coor
    folder through the same reader, but asks the worker for the secrets' forms once, not once per folder: the listing's
    channel keeps the first answer until it is disposed at the end of the request, and code's channels still ask at
    each call.
+
+#### The browser over a folder on disk (item 8's slice)
+
+PROPOSED (2026-12-21; the plan ruled by the coordinator the same day, its Q1 to Q8 and seven limits). NOT BUILT. It
+specs item 8's two halves, the listing and the change hint, plus thumbnails and previews of a file in such a folder.
+It adds no host call and changes no host protocol: every call below is in window-ml-host's PROTOCOL.md, "Mounts". The
+panel is the chat page's (#2599); this section is what the runtime asks the host for and what it answers the panel.
+
+**What is true today**, read at main `1c1caf28`: `files.list` and `files.thumbnail` take `mount` and refuse any value
+but `files` (`src/session/session-commands.ts:970`, `:988`). No code calls the host's `mount`
+(`mountForSession`, `src/sw/sw-session-folder.ts`, has no live caller), so no session holds a host mount and no
+session's `/files` is the folder on disk. The `files-changed` hint is sent today on a commit to the shelf
+(`src/sw/sw-sessions.ts:1066`), on an event that attaches files (`src/session/session-server.ts:254`) and on a change
+to the hiding rules (`src/background.ts:1897`). It is never sent at the end of an `ml.sh` call.
+
+**Which folders the tree shows** (Q1; the mount ruled by the coordinator, 2026-12-21):
+
+- The roots are the `ml.sh` roots, `shellRoots` (Settings, Programs (`ml.sh`)), one setting for the whole runtime. So
+  every session shows the same roots, which is what Q1's "the roots the session holds" means.
+- **The roots listing.** `files.list` of `files` at `path: ""` answers, beside `count`, `mounts: [{ token, name }]`,
+  one per root, while a host is connected and has a root. The field is absent otherwise, and an older client ignores
+  it. `name` is the root's last path segment. Where two roots share one, each is named by its last two segments
+  (`work/proj`). A hub client gets the same `token` and `name`, and never the full path. Listing the roots mounts
+  nothing.
+- **The mount.** The runtime makes it, under the session's own stamp, on the first `files.list` naming a root's token.
+  It uses `mode: "ro"`, with no `uploads` and no `create`. A client never sends a path to mount.
+- **A panel mount writes nothing into the folder**: no marker, no `info/exclude` line, no record and no temp file.
+  The host writes a marker and the exclude line only when it makes or adopts a session's folder, which needs
+  `uploads`. On a `"ro"` mount, `store`, `remove` and `rename` are `EROFS` (window-ml-host PROTOCOL.md, "Mounts").
+- **The token.** The client holds only an opaque token the runtime mints per root. A token is never reused: a host
+  reconnect restarts the host's `m<n>` counter, so the host's id is never the token. The map from token to root and
+  host mount lives in worker memory and dies with the worker (`docs/dev/state.md`). After that the token answers as
+  an unknown one, and the client lists the roots again.
+- A token the session was not given, another session's token, or one whose mount is gone answers as a path outside
+  the mount does (`invalid`, item 8).
+- The session's own folder is not a second tree. While `mountForSession` has no caller, `files` is the shelf. Once
+  `/files` is the folder ("The proposal: primary follows the host"), `files` names it, and the panel shows no other
+  mount for it.
+- **Release, and the cap.** The runtime releases a session's panel mounts when the session's last subscriber ends.
+  It holds at most 16 panel mounts per runtime (`PANEL_MOUNTS_MAX`, proposed), well under the host's 64 per
+  connection, so `ml.sh` and the session folders keep the rest. At the cap, the least recently listed panel mount is
+  released and its token dropped, and its next listing answers as an unknown token. A host `Busy` on a panel mount
+  answers `unavailable`.
+
+**The listing** (Q2):
+
+- One directory per request, through the host's `list`, re-paged into `files.list`'s own bounds: at most 500 entries
+  and 256 KiB of JSON. `next` is an opaque cursor holding the mount's token, the path and the host offset.
+- A cursor is accepted only for the same session, token and path it was given for. Any other cursor is `invalid`,
+  as a cursor not of the runtime's form is.
+- An entry's `mtimeMs` is the host's `mtimeNs` divided by one million, floored. `kind` is `file` or `dir`. A host
+  `symlink` or `other` entry is listed as a `file`, with no thumbnail and no preview (below).
+- `readonly` is `true` for every entry, since the panel's mounts are `"ro"`.
+- `hidden` and `hiddenBy` come from the extension's hide list, matched against the real path. The real path is the
+  mount's realpath joined to the host-listed name, never the client's string. The host's `hiddenSecrets` is not
+  read: it is the sandbox's view and lists only a root's top.
+- The whole-folder `listing` of `mount` and `done` is never used. It stops at 768 KiB, and item 1 says lazy.
+- `count` is answered for `files` only.
+
+**The host away, or a mount replaced** (Q3):
+
+- With no host connected, a mount's listing answers `unsupported` with "not connected". The tree says the folder is
+  not connected and never draws the last listing as current (item 8).
+- A host `UnknownMount` or `MountReplaced` drops the token and answers the same way. A token used again after that,
+  even from a cursor, is unknown. The next listing starts from the roots.
+
+**The change hint** (limit 3):
+
+- At the end of an `ml.sh` call in a session that has listed a mount, the runtime sends that session one
+  `files-changed`, with no `dirs`: every open directory is listed again.
+- It is sent when any root the session has listed holds the call's cwd, or holds a path operand with `role: "write"`
+  (`pathArgs`, `src/shell/sh-call.ts`). It is sent once per call, whatever it changed.
+- Why no `dirs`: they are shown paths of `files` only. A mount-qualified form is a session-contract change, left for
+  a later slice. "No dirs" already means every open one, so an older client reads it correctly.
+- The named cost of item 8 stands. A change made outside an `ml.sh` call, or while no client is connected, is seen
+  at the next listing. The host's watch (H16b) stays deferred.
+
+**Bytes stay on this browser** (limit 1; Q4, Q5, Q8):
+
+- A thumbnail or preview of a mount's file is answered only to a client of the runtime's own browser
+  (`CommandFrom.via` is `this browser`).
+- A hub client of that runtime gets the mount listing: the name, size, kind and hidden state item 5 rules, and
+  nothing of `detail`. Its tiles draw the kind icon, and a thumbnail or preview of a mount path from it answers
+  `unsupported`.
+- Whether a folder's bytes ever reach the phone is Shane's call and is not asked here.
+- The host that answers is the one local to the runtime, over its native port. A host reached over the hub answers
+  `mounts: false`; it is never asked and has no tree. That changes nothing a hub client of the runtime sees.
+
+**What is never read**, for a thumbnail, a preview or a size (Q6). The entry is still listed with its kind icon:
+
+- a path the hide list holds, judged on the real path after the host resolved it, at the time of the read, not the
+  time of the listing (item 3);
+- a path the host's `stat` calls `secret`;
+- a symlink, or anything but a regular file (the host answers `IsSymlink`, `IsDirectory` or `BadRequest`, and the
+  runtime asks nothing for a listed non-file);
+- a path with a `.git` component, compared case-insensitively, as `stat`'s `protected` is;
+- a path whose `stat` fails or answers no `basis`.
+
+**Thumbnails** (Q4; FILE_THUMBNAILS.md gives the drawing, the bounds and the failure text):
+
+- Per request: one `stat`, the checks above, then `fetch` chunks from offset 0 with that `basis` and
+  `cap: THUMB_SOURCE_MAX`. A file over the bound answers `EFBIG` before a byte is read.
+- The bytes go to the same offscreen worker that draws a shelf file. `ChangedSinceJudged` gets one fresh `stat` and
+  one retry, then fails.
+- A failed `stat` or `fetch`, a decode failure or a timeout each give the kind icon.
+- The bound on host reads the panel can cause:
+  - at most four thumbnail fetch chains in flight per runtime, across all its clients: the queue FILE_THUMBNAILS.md
+    already sets, with the same 16 waiting;
+  - at most 64 thumbnails per listing page of a mount, and at most `THUMB_SOURCE_MAX` read per thumbnail. A request
+    past 64 for one page answers `unavailable` and draws the kind icon.
+  - Proposed figures, exported beside the thumbnail bounds.
+- The client caches by token, path, size and `mtimeMs`. The runtime caches nothing. A cache entry never outlives
+  its token: an unknown or dropped token empties that mount's cache.
+
+**Previews** (Q5): the shelf preview's rules ("The preview", under "Opening a changed file from its edits row",
+below) apply unchanged: bounded, drawn and dropped, a binary file shown by kind and size, and the hidden state judged
+at the gesture. The bytes come through the `stat` and `fetch` path above under the preview's own bound. Nothing is
+added to what the person is shown.
+
+**The model's reach** (Q7): none. These are the person's commands only (item 4). No model tool, `ml.fs` member, run
+or page-started message reaches a mount's listing, thumbnail or preview. The read-only `mount` the panel makes is the
+runtime's, and a run's `ml.sh` call never sees it.
+
+**Red-team properties.** A command a remote device reaches gains a reach onto the real disk, so the pass AGENTS.md
+requires runs before the code PR merges. Each row below is written as a test that fails first:
+
+1. A forged token, and another session's token, are refused as a path outside the mount, and the host is not called.
+2. A token used again after `MountReplaced`, `UnknownMount` or a host reconnect is unknown.
+3. A cursor forged, edited, or reused across tokens, sessions or paths is `invalid`.
+4. `..`, `//`, `.`, an empty segment and a leading `/` in `path` are refused before the host is called.
+5. A symlink swapped in between `stat` and `fetch` yields no bytes: `IsSymlink` or `ChangedSinceJudged`.
+6. A hidden path asked for directly, by thumbnail or preview, reads no bytes. So does a path hidden by a rule added
+   between the listing and the request.
+7. A `secret` path asked for directly reads no bytes.
+8. A path through `.git` by case (`.GIT/config`), and a path through a symlinked parent, read no bytes.
+9. A file over the bound reads no bytes (`EFBIG`).
+10. A hub client asking a mount's thumbnail or preview gets `unsupported`, and its listing carries no `detail`.
+11. A run, `ml.fs`, a tool or a page message reaching any of the three commands with a mount token is refused.
+12. More than 64 thumbnail requests for one page, or more than four in flight, never makes more host reads than the
+    bound.
+13. Listing and thumbnailing a root leaves the folder's entries and bytes unchanged: no marker, no exclude line and no
+    temp file appear.
+14. A client opening many sessions and roots never brings the host connection to `Busy`: past `PANEL_MOUNTS_MAX`,
+    the least recently listed panel mount is released first.
+15. A roots listing carries each root's `name` and `token` only. A hub client never gets a root's full path.
 
 #### A `python_install` candidate worker
 

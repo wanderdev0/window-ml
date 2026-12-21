@@ -949,7 +949,7 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-apk-debug-${{ runner.os }}-${{ hashFiles('mobile/package-lock.json', 'mobile/app.json') }}
-          restore-keys: gradle-apk-${{ runner.os }}-
+          restore-keys: gradle-apk-debug-${{ runner.os }}-
       - name: Generate the native project
         run: npx expo prebuild --platform android --no-install
         working-directory: mobile
@@ -1035,7 +1035,7 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-apk-release-${{ runner.os }}-${{ hashFiles('mobile/package-lock.json', 'mobile/app.json') }}
-          restore-keys: gradle-apk-${{ runner.os }}-
+          restore-keys: gradle-apk-release-${{ runner.os }}-
       - name: Generate the native project
         run: npx expo prebuild --platform android --no-install
         working-directory: mobile

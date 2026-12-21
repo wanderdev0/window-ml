@@ -3569,6 +3569,21 @@ html[data-focus] .action-verb { font-weight: 500; }
 .card-deck-prev:disabled, .card-deck-next:disabled { opacity: 0.35; cursor: default; }
 /* A card deck's "i of m". */
 .card-deck-count { font-variant-numeric: tabular-nums; }
+/* The task-ask deck's head (CardDeck's, drawn only at two or more cards) sits over the shown card's top-right corner, out
+   of flow: the second card's arrival moves neither the card's top edge nor its buttons. The header always keeps the head's
+   room, so it wraps the same at one card as at two (reserving it only under `.has-head` moved the card's top at phone width). */
+.task-ask-deck { position: relative; }
+/* `top` centres the 28px head on the title's first line box, in the head's em (0.84 of the card's font; the title is 0.9 of it):
+   full view = 4px card margin + 1px border + 6px padding + half the title's 1.5 line (.804em) - 14px;
+   calm = 6px margin + .82em padding (.976em here) + half the title's 1.7 line (.911em) - 14px. chat-web.spec.mjs holds both to 1px. */
+.task-ask-deck-head { position: absolute; top: calc(.804em - 3px); right: 2px; z-index: 1; gap: 2px; }
+.task-ask-card > .appr-ask { padding-inline-end: 8.5em; }
+html[data-calm] .task-ask-deck-head { top: calc(1.887em - 8px); right: .7em; }
+/* The task-ask deck's arrows are real touch targets (28px, a 16px chevron): the 11px chevron of the shared deck read as too small
+   over an approval card. Only this deck: the edits row keeps CardDeck's quiet arrows. */
+.task-ask-deck-prev, .task-ask-deck-next { min-width: 28px; min-height: 28px; padding: 6px; align-items: center; justify-content: center; border-radius: 6px; }
+.task-ask-deck-prev:hover:not(:disabled), .task-ask-deck-next:hover:not(:disabled) { background: color-mix(in srgb, currentColor 12%, transparent); }
+.task-ask-deck-prev svg, .task-ask-deck-next svg { width: 16px; height: 16px; }
 /* The deck's shown card (one waiting task ask): it slides in when it becomes the shown card. */
 .task-ask-card { animation: task-ask-in 220ms ease-out both; }
 @keyframes task-ask-in {
@@ -5125,6 +5140,28 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-mark svg { width: 14px; height: 14px; }
 /* Stop on a running background task. */
 .task-stop { flex: 0 0 auto; }
+/* A background task's row with its detail open: the row wraps so the detail takes the full line below it. */
+.task-row.task-open { flex-wrap: wrap; }
+/* The disclosure button at a task row's start: a chevron that turns down while the detail is open. */
+.task-disc { flex: 0 0 auto; display: inline-flex; align-items: center; background: none; border: 0; padding: 2px; color: var(--fg-dim); cursor: pointer; }
+.task-disc svg { transition: transform 120ms ease; }
+.task-disc.open svg { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .task-disc svg { transition: none; } }
+/* A task's detail under its row: labelled fields, the unread mark, then the output box. */
+.task-detail { flex: 1 0 100%; min-width: 0; padding: 4px 0 6px 21px; display: flex; flex-direction: column; gap: 6px; }
+/* The detail's labelled fields (Started, Elapsed, Run, Lifetime, If stopped, Exit code): label then value, in two columns. */
+.task-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; font-size: .9em; }
+.task-fields dt { color: var(--fg-dim); }
+.task-fields dd { margin: 0; overflow-wrap: anywhere; }
+/* The "Output" heading of a task's detail. */
+.task-detail-h { margin: 2px 0 0; font-size: .85em; font-weight: 600; color: var(--fg-dim); }
+/* A task's output as typed: preformatted monospace in a scrollable box with a height cap. */
+.task-out { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; background: var(--panel-2); border-radius: 6px; font-family: var(--mono, ui-monospace, monospace); font-size: .85em; white-space: pre; }
+/* The output box when it holds a sentence (reading, absent, could not read) instead of the task's text: wraps, dimmed. */
+.task-out-note { white-space: normal; font-family: inherit; color: var(--fg-dim); max-height: none; }
+/* The tasks pill in the composer's tools row: the shared pill's look, restated so a surface without chat.css still draws it. */
+.tasks-pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border: none; border-radius: 999px; background: var(--panel-2); color: var(--fg-dim); font: inherit; font-size: .88em; cursor: pointer; }
+.tasks-pill:hover { color: var(--fg); }
 /* The detail header's per-session menu (session-menu.tsx): the one menu look, hung under its button like `.menu`. */
 .sb-session-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 20; }
 

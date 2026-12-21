@@ -633,7 +633,8 @@ const WHEEL_STEP = 40;
 const WHEEL_GESTURE_MS = 300;
 
 /**
- * A DECK of cards with one shown at a time: "{i} of {m}" between previous and next above the shown card, moved by
+ * A DECK of cards with one shown at a time: "{i} of {m}" between previous and next above the shown card (drawn only
+ * with two or more cards; the root then also carries `has-head`, so a caller can lay the head out by CSS), moved by
  * those buttons, by ←/→ while the deck has focus, or by a horizontal wheel (one card per gesture). It is CONTROLLED:
  * the caller holds which card is shown and draws it as `children`, and a move asks `onMove(to)` with `to` always a
  * card of the deck other than the shown one.
@@ -666,12 +667,12 @@ export function CardDeck({ index, count, onMove, label, prevLabel, nextLabel, cl
         go(e.deltaX > 0 ? index + 1 : index - 1);
     };
     return (
-        <div class={part("")} role="region" aria-label={label} tabIndex={0} onKeyDown={onKey} onWheel={onWheel}>
-            <div class={part("-head")}>
+        <div class={count > 1 ? `${part("")} has-head` : part("")} role="region" aria-label={label} tabIndex={0} onKeyDown={onKey} onWheel={onWheel}>
+            {count > 1 ? <div class={part("-head")}>
                 <button class={part("-prev")} aria-label={prevLabel} {...cursorTipOn(prevLabel)} disabled={index <= 0} onClick={() => go(index - 1)}><IconChevron /></button>
                 <span class={part("-count")}>{index + 1} of {count}</span>
                 <button class={part("-next")} aria-label={nextLabel} {...cursorTipOn(nextLabel)} disabled={index >= count - 1} onClick={() => go(index + 1)}><IconChevron /></button>
-            </div>
+            </div> : null}
             {children}
         </div>
     );

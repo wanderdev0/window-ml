@@ -39,7 +39,7 @@ import { SessionModelPicker } from "./model-picker";
 import { ChatSeesImages } from "./sees-images";
 import { DeleteConfirm, RenameDialog, SessionActions, usePeek } from "./row-menu";
 import { GroupDialog } from "./session-groups-ui";
-import { SessionSummaryDialog, summaryFor, summaryTab } from "./session-summary";
+import { SessionSummaryDialog, SessionTasksPill, showsTasksPill, summaryFor, summaryTab } from "./session-summary";
 import { TasksPage, tasksPreset } from "./task-list";
 import { GearMenu, Rail, mainView, openSession } from "./nav";
 import { SearchPage } from "./search-page";
@@ -134,7 +134,8 @@ function composerTools(store: ChatStore, rt: RuntimeInfo | undefined, summary: S
     if (!rt || !summary) return undefined;
     const eye = summary.kind === "chat" ? <ChatSeesImages store={store} rt={rt} model={summary.model ?? null} /> : null;
     const picker = modelBelow && summary.model ? <ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} quiet /> : null;
-    return eye || picker ? <>{eye}{picker}</> : undefined;
+    const tasks = showsTasksPill(summary) ? <SessionTasksPill s={summary} /> : null;
+    return tasks || eye || picker ? <>{tasks}{eye}{picker}</> : undefined;
 }
 
 /** Sessions whose runtime answered `unsupported` to a switch: their loop runs in a page, whose script owns the model. */
@@ -553,6 +554,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
                     {s && ready ? <HistoryPaint.Provider value={firstPaint}><DetailView hash={sessionKey} /></HistoryPaint.Provider>
                         : s ? <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />
                         : !summary && !rt ? <div class="empty">Session not found.</div>
+                        : store.empty.value.has(sessionKey) ? <div class="empty">This session's start was not recorded, so there is nothing to show.</div>
                             : <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />}
                 </div>
             </div>

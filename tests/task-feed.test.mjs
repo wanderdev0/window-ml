@@ -553,6 +553,107 @@ test("a Stop naming another run's or session's task, another runtime, a made-up 
     assert.deepEqual(await r.stop(t.id), { confirmed: true }, "control: the right owner stops it");
 });
 
+// --- one task's output (TASK_TAIL): read-only, for the person's detail ---
+
+/** A task of the run whose tail reads as `output`, by the test seam (`r.detach` has no output to give). */
+const detachOut = (r, output, tool = "ml.sh") => r.bg.context.__mlDetachTaskForTest(r.hash, tool, output);
+
+/** TASK_TAIL as the detail's service sends it. */
+const tailOf = (r, id, at = {}) => r.bg.send({ type: "TASK_TAIL", payload: { session: `local:${r.hash}`, run: r.hash, id, ...at } }, EXT);
+
+test("TASK_TAIL answers a running task's tail, an ended task's stored text, and the executor's own sentence where there is no output", T, async () => {
+    const r = await settled();
+    const run = detachOut(r, "line one\nline two");
+    const quiet = r.detach("ml.sh");
+    const ended = detachOut(r, "never read once ended");
+    ended.finish({ status: "done", text: "the stored result", result: null });
+    await until(async () => (await r.feed()).rows.some((x) => x.id === ended.id && x.status === "done"));
+    assert.deepEqual((await tailOf(r, run.id)).data, { status: "running", text: "line one\nline two" });
+    assert.deepEqual((await tailOf(r, quiet.id)).data, { status: "running", text: null, absent: "no tail" }, "the executor's own sentence");
+    assert.deepEqual((await tailOf(r, ended.id)).data, { status: "done", text: "the stored result" }, "the stored result, not the tail");
+});
+
+test("TASK_TAIL: an unknown id, another session's task named by its id, and a triple that does not belong together all answer UnknownTask", T, async () => {
+    const r = await settled();
+    const t = detachOut(r, "mine");
+    const other = await settled();
+    const theirs = detachOut(other, "THEIRS");
+    for (const [what, a] of [
+        ["an unknown id", await tailOf(r, "tnope01")],
+        ["another run's id", await tailOf(r, theirs.id)],
+        ["a run that is not the session's", await tailOf(r, t.id, { run: "beef0099" })],
+        ["a session that is not the run's", await tailOf(r, t.id, { session: "local:beef0099" })],
+        ["a runtime that is not this browser's", await tailOf(r, t.id, { session: `elsewhere:${r.hash}` })],
+        ["a session with no runtime", await tailOf(r, t.id, { session: r.hash })],
+        ["a non-string id", await tailOf(r, t.id, { id: 7 })],
+    ]) { assert.equal("data" in a, false, `${what}: no data`); assert.ok(a.error, `${what}: an error`); }
+    assert.equal((await tailOf(r, "tnope01")).error, (await tailOf(r, theirs.id)).error, "an unknown id and another run's read the same");
+    assert.equal(JSON.stringify(await tailOf(r, theirs.id)).includes("THEIRS"), false);
+});
+
+test("TASK_TAIL after a worker restart: a stored ended row answers its text, and a stored running row it cannot reach answers as ended", T, async () => {
+    const r = await settled();
+    const now = Date.now();
+    r.bg.sessionStore["ml_tasks:beef0010"] = [V1_ROWS(now)[0], { ...V1_ROWS(now)[0], id: "tlost01", status: "running", text: null, endedMs: undefined }];
+    const done = (await tailOf(r, "told1", { session: "local:beef0010", run: "beef0010" })).data;
+    assert.deepEqual(done, { status: "done", text: "built" }, "read from storage alone");
+    const lost = (await tailOf(r, "tlost01", { session: "local:beef0010", run: "beef0010" })).data;
+    assert.equal(lost.status, "orphaned", "the worker lost the call");
+    assert.ok(typeof lost.text === "string" && lost.text.length > 0, "and its stored words are what the model reads");
+});
+
+test("TASK_TAIL: a registered value in a running tail and in an ended result arrives faked", T, async () => {
+    const r = await settled();
+    const run = detachOut(r, `token=${SECRET.value} ok`);
+    const ended = r.detach("ml.sh");
+    ended.finish({ status: "done", text: `result ${SECRET.value}`, result: null });
+    await until(async () => (await r.feed()).rows.some((x) => x.id === ended.id && x.status === "done"));
+    for (const id of [run.id, ended.id]) {
+        const a = await tailOf(r, id);
+        assert.equal(JSON.stringify(a).includes(SECRET.value), false, "the value is never sent");
+        assert.ok(a.data.text.includes("PLUG_PASSWORD") || /redact|\[/.test(a.data.text), `the person sees what the model reads: ${a.data.text}`);
+    }
+});
+
+test("TASK_TAIL is read-only: a stored result stays waiting and unread, its row is byte for byte as it was, and a running task is not claimed", T, async () => {
+    const r = await settled();
+    const run = detachOut(r, "going");
+    const now = Date.now();
+    r.bg.sessionStore["ml_tasks:beef0020"] = [V1_ROWS(now)[0]];
+    const at = { session: "local:beef0020", run: "beef0020" };
+    const key = "ml_tasks:beef0020";
+    const rowsOf = async () => (await r.feed()).rows.map(({ id, status, waiting, lifetime, startedMs, end }) => ({ id, status, waiting, lifetime, startedMs, end }));
+    await rowsOf();   // the first read hydrates the stored table and may write it back; what follows is the baseline
+    await flush();
+    const before = { stored: JSON.stringify(r.bg.sessionStore[key]), runStored: JSON.stringify(r.bg.sessionStore[`ml_tasks:${r.hash}`]), rows: await rowsOf(), turns: r.turns(), calls: r.completions().length };
+    assert.equal(before.rows.find((x) => x.id === "told1").waiting, true, "control: a result waits");
+    for (let i = 0; i < 3; i++) { await tailOf(r, run.id); await tailOf(r, "told1", at); }
+    await flush();
+    assert.equal(JSON.stringify(r.bg.sessionStore[key]), before.stored, "an ended row's storage is untouched: no read mark, lifetime or release changes");
+    assert.equal(JSON.stringify(r.bg.sessionStore[`ml_tasks:${r.hash}`]), before.runStored, "and so is a running one's");
+    assert.deepEqual(await rowsOf(), before.rows);
+    assert.equal(r.turns(), before.turns, "no turn started");
+    assert.equal(r.completions().length, before.calls, "no model call");
+    assert.equal(JSON.stringify(r.bg.sessionStore[key]).includes('"delivered":true'), false, "nothing was claimed or delivered");
+});
+
+test("TASK_TAIL is refused for a page and a relayed content script before the payload is read, and is not page-started, relayed or a hub command", T, async () => {
+    const r = await settled();
+    const t = detachOut(r, "SECRET-OUTPUT");
+    for (const sender of [{ tab: { id: 7, url: SITE_URL }, url: SITE_URL, origin: "https://site.example" }, { tab: { id: 7, url: SITE_URL }, url: `chrome-extension://ext/content.js?page=${SITE_URL}`, origin: "https://site.example" }]) {
+        const payload = {};
+        for (const k of ["session", "run", "id"]) Object.defineProperty(payload, k, { get() { throw new Error("the payload was read before the sender was judged"); } });
+        const a = await r.bg.send({ type: "TASK_TAIL", payload }, sender);
+        assert.equal(a.error, "refused");
+        assert.equal("data" in a, false);
+        const named = await r.bg.send({ type: "TASK_TAIL", payload: { session: `local:${r.hash}`, run: r.hash, id: t.id } }, sender);
+        assert.equal(JSON.stringify(named).includes("SECRET-OUTPUT"), false);
+    }
+    assert.ok(!PAGE_STARTED_TYPES.has("TASK_TAIL"));
+    assert.ok(!("TASK_TAIL" in HANDLE_MAP));
+    assert.ok(!Object.values(HANDLE_MAP).some((v) => v?.type === "TASK_TAIL"));
+});
+
 // --- who may ask ---
 
 test("TASK_LIST and TASK_CANCEL are refused for a page and a relayed content script before the payload is read, and change nothing", T, async () => {
@@ -573,7 +674,7 @@ test("TASK_LIST and TASK_CANCEL are refused for a page and a relayed content scr
 });
 
 test("neither type is page-started or relayed, and no hub command is a task's list or Stop", () => {
-    for (const type of ["TASK_LIST", "TASK_CANCEL"]) {
+    for (const type of ["TASK_LIST", "TASK_CANCEL", "TASK_TAIL"]) {
         assert.ok(!PAGE_STARTED_TYPES.has(type), `${type} is a page-started type`);
         assert.ok(!(type in HANDLE_MAP), `${type} is relayed for a page`);
         assert.ok(!Object.values(HANDLE_MAP).some((v) => v?.type === type), `a page type relays to ${type}`);

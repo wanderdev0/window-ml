@@ -1079,6 +1079,26 @@ export function taskRowsOf(runId: string): StoredTask[] {
 }
 
 /**
+ * One task's output for the person's detail (sw-task-feed.ts TASK_TAIL). READ-ONLY: a running task's small tail (the read
+ * `ml.current.tasks` makes: `tail(20)`, never asked, so no stored whole and no pointer) or an ended task's stored text,
+ * each as the model reads it (`forModel`). It never marks a result read, claims or delivers one, mints a pointer or a
+ * value, starts a turn, or touches a lifetime, a sweep or an eviction: it reads the table and the executor and writes nothing.
+ * @param runId the run, hydrated by the caller
+ * @param id the task
+ * @returns its status and output, or null when the run holds no such task
+ */
+export async function taskOutputOf(runId: string, id: string): Promise<{ status: TaskStatus; text: string | null; absent?: string } | null> {
+    const t = tasks.get(runId)?.get(id);
+    if (!t) return null;
+    const none = (): { status: TaskStatus; text: null; absent?: string } => ({ status: t.status, text: null, ...(t.exec.tailAbsent ? { absent: t.exec.tailAbsent } : {}) });
+    if (t.status !== "running") return t.text ? { status: t.status, text: (await forModel(t.text)).text } : none();
+    const x = await Promise.resolve().then(() => t.exec.tail(20, false));
+    const text = typeof x === "string" ? x : x?.text ?? null;
+    if (text === null) return none();
+    return { status: t.status, text: (await forModel(text)).text };
+}
+
+/**
  * Record a running task's ask state on its row (sw-asks.ts, the only caller): `askWaiting` set when a card shows and
  * cleared (null) when that ask settles, `rest` when the person denied the rest. A clear names the ask it clears, so it
  * never clears another's. An ended or unknown task is left alone, except that a clear always clears.

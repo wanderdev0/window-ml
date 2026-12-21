@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
+import "./stub-css.mjs";
 
 const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, Event: dom.window.Event });
@@ -204,4 +205,86 @@ test("waiting, shown: the name is cut by whole characters, never inside one, and
     assert.equal(loneSurrogate.test(cut), false, "no half of a character");
     const exact = "B".repeat(WAIT_NAME_MAX);
     assert.equal(mount(h(SessionWaiting, { wait: "silent", name: exact, onRetry: () => {} })).querySelector("bdi").textContent, exact, "exactly WAIT_NAME_MAX: as written, no ellipsis");
+});
+
+// --- a history that arrives without forming a session: a result whose turn never reached the runtime's index ---
+
+const ev = (cursor, event) => ({ type: "event", v: SESSION_CONTRACT_VERSION, session: ID, epoch: "e1", cursor, event });
+const orphanResult = { kind: "chat-result", id: "c1", ts: 2000, save: true, session: { hash: "aaaa0001", turn: 0 }, content: "the first answer", model: "m" };
+const reset = { type: "reset", session: ID, epoch: "e1" };
+
+test("empty: reset, a result with no turn, then `backfilled` marks the session empty, not loading, and nothing waits", (t) => {
+    const { host, store } = world(t);
+    store.open(KEY);
+    const l = host.subs[0].listener;
+    l(reset);
+    l(ev(1, orphanResult));
+    l({ ...backfilled, cursor: 1 });
+    assert.equal(sessionMap.has(KEY), false, "the result formed no session");
+    assert.equal(store.loaded.value.has(KEY), true);
+    assert.equal(store.empty.value.has(KEY), true, "the history is in and there is nothing to draw");
+    t.mock.timers.tick(WAIT_SILENT_MS);
+    assert.equal(store.waiting.value.has(KEY), false);
+    assert.equal(store.empty.value.has(KEY), true, "it stays until something forms the session");
+});
+
+test("empty: a later event that forms the session clears it, and a session that formed is never empty", (t) => {
+    const { host, store } = world(t);
+    store.open(KEY);
+    const l = host.subs[0].listener;
+    l(ev(1, orphanResult));
+    l({ ...backfilled, cursor: 1 });
+    assert.equal(store.empty.value.has(KEY), true);
+    l(ev(2, { ...agentStart, ts: 3000 }));
+    assert.equal(sessionMap.has(KEY), true);
+    assert.equal(store.empty.value.has(KEY), false, "the line is never stuck once there is a session");
+
+    const two = world(t);
+    two.store.open(KEY);
+    two.host.subs[0].listener(ev(1, agentStart));
+    two.host.subs[0].listener({ ...backfilled, cursor: 1 });
+    assert.equal(two.store.empty.value.has(KEY), false);
+});
+
+test("empty: a live event after `backfilled` that forms nothing leaves the session empty", (t) => {
+    const { host, store } = world(t);
+    store.open(KEY);
+    const l = host.subs[0].listener;
+    l(ev(1, orphanResult));
+    l({ ...backfilled, cursor: 1 });
+    l(ev(2, { ...orphanResult, id: "c2", ts: 2500 }));
+    assert.equal(sessionMap.has(KEY), false, "a second orphan result forms no session either");
+    assert.equal(store.empty.value.has(KEY), true, "only an event that forms the session clears the mark");
+});
+
+test("empty: a reset or the session going takes it back", (t) => {
+    const { host, store } = world(t);
+    store.open(KEY);
+    const l = host.subs[0].listener;
+    l(ev(1, orphanResult));
+    l({ ...backfilled, cursor: 1 });
+    l(reset);
+    assert.equal(store.empty.value.has(KEY), false, "a reset starts the history over");
+    l(ev(1, orphanResult));
+    l({ ...backfilled, cursor: 1 });
+    l({ type: "gone", session: ID });
+    assert.equal(store.empty.value.has(KEY), false);
+});
+
+test("empty, shown: the session pane says its start was not recorded instead of Loading…, and draws the transcript once one forms", async (t) => {
+    const { SessionPane } = await import("../src/chat/chat-app.tsx");
+    const { host, store } = world(t);
+    store.open(KEY);
+    const l = host.subs[0].listener;
+    l(ev(1, orphanResult));
+    l({ ...backfilled, cursor: 1 });
+    const root = mount(h(SessionPane, { store, sessionKey: KEY, narrow: false }));
+    await ticks();
+    const text = root.querySelector(".chat-transcript").textContent;
+    assert.match(text, /This session's start was not recorded, so there is nothing to show\./);
+    assert.doesNotMatch(text, /Loading…/);
+    l(ev(2, { ...agentStart, ts: 3000 }));
+    render(h(SessionPane, { store, sessionKey: KEY, narrow: false }), root);
+    await ticks();
+    assert.doesNotMatch(root.querySelector(".chat-transcript").textContent, /not recorded/, "the line goes once the session forms");
 });
