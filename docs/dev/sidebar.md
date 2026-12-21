@@ -68,6 +68,9 @@ can't double-emit. **Before the first `present`** the bus holds at most 32 event
 after load, then nothing: the shell says `present` only once the worker opened the gate, after a late
 injected.js already exists, and a page's `chat` start in that gap would otherwise be lost. The held
 events go into the ring on `present`, oldest first; `gone`, the 5 s or a taken hold ends it for good.
+A shell whose bus stays dormant (off mode, no `listPageSessions`) posts nothing; when it wakes (the listing
+turned on, or a debug surface chosen), its handshake posts `gone` just before `present`, so what the page did
+while nothing was to be reported is dropped, not listed.
 
 **Keeping the extension out of a shot (`shell-shot.ts`).** Two paths. A page-hosted vision tool HIDES the sidebar with
 the window handshake (`__mlSidebarShot: hide → hidden → show`), taken only from the page's own window (`e.source`), and
