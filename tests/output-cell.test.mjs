@@ -9,7 +9,7 @@ import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
 
-let h, render, OutputCell, RenderPanel, ValueOut, findMatches, atBottomOf, judgeScroll, scrollerX, doc;
+let h, render, OutputCell, RenderPanel, ValueOut, findMatches, atBottomOf, judgeScroll, firstDrawFollow, scrollerX, doc;
 
 before(async () => {
     const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true });
@@ -25,7 +25,7 @@ before(async () => {
     // Load preact through require, NOT `import("preact")`: tsx compiles the .tsx component to CJS, so an
     // ESM import here would be a SECOND preact instance and its hooks would have no current component.
     ({ h, render } = require_("preact"));
-    ({ OutputCell, RenderPanel, ValueOut, findMatches, atBottomOf, judgeScroll, scrollerX } = await import("../src/sidebar/transcript/render-panel.tsx"));
+    ({ OutputCell, RenderPanel, ValueOut, findMatches, atBottomOf, judgeScroll, firstDrawFollow, scrollerX } = await import("../src/sidebar/transcript/render-panel.tsx"));
 });
 
 // Preact defers effects to a rAF tick, and the find bar computes its match count IN an effect — so a
@@ -86,6 +86,24 @@ test("judgeScroll: a reader's scroll that differs from the reveal's write is jud
     const st = judgeScroll({ scrollHeight: 1000, scrollTop: 790, clientHeight: 200 }, 800, false);
     assert.deepEqual(st, { follow: true, ownWrite: null }, "coalesced event at another position is the reader's");
     assert.deepEqual(judgeScroll({ scrollHeight: 1000, scrollTop: 100, clientHeight: 200 }, null, true), { follow: false, ownWrite: null }, "no record: as before");
+});
+
+// --- the first draw: an output complete when it appears opens at its top; a live one follows its tail ---
+
+test("firstDrawFollow: a complete, overflowing output opens at its top and does not follow", () => {
+    const long = { scrollHeight: 5000, scrollTop: 0, clientHeight: 200 };
+    assert.deepEqual(firstDrawFollow(long, false), { scrollToBottom: false, follow: false });
+    assert.deepEqual(firstDrawFollow(long, undefined), { scrollToBottom: false, follow: false }, "live defaults to complete");
+});
+
+test("firstDrawFollow: a short first draw stays armed, so output that streams in later is followed", () => {
+    const short = { scrollHeight: 120, scrollTop: 0, clientHeight: 260 };
+    assert.deepEqual(firstDrawFollow(short, false), { scrollToBottom: false, follow: true });
+});
+
+test("firstDrawFollow: a live, overflowing first draw scrolls to the tail and follows", () => {
+    const long = { scrollHeight: 5000, scrollTop: 0, clientHeight: 200 };
+    assert.deepEqual(firstDrawFollow(long, true), { scrollToBottom: true, follow: true });
 });
 
 /* ---------------- the cell + its find bar (rendered) ---------------- */
