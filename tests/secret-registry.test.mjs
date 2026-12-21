@@ -249,6 +249,131 @@ test("markerCut: a marker that ends exactly at the cap is kept; one the cap fall
     }
 });
 
+// --- the whitespace-tolerant match (a text read from the page) ---
+
+const PW = () => subsOf(e("PW", "hunter2-swordfish"));
+
+test("loose: a value split by whitespace is one marker; the whitespace around it is kept, and the cut is counted as spread", () => {
+    const r = R.scrubAll("x \n" + "hunter2-\n  sword\tfish" + " \n y", [], PW(), false, true);
+    assert.equal(r.text, "x \n[REDACTED:PW] \n y");
+    assert.deepEqual(r.counts, { PW: 1 });
+    assert.deepEqual(r.cuts, [[3, "PW"]]);
+    assert.equal(r.spread, 1);
+});
+
+test("loose: a value written whole is cut as before and is not spread; the exact match leaves a split value as it is", () => {
+    const whole = R.scrubAll("a hunter2-swordfish b", [], PW(), false, true);
+    assert.equal(whole.text, "a [REDACTED:PW] b");
+    assert.equal(whole.spread, undefined);
+    assert.equal(R.scrubAll("a hunter2- swordfish b", [], PW(), false, false).text, "a hunter2- swordfish b");
+});
+
+test("loose: an existing marker beside a split value is stepped over and kept as written; a hit cannot start inside one", () => {
+    const r = R.scrubAll("[REDACTED:OTHER] hunter2- swordfish", [], PW(), false, true);
+    assert.equal(r.text, "[REDACTED:OTHER] [REDACTED:PW]");
+    // A value whose core is spelled inside a marker's text is not matched there.
+    const named = subsOf(e("NAME", "REDACTED:OTHER"));
+    assert.equal(R.scrubAll("[REDACTED:OTHER]", [], named, false, true).text, "[REDACTED:OTHER]");
+});
+
+test("loose: a value whose whitespace-free core is under 8 characters takes the exact match only (a stated limit)", () => {
+    // "ab cd ef" is 8 characters, its core "abcdef" 6: matched loose it would mask ordinary words; the floor is not lowered.
+    const subs = subsOf(e("SHORT", "ab cd ef"));
+    assert.equal(R.scrubAll("x ab cd ef y", [], subs, false, true).text, "x [REDACTED:SHORT] y");
+    assert.equal(R.scrubAll("x abcdef y", [], subs, false, true).text, "x abcdef y");
+    assert.equal(R.scrubAll("x ab  cd ef y", [], subs, false, true).text, "x ab  cd ef y");
+});
+
+test("loose: a base64 form wrapped across lines (MIME, PEM) is matched", () => {
+    const b64 = Buffer.from("hunter2-swordfish").toString("base64");
+    const wrapped = `${b64.slice(0, 10)}\r\n${b64.slice(10)}`;
+    assert.equal(R.scrubAll(`data: ${wrapped} end`, [], PW(), false, false).text, `data: ${wrapped} end`);
+    // The same text the exact match makes of it unwrapped (a base64 form is its core: the partial end characters stay).
+    const unwrapped = R.scrubAll(`data: ${b64} end`, [], PW(), false, false).text;
+    assert.match(unwrapped, /\[REDACTED:PW\]/);
+    assert.equal(R.scrubAll(`data: ${wrapped} end`, [], PW(), false, true).text, unwrapped);
+});
+
+test("loose: the config's secrets keep the exact match", () => {
+    const cfg = [{ find: "sk-configured-key-1234", put: "[the API key]" }];
+    assert.equal(R.scrubAll("k=sk-configured- key-1234", cfg, [], true, true).text, "k=sk-configured- key-1234");
+    assert.equal(R.scrubAll("k=sk-configured-key-1234", cfg, [], true, true).text, "k=[the API key]");
+});
+
+test("loose: the person's key (scrubRegistry) takes the same match", () => {
+    assert.equal(R.scrubRegistry("a hunter2-\nswordfish", PW(), true).text, "a [REDACTED:PW]");
+    assert.equal(R.scrubRegistry("a hunter2-\nswordfish", PW()).text, "a hunter2-\nswordfish");
+});
+
+test("loose: a clip's cut moves off a span longer than any form, read on the whole text, at either end", () => {
+    // Wider than the clip's window (REGISTRY_FORM_MAX), which bounds an exact hit but not this one.
+    const raw = "a".repeat(10) + "hunter2-" + " ".repeat(20000) + "swordfish" + "b".repeat(10);
+    const head = R.scrubClip(raw, 100, "head", [], PW(), false, true);
+    assert.equal(head.to, 10);
+    assert.equal(head.text, "a".repeat(10));
+    const tail = R.scrubClip(raw, 100, "tail", [], PW(), false, true);
+    assert.equal(tail.from, raw.length - 10);
+    assert.equal(tail.text, "b".repeat(10));
+    // A whole text that fits keeps the span as its marker.
+    assert.equal(R.scrubClip(raw, raw.length, "head", [], PW(), false, true).text, "a".repeat(10) + "[REDACTED:PW]" + "b".repeat(10));
+});
+
+test("loose: each whitespace character JS \\s holds beyond the ASCII space splits a value and is still one marker", () => {
+    for (const ws of ["\v", "\f", " ", " ", " ", " ", " ", " ", " ", " ", " ", "　", "﻿"]) {
+        const r = R.scrubAll(`a hunter2-${ws}swordfish b`, [], PW(), false, true);
+        assert.equal(r.text, "a [REDACTED:PW] b", JSON.stringify(ws));
+        assert.equal(r.spread, 1, JSON.stringify(ws));
+    }
+});
+
+test("loose: a registered value that holds whitespace is matched through its whitespace-free core", () => {
+    const subs = subsOf(e("SPACED", "hunter2 swordfish"));
+    for (const t of ["hunter2swordfish", "hunter2\n\tswordfish", "hunter2 swordfish"]) assert.equal(R.scrubAll(`a ${t} b`, [], subs, false, true).text, "a [REDACTED:SPACED] b", JSON.stringify(t));
+});
+
+test("loose: a core of exactly 8 characters is matched loose; a core of 7 keeps the exact match", () => {
+    assert.equal(R.scrubAll("x abcdefgh y", [], subsOf(e("EIGHT", "abcd efgh")), false, true).text, "x [REDACTED:EIGHT] y");
+    assert.equal(R.scrubAll("x abcdefg y", [], subsOf(e("SEVEN", "abc defg")), false, true).text, "x abcdefg y");
+});
+
+test("loose: a span found only loose before an exact hit is counted as spread, the exact one not", () => {
+    const r = R.scrubAll("a hunter2- swordfish b hunter2-swordfish c", [], PW(), false, true);
+    assert.equal(r.text, "a [REDACTED:PW] b [REDACTED:PW] c");
+    assert.equal(r.spread, 1);
+});
+
+test("loose: a hit never starts, ends or lies inside a marker the scrub writes, spaced ones included; a second scrub changes nothing", () => {
+    const markers = [...SCRUB.SHOWN_MARKERS.filter((m) => m !== "[REDACTED"), "[REDACTED]", "[REDACTED:OTHER]"];
+    for (const m of markers) {
+        const bare = m.replace(/\s/g, "");
+        const inner = bare.slice(1, -1).padEnd(8, "Q");
+        const entries = [e("INNER", inner), e("ENDS", `zzzzzzzz${bare.slice(0, 4)}`), e("STARTS", `${bare.slice(-4)}yyyyyyyy`)];
+        const subs = subsOf(...entries);
+        const text = `zzzzzzzz ${m}yyyyyyyy and hunter2- swordfish`;
+        const once = R.scrubAll(text, [], [...subs, ...PW()], false, true);
+        assert.ok(once.text.includes(m), `${m}: ${once.text}`);
+        assert.equal(once.text, `zzzzzzzz ${m}yyyyyyyy and [REDACTED:PW]`, m);
+        assert.equal(R.scrubAll(once.text, [], [...subs, ...PW()], false, true).text, once.text, `${m}: a second scrub`);
+    }
+});
+
+test("loose: a hit that overlaps a marker by one character at either edge is not one, for a spaced and an unspaced marker", () => {
+    const spaced = SCRUB.SHOWN_MARKERS.find((m) => /\s/.test(m));
+    assert.ok(spaced, "a marker with whitespace inside exists");
+    for (const m of [spaced, "[REDACTED:OTHER]"]) {
+        const subs = subsOf(e("ENDS", "zzzzzzz["), e("STARTS", "]yyyyyyy"));
+        for (const text of [`zzzzzzz ${m} q`, `q ${m}yyyyyyy`]) {
+            assert.equal(R.scrubAll(text, [], subs, false, true).text, text, `${m}: ${text}`);
+        }
+    }
+});
+
+test("loose: an exact hit starting where a loose span ends leaves that span counted as spread", () => {
+    const r = R.scrubAll("a hunter2- swordfishhunter2-swordfish b", [], PW(), false, true);
+    assert.equal(r.text, "a [REDACTED:PW][REDACTED:PW] b");
+    assert.equal(r.spread, 1);
+});
+
 // --- raw bytes ---
 
 test("scrubBytes: a match among non-UTF-8 bytes", () => {
