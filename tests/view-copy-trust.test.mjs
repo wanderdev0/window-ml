@@ -79,3 +79,17 @@ test("a page's step event loses viewCopy and viewCopyChars; the event itself is 
     assert.equal(ev.viewCopy, BODY, "the event itself is untouched");
     for (const k of ["viewCopy", "viewCopyChars"]) assert.equal(k in withoutPageCuts({ step: 1, [k]: k === "viewCopy" ? BODY : 1 }), false, `${k} alone`);
 });
+
+// --- the copy never raises a class: the class is the stored step's tool, whatever text the draw reads ---
+
+test("a step's view copy never changes the class its view draws with: exec and dereference stay COMPUTED, fetch_url VERBATIM, with or without one", async () => {
+    const { stepOrigin } = await import("../src/view/view-embed.ts");
+    const { viewSavedCopy } = await import("../src/sidebar/transcript/answer-render.tsx");
+    for (const [tool, cls] of [["exec", "computed"], ["python_exec", "computed"], ["dereference", "computed"], ["fetch_url", "verbatim"]]) {
+        const bare = { step: 2, seq: 2, tool, result: `head\n\n${BODY}` };
+        const withCopy = { ...bare, viewCopy: BODY, viewCopyChars: 9 };
+        assert.equal(stepOrigin(withCopy).cls, cls, tool);
+        assert.deepEqual(stepOrigin(withCopy), stepOrigin(bare), `${tool}: the copy is not an input to the origin`);
+        assert.equal(viewSavedCopy(withCopy), BODY, `${tool}: the copy is only the text drawn`);
+    }
+});
