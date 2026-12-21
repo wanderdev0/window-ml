@@ -519,3 +519,55 @@ test("red-team: Stop-all stops only the ids the confirm showed, and a keypress t
     expect(errors).toEqual([]);
     await page.close();
 });
+
+// --- the tasks pill in the composer, and a task's detail (docs/spec/CHAT_PAGE.md, "The tasks pill and a task's detail") ---
+// The web build's host answers from the fixture feed, so a task's lines "arrive" by the test setting what `__chatTasks.outputs`
+// answers for its id: the same service call (`taskTail`) the extension's page makes, with no ml.sh process behind it.
+
+test("tasks pill: drawn in the composer only while the session reports background work, in this session's counts, and opens the overlay on Tasks", async () => {
+    const { page, errors } = await open(`#/s/${encodeURIComponent(WAITING)}`);
+    const pill = page.locator(".composer-tools .tasks-pill");
+    const words = pill.locator(".tp-pill-text");
+    await expect(page.locator(".composer")).toBeVisible();
+    await expect(pill).toHaveCount(0);
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { background: { running: 2, waiting: 1 } }), WAITING);
+    await expect(words).toHaveText("2 tasks");
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { background: { running: 0, waiting: 2 } }), WAITING);
+    await expect(words).toHaveText("2 results waiting");
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { background: { running: 1, waiting: 0 } }), WAITING);
+    await expect(words).toHaveText("1 task");
+    await pill.click();
+    const dlg = page.locator(".chat-dialog");
+    await expect(dlg.getByRole("tab", { name: "Tasks" })).toHaveAttribute("aria-selected", "true");
+    await expect(dlg.locator(".task-row")).toHaveCount(4);
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#/s/${encodeURIComponent(WAITING)}/summary/tasks`);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("task detail: a click opens one row, its lines arrive while it runs, a second click or another row closes it, and an ended one shows its stored result once", async () => {
+    const { page, errors } = await open(`#/s/${encodeURIComponent(WAITING)}/summary/tasks`);
+    const dlg = page.locator(".chat-dialog");
+    const toggle = (id) => dlg.locator(`.task-row[data-task="${id}"] .task-disc`);
+    const out = dlg.locator(".task-out");
+    await toggle("t1").click();
+    await expect(out, "a running task with no lines yet says the executor's own sentence").toHaveText("This host reports a call's output only when it ends.");
+    await page.evaluate(() => { globalThis.__chatTasks.outputs.t1 = { text: "> vite build\nbuilding…" }; });
+    await expect(out).toHaveText("> vite build\nbuilding…");
+    await page.evaluate(() => { globalThis.__chatTasks.outputs.t1 = { text: "> vite build\nbuilding…\nbuilt in 4.9s" }; });
+    await expect(out, "the next line arrives by itself, within a few seconds").toHaveText(/built in 4\.9s$/, { timeout: 5000 });
+    await toggle("t1").click();
+    await expect(dlg.locator(".task-detail")).toHaveCount(0);
+    await toggle("t1").click();
+    await toggle("t2").click();
+    await expect(dlg.locator(".task-detail"), "opening another closes the first").toHaveCount(1);
+    await page.evaluate(() => { globalThis.__chatTasks.outputs.t3 = { text: "HTTP 200: 14 fares" }; });
+    await toggle("t3").click();
+    await expect(out).toHaveText("HTTP 200: 14 fares");
+    await expect(dlg.locator(".task-detail").getByText("Result not read yet")).toBeVisible();
+    const asked = await page.evaluate(() => globalThis.__chatTasks.tailCalls.filter((c) => c.id === "t3").length);
+    await page.waitForTimeout(2500);
+    expect(await page.evaluate(() => globalThis.__chatTasks.tailCalls.filter((c) => c.id === "t3").length), "an ended task is read once, not polled").toBe(asked);
+    expect(errors).toEqual([]);
+    await page.close();
+});

@@ -488,9 +488,9 @@ device icon, so the phone app (`mobile/`) needs no palette change.
 marks and a summary at the 120-character cap, a gone session with a task that survives it, and a long list (200 rows
 over 12 sessions).
 
-### The tasks pill and a task's detail (DECIDED 2026-12-20, not built)
+### The tasks pill and a task's detail (DECIDED 2026-12-20, built)
 
-**Status: decided, not built.** Shane's idea and approval, ruled by the coordinator: a pill in the composer that says
+**Status: built** (the pill, `TASK_TAIL`, `services().taskTail`, the detail on both lists; the extension's e2e over a real `ml.sh` task is not written, the web build's spec drives the same service from the fixture feed). Decided: Shane's idea and approval, ruled by the coordinator: a pill in the composer that says
 how many background tasks this session has, opening the session's information overlay on its Tasks tab, where a click
 on a task shows its state and its output as it streams. The async lane builds it; e4 writes the red-team rows for the
 new message, live before the build PR merges. No model-read text changes.
@@ -501,7 +501,9 @@ session's counts: "1 task" or "N tasks" while any runs (`background.running`), w
 or "N results waiting" when none runs and results wait to be read (`background.waiting`). The count is this session's;
 the rail's button keeps the runtime's sum. A click opens the session's information overlay on its Tasks tab, the
 overlay every surface already has (`SessionSummaryDialog`, opened as the row menu's Summary item opens it); no new
-overlay. A surface with no `tasks` member draws no pill: the phone, and the web build's host. No new colours or icons.
+overlay. A surface with no `tasks` member draws no pill: the phone and the hub client. The web build's demo host
+(`web.tsx`, `demoHost`) may carry a fixture `tasks` member, `taskTail` included, for developing and testing the list; the
+hub client and any non-demo web host carry no `tasks` member and no `taskTail`. No new colours or icons.
 
 **One row, two places.** The Tasks tab and the `#/tasks` page draw the same row (`TaskRowView`) with the same Stop; the
 detail below is part of that row, so both have it. There is one row implementation. `#/tasks` stays the full page across
@@ -543,8 +545,8 @@ and in an ended result arrives faked; a read leaves `waiting`, the read mark, th
 were; the poll stops on close, on hide and on the task's end; no address opens a detail; gallery entries (the pill's
 states, a detail running, ended and absent); one e2e in `tests/e2e/chat-tasks.spec.mjs` (pill, overlay, detail with a
 fake `ml.sh` task's lines arriving). e4's rows: a page-sent `TASK_TAIL` from an approved and an unapproved origin and from a
-tab-hosted sender is refused; a hub or remote command cannot reach it; the web build has no `TASK_TAIL` and no pill; the
-mismatched triple; no side effect; a covered run's task follows the feed's privacy rule.
+tab-hosted sender is refused; a hub or remote command cannot reach it; the web bundle has no `TASK_TAIL` message and the hub client draws no
+pill; the mismatched triple; no side effect; a covered run's task follows the feed's privacy rule.
 
 **Not in this page.** The Python kernel's row and stopping the kernel (the async lane's step 5); the link text
 `prompts.ts` gives the model for a task; hub tasks; the task mark opening the summary's tasks tab (`SESSION_SUMMARY.md`,
