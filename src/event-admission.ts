@@ -45,20 +45,21 @@ export function withoutPageWhy<T>(ev: T): T {
 }
 
 /** A PAGE's event with what only the worker may write removed: the scrub's cuts (a step's `redactions` and
- *  `strippedInside`, a turn's `display.cuts`), a python_exec step's `edits` and a step's `views`. Only the worker's scrub
+ *  `strippedInside`, a turn's `display.cuts`), a python_exec step's `edits`, and a step's `views` and view copy. Only the worker's scrub
  *  says where it cut, and a view draws a pill there, so a page that could supply one could dress its own
  *  `[REDACTED:<NAME>]` as the extension's (SECRET_HANDLES.md, "Where the scrub cut"). Only the worker's close says what
  *  a cell changed, and the sidebar draws `edits` as the extension's diff of the person's own files, so a page that could
  *  supply one could dress its own diff as the extension's (FILE_ATTACHMENTS.md, "A cell's edits as diffs"). Only the
  *  worker's run host records a compiled view, and a page that could supply one could have its own text drawn with the
- *  copied-value mark (PROVENANCE_TEMPLATES.md, "State"). A copy when anything is removed; the event is untouched. */
+ *  copied-value mark (PROVENANCE_TEMPLATES.md, "State"); for the same reason only the worker's loop writes the copy a view
+ *  draws against (`viewCopy`, `viewCopyChars`). A copy when anything is removed; the event is untouched. */
 export function withoutPageCuts<T>(ev: T): T {
-    const e = ev as { redactions?: unknown; strippedInside?: unknown; edits?: unknown; views?: unknown; display?: unknown } | null;
+    const e = ev as { redactions?: unknown; strippedInside?: unknown; edits?: unknown; views?: unknown; viewCopy?: unknown; viewCopyChars?: unknown; display?: unknown } | null;
     if (!e || typeof e !== "object") return ev;
     const d = e.display as { cuts?: unknown } | null | undefined;
     const displayCut = !!d && typeof d === "object" && "cuts" in d;
-    if (!("redactions" in e) && !("strippedInside" in e) && !("edits" in e) && !("views" in e) && !displayCut) return ev;
-    const { redactions: _r, strippedInside: _s, edits: _e, views: _v, ...rest } = e;
+    if (!("redactions" in e) && !("strippedInside" in e) && !("edits" in e) && !("views" in e) && !("viewCopy" in e) && !("viewCopyChars" in e) && !displayCut) return ev;
+    const { redactions: _r, strippedInside: _s, edits: _e, views: _v, viewCopy: _vc, viewCopyChars: _vn, ...rest } = e;
     if (displayCut) { const { cuts: _c, ...dr } = d!; (rest as { display?: unknown }).display = dr; }
     return rest as T;
 }

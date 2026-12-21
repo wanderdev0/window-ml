@@ -18,6 +18,7 @@ import { subcallUsage } from "../bus";
 import type { MlApi, JsonSchema } from "../contract";
 import type { MlTool, ToolResult } from "../contract/contract-agent";
 import type { VisionMemory, RenderDescriptor } from "../contract/contract-render";
+import { UI_OUT_CAP } from "../contract/contract-chat";
 import { navTarget, errText, clipOut, askReaderNumCtx, jsonShape } from "../dom/dom";
 import { htmlToMarkdown } from "../dom/html-to-md";
 import { buildPythonTool } from "../python/python-tool";
@@ -421,7 +422,11 @@ export const fetchTool = function(this: MlApi): MlTool {
             const counted = keeps && !pipeStr && ctx?.mask ? await ctx.mask(body) : null;
             if (counted?.failed) return counted.text;
             const textValue = keeps ? await keep!(body, r.url, json ? { json } : undefined).catch(() => undefined) : undefined;
-            return { content: buildTool(clipOut(body, FETCH_PREVIEW_CHARS)), renderIn: inRender(), ...(textValue ? { textValue, textChars: counted ? counted.text.length : body.length, ...(json ? { textKind: "json" as const } : {}) } : {}), ...(took ? { scrubbed: took } : {}) };
+            // The body a `| view:` embed over this step draws against: the text the keep stored, which a view compiled over
+            // the pointer read, where the step's result opens with the "Fetched" line. Up to the panel's copy only; past it
+            // the length, for the embed's "too large" line. The loop's scrub crosses it as it crosses the Out render.
+            const viewCopy = textValue && json ? (body.length <= UI_OUT_CAP ? { viewCopy: body } : { viewCopyChars: body.length }) : {};
+            return { content: buildTool(clipOut(body, FETCH_PREVIEW_CHARS)), renderIn: inRender(), ...(textValue ? { textValue, textChars: counted ? counted.text.length : body.length, ...(json ? { textKind: "json" as const } : {}), ...viewCopy } : {}), ...(took ? { scrubbed: took } : {}) };
         },
     });
 };
