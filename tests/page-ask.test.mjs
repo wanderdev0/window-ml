@@ -238,6 +238,22 @@ test("a tool name, origin or descriptor holding a control, format or line-separa
     for (const ok of ["\u00a0", "\u00a1", " ", "~", "\u2027"]) assert.equal(typeof R.pageRuleSource({ consumer: "page", origin: ORIGIN, tool: `a${ok}b`, descriptor: DESC }), "string", JSON.stringify(ok));
 });
 
+test("a tool name holding a lone surrogate gets no source, no rule in the facts and no policy link", async () => {
+    const { R, S } = await load();
+    for (const name of ["\ud800", "a\udfffb"]) {
+        assert.equal(R.pageRuleSource({ consumer: "page", origin: ORIGIN, tool: name, descriptor: DESC }), null, JSON.stringify(name));
+        const f = await built({}, { tools: pageTools({ tools: [{ ...TOOL, name }] }), tool: name });
+        assert.equal(f.rule, undefined, `rule ${JSON.stringify(name)}`);
+        assert.equal(S.pageCardLines(f).find((l) => l.key === "link"), undefined, `link ${JSON.stringify(name)}`);
+    }
+});
+
+test("a rule of another consumer, with every other field valid, gives no route", async () => {
+    const { S } = await load();
+    assert.equal(S.newPolicyRouteOf({ rule: { consumer: "fetch", origin: ORIGIN, tool: "add_item", descriptor: DESC } }), undefined);
+    assert.equal(typeof S.newPolicyRouteOf({ rule: { consumer: "page", origin: ORIGIN, tool: "add_item", descriptor: DESC } })?.tab, "string", "control");
+});
+
 test("a name the link refuses still gets its card: every row draws, and only the link is absent", async () => {
     const { S } = await load();
     for (const name of ["a\nb", "a\u202eb", "a\u200bb", "a\u2028b"]) {
