@@ -126,6 +126,13 @@ test("a cut whole text that ends inside a line drops that line, and draws nothin
     assert.ok(renderFile("csv", { form: "whole text", text: "id,qty\na,1\nb,2", ext: "csv", cut: false }), "an uncut file with no final newline lost its last record");
 });
 
+test("a whole-text CSV with a record of another width past the sniffer's first lines draws nothing", () => {
+    const whole = (last) => renderFile("csv", { form: "whole text", text: ["id,p,q", ...Array.from({ length: 8 }, (_, i) => `r${i},a,b`), last].join("\n") + "\n", ext: "csv", cut: false });
+    assert.ok(whole("r9,a,b"), "ten even lines drew nothing");
+    assert.equal(whole("r9,a"), null, "a short record on line 10 was drawn");
+    assert.equal(whole("r9,a,b,c"), null, "a long record on line 10 was drawn");
+});
+
 // --- the head the close stores ---
 
 const side = (t) => (t === undefined ? { existed: false, size: 0 } : { existed: true, size: enc.encode(t).length, bytes: enc.encode(t) });
