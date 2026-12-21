@@ -678,7 +678,7 @@ PR conflicts and commenting on each PR that a push to main just broke; `tests.ym
 cannot detect its own absence. If `gh run list` shows nothing for a commit you pushed, suspect this first.
 
 **The `ci` skill (`.claude/skills/ci/SKILL.md`) is the playbook**: open the PR, watch it in the
-BACKGROUND (`gh pr checks --watch`, ~6 minutes for a full run, the slowest of the three e2e shards being the long pole), read only the failing steps
+BACKGROUND (`gh pr checks --watch`, ~10 minutes for a full run, the slowest of the four e2e shards being the long pole), read only the failing steps
 (`gh run view <id> --log-failed`), fix forward on the branch, and — importantly — the list of
 KNOWN-BAD failures that arrived from other branches, so a red check that is not yours is named in the PR
 body rather than chased or silently re-run.
