@@ -156,7 +156,7 @@ const GENRES = {
     chat: {
         about: "the chat page (src/chat/): store, hosts, view prefs, and the web bundle's no-chrome check",
         files: ["chat-core.test.mjs", "chat-restyle.test.mjs", "chat-web-bundle.test.mjs", "task-rows.test.mjs", "dock-layout.test.mjs", "local-host.test.mjs", "drafts.test.mjs", "session-groups.test.mjs", "native-bridge.test.mjs",
-            "chat-layout.test.mjs", "chat-meta.test.mjs", "chat-open-address.test.mjs", "chat-view-embed.test.mjs", "chat-waiting.test.mjs"],
+            "chat-layout.test.mjs", "chat-open-address.test.mjs", "chat-view-embed.test.mjs", "chat-waiting.test.mjs"],
     },
     // The hub is its own world — HPKE, certificates, sealed commands, the replay window — and thirteen files of it
     // sat in `core`, where "run the hub tests" meant running a hundred and twenty-three. Named for the same reason
