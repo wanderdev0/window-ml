@@ -7,7 +7,9 @@
 //   { content: "final answer text" }                        → a plain assistant reply (ends the run)
 //   { tool: "navigate", args: { url: "/step2" } }           → one tool call (the loop runs it, comes back)
 //   (reqBody) => oneOfTheAbove                               → reactive: inspect the conversation so far
-// (a function step is how the final answer can echo a value a REAL tool read from the page).
+//   async (reqBody) => oneOfTheAbove                         → the same, awaited: the reply is held until the promise settles
+// (a function step is how the final answer can echo a value a REAL tool read from the page, or how a spec
+// holds a reply until the page it is watching from is ready to see it).
 //
 // To run the harness against a REAL backend instead, point the extension at it (E2E_BACKEND) and skip
 // starting this — see tests/e2e/harness.mjs.
@@ -48,7 +50,7 @@ import { registerFake } from "./fake-log.mjs";
  * @property {string} [text] the text, for `think` / `answer`
  * @property {number} [ms] how long a `pause` holds the stream
  *
- * @typedef {FakeStep | ((req: any) => FakeStep)} StepOrFn
+ * @typedef {FakeStep | ((req: any) => FakeStep | Promise<FakeStep>)} StepOrFn
  */
 
 /** @typedef {import("node:http").ServerResponse} Res */
@@ -320,7 +322,7 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
             calls.push(body);
             callLog.push({ at, path, body, scriptIndex: idx < script.length ? idx : -1, side: false });
             let step = idx < script.length ? script[idx++] : { content: "" };
-            if (typeof step === "function") step = step(body) || { content: "" };
+            if (typeof step === "function") step = (await step(body)) || { content: "" };
             const choice = toChoice(step);
             const tc = choice.message.tool_calls;
             const whole = tc ? tc.map((c) => ({ function: { name: c.function.name, arguments: JSON.parse(c.function.arguments || "{}") } })) : null;
@@ -393,7 +395,7 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
             }
             callLog.push({ at, path, body, scriptIndex: idx < script.length ? idx : -1, side: false });
             let step = idx < script.length ? script[idx++] : { content: "" };
-            if (typeof step === "function") step = step(body) || { content: "" };
+            if (typeof step === "function") step = (await step(body)) || { content: "" };
             if (step.status && step.status !== 200) return json(res, step.status, { detail: step.detail || "scripted failure" });
             if (body.stream) return streamStep(res, step, body);
             return json(res, 200, {

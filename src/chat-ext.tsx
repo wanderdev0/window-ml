@@ -23,6 +23,7 @@ import { webPlatform, type ClientPlatform } from "./chat/platform";
 import { extensionPairing } from "./pairing/extension-pairing";
 import { SESSIONS_PORT } from "./session/session-server";
 import { installServices } from "./sidebar/services";
+import { askReloadCrashed } from "./sidebar/services-ext";
 import { applyCodePrefs, initThemeStyle } from "./sidebar/prefs";
 import { installMermaid } from "./mermaid/mermaid-client";
 import { installTooltipLayer } from "./sidebar/tooltip-layer";
@@ -188,6 +189,8 @@ installServices(hostServices(store, extensionPlatform, {
     scanTurn: (runtime, texts) => (localRuntimes.has(runtime) ? askScan(texts) : Promise.resolve(null)),
     // The background-task list (CHAT_PAGE.md, "Background tasks"): this browser's worker's task table, and Stop on a click.
     tasks: { runtime: THIS_BROWSER_RUNTIME, list: listTasks, cancel: cancelTask, tail: taskTail },
+    // The crash line's Reload: only this browser's worker holds the tab, and it serves the chat page as its tab's top document (sw-crash-reload.ts).
+    crashReload: { here: (runtime) => localRuntimes.has(runtime), send: askReloadCrashed },
     findSetting: (query) => { searchSettings(query); settingsTab.value = "extension"; mainView.value = "settings"; },
     // A `window-ml:` link sets this page's hash in place, which the router reads like any other address (LINKS.md).
     // The same address twice changes nothing, so it is read again by hand.
