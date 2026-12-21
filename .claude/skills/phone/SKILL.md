@@ -42,7 +42,7 @@ node scripts/ios.mjs launch
 ```
 
 **Nobody needs this script to put the app on a real phone.** CI packages every commit on main and re-points the
-`android-latest` release at it (`.github/workflows/tests.yml`, the `mobile-android` job), so the phone downloads
+`android-latest` release at it (`.github/workflows/tests.yml`, the `mobile-android-release` job), so the phone downloads
 `window-ml.apk` from that page itself. `install` is for a device you are DRIVING from here: an emulator, or a phone
 plugged in with USB debugging on.
 

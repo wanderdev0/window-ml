@@ -144,6 +144,10 @@ export const isBuiltinTool = (name: unknown): boolean => typeof name === "string
 /** A builtin's declaration, or undefined for a name that is not one (the site's own tool). */
 export const builtinTool = (name: string): BuiltinToolDecl | undefined => registry.get(name);
 
+/** Whether a tool's result is read from the page: a builtin of realm "page", or a name that is not a builtin (the
+ *  site's own tool, which runs in the page). Such a result takes the scrub's whitespace-tolerant match. */
+export const pageRealm = (name: unknown): boolean => !isBuiltinTool(name) || registry.get(name as string)!.realm === "page";
+
 /** Every builtin's declaration, in declaration order. */
 export const builtinTools = (): BuiltinToolDecl[] => [...registry.values()];
 
