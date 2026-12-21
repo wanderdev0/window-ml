@@ -88,6 +88,7 @@ const GENRES = {
     "function-surface": {
         about: "the function surface switch, the survey hints worded from a run's offer, and the tools a page offers a run",
         files: ["function-surface.test.mjs", "function-surface-dialect.test.mjs", "function-surface-runs.test.mjs", "page-offer-tools.test.mjs",
+            "page-ask.test.mjs", "page-card-args.test.mjs", "page-card-tree.test.mjs", "page-ask-guard.test.mjs",
             "survey-hints.test.mjs", "survey-hints-sites.test.mjs", "survey-hints-worker.test.mjs", "survey-hints-host.test.mjs"],
     },
     // The read-only exec dialect: the parser and mediated evaluator, and each member a survey may call for free
