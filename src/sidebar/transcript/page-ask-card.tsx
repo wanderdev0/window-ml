@@ -23,15 +23,15 @@ const argsLang = (text: string): "json" | "text" => { try { JSON.parse(text); re
 const ArgsBlock = ({ text = "" }: { text?: string }) => <div class="page-ask-json"><CodeBlock text={text} lang={argsLang(text)} lineNumbers={codeLineNumbers.value} /></div>;
 
 /**
- * What the card remembers of a press, per ask: the answer button the last pointer press began on, and whether the card's layout
- * has moved (the view toggle, a show-all) since that press began. Read by the card's answers ({@link pageAskGuard}); an entry
- * goes when its card does.
+ * What the card remembers of a press, per ask: the answer button the last pointer press began on. A layout move (the view toggle, a
+ * show-all) forgets it, so a press begun before the move answers nothing. Read by the card's answers ({@link pageAskGuard}); an
+ * entry goes when its card does.
  */
-interface PagePress { began?: Element; moved: boolean }
-export const pageAskPresses = new Map<string, PagePress>();   // state: ui — per waiting page ask: where the last press began and whether the layout moved since; removed when the card unmounts
+interface PagePress { began?: Element }
+export const pageAskPresses = new Map<string, PagePress>();   // state: ui — per waiting page ask: where the last press began (forgotten when the layout moves); removed when the card unmounts
 
 /** The layout of ask `id`'s card moved: a press that began before it answers nothing, and nor does one begun on anything but an answer button. */
-export const pageAskMoved = (id: string): void => { pageAskPresses.set(id, { moved: true }); };
+export const pageAskMoved = (id: string): void => { pageAskPresses.set(id, {}); };
 
 /**
  * The gate on the page ask's answers (`ApprovalRow`'s `guard`): a POINTER press answers only when it began on the very button it
@@ -40,14 +40,14 @@ export const pageAskMoved = (id: string): void => { pageAskPresses.set(id, { mov
  * @param id the ask
  */
 export const pageAskGuard = (id: string): { down: (e: PointerEvent) => void; ok: (e: MouseEvent) => boolean } => ({
-    down: (e) => { pageAskPresses.set(id, { began: e.currentTarget as Element, moved: false }); },
+    down: (e) => { pageAskPresses.set(id, { began: e.currentTarget as Element }); },
     ok: (e) => {
         const press = pageAskPresses.get(id);
         if (e.detail === 0) { pageAskPresses.delete(id); return true; }
         if (!press) return false;
         const began = press.began;
         press.began = undefined;
-        return !press.moved && began === e.currentTarget;
+        return began !== undefined && began === e.currentTarget;
     },
 });
 

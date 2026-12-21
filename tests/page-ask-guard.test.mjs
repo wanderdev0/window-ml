@@ -112,6 +112,18 @@ test("a fresh press on Approve answers, and on Deny; one begun after the layout 
     });
 });
 
+test("a press must end on the button it began on: begun on Deny, released on Approve, answers nothing, and a later click on Deny with no new press answers nothing either", async () => {
+    await withCard(SMALL, async ({ card, answers }) => {
+        down(deny(card)); click(approve(card));
+        click(deny(card));
+        // A fresh press on Approve is the first answer, so neither click above answered.
+        down(approve(card)); click(approve(card));
+        await until(() => answers.length >= 1, "the fresh press's answer");
+        assert.equal(answers.length, 1);
+        assert.equal(answers[0][2], true);
+    });
+});
+
 // --- show-all moves the layout too ---
 
 const CUT = { keys: Array.from({ length: 900 }, (_, i) => ({ i, name: `item ${i}` })) };
