@@ -229,6 +229,12 @@ settings that enforce them). A review commit carries `Prompt-Review: <date>`; up
 **RULE — a complex analysis worth keeping, or a measurement a decision rests on, goes in a notebook, not in a
 reply:** `notebooks/<topic>/`, run with `node scripts/nb.mjs`. `docs/dev/notebooks.md`; the `notebooks` skill.
 
+**RULE — hand mechanical work to a smaller model when your harness can** (a subagent on a model known to be good at
+mechanical implementation: in Claude Code, Sonnet): UI changes, test rows, mechanical refactors, screenshot loops.
+Do it at the start of the task, to save your context. Keep security, the `exec` dialect, red-team tests, specs and
+model-read text yourself. Steer it and check what it touched, that the tests ran and the rules above; do not
+code-review its diff in full: the PR's reviewer gives it its one full review.
+
 **RULE — never pad model-facing text for alignment.** A model pays for every space; assert no run of two spaces
 (`tests/token-pipe.test.mjs`). Human-facing surfaces align freely.
 
