@@ -22,6 +22,7 @@ const { HANDLE_MAP, PAGE_STARTED_TYPES } = await import("../src/page-relay.ts");
 const { builtinTools } = await import("../src/tools/tool-registry.ts");
 const { THUMB_SOURCE_MAX } = await import("../src/session/files-thumb-serve.ts");
 const { FILE_PREVIEW_MAX } = await import("../src/session/session-host.ts");
+const { PREVIEW_SENTENCE } = await import("../src/session/files-preview.ts");
 
 const T = { timeout: 30000 };
 const PAGE = { url: "chrome-extension://test/chat.html" };
@@ -527,6 +528,35 @@ test("RED TEAM (panel mounts): a file over the bound reads no bytes (`EFBIG`)", 
     }
     await thumb(w, w.hash, token, "ok.png");
     assert.ok(w.host.bytesReturned("ok.png") > 0, "control: a small file is read");
+});
+
+// --- R9 extension: a file over the host's fetch cap previews no byte and answers invalid with PREVIEW_SENTENCE.tooLarge ---
+
+test("RED TEAM (mount preview): a file over the host's fetch cap previews no byte and answers invalid with PREVIEW_SENTENCE.tooLarge", T, async () => {
+    // The host's own fetch cap (window-ml-host PROTOCOL.md, `fetch`; the host refuses any cap above it): no constant in
+    // this repo mirrors it.
+    const HOST_FETCH_CAP = 64 * 1024 * 1024;
+    const size = HOST_FETCH_CAP + 1;
+    const w = await world({
+        entries: [
+            { path: "huge.txt", kind: "file", size },
+            { path: "ok.txt", kind: "file", data: Buffer.from("fine") },
+        ],
+    });
+    const token = await tokenOf(w, w.hash, 1);
+    assert.equal((await list(w, w.hash, token, "")).ok, true, "control: the root lists");
+    const r = await preview(w, w.hash, token, "huge.txt", FILE_PREVIEW_MAX);
+    assert.equal(r.ok, false, `preview over the host's fetch cap: ${JSON.stringify(r)}`);
+    assert.equal(r.error?.code, "invalid", JSON.stringify(r));
+    assert.equal(r.error?.message, PREVIEW_SENTENCE.tooLarge, JSON.stringify(r));
+    assert.ok(w.host.calls.some((c) => c.call === "stat" && c.args.path === "huge.txt"), "control: the host was asked stat");
+    assert.equal(w.host.calls.filter((c) => c.call === "fetch" && c.args.path === "huge.txt").length, 0, `the host was asked fetch for a file over its cap: ${JSON.stringify(w.host.calls.filter((c) => c.call === "fetch"))}`);
+    assert.equal(w.host.bytesReturned("huge.txt"), 0, "bytes came back for a file over the host's fetch cap");
+    const text = JSON.stringify(r);
+    for (const [what, bad] of [["the path", "huge.txt"], ["the root", "/w/"], ["the size", String(size)]]) assert.equal(text.includes(bad), false, `the answer carries ${what}: ${text}`);
+    assert.equal(/\d/.test(text), false, `the answer carries a figure: ${text}`);
+    const ok = await preview(w, w.hash, token, "ok.txt", FILE_PREVIEW_MAX);
+    assert.equal(ok.ok, true, `control: a small file previews: ${JSON.stringify(ok)}`);
 });
 
 // --- R10: a hub client asking a mount's thumbnail or preview gets `unsupported`, and its listing carries no `detail` ---
