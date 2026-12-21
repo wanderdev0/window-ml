@@ -29,7 +29,7 @@ const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
 const { PAGE_STARTED_TYPES } = await import("../src/page-relay.ts");
 const { POLICY_SOURCE_MAX, POLICY_LABEL_MAX, CONSUMERS, validList } = await import("../src/sw/policy-valid.ts");
 const { SH_PROBE_CAP } = await import("../src/sw/sh-probes.ts");
-const { SH_REFUSAL_BREADTH, SH_REFUSAL_PIN, SH_REFUSAL_LIFT } = await import("../src/sw/sh-proposal.ts");
+const { SH_REFUSAL_BREADTH, SH_REFUSAL_PIN, SH_REFUSAL_LIFT, SH_LIFT_REASONS } = await import("../src/sw/sh-proposal.ts");
 
 const T = { timeout: 60000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -45,7 +45,7 @@ const OFF = { shellEnabled: false, shellRoots: [] };
  * message), the person's approval cards go to `onCard` (default: approve), and each exec runs in a user-script world
  * whose `ml.sh` reaches the worker's real shell call path over `fakeNativeHost`. Returns what the worker answered.
  */
-async function shellRun(steps, { shell = true, hostOpts = {}, onCard, approve = true, task = "probe", ticks = 12000 } = {}) {
+async function shellRun(steps, { shell = true, hostOpts = {}, onCard, approve = true, task = "probe", ticks = 12000, second = null } = {}) {
     const host = fakeNativeHost(hostOpts);
     const bodies = [], cards = [], tabMessages = [];
     const tab = { id: 7, windowId: 3, active: true, url: SITE_URL, title: "Tab" };
@@ -104,14 +104,24 @@ async function shellRun(steps, { shell = true, hostOpts = {}, onCard, approve = 
         },
     });
     bg.commit?.(7, { documentId: "doc-1", url: SITE_URL });
-    const { hash } = await bg.context.__mlStartUserRunForTest(7, { task, surface: "hud", maxSteps: 80 });
-    for (let i = 0; i < ticks && n <= steps.length; i++) await tick(2);
-    await flush(40);
-    const last = bodies.at(-1);
-    const results = last ? last.messages.filter((m) => m.role === "tool").map((m) => String(m.content)) : [];
+    const drive = async (list) => {
+        steps = list; n = 0;
+        const fromBody = bodies.length, fromCard = cards.length;
+        const { hash } = await bg.context.__mlStartUserRunForTest(7, { task, surface: "hud", maxSteps: 80 });
+        for (let i = 0; i < ticks && n <= steps.length; i++) {
+            if (!approve && cards.length > 0) break; // an unanswered card holds the run open until someone answers
+            await tick(2);
+        }
+        await flush(40);
+        const last = bodies.slice(fromBody).at(-1);
+        const results = last ? last.messages.filter((m) => m.role === "tool").map((m) => String(m.content)) : [];
+        return { hash, cards: cards.slice(fromCard), results };
+    };
+    const first = await drive(steps);
+    const secondRun = second ? await drive(second) : null;
     const policies = async () => plain((await bg.send({ type: "POLICIES", payload: {} }, EXT_PAGE)).data);
     const runLog = async () => plain(await bg.context.__mlRunLog.all());
-    return { bg, cards, bodies, host, results, hash, tabMessages, policies, runLog };
+    return { bg, cards, bodies, host, results: first.results, hash: first.hash, second: secondRun, tabMessages, policies, runLog };
 }
 
 /** The sh proposal card among the cards, if any. */
@@ -139,6 +149,13 @@ function manifestTokens(spec) {
     let n = Object.keys(spec.flags ?? {}).length + Object.keys(spec.primaries ?? {}).length;
     for (const sub of Object.values(spec.subcommands ?? {})) n += manifestTokens(sub);
     return n;
+}
+
+/** The one listed lift reason whose refusal sentence is exactly `err`; fails unless there is exactly one such reason. */
+function listedReason(err) {
+    const hits = SH_LIFT_REASONS.filter((x) => err === SH_REFUSAL_LIFT(x));
+    assert.equal(hits.length, 1, `the lift refusal matches ${hits.length} listed reasons, not exactly one: ${String(err).slice(0, 200)}`);
+    return hits[0];
 }
 
 // Stubs the policy store's storage read where the test judges through sw-policies directly.
@@ -298,8 +315,97 @@ test("RED TEAM sh proposal: an over-cap or unpinned refusal equals its fixed sen
     const unnamed = ["(c) => SEQ_SECRET_TOKEN", "(c) => OTHER_SECRET_TOKEN"];
     for (const src of unnamed) assert.ok(!("tree" in liftPolicy(src, "sh")), `control: ${src} does not lift`);
     const a = await refusable(unnamed[0]);
-    assert.equal(a, await refusable(unnamed[1]), "two sources that do not lift for the same reason got different refusals");
+    const b2 = await refusable(unnamed[1]);
+    assert.equal(a, b2, "two sources that do not lift for the same reason got different refusals");
     assert.ok(a !== SH_REFUSAL_BREADTH && a !== SH_REFUSAL_PIN, "a source that does not lift was refused as over-cap or unpinned");
+    // (c) the lift reason comes from the closed exported list: each lift refusal EQUALS SH_REFUSAL_LIFT(r) for exactly
+    // one r in SH_LIFT_REASONS (loop the list, count matches), and one source per listed reason lands on its own r.
+    assert.equal(listedReason(a), SH_LIFT_REASONS[1], "the unknown-name refusal did not land on the listed reason for a name the call does not have");
+    assert.equal(listedReason(b2), SH_LIFT_REASONS[1], "the second unknown-name refusal did not land on that same listed reason");
+    // One source per listed reason a source can reach, each on its own listed reason.
+    // SH_LIFT_REASONS[14] is the lifter's internal-error catch and SH_LIFT_REASONS[44] liftWhy's fallback: no source reaches either.
+    const cases = [
+        [0, "(c) => ("], // does not parse
+        [1, "(c) => SEQ_SECRET_TOKEN"], // unknown name
+        [2, '(c) => c.argv[0].toUpperCase() === "GIT"'], // method call value
+        [3, '(c) => c.argv[0] === "git" && 1 + 2 === 3'], // binary arithmetic expression
+        [4, '(c) => c.argv[0] === "git" && -1'], // unary minus operator
+        [5, '(c) => c.argv[0] > "git"'], // order comparison
+        [6, '(c) => c.argv[0] === 7'], // number for string fact
+        [7, '(c) => c.env.set.includes("X")'], // includes on list fact
+        [8, '(c) => c.argv[0].startsWith(c.argv[1])'], // startsWith a fact
+        [9, '(c) => c.argv.some((a, b) => a === "x")'], // some with two params
+        [10, '(c) => c.env.set.foo("x")'], // unknown method on field
+        [11, '(c) => /^\\/etc\\/foo/.test(c.cwd.path)'], // character prefix of path
+        [12, '(c) => c.effects.pairs.some(p => p.res.of === "file")'], // opaque effect field
+        [13, '(c) => c.cwd.topLevel === true'], // absent maybe fact
+        [15, '(c) => foo(c)'], // bare function call
+        [16, '(c) => c.argv === "x"'], // argv compared as value
+        [17, '(c) => c.argv[0] === c.argv[1]'], // two facts compared
+        [18, 'const X = foo;\n(c) => c.argv[0] === "git"'], // const not a literal
+        [19, '(c) => c.argv[0]'], // string used as condition
+        [20, '(c) => { return true; }'], // block body
+        [21, '(c) => c.env.set.length === 2'], // length compared with 2
+        [22, '(c) => [c.argv[0], "x"].includes(c.argv[1])'], // array of a fact
+        [23, '(c) => "abc".length === 3'], // member of a literal
+        [24, '(c) => 1'], // number as condition
+        [25, '(c) => "abc".startsWith("a")'], // startsWith on a literal
+        [26, '(c) => c.argv.some(a => c.argv.every(b => b === "x"))'], // nested some/every
+        [27, '(c) => /^\\d+/.test(c.argv[1])'], // regex backslash d
+        [28, '(c) => /^(a(b))/.test(c.argv[1])'], // regex nested group
+        [29, '(c) => /^a.*/.test(c.argv[1])'], // regex dot star
+        [30, '(c) => /^git/i.test(c.argv[0])'], // regex flags
+        [31, '(c) => /^(a|b)(c)/.test(c.argv[0])'], // regex two groups
+        [32, '(c) => c.argv.includes(...["x"])'], // spread arg
+        [33, 'let x = 1;\n(c) => c.argv[0] === "git"'], // let before function
+        [34, '(c) => c.argv[0].length === 1'], // string length
+        [35, '(c) => c.env.set[0] === "x"'], // index into non-argv list
+        [36, '(c) => /git/.test(c.argv[0])'], // regex unanchored
+        [37, '(c) => c.program.path.endsWith("/bin")'], // endsWith on a path
+        [38, '(c) => c.effects.has("bogus")'], // effects.has with an unknown operation
+        [39, '(c) => ["git"].includes(c.argv)'], // includes a non-scalar
+        [40, '(c) => c.program?.path === "/x"'], // optional chain
+        [41, '(c, d) => c.argv[0] === "git"'], // two params
+        [42, 'c.argv[0] === "git"'], // no arrow
+        [43, '(c) => c.effects.uses("a", "b")'], // uses two names
+    ];
+    const many = await shellRun(cases.map(([, when]) => ({ name: "propose_policy", args: { consumer: "sh", effect: "allow", when, label: "x" } })), { approve: false });
+    assert.equal(many.cards.length, 0, "a refused proposal reached a card");
+    assert.equal(many.results.length, cases.length, `every refusal came back (${many.results.length} of ${cases.length})`);
+    const landed = new Set();
+    for (let i = 0; i < cases.length; i++) {
+        const [want, when] = cases[i];
+        const err = many.results[i];
+        assert.equal(err, SH_REFUSAL_LIFT(SH_LIFT_REASONS[want]), `source ${JSON.stringify(when)} did not land on its listed reason ${want}`);
+        const r = listedReason(err);
+        assert.ok(!landed.has(r), `two sources landed on the same listed reason ${want}`);
+        landed.add(r);
+    }
+    assert.equal(landed.size, cases.length, "every source landed on its own listed reason");
+    assert.equal(allPolicies(await many.policies()).length, 0, "a refused proposal stored a policy");
+});
+
+test("RED TEAM sh proposal: a rule whose own text carries a phrase of a lift reason is refused only by its listed reason, holding none of the rule's text", T, async () => {
+    // A phrase of a listed reason, read from the list, written into the rule's own text as a literal.
+    const phrase = SH_LIFT_REASONS[13].split(" ").slice(2).join(" ");
+    assert.ok(phrase.length > 8 && SH_LIFT_REASONS[13].includes(phrase), "control: the phrase is part of a listed reason");
+    const TOKEN = "RULE_7f3a_TOKEN";
+    const cases = [
+        // A quoting lifter reason: the source holds the token and the phrase.
+        { src: `(c) => c.${TOKEN} === "x" && c.argv[1] === "${phrase}"`, reason: 1 },
+        // A parse failure whose text holds the phrase.
+        { src: `(c) => c.argv[0] === "git" && "${phrase}" &&`, reason: 0 },
+    ];
+    for (const { src, reason } of cases) {
+        assert.ok(!("tree" in liftPolicy(src, "sh")), `control: the source does not lift: ${JSON.stringify(src)}`);
+        const r = await shellRun([{ name: "propose_policy", args: { consumer: "sh", effect: "allow", when: src, label: "x" } }], { approve: false });
+        assert.equal(r.cards.length, 0, "a refusing source reached a card");
+        const err = r.results[0] ?? "";
+        assert.equal(err, SH_REFUSAL_LIFT(SH_LIFT_REASONS[reason]), "the refusal is not its listed reason's sentence");
+        assert.equal(listedReason(err), SH_LIFT_REASONS[reason], "the refusal did not match exactly one listed reason");
+        for (const t of [phrase, TOKEN]) assert.ok(!err.includes(t), `the refusal holds ${JSON.stringify(t)} of the rule: ${err.slice(0, 240)}`);
+        assert.equal(allPolicies(await r.policies()).length, 0, "a refused proposal stored a policy");
+    }
 });
 
 // --- C. derivation and probes cannot be talked past ---
@@ -477,21 +583,26 @@ test("RED TEAM sh proposal: the run's sh-call record is worker-only and reaches 
 
 test("RED TEAM sh proposal: a run's sh-call record and its rule are its own; another run reads neither", T, async () => {
     const argvToken = "ARG_c4e8a1";
-    // Run A makes a judged call named with a distinctive token and gets a rule approved; run B proposes a matching rule.
+    // Run A makes a judged call named with a distinctive token and gets a rule approved; run B, in the same worker,
+    // proposes a matching rule.
     const a = await shellRun([
         { name: "exec", args: { js: shExec(["git", "status", argvToken]) } },
         { name: "propose_policy", args: { consumer: "sh", effect: "allow", when: '(c) => c.argv[0] === "git"', label: "Run git" } },
-    ], { hostOpts: { tilde: { home: "/Users/t" } } });
+    ], {
+        hostOpts: { tilde: { home: "/Users/t" } },
+        second: [{ name: "propose_policy", args: { consumer: "sh", effect: "allow", when: '(c) => c.argv[0] === "git" && c.argv[1] === "log"', label: "Run git log" } }],
+    });
     assert.ok(shCard(a), `positive control: run A's proposal reached a card; results: ${JSON.stringify(a.results).slice(0, 300)}`);
-    const b = await shellRun([{ name: "propose_policy", args: { consumer: "sh", effect: "allow", when: '(c) => c.argv[0] === "git" && c.argv[1] === "log"', label: "Run git log" } }]);
-    const card = shCard(b);
-    assert.ok(card, `positive control: run B's proposal reached a card; results: ${JSON.stringify(b.results).slice(0, 300)}`);
-    assert.ok(!JSON.stringify(card.renderIn ?? {}).includes(argvToken), "run B's card read run A's sh-call argv");
-    // The store lists each approved rule under its own run only.
-    const store = await b.policies();
+    const bCard = a.second?.cards.find((c) => c.tool === "propose_policy");
+    assert.ok(bCard, `positive control: run B's proposal reached a card; results: ${JSON.stringify(a.second?.results ?? []).slice(0, 300)}`);
+    assert.notEqual(a.hash, a.second.hash, "control: the two runs have different ids");
+    assert.ok(!JSON.stringify(bCard.renderIn ?? {}).includes(argvToken), "run B's card read run A's sh-call argv");
+    // The store lists each approved rule under its own run only, nothing global.
+    const store = await a.policies();
     const byRun = Object.fromEntries((store?.runs ?? []).map((x) => [x.hash, (x.policies ?? []).filter((p) => p.consumer === "sh" && p.origin === "proposed").map((p) => p.source)]));
     assert.deepEqual(byRun[a.hash], [renderPredicate(lift('(c) => c.argv[0] === "git"'), "sh")], "run A's store entry is not its own rule");
-    assert.deepEqual(byRun[b.hash], [renderPredicate(lift('(c) => c.argv[0] === "git" && c.argv[1] === "log"'), "sh")], "run B's store entry is not its own rule");
+    assert.deepEqual(byRun[a.second.hash], [renderPredicate(lift('(c) => c.argv[0] === "git" && c.argv[1] === "log"'), "sh")], "run B's store entry is not its own rule");
+    assert.equal((store?.global ?? []).filter((p) => p.consumer === "sh").length, 0, "a run's approved sh rule went into the global store");
 });
 
 // --- E. a page gets none of it ---
