@@ -4838,6 +4838,138 @@ test("the layout follows a live change of the window and of the primary pointer,
     await page.close();
 });
 
+// --- compact: the back arrow opens the session list over the chat; it never navigates ---
+
+const drawerOf = (page) => page.getByRole("dialog", { name: "Sessions" });
+const arrowOf = (page) => page.locator(".chat-head .chat-sheet-back");
+
+test("compact: a session opened from Settings has an arrow that shows the sessions over it, and never lands on Settings", async () => {
+    // THE CAUSE: opening a session from Settings -> Runtimes -> Storage pushes `#/s/<key>` ON TOP of `#/settings/runtimes`, and the
+    // arrow called `history.back()` whenever the page itself had pushed that entry, which returns to the page BEFORE the session.
+    const { page, errors } = await open(SPLIT, "#/settings/runtimes");
+    await page.getByRole("button", { name: /^Open KV cache size at 32k/ }).click();
+    await expect(page).toHaveURL(/#\/s\/laptop%3A7b21d4e8$/);
+    const entries = await page.evaluate(() => history.length);
+    await arrowOf(page).click();
+    await expect(drawerOf(page)).toBeVisible();
+    await expect(page).toHaveURL(/#\/s\/laptop%3A7b21d4e8$/);
+    await expect(page.locator(".chat-sheet-title")).toHaveCount(0);
+    expect(await page.evaluate(() => history.length), "the arrow added no history entry").toBe(entries);
+    // The scrim closes it, and the session is still the page.
+    await page.mouse.click(SPLIT.width - 6, 300);
+    await expect(drawerOf(page)).toHaveCount(0);
+    await expect(page.locator(".chat-main")).toHaveAttribute("data-session", CHAT);
+    expect(await page.evaluate(() => location.hash)).toBe(`#/s/${encodeURIComponent(CHAT)}`);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("compact: the arrow is 'Show sessions', opens a drawer of min(320px, 85vw) with focus inside, and Escape returns focus to the arrow", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`);
+    const arrow = arrowOf(page);
+    await expect(arrow).toHaveAccessibleName("Show sessions");
+    await expect(arrow).toHaveAttribute("aria-expanded", "false");
+    const hash = await page.evaluate(() => location.hash), entries = await page.evaluate(() => history.length);
+    await arrow.click();
+    const drawer = drawerOf(page);
+    await expect(drawer).toBeVisible();
+    await expect(arrow).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => drawer.evaluate((el) => Math.round(el.getBoundingClientRect().width)), "the slide has finished").toBe(320);
+    // It slides in from the left over the chat; a scrim covers the rest of the window.
+    await expect.poll(() => drawer.evaluate((el) => Math.round(el.getBoundingClientRect().left)), "the slide has finished").toBe(0);
+    const geo = await page.evaluate(() => {
+        const d = document.querySelector(".chat-drawer").getBoundingClientRect(), sc = document.querySelector(".chat-scrim").getBoundingClientRect();
+        return { left: d.left, top: d.top, bottom: d.bottom, h: innerHeight, scrimW: sc.width, scrimH: sc.height, w: innerWidth };
+    });
+    expect(geo.left).toBe(0); expect(geo.top).toBe(0); expect(geo.bottom).toBe(geo.h);
+    expect(geo.scrimW).toBe(geo.w); expect(geo.scrimH).toBe(geo.h);
+    expect(await drawer.evaluate((el) => el.contains(document.activeElement)), "focus moved into the list").toBe(true);
+    // Tab stays in the list.
+    for (let i = 0; i < 40; i++) await page.keyboard.press("Tab");
+    expect(await drawer.evaluate((el) => el.contains(document.activeElement)), "Tab cycled inside the drawer").toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveCount(0);
+    await expect(arrow).toBeFocused();
+    expect(await page.evaluate(() => location.hash)).toBe(hash);
+    expect(await page.evaluate(() => history.length)).toBe(entries);
+    // The arrow again closes it: it is covered by the drawer, so the click is dispatched to it directly.
+    await arrow.click();
+    await expect(drawer).toBeVisible();
+    await arrow.dispatchEvent("click");
+    await expect(drawer).toHaveCount(0);
+    // A narrower window: 85vw wins over 320.
+    await page.setViewportSize({ width: 340, height: 700 });
+    await arrow.click();
+    await expect.poll(() => drawer.evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(Math.round(340 * 0.85));
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("compact: picking a session in the drawer opens it and closes the drawer, with no new history of the arrow's own", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`);
+    await arrowOf(page).click();
+    await expect(drawerOf(page)).toBeVisible();
+    await drawerOf(page).locator(`.chat-row[data-session="${WAITING}"]`).last().click();
+    await expect(drawerOf(page)).toHaveCount(0);
+    await expect(page.locator(".chat-main")).toHaveAttribute("data-session", WAITING);
+    await expect(page).toHaveURL(/#\/s\/laptop%3A3f9a0c21$/);
+    // The row of the session already open also closes it.
+    await arrowOf(page).click();
+    await drawerOf(page).locator(`.chat-row[data-session="${WAITING}"]`).last().click();
+    await expect(drawerOf(page)).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("compact, UPGRADE: a list the old code saved as hidden stays a closed drawer, opening it writes nothing, and widening shows the saved choice", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`, { "view.list": false });
+    const saved = () => page.evaluate(() => localStorage.getItem("wml-chat:view.list"));
+    expect(await saved()).toBe("false");
+    await expect(drawerOf(page)).toHaveCount(0);
+    await arrowOf(page).click();
+    await expect(drawerOf(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawerOf(page)).toHaveCount(0);
+    expect(await saved(), "opening and closing the drawer never writes the list's saved state").toBe("false");
+    await page.setViewportSize(DESKTOP);
+    await expect(page.locator(".chat")).toHaveClass(/list-hidden/);
+    await expect(page.locator(".chat-rail")).toBeVisible();
+    // And a list saved as OPEN is a closed drawer too, then the list beside the chat when wide.
+    const other = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`, { "view.list": true });
+    await expect(drawerOf(other.page)).toHaveCount(0);
+    await other.page.setViewportSize(DESKTOP);
+    await expect(other.page.locator(".chat")).not.toHaveClass(/list-hidden/);
+    await expect(other.page.locator(".chat-list")).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close(); await other.page.close();
+});
+
+test("compact, reduced motion: the drawer is in place at once, and nothing animates", async () => {
+    const ctx = await browser.newContext({ viewport: SPLIT, reducedMotion: "reduce" });
+    const page = await ctx.newPage();
+    await page.goto(server.url + `#/s/${encodeURIComponent(CHAT)}`);
+    await page.locator(".chat").waitFor();
+    await arrowOf(page).click();
+    const drawer = drawerOf(page);
+    await expect(drawer).toBeVisible();
+    const state = await drawer.evaluate((el) => ({ left: el.getBoundingClientRect().left, running: el.getAnimations({ subtree: false }).length, scrim: document.querySelector(".chat-scrim").getAnimations().length }));
+    expect(state).toEqual({ left: 0, running: 0, scrim: 0 });
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveCount(0);
+    await ctx.close();
+});
+
+test("phone (touch): the arrow is still 'Back to sessions' and there is no drawer @mobile", async () => {
+    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, null, true);
+    await expect(page.getByRole("button", { name: "Back to sessions" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Show sessions" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Back to sessions" }).click();
+    await expect(page.locator(".chat-list")).toBeVisible();
+    await expect(drawerOf(page)).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- drafts: what was typed survives the renderer crashing ---
 
 test("what was typed, and a send still unanswered, come back after the tab's renderer crashes", async () => {

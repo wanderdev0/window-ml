@@ -48,6 +48,25 @@ html, body, #root { height: 100%; }
 .chat-list, .chat-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .chat-list { border-right: 1px solid var(--border); background: var(--bg); }
 .chat.narrow .chat-list { border-right: none; }
+/* THE SESSION DRAWER (sessions-drawer.tsx, compact only): the list over the open chat, from the left, with a scrim behind
+   it. Absolute inside `.chat`, so it takes no grid cell. Above the docks (30) and below every menu (40+). It clears the
+   status bar like every header does. No slide under reduced motion. */
+.chat-drawer-layer { position: absolute; inset: 0; z-index: 35; }
+.chat-scrim { position: absolute; inset: 0; background: rgb(0 0 0 / .4); animation: chat-scrim-in .2s ease both; }
+.chat-drawer { position: absolute; top: 0; bottom: 0; left: 0; width: min(320px, 85vw); display: flex; flex-direction: column;
+    padding-top: env(safe-area-inset-top); background: var(--bg); border-right: 1px solid var(--border); box-shadow: 4px 0 24px rgb(0 0 0 / .25);
+    animation: chat-drawer-in .2s cubic-bezier(.2, .7, .3, 1) both; }
+.chat-drawer > .chat-list { flex: 1 1 auto; width: 100%; min-height: 0; border-right: none; }
+.chat-drawer-layer.closing .chat-scrim { animation: chat-scrim-out .2s ease both; }
+.chat-drawer-layer.closing .chat-drawer { animation: chat-drawer-out .2s ease both; }
+@keyframes chat-scrim-in { from { opacity: 0; } }
+@keyframes chat-scrim-out { to { opacity: 0; } }
+@keyframes chat-drawer-in { from { transform: translateX(-100%); } }
+@keyframes chat-drawer-out { to { transform: translateX(-100%); } }
+@media (prefers-reduced-motion: reduce) {
+    .chat-scrim, .chat-drawer { animation: none; }
+    .chat-drawer-layer.closing { display: none; }
+}
 .chat-pick { margin: auto; }
 
 /* A runtime's heading in the list: a dot for reachable, its name, and what this device may do there. */
