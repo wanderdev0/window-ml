@@ -13,6 +13,7 @@ import type { SessionStreamMessage } from "../../session/session-host";
 import { FrameTooLarge } from "../client";
 import { fitEvent, hubEventBudget } from "../../session/fit-event";
 import { withoutStepEdits } from "../../session/step-edits";
+import { withHubPageAsks } from "../../page-ask";
 import { encodeStreamFrame, eventsChannel, grantees, indexChannel, indexKeysChannel, keysChannel, type Grantee } from "./session-relay";
 
 /** What the publisher needs from a hub connection: to publish a sealed payload on a channel. */
@@ -96,7 +97,7 @@ export class SessionPublisher {
             const limit = this.hub.maxPayloadBytes ?? 0;
             let m = message;
             // A step's `edits` (the person's diff rows) never cross to a hub: stripped from a copy, whatever the limit.
-            if (m.type === "event") m = { ...m, event: withoutStepEdits(m.event) };
+            if (m.type === "event") m = { ...m, event: withHubPageAsks(withoutStepEdits(m.event)) };   // a page ask crosses as the origin, the tool, the faked arguments and the secrets' names only
             // Fitted on the WIRE only: the caller's event, and so the store's, is never changed (fit-event.ts).
             if (limit > 0 && m.type === "event") {
                 const event = fitEvent(m.event, hubEventBudget(limit));

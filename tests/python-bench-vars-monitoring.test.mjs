@@ -102,8 +102,8 @@ function timedList(body, name = "v", count = 1) {
 }
 
 test("a repr that swallows its deadline in a loop gets the grace before it is raised in again", { skip, timeout: 180000 }, () => {
-    // The loop is in a method it calls, so the except is in the caller's frame: a stop raised at a loop jump skips the handlers
-    // of the jump's own frame in this core (CPython gh-152375, python-bench-values.test.mjs), not its caller's.
+    // The loop is in a method it calls, so the except is in the caller's frame. A stop raised at a loop jump skipped the handlers
+    // of the jump's own frame on a core without the fix for CPython gh-152375 (python-bench-values.test.mjs); a caller's ran on either.
     const { v, ms, marks } = timedList("    @staticmethod\n    def spin():\n        while True: pass\n    def __repr__(self):\n        t0 = time.perf_counter()\n        for _ in range(2):\n            try:\n                self.spin()\n            except BaseException: marks.append((time.perf_counter() - t0) * 1000)\n        return 'drawn'");
     assert.equal(v.v00.repr, PY_VAR_REPR_FAILED, "its deadline fired");
     assert.equal(marks.length, 2, "positive control: both loops were raised out of: " + JSON.stringify(marks));

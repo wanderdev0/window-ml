@@ -335,6 +335,24 @@ test("the JSON export of an exec step whose view draws from its Out copy keeps t
     assert.equal(out.session.steps[0].result, cut, "the model's copy, unchanged");
 });
 
+test("a fetch_url step carrying viewCopy exports its header-prefixed `result` byte for byte in both exports, and neither writes the view copy", async () => {
+    await import("./stub-css.mjs");
+    const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
+    const { serializeSession } = await import("../src/sidebar/export/export.ts");
+    const body = JSON.stringify(VALUE, null, 2);
+    const result = `Fetched https://data.example/hotels.json — HTTP 200, type: json.\n\n${body}`;
+    const r = record(COMPILE_STEP);
+    const base = { hash: RUN, model: "m", tag: "session", kind: "agent", createdTs: 1, lastTs: 2, status: "done", config: { system: "s", tools: [] }, turns: [], task: "t" };
+    const steps = [{ step: 1, seq: HANDLE_STEP, tool: "fetch_url", token: H, result, textKind: "json", viewCopy: body }, { step: 2, seq: COMPILE_STEP, tool: "compile_view", result: "compiled", views: [r] }];
+    const json = JSON.parse(JSON.stringify(sessionToJson({ ...base, steps, answer: `![h](@tool:${H} | view:${hex(r)})` })));
+    assert.equal(json.session.steps[0].result, result, "run.json: the result as the model read it");
+    assert.equal("viewCopy" in json.session.steps[0], false, "run.json does not carry the view copy");
+    assert.equal("viewCopyChars" in json.session.steps[0], false);
+    const { md } = serializeSession({ ...base, steps, summary: `![h](@tool:${H} | view:${hex(r)})` });
+    assert.ok(md.includes("Fetched https://data.example/hotels.json — HTTP 200, type: json."), "the Markdown export keeps the head of the result");
+    assert.ok(md.includes(body.split("\n").slice(0, 3).join("\n")), "…and the body");
+});
+
 test("the Markdown export draws a bare `@view:` embed as the output its record names, and says so for an id the run did not mint", async () => {
     await import("./stub-css.mjs");
     const { serializeSession } = await import("../src/sidebar/export/export.ts");

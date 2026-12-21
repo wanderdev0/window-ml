@@ -109,6 +109,8 @@ export function ViewDrawn({ drawn, frame, source }: { drawn: Drawn; frame: strin
  * The line under an embed drawn as plain output instead of as its view: why.
  * @param props.why the reason, plain text
  *  @gallery not in session {"why": "view @view:a59a260 is not in this session, shown as plain output"}
+ *  @gallery too large {"why": "this output is 20,000 characters, too large to draw here, so view @view:a59a260 is shown as plain output"}
+ *  @gallery saved copy not whole JSON {"why": "this output's saved copy is not one whole JSON value, so view @view:a59a260 is shown as plain output"}
  *  @group answer
  */
 export function ViewFallback({ why }: { why: string }) {

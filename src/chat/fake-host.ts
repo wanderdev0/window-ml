@@ -291,6 +291,13 @@ export class FakeHost implements SessionHost {
         for (const l of this.runtimeL) this.later(() => l(list));
     }
 
+    /** Drop a runtime from the list (a device unpaired), keeping its sessions: how a spec says "this client knows one runtime". */
+    removeRuntime(id: RuntimeId): void {
+        this._runtimes = this._runtimes.filter((r) => r.id !== id);
+        const list = this._runtimes;
+        for (const l of this.runtimeL) this.later(() => l(list));
+    }
+
     /** A runtime as this fake reports it: its own capabilities, less `fileThumbnails` when the fake was built without thumbnails. */
     private withThumbs(r: RuntimeInfo): RuntimeInfo {
         if (this.filesThumbnails && this.filesPreview) return r;
