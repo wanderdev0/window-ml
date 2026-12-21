@@ -742,6 +742,11 @@ subscriptions, when built, feed the same queue.
 that finishes after the Stop starts a turn, as rule 4b says. This is today's behaviour, it matches Claude Code, and it
 is kept. Stop needs no extra warning.
 
+A Stop leaves a detached task's waiting ask in place, since it ends only the turn: the ask stays pending and
+answerable until the task's own end, the person's answer or its wait settles it (`cancelBackgroundRun`,
+`background.ts`). A site that loses the agent level during a turn is not a Stop, and that run's waiting task asks
+still settle (`dropRevoked` passes `{ tasks: true }`).
+
 One exception (the coordinator's ruling of 2026-12-14, on ruling (b)): a task the PERSON stopped from the task list
 starts no turn, even when the task's own end won the race against the cancel. The model reads it as a fact at its
 next turn. It is built with the task list's Stop (ruling b).
