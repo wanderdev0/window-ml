@@ -2638,7 +2638,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                     if (ok && tool === "propose_policy" && proposal && offersProposals()) {
                                         const group = proposal.length > 1 ? `prop-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` : undefined;
                                         for (const q of proposal) {
-                                            const added = addRunPolicy(runId, { ...q, origin: "proposed", proposal: group });
+                                            // The store keeps main's fields: an sh rule's tree and breadth are the card's, never stored.
+                                            const { sh: _card, ...stored } = q;
+                                            const added = addRunPolicy(runId, { ...stored, origin: "proposed", proposal: group });
                                             recordRunLog(runId, { subsystem: "policy", kind: "added", reason: added.label, detail: { policy: added.id, effect: added.effect, tool, ...(group ? { proposal: group } : {}) } });
                                         }
                                     }
