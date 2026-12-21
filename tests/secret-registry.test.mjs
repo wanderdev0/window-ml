@@ -88,6 +88,42 @@ test("valueForms: no shell form when it equals the value", () => {
     assert.equal(f.filter((x) => x === "abc_def.ghi/jkl").length, 1);
 });
 
+// --- the doubled-quote form of a value holding a double quote ---
+
+test("a value with double quotes is also matched with each quote doubled, in scrubRegistry and scrubAll", () => {
+    for (const v of ['ab"cdefgh', 'pass"wo"rd12']) {
+        const subs = subsOf(e("DQ", v));
+        const doubled = v.replace(/"/g, '""');
+        assert.ok(valueForms(v).includes(doubled), v);
+        const text = `x "${doubled}" y`;
+        assert.equal(scrubRegistry(text, subs).text, 'x "[REDACTED:DQ]" y');
+        assert.equal(R.scrubAll(text, [], subs).text, 'x "[REDACTED:DQ]" y');
+    }
+});
+
+test("valueForms of a value with no double quote is exactly what it was", () => {
+    assert.deepEqual(valueForms("it's $ecret!!"), ["it's $ecret!!", "it's%20%24ecret!!", "aXQncyAkZWNyZXQhI", "l0J3MgJGVjcmV0IS", "pdCdzICRlY3JldCEh", "it'\\''s $ecret!!", "it\\'s\\ \\$ecret\\!\\!"]);
+});
+
+test("a value of only quotes: sixteen quotes are masked, and the eight-quote raw form still is", () => {
+    const subs = subsOf(e("Q", '""""""""'));
+    assert.deepEqual(valueForms('""""""""').slice(0, 2), ['"'.repeat(8), '\\"'.repeat(8)]);
+    assert.ok(valueForms('""""""""').includes('"'.repeat(16)));
+    assert.equal(scrubRegistry(`a ${'"'.repeat(16)} b`, subs).text, "a [REDACTED:Q] b");
+    assert.equal(scrubRegistry(`a ${'"'.repeat(8)} b`, subs).text, "a [REDACTED:Q] b");
+});
+
+test("upgrade: an entry stored as { name, value } yields the doubled form once the registry is read from storage", async () => {
+    const stored = [{ name: "DQ", value: 'ab"cdefgh' }];
+    const prev = globalThis.chrome;
+    globalThis.chrome = { storage: { local: { get: async () => ({ ml_secret_registry: stored }) }, onChanged: { addListener() {} } } };
+    try {
+        const W = await import("../src/sw/sw-secret-registry.ts?doubled-quote-upgrade");
+        await W.registryReady();
+        assert.ok(W.registrySubsNow().some((s) => s.find === 'ab""cdefgh' && s.name === "DQ"));
+    } finally { globalThis.chrome = prev; }
+});
+
 // --- scrubbing a text ---
 
 test("scrubRegistry: the spec's discriminating case", () => {

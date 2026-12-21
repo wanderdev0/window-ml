@@ -367,7 +367,7 @@ on real captured output in its PR.
   store reports while the first read is in flight wins over that read.
 - **The forms matched** for each value: as written, JSON-escaped, percent-encoded, base64 (standard and URL-safe, at
   each of the three byte alignments a value can take inside a longer base64 run) and shell-escaped (single-quoted with
-  `'\''`, and backslash-escaped).
+  `'\''`, and backslash-escaped). A registered value's forms include the one with each double quote doubled.
 - **The output says it was touched.** Each match becomes `[REDACTED:<NAME>]`, and the tool result ends with one line,
   `1 secret redacted (PLUG_PASSWORD)`, names and a count, never a value. What the run stores and exports is what the
   model saw, so the sidebar (its live output included), the run log and both exports never hold a registered value
