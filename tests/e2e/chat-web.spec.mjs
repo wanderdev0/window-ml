@@ -4554,13 +4554,17 @@ for (const [name, viewport, touch] of [["compact 460px", { width: 460, height: 9
     test(`${name}, two runtimes and the pick showing: no dot of the sub-line is left at the end of a line`, async () => {
         const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CAPPED)}`, null, touch);
         await expect(page.locator(".chat-head-sub .chat-pagepick-go")).toBeVisible();
-        // MEASURED: each dot sits on the same line as the text of the part it leads (its top is the part's top), so a wrap came before it.
+        // MEASURED: everything after each dot, up to the end of its part, lies on the dot's own line, so no wrap falls between a dot
+        // and the text it leads. (The part's own top would not do: a part split across lines starts on the dot's line too.)
         const rows = await page.evaluate(() => [...document.querySelectorAll(".chat-head-sub .chat-where-sep")].map((sep) => {
-            const part = sep.parentElement;
-            return { sepTop: Math.round(sep.getBoundingClientRect().top), partTop: Math.round(part.getBoundingClientRect().top) };
+            const range = document.createRange();
+            range.setStartAfter(sep);
+            range.setEndAfter(sep.parentElement.lastChild);
+            return { sepTop: Math.round(sep.getBoundingClientRect().top), textTops: [...new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)))] };
         }));
         expect(rows.length, "device, chip and pick: two dots").toBe(2);
-        for (const r of rows) { expect(r.sepTop, JSON.stringify(rows)).toBe(r.partTop); }
+        // Within half a line (a button's box sits a couple of pixels above its text); a wrap moves the text a whole line (~18px).
+        for (const r of rows) { for (const t of r.textTops) expect(Math.abs(t - r.sepTop), JSON.stringify(rows)).toBeLessThan(8); }
         // And the line does wrap at this width, so the row means something: the parts are not all on one line.
         const tops = await page.evaluate(() => [...new Set([...document.querySelectorAll(".chat-head-sub .chat-where-part")].map((p) => Math.round(p.getBoundingClientRect().top)))]);
         expect(tops.length, "the sub-line wrapped").toBeGreaterThan(1);
