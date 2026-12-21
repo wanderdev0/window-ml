@@ -23,6 +23,8 @@ const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 
 const T = { timeout: 60000 };
 const namesOf = (pt) => (pt?.tools ?? []).map((t) => t.name).sort();
+/** A run's pageTools with its offer id left out: the offer id is the content script's own and is not an assertion's shape here. */
+const ptCore = (pt) => (pt && typeof pt === "object" ? Object.fromEntries(Object.entries(pt).filter(([k]) => k !== "offerId")) : pt);
 /** window.ml's own property descriptors as JSON: getters do not run (ml.answer throws outside a run) and functions are omitted. */
 const mlSurface = (ml) => JSON.stringify(Object.getOwnPropertyDescriptors(ml));
 
@@ -144,7 +146,7 @@ test("5d: approval revoked or denied before assembly — zero reads, empty set; 
     assert.ok((await offer(cp, S)).ok);
     const ch = await ctrl.startHeld();
     assert.equal(ctrl.readsSent().length, 1, "control: one read");
-    assert.deepEqual(ctrl.pageToolsOf(ch), { origin: SITE_ORIGIN, tools: plain(S) });
+    assert.deepEqual(ptCore(ctrl.pageToolsOf(ch)), { origin: SITE_ORIGIN, tools: plain(S) });
     await ctrl.settle(ch);
 });
 
@@ -393,7 +395,7 @@ test("5j: navigation — a new document's offer is not doc 1's; a same-document 
         const SN = [fullTool(`new_${gen(6)}`)];
         assert.ok((await offer(pB, SN)).ok);
         const h = await w.startHeld();
-        assert.deepEqual(w.pageToolsOf(h), { origin: OTHER_ORIGIN, tools: plain(SN) }, "the new document's run got another document's tools");
+        assert.deepEqual(ptCore(w.pageToolsOf(h)), { origin: OTHER_ORIGIN, tools: plain(SN) }, "the new document's run got another document's tools");
         await w.settle(h);
     }
     // an unapproved new document: no read at all
@@ -425,7 +427,7 @@ test("5j: navigation — a new document's offer is not doc 1's; a same-document 
         const reads = w.readsSent();
         assert.equal(reads.length, 1);
         assert.equal(reads[0].opts?.documentId, "doc-7", "a same-document navigation lost the document pin");
-        assert.deepEqual(w.pageToolsOf(h), { origin: SITE_ORIGIN, tools: plain(S) }, "a same-document navigation lost the held set");
+        assert.deepEqual(ptCore(w.pageToolsOf(h)), { origin: SITE_ORIGIN, tools: plain(S) }, "a same-document navigation lost the held set");
         await w.settle(h);
     }
 });
@@ -526,7 +528,7 @@ test("5l: with the function surface OFF a person run reads nothing — zero read
     assert.ok((await offer(p2, S)).ok);
     const h2 = await w2.startHeld();
     assert.equal(w2.readsSent().length, 1, "control: with functionSurface ON the run reads once");
-    assert.deepEqual(w2.pageToolsOf(h2), { origin: SITE_ORIGIN, tools: plain(S) }, "control: the offer is the run's pageTools");
+    assert.deepEqual(ptCore(w2.pageToolsOf(h2)), { origin: SITE_ORIGIN, tools: plain(S) }, "control: the offer is the run's pageTools");
     await w2.settle(h2);
 });
 
@@ -768,7 +770,7 @@ test("7b: a valid pulled set writes zero offer-dropped records and one offered r
     const S = [fullTool(`a_${gen(6)}`), fullTool(`b_${gen(6)}`)];
     assert.ok((await offer(page, S)).ok);
     const h = await w.startHeld();
-    assert.deepEqual(w.pageToolsOf(h), { origin: SITE_ORIGIN, tools: plain(S) });
+    assert.deepEqual(ptCore(w.pageToolsOf(h)), { origin: SITE_ORIGIN, tools: plain(S) });
     await w.settle(h);
     const recs = await w.pageLog(h);
     assert.equal(recs.filter((r) => r.kind === "offer-dropped").length, 0, `a valid pull wrote an offer-dropped record: ${JSON.stringify(recs)}`);
