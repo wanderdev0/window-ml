@@ -95,7 +95,7 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
     // the raw JSON, the console and every traceback wrapping anyway — the setting quietly meaning less than
     // it said. (A RENDERED view is not wrapped here at all: its renderer puts its own sections in cells.)
     const cell = (body: ComponentChildren) => (
-        <OutputCell text corner={rawText ? <CopyBtn text={rawText} tip="copy raw" /> : undefined}>{body}</OutputCell>);
+        <OutputCell text live={live} corner={rawText ? <CopyBtn text={rawText} tip="copy raw" /> : undefined}>{body}</OutputCell>);
     return (
         <details class="io" open>
             <summary class="io-label" {...(tip ? cursorTipPlain(tip) : {})}>{label}: <span class="io-preview">{preview}</span></summary>
