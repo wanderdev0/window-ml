@@ -19,6 +19,8 @@ import { fakeNativeHost } from "./fake-native-host.mjs";
 const ROOT = "/w/taskend";
 const SYNC = { shellEnabled: true, shellRoots: [ROOT], chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", functionSurface: true };
 const LOCAL = {};
+/** What the session storage holds for a key a row sets (a task table as an earlier worker wrote it): read back by `hydrateTasks`. */
+const STORED = {};
 let native = null;
 /** When set, the next read of the synced settings waits for it (the wire reads them between a call's arrival and its serving). */
 let syncGate = null;
@@ -50,7 +52,7 @@ globalThis.chrome = {
             set: async () => {}, remove: async () => {},
         },
         sync: { get: async (d) => { const g = syncGate; syncGate = null; if (g) await g; return { ...(d ?? {}), ...SYNC }; }, set: async () => {} },
-        session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+        session: { get: async (k) => Object.fromEntries([k].flat().filter((x) => x in STORED).map((x) => [x, structuredClone(STORED[x])])), set: async () => {}, remove: async () => {} },
         onChanged: { addListener() {} },
     },
 };
@@ -68,7 +70,7 @@ globalThis.IDBKeyRange ??= IDBKeyRange;
 const { onMlCall } = await import("../src/sw/sw-ml-wire.ts");
 const { openWireClient, markWireTask } = await import("../src/sw/ml-wire-serve.ts");
 const { hostAsks, hostTaskAsks } = await import("../src/sw/sw-asks.ts");
-const { detachTask, stopTaskByPerson, taskAction, taskRowsOf, TASK_NOT_RUNNING } = await import("../src/sw/sw-tasks.ts");
+const { detachTask, dropAllTaskMemory, hydrateTasks, stopTaskByPerson, taskAction, taskRowsOf, TASK_NOT_RUNNING } = await import("../src/sw/sw-tasks.ts");
 const { runControllers, sessionTokens, turnByRun, stepsByRun, workerRunsStarting, bgRuns } = await import("../src/sw/sw-runs.ts");
 const { claimValue, storeFetchedBody, valueHolders } = await import("../src/sw/sw-values.ts");
 const { addGlobalPolicy, removePolicy, policiesReady } = await import("../src/sw/sw-policies.ts");
@@ -83,6 +85,7 @@ const SEQ = 6;
 const WAIT_MS = 5000;
 const OFFSCREEN = { id: "test", url: "chrome-extension://test/offscreen.html" };
 const URL_ = "https://api.example/data";
+const ENDED = "was not approved (the run is not running here)";
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, ms = 5000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error("timed out waiting"); await tick(5); } return true; };
 
@@ -196,6 +199,11 @@ async function row(opts, body) {
     const c = await cell(opts);
     try { await allowing(() => body(c, h)); } finally { putExists = false; c.close(); }
 }
+/** The refusal's whole text, as the call's own path words it: the card path's form, `<what> was not approved (the run is not running here)`. */
+const refusedExactly = (a, message, what) => {
+    assert.equal(a.error?.code, "Denied", `${what}: ${JSON.stringify(a)}`);
+    assert.equal(a.error.message, message, what);
+};
 const refusedAsEnded = (a, what) => {
     assert.equal(a.error?.code, "Denied", `${what}: ${JSON.stringify(a)}`);
     assert.ok(a.error.message.includes(TASK_NOT_RUNNING), `${what}: ${JSON.stringify(a)}`);
@@ -280,6 +288,74 @@ for (const [member, argsOf] of WIRE_ONLY) {
     });
 }
 
+// --- the refusal's text, and a task the table cannot vouch for: a row read back ended, a missing row, a client with no run ---
+
+/** What the wire's own refusal says for each member, before the call reaches any path of its own. */
+for (const [member, argsOf] of MEMBERS) {
+    test(`a policy-allowed ${member} from a task the person stopped is refused at the wire with the exact text`, async () => {
+        const hc = heldCancel();
+        await row({ cancel: hc.cancel }, async (c, h) => {
+            void stopTaskByPerson(c.runId, c.taskId);
+            await tick(20);
+            refusedExactly(await c.call(member, argsOf(c)), `this call ${ENDED}`, member);
+            assertNoEffect(h, member);
+            hc.answer();
+        });
+    });
+}
+
+/** A call on a client other than the cell's, as the offscreen document makes it. */
+const callOn = (handle, run, member, args) => new Promise((res) => onMlCall({ type: "ML_CALL", client: handle, run, seq: 1, call: member, args }, OFFSCREEN, res));
+
+for (const status of ["done", "failed", "cancelled"]) {
+    for (const [member, argsOf] of MEMBERS) {
+        test(`a policy-allowed ${member} from a task whose row was read back ${status}, with no end flag, is refused and reaches no network and no host`, async () => {
+            await row({}, async (c, h) => {
+                dropAllTaskMemory();
+                STORED[`ml_tasks:${c.runId}`] = [{ v: 1, id: c.taskId, tool: "python_exec", startedMs: Date.now() - 1000, leaseMs: 1, expectMs: null, status, result: null, text: "it ended", delivered: false, endedMs: Date.now() - 500, code: null }];
+                try { await hydrateTasks(c.runId); } finally { delete STORED[`ml_tasks:${c.runId}`]; }
+                assert.equal(c.status(), status, "positive control: the row is in the table as it was stored, not running");
+                refusedAsEnded(await c.call(member, argsOf(c)), member);
+                assertNoEffect(h, member);
+            });
+        });
+    }
+}
+
+for (const [member, argsOf] of MEMBERS) {
+    test(`a policy-allowed ${member} from a client marked for a task the run's table does not hold is refused and reaches no network and no host`, async () => {
+        await row({}, async (c, h) => {
+            const w = openWireClient({ from: { kind: "offscreen" }, run: c.runId, realm: "full", step: { seq: SEQ, local: { step: 1, seq: SEQ } } });
+            try {
+                assert.equal(markWireTask(w.handle, "tsk-never-made"), true, "positive control: the client is marked");
+                assert.equal(taskRowsOf(c.runId).some((t) => t.id === "tsk-never-made"), false, "positive control: the table has no such row");
+                refusedExactly(await callOn(w.handle, c.runId, member, argsOf(c)), `this call ${ENDED}`, member);
+                assertNoEffect(h, member);
+            } finally { w.close(); }
+        });
+    });
+
+    test(`a policy-allowed ${member} from a task whose memory the worker dropped is refused and reaches no network and no host`, async () => {
+        await row({}, async (c, h) => {
+            dropAllTaskMemory();
+            assert.equal(taskRowsOf(c.runId).length, 0, "positive control: the table holds nothing");
+            refusedExactly(await c.call(member, argsOf(c)), `this call ${ENDED}`, member);
+            assertNoEffect(h, member);
+        });
+    });
+}
+
+test("a policy-allowed call from a client marked as a task's, with no run, is refused and reaches no network and no host", async () => {
+    await row({}, async (c, h) => {
+        const w = openWireClient({ from: { kind: "offscreen" }, run: null, realm: "full" });
+        try {
+            assert.equal(markWireTask(w.handle, c.taskId), true, "positive control: a client with no run is marked");
+            for (const [member, argsOf] of MEMBERS) refusedExactly(await callOn(w.handle, null, member, argsOf(c)), `this call ${ENDED}`, member);
+            assertNoEffect(h, "no run");
+        } finally { w.close(); }
+    });
+});
+
 // --- a task that ends while its call is being judged: nothing starts, nothing is written, nothing is requested ---
 
 test("a policy-allowed ml.sh.run from a task the person stops while the call is judged is refused and starts no process", async () => {
@@ -290,7 +366,7 @@ test("a policy-allowed ml.sh.run from a task the person stops while the call is 
         assert.equal(c.status(), "running", "positive control: the call is in flight on a running task");
         await stopTaskByPerson(c.runId, c.taskId);
         await h.release("spawn");
-        refusedAsEnded(await p, "sh.run");
+        refusedExactly(await p, `ml.sh ${ENDED}`, "sh.run");
         assertNoEffect(h, "sh.run");
     });
 });
@@ -319,8 +395,7 @@ test("a policy-allowed ml.sh.put from a task the person stops while the call is 
         await stopTaskByPerson(c.runId, c.taskId);
         await h.release("put");
         const a = await p;
-        refusedAsEnded(a, "sh.put");
-        assert.match(a.error.message, /nothing was written/);
+        refusedExactly(a, `ml.sh.put ${ENDED}; nothing was written`, "sh.put");
         assertNoEffect(h, "sh.put");
     });
 });
@@ -349,7 +424,7 @@ test("a policy-allowed ml.fetch from a task the person stops while the call is j
         assert.equal(syncGate, null, "positive control: the call is waiting on the settings read");
         await stopTaskByPerson(c.runId, c.taskId);
         release();
-        refusedAsEnded(await p, "fetch");
+        refusedExactly(await p, `ml.fetch(${JSON.stringify(URL_)}) ${ENDED}`, "fetch");
         assertNoEffect(h, "fetch");
     });
 });
