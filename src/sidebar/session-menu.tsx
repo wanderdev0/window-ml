@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { ChatStore } from "../chat/chat-store";
 import { LocalHost } from "../chat/local-host";
 import { DeleteConfirm, RenameDialog, SessionActions } from "../chat/row-menu";
-import { SessionSummaryDialog } from "../chat/session-summary";
+import { SessionSummaryDialog, SessionTasksPill } from "../chat/session-summary";
 import { IconMore } from "./icons";
 import { bareHash, services } from "./services";
 import { useDismissAt } from "./use-dismiss";
@@ -47,6 +47,20 @@ function useSessionStore(): ChatStore | null {
     const [store] = useState(acquireSessionStore);
     useEffect(() => () => { if (store) releaseSessionStore(); }, []);
     return store;
+}
+
+/**
+ * The tasks pill in the detail composer's tools row: this session's counts from the leased store's index row, and a click
+ * opens the summary overlay on Tasks. The overlay is the one `DetailSessionMenu` mounts: it is drawn for every detail
+ * view, which is every place this composer shows, so it is never mounted twice.
+ * @param hash the detail view's session (bare, or `runtime:hash`)
+ * @gallery none needs the worker's sessions port; the pill is `TasksPill`
+ */
+export function DetailTasksPill({ hash }: { hash: string }) {
+    const store = useSessionStore();
+    if (!store) return null;
+    const bare = bareHash(hash);
+    return <SessionTasksPill s={[...store.index.value.values()].find((x) => x.id.hash === bare && store.isLocal(x.id.runtime))} />;
 }
 
 /**

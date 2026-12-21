@@ -4,7 +4,7 @@
 // It lives OUT here rather than in `src/chat/` because it is the one file of the chat page that knows about
 // `chrome`: everything under `src/chat/` must build for a phone, and `scripts/build-web.mjs` fails on a `chrome.*`
 // reference to keep it that way. The same reason `sidebar/services-ext.ts` sits beside the seam it fills.
-import { cancelTask, listTasks, THIS_BROWSER_RUNTIME } from "./sidebar/task-feed-client";
+import { cancelTask, listTasks, taskTail, THIS_BROWSER_RUNTIME } from "./sidebar/task-feed-client";
 import { installConsoleMl } from "./chat-console";   // first: it sets the page channel's world before anything opens it
 import { useNarrow } from "./chat/narrow";
 import { HousekeepingView } from "./sidebar/housekeeping-log";
@@ -188,7 +188,7 @@ installServices(hostServices(store, extensionPlatform, {
     // The worker that scrubs is this browser's, so only a local runtime's draft is scanned; a hub device's send ignores "send as is".
     scanTurn: (runtime, texts) => (localRuntimes.has(runtime) ? askScan(texts) : Promise.resolve(null)),
     // The background-task list (CHAT_PAGE.md, "Background tasks"): this browser's worker's task table, and Stop on a click.
-    tasks: { runtime: THIS_BROWSER_RUNTIME, list: listTasks, cancel: cancelTask },
+    tasks: { runtime: THIS_BROWSER_RUNTIME, list: listTasks, cancel: cancelTask, tail: taskTail },
     // The crash line's Reload: only this browser's worker holds the tab, and it serves the chat page as its tab's top document (sw-crash-reload.ts).
     crashReload: { here: (runtime) => localRuntimes.has(runtime), send: askReloadCrashed },
     findSetting: (query) => { searchSettings(query); settingsTab.value = "extension"; mainView.value = "settings"; },

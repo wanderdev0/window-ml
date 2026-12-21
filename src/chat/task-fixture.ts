@@ -2,7 +2,7 @@
 // (the async lane's step 5): every status, every stop cost, both marks, a gone session with a task that survives it, a
 // summary at the 120-character cap. Stop is a stub that records each call (docs/spec/CHAT_PAGE.md, "Background tasks").
 
-import type { TaskFeed, TaskRow } from "../contract/contract-debug";
+import type { TaskFeed, TaskRow, TaskTailAnswer } from "../contract/contract-debug";
 
 /** The longest summary the worker sends: 119 characters and the "…" it cuts with. */
 export const SUMMARY_AT_CAP = `${"python3 -m pytest tests/ -x --maxfail=3 --durations=20 -k 'not slow and not network' --junitxml=out/report.xml --cov".padEnd(119, "x")}…`;
@@ -58,6 +58,15 @@ export interface FixtureTaskService {
     cancel(session: string, run: string, id: string): Promise<{ confirmed: boolean }>;
     /** every cancel, in order */
     calls: { session: string; run: string; id: string }[];
+    /** One task's output, as the worker's TASK_TAIL answers it: the answer in `outputs` for its id, else its row's status with
+     *  no output. Rejects while `failTail` is set. */
+    tail(session: string, run: string, id: string): Promise<TaskTailAnswer>;
+    /** every tail asked, in order */
+    tailCalls: { session: string; run: string; id: string }[];
+    /** what each task's tail answers, by id; a running task with none answers the shell executor's own no-output sentence */
+    outputs: Record<string, Omit<TaskTailAnswer, "status">>;
+    /** while true, each tail read fails */
+    failTail: boolean;
     /** the rows as they stand; a test may replace them */
     rows: TaskRow[];
     /** ids whose stop the runtime will not confirm */
@@ -79,8 +88,14 @@ export interface FixtureTaskService {
  */
 export function fixtureTaskService(runtime: string, rows: TaskRow[], clock: () => number = Date.now): FixtureTaskService {
     const svc: FixtureTaskService = {
-        runtime, rows, calls: [], unconfirmed: new Set(), listed: 0, skewMs: 0, hold: null,
+        runtime, rows, calls: [], tailCalls: [], outputs: {}, failTail: false, unconfirmed: new Set(), listed: 0, skewMs: 0, hold: null,
         list: async () => { svc.listed++; if (svc.hold) await svc.hold; return { rows: svc.rows.map((r) => ({ ...r, owner: { ...r.owner } })), at: clock() + svc.skewMs }; },
+        tail: async (session, run, id) => {
+            svc.tailCalls.push({ session, run, id });
+            const r = svc.rows.find((x) => x.owner.session === session && x.owner.run === run && x.id === id);
+            if (!r || svc.failTail) throw new Error("UnknownTask");
+            return { status: r.status, ...(svc.outputs[id] ?? (r.status === "running" ? { text: null, absent: "This host reports a call's output only when it ends." } : { text: null })) };
+        },
         cancel: async (session, run, id) => {
             svc.calls.push({ session, run, id });
             const r = svc.rows.find((x) => x.owner.session === session && x.owner.run === run && x.id === id);

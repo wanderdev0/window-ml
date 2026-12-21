@@ -43,7 +43,7 @@ const store = new ChatStore(host);
 // recorded Stops, and the ids whose stop it will not confirm.
 const tasks = fixtureTaskService(DEMO.waiting.slice(0, DEMO.waiting.lastIndexOf(":")), demoTaskRows(Date.now(), { waiting: DEMO.waiting, chat: DEMO.chat, gone: "laptop:0ddba115" }));
 (globalThis as { __chatTasks?: unknown }).__chatTasks = tasks;
-installServices(hostServices(store, webPlatform, { tasks: { runtime: tasks.runtime, list: tasks.list, cancel: tasks.cancel } }));
+installServices(hostServices(store, webPlatform, { tasks: { runtime: tasks.runtime, list: tasks.list, cancel: tasks.cancel, tail: tasks.tail } }));
 initThemeStyle();
 installMermaid(document);   // ```mermaid fences in model text become diagrams (mermaid-client.ts)
 applyCodePrefs();

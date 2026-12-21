@@ -122,3 +122,310 @@ test("task fixture: a summary at the 120-character cap ends in its ellipsis", ()
     assert.equal(SUMMARY_AT_CAP.length, 120);
     assert.ok(SUMMARY_AT_CAP.endsWith("…"));
 });
+
+// --- the tasks pill's words, and a task's detail (docs/spec/CHAT_PAGE.md, "The tasks pill and a task's detail") ---
+
+test("tasks pill: one task, N tasks, one result waiting, N results waiting; running beats waiting; neither draws no pill", () => {
+    const w = (running, waiting) => T.tasksPillWords({ running, waiting });
+    assert.deepEqual(w(1, 0), { text: "1 task", running: true });
+    assert.deepEqual(w(3, 0), { text: "3 tasks", running: true });
+    assert.deepEqual(w(0, 1), { text: "1 result waiting", running: false });
+    assert.deepEqual(w(0, 2), { text: "2 results waiting", running: false });
+    assert.deepEqual(w(2, 5), { text: "2 tasks", running: true }, "running beats waiting");
+    assert.deepEqual(w(1, 5), { text: "1 task", running: true });
+    assert.equal(w(0, 0), null);
+    assert.equal(T.tasksPillWords(undefined), null, "a session that reports no background has no pill");
+    assert.equal(T.tasksPillWords(null), null);
+    assert.equal(w(-1, NaN), null, "a count that is not a positive number reads as 0");
+    assert.equal(w(Infinity, 0), null, "an infinite running count reads as 0, never 'Infinity tasks'");
+    assert.equal(w(0, Infinity), null, "an infinite waiting count reads as 0, never 'Infinity results waiting'");
+    assert.deepEqual(w(Infinity, 2), { text: "2 results waiting", running: false }, "an infinite running count falls through to the waiting one");
+    assert.deepEqual(w(NaN, 3), { text: "3 results waiting", running: false });
+});
+
+const { JSDOM } = await import("jsdom");
+const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://extension.test/" });
+globalThis.window = dom.window; globalThis.document = dom.window.document; globalThis.Node = dom.window.Node;
+globalThis.chrome = { storage: { sync: {}, local: {}, session: {} }, runtime: { sendMessage: (_m, cb) => cb?.({ error: "no worker in this test" }) } };
+// preact through require, as every hook-using test does: tsx loads src's `preact/hooks` as CommonJS, and a second copy of preact would never run its effects.
+const nodeRequire = (await import("node:module")).createRequire(import.meta.url);
+const { h, render } = nodeRequire("preact");
+const L = await import("../src/chat/task-list.tsx");
+const root = () => document.getElementById("root");
+const mount = (vnode) => { render(null, root()); render(vnode, root()); return root(); };
+const rowView = (rowOver, props = {}) => mount(h("ul", null, h(L.TaskRowView, { row: row(rowOver), now: NOW, onToggle() {}, open: true, ...props })));
+const detail = (el) => el.querySelector(".task-detail");
+const labels = (el) => [...detail(el).querySelectorAll("dt")].map((d) => d.textContent);
+const outBox = (el) => detail(el).querySelector(".task-out");
+
+test("tasks pill: draws the words and the dot while running, no dot while only waiting, nothing with neither, and a click opens", () => {
+    let opened = 0;
+    let el = mount(h(L.TasksPill, { running: 3, waiting: 1, onOpen: () => opened++ }));
+    const b = el.querySelector("button.tasks-pill");
+    assert.equal(b.querySelector(".tp-pill-text").textContent, "3 tasks");
+    assert.ok(b.querySelector(".dot"), "the status dot");
+    b.click();
+    assert.equal(opened, 1);
+    el = mount(h(L.TasksPill, { running: 0, waiting: 2, onOpen() {} }));
+    assert.equal(el.querySelector(".tp-pill-text").textContent, "2 results waiting");
+    assert.equal(el.querySelector(".dot"), null);
+    el = mount(h(L.TasksPill, { running: 0, waiting: 0, onOpen() {} }));
+    assert.equal(el.querySelector("button"), null);
+});
+
+test("task detail: no onToggle means no disclosure and no detail, even when open is passed", () => {
+    const el = mount(h("ul", null, h(L.TaskRowView, { row: row(), now: NOW, open: true, output: { kind: "text", text: "x" } })));
+    assert.equal(el.querySelector(".task-disc"), null);
+    assert.equal(detail(el), null);
+});
+
+test("task detail: the toggle says show/hide in the tip and aria-expanded, and calls onToggle", () => {
+    let n = 0;
+    let el = rowView({}, { open: false, onToggle: () => n++ });
+    let b = el.querySelector("button.task-disc");
+    assert.equal(b.getAttribute("aria-expanded"), "false");
+    assert.equal(b.getAttribute("aria-label"), "Show this task's output");
+    assert.equal(b.querySelector(".tt-pop, [role=tooltip]")?.textContent ?? "Show this task's output", "Show this task's output");
+    assert.equal(detail(el), null, "closed: no detail");
+    b.click();
+    assert.equal(n, 1);
+    el = rowView({});
+    b = el.querySelector("button.task-disc");
+    assert.equal(b.getAttribute("aria-expanded"), "true");
+    assert.equal(b.getAttribute("aria-label"), "Hide this task's output");
+    assert.ok(detail(el));
+});
+
+test("task detail: a running task says Elapsed and If stopped; an ended one says Ran for, with no If stopped, and never a label Stop", () => {
+    let el = rowView({ status: "running" }, { output: { kind: "loading" } });
+    assert.deepEqual(labels(el), ["Started", "Elapsed", "Run", "Lifetime", "If stopped"]);
+    const dd = (el, label) => { const t = [...detail(el).querySelectorAll("dt")].find((d) => d.textContent === label); return t.nextElementSibling.textContent; };
+    assert.equal(dd(el, "If stopped"), T.STOP_COST_WORDS["kills-process"]);
+    assert.equal(dd(el, "Lifetime"), T.LIFETIME_WORDS.background);
+    assert.equal(dd(el, "Run"), "run r1, step 2");
+    el = rowView({ status: "done", end: { ms: NOW - 400, code: null } }, { output: { kind: "loading" } });
+    assert.deepEqual(labels(el), ["Started", "Ran for", "Run", "Lifetime"], "no exit code when the code is null");
+    for (const status of ["running", "done", "failed", "cancelled", "orphaned"]) {
+        assert.ok(!labels(rowView({ status, end: status === "running" ? undefined : { ms: NOW, code: 1 } })).includes("Stop"), status);
+    }
+});
+
+test("task detail: Exit code only when ended with a code (0 included); Result not read yet only when waiting", () => {
+    assert.deepEqual(labels(rowView({ status: "done", end: { ms: NOW, code: 0 } })), ["Started", "Ran for", "Run", "Lifetime", "Exit code"]);
+    const dd = [...detail(rowView({ status: "failed", end: { ms: NOW, code: 2 } })).querySelectorAll("dt")].find((d) => d.textContent === "Exit code");
+    assert.equal(dd.nextElementSibling.textContent, "2");
+    assert.ok(!labels(rowView({ status: "running" })).includes("Exit code"));
+    assert.equal(detail(rowView({ waiting: false })).querySelector(".task-waiting"), null);
+    assert.equal(detail(rowView({ status: "done", end: { ms: NOW, code: 0 }, waiting: true })).querySelector(".task-waiting").textContent, "Result not read yet");
+});
+
+test("task detail: every output state says something, both error strings included, and no state draws an empty box", () => {
+    const say = (output) => outBox(rowView({}, { output })).textContent;
+    assert.equal(detail(rowView({}, { output: { kind: "loading" } })).querySelector(".task-detail-h").textContent, "Output");
+    assert.equal(say({ kind: "loading" }), "Reading output…");
+    assert.equal(say(undefined), "Reading output…", "no output given reads as loading");
+    assert.equal(say({ kind: "error", retrying: true }), "Could not read the output; trying again.");
+    assert.equal(say({ kind: "error", retrying: false }), "Could not read the output.");
+    assert.equal(say({ kind: "absent", sentence: "No output yet." }), "No output yet.");
+    const text = "line 1\n  indented\nline 3\n";
+    const box = outBox(rowView({}, { output: { kind: "text", text } }));
+    assert.equal(box.tagName, "PRE");
+    assert.equal(box.textContent, text, "drawn as typed");
+});
+
+test("task detail: output, an absent sentence and the owner's words are text nodes, never markup or a link", () => {
+    const hostile = "<b>x</b> [a](http://e) <img src=x onerror=alert(1)>";
+    for (const output of [{ kind: "text", text: hostile }, { kind: "absent", sentence: hostile }]) {
+        const el = rowView({}, { output });
+        const box = outBox(el);
+        assert.equal(box.textContent, hostile);
+        assert.equal(box.querySelector("b, a, img"), null);
+        assert.equal(detail(el).querySelector("b, a, img"), null);
+    }
+    const el = rowView({ owner: { session: KEYS.waiting, run: "<i>r</i>", step: null, gone: false, title: "<b>t</b>" } });
+    assert.equal(detail(el).querySelector("i, b"), null);
+    assert.ok(detail(el).textContent.includes("run <i>r</i>"));
+});
+
+// --- the open detail's poll, one row open at a time, and the pill's wiring ---
+
+const { mock } = await import("node:test");
+const { act } = nodeRequire("preact/test-utils");
+const SV = await import("../src/sidebar/services.ts");
+const { fixtureTaskService } = await import("../src/chat/task-fixture.ts");
+const SS = await import("../src/chat/session-summary.tsx");
+const baseServices = SV.services();
+let hiddenNow = false;
+Object.defineProperty(document, "hidden", { configurable: true, get: () => hiddenNow });
+const flush = () => act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); });
+const tick = async (ms) => { mock.timers.tick(ms); await flush(); };
+const summaryOf = (key = KEYS.waiting, over = {}) => ({ id: { runtime: key.slice(0, key.lastIndexOf(":")), hash: key.slice(key.lastIndexOf(":") + 1) }, kind: "agent", status: "idle", title: "t", createdTs: 0, lastTs: 0, pendingApprovals: 0, saved: true, ...over });
+
+/** The tasks tab over a fixture feed with tails, timers faked; `end` stops them. */
+async function openTab(fixtureRows, { tail = true } = {}) {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    const fx = fixtureTaskService("laptop", fixtureRows, () => NOW);
+    SV.installServices({ ...baseServices, tasks: fx.list, cancelTask: fx.cancel, taskTail: tail ? fx.tail : null, tasksRuntime: "laptop" });
+    hiddenNow = false;
+    await act(async () => { render(null, root()); render(h(L.TasksTab, { s: summaryOf() }), root()); });
+    await flush();
+    const end = () => { render(null, root()); mock.timers.reset(); SV.installServices(baseServices); hiddenNow = false; };
+    return { fx, el: root(), end, toggles: () => [...root().querySelectorAll("button.task-disc")], click: async (b) => { await act(async () => { b.click(); }); await flush(); } };
+}
+const R = (id, over = {}) => row({ id, ...over });
+
+test("task detail poll: asks at once and every second while open, visible and running; closing stops it, and a second click closes", async () => {
+    const t = await openTab([R("t1")]);
+    try {
+        assert.equal(t.fx.tailCalls.length, 0, "nothing is asked while no detail is open");
+        t.fx.outputs.t1 = { text: "line one" };
+        await t.click(t.toggles()[0]);
+        assert.equal(t.fx.tailCalls.length, 1, "asked now");
+        assert.deepEqual(t.fx.tailCalls[0], { session: KEYS.waiting, run: "r1", id: "t1" }, "the row's own triple");
+        assert.equal(outBox(t.el).textContent, "line one");
+        await tick(1000); assert.equal(t.fx.tailCalls.length, 2);
+        await tick(1000); assert.equal(t.fx.tailCalls.length, 3);
+        await t.click(t.toggles()[0]);
+        assert.equal(t.el.querySelector(".task-detail"), null, "a second click closes it");
+        await tick(5000); assert.equal(t.fx.tailCalls.length, 3, "closed: no more asks");
+    } finally { t.end(); }
+});
+
+test("task detail poll: nothing is asked while the document is hidden, and asking resumes when it is shown", async () => {
+    const t = await openTab([R("t1")]);
+    try {
+        t.fx.outputs.t1 = { text: "x" };
+        await t.click(t.toggles()[0]);
+        const n = t.fx.tailCalls.length;
+        hiddenNow = true; document.dispatchEvent(new window.Event("visibilitychange")); await flush();
+        await tick(5000); assert.equal(t.fx.tailCalls.length, n, "hidden: not asked");
+        hiddenNow = false; document.dispatchEvent(new window.Event("visibilitychange")); await flush();
+        assert.equal(t.fx.tailCalls.length, n + 1, "shown: asked at once");
+        await tick(1000); assert.equal(t.fx.tailCalls.length, n + 2, "and every second again");
+    } finally { t.end(); }
+});
+
+// --- a read still in flight when a newer one has started ---
+
+test("task detail poll: an older read answering after a newer one does not overwrite it, and schedules no read of its own", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    const fx = fixtureTaskService("laptop", [R("t1")], () => NOW);
+    const pending = [];
+    const calls = [];
+    const taskTail = (session, run, id) => { calls.push(id); return new Promise((res) => pending.push(res)); };
+    SV.installServices({ ...baseServices, tasks: fx.list, cancelTask: fx.cancel, taskTail, tasksRuntime: "laptop" });
+    hiddenNow = false;
+    try {
+        await act(async () => { render(null, root()); render(h(L.TasksTab, { s: summaryOf() }), root()); });
+        await flush();
+        await act(async () => { root().querySelector("button.task-disc").click(); }); await flush();
+        assert.equal(calls.length, 1, "read 1 is in flight");
+        hiddenNow = true; document.dispatchEvent(new window.Event("visibilitychange")); await flush();
+        hiddenNow = false; document.dispatchEvent(new window.Event("visibilitychange")); await flush();
+        assert.equal(calls.length, 2, "showing the document started read 2 while read 1 was still unanswered");
+        await act(async () => { pending[1]({ text: "NEWER" }); }); await flush();
+        assert.equal(outBox(root()).textContent, "NEWER", "control: the newer read is drawn");
+        await act(async () => { pending[0]({ text: "OLDER" }); }); await flush();
+        assert.equal(outBox(root()).textContent, "NEWER", "the older read did not overwrite it");
+        await tick(1000);
+        assert.equal(calls.length, 3, "exactly one next read is scheduled, by the newer read");
+    } finally { render(null, root()); mock.timers.reset(); SV.installServices(baseServices); hiddenNow = false; }
+});
+
+test("task detail poll: when the task ends one last read gives the stored result, then no more", async () => {
+    const t = await openTab([R("t1")]);
+    try {
+        t.fx.outputs.t1 = { text: "going" };
+        await t.click(t.toggles()[0]);
+        t.fx.rows[0].status = "done"; t.fx.rows[0].end = { ms: NOW, code: 0 };
+        t.fx.outputs.t1 = { text: "the stored result" };
+        const before = t.fx.tailCalls.length;
+        await tick(2000);   // the list asks again and sees it ended
+        await tick(100);
+        assert.equal(outBox(t.el).textContent, "the stored result");
+        const after = t.fx.tailCalls.length;
+        assert.ok(after > before, "a last read was made");
+        await tick(10_000); assert.equal(t.fx.tailCalls.length, after, "an ended task is not asked again");
+    } finally { t.end(); }
+});
+
+test("task detail poll: a failed read says so, retrying only while a next read is scheduled; absent says the executor's sentence", async () => {
+    const t = await openTab([R("t1"), R("t2", { status: "done", end: { ms: NOW, code: 0 } })]);
+    try {
+        t.fx.failTail = true;
+        await t.click(t.toggles()[0]);
+        assert.equal(outBox(t.el).textContent, "Could not read the output; trying again.", "running and visible: a next read is scheduled");
+        t.fx.failTail = false; t.fx.outputs.t1 = { text: null, absent: "No output yet." };
+        await tick(1000);
+        assert.equal(outBox(t.el).textContent, "No output yet.");
+        await t.click(t.toggles()[0]);   // close it
+        t.fx.failTail = true;
+        await t.click(t.toggles()[1]);
+        assert.equal(outBox(t.el).textContent, "Could not read the output.", "an ended task has no next read");
+    } finally { t.end(); }
+});
+
+test("task detail: one row open at a time, and a surface without taskTail draws no disclosure at all", async () => {
+    const t = await openTab([R("t1"), R("t2")]);
+    try {
+        await t.click(t.toggles()[0]);
+        assert.equal(t.el.querySelectorAll(".task-detail").length, 1);
+        await t.click(t.toggles()[1]);
+        assert.equal(t.el.querySelectorAll(".task-detail").length, 1, "opening another closes the first");
+        assert.equal(t.el.querySelector(".task-detail").closest("li").dataset.task, "t2");
+    } finally { t.end(); }
+    const none = await openTab([R("t1")], { tail: false });
+    try { assert.equal(none.toggles().length, 0); assert.equal(none.el.querySelectorAll("li.task-row").length, 1, "control: the row is drawn"); } finally { none.end(); }
+});
+
+test("task detail: a running output box follows its newest line unless the person scrolled up", async () => {
+    const t = await openTab([R("t1")]);
+    try {
+        t.fx.outputs.t1 = { text: "a\nb" };
+        await t.click(t.toggles()[0]);
+        const box = () => outBox(t.el);
+        // jsdom has no layout: give the box one, as the browser would.
+        let top = 0; const geo = { scrollHeight: 100, clientHeight: 40 };
+        const wire = (el) => { Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => geo.scrollHeight }); Object.defineProperty(el, "clientHeight", { configurable: true, get: () => geo.clientHeight });
+            Object.defineProperty(el, "scrollTop", { configurable: true, get: () => top, set: (v) => { top = v; } }); };
+        wire(box());
+        t.fx.outputs.t1 = { text: "a\nb\nc" }; geo.scrollHeight = 120;
+        await tick(1000);
+        assert.equal(top, 120, "pinned: follows the newest line");
+        top = 10; box().dispatchEvent(new window.Event("scroll"));
+        t.fx.outputs.t1 = { text: "a\nb\nc\nd" }; geo.scrollHeight = 140;
+        await tick(1000);
+        assert.equal(top, 10, "scrolled up: left where the person put it");
+    } finally { t.end(); }
+});
+
+test("tasks pill (session): drawn only with background counts and only with a tasks member; a click opens this session's overlay on Tasks", async () => {
+    const key = KEYS.waiting;
+    const withTasks = { ...baseServices, tasks: async () => ({ rows: [], at: 0 }) };
+    const draw = (s, svc) => { SV.installServices(svc); return mount(h(SS.SessionTasksPill, { s })); };
+    try {
+        assert.equal(draw(summaryOf(key), withTasks).querySelector("button"), null, "no background: no pill");
+        assert.equal(draw(summaryOf(key, { background: { running: 0, waiting: 0, noTab: true } }), withTasks).querySelector("button"), null, "background with neither count: no pill");
+        assert.equal(draw(summaryOf(key, { background: { running: 2, waiting: 0 } }), { ...baseServices, tasks: null }).querySelector("button"), null, "no tasks member: no pill");
+        assert.equal(showsPill(summaryOf(key, { background: { running: 2, waiting: 0 } }), { ...baseServices, tasks: null }), false);
+        const el = draw(summaryOf(key, { background: { running: 2, waiting: 1 } }), withTasks);
+        assert.equal(el.querySelector(".tp-pill-text").textContent, "2 tasks", "this session's own running count");
+        SS.summaryFor.value = null; SS.summaryTab.value = "summary";
+        el.querySelector("button").click();
+        assert.equal(SS.summaryFor.value, key);
+        assert.equal(SS.summaryTab.value, "tasks");
+    } finally { SV.installServices(baseServices); SS.summaryFor.value = null; SS.summaryTab.value = "summary"; }
+    function showsPill(s, svc) { SV.installServices(svc); return SS.showsTasksPill(s); }
+});
+
+// --- a host built with no readings carries no tasks member ---
+
+test("hostServices given a store and a platform and no readings has tasks, cancelTask, taskTail and tasksRuntime null", async () => {
+    const { hostServices } = await import("../src/chat/host-services.ts");
+    const platform = { kind: "web", prefs: { get: () => undefined, set() {} }, openImage() {}, saveFile() {}, copyText: async () => true };
+    const svc = hostServices({ index: { value: new Map() } }, platform);
+    assert.equal(svc.tasks, null);
+    assert.equal(svc.cancelTask, null);
+    assert.equal(svc.taskTail, null);
+    assert.equal(svc.tasksRuntime, null);
+});

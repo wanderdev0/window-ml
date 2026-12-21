@@ -38,7 +38,7 @@ import { SessionModelPicker } from "./model-picker";
 import { ChatSeesImages } from "./sees-images";
 import { DeleteConfirm, RenameDialog, SessionActions, usePeek } from "./row-menu";
 import { GroupDialog } from "./session-groups-ui";
-import { SessionSummaryDialog, summaryFor, summaryTab } from "./session-summary";
+import { SessionSummaryDialog, SessionTasksPill, showsTasksPill, summaryFor, summaryTab } from "./session-summary";
 import { TasksPage, tasksPreset } from "./task-list";
 import { GearMenu, Rail, mainView, openSession } from "./nav";
 import { SearchPage } from "./search-page";
@@ -137,7 +137,8 @@ function composerTools(store: ChatStore, rt: RuntimeInfo | undefined, summary: S
     const pick = pagePickState(rt, sessionKey, summary, store.host.self);
     const page = pick ? <PagePick page={summary.page} busy={pick.busy} detachTab={pick.detachTab} onPick={pick.canPick ? onPick : undefined} /> : null;
     const picker = modelBelow && summary.model ? <ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} quiet /> : null;
-    return eye || page || picker ? <>{eye}{page}{picker}</> : undefined;
+    const tasks = showsTasksPill(summary) ? <SessionTasksPill s={summary} /> : null;
+    return tasks || eye || page || picker ? <>{tasks}{eye}{page}{picker}</> : undefined;
 }
 
 /** Sessions whose runtime answered `unsupported` to a switch: their loop runs in a page, whose script owns the model. */
