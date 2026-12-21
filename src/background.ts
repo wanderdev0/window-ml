@@ -66,7 +66,7 @@ import { detachRun } from "./sw/move-run";
 import { __resetBrowserSessionForTest } from "./sw/browser-session";
 import { __resetRowTabsForTest } from "./sw/row-tabs";
 import { isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, senderHostsRunBetweenTurns, reconcileTabPins, startingControllers, abortStart, startingOwnedBy } from "./sw/sw-runs";
-import { personCancel, taskFeed } from "./sw/sw-task-feed";
+import { personCancel, personTail, taskFeed } from "./sw/sw-task-feed";
 import { cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome } from "./sw/sw-tasks";
 import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from "./sw/sw-task-rows";
 import { onTabClosed, releaseAtOf, restoreReleases } from "./sw/sw-release";
@@ -1021,11 +1021,12 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         return true;
     }
     // The person's background-task list (CHAT_PAGE.md, "Background tasks"): every task this worker holds, and the person's
-    // Stop on one. EXTENSION PAGES ONLY, judged by the sender the browser reports and refused before the payload is read:
+    // Stop on one, and one task's output (TASK_TAIL, read-only). EXTENSION PAGES ONLY, judged by the sender the browser reports and refused before the payload is read:
     // neither is page-started, relayed by the content script or reachable from a link, the model or a hub command.
-    if (message.type === "TASK_LIST" || message.type === "TASK_CANCEL") {
+    if (message.type === "TASK_LIST" || message.type === "TASK_CANCEL" || message.type === "TASK_TAIL") {
         if (!isExtensionSender(sender)) { sendResponse({ error: "refused" }); return; }
         if (message.type === "TASK_LIST") taskFeed().then((data) => sendResponse({ data }), (e) => sendResponse({ error: String((e as Error)?.message || e) }));
+        else if (message.type === "TASK_TAIL") personTail(message.payload).then((data) => sendResponse("error" in data ? { error: data.error } : { data }), (e) => sendResponse({ error: String((e as Error)?.message || e) }));
         else personCancel(message.payload).then((data) => sendResponse({ data }), (e) => sendResponse({ error: String((e as Error)?.message || e) }));
         return true;
     }
@@ -1781,8 +1782,11 @@ chrome.runtime.onConnect.addListener((port) => {
 // The chat page's local host: the cross-tab session index and each session's events (sw-sessions.ts).
 chrome.runtime.onConnect.addListener(serveSessionsPort);
 
-/** Abort a background-hosted run and close its open gates. Returns whether there was anything live to stop. */
-function cancelBackgroundRun(runId: string): boolean {
+/**
+ * Abort a background-hosted run and close its open gates. Returns whether there was anything live to stop.
+ * @param o `tasks`: also settle the waiting asks of the run's detached tasks, which a Stop leaves in place
+ */
+function cancelBackgroundRun(runId: string, o?: { tasks?: boolean }): boolean {
     // A start still waiting on the restore, the config or the start card has no controller yet: abort that
     // registration too, or this Stop is dropped and the run starts anyway.
     const starting = abortStart(runId);
@@ -1798,15 +1802,17 @@ function cancelBackgroundRun(runId: string): boolean {
     // as cancelled even when the controller is GONE (an evicted/re-adopted run, where `ctl` above is
     // undefined so the signal never aborts). A bare `false` there read as a DENY → the loop stepped on
     // forever ("auto-denied + can't Stop", the reported bug). A later SET_APPROVAL click finds no entry — a
-    // harmless no-op.
+    // harmless no-op. A detached TASK's ask (its descriptor carries `task`) is not the turn's: a Stop ends the turn only,
+    // never background work, so that ask stays and the task's own end settles it (docs/spec/ASYNC_CALLS.md). `o.tasks` (a site that
+    // loses the agent level during a turn, which is not a Stop) settles those asks too.
     for (const [key, entry] of [...pendingApprovals]) {
-        if (key.startsWith(`${runId}:`)) { pendingApprovals.delete(key); entry.resolve({ approved: false, cancelled: true }); gates++; }
+        if (key.startsWith(`${runId}:`) && (o?.tasks || !entry.descriptor.task)) { pendingApprovals.delete(key); entry.resolve({ approved: false, cancelled: true }); gates++; }
     }
     return starting || !!ctl || gates > 0;
 }
 
 // A site's agent cancelled because the site lost the agent level while it ran (Q9) is stopped like the Stop button.
-configureStartApproval({ cancelRun: (runId) => { cancelBackgroundRun(runId); } });
+configureStartApproval({ cancelRun: (runId, o) => { cancelBackgroundRun(runId, o); } });
 
 // The chat page's commands reach the runs through these; everything else they need is the browser's (sw-sessions.ts).
 configureSessionCommands({

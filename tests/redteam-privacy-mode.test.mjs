@@ -868,6 +868,91 @@ test("gate 9: every page-started type from a covered tab gets the unapproved-ori
     assert.ok(ok?.data && !ok?.error, `positive control: an approved uncovered tab was refused: ${JSON.stringify(ok).slice(0, 120)}`);
 });
 
+// --- privacy mode: a covered tab's own page events reach neither the index nor a relay ---
+
+const PE_PAGE = { url: "chrome-extension://test/chat.html" };
+const peFlush = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 5)); };
+
+/** A real page chat start, the event a page's `ml.chat` forwards. */
+const peChat = (hash) => ({ kind: "chat", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, request: { model: "m", messages: [{ role: "user", content: "hi" }] }, config: {} });
+
+/** The index as an extension page reads it over the sessions port. */
+function peIndex(bg) {
+    const port = bg.connect("ml-sessions", PE_PAGE);
+    port.send({ type: "sessions" });
+    return () => {
+        const map = new Map();
+        for (const m of port.messages) {
+            if (m.type !== "index") continue;
+            const u = m.update;
+            if (u.type === "snapshot") { map.clear(); for (const s of u.sessions) map.set(s.id.hash, s); }
+            else if (u.type === "upsert") map.set(u.session.id.hash, u.session);
+            else if (u.type === "remove") map.delete(u.id.hash);
+        }
+        return map;
+    };
+}
+
+/** A DevTools panel attached to `tabId`: what the relay pushes to it. */
+function pePanel(bg, tabId) {
+    const port = bg.connect("ml-devtools");
+    port.send({ type: "ml-devtools-init", tabId });
+    return port;
+}
+
+/** A background whose tab 7 is covered and whose tab 9, on the same approved origin, is not. */
+function pageEventsBackground() {
+    return loadBackground({
+        siteGate: true,
+        config: { chatUrl: HOST, apiKey: "k", model: "m", apiFormat: "openai", ocrModel: "", debugMode: "off" },
+        local: { ...siteLists, [KEY]: onTab([7]) },
+        openTabs: [{ id: 7, windowId: 3, active: true, url: VAULT, title: TITLE }, { id: 9, windowId: 3, active: false, url: VAULT, title: TITLE }],
+        session: { [P.PRIVACY_SESSION_KEY]: true },
+        onFetch: async () => jsonResponse({}),
+        onTabMessage: answerAdopt,
+    });
+}
+
+
+test("a covered tab's ML_SESSION_EVENT and ML_DEBUG_EVENT are refused, indexed nowhere and relayed nowhere", T, async () => {
+    const bg = pageEventsBackground();
+    const rows = peIndex(bg);
+    const panel7 = pePanel(bg, 7);
+    await peFlush();
+    const before = panel7.messages.length;
+    const sHash = "aaaa0001", dHash = "bbbb0002";
+    const a = await bg.send({ type: "ML_SESSION_EVENT", event: peChat(sHash) }, pageSender(7, VAULT));
+    const b = await bg.send({ type: "ML_DEBUG_EVENT", event: peChat(dHash) }, pageSender(7, VAULT));
+    for (const [name, r] of [["ML_SESSION_EVENT", a], ["ML_DEBUG_EVENT", b]]) {
+        assert.match(String(r?.error ?? ""), /^Refused: .* is not approved/, `${name}: a covered tab answered ${JSON.stringify(r)?.slice(0, 160)}`);
+    }
+    await peFlush();
+    const origin = new URL(VAULT).origin;
+    const ids = [...rows().keys()];
+    assert.deepEqual(ids, [], `a covered tab's event indexed a session: ${ids.join(",")}`);
+    assert.ok(!rows().has(pageKey(origin, sHash)) && !rows().has(pageKey(origin, dHash)), "the covered tab's hashes are in the index");
+    const relayed = panel7.messages.slice(before).filter((m) => m && "__mlDebug" in m);
+    assert.deepEqual(relayed, [], "a covered tab's event was relayed to its DevTools panel");
+    // A panel that connects later replays the ring: nothing was buffered either.
+    const late = pePanel(bg, 7);
+    await peFlush();
+    assert.deepEqual(late.messages.filter((m) => JSON.stringify(m).includes(dHash) || JSON.stringify(m).includes(sHash)), [], "the ring replayed a covered tab's event");
+});
+
+test("positive control: the same events from an approved uncovered tab index a session and are relayed", T, async () => {
+    const bg = pageEventsBackground();
+    const rows = peIndex(bg);
+    const panel9 = pePanel(bg, 9);
+    await peFlush();
+    const sHash = "aaaa0001", dHash = "bbbb0002";
+    void bg.send({ type: "ML_SESSION_EVENT", event: peChat(sHash) }, pageSender(9, VAULT));
+    void bg.send({ type: "ML_DEBUG_EVENT", event: peChat(dHash) }, pageSender(9, VAULT));
+    await peFlush();
+    const origin = new URL(VAULT).origin;
+    assert.ok(rows().has(pageKey(origin, sHash)) && rows().has(pageKey(origin, dHash)), `the uncovered tab's sessions are missing: ${[...rows().keys()].join(",")}`);
+    assert.ok(panel9.messages.some((m) => m && "__mlDebug" in m), "the uncovered tab's debug event was not relayed to its panel");
+});
+
 test("a page cannot read the switch, and no page-started type changes it", T, async () => {
     const seeded = { all: false, tabs: [], urls: {}, pending: [] };
     const bg = loadBackground({

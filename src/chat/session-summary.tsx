@@ -18,7 +18,9 @@ import { CopyBtn, cursorTipOn } from "../sidebar/ui-kit";
 import { IconClose } from "../sidebar/icons";
 import type { ChatExtras } from "./extras";
 import { ResourcesTab } from "./session-resources";
-import { TasksTab } from "./task-list";
+import { TasksPill, TasksTab } from "./task-list";
+import { tasksPillWords } from "./task-rows";
+import { services } from "../sidebar/services";
 import { SummaryTab, SUMMARY_TABS } from "./route";
 import { tabFocus } from "./page-chip";
 
@@ -202,6 +204,28 @@ export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sid
             </div>
         </div>
     );
+}
+
+/**
+ * Whether the session's composer draws the tasks pill: the surface's services have a task feed and the session reports
+ * running or waiting tasks (`tasksPillWords` says what it would read).
+ * @param s the session's index row, or undefined while it has none
+ */
+export function showsTasksPill(s: SessionSummary | undefined): s is SessionSummary & { background: NonNullable<SessionSummary["background"]> } {
+    return !!s?.background && !!services().tasks && tasksPillWords(s.background) !== null;
+}
+
+/**
+ * The composer's tasks pill for one session: this session's own background counts (`SessionSummary.background`), and a
+ * click opens the session's information overlay on its Tasks tab, as the row menu's Summary item opens it on Summary.
+ * Nothing where the session reports none, and nothing on a surface whose services have no `tasks` (the phone).
+ * @param s the session's index row, or undefined while it has none
+ * @gallery none needs a session row and installed services; `TasksPill` is the presentational pill, drawn in its own entry
+ */
+export function SessionTasksPill({ s }: { s: SessionSummary | undefined }) {
+    if (!showsTasksPill(s)) return null;
+    const key = `${s.id.runtime}:${s.id.hash}` as SessionKey;
+    return <TasksPill running={s.background.running} waiting={s.background.waiting} onOpen={() => { summaryTab.value = "tasks"; summaryFor.value = key; }} />;
 }
 
 /** The summary page as a modal card, mounted once by each surface beside its other dialogs. Over a phone it is the

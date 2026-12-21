@@ -75,7 +75,7 @@ export function mockTree(): FakeFsNode[] {
 
 /** A runtime and a session for the mock host: the smallest world `files.list` and `policy.files` need. */
 function mockHost(pageSize: number, api: EntryApi): FakeHost {
-    const runtime = { id: "demo", name: "demo", kind: "browser" as const, online: true, contractVersion: SESSION_CONTRACT_VERSION, capabilities: { chat: true, agent: true }, grants: [{ scope: "view" as const }, { scope: "drive" as const }, { scope: "approve" as const }] };
+    const runtime = { id: "demo", name: "demo", kind: "browser" as const, online: true, contractVersion: SESSION_CONTRACT_VERSION, capabilities: { chat: true, agent: true, fileThumbnails: true }, grants: [{ scope: "view" as const }, { scope: "drive" as const }, { scope: "approve" as const }] };
     const summary = { id: { runtime: "demo", hash: "aaaa0001" }, kind: "agent" as const, status: "running" as const, task: "Analyse the quarterly files", createdTs: T0, lastTs: T0, pendingApprovals: 0, saved: true };
     const host = new FakeHost({ runtimes: [runtime], sessions: [{ summary }] });
     host.filesPageSize = pageSize;

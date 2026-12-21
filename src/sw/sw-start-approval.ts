@@ -128,16 +128,16 @@ export function approvalFor(runId: string): StartApproval | undefined {
 
 // --- hooks the router gives this module ---
 
-let cancelRun: (runId: string) => void = () => { /* set by background.ts */ };   // state: plumbing (the router's hook)
+let cancelRun: (runId: string, o?: { tasks?: boolean }) => void = () => { /* set by background.ts */ };   // state: plumbing (the router's hook)
 
 /** The reason a run was cancelled for, when it was this module that cancelled it (Q9): its result's summary. */
 export const cancelReasons = new Map<string, string>();   // state: plumbing (read once, at the run's end)
 
 /**
  * Give this module what it needs from the router.
- * @param hooks `cancelRun` aborts a live run and closes its gates
+ * @param hooks `cancelRun` aborts a live run and closes its gates; with `{ tasks: true }` it settles the waiting asks of its detached tasks too (a Stop leaves them)
  */
-export function configureStartApproval(hooks: { cancelRun: (runId: string) => void }): void {
+export function configureStartApproval(hooks: { cancelRun: (runId: string, o?: { tasks?: boolean }) => void }): void {
     cancelRun = hooks.cancelRun;
 }
 
@@ -646,7 +646,7 @@ export async function dropRevoked(): Promise<void> {
         if (mayUse && (lv.agents === "ask" || lv.agents === "always")) continue;
         approvals.delete(runId);
         changed = true;
-        if (mayUse && runInboxes.has(runId)) { cancelReasons.set(runId, CANCELLED_NO_LEVEL); cancelRun(runId); }
+        if (mayUse && runInboxes.has(runId)) { cancelReasons.set(runId, CANCELLED_NO_LEVEL); cancelRun(runId, { tasks: true }); }
     }
     for (const [origin, d] of [...denials]) {
         if (String((await siteLevels(origin)).agents) !== d.level) { denials.delete(origin); changed = true; }

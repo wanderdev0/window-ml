@@ -34,7 +34,7 @@ export interface HostReadings {
     openAddress?: SidebarServices["openAddress"];
     /** The background-task feed of one runtime, where the entry has one (CHAT_PAGE.md, "Background tasks"): the web
      *  build's demo answers from a typed fixture (task-fixture.ts) until the worker's feed lands. */
-    tasks?: { runtime: RuntimeId; list: NonNullable<SidebarServices["tasks"]>; cancel: NonNullable<SidebarServices["cancelTask"]> };
+    tasks?: { runtime: RuntimeId; list: NonNullable<SidebarServices["tasks"]>; cancel: NonNullable<SidebarServices["cancelTask"]>; tail?: NonNullable<SidebarServices["taskTail"]> };
     /** The crash line's Reload, on the extension's own chat page: `here` says whether a runtime is THIS browser's worker,
      *  the only one holding the tab, and `send` asks it to reload a session's crashed tab (`RELOAD_CRASHED`). Absent where
      *  no tab here can be reloaded (the web build, the phone): the line, no Reload. */
@@ -174,6 +174,7 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         openAddress: readings.openAddress ?? null,
         tasks: readings.tasks?.list ?? null,
         cancelTask: readings.tasks?.cancel ?? null,
+        taskTail: readings.tasks?.tail ?? null,
         tasksRuntime: readings.tasks?.runtime ?? null,
         savePref: (key, value) => platform.prefs.set(key, value),
         saveFile: (name, data) => platform.saveFile(name, data),

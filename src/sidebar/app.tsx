@@ -44,7 +44,7 @@ import { exportSession, exportSessionJson, printSession } from "./export/export"
 import { applyTheme, applyFont, applyCodePrefs, applyFocus, initThemeStyle } from "./prefs";
 import { installMermaid } from "../mermaid/mermaid-client";
 import { DEFAULT_CODE_THEME } from "../code-themes";
-import { DetailSessionMenu } from "./session-menu";
+import { DetailSessionMenu, DetailTasksPill } from "./session-menu";
 import { IconWarn, IconTimer, IconGear, IconExport, IconVram, IconBench, IconTools, IconBrain, IconClose, IconCollapse, IconMore } from "./icons";
 import { HousekeepingView } from "./housekeeping-log";
 import { Settings, openSettingsAt } from "./settings/settings";
@@ -451,7 +451,7 @@ function App() {
             {/* The run-stats readout lives in the composer's own footer, opposite the context gauge — the two
                 are the same kind of fact (what this session has spent, how full it is) and were split across
                 the composer, which made the spend line read as part of the transcript above it. */}
-            {detailSession ? <Composer s={detailSession} /> : null}
+            {detailSession ? <Composer s={detailSession} tools={<DetailTasksPill hash={detailSession.hash} />} /> : null}
         </div>
     );
 }

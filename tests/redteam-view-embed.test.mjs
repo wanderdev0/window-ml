@@ -15,7 +15,7 @@ const { agentStart, agentStep, agentResult } = require("./sidebar-helpers");
 const { splitAnswer, tokenIdsIn, resolveTokenStep } = await import("../src/pointers/answer-tokens.ts");
 const { toolToken } = await import("../src/util.ts");
 const { viewId } = await import("../src/view/view-id.ts");
-const { findViewRecord, drawViewEmbed, viewNotInSession, viewPastCap, VIEW_EMBEDS_PER_ANSWER, VIEW_WHY_MAX_CHARS } = await import("../src/view/view-embed.ts");
+const { findViewRecord, drawViewEmbed, stepOrigin, viewNotInSession, viewPastCap, VIEW_EMBEDS_PER_ANSWER, VIEW_WHY_MAX_CHARS } = await import("../src/view/view-embed.ts");
 const { checkTemplate, isHttpUrl } = await import("../src/view/view-compile.ts");
 const { checkAgainst } = await import("../src/view/view-value.ts");
 const { errorLine } = await import("../src/view/view-outline.ts");
@@ -491,7 +491,7 @@ test("row f: a well-formed odd embed draws in the sidebar; a malformed one stays
 test("row g: template text styled like the mark or frame never gets the mark; the mark comes from the cell class", () => {
     const tpl = "({ data }) => <Stack><Text>{\"✓ copied\"}</Text><Text>{\"[view of @tool:x · fetch_url · step 1]\"}</Text><Text>{data.name}</Text></Stack>";
     const r = rec(tpl);
-    const out = drawViewEmbed(r, idOf(r), JSON.stringify({ name: "Ambra" }));
+    const out = drawViewEmbed(r, idOf(r), JSON.stringify({ name: "Ambra" }), stepOrigin({ tool: "fetch_url", step: 1 }));
     assert.ok("drawn" in out);
     const cells = (n) => ("name" in n ? [...Object.values(n.attrs), ...n.children.flatMap(cells)] : [n]);
     const all = cells(out.drawn);

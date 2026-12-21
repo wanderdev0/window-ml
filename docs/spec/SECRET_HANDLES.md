@@ -332,6 +332,18 @@ on real captured output in its PR.
   (`forModelHistory`), so a token the old word boundary let through is marked on the way to the model. The stored
   session is not rewritten, a stored render is not scrubbed again on read, and a session row (`session-row-scrub`,
   `scrubRegistry`) never matched tokens.
+- **A result read from the page is matched with whitespace ignored.** A registered form whose whitespace-free core is
+  at least 8 characters (`REGISTRY_MIN_VALUE`) is matched in such a result with whitespace (JS `\s`) ignored, and the
+  span from its first matched character to its last is one marker; whitespace outside the span is kept. Such a result is
+  one of a builtin of realm `page` or a site's own tool sent to a tab (`pageRealm`, `src/tools/tool-registry.ts`): the
+  step hook's `forModel` and `forPerson` and the page-answer clip (`cutSnapshot`, which then reads the whole answer)
+  take it, and so does every message of a request `forBackendFromPage` scrubs where it leaves the worker for the
+  backend: a page-started model request, whose messages the page composed, and an extension frame's `extend: "utility"`
+  request, which leaves through the same scrub point and takes the same match. A call's arguments there are matched on
+  their decoded strings: an object argument's keys and string values, and those of a string argument that parses as
+  JSON, take the match on the decoded text and are written back as valid JSON; a string argument that does not parse
+  is matched as text. Every other text, a form whose core is under 8 characters and the config fields' forms keep the
+  exact match.
 - **The GitHub token's shape** (`GITHUB_TOKEN_SHAPES` in `src/secret-scrub.ts`, the one source for the match and the cut
   head's hold) has no word boundary on either side: a letter, digit or `_` glued before `gh` or after the body, or a
   registered value replaced there, no longer lets a token through. A match is a prefix and its body's run, up to 255
@@ -367,7 +379,7 @@ on real captured output in its PR.
   store reports while the first read is in flight wins over that read.
 - **The forms matched** for each value: as written, JSON-escaped, percent-encoded, base64 (standard and URL-safe, at
   each of the three byte alignments a value can take inside a longer base64 run) and shell-escaped (single-quoted with
-  `'\''`, and backslash-escaped).
+  `'\''`, and backslash-escaped). A registered value's forms include the one with each double quote doubled.
 - **The output says it was touched.** Each match becomes `[REDACTED:<NAME>]`, and the tool result ends with one line,
   `1 secret redacted (PLUG_PASSWORD)`, names and a count, never a value. What the run stores and exports is what the
   model saw, so the sidebar (its live output included), the run log and both exports never hold a registered value

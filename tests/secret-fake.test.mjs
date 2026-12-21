@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import {
     sessionFakeKey, deriveFakes, formMatches, fakeOverlap, fakeSecretBytes, findSlots, resolveSlots, applySplice, FAKE_MIN, namedForms, fakeSecretText,
 } from "../src/secret-fake.ts";
+import { maskSecretText } from "../src/secret-mask.ts";
 import { secretFieldsOf, secretsOf, SHOWN_MARKERS, holdsShownMarker, GITHUB_TOKEN_PUT } from "../src/secret-scrub.ts";
 
 const enc = (s) => new TextEncoder().encode(s);
@@ -226,6 +227,23 @@ test("a P stored with `********` where a value was: the run reads as text, a rea
     assert.equal(r.text, P);
     assert.equal(r.parts.length, 1, "the `*` run is not a slot");
     assert.equal(r.literal, 0);
+});
+
+// --- a value holding a double quote: its doubled form is masked, and no other form moves ---
+
+const DQ_FIXTURE = [[0, 'ab"cdefgh', "RDCTbYUBr"], [1, 'ab\\"cdefgh', "RDCT5xTSCs"], [2, "ab%22cdefgh", "RDCTBV8SQYS"], [3, "YWIiY2RlZmdo", "RDCTsQ6XZ7ho"], [4, "FiImNkZWZna", "RDCTN2LRbMs"], [5, "hYiJjZGVmZ2", "RDCT3S6mOxa"]];
+
+test("the doubled form of a value is masked by maskSecretText", () => {
+    const forms = namedForms([], [{ name: "Q", value: 'ab"cdefgh' }]);
+    assert.equal(maskSecretText('x ab""cdefgh y', forms), "x ********** y");
+});
+
+test("a value holding a double quote: every existing form keeps its index and its fake, and an old fake still restores the value", async () => {
+    const forms = await derive(namedForms([], [{ name: "Q", value: 'ab"cdefgh' }]));
+    const old = forms.filter((f) => DQ_FIXTURE.some((x) => x[1] === f.find));
+    assert.deepEqual(old.map((f) => [f.index, f.find, f.fake]), DQ_FIXTURE);
+    const P = 'k=ab"cdefgh\n';
+    assert.equal(write("k=RDCTbYUBr\n", P, forms).text, P);
 });
 
 // --- the stable order (namedForms, secretFieldsOf) ---

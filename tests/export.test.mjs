@@ -280,7 +280,7 @@ test("every approval decision has its own note, and only a denial reads as one",
 // or a reader takes a prefix for the table, as the sidebar's view already refuses to (render-panel.tsx `PyDfTable`).
 test("a nested ask exports as a note naming what it would run and how it ended, its facts beside it; every state has a note", async () => {
     const { ASK_NOTE, askNote } = await import("../src/sidebar/export/export.ts");
-    const all = ["pending", "allowed", "denied", "cancelled", "timeout", "unattended", "ended", "limit"];
+    const all = ["pending", "allowed", "denied", "cancelled", "timeout", "unattended", "ended", "limit", "moved"];
     assert.deepStrictEqual(Object.keys(ASK_NOTE).sort(), [...all].sort());
     const a = { id: "a1", kind: "sh", facts: { argv: ["git", "status"], sandboxed: true }, state: "denied", raisedAt: 1000, answeredAt: 4000, note: "not now" };
     assert.equal(askNote(a), "asked (sh: git status): denied by user after 3 s — “not now”");
