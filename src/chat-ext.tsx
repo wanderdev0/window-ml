@@ -36,7 +36,7 @@ import { BACKEND_HEALTH_MS, connectResourceStream, fetchModels, loadedAt, pollBa
 import { PythonBench } from "./sidebar/vram-bench";
 import type { RuntimeId } from "./session/session-host";
 import { BACKUP_BLOCK_ID, BACKUP_TAB, Settings, searchSettings, showSettingsSection } from "./sidebar/settings/settings";
-import { addressHash } from "./sidebar/links";
+import { openChatAddress } from "./chat-open-address";
 import { config, psError, holdScope, RESWIN_KEY } from "./sidebar/store";
 import { panelStorage } from "./sidebar/resource/chart-interaction";
 import { residentNow } from "./sidebar/resource/panel-facts";
@@ -192,13 +192,8 @@ installServices(hostServices(store, extensionPlatform, {
     // The crash line's Reload: only this browser's worker holds the tab, and it serves the chat page as its tab's top document (sw-crash-reload.ts).
     crashReload: { here: (runtime) => localRuntimes.has(runtime), send: askReloadCrashed },
     findSetting: (query) => { searchSettings(query); settingsTab.value = "extension"; mainView.value = "settings"; },
-    // A `window-ml:` link sets this page's hash in place, which the router reads like any other address (LINKS.md).
-    // The same address twice changes nothing, so it is read again by hand.
-    openAddress: (route) => {
-        const hash = addressHash(route);
-        if (location.hash === hash) dispatchEvent(new HashChangeEvent("hashchange"));
-        else location.hash = hash;
-    },
+    // A `window-ml:` link sets this page's hash in place (chat-open-address.ts).
+    openAddress: (route) => openChatAddress(route),
 }));
 initThemeStyle();
 installMermaid(document);   // ```mermaid fences in model text become diagrams (mermaid-client.ts)
