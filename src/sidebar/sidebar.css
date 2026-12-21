@@ -3573,9 +3573,14 @@ html[data-focus] .action-verb { font-weight: 500; }
    of flow: the second card's arrival moves neither the card's top edge nor its buttons. The header always keeps the head's
    room, so it wraps the same at one card as at two (reserving it only under `.has-head` moved the card's top at phone width). */
 .task-ask-deck { position: relative; }
-.task-ask-deck-head { position: absolute; top: 2px; right: 4px; z-index: 1; gap: 4px; }
+.task-ask-deck-head { position: absolute; top: 0; right: 2px; z-index: 1; gap: 2px; }
 .task-ask-card > .appr-ask { padding-inline-end: 8.5em; }
 html[data-calm] .task-ask-deck-head { top: .55em; right: .7em; }
+/* The task-ask deck's arrows are real touch targets (28px, a 16px chevron): the 11px chevron of the shared deck read as too small
+   over an approval card. Only this deck: the edits row keeps CardDeck's quiet arrows. */
+.task-ask-deck-prev, .task-ask-deck-next { min-width: 28px; min-height: 28px; padding: 6px; align-items: center; justify-content: center; border-radius: 6px; }
+.task-ask-deck-prev:hover:not(:disabled), .task-ask-deck-next:hover:not(:disabled) { background: color-mix(in srgb, currentColor 12%, transparent); }
+.task-ask-deck-prev svg, .task-ask-deck-next svg { width: 16px; height: 16px; }
 /* The deck's shown card (one waiting task ask): it slides in when it becomes the shown card. */
 .task-ask-card { animation: task-ask-in 220ms ease-out both; }
 @keyframes task-ask-in {
