@@ -4,7 +4,7 @@ import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { CommandResult, FileListEntry, FilePreview, SessionKey } from "../session/session-host";
 import { formatBytes } from "../resource/resource-model";
-import { IconClose } from "../sidebar/icons";
+import { IconClose, IconRows } from "../sidebar/icons";
 import { cursorTipOn } from "../sidebar/ui-kit";
 import { extOf, renderFile } from "../sidebar/transcript/file-renderers";
 import type { ChatStore } from "./chat-store";
@@ -51,6 +51,13 @@ export function noteListing(key: SessionKey, path: string, entry: FileListEntry 
 
 /** What the overlay holds of the file: only while it is open and only in the component. */
 type Body = { s: "loading" } | { s: "refused"; message: string; id: string } | { s: "read"; data: FilePreview; id: string };
+
+/** The raw half of the rendered/raw pill: angle brackets round a slash, in the stroke of the page's other 24-box icons. */
+const IconCode = () => (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8.5 7 3.5 12l5 5M15.5 7l5 5-5 5M13.5 5l-3 14" />
+    </svg>
+);
 
 /** The text as numbered lines in monospace, the markup the panel's code blocks use; plain text only, never highlighted or parsed. */
 function NumberedLines({ text }: { text: string }) {
@@ -111,9 +118,9 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
         <OverlayShell label={`File ${open.name}`} name={open.name} onClose={closeFilePreview} notice={cut}
             controls={<>
                 {view?.rendered ? (
-                    <div class="chat-preview-switch" role="radiogroup" aria-label="View">
-                        <button class={`chat-preview-opt${raw ? "" : " on"}`} role="radio" aria-checked={!raw} onClick={() => setRaw(false)}>Rendered</button>
-                        <button class={`chat-preview-opt${raw ? " on" : ""}`} role="radio" aria-checked={raw} onClick={() => setRaw(true)}>Raw</button>
+                    <div class="chat-seg chat-preview-seg" role="radiogroup" aria-label="View">
+                        <button class={`chat-seg-opt${raw ? "" : " on"}`} role="radio" aria-checked={!raw} aria-label="Rendered view" {...cursorTipOn("Rendered view")} onClick={() => setRaw(false)}><IconRows /></button>
+                        <button class={`chat-seg-opt${raw ? " on" : ""}`} role="radio" aria-checked={raw} aria-label="Raw text" {...cursorTipOn("Raw text")} onClick={() => setRaw(true)}><IconCode /></button>
                     </div>
                 ) : null}
                 <button class="hbtn" aria-label="Close" {...cursorTipOn("Close (Esc)")} onClick={closeFilePreview}><IconClose /></button>

@@ -85,7 +85,7 @@ test("the bar has the file's name at the left and the rendered/raw switch then C
     const ctl = bar.querySelector(".chat-overlay-ctl");
     assert.equal(bar.lastElementChild, ctl);
     const kids = [...ctl.children];
-    assert.ok(kids[0].classList.contains("chat-preview-switch"), "the switch comes first");
+    assert.ok(kids[0].classList.contains("chat-preview-seg"), "the switch comes first");
     assert.equal(kids[kids.length - 1].getAttribute("aria-label"), "Close", "Close is last");
 });
 
@@ -141,13 +141,13 @@ test("CSV text draws the grid, and the switch shows the numbered lines and back"
     const d = dialog();
     assert.ok(d.querySelector("table.csvr"), "the grid is drawn first");
     assert.equal(d.querySelector(".chat-preview-lines"), null);
-    const [rendered, raw] = d.querySelectorAll(".chat-preview-opt");
+    const [rendered, raw] = d.querySelectorAll(".chat-seg-opt");
     assert.equal(rendered.getAttribute("aria-checked"), "true");
     await click(raw);
     assert.equal(d.querySelector("table.csvr"), null);
     const lines = [...d.querySelectorAll(".chat-preview-lines .cline")].map((l) => l.textContent);
     assert.deepEqual(lines.slice(0, 2), ["1name,qty", `2${MARK},1`]);
-    await click(d.querySelectorAll(".chat-preview-opt")[0]);
+    await click(d.querySelectorAll(".chat-seg-opt")[0]);
     assert.ok(d.querySelector("table.csvr"));
 });
 
@@ -156,7 +156,7 @@ test("a .txt draws numbered lines and no switch", async () => {
     await openFile("notes.txt");
     const d = dialog();
     assert.deepEqual([...d.querySelectorAll(".cline")].map((l) => l.textContent), ["1first", `2second ${MARK}`, "3third"]);
-    assert.equal(d.querySelector(".chat-preview-switch"), null);
+    assert.equal(d.querySelector(".chat-preview-seg"), null);
     assert.equal(d.querySelector("table"), null);
 });
 

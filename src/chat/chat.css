@@ -1185,19 +1185,19 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 
 /* THE FILE OVERLAY (src/chat/file-preview.tsx) on the same backdrop as the image: a bar across the top with the file's NAME at
    the left and its controls at the right, one line under it when a read stopped short, then the body, which scrolls. */
-.chat-lightbox.chat-overlay-named { flex-direction: column; align-items: stretch; justify-content: flex-start; cursor: default; }
-.chat-overlay-bar { display: flex; align-items: center; gap: 12px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; background: color-mix(in srgb, var(--panel) 90%, transparent); border-bottom: 1px solid var(--border); flex: none; }
+.chat-lightbox.chat-overlay-named { background: rgb(0 0 0 / .62); backdrop-filter: blur(6px); flex-direction: column; align-items: stretch; justify-content: flex-start; cursor: default; }
+.chat-overlay-bar { display: flex; align-items: center; gap: 12px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; background: var(--panel); border-bottom: 1px solid var(--border); flex: none; }
 .chat-overlay-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--fg); }
-.chat-overlay-ctl { display: flex; align-items: center; gap: 6px; flex: none; }
+.chat-overlay-ctl { display: flex; align-items: center; gap: 4px; flex: none; padding: 4px; border-radius: 10px; background: var(--panel-2); }
 .chat-overlay-ctl .hbtn { color: var(--fg); min-width: 34px; min-height: 34px; }
 .chat-overlay-notice { flex: none; padding: 6px 14px; font-size: .88em; color: var(--fg-dim); background: color-mix(in srgb, var(--panel) 80%, transparent); }
-.chat-overlay-body { flex: 0 1 auto; min-height: 0; overflow: auto; margin: 10px 12px 12px; padding: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; color: var(--fg); }
+.chat-overlay-body { flex: 0 1 auto; align-self: center; box-sizing: border-box; max-width: min(1100px, calc(100vw - 64px)); min-height: 0; overflow: auto; margin: 16px 32px 24px; padding: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; color: var(--fg); }
 .chat-preview-note { margin: 4px 2px; color: var(--fg-dim); overflow-wrap: anywhere; }
 .chat-preview-lines { margin: 0; white-space: pre; font-family: ui-monospace, monospace; }
 .chat-preview-rendered { overflow: auto; }
-.chat-preview-switch { display: flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
-.chat-preview-opt { background: none; border: none; color: var(--fg-dim); padding: 5px 10px; cursor: pointer; font: inherit; font-size: .88em; }
-.chat-preview-opt.on { background: color-mix(in srgb, var(--fg) 14%, transparent); color: var(--fg); }
+.chat-preview-seg { background: var(--panel); }
+.chat-preview-seg .chat-seg-opt { display: inline-flex; align-items: center; padding: 6px 10px; }
+.chat-preview-seg .chat-seg-opt.on { background: var(--panel-2); }
 
 /* ROOM. Everything above is about what is on the page; this is about how tightly it is packed. A transcript read
    at arm's length wants more air between one thing and the next than a panel docked beside a page does, and the
