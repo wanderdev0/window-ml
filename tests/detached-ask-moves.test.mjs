@@ -18,7 +18,6 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";   // export.ts imports a bundled .css: stub it before the imports below
 import { wireRun, wireCall, OFFSCREEN, SITE } from "./ml-wire-harness.mjs";
-import { fakeNativeHost } from "./fake-native-host.mjs";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
