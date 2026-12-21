@@ -630,8 +630,9 @@ thing. The parts:
 
 **CI (`.github/workflows/tests.yml`):** two Playwright jobs. `e2e` is the **deterministic gate**
 (fake-LLM, every push/PR, under `xvfb`). `e2e-real-model` is a **non-blocking** sanity check
-(`continue-on-error`, `workflow_dispatch` + nightly) that runs **only the `@real-ok` tests** (everything
-else scripts the model, so it skips or tests something a real model has no bearing on) against a free
+(`continue-on-error`, `workflow_dispatch` only; paused from the nightly schedule 2026-12-21) that runs
+**only the `@real-ok` tests** (everything else scripts the model, so it skips or tests something a real
+model has no bearing on) against a free
 hosted OpenAI-shaped model —
 default **Groq**, enabled by the repo secret `GROQ_API_KEY_FREE`, overridable via repo variables
 `E2E_REAL_BACKEND`/`E2E_REAL_MODEL`; it self-skips without the secret. Hard-won findings: a real model on this job produced a Groq
