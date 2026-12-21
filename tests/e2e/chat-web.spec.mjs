@@ -5441,6 +5441,229 @@ test("a detached task's deck head is centred on the title's first line, calm and
     }
 });
 
+// --- a detached task's deck moves in and out smoothly in the calm view (docs/dev/chat-page.md, "The task-ask deck's motion") ---
+// Arrival opens the card from nothing over the calm view's one beat; the last answer lets the deck fold away on the same curve
+// before it unmounts; changing the shown card fades and never collapses the deck; reduced motion draws none of it.
+
+/** Answer the shown card with Deny from inside the page, so a test can look at the very next frames without a round trip. */
+const DENY_IN_PAGE = `[...document.querySelectorAll(".task-ask-card button")].find((b) => b.textContent.trim() === "Deny").click()`;
+/** End ask number `n` the way the worker does when its cell finishes: the same ask, no longer pending. */
+async function endDeckAsk(page, n) {
+    await page.evaluate(([k, n]) => {
+        const hash = k.split(":").pop();
+        const now = Date.now();
+        globalThis.__chatFake.emit(k, { id: `${hash}-e${n}`, ts: now, save: true, session: { hash, turn: 1 }, kind: "agent-task-ask", ask: {
+            id: `a00000000000000000000000${n}`, kind: "sh", facts: { argv: ["git", "--no-pager", "status"] }, state: "ended", taskEnd: "finished", raisedAt: now,
+            task: { id: `t${n}`, step: 3, localStep: 2, seq: 6 + n, detachedAt: now - 60_000 }, expiresAt: now + 300_000 } });
+    }, [WAITING, n]);
+}
+/** Record the deck, once per drawn frame, until `window.__deckStop` is set: its box and class, the card's opacity and animations, the Approve button, the head, the foot rows, and the content above (the last message). */
+async function recordDeck(page) {
+    await page.evaluate(() => {
+        const rows = (window.__deckRows = []);
+        const tick = () => {
+            const deck = document.querySelector(".task-ask-deck"), card = document.querySelector(".task-ask-card"), sc = document.querySelector(".chat-transcript");
+            const msgs = document.querySelectorAll(".chat-transcript .msg"), last = msgs[msgs.length - 1];
+            const yes = card?.querySelector(".appr-btn.yes"), head = document.querySelector(".task-ask-deck-head"), foot = document.querySelector(".task-ask-deck-foot > div");
+            rows.push({
+                t: performance.now(), decks: document.querySelectorAll(".task-ask-deck").length, leaving: !!deck?.classList.contains("leaving"),
+                deckH: deck ? deck.getBoundingClientRect().height : 0, cardH: card ? card.getBoundingClientRect().height : 0,
+                cardOpacity: card ? Number(getComputedStyle(card).opacity) : null, cardAnims: card ? card.getAnimations().length : 0,
+                deckAnims: deck ? deck.getAnimations({ subtree: true }).filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime)).length : 0,
+                yesY: yes ? yes.getBoundingClientRect().y : null, headOpacity: head ? Number(getComputedStyle(head).opacity) : null,
+                footH: foot ? foot.getBoundingClientRect().height : null, footAnims: foot ? foot.getAnimations().length : 0,
+                scrollH: sc ? sc.scrollHeight : 0, lastMsgTop: last ? last.getBoundingClientRect().top : null,
+            });
+            if (!window.__deckStop) requestAnimationFrame(tick);
+        };
+        window.__deckStop = false;
+        requestAnimationFrame(tick);
+    });
+}
+const stopDeck = (page) => page.evaluate(() => { window.__deckStop = true; return window.__deckRows; });
+/** One ask's deck, drawn and still: its entry animation over and its answers released from the hold. */
+async function stillDeck(page) {
+    const card = page.locator(".task-ask-deck .task-ask-card");
+    await expect(card).toHaveCount(1);
+    await expect.poll(() => card.evaluate((el) => el.getAnimations().length), "the entry animation ends").toBe(0);
+    await expect(card.getByRole("button", { name: "Deny", exact: true })).not.toHaveAttribute("aria-disabled", "true");
+    return card;
+}
+
+for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
+    test(`a detached task's first ask at ${name} opens from nothing over the calm beat, not in one frame`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await recordDeck(page);
+        await raiseDeckAsk(page, 1);
+        // The beat itself, read while it runs: the calm view's flow time, inside the range that reads as a move and not as a wait.
+        const dur = await page.locator(".task-ask-deck .task-ask-card").evaluate((el) => el.getAnimations().map((a) => a.effect.getTiming().duration));
+        expect(dur.length, "the card runs an entry animation").toBeGreaterThan(0);
+        for (const d of dur) { expect(d, "duration").toBeGreaterThanOrEqual(180); expect(d, "duration").toBeLessThanOrEqual(300); }
+        await stillDeck(page);
+        const rows = (await stopDeck(page)).filter((r) => r.decks > 0);
+        const full = rows[rows.length - 1].deckH;
+        expect(full, "the deck was drawn").toBeGreaterThan(100);
+        expect(rows[0].deckH, "its first frame is a sliver of its height").toBeLessThan(full * 0.4);
+        expect(rows[0].cardOpacity, "its first frame is faded").toBeLessThan(0.5);
+        expect(rows.filter((r) => r.deckH > full * 0.05 && r.deckH < full * 0.95).length, "frames part-way between").toBeGreaterThanOrEqual(3);
+        for (let i = 1; i < rows.length; i++) expect(rows[i].deckH, `height never shrinks while opening (frame ${i})`).toBeGreaterThanOrEqual(rows[i - 1].deckH - 0.5);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's second ask at ${name} fades the count in and leaves the shown card's animation and place alone`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await raiseDeckAsk(page, 1);
+        const card = await stillDeck(page);
+        await card.evaluate((el) => { el.dataset.same = "yes"; });
+        const before = await deckGeometry(page);
+        await recordDeck(page);
+        await raiseDeckAsk(page, 2);
+        await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+        await expect.poll(() => page.evaluate(() => window.__deckRows.at(-1)?.headOpacity), "the head's fade ends").toBe(1);
+        const rows = (await stopDeck(page)).filter((r) => r.decks > 0);
+        expect(await card.getAttribute("data-same"), "the card is the same element, not redrawn").toBe("yes");
+        expect(rows.every((r) => r.cardAnims === 0), "the shown card never restarts an animation").toBe(true);
+        const head = rows.filter((r) => r.headOpacity !== null);
+        expect(head[0].headOpacity, "the head's first frame is faded").toBeLessThan(1);
+        const after = await deckGeometry(page);
+        expect(Math.abs(after.top - before.top), "the card's top edge").toBeLessThanOrEqual(1);
+        expect(rows.every((r) => Math.abs(r.cardH - rows[0].cardH) <= 1), "the card's height never changes").toBe(true);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's last answer at ${name} folds the deck away over frames, and the content above settles smoothly`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await raiseDeckAsk(page, 1);
+        await stillDeck(page);
+        await page.locator(".task-ask-deck").scrollIntoViewIfNeeded();
+        // Deterministic half: answer, find the deck still mounted two frames later, and seek its animation to five points.
+        const seek = await page.evaluate(async (deny) => {
+            const msgs = document.querySelectorAll(".chat-transcript .msg");
+            const above = () => msgs[msgs.length - 1].getBoundingClientRect().top;
+            const base = { above: above(), deckH: document.querySelector(".task-ask-deck").getBoundingClientRect().height };
+            eval(deny);
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const deck = document.querySelector(".task-ask-deck");
+            if (!deck) return { base, gone: true };
+            const anims = deck.getAnimations().filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime));
+            const total = Math.max(0, ...anims.map((a) => a.effect.getComputedTiming().endTime));
+            for (const a of anims) a.pause();
+            const points = [];
+            for (const f of [0, 0.25, 0.5, 0.75, 1]) {
+                for (const a of anims) a.currentTime = f * total;
+                points.push({ f, above: above(), deckH: deck.getBoundingClientRect().height });
+            }
+            for (const a of anims) a.play();
+            return { base, gone: false, total, animCount: anims.length, points, leaving: deck.classList.contains("leaving") };
+        }, DENY_IN_PAGE);
+        expect(seek.gone, "the deck is still mounted two frames after the last answer").toBe(false);
+        expect(seek.animCount, "the deck runs an exit animation").toBeGreaterThan(0);
+        expect(seek.total, "its length").toBeGreaterThanOrEqual(180);
+        expect(seek.total, "its length").toBeLessThanOrEqual(300);
+        expect(seek.leaving, "marked as leaving").toBe(true);
+        const [p0, ...rest] = seek.points;
+        expect(Math.abs(p0.deckH - seek.base.deckH), "it starts as tall as it was").toBeLessThanOrEqual(2);
+        expect(Math.abs(p0.above - seek.base.above), "and the content above starts where it was").toBeLessThanOrEqual(2);
+        const travel = seek.points.at(-1).above - p0.above;
+        expect(travel, "the content above ends further down: the deck's height went").toBeGreaterThan(seek.base.deckH * 0.5);
+        let prev = p0;
+        for (const p of rest) {
+            expect(p.above, `the content above never goes back up (f=${p.f})`).toBeGreaterThanOrEqual(prev.above - 0.5);
+            expect(p.deckH, `the deck only shrinks (f=${p.f})`).toBeLessThanOrEqual(prev.deckH + 0.5);
+            expect(p.above - prev.above, `no step of the fold is most of the travel (f=${p.f})`).toBeLessThanOrEqual(travel * 0.6);
+            prev = p;
+        }
+        // Real-time half: the deck leaves by itself, and nothing sits where it was.
+        await expect(page.locator(".task-ask-deck")).toHaveCount(0, { timeout: 3000 });
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's answer to the shown card at ${name} swaps the card without collapsing the deck or moving the buttons`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await raiseDeckAsk(page, 1);
+        await raiseDeckAsk(page, 2);
+        await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+        const card = await stillDeck(page);
+        await page.waitForTimeout(450);   // the deck's hold on its answers
+        await card.scrollIntoViewIfNeeded();
+        const before = await deckGeometry(page);
+        const full = await page.locator(".task-ask-deck").evaluate((el) => el.getBoundingClientRect().height);
+        await recordDeck(page);
+        await card.getByRole("button", { name: "Deny", exact: true }).click();
+        await expect(page.locator(".task-ask-card")).not.toHaveAttribute("data-ask-id", "a00000000000000000000000" + "1");
+        await expect.poll(() => page.evaluate(() => window.__deckRows.at(-1)?.cardAnims), "the new card's fade ends").toBe(0);
+        const rows = (await stopDeck(page)).filter((r) => r.decks > 0);
+        expect(Math.min(...rows.map((r) => r.deckH)), "the deck never collapses while the next card arrives").toBeGreaterThan(full * 0.9);
+        expect(Math.max(...rows.map((r) => Math.abs(r.scrollH - rows[0].scrollH))), "nothing below or above is pushed").toBeLessThanOrEqual(full * 0.1);
+        const ys = rows.map((r) => r.yesY).filter((y) => y !== null);
+        expect(Math.max(...ys) - Math.min(...ys), "Approve does not move").toBeLessThanOrEqual(2);
+        const after = await deckGeometry(page);
+        expect(Math.abs(after.top - before.top), "the card's top edge").toBeLessThanOrEqual(1);
+        // It did arrive with a fade, not by popping in.
+        const fresh = rows.find((r) => r.cardAnims > 0);
+        expect(fresh, "the swapped-in card ran an animation").toBeTruthy();
+        expect(fresh.cardOpacity, "from faded").toBeLessThan(1);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's card that stops waiting at ${name} while another waits draws its foot line by opening it, not in one frame`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await raiseDeckAsk(page, 1);
+        await raiseDeckAsk(page, 2);
+        await stillDeck(page);
+        await recordDeck(page);
+        await endDeckAsk(page, 2);
+        await expect(page.locator(".task-ask-deck-foot > div")).toHaveCount(1);
+        await expect.poll(() => page.evaluate(() => window.__deckRows.at(-1)?.footAnims), "the foot line's opening ends").toBe(0);
+        const rows = (await stopDeck(page)).filter((r) => r.footH !== null);
+        const full = rows[rows.length - 1].footH;
+        expect(full, "a foot line was drawn").toBeGreaterThan(10);
+        expect(rows[0].footH, "its first frame is a sliver").toBeLessThan(full * 0.4);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+}
+
+test("a detached task's deck under reduced motion draws no animation, in or out", async () => {
+    const { page, errors } = await open(PHONE, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await recordDeck(page);
+    await raiseDeckAsk(page, 1);
+    const card = page.locator(".task-ask-deck .task-ask-card");
+    await expect(card).toHaveCount(1);
+    await expect(card.getByRole("button", { name: "Deny", exact: true })).not.toHaveAttribute("aria-disabled", "true");
+    await raiseDeckAsk(page, 2);
+    await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+    await page.waitForTimeout(450);
+    await card.getByRole("button", { name: "Deny", exact: true }).click();
+    await expect(page.locator(".task-ask-card")).not.toHaveAttribute("data-ask-id", "a00000000000000000000000" + "1");
+    await page.waitForTimeout(450);
+    await page.locator(".task-ask-card").getByRole("button", { name: "Deny", exact: true }).click();
+    await expect(page.locator(".task-ask-deck")).toHaveCount(0, { timeout: 1000 });
+    const rows = await stopDeck(page);
+    expect(rows.filter((r) => r.deckAnims > 0).length, "frames with a finite animation inside the deck").toBe(0);
+    expect(rows.filter((r) => r.cardOpacity !== null && r.cardOpacity < 1).length, "frames with a faded card").toBe(0);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("a detached task's deck whose exit never ends is taken away anyway, so no ghost card stays", async () => {
+    const { page, errors } = await open(PHONE, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    await page.addStyleTag({ content: ".chat.calm .task-ask-deck.leaving { animation-play-state: paused !important; }" });
+    await raiseDeckAsk(page, 1);
+    await stillDeck(page);
+    const t0 = Date.now();
+    await page.evaluate(DENY_IN_PAGE);
+    await expect(page.locator(".task-ask-deck")).toHaveCount(0, { timeout: 2500 });
+    expect(Date.now() - t0, "it waited for the animation, then gave up").toBeGreaterThanOrEqual(300);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
 // --- a python_exec step's "edited N files" row on the chat page (FILE_ATTACHMENTS.md, "A cell's edits as diffs") ---
 // The chat page renders the transcript through the panel's own step view (DetailView → ToolStep → StepEditsRow), so a step
 // carrying `edits` draws the row here as in the sidebar. The fake host hands the store what a LOCAL reader gets, `edits`
