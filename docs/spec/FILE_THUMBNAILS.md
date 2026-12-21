@@ -378,6 +378,12 @@ Each lands on its own, through a PR with the labels named.
 
 The mounts slice (FILE_ATTACHMENTS.md item 8) extends `mount` when it lists `ml.sh` roots; nothing here waits on it.
 
+## A file in a folder on disk
+
+A thumbnail of a file in a host root the panel lists is drawn by the same worker under the same bounds, from bytes the
+runtime fetched from the host, and only for this browser's own clients: FILE_ATTACHMENTS.md, "The browser over a folder
+on disk (item 8's slice)" (PROPOSED 2026-12-21).
+
 ## Open
 
 - **(open) The pixel bound.** Chromium does not decode a JPEG at a reduced scale when `createImageBitmap` is given
