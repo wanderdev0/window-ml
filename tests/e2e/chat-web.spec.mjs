@@ -5459,6 +5459,8 @@ async function deckGeometry(page) {
     return { top, ok };
 }
 
+const MOVE_NEXT = `document.querySelector(".task-ask-deck-next").click()`, MOVE_PREV = `document.querySelector(".task-ask-deck-prev").click()`;   // the stack section below has these as NEXT_IN_PAGE and PREV_IN_PAGE, declared after this point
+
 for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
     test(`a detached task's second ask at ${name} draws the count without moving the card's top edge or the Approve button`, async () => {
         const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
@@ -5765,6 +5767,56 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
         expect(answers.map((c) => [c.seq, c.decision]), "only the first card's Deny was sent").toEqual([[7, "deny"]]);
         await expect(page.locator(".task-ask-deck .task-ask-card")).toHaveAttribute("data-ask-id", "a00000000000000000000000" + "2");
         await expect(page.locator(".task-ask-deck .task-ask-card").getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    // After an answer the deck's hold refuses a press on the incoming card; after the person's own move (› or ‹) there is no hold, so the overlay's life
+    // is what must refuse a POINTER press at the Approve position (the copy is inert, so the press lands on the incoming card's button).
+    for (const [dir, nextSel, setup] of [["next", MOVE_NEXT, async () => {}], ["previous", MOVE_PREV, async (page) => { await page.evaluate(MOVE_NEXT); await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 }); await page.waitForTimeout(100); }]]) {
+        test(`a detached task's pointer press at ${name} on the incoming card's Approve while the outgoing card slides after ${dir} answers nothing, and a click after it does`, async () => {
+            const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+            await stackedDeck(page, 2);
+            await setup(page);
+            const incoming = dir === "next" ? 2 : 1;
+            const pressed = await page.evaluate(async (move) => {
+                eval(move);
+                await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+                const ghosts = document.querySelectorAll(".task-ask-ghost").length;
+                const yes = document.querySelector(".task-ask-deck .task-ask-card .appr-btn.yes");
+                const r = yes.getBoundingClientRect();
+                const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+                at.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+                at.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+                return { ghosts, onApprove: at === yes || yes.contains(at) };
+            }, nextSel);
+            expect(pressed.ghosts, "the outgoing card is mounted at the press").toBe(1);
+            expect(pressed.onApprove, "the press lands on the incoming card's Approve").toBe(true);
+            await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+            await page.waitForTimeout(300);
+            expect((await commands(page)).filter((c) => c.type === "approval.answer"), "nothing was answered by that press").toEqual([]);
+            await expect(page.locator(".task-ask-deck .task-ask-card")).toHaveAttribute("data-ask-id", "a00000000000000000000000" + incoming);
+            await page.locator(".task-ask-deck .task-ask-card").getByRole("button", { name: "Approve", exact: true }).click();
+            await expect.poll(async () => (await commands(page)).filter((c) => c.type === "approval.answer").map((c) => [c.seq, c.decision])).toEqual([[6 + incoming, "approve"]]);
+            expect(errors, "no page errors").toEqual([]);
+            await page.close();
+        });
+    }
+
+    test(`a detached task's keyboard press at ${name} on the incoming card's Approve while the outgoing card slides is accepted: it targets the focused card, not a position`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 2);
+        const ghosts = await page.evaluate(async (move) => {
+            eval(move);
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const n = document.querySelectorAll(".task-ask-ghost").length;
+            const yes = document.querySelector(".task-ask-deck .task-ask-card .appr-btn.yes");
+            yes.focus();
+            yes.click();   // Enter on a focused button is a click with detail 0
+            return n;
+        }, MOVE_NEXT);
+        expect(ghosts, "the outgoing card is mounted at the press").toBe(1);
+        await expect.poll(async () => (await commands(page)).filter((c) => c.type === "approval.answer").map((c) => [c.seq, c.decision])).toEqual([[8, "approve"]]);
         expect(errors, "no page errors").toEqual([]);
         await page.close();
     });
