@@ -287,7 +287,11 @@ const EXCERPT_CONTEXT = 2;
 
 /** What a task card draws of its cell: `lines` from line `first` (1-based) of the cell, and the `mark` as the span of those
  *  DRAWN lines (the cell's line numbers; the columns are the clipped text's own, an ellipsis counted as one). */
-export interface TaskAskExcerpt { first: number; lines: string[]; mark: AskSite }
+export interface TaskAskExcerpt {
+    first: number; lines: string[]; mark: AskSite;
+    /** per drawn line, the columns `[s, e)` of the cell's own line it keeps: `lines[i]` is that window with an ellipsis at each end that was cut, so a caller can cut the HIGHLIGHTED line to the same window */
+    cuts: { s: number; e: number }[];
+}
 
 const isLow = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff;
 const isHigh = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
@@ -345,26 +349,28 @@ export function taskAskExcerpt(code: string | undefined, site: unknown, whole = 
     const all = code.split("\n");
     if (span.line > all.length || span.endLine > all.length) return undefined;
     if (span.col > all[span.line - 1].length || span.endCol > all[span.endLine - 1].length) return undefined;
-    if (whole) return { first: 1, lines: all, mark: span };
+    if (whole) return { first: 1, lines: all, mark: span, cuts: all.map((t) => ({ s: 0, e: t.length })) };
     const first = Math.max(1, span.line - EXCERPT_CONTEXT), last = Math.min(all.length, span.endLine + EXCERPT_CONTEXT);
     const mark = { ...span };
-    const lines: string[] = [];
+    const lines: string[] = [], cuts: { s: number; e: number }[] = [];
     for (let n = first; n <= last; n++) {
         const t = all[n - 1];
         if (n === span.line) {
             const to = n === span.endLine ? span.endCol : t.length;
             const w = aroundOf(t, span.col, to);
             lines.push(w.text);
+            cuts.push({ s: w.s, e: w.e });
             const at = (c: number): number => Math.min(c - w.s + (w.s > 0 ? 1 : 0), w.text.length);
             mark.col = at(span.col);
             if (n === span.endLine) mark.endCol = at(span.endCol);
         } else {
             const w = headOf(t);
             lines.push(w.text);
+            cuts.push({ s: w.s, e: w.e });
             if (n === span.endLine) mark.endCol = Math.min(span.endCol, w.text.length);
         }
     }
-    return { first, lines, mark };
+    return { first, lines, mark, cuts };
 }
 
 /**

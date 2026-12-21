@@ -11,27 +11,29 @@ const { taskAskExcerpt } = await import("../src/task-asks.ts");
 const CODE = ["import os", "a = 1", "b = 2", "r = await ml.sh.run(['git', 'status'])", "c = 3", "d = 4", "e = 5", "print(r)"].join("\n");
 const L = CODE.split("\n");
 const site = (line, col, endLine, endCol) => ({ line, col, endLine, endCol });
+/** The excerpt without its `cuts`, which have their own rows. */
+const plain = ({ cuts, ...rest }) => rest;
 
 // --- the lines around the call ---
 
 test("a call on a middle line: two lines before and two after, first is the number of the first, the mark is the site", () => {
     const s = site(4, 10, 4, 38);
-    assert.deepEqual(taskAskExcerpt(CODE, s), { first: 2, lines: L.slice(1, 6), mark: s });
+    assert.deepEqual(plain(taskAskExcerpt(CODE, s)), { first: 2, lines: L.slice(1, 6), mark: s });
 });
 
 test("a call on line 1: no lines before it, first is 1, two after", () => {
     const s = site(1, 0, 1, 9);
-    assert.deepEqual(taskAskExcerpt(CODE, s), { first: 1, lines: L.slice(0, 3), mark: s });
+    assert.deepEqual(plain(taskAskExcerpt(CODE, s)), { first: 1, lines: L.slice(0, 3), mark: s });
 });
 
 test("a call on the last line: two before it and none after", () => {
     const s = site(8, 0, 8, 8);
-    assert.deepEqual(taskAskExcerpt(CODE, s), { first: 6, lines: L.slice(5, 8), mark: s });
+    assert.deepEqual(plain(taskAskExcerpt(CODE, s)), { first: 6, lines: L.slice(5, 8), mark: s });
 });
 
 test("a call over several lines: two before its first line and two after its last", () => {
     const s = site(3, 4, 5, 3);
-    assert.deepEqual(taskAskExcerpt(CODE, s), { first: 1, lines: L.slice(0, 7), mark: s });
+    assert.deepEqual(plain(taskAskExcerpt(CODE, s)), { first: 1, lines: L.slice(0, 7), mark: s });
 });
 
 test("the mark is a fresh object of the four numbers, whatever else the site carried", () => {
@@ -163,7 +165,7 @@ test("the whole-cell form draws every line whole, with the validated mark as it 
     const long = "w".repeat(900);
     const code = ["a", long, `r = ${"c".repeat(300)}`, "d"].join("\n");
     const s = site(3, 4, 3, 304);
-    assert.deepEqual(taskAskExcerpt(code, s, true), { first: 1, lines: code.split("\n"), mark: s });
+    assert.deepEqual(plain(taskAskExcerpt(code, s, true)), { first: 1, lines: code.split("\n"), mark: s });
     assert.equal(taskAskExcerpt(code, site(9, 0, 9, 1), true), undefined, "a site that does not hold is none there too");
 });
 

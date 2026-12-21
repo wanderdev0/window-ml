@@ -136,12 +136,48 @@ export function boxLineHtml(html: string, from: number, to: number, startsHere: 
     return parts.join("");
 }
 
+/**
+ * One highlighted row cut to the columns `[s, e)` of its text, so the kept text is coloured as it is in the whole row. A tag
+ * costs no column and an entity (`&lt;`) is one, as in {@link boxLineHtml}, so a cut never splits either. The tags open at
+ * the window's start are opened again at its head, and the tags open at its end are closed. An ellipsis stands outside any
+ * tag at each end that was cut.
+ * @param html one line of highlighted HTML (balanced, as `htmlLines` gives it)
+ * @param s first column kept
+ * @param e column the window ends before
+ * @returns the row's HTML for that window
+ */
+export function cutLineHtml(html: string, s: number, e: number): string {
+    const out: string[] = [], open: string[] = [];
+    let col = 0, started = false, ended = false, i = 0;
+    const start = () => { started = true; if (s > 0) out.push("…"); out.push(...open); };
+    const end = () => { ended = true; out.push("</span>".repeat(open.length), "…"); };
+    while (i < html.length) {
+        if (!started && col >= s) start();
+        if (started && !ended && col >= e && html[i] !== "<") end();
+        if (html[i] === "<") {
+            const close = html.indexOf(">", i), tag = html.slice(i, close < 0 ? html.length : close + 1);
+            i += tag.length;
+            if (tag[1] === "/") open.pop(); else if (!tag.endsWith("/>")) open.push(tag);
+            if (started && !ended) out.push(tag);
+            continue;
+        }
+        let w = 1;
+        if (html[i] === "&") { const k = html.indexOf(";", i); if (k > i && k - i <= 8) w = k - i + 1; }
+        if (started && !ended) out.push(html.slice(i, i + w));
+        i += w;
+        col++;
+    }
+    if (!started) start();
+    return out.join("");
+}
+
 /** The props `Code` and `CodeBlock` share: the source and how to mark it. */
 export interface CodeProps { text: string; lang?: string; format?: boolean; marks?: CodeMark[]; lineIds?: string; markLine?: number | null; markTitle?: string; notes?: Map<number, string>;
     /** where the cell paused, in THIS text's own lines (1-based) and columns (0-based, the end exclusive), already held to it:
      *  an arrow in the gutter of the line each call starts on, its rows tinted, the span boxed. A list when several asks wait. Display only. */ pause?: PauseSite | PauseSite[];
     onMap?: (map: number[] | null) => void;
-    /** the number the first line is drawn with, where the text is lines from further down a longer text (1 when absent) */ first?: number;
+    /** draw only lines `first`.. of `text` (1-based), line `first + i` cut to the columns `cuts[i]` = `[s, e)` of its raw text with an ellipsis at each end that was cut. The WHOLE text is highlighted, so the kept tokens are coloured as in the whole text; the gutter keeps the text's own numbers, and `pause`, `markLine` and `lineIds` name lines of the whole text, `pause` columns being the DRAWN row's (an ellipsis is one). Display only. */
+    slice?: { first: number; cuts: { s: number; e: number }[] };
     /** what makes an address or `@tool:` pointer in the code clickable; absent, none is (a page with no panel) */ links?: CodeLinks }
 
 /** A CODE BLOCK — syntax-highlighted, optionally line-numbered, and the one place a line can be MARKED
@@ -151,7 +187,7 @@ export interface CodeProps { text: string; lang?: string; format?: boolean; mark
  *
  *  Everything the panel's setting and tooltip decide comes in as props (`lineNumbers`, `markTip`), so a page with no
  *  panel draws the same block; `Code` is the panel's, with both filled in. */
-export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTitle, notes, pause: pauseIn, onMap, first = 1, links, lineNumbers = false, markTip }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
+export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTitle, notes, pause: pauseIn, onMap, slice, links, lineNumbers = false, markTip }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
     const src = displaySource(text, lang, format, marks);
     const pause = pauseIn ? (Array.isArray(pauseIn) ? pauseIn : [pauseIn]) : [];
     const lit = hotAsk.value;
@@ -178,15 +214,22 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
     // something else names, and nothing names line 1 of `23`. A lone "1" beside a one-line value or snippet is
     // noise. A mark or a note still numbers it, since those do name the line.
     const oneLine = !src.replace(/\n+$/, "").includes("\n");
-    if ((!lineNumbers || oneLine) && markLine == null && !notes?.size && !pause.length)
+    if ((!lineNumbers || oneLine) && markLine == null && !notes?.size && !pause.length && !slice)
         return <pre class="code" ref={preRef}><code class="hljs" {...on} dangerouslySetInnerHTML={{ __html: lk(html) }} /></pre>;
-    const rawLines = pause.length ? src.split("\n") : [];
+    const off = slice ? slice.first - 1 : 0;
+    let rows = htmlLines(html);
+    let rawLines = pause.length ? src.split("\n") : [];
+    if (slice) {
+        const all = src.split("\n");
+        rows = slice.cuts.map((c, i) => cutLineHtml(rows[off + i] ?? "", c.s, c.e));
+        rawLines = slice.cuts.map((c, i) => { const t = all[off + i] ?? ""; return (c.s > 0 ? "…" : "") + t.slice(c.s, c.e) + (c.e < t.length ? "…" : ""); });
+    }
     return (
         <pre class="code numbered" ref={preRef}><code class="hljs" {...on}>
-            {htmlLines(html).map((ln, i) => {
+            {rows.map((ln, i) => {
                 // The cell paused somewhere in this row: box the columns each call covers, before the links are laid over the
                 // text. The rightmost box is cut first: its badge adds columns, and nothing left of it moves.
-                const n = i + 1;
+                const n = i + 1 + off;
                 const here = pause.filter((p) => n >= p.line && n <= p.endLine);
                 if (!here.length) return ln;
                 const text = rawLines[i] ?? "";
@@ -200,15 +243,15 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
                 // one waits about a second, which on a mark you are hovering to find out what it MEANS is
                 // long enough to have given up. `.tt` makes the row the trigger; the pop is read into the
                 // shared floating layer.
-                <span class={`cline${markLine === i + 1 ? " cline-fail" : ""}${pause.some((p) => i + 1 >= p.line && i + 1 <= p.endLine) ? " cline-paused" : ""}`} key={i}
-                    {...(markLine === i + 1 && markTitle && markTip ? markTip(markTitle) : {})}
-                    {...(lineIds ? { "data-line": String(i + 1) } : {})}>
-                    <span class="lno">{pause.some((p) => p.line === i + 1) ? <span class="cline-pause-arrow" role="img" aria-label={PAUSED_AT_LABEL} /> : null}{i + first}</span>
+                <span class={`cline${markLine === i + 1 + off ? " cline-fail" : ""}${pause.some((p) => i + 1 + off >= p.line && i + 1 + off <= p.endLine) ? " cline-paused" : ""}`} key={i}
+                    {...(markLine === i + 1 + off && markTitle && markTip ? markTip(markTitle) : {})}
+                    {...(lineIds ? { "data-line": String(i + 1 + off) } : {})}>
+                    <span class="lno">{pause.some((p) => p.line === i + 1 + off) ? <span class="cline-pause-arrow" role="img" aria-label={PAUSED_AT_LABEL} /> : null}{i + 1 + off}</span>
                     <span class="lcode" dangerouslySetInnerHTML={{ __html: ln || " " }} />
                     {/* The marked line's explanation FOLLOWS THE CURSOR (see cursorTip): a code line is as
                         wide as the block, so an anchored tip can sit half a panel from the pointer that
                         summoned it. Kept in the DOM as well so it is readable without a pointer at all. */}
-                    {markLine === i + 1 && markTitle ? <span class="tt-pop cline-why" role="tooltip">{markTitle}</span> : null}
+                    {markLine === i + 1 + off && markTitle ? <span class="tt-pop cline-why" role="tooltip">{markTitle}</span> : null}
                 </span>,
                 /* A model-written gloss, drawn UNDER its line rather than to the right of it: the panel is
                    often 400px wide and a true right margin would sit off the end of a horizontally
@@ -218,7 +261,7 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
                    its prompt carries 600 characters of the step's output, which a page can write. So it is
                    Markdown for its formulas, with links and images off: a link is the one actionable thing a
                    hostile output could put beside the code. */
-                notes?.get(i + 1) ? <span class="lnote" key={`n${i}`}><span class="lnote-mark" aria-hidden="true">↳</span><span class="lnote-txt" dangerouslySetInnerHTML={{ __html: mdInline(notes.get(i + 1)!, undefined, { links: false }) }} /></span> : null,
+                notes?.get(i + 1 + off) ? <span class="lnote" key={`n${i}`}><span class="lnote-mark" aria-hidden="true">↳</span><span class="lnote-txt" dangerouslySetInnerHTML={{ __html: mdInline(notes.get(i + 1 + off)!, undefined, { links: false }) }} /></span> : null,
             ])}
         </code></pre>
     );

@@ -172,7 +172,7 @@ function DeckCard({ a, hash, now, held }: { a: HeldTaskAsk; hash: string; now: n
             </span>
             {a.why ? <div class="appr-note" {...cursorTipPlain(a.why.detail)}><IconWarn /><span>{a.why.line}</span></div> : null}
             <FactList lines={askLines(a)} />
-            <CellExcerpt a={a} hash={hash} />
+            <CellExcerpt key={a.id} a={a} hash={hash} />
             {open && left ? <span class="task-ask-left">{left}</span> : null}
             {expiry ? <span class="task-ask-expiry">{expiry}</span> : null}
             {open
@@ -193,10 +193,11 @@ function CellExcerpt({ a, hash }: { a: HeldTaskAsk; hash: string }) {
     const code = taskAskCellCode(sessionMap.get(hash)?.steps?.find((s) => s.step === a.task.step && s.tool === "python_exec"));
     const ex = taskAskExcerpt(code, a.site, whole);
     if (!ex) return null;
-    const at = (n: number): number => n - ex.first + 1;
+    // The WHOLE cell is highlighted and each kept row cut to its window (`slice`), so the excerpt is coloured as the cell is.
+    const mark = { line: ex.mark.line, col: ex.mark.col, endLine: ex.mark.endLine, endCol: ex.mark.endCol };
     return (
         <div class="task-ask-excerpt">
-            <Code text={ex.lines.join("\n")} lang="python" first={ex.first} pause={{ line: at(ex.mark.line), col: ex.mark.col, endLine: at(ex.mark.endLine), endCol: ex.mark.endCol }} />
+            <Code text={code!} lang="python" slice={whole ? undefined : { first: ex.first, cuts: ex.cuts }} pause={mark} />
             <button type="button" class="task-ask-excerpt-toggle" aria-expanded={whole} onClick={() => setWhole(!whole)}>{whole ? "Hide the whole cell" : "Show the whole cell"}</button>
         </div>
     );
