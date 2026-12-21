@@ -4663,8 +4663,111 @@ test("files panel, phone width: the header holds the button and does not overflo
     // A dock panel at phone width is the dock's one full-screen region, with its tab and the tab's ✕.
     await expect(page.locator(".chat-dock.full .fp")).toBeVisible();
     await expect(page.locator(".chat-dock.full").getByRole("tab", { name: "Files" })).toBeVisible();
-    await expect(page.locator(".chat-dock.full").getByRole("button", { name: "Close Files" })).toBeVisible();
+    await expect(page.locator(".chat-dock.full .dock-tab-x")).toHaveAccessibleName("Close Files");
+    await expect(page.locator(".chat-dock.full .dock-tab-x")).toHaveRole("button");
+    await expect(page.locator(".chat-dock.full .dock-tab-x")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- narrow width (a desktop browser's split view, ~460px): header buttons are round, a full-screen panel closes with a button, a submenu does not move the page ---
+
+const SPLIT = { width: 460, height: 900 };
+/** The box a button paints its hover with, and its radius, measured in the page after the pointer is on it. */
+async function hoverShape(page, locator) {
+    await locator.hover();
+    return locator.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { w: r.width, h: r.height, radius: parseFloat(getComputedStyle(el).borderTopLeftRadius) };
+    });
+}
+
+for (const [name, viewport] of [["desktop", DESKTOP], ["narrow", SPLIT]]) {
+    test(`the Files button's hover is a circle like the other round header buttons, at ${name} width`, async () => {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`);
+        const shape = await hoverShape(page, page.locator(".chat-files-btn"));
+        expect(Math.abs(shape.w - shape.h), `the hover box is ${shape.w} x ${shape.h}`).toBeLessThan(1);
+        expect(shape.radius, `radius ${shape.radius} of a ${shape.w}px box`).toBeGreaterThanOrEqual(shape.w / 2);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("files panel at full screen: the ⋮ is a Close button, reachable by Tab and Enter, and widening the window brings the ⋮ menu back", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`);
+    await page.locator(".chat-files-btn").click();
+    const dock = page.locator(".chat-dock.full");
+    await expect(dock.locator(".fp")).toBeVisible();
+    const close = dock.locator(".dock-menu").getByRole("button", { name: "Close Files", exact: true });
+    await expect(close).toBeVisible();
+    await expect(close).not.toHaveAttribute("title");
+    await expect(dock.getByRole("button", { name: "Files options" })).toHaveCount(0);
+    // Tab from the panel's own tab reaches it, and Enter on it closes the panel.
+    await dock.getByRole("tab", { name: "Files" }).focus();
+    let reached = false;
+    for (let i = 0; i < 30 && !reached; i++) {
+        await page.keyboard.press("Tab");
+        reached = await page.evaluate(() => document.activeElement?.closest(".dock-menu") != null && document.activeElement?.getAttribute("aria-label") === "Close Files");
+    }
+    expect(reached, "Tab never reached the panel's Close").toBe(true);
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".fp")).toHaveCount(0);
+    // A click closes it too, and out of full screen the ⋮ is back.
+    await page.locator(".chat-files-btn").click();
+    await expect(close).toBeVisible();
+    await close.click();
+    await expect(page.locator(".fp")).toHaveCount(0);
+    await page.locator(".chat-files-btn").click();
+    await expect(dock.locator(".fp")).toBeVisible();
+    await page.setViewportSize(DESKTOP);
+    await expect(page.locator(".chat-dock.full")).toHaveCount(0);
+    await expect(page.locator(".dock-menu").getByRole("button", { name: "Close Files", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Files options" })).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel at desktop width: the ⋮ menu opens fully inside the window", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    await page.locator(".chat-files-btn").click();
+    await page.getByRole("button", { name: "Files options" }).click();
+    const menu = page.getByRole("menu", { name: "Files options" });
+    await expect(menu).toBeVisible();
+    const r = await menu.evaluate((el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: innerWidth, h: innerHeight }; });
+    expect(r.l, JSON.stringify(r)).toBeGreaterThanOrEqual(0);
+    expect(r.t, JSON.stringify(r)).toBeGreaterThanOrEqual(0);
+    expect(r.r, JSON.stringify(r)).toBeLessThanOrEqual(r.w);
+    expect(r.b, JSON.stringify(r)).toBeLessThanOrEqual(r.h);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the full-screen sessions list: opening a gear submenu leaves the page where it was", async () => {
+    const { page, errors } = await open(SPLIT);
+    await page.locator(".chat-list").waitFor();
+    // What the page looks like: the list and its head and first row where they are, and nothing in the document scrolled.
+    const layout = () => page.evaluate(() => {
+        const box = (sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r && [r.x, r.y, r.width, r.height].map(Math.round); };
+        const scrolled = [...document.querySelectorAll("*")].filter((e) => e.scrollTop || e.scrollLeft).map((e) => `${e.tagName}.${e.className}`);
+        return { list: box(".chat-list"), head: box(".chat-list .head"), row: box(".chat-list .chat-row"), scrolled,
+            doc: [document.scrollingElement.scrollTop, document.scrollingElement.scrollLeft, window.scrollX, window.scrollY] };
+    });
+    // The rows glide in when the list first draws: measure when no animation is left running.
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished)));
+    const before = await layout();
+    expect(before.scrolled).toEqual([]);
+    await page.locator(".chat-gear-btn").first().click();
+    await expect(page.locator(".chat-gear-menu")).toBeVisible();
+    await page.getByRole("menuitem", { name: /^Theme for this page/ }).click();
+    const sub = page.getByRole("group", { name: "Theme for this page" });
+    await expect(sub).toBeVisible();
+    await expect(sub.locator(".chat-menu-sub").first()).toBeFocused();
+    const after = await layout();
+    expect(after).toEqual(before);
+    const r = await sub.evaluate((el) => { const b = el.closest(".chat-menu").getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: innerWidth, h: innerHeight }; });
+    expect(r.l).toBeGreaterThanOrEqual(0); expect(r.t).toBeGreaterThanOrEqual(0);
+    expect(r.r).toBeLessThanOrEqual(r.w); expect(r.b).toBeLessThanOrEqual(r.h);
     expect(errors).toEqual([]);
     await page.close();
 });

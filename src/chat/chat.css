@@ -1538,7 +1538,11 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    slides out over the rows that have come back, for as long as `useDismiss` keeps it mounted. */
 @keyframes chat-page-in { from { opacity: 0; transform: translateX(100%); } }
 @keyframes chat-page-out { to { opacity: 0; transform: translateX(100%); } }
-.chat-menu:has(> .chat-menu-page) { position: relative; overflow: hidden; }
+/* `position: relative` is the page's containing block while it slides out, but only for a sheet with no position of its own:
+   at the weight of `.chat-menu:has(...)` it beat `.chat-gear-menu`'s `position: absolute`, so on a phone opening a submenu put
+   the gear's sheet back IN FLOW inside the list's head, which grew and pushed the whole page about. `:where` keeps it at zero. */
+:where(.chat-menu:has(> .chat-menu-page)) { position: relative; }
+.chat-menu:has(> .chat-menu-page) { overflow: hidden; }
 .chat-menu:has(> .chat-menu-page:not(.closing)) > :not(.chat-menu-page) { display: none; }
 .chat-menu-page { display: flex; flex-direction: column; animation: chat-page-in .2s cubic-bezier(.2, .7, .3, 1) both; }
 .chat-menu-page.closing { position: absolute; inset: 6px; animation: chat-page-out .16s cubic-bezier(.4, 0, 1, 1) both; pointer-events: none; }
@@ -2534,15 +2538,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
    and is the only part that is ours; removing it leaves the base row unchanged. Colours are the page's own tokens, so
    the calm view's light and dark both apply; `mobile/` reads the same tokens and needs nothing new. */
 .chat-more-corner { display: flex; align-items: center; gap: 4px; }
-/* The header button: the files icon and the session's count. Not an `.hbtn` (those are round, and a round button is as wide
-   as it is tall): a pill, since it carries a number, with the same quiet look. */
-.chat-files-btn {
-    display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: 0 0 auto; padding: 0 10px; min-height: 30px;
-    border: none; border-radius: 15px; background: transparent; color: var(--fg-dim); cursor: pointer; font: inherit; font-size: .86em; line-height: 1;
-}
-.chat-files-btn:hover, .chat-files-btn.on { background: var(--panel-2); color: var(--fg); }
-.chat-more-corner .chat-files-btn, .chat.narrow .chat-head .chat-files-btn { min-height: 36px; border-radius: 18px; }
-@media (pointer: coarse) { .chat-files-btn, .chat-more-corner .chat-files-btn, .chat.narrow .chat-head .chat-files-btn { min-height: 40px; min-width: 40px; } }
+/* The header button (files-panel.tsx) is an `.hbtn`: a round icon button like the ⋮ beside it, sized by the same header rules, so its
+   hover is a circle. It was a pill of its own (padding and a 15-18px radius), which drew an oval on hover once the count left it. */
 /* The approval bar clears the corner it shares with this button, as it clears the ⋮ alone. */
 .chat-main.has-corner-files > .chat-waiting { padding-right: 132px; }
 
