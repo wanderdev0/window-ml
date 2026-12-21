@@ -506,6 +506,14 @@ export class ChatStore {
         return r;
     }
 
+    /** A small picture of one image file under a session's `/files/` (`files.thumbnail`). Quiet: a tile that gets none keeps
+     *  its icon, so no failure here becomes a notice. */
+    async fileThumbnail(key: SessionKey, path: string): Promise<CommandResult<"files.thumbnail">> {
+        const id = parseSessionKey(key);
+        if (!id) return { ok: false, error: { code: "not-found", message: "no such session" } };
+        return this.send({ type: "files.thumbnail", session: id, path }, { quiet: true });
+    }
+
     /** Ask the root for the count alone (one entry's worth). Asks that overlap run once more after, never in parallel. */
     async refreshFilesCount(key: SessionKey): Promise<void> {
         const id = parseSessionKey(key);

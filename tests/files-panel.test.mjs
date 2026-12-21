@@ -17,6 +17,9 @@ const { h, render } = createRequire(import.meta.url)("preact");
 const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 // An effect runs after paint, which jsdom's `requestAnimationFrame` puts a frame away.
 const frame = () => new Promise((r) => setTimeout(r, 60));
+// Wait for something an effect does: it runs a jsdom frame (~16 ms) after the render that asked for it, so a fixed number of
+// `flush` ticks (~1 ms each) is a race against that frame. Polls, with a cap, so a miss fails on its own assertion.
+async function until(done, cap = 400) { for (let i = 0; i < cap && !done(); i++) await flush(1); }
 
 let FilesPanel, FilesButton, filesOpen, loadFilesOpen, setFilesOpen, FILES_OPEN_KEY, cursorTip, filesMode, FILES_MODE_KEY, fileKindOf, parsePath;
 before(async () => {
@@ -805,10 +808,10 @@ test("a folder that vanished falls back to the root without a step: Back goes to
     store.filesChanged(KEY);
     await flush(10);
     await click(modeBtn("List"));
-    await flush(10);
+    await until(() => listRow("attached") && !listRow("deep.txt"));
     assert.ok(listRow("attached") && !listRow("deep.txt"), "the list fell back to the root");
     await click(navBtn("Back"));
-    await flush(10);
+    await until(() => listRow("a.txt"));
     assert.ok(listRow("a.txt"), "Back goes to attached/, the folder before the vanished one");
 });
 
