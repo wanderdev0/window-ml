@@ -93,3 +93,22 @@ test("a step's view copy never changes the class its view draws with: exec and d
         assert.equal(viewSavedCopy(withCopy), BODY, `${tool}: the copy is only the text drawn`);
     }
 });
+
+// --- over the hub: a step too large for the wire loses its view copy before its text, and the embed falls back ---
+
+test("the hub's slimming drops a step's view copy before its result, names it in `omitted`, and the draw then reads the result and falls back", async () => {
+    const { fitEvent, jsonBytes } = await import("../src/session/fit-event.ts");
+    const { viewSavedCopy } = await import("../src/sidebar/transcript/answer-render.tsx");
+    const { drawViewEmbed } = await import("../src/view/view-embed.ts");
+    const big = JSON.stringify({ hotels: Array.from({ length: 300 }, (_, i) => ({ name: `Hotel ${i}`, stars: i % 5 })) });
+    const result = `Fetched https://x.example/h.json — HTTP 200, type: json.\n\n${big.slice(0, 4000)}…`;
+    const ev = { type: "step", step: 1, seq: 1, tool: "fetch_url", result, viewCopy: big };
+    const fitted = fitEvent(ev, jsonBytes(ev) - 100);
+    assert.ok(fitted, "the step still goes");
+    assert.equal("viewCopy" in fitted, false, "the copy is dropped");
+    assert.ok(fitted.omitted.includes("viewCopy"), "and named as omitted");
+    assert.equal(fitted.result, result, "the result is kept");
+    assert.equal(viewSavedCopy(fitted), result, "the draw reads the result");
+    const out = drawViewEmbed({ template: "<Text>{data.hotels.length}</Text>", handle: "@tool:abcdef1" }, "0123456", viewSavedCopy(fitted));
+    assert.match(out.why, /saved copy is not one whole JSON value, so view @view:0123456 is shown as plain output/);
+});
