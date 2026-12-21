@@ -5129,6 +5129,10 @@ test("compact, reduced motion: the drawer is in place at once, and nothing anima
     const state = await drawer.evaluate((el) => ({ left: el.getBoundingClientRect().left, running: el.getAnimations({ subtree: false }).length, scrim: document.querySelector(".chat-scrim").getAnimations().length }));
     expect(state).toEqual({ left: 0, running: 0, scrim: 0 });
     await page.keyboard.press("Escape");
+    // Unmounted well inside the slide's DRAWER_MS (200 ms, sessions-drawer.tsx), the layer node and not only the dialog:
+    // the CSS already hides a closing layer under reduced motion, so the dialog's role goes at once even when the
+    // component keeps the layer mounted for a slide that will not play. The default timeout would wait that out.
+    await expect(page.locator(".chat-drawer-layer")).toHaveCount(0, { timeout: 100 });
     await expect(drawer).toHaveCount(0);
     await ctx.close();
 });
