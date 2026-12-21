@@ -256,12 +256,14 @@ test("RED TEAM (preview server R8): a directory, a shared shown name and a maske
     const mod = await loadServe();
     const PATH = `SECRET-path-${fresh(10)}.txt`;
     const STORED = `stored-${fresh(10)}`;
+    const SHOWN_STORED = `shown-${fresh(10)}`;
     const READER = `reader-internal-${fresh(12)}`;
     const fx = fixture({
         attached: {
             [HASH]: [
                 { handle: "hp", name: PATH, content: utf8("secret") },
                 { handle: "hm", name: `${STORED}.txt`, content: utf8("masked name") },
+                { handle: "hv", name: `${SHOWN_STORED}.txt`, content: utf8("visible name") },
                 { handle: "hu", name: "plain.txt", content: utf8("plain") },
                 { handle: "hx", name: "broken.txt", content: utf8("broken") },
             ],
@@ -269,6 +271,7 @@ test("RED TEAM (preview server R8): a directory, a shared shown name and a maske
         agentSpec: { "AAAA.txt": utf8("a"), "BBBB.txt": utf8("b") },
         forms: [
             { find: STORED, put: "[REDACTED:DB_PASS]" },
+            { find: SHOWN_STORED, put: "[REDACTED:VIS]" },
             { find: "AAAA", put: "[R]" },
             { find: "BBBB", put: "[R]" },
             { find: "never-in-a-name", put: "[REDACTED:UNSET]" },
@@ -302,10 +305,13 @@ test("RED TEAM (preview server R8): a directory, a shared shown name and a maske
         assert.equal(fx.stats.blob - before.blob, why === "a source blob that throws" ? 1 : 0, `${why}: blob calls`);
         assert.equal(fx.stats.disposed, fx.stats.opened, `${why}: disposed`);
     }
-    // Positive control: the stored name behind a real marker resolves and its answer names no stored name.
-    const good = await preview(HASH, "attached/hm/[REDACTED:DB_PASS].txt");
-    assert.deepEqual(good, { ok: { size: 11, text: "masked name", read: 11, stopped: false } });
-    assert.equal(JSON.stringify(good).includes(STORED), false, "the answer carries the stored name");
+    // Positive control: the stored name behind a real marker resolves, when the file is not hidden, and its answer
+    // names no stored name.
+    const good = await preview(HASH, "attached/hv/[REDACTED:VIS].txt");
+    assert.deepEqual(good, { ok: { size: 12, text: "visible name", read: 12, stopped: false } });
+    for (const stored of [STORED, SHOWN_STORED]) {
+        assert.equal(JSON.stringify(good).includes(stored), false, "the answer carries the stored name");
+    }
 });
 
 // --- every failure kind maps to a fixed PREVIEW_SENTENCE, never the reader's own text ---
@@ -510,8 +516,8 @@ test("RED TEAM (preview server R6/R7): the bound is FILE_PREVIEW_MAX, a file one
         assert.equal("text" in r.ok, false, `${path}: a binary file has no text field`);
         assert.deepEqual([r.ok.size, r.ok.read, r.ok.stopped], [content.length, content.length, false], path);
         assert.equal(readReturned, r.ok.read, `${path}: read counts bytes taken from the store`);
-        const text = JSON.stringify(r);
-        for (const b of content) if (b !== 0) assert.equal(text.includes(String.fromCharCode(b)), false, `${path}: raw byte leaked`);
+        for (const v of Object.values(r.ok)) assert.notEqual(typeof v, "string", `${path}: a binary answer carries a string value`);
+        assert.equal(/[^\x20-\x7e]/.test(JSON.stringify(r)), false, `${path}: a non-printable byte appears in the answer`);
     }
     // A binary file past the bound: read and stopped are the bound's, text absent.
     const bb = await measure("attached/h4/big.bin");
@@ -534,7 +540,7 @@ test("RED TEAM (preview server R11): a flood past PREVIEW_QUEUE_MAX answers busy
         attached: {
             s1: [
                 { handle: "h1", name: "notes.txt", content: utf8("hello") },
-                { handle: "h1", name: "plot.png", content: plot },
+                { handle: "h3", name: "plot.png", content: plot },
                 { handle: "h2", name: "hidden.txt", content: utf8("hidden") },
             ],
         },
@@ -563,7 +569,7 @@ test("RED TEAM (preview server R11): a flood past PREVIEW_QUEUE_MAX answers busy
     assert.ok(listed.ok, JSON.stringify(listed));
     assert.ok(listed.ok.entries.some((e) => e.name === "notes.txt" && e.kind === "file"), "files.list listed the same file");
     const thumbSrv = filesThumbServer({ open: () => fx.open(), draw: async () => DRAWN });
-    const thumb = await within(500, thumbSrv.thumbnail("s1", "attached/h1/plot.png"), "files.thumbnail during the preview flood");
+    const thumb = await within(500, thumbSrv.thumbnail("s1", "attached/h3/plot.png"), "files.thumbnail during the preview flood");
     assert.ok(thumb.ok, JSON.stringify(thumb));
     const mount = await within(500, (async () => {
         const ch = fx.reader.openChannel("files");
@@ -754,7 +760,9 @@ test("RED TEAM (preview server R10/R10b/R14): two sessions previewing the same p
         assert.equal(JSON.stringify(b).includes(A), false, "session s2's answer holds none of s1's text");
         // A changed file is read fresh: nothing caches bytes by session and path.
         const A2 = `session-a2-${fresh(16)}`;
-        fx.contents.set("s1:h1:notes.txt", utf8(A2));
+        const A2bytes = utf8(A2);
+        fx.contents.set("s1:h1:notes.txt", A2bytes);
+        fx.rows.s1[0].bytes = A2bytes.length;
         const a2 = await preview("s1", PATH);
         assert.deepEqual(a2, { ok: { size: A2.length, text: A2, read: A2.length, stopped: false } }, "a changed file is read fresh");
         assert.equal(JSON.stringify(a2).includes(A), false, "the old text is gone from the new answer");

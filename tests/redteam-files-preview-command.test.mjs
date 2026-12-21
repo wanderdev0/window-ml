@@ -388,9 +388,10 @@ test("RED TEAM (preview R10/R10b): only the preview dep runs, the run's index is
     // Nothing logged, refused or errored carries a preview byte.
     assert.equal(JSON.stringify(spoken).includes(BYTE), false, `the console was spoken to with preview bytes: ${JSON.stringify(spoken)}`);
     assert.equal(JSON.stringify(refused).includes(BYTE), false, "the refusal carries a preview byte");
-    assert.equal(asked.length, 2, "one reader ask: the preview, and the refused hub command reached no further dep");
-    assert.equal(asked[1][0], "previewFile", "the hub refusal asked no other dep");
-    assert.deepEqual(asked[1].slice(1, 3), [HASH, "attached/h1/missing.txt"], "the hub refusal reached only the preview dep");
+    assert.deepEqual(refused, { ok: false, error: { code: "unsupported", message: PREVIEW_SENTENCE.hub } }, `a hub sender is refused with the hub sentence: ${JSON.stringify(refused)}`);
+    assert.equal(asked.length, 1, "only the preview reached the reader; the refused hub command asked no dep");
+    assert.equal(asked[0][0], "previewFile", "the one ask is the preview");
+    assert.deepEqual(asked[0].slice(1, 3), [HASH, PATH], "the preview dep got the session hash and the path");
     // A throwing reader never puts its own message or any preview byte in the handler's error.
     const throwing = createCommandHandler({ runtime: "local", index, ownsRuntime: undefined, previewFile: async () => { throw new Error(`boom ${BYTE}`); } });
     const e = await throwing(preview(PATH));
