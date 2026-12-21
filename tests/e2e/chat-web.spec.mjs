@@ -5855,7 +5855,9 @@ function seekReplacement(page, action) {
         for (const f of [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]) {
             for (const a of anims) a.currentTime = f * total;
             const card = deck.querySelector(".task-ask-card");
-            points.push({
+            const head = deck.querySelector(".task-ask-deck-head"), hr = head?.getBoundingClientRect();
+            const hit = hr ? document.elementFromPoint(hr.x + hr.width / 2, hr.y + hr.height / 2) : null;
+            points.push({ headBg: head ? getComputedStyle(head).backgroundColor : null, headRect: rect(head), headOnTop: !!hit && !!hit.closest(".task-ask-deck-head"), hitGhost: !!hit?.closest(".task-ask-ghost"),
                 f, x: new DOMMatrix(getComputedStyle(ghost).transform).m41, opacity: num(getComputedStyle(ghost).opacity), bg: getComputedStyle(ghost).backgroundColor, shadow: getComputedStyle(ghost).boxShadow, deckH: deck.getBoundingClientRect().height,
                 yes: rect(card?.querySelector(".appr-btn.yes")), cardTop: rect(card)?.y, cardOpacity: card ? num(getComputedStyle(card).opacity) : null,
             });
@@ -5911,6 +5913,23 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
             expect(p.shadow, `it has an edge of its own (f=${p.f})`).not.toBe("none");
         }
         expect(s.points.at(-1).opacity, "it is gone by the end").toBeLessThan(0.05);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's counter at ${name} has a solid backing and stays above the outgoing card, in place`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 3);
+        const rest = await page.locator(".task-ask-deck-head").boundingBox();
+        const s = await seekReplacement(page, DENY_IN_PAGE);
+        expect(s.ghosts, "an overlay was drawn").toBe(1);
+        const alpha = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return 0; const v = m[1].split(/[ ,/]+/).filter(Boolean); return v.length > 3 ? Number(v[3]) : 1; };
+        for (const p of s.points.filter((q) => q.f >= 0.2 && q.f <= 0.8)) {
+            expect(alpha(p.headBg), `the counter's background is opaque (f=${p.f}, ${p.headBg})`).toBe(1);
+            expect(p.headOnTop, `the counter is what is at its own centre (f=${p.f})`).toBe(true);
+            expect(p.hitGhost, `the outgoing card is not above it (f=${p.f})`).toBe(false);
+            expect(Math.abs(p.headRect.x - rest.x) + Math.abs(p.headRect.y - rest.y), `the counter does not move (f=${p.f})`).toBeLessThanOrEqual(1);
+        }
         expect(errors, "no page errors").toEqual([]);
         await page.close();
     });
