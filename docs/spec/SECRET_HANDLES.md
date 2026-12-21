@@ -231,8 +231,9 @@ on real captured output in its PR.
     schema and the server tool ids (the page composed all of them). Each takes a bare `[REDACTED]`, no name and no
     count line, so a registered name never reaches the model a page drives, and nothing is reported back to the page: no
     count, no flag, no difference in an answer. A name scrubbed there, a tool's or a model's, comes back to the asker as
-    the marker. Two keys of one object that scrub to one text leave the later one. This covers the page-hosted loop
-    ([`ml-agent-run.ts`](../../src/ml/ml-agent-run.ts)), whose scrub cannot run in the page (threat 4); a page-reachable
+    the marker. Two keys of one object that scrub to one text leave the later one. The known field names of the
+    request, a message and a call, and `extend`, are kept as they are; an unknown key at those levels does not reach
+    the wire. This covers the page-hosted loop ([`ml-agent-run.ts`](../../src/ml/ml-agent-run.ts)), whose scrub cannot run in the page (threat 4); a page-reachable
     scrub message would be an oracle and does not exist (the coordinator's call, 2026-11-17, under ruling 18's order);
   - the lines the loop appends after that hook (the `@tool:` line, the cut line, the budget line);
   - an `ml.sh` output's head and every `ml.sh.read` range, where they cross from the worker into the script
