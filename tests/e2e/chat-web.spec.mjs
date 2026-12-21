@@ -5739,6 +5739,36 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
         await page.close();
     });
 
+    // The outgoing copy is `inert`, so it catches no click: a second press landing while it slides reaches the INCOMING
+    // card's Approve underneath. The deck's hold (DECK_INPUT_HOLD_MS) is what must make that press answer nothing.
+    test(`a detached task's second press at ${name} landing on the incoming card's Approve while the outgoing card slides over it answers nothing`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await raiseDeckAsk(page, 1);
+        await raiseDeckAsk(page, 2);
+        await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+        const card = await stillDeck(page);
+        await page.waitForTimeout(450);   // the deck's hold on its answers
+        await card.scrollIntoViewIfNeeded();
+        const { ok } = await deckGeometry(page);
+        await page.evaluate(() => {
+            window.__pressGhost = [];
+            document.addEventListener("pointerdown", () => window.__pressGhost.push(document.querySelectorAll(".task-ask-ghost").length), { capture: true });
+        });
+        await card.getByRole("button", { name: "Deny", exact: true }).click();
+        await page.mouse.click(ok.x + ok.width / 2, ok.y + ok.height / 2);
+        const presses = await page.evaluate(() => window.__pressGhost);
+        expect(presses.length, "two presses").toBe(2);
+        expect(presses[1], "the second press landed while the outgoing card was mounted").toBe(1);
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        await page.waitForTimeout(500);
+        const answers = (await commands(page)).filter((c) => c.type === "approval.answer");
+        expect(answers.map((c) => [c.seq, c.decision]), "only the first card's Deny was sent").toEqual([[7, "deny"]]);
+        await expect(page.locator(".task-ask-deck .task-ask-card")).toHaveAttribute("data-ask-id", "a00000000000000000000000" + "2");
+        await expect(page.locator(".task-ask-deck .task-ask-card").getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
     test(`a detached task's card that stops waiting at ${name} while another waits draws its foot line by opening it, not in one frame`, async () => {
         const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
         await raiseDeckAsk(page, 1);
