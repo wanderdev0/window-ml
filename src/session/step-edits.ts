@@ -57,14 +57,16 @@ export function stepEdits(edits: CellEdits | undefined): StepEdits | undefined {
     const kept = edits.files.slice(0, STEP_EDITS_ENTRIES_MAX);
     let bytes = 0, rows = 0, rowFiles = 0;
     const files = kept.map((f): StepEdit => {
-        const { model: _m, rows: r, ...rest } = f;
+        const { model: _m, rows: r, head: h, ...rest } = f;
         if (!r) return rest;
         // An entry with rows has no `stat` of its own (the close sets one only where there is no diff).
         if (rowFiles >= STEP_EDITS_ROW_FILES_MAX) return { ...rest, stat: "many" };
-        const b = enc.encode(JSON.stringify(r)).length;
+        // A head rides only with its rows, bounded, and its bytes count with theirs; a cut entry keeps neither.
+        const head = h !== undefined && enc.encode(h).length <= STEP_EDITS_HEAD_MAX_BYTES ? h : undefined;
+        const b = enc.encode(JSON.stringify(r)).length + (head !== undefined ? enc.encode(head).length : 0);
         if (bytes + b > STEP_EDITS_ROWS_MAX_BYTES || rows + r.length > STEP_EDITS_ROWS_MAX) return { ...rest, stat: "long" };
         bytes += b; rows += r.length; rowFiles++;
-        return { ...rest, rows: r };
+        return head !== undefined ? { ...rest, rows: r, head } : { ...rest, rows: r };
     });
     const more = edits.files.length - kept.length;
     return more > 0 ? { files, more } : { files };

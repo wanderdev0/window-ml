@@ -3,16 +3,22 @@
 // there is none, as a list or as cards (one file at a time, CardDeck). Its words are step-edits-words.ts's, which the
 // Markdown export says too.
 
-import { useState } from "preact/hooks";
+import { useMemo, useState } from "preact/hooks";
 import type { StepEdits } from "../../session/step-edits";
 import { stepEditNote, stepEditsLabel } from "../../session/step-edits-words";
 import { Disclosure } from "../disclosure";
 import { DiffLines } from "../code-diff";
 import { languageOrText } from "../format";
+import { useRawView } from "../raw-view";
 import { CardDeck, cursorTipPlain } from "../ui-kit";
+import { extOf, renderFile } from "./file-renderers";
+import { RawToggle } from "./user-text";
 
 /** The highlighter's language for a file, from its name's extension, or plain text (no guessing over the rows). */
-const langOf = (path: string): string => { const m = /\.([A-Za-z0-9]+)$/.exec(path); return languageOrText(m?.[1]?.toLowerCase()); };
+const langOf = (path: string): string => languageOrText(extOf(path) || undefined);
+
+/** What the two halves of a rendered file's switch say. */
+const EDIT_RAW_TIPS = { rendered: "The changed records, drawn by the file's type.", raw: "The changed lines, as stored." };
 
 /** The most steps whose edits row keeps how it was left; past it, the step set longest ago forgets first. */
 export const STEP_EDITS_VIEWS_MAX = 200;
@@ -30,11 +36,16 @@ function remember(key: string, v: EditsView): void {
 
 /** One file of the row: its path, its sizes and why, and its diff when it has rows. */
 function EditFile({ f }: { f: StepEdits["files"][number] }) {
+    // The file type's view of the stored rows, or null (the line rows, with no switch). The calm view hides the switch
+    // and puts a block back on rendered when it is entered (useRawView).
+    const view = useMemo(() => (f.rows?.length ? renderFile(extOf(f.path), { form: "rows", rows: f.rows, head: f.head }) : null), [f]);
+    const [raw, setRaw] = useRawView();   // rendered by default when the file's type draws a view
+    const lines = f.rows?.length ? <DiffLines rows={f.rows} lang={langOf(f.path)} class="stedits-diff" /> : null;
     return (
         <div class="stedits-file">
             <div class="stedits-name"><span class="stedits-path" tabIndex={0} {...cursorTipPlain(`/files/${f.path}`)}>{f.path}</span>
                 <span class="stedits-note">{stepEditNote(f)}</span></div>
-            {f.rows?.length ? <DiffLines rows={f.rows} lang={langOf(f.path)} class="stedits-diff" /> : null}
+            {view ? <><RawToggle raw={raw} onRaw={setRaw} tips={EDIT_RAW_TIPS} />{raw ? lines : <div class="stedits-view">{view}</div>}</> : lines}
         </div>
     );
 }
