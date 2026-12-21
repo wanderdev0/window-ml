@@ -5427,8 +5427,8 @@ test("a detached task's ask on the chat page draws Approve and Deny and no Deny-
     await page.close();
 });
 
-// The deck's count and arrows exist only at two or more cards, drawn over the shown card's top-right corner out of its flow
-// (CardDeck's head, ui-kit.tsx; sidebar.css `.task-ask-deck-head`): the second card's arrival moves nothing under the pointer.
+// The deck's count and arrows exist only at two or more cards, drawn in each card's top-right corner out of its flow
+// (CardDeck's DeckHead, ui-kit.tsx, drawn INSIDE each card; sidebar.css `.task-ask-deck-head`): the second card's arrival moves nothing under the pointer.
 
 /** Raise detached task ask number `n` (1-based) on the session: the first also emits the step and result it hangs from. */
 async function raiseDeckAsk(page, n, taskId = `t${n}`, cell = {}) {
@@ -5885,16 +5885,17 @@ function seekReplacement(page, action) {
         for (const f of [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]) {
             for (const a of anims) a.currentTime = f * total;
             const card = deck.querySelector(".task-ask-card");
-            const head = deck.querySelector(".task-ask-deck-head"), hr = head?.getBoundingClientRect();
-            const hit = hr ? document.elementFromPoint(hr.x + hr.width / 2, hr.y + hr.height / 2) : null;
-            points.push({ headBg: head ? getComputedStyle(head).backgroundColor : null, headRect: rect(head), headOnTop: !!hit && !!hit.closest(".task-ask-deck-head"), hitGhost: !!hit?.closest(".task-ask-ghost"),
+            const gc = ghost.querySelector(".task-ask-deck-count"), cc = card?.querySelector(".task-ask-deck-count"), gr = ghost.getBoundingClientRect();
+            points.push({ ghostCount: gc?.textContent ?? null, ghostCountDx: gc ? gc.getBoundingClientRect().x - gr.x : null, ghostCountDy: gc ? gc.getBoundingClientRect().y - gr.y : null, cardCount: cc?.textContent ?? null,
                 f, x: new DOMMatrix(getComputedStyle(ghost).transform).m41, opacity: num(getComputedStyle(ghost).opacity), bg: getComputedStyle(ghost).backgroundColor, shadow: getComputedStyle(ghost).boxShadow, deckH: deck.getBoundingClientRect().height,
                 yes: rect(card?.querySelector(".appr-btn.yes")), cardTop: rect(card)?.y, cardOpacity: card ? num(getComputedStyle(card).opacity) : null,
             });
         }
         const card = deck.querySelector(".task-ask-card");
         const info = {
-            ghosts: 1, total, own, points, ghostW: ghost.getBoundingClientRect().width, inert: ghost.inert, ariaHidden: ghost.getAttribute("aria-hidden"),
+            ghosts: 1, total, own, points, floating: deck.querySelectorAll(":scope > .task-ask-deck-head").length, allCounts: deck.querySelectorAll(".task-ask-deck-count").length,
+            ghostCounts: ghost.querySelectorAll(".task-ask-deck-count").length,
+            ghostButtons: [...ghost.querySelectorAll(".task-ask-deck-prev, .task-ask-deck-next")].map((b) => ({ inert: !!b.closest("[inert]"), hidden: b.closest("[aria-hidden=true]") !== null })), ghostW: ghost.getBoundingClientRect().width, inert: ghost.inert, ariaHidden: ghost.getAttribute("aria-hidden"),
             cardAnims: card ? card.getAnimations().length : -1,
         };
         for (const a of anims) a.play();
@@ -5947,19 +5948,49 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
         await page.close();
     });
 
-    test(`a detached task's counter at ${name} has a solid backing and stays above the outgoing card, in place`, async () => {
+    test(`a detached task's counter at ${name} is part of each card: the outgoing copy slides away carrying the count it showed, the incoming card shows its own, and none floats above the deck`, async () => {
         const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
         await stackedDeck(page, 3);
-        const rest = await page.locator(".task-ask-deck-head").boundingBox();
         const s = await seekReplacement(page, DENY_IN_PAGE);
         expect(s.ghosts, "an overlay was drawn").toBe(1);
-        const alpha = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return 0; const v = m[1].split(/[ ,/]+/).filter(Boolean); return v.length > 3 ? Number(v[3]) : 1; };
+        expect(s.floating, "no counter is a direct child of the deck").toBe(0);
+        expect(s.allCounts, "one counter on the outgoing card, one on the incoming").toBe(2);
+        expect(s.ghostCounts, "the outgoing copy carries a counter").toBe(1);
         for (const p of s.points.filter((q) => q.f >= 0.2 && q.f <= 0.8)) {
-            expect(alpha(p.headBg), `the counter's background is opaque (f=${p.f}, ${p.headBg})`).toBe(1);
-            expect(p.headOnTop, `the counter is what is at its own centre (f=${p.f})`).toBe(true);
-            expect(p.hitGhost, `the outgoing card is not above it (f=${p.f})`).toBe(false);
-            expect(Math.abs(p.headRect.x - rest.x) + Math.abs(p.headRect.y - rest.y), `the counter does not move (f=${p.f})`).toBeLessThanOrEqual(1);
+            expect(p.ghostCount, `the outgoing card still says what it said (f=${p.f})`).toBe("1 of 3");
+            expect(p.cardCount, `the incoming card says its own count (f=${p.f})`).toBe("1 of 2");
         }
+        expect(s.ghostButtons.length, "the copy's arrows").toBe(2);
+        expect(s.ghostButtons.every((b) => b.inert && b.hidden), "the copy's arrows are inert and hidden").toBe(true);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's outgoing counter at ${name} moves with the outgoing card`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 3);
+        const s = await seekReplacement(page, DENY_IN_PAGE);
+        expect(s.ghosts, "an overlay was drawn").toBe(1);
+        const mid = s.points.filter((q) => q.f >= 0.2 && q.f <= 0.8);
+        for (const p of mid) {
+            expect(p.ghostCountDx, `the counter has a place in the copy (f=${p.f})`).not.toBeNull();
+            expect(Math.abs(p.ghostCountDx - mid[0].ghostCountDx), `its offset from the copy's left edge is constant (f=${p.f})`).toBeLessThanOrEqual(1);
+            expect(Math.abs(p.ghostCountDy - mid[0].ghostCountDy), `and from its top (f=${p.f})`).toBeLessThanOrEqual(1);
+        }
+        expect(mid.at(-1).x, "the copy has moved").toBeLessThan(mid[0].x - 5);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's answer at ${name} that leaves one card leaves no counter anywhere`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 2);
+        const s = await seekReplacement(page, DENY_IN_PAGE);
+        expect(s.ghosts, "an overlay was drawn").toBe(1);
+        expect(s.ghostCounts, "the outgoing copy kept its count").toBe(1);
+        expect(s.allCounts, "and the incoming card has none").toBe(1);
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        await expect(page.locator(".task-ask-deck-head, .task-ask-deck-count, .task-ask-deck-prev, .task-ask-deck-next")).toHaveCount(0);
         expect(errors, "no page errors").toEqual([]);
         await page.close();
     });
