@@ -1675,7 +1675,7 @@ at cell start against the file at cell end.
 - The extension's chat page draws the row through the transcript's shared step view; a session read through a hub
   has none (the wire strips `edits`).
 
-#### Opening a changed file from its edits row (proposed 2026-12-20, Shane; slice 1 BUILT 2026-12-21, #2643)
+#### Opening a changed file from its edits row (proposed 2026-12-20, Shane; slices 1 and 2 BUILT 2026-12-21)
 
 A file name in a step's "edited N files" row ("A cell's edits as diffs", above; the `StepEditsRow` component) opens
 that file in the files panel ("The files panel", above) and shows a read-only preview of the file as it is now. The
@@ -1686,8 +1686,9 @@ click opens a VIEW only: it reads, it never writes, and it starts no download, n
 - Slice 1 (#2643) opens the files panel at a path through a one-shot signal, `fileGoTo` (file-goto.ts), set by the
   edits row's gesture and taken by the `FilesPanel` of the same session, which answers it with its own `go(path)` on
   the file's folder and marks the file's row. No message, command or address carries it: it lives in the page.
-- No command reads a file's bytes for the panel (files-views.tsx's header says so; grid thumbnails wait on the same
-  command, "The files panel", above). A preview is a new runtime command and a new component, not a reuse.
+- Slice 2 adds the one command that reads a file's bytes for the panel, `files.preview` ("The preview, as built",
+  below), and the overlay that draws its answer. Grid thumbnails are their own command (`files.thumbnail`,
+  FILE_THUMBNAILS.md).
 - The files panel lives only in the chat page's Dock (`dock.tsx`, panel id `files`). The DevTools panel's transcript
   draws `StepEditsRow` too and has no files panel.
 
@@ -1754,13 +1755,48 @@ message or by a forged sender; a hidden file's bytes are never read by a preview
 the preview's text meets the secret mask; `max` past the runtime's bound reads the bound; the hub path refuses; the
 gesture on a name in a step that a page sent (no `edits`, stripped at admission) has nothing to open.
 
-**Slices.** (1) the "go to" signal and the gesture, with no preview (the panel at the file's row; BUILT, #2643);
-(2) the preview command and component, with its red-team rows; (3) Download, after its plan is read; (4) Open in
-Finder, after its red-team pass.
+**The preview, as built** (slice 2, 2026-12-21; the coordinator's rulings on the plan).
 
-**Open question: the DevTools panel and the overlay sidebar.** (a) The gesture opens the chat page's view of the same
-session at that file, in a new extension tab. (b) It does nothing beyond the tip, which names where the file can be
-opened. Either way the fixed points under "What it does, by surface" hold.
+- The bound is `FILE_PREVIEW_MAX`, 256 KiB (session-host.ts), shared with the files host: the runtime reads at most
+  `min(max, FILE_PREVIEW_MAX)` bytes of the file's start, whatever `max` the caller sent. `max` is absent or a safe
+  integer of at least 1; anything else is `invalid`.
+- The answer is `{size, text?, read, stopped}`: `size` from the read's own stat, `read` the bytes taken from the
+  store (never more than the bound), `stopped` when `read` is less than `size`.
+- The tail rule: a read that stopped drops an incomplete UTF-8 sequence at its end before anything else looks at it.
+  The binary rule then runs on what is left (`isBinary`, cell-edits.ts: a NUL byte or invalid UTF-8): a binary file's
+  answer has no `text`, and the overlay shows its kind and size only.
+- Without `mount` every path is a store path under `/files/`, so a root-like path is `not-found`. With `mount` the
+  answer is `unsupported` ("this runtime shows no previews") until a mount's preview is built.
+- A hub client is refused `unsupported` ("previews are shown only on the device that holds the files") before any
+  lookup, whatever it asks.
+- Every refusal's message is exactly one of the fixed sentences in files-preview.ts (`PREVIEW_SENTENCE`, byte-identical
+  to the files host's copy). A reader's message that starts with a sentence and a space keeps that sentence; any other
+  message becomes its kind's own sentence, so no path, stored name or size the reader wrote reaches the client. The
+  match is by prefix because the server's refusals carry no error code (codes are mapped in `readerRefusal`).
+- The text reaches no log, storage, cache or IndexedDB, in the runtime or in the page; the overlay holds it in
+  memory while it is open and drops it on close.
+- The runtime lists `filePreview` in its capabilities; the panel offers the preview only then.
+
+**The overlay** (Shane, 2026-12-21): the preview is drawn as a full-page overlay in the style of a file viewer, the
+chat page's image lightbox generalised into one shell: the file's name at the left of its top bar, the rendered/raw
+toggle and Close at the right, Esc or a click on the backdrop closes it. Its body is the renderer's `whole text` view
+when one declares the file's type and parses it, else the text as numbered lines, else "Not a text file" and the
+size; a stopped read adds one line, "Showing the first <read> of <size>", from the reader's figures. A click or Enter
+on a shelf file's row or tile opens it, and so does the edits row's gesture once the panel has gone to the file. When
+the file's folder is listed again while the overlay is open and the file is no longer listed, or is hidden, the
+overlay drops the text and says which.
+
+- "Changed since this cell" is not drawn: the go-to signal carries no `after` size, so that figure is absent rather
+  than guessed. It returns when the signal carries the entry's size.
+
+**Slices.** (1) the "go to" signal and the gesture, with no preview (the panel at the file's row; BUILT, #2643);
+(2) the preview command and the overlay, with their red-team rows (BUILT); (3) Download, after its plan is read;
+(4) Open in Finder, after its red-team pass; (5) the DevTools panel's and the overlay sidebar's gesture, below.
+
+**The DevTools panel and the overlay sidebar** (Shane chose (a), 2026-12-21). The gesture opens the chat page's view
+of the same session at that file, in a new extension tab; the other option was a tip naming where the file can be
+opened. Built in its own change after slice 2, with its own red-team rows, under the fixed points in "What it does, by
+surface".
 
 **To measure first** (the Pyodide lane, through the coordinator): route A's Stop latency during a blocked read, the
 cost of one round trip, an `os.walk` and an `import` over a mounted real workspace, opening a file of several GB
@@ -1912,11 +1948,13 @@ does not cover.
 
 **The `whole text` bound, and what is drawn past it.**
 
-- The text a renderer is given is at most `PREVIEW_MAX_BYTES`, the preview command's bound (proposed 1 MiB, the diff's
-  per-side text cap; the runtime's value, never the caller's). The renderer is never given more and never asks.
-- A file at or under the bound is given whole, uncut. A larger one is given its start, cut at the last line break at
-  or before the bound, with `cut` set; when the start holds no line break, no renderer is called and the preview draws
-  the start as text, cut at a character boundary, with its "stopped at" line.
+- The text a renderer is given is at most `FILE_PREVIEW_MAX` (256 KiB), the preview command's bound (the runtime's
+  value, never the caller's). The renderer is never given more and never asks.
+- A file at or under the bound is given whole, uncut. A larger one is given its start, cut at a character boundary
+  (the tail rule, "The preview, as built", above), with `cut` set. A renderer that takes a cut text drops the cut's
+  last line when it does not end at a line break; CSV and TSV return nothing when that line holds an odd count of
+  quotes (the cut fell inside a quoted field). When the start holds no line break, the renderer has no record and
+  returns nothing, and the preview draws the start as text with its "stopped at" line.
 - A renderer declares whether it takes a cut text. One that does not draws the line view of a cut text. CSV and TSV
   take it: a record is one line, so a cut at a line break drops whole records only, and line 1 (the header) is always
   inside the cut. The grid draws the records it was given and no count of the file's records; the preview's "stopped

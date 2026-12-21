@@ -81,6 +81,8 @@ export interface FakeFsNode extends Omit<FileListEntry, "kind" | "size" | "mtime
     children?: FakeFsNode[];
     /** how `files.thumbnail` answers for this file: `refuse` is `forbidden`, `error` a failure; absent, an image by its extension is drawn */
     thumb?: "refuse" | "error";
+    /** how `files.preview` answers for this file: `text` (absent: a binary file), `size` and `read` (default: the text's length in UTF-8 bytes), `stopped`; or `{ refuse }`, the runtime's fixed sentence as a `forbidden` refusal. Absent: the empty text. */
+    preview?: { text?: string; size?: number; read?: number; stopped?: boolean } | { refuse: string };
     size?: number;
     mtimeMs?: number;
     hidden?: boolean;
@@ -145,6 +147,10 @@ export class FakeHost implements SessionHost {
     filesListed = true;
     /** does it draw thumbnails (`files.thumbnail`)? Off, the command is `unsupported`; the capability is the runtime's own flag */
     filesThumbnails = true;
+    /** does it answer `files.preview`? Off, the command is `unsupported` and the capability is absent from the runtimes */
+    filesPreview = true;
+    /** every `files.preview` answer waits for this while it is set: a test's way to answer late (`holdPreviews`) */
+    private previewGate: Promise<void> | null = null;
     /** how many `files.thumbnail` commands are unanswered now, and the most there were at once: what a grid's window of four is checked against */
     thumbsOut = 0;
     thumbsMaxOut = 0;
@@ -197,9 +203,12 @@ export class FakeHost implements SessionHost {
         /** runtimes to report as this client's own (`isLocal`), as a page that hosts a runtime would */
         local?: RuntimeId[];
         /** whether the runtimes list `fileThumbnails` and draw them (default true); false removes the capability and answers `files.thumbnail` as unsupported */
-        thumbnails?: boolean }) {
+        thumbnails?: boolean;
+        /** whether the runtimes list `filePreview` and answer `files.preview` (default true); false removes the capability and answers the command as unsupported */
+        preview?: boolean }) {
         this.self = opts.self ?? { id: "fake-device", kind: "device", name: "This device" };
         this.filesThumbnails = opts.thumbnails !== false;
+        this.filesPreview = opts.preview !== false;
         this._runtimes = opts.runtimes.map((r) => this.withThumbs(r));
         this.latencyMs = opts.latencyMs ?? 0;
         this.streamMs = opts.streamMs ?? 0;
@@ -291,9 +300,42 @@ export class FakeHost implements SessionHost {
 
     /** A runtime as this fake reports it: its own capabilities, less `fileThumbnails` when the fake was built without thumbnails. */
     private withThumbs(r: RuntimeInfo): RuntimeInfo {
-        if (this.filesThumbnails) return r;
-        const { fileThumbnails: _drop, ...caps } = r.capabilities;
-        return { ...r, capabilities: caps };
+        if (this.filesThumbnails && this.filesPreview) return r;
+        const { fileThumbnails, filePreview, ...caps } = r.capabilities;
+        return { ...r, capabilities: { ...caps, ...(this.filesThumbnails && fileThumbnails !== undefined ? { fileThumbnails } : {}), ...(this.filesPreview && filePreview !== undefined ? { filePreview } : {}) } };
+    }
+
+    /** Hold every `files.preview` answer from now on; the returned function releases them. For a test that answers late. */
+    holdPreviews(): () => void {
+        let open!: () => void;
+        this.previewGate = new Promise<void>((r) => { open = r; });
+        return () => { this.previewGate = null; open(); };
+    }
+
+    /** `files.preview`: a file's scripted answer (`FakeFsNode.preview`), with the refusals the real command gives for a
+     *  hidden file, a folder, a missing path, a mount and a shared name. */
+    private preview(key: SessionKey | undefined, c: Extract<Command, { type: "files.preview" }>): CommandResult<"files.preview"> {
+        const bad = (code: "invalid" | "not-found" | "unsupported" | "forbidden", message: string) => ({ ok: false as const, error: { code, message } });
+        if (!this.filesPreview) return bad("unsupported", "this runtime previews no files");
+        if (c.mount) return bad("unsupported", "a mount is not previewed here");
+        let level: FakeFsNode[] | undefined = (key && this.filesOf.get(key)) || DEMO_FILES;
+        let node: FakeFsNode | undefined;
+        const stored: string[] = [];
+        for (const part of c.path.split("/").filter(Boolean)) {
+            if (!level) return bad("not-found", "no such file");
+            if (level.filter((n) => n.name === part).length > 1) return bad("invalid", "this file cannot be read: its name is shared by two entries");
+            node = level.find((n) => n.name === part);
+            if (!node) return bad("not-found", "no such file");
+            stored.push(node.realName ?? node.name);
+            if (node.hidden || this.ruleFor(key, stored.join("/"))?.effect === "hide") return bad("forbidden", "this file is hidden");
+            level = node.children;
+        }
+        if (!node || node.children) return bad("invalid", "not a file");
+        const p = node.preview;
+        if (p && "refuse" in p) return bad("forbidden", p.refuse);
+        const text = p?.text ?? (p ? undefined : "");
+        const bytes = text === undefined ? 0 : new TextEncoder().encode(text).length;
+        return { ok: true, data: { size: p?.size ?? (text === undefined ? node.size ?? 0 : bytes), read: p?.read ?? bytes, stopped: p?.stopped ?? false, ...(text !== undefined ? { text } : {}) } };
     }
 
     private heldThumbs: { release: () => void }[] | null = null;
@@ -539,6 +581,7 @@ export class FakeHost implements SessionHost {
             return this.answer(command) as CommandResult<C["type"]>;
         }
         await new Promise<void>((r) => this.later(r));
+        if (command.type === "files.preview" && this.previewGate) await this.previewGate;
         if (opts?.signal?.aborted) return { ok: false, error: { code: "aborted", message: "" } };
         return this.answer(command) as CommandResult<C["type"]>;
     }
@@ -589,6 +632,8 @@ export class FakeHost implements SessionHost {
                 return this.listFiles(key, c);
             case "files.thumbnail":
                 return this.thumbnail(key, c);
+            case "files.preview":
+                return this.preview(key, c);
             case "policy.files":
                 return this.policyFiles(key, c);
             case "side.call":

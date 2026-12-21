@@ -57,6 +57,7 @@ import { AgentFiles } from "./session/agent-files";
 import { fsServer } from "./session/fs-serve";
 import { filesListServer, notifyingCommits } from "./session/files-list-serve";
 import { filesThumbServer } from "./session/files-thumb-serve";
+import { filesPreviewServer } from "./session/files-preview-serve";
 import { createImageWorkers } from "./image-workers";
 import type { SlotWorker } from "./worker-slot";
 import { scanCode } from "./python/pkg-scan";
@@ -134,12 +135,16 @@ const filesThumb = filesThumbServer({
     open: () => filesReader.openChannel("files", { formsOnce: true }),
     draw: (req) => imageWorkers.draw(req),
 });
+// files.preview (files-preview-serve.ts): the start of one file a request, through the model's reader (hide rule and mask),
+// a fresh channel each time, the session the worker's word; nothing is kept once the answer is sent.
+const filesPreview = filesPreviewServer({ open: () => filesReader.openChannel("files", { formsOnce: true }) });
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab) return undefined;   // the service worker's word only, like every message here
     if (msg?.type === "FS_CALL") { void fsChannels.call(msg.key, msg.session, msg.op, msg.args).then(sendResponse); return true; }
     if (msg?.type === "FS_END") fsChannels.end(msg.key);
     if (msg?.type === "FILES_LIST") { void filesList.list(msg.session, msg.path, { cursor: msg.cursor, limit: msg.limit, detail: msg.detail === true }).then(sendResponse); return true; }
     if (msg?.type === "FILES_THUMB") { void filesThumb.thumbnail(msg.session, msg.path).then(sendResponse); return true; }
+    if (msg?.type === "FILES_PREVIEW") { void filesPreview.preview(msg.session, msg.path, msg.max).then(sendResponse); return true; }
     return undefined;
 });
 
