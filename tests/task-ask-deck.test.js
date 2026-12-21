@@ -574,3 +574,72 @@ test("a call line past 240 characters is cut in the excerpt with the call still 
     assert.equal(exLines(w)[1], long, "the whole cell shows the line whole");
     assert.equal(exMark(w), CALL1);
 });
+
+// --- the excerpt is coloured as the whole cell is, whatever was cut or opened above it ---
+
+/** What a drawn row's text is, token by token: the highlight classes it sits in (the call's box left out), adjacent pieces of one class joined. */
+function tokens(lcode) {
+    const out = [];
+    const walk = (node, cls) => {
+        for (const c of node.childNodes) {
+            if (c.nodeType === 3) {
+                const key = cls.join(" ");
+                if (out.length && out[out.length - 1].cls === key) out[out.length - 1].text += c.textContent; else out.push({ cls: key, text: c.textContent });
+            } else walk(c, [...cls, ...[...c.classList].filter((x) => x.startsWith("hljs-"))]);
+        }
+    };
+    walk(lcode, []);
+    return out;
+}
+const rowTokens = (w) => [...excerpt(w).querySelectorAll(".cline .lcode")].map(tokens);
+
+test("a long string line cut with an ellipsis does not change how the lines after it are coloured: they match the whole cell's", async () => {
+    const code = ["x = 1", "y = 2", "import os", `note = '${"long note ".repeat(30)}'`, `r = await ${CALL1}`, "print(r.stdout)", "done = True"].join("\n");
+    const w = await detachedCode("tde10", code, [withSite(1, spanIn(code, 5, CALL1))]);
+    const cut = rowTokens(w);
+    assert.equal(exLines(w).length, 5, "lines 3 to 7");
+    assert.ok(exLines(w)[1].endsWith("…"), "the string line is cut");
+    await clickOnly(w, toggle(w));
+    const whole = rowTokens(w);
+    for (const k of [2, 3, 4]) assert.deepEqual(cut[k], whole[k + 2], `cell line ${k + 3}`);
+    assert.ok(cut[2].some((t) => t.text === "await" && /hljs-keyword/.test(t.cls)), "await is a keyword");
+    assert.ok(!cut[3].some((t) => /hljs-string/.test(t.cls)), "print(r.stdout) is not inside a string");
+});
+
+test("a string opened above the excerpt's first line and closed inside it is coloured as the whole cell colours it", async () => {
+    const code = ["a = 1", 'doc = """open', "middle", "still in it", 'closes here"""', `r = await ${CALL1}`, "print(r)", "z = 1"].join("\n");
+    const w = await detachedCode("tde11", code, [withSite(1, spanIn(code, 6, CALL1))]);
+    assert.deepEqual(exLines(w), code.split("\n").slice(3, 8), "lines 4 to 8");
+    const cut = rowTokens(w);
+    await clickOnly(w, toggle(w));
+    const whole = rowTokens(w);
+    cut.forEach((t, k) => assert.deepEqual(t, whole[k + 3], `cell line ${k + 4}`));
+    assert.ok(cut[0].every((t) => /hljs-string/.test(t.cls)), "the line inside the string is a string");
+    assert.ok(cut[2].some((t) => t.text === "await" && /hljs-keyword/.test(t.cls)));
+});
+
+test("a cut with < and & at its boundary draws every character whole, the box on the call alone", async () => {
+    for (const [i, pre] of ["", "p"].entries()) {
+        const code = ["a = 1", `${pre}x = "${"&<".repeat(200)}"; r = await ${CALL1}`, "b = 2"].join("\n");
+        const w = await detachedCode(`tde12${i}`, code, [withSite(1, spanIn(code, 2, CALL1))]);
+        const drawn = exLines(w)[1];
+        assert.ok(drawn.startsWith("…") && drawn.length <= 240);
+        assert.equal(exMark(w), CALL1, `pre=${JSON.stringify(pre)}`);
+        assert.match(drawn, /^…[&<"]*[p"x = ]*[&<]*/, "the characters are the cell's own");
+        assert.equal(excerpt(w).querySelectorAll(".lcode")[1].innerHTML.replace(/<[^>]*>/g, "").replace(/&(lt|amp|gt|quot|#x27|#39);/g, "").includes("&"), false, "no entity was split");
+        assert.equal(excerpt(w).querySelector("img, script"), null);
+    }
+});
+
+test("the whole-cell state belongs to its card: expand on the first ask's card, move to the next, and that card is collapsed", async () => {
+    const w = await detachedCode("tde13", CELL, [
+        withSite(1, spanIn(CELL, 4, CALL1), { expiresAt: Date.now() + 100_000 }),
+        withSite(2, spanIn(CELL, 7, CALL2), { expiresAt: Date.now() + 200_000 }),
+    ]);
+    await clickOnly(w, toggle(w));
+    assert.equal(exLines(w).length, 8);
+    await next(w);
+    assert.equal(shownId(w), aid(2));
+    assert.equal(toggle(w).textContent.trim(), "Show the whole cell");
+    assert.deepEqual(exLines(w), CELL.split("\n").slice(4, 8));
+});

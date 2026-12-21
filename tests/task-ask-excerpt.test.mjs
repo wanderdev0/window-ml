@@ -166,3 +166,16 @@ test("the whole-cell form draws every line whole, with the validated mark as it 
     assert.deepEqual(taskAskExcerpt(code, s, true), { first: 1, lines: code.split("\n"), mark: s });
     assert.equal(taskAskExcerpt(code, site(9, 0, 9, 1), true), undefined, "a site that does not hold is none there too");
 });
+
+// --- the window each drawn line was cut to, for the card to cut the HIGHLIGHTED line by ---
+
+test("cuts holds each drawn line's window of the raw line: the drawn text is the window with an ellipsis at each cut end", () => {
+    const long = "k".repeat(300);
+    const ex = excerptOf(["a", long, "b"], 2, 100, 110);
+    assert.equal(ex.cuts.length, ex.lines.length);
+    ex.lines.forEach((d, i) => {
+        const raw = ["a", long, "b"][ex.first - 1 + i], { s, e } = ex.cuts[i];
+        assert.equal(d, (s > 0 ? "…" : "") + raw.slice(s, e) + (e < raw.length ? "…" : ""), `line ${i}`);
+    });
+    assert.deepEqual(ex.cuts[0], { s: 0, e: 1 });
+});
