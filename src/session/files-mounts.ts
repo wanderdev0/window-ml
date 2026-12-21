@@ -12,9 +12,6 @@ export const PANEL_MOUNTS_MAX = 16;
 /** At most this many thumbnails of one listing page of a mount; a request past it answers `unavailable` (proposed). */
 export const MOUNT_THUMBS_PER_PAGE = 64;
 
-/** The most bytes a preview reads of a file's start, whatever `max` the caller asked (proposed). */
-export const FILE_PREVIEW_MAX = 256 * 1024;
-
 /** The host calls a panel mount uses, and nothing else: no `store`, `remove`, `rename` or `put`. */
 export type PanelHostClient = Pick<HostClient, "mount" | "unmount" | "list" | "stat" | "fetch">;
 

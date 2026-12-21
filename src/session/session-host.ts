@@ -780,6 +780,10 @@ export interface FilesListing {
  *  segment (a number suffix on a repeat). Never the root's path. */
 export interface FilesMountRoot { token: string; name: string }
 
+/** The most bytes `files.preview` reads of a file's start, whatever `max` the caller asked: one bound for the shelf's
+ *  half and a mount's (ruled 2026-12-21). */
+export const FILE_PREVIEW_MAX = 256 * 1024;
+
 /** The answer to `files.preview`: at most the runtime's bound read from the file's start, drawn and dropped. */
 export interface FilePreview {
     /** the file's size in bytes, from the read's own stat */
