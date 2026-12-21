@@ -39,7 +39,7 @@ globalThis.chrome = {
     },
 };
 const { _setRegistryForTest, _coldRegistryForTest, registryReady } = await import("../src/sw/sw-secret-registry.ts");
-const { forModel, forModelHistory, forLive, forPerson, redactedNote } = await import("../src/sw/sw-scrub.ts");
+const { forModel, forModelHistory, forLive, forPerson, redactedNote, forBackendFromPage } = await import("../src/sw/sw-scrub.ts");
 const { shRun, shRead, SH_READ_MAX } = await import("../src/sw/sw-shell-call.ts");
 const { SH_HEAD_BYTES } = await import("../src/shell/sh-call.ts");
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
@@ -1277,4 +1277,51 @@ test("a marker the tool printed itself is never a cut: only the value the scrub 
     assert.deepEqual(done.redactions, [[MARK.length + 6, NAME]], "the forged one at 0 is not recorded");
     const none = await stepPrinting(`only ${MARK} here`);
     assert.equal(none.redactions, undefined, "nothing cut: no field");
+});
+
+// --- a request forBackendFromPage scrubs: every place it reads takes the whitespace-tolerant match ---
+
+test("a registered value split by whitespace is one [REDACTED] in a content part's text, a call's arguments and a wire-shaped call's function.arguments", async () => {
+    const split = `${VALUE.slice(0, 6)}\n  ${VALUE.slice(6)}`;
+    const out = await forBackendFromPage({ messages: [
+        { role: "user", content: [{ type: "text", text: `a ${split} b` }] },
+        { role: "assistant", content: "", tool_calls: [
+            { id: "c1", name: "type", arguments: `a ${split} b` },
+            { id: "c2", type: "function", function: { name: "type", arguments: `a ${split} b` } },
+        ] },
+    ] });
+    assert.equal(out.messages[0].content[0].text, "a [REDACTED] b", "a content part's text");
+    assert.equal(out.messages[1].tool_calls[0].arguments, "a [REDACTED] b", "a call's arguments");
+    assert.equal(out.messages[1].tool_calls[1].function.arguments, "a [REDACTED] b", "a wire-shaped call's function.arguments");
+});
+
+test("a value split by a JSON-escaped newline inside an array element of a call's arguments is one [REDACTED]", async () => {
+    const args = JSON.stringify({ list: ["x", `a ${VALUE.slice(0, 6)}\n${VALUE.slice(6)} b`] });
+    const out = await forBackendFromPage({ messages: [{ role: "assistant", content: "", tool_calls: [{ id: "c1", name: "type", arguments: args }] }] });
+    const sent = out.messages[0].tool_calls[0].arguments;
+    assert.ok(!leaks(sent), sent);
+    assert.deepEqual(JSON.parse(sent), { list: ["x", "a [REDACTED] b"] });
+});
+
+test("an all-digit registered value written as a JSON number beside a scrubbed string leaves no digit of it in a string argument", async () => {
+    const PIN = "987654321012";
+    _setRegistryForTest([{ name: NAME, value: VALUE }, { name: "PIN_CODE", value: PIN }]);
+    try {
+        const args = `{"n":${PIN},"s":"a ${VALUE.slice(0, 6)}\\n${VALUE.slice(6)} b"}`;
+        const out = await forBackendFromPage({ messages: [{ role: "assistant", content: "", tool_calls: [{ id: "c1", name: "type", arguments: args }] }] });
+        const sent = out.messages[0].tool_calls[0].arguments;
+        assert.ok(!sent.includes(PIN) && !leaks(sent), sent);
+    } finally { _setRegistryForTest([{ name: NAME, value: VALUE }]); }
+});
+
+test("an own __proto__ key in a call's arguments is kept when another string in them is scrubbed", async () => {
+    const text = `{"__proto__":{"k":"v"},"s":"a ${VALUE.slice(0, 6)}\\n${VALUE.slice(6)} b"}`;
+    const out = await forBackendFromPage({ messages: [{ role: "assistant", content: "", tool_calls: [
+        { id: "c1", name: "type", arguments: text },
+        { id: "c2", name: "type", arguments: JSON.parse(text) },
+    ] }] });
+    const [str, obj] = out.messages[0].tool_calls.map((c) => c.arguments);
+    assert.equal(str, `{"__proto__":{"k":"v"},"s":"a [REDACTED] b"}`, "a string argument");
+    assert.ok(Object.hasOwn(obj, "__proto__") && obj.s === "a [REDACTED] b", "an object argument keeps its own key");
+    assert.deepEqual(JSON.parse(JSON.stringify(obj)), JSON.parse(`{"__proto__":{"k":"v"},"s":"a [REDACTED] b"}`));
 });

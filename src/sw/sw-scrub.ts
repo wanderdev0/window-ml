@@ -544,7 +544,8 @@ function bareSubs(): RegistrySub[] {
 
 /**
  * A page-started model request, scrubbed where it leaves the worker for the backend: every message's text, in every
- * role (the page composed all of them), has each registered value replaced by `[REDACTED]`, with no name and no count.
+ * role (the page composed all of them), has each registered value replaced by `[REDACTED]`, with no name and no count,
+ * matched as a result read from the page is: with whitespace ignored as well.
  * Nothing about it is reported to the page.
  * @param payload the request as the page sent it
  * @returns the request the backend may get (the same object when nothing matched)
@@ -556,7 +557,8 @@ export async function forBackendFromPage<T>(payload: T): Promise<T> {
     const msgs = (payload as { messages?: unknown }).messages;
     if (!Array.isArray(msgs)) return payload;
     let changed = false;
-    const scrub = (t: string): string => { const r = scrubRegistry(t, subs).text; if (r !== t) changed = true; return r; };
+    // Every message is page-composed: the whitespace-tolerant match too, as for a result read from the page.
+    const scrub = (t: string): string => { const r = scrubRegistry(t, subs, true).text; if (r !== t) changed = true; return r; };
     const next = msgs.map((m) => {
         if (!m || typeof m !== "object") return m;
         const c = (m as { content?: unknown }).content;
@@ -581,19 +583,51 @@ export async function forBackendFromPage<T>(payload: T): Promise<T> {
 }
 
 /**
- * A tool call's arguments, scrubbed: a string as text, an object through its JSON (keys included) and back. A scrubbed
- * JSON that no longer parses is sent as the scrubbed text, which holds no value either.
+ * A tool call's arguments, scrubbed on their DECODED strings: an object's keys and string values, and a string argument
+ * that parses as JSON, are matched as the decoded text (so a JSON escape such as `\n` or `\u2028` is the whitespace it
+ * stands for) and written back as JSON; the JSON text is then scrubbed as well. A string that does not parse is
+ * matched as text. A scrubbed JSON that no longer parses is sent as the scrubbed text, which holds no value either.
  * @param args the arguments, a string or an object
  * @param scrub the text scrub
  * @returns the arguments, the same value when nothing changed
  */
 function scrubArgs(args: unknown, scrub: (t: string) => string): unknown {
-    if (typeof args === "string") return scrub(args);
+    if (typeof args === "string") {
+        let parsed: unknown;
+        try { parsed = JSON.parse(args); } catch { return scrub(args); }
+        const walked = scrubDecoded(parsed, scrub);
+        return scrub(walked === parsed ? args : JSON.stringify(walked));
+    }
     if (!args || typeof args !== "object") return args;
-    const text = JSON.stringify(args);
+    const walked = scrubDecoded(args, scrub);
+    const text = JSON.stringify(walked);
     const out = scrub(text);
-    if (out === text) return args;
+    if (out === text) return walked;
     try { return JSON.parse(out); } catch { return out; }
+}
+
+/**
+ * A parsed JSON value with every string in it, keys included, scrubbed as decoded text.
+ * @param v the value
+ * @param scrub the text scrub
+ * @returns the value, the same one when nothing changed
+ */
+function scrubDecoded(v: unknown, scrub: (t: string) => string): unknown {
+    if (typeof v === "string") return scrub(v);
+    if (Array.isArray(v)) {
+        const out = v.map((x) => scrubDecoded(x, scrub));
+        return out.some((x, i) => x !== v[i]) ? out : v;
+    }
+    if (!v || typeof v !== "object") return v;
+    let changed = false;
+    // No prototype: an own `__proto__` key is set as a key, not as the prototype.
+    const out: Record<string, unknown> = Object.create(null);
+    for (const [k, x] of Object.entries(v)) {
+        const k2 = scrub(k), x2 = scrubDecoded(x, scrub);
+        if (k2 !== k || x2 !== x) changed = true;
+        out[k2] = x2;
+    }
+    return changed ? out : v;
 }
 
 /**

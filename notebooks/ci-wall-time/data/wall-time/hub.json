@@ -1,0 +1,360 @@
+{
+  "commit": "6fe8b73b10b9bbd94fac2a95487d35025872fbf6",
+  "extracted_at": "2026-12-21T07:34:50+00:00",
+  "rows": [
+    {
+      "completed_at": "2026-12-19T19:57:49Z",
+      "conclusion": "success",
+      "files": [],
+      "job": 155915891353,
+      "label": "before",
+      "run": 50530499231,
+      "started_at": "2026-12-19T19:35:14Z",
+      "steps": [
+        {
+          "completed_at": "2026-12-19T19:35:16Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "started_at": "2026-12-19T19:35:15Z"
+        },
+        {
+          "completed_at": "2026-12-19T19:35:20Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7",
+          "started_at": "2026-12-19T19:35:16Z"
+        },
+        {
+          "completed_at": "2026-12-19T19:35:21Z",
+          "conclusion": "success",
+          "name": "Run actions/setup-node@v6",
+          "started_at": "2026-12-19T19:35:20Z"
+        },
+        {
+          "completed_at": "2026-12-19T19:35:27Z",
+          "conclusion": "success",
+          "name": "Run npm ci",
+          "started_at": "2026-12-19T19:35:21Z"
+        },
+        {
+          "completed_at": "2026-12-19T19:35:28Z",
+          "conclusion": "success",
+          "name": "Cache pyodide wheels",
+          "started_at": "2026-12-19T19:35:27Z"
+        },
+        {
+          "completed_at": "2026-12-19T19:35:28Z",
+          "conclusion": "skipped",
+          "name": "Run npm run fetch-pyodide",
+          "started_at": "2026-12-19T19:35:28Z"
+        },
+        {
+          "completed_at": "2026-12-19T19:35:28Z",
+          "conclusion": "success",
+          "name": "Cache the hub binary",
+          "started_at": "2026-12-19T19:35:28Z"
+        },
+        {
+          "completed_at": "2026-12-19T19:35:28Z",
+          "conclusion": "success",
+          "name": "Run npm run fetch-hub",
+          "started_at": "2026-12-19T19:35:28Z"
+        },
+        {
+          "completed_at": "2026-12-19T19:35:29Z",
+          "conclusion": "success",
+          "name": "The suite can see it",
+          "started_at": "2026-12-19T19:35:28Z"
+        },
+        {
+          "completed_at": "2026-12-19T19:57:47Z",
+          "conclusion": "success",
+          "name": "Run npm test",
+          "started_at": "2026-12-19T19:35:29Z"
+        },
+        {
+          "completed_at": "2026-12-19T19:57:47Z",
+          "conclusion": "success",
+          "name": "Post Cache the hub binary",
+          "started_at": "2026-12-19T19:57:47Z"
+        },
+        {
+          "completed_at": "2026-12-19T19:57:47Z",
+          "conclusion": "success",
+          "name": "Post Cache pyodide wheels",
+          "started_at": "2026-12-19T19:57:47Z"
+        },
+        {
+          "completed_at": "2026-12-19T19:57:47Z",
+          "conclusion": "success",
+          "name": "Post Run actions/setup-node@v6",
+          "started_at": "2026-12-19T19:57:47Z"
+        },
+        {
+          "completed_at": "2026-12-19T19:57:47Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7",
+          "started_at": "2026-12-19T19:57:47Z"
+        },
+        {
+          "completed_at": "2026-12-19T19:57:48Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "started_at": "2026-12-19T19:57:47Z"
+        }
+      ],
+      "summary": {
+        "fail": 0,
+        "pass": 17705,
+        "skipped": 14,
+        "tests": 17748
+      }
+    },
+    {
+      "completed_at": "2026-12-20T19:10:14Z",
+      "conclusion": "success",
+      "files": [
+        "tests/fit-event.test.mjs",
+        "tests/hub-client.test.mjs",
+        "tests/hub-connection.test.mjs",
+        "tests/hub-file-put.test.mjs",
+        "tests/hub-host.test.mjs",
+        "tests/hub-pair-flow.test.mjs",
+        "tests/hub-pairing.test.mjs",
+        "tests/hub-replay-durable.test.mjs",
+        "tests/hub-runtime.test.mjs",
+        "tests/pairing-client.test.mjs",
+        "tests/redteam-files-thumb-hub.test.mjs",
+        "tests/redteam-h6d-admitted.test.mjs",
+        "tests/redteam-hub-narrow-empty.test.mjs",
+        "tests/redteam-hub-replay-reconnect.test.mjs",
+        "tests/redteam-reload-crashed.test.mjs",
+        "tests/redteam-resume-hub.test.mjs",
+        "tests/redteam-send-dedupe.test.mjs",
+        "tests/session-publisher.test.mjs",
+        "tests/step-edits-hub.test.mjs"
+      ],
+      "job": 156344261720,
+      "label": "after_pr",
+      "run": 50667615357,
+      "started_at": "2026-12-20T19:09:20Z",
+      "steps": [
+        {
+          "completed_at": "2026-12-20T19:09:21Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "started_at": "2026-12-20T19:09:21Z"
+        },
+        {
+          "completed_at": "2026-12-20T19:09:25Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7",
+          "started_at": "2026-12-20T19:09:21Z"
+        },
+        {
+          "completed_at": "2026-12-20T19:09:30Z",
+          "conclusion": "success",
+          "name": "Run actions/setup-node@v6",
+          "started_at": "2026-12-20T19:09:25Z"
+        },
+        {
+          "completed_at": "2026-12-20T19:09:34Z",
+          "conclusion": "success",
+          "name": "Run npm ci",
+          "started_at": "2026-12-20T19:09:30Z"
+        },
+        {
+          "completed_at": "2026-12-20T19:09:35Z",
+          "conclusion": "success",
+          "name": "Cache the hub binary",
+          "started_at": "2026-12-20T19:09:34Z"
+        },
+        {
+          "completed_at": "2026-12-20T19:09:35Z",
+          "conclusion": "success",
+          "name": "Run npm run fetch-hub",
+          "started_at": "2026-12-20T19:09:35Z"
+        },
+        {
+          "completed_at": "2026-12-20T19:09:35Z",
+          "conclusion": "success",
+          "name": "The suite can see it",
+          "started_at": "2026-12-20T19:09:35Z"
+        },
+        {
+          "completed_at": "2026-12-20T19:09:35Z",
+          "conclusion": "success",
+          "name": "The files that need a hub",
+          "started_at": "2026-12-20T19:09:35Z"
+        },
+        {
+          "completed_at": "2026-12-20T19:10:11Z",
+          "conclusion": "success",
+          "name": "Run npm test -- --files $HUB_FILES",
+          "started_at": "2026-12-20T19:09:35Z"
+        },
+        {
+          "completed_at": "2026-12-20T19:10:11Z",
+          "conclusion": "success",
+          "name": "Post Cache the hub binary",
+          "started_at": "2026-12-20T19:10:11Z"
+        },
+        {
+          "completed_at": "2026-12-20T19:10:11Z",
+          "conclusion": "success",
+          "name": "Post Run actions/setup-node@v6",
+          "started_at": "2026-12-20T19:10:11Z"
+        },
+        {
+          "completed_at": "2026-12-20T19:10:11Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7",
+          "started_at": "2026-12-20T19:10:11Z"
+        },
+        {
+          "completed_at": "2026-12-20T19:10:11Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "started_at": "2026-12-20T19:10:11Z"
+        }
+      ],
+      "summary": {
+        "fail": 0,
+        "pass": 284,
+        "skipped": 0,
+        "tests": 284
+      }
+    },
+    {
+      "completed_at": "2026-12-21T07:19:10Z",
+      "conclusion": "success",
+      "files": [
+        "tests/fit-event.test.mjs",
+        "tests/hub-client.test.mjs",
+        "tests/hub-connection.test.mjs",
+        "tests/hub-file-put.test.mjs",
+        "tests/hub-host.test.mjs",
+        "tests/hub-pair-flow.test.mjs",
+        "tests/hub-pairing.test.mjs",
+        "tests/hub-replay-durable.test.mjs",
+        "tests/hub-runtime.test.mjs",
+        "tests/pairing-client.test.mjs",
+        "tests/redteam-files-thumb-hub.test.mjs",
+        "tests/redteam-h6d-admitted.test.mjs",
+        "tests/redteam-hub-narrow-empty.test.mjs",
+        "tests/redteam-hub-replay-reconnect.test.mjs",
+        "tests/redteam-reload-crashed.test.mjs",
+        "tests/redteam-resume-hub.test.mjs",
+        "tests/redteam-send-dedupe.test.mjs",
+        "tests/session-publisher.test.mjs",
+        "tests/step-edits-hub.test.mjs"
+      ],
+      "job": 156604598076,
+      "label": "after_main",
+      "run": 50749988730,
+      "started_at": "2026-12-21T07:18:10Z",
+      "steps": [
+        {
+          "completed_at": "2026-12-21T07:18:13Z",
+          "conclusion": "success",
+          "name": "Set up job",
+          "started_at": "2026-12-21T07:18:11Z"
+        },
+        {
+          "completed_at": "2026-12-21T07:18:17Z",
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7",
+          "started_at": "2026-12-21T07:18:13Z"
+        },
+        {
+          "completed_at": "2026-12-21T07:18:24Z",
+          "conclusion": "success",
+          "name": "Run actions/setup-node@v6",
+          "started_at": "2026-12-21T07:18:17Z"
+        },
+        {
+          "completed_at": "2026-12-21T07:18:30Z",
+          "conclusion": "success",
+          "name": "Run npm ci",
+          "started_at": "2026-12-21T07:18:24Z"
+        },
+        {
+          "completed_at": "2026-12-21T07:18:30Z",
+          "conclusion": "success",
+          "name": "Cache the hub binary",
+          "started_at": "2026-12-21T07:18:30Z"
+        },
+        {
+          "completed_at": "2026-12-21T07:18:31Z",
+          "conclusion": "success",
+          "name": "Run npm run fetch-hub",
+          "started_at": "2026-12-21T07:18:30Z"
+        },
+        {
+          "completed_at": "2026-12-21T07:18:31Z",
+          "conclusion": "success",
+          "name": "The suite can see it",
+          "started_at": "2026-12-21T07:18:31Z"
+        },
+        {
+          "completed_at": "2026-12-21T07:18:31Z",
+          "conclusion": "success",
+          "name": "The files that need a hub",
+          "started_at": "2026-12-21T07:18:31Z"
+        },
+        {
+          "completed_at": "2026-12-21T07:19:07Z",
+          "conclusion": "success",
+          "name": "Run npm test -- --files $HUB_FILES",
+          "started_at": "2026-12-21T07:18:31Z"
+        },
+        {
+          "completed_at": "2026-12-21T07:19:07Z",
+          "conclusion": "success",
+          "name": "Post Cache the hub binary",
+          "started_at": "2026-12-21T07:19:07Z"
+        },
+        {
+          "completed_at": "2026-12-21T07:19:07Z",
+          "conclusion": "success",
+          "name": "Post Run actions/setup-node@v6",
+          "started_at": "2026-12-21T07:19:07Z"
+        },
+        {
+          "completed_at": "2026-12-21T07:19:07Z",
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7",
+          "started_at": "2026-12-21T07:19:07Z"
+        },
+        {
+          "completed_at": "2026-12-21T07:19:07Z",
+          "conclusion": "success",
+          "name": "Complete job",
+          "started_at": "2026-12-21T07:19:07Z"
+        }
+      ],
+      "summary": {
+        "fail": 0,
+        "pass": 284,
+        "skipped": 0,
+        "tests": 284
+      }
+    }
+  ],
+  "source": {
+    "jobs": {
+      "after_main": [
+        50749988730,
+        156604598076
+      ],
+      "after_pr": [
+        50667615357,
+        156344261720
+      ],
+      "before": [
+        50530499231,
+        155915891353
+      ]
+    },
+    "parser": "job log"
+  }
+}

@@ -1,0 +1,4989 @@
+{
+  "commit": "b9d60a1fbcfe5583dfeb3c53200ce256b2ef3670",
+  "extracted_at": "2026-12-20T19:15:37+00:00",
+  "rows": [
+    {
+      "file": "tests/accept-language.test.mjs",
+      "ms": 1.5877809999999999,
+      "tests": 4
+    },
+    {
+      "file": "tests/act-host-upgrade.test.mjs",
+      "ms": 322.000951,
+      "tests": 8
+    },
+    {
+      "file": "tests/act-policy.test.mjs",
+      "ms": 210.10689999999997,
+      "tests": 14
+    },
+    {
+      "file": "tests/adopt-by-run.test.mjs",
+      "ms": 10590.22875,
+      "tests": 24
+    },
+    {
+      "file": "tests/after-animations.test.mjs",
+      "ms": 1116.5286449999999,
+      "tests": 17
+    },
+    {
+      "file": "tests/agent-files-cell.test.mjs",
+      "ms": 383.02919599999996,
+      "tests": 27
+    },
+    {
+      "file": "tests/agent-files-hide.test.mjs",
+      "ms": 620.870179,
+      "tests": 57
+    },
+    {
+      "file": "tests/agent-files.test.mjs",
+      "ms": 180.565677,
+      "tests": 23
+    },
+    {
+      "file": "tests/agent-host.test.mjs",
+      "ms": 213.437547,
+      "tests": 24
+    },
+    {
+      "file": "tests/agent-loop.test.mjs",
+      "ms": 584.481656,
+      "tests": 79
+    },
+    {
+      "file": "tests/agent-start.test.mjs",
+      "ms": 403.38275799999997,
+      "tests": 17
+    },
+    {
+      "file": "tests/agent.test.js",
+      "ms": 33497.91945600002,
+      "tests": 331
+    },
+    {
+      "file": "tests/annotate.test.mjs",
+      "ms": 8.585227,
+      "tests": 10
+    },
+    {
+      "file": "tests/answer-dedup.test.mjs",
+      "ms": 5.732966,
+      "tests": 7
+    },
+    {
+      "file": "tests/answer-log.test.mjs",
+      "ms": 6.665018,
+      "tests": 8
+    },
+    {
+      "file": "tests/answer-set.test.mjs",
+      "ms": 9.207526,
+      "tests": 23
+    },
+    {
+      "file": "tests/answer-tokens.test.mjs",
+      "ms": 9.077995,
+      "tests": 21
+    },
+    {
+      "file": "tests/api-docs-query.test.mjs",
+      "ms": 612.005545,
+      "tests": 38
+    },
+    {
+      "file": "tests/api-docs.test.mjs",
+      "ms": 257.353958,
+      "tests": 18
+    },
+    {
+      "file": "tests/app-update.test.mjs",
+      "ms": 162.15581500000008,
+      "tests": 20
+    },
+    {
+      "file": "tests/archive-backfill.test.mjs",
+      "ms": 569.013659,
+      "tests": 10
+    },
+    {
+      "file": "tests/archive-bridge.test.mjs",
+      "ms": 4.966198,
+      "tests": 6
+    },
+    {
+      "file": "tests/archive-db.test.mjs",
+      "ms": 838.3428710000001,
+      "tests": 22
+    },
+    {
+      "file": "tests/archive-pin.test.mjs",
+      "ms": 1726.38189,
+      "tests": 16
+    },
+    {
+      "file": "tests/archive-portable.test.mjs",
+      "ms": 99.873582,
+      "tests": 1
+    },
+    {
+      "file": "tests/archive-section.test.mjs",
+      "ms": 277.31179799999995,
+      "tests": 32
+    },
+    {
+      "file": "tests/archived-rows.test.mjs",
+      "ms": 7.571191999999999,
+      "tests": 6
+    },
+    {
+      "file": "tests/ask-by.test.mjs",
+      "ms": 1270.5265350000002,
+      "tests": 15
+    },
+    {
+      "file": "tests/ask-deadline-cell.test.mjs",
+      "ms": 80.52732099999999,
+      "tests": 8
+    },
+    {
+      "file": "tests/ask-deadline-sh.test.mjs",
+      "ms": 8.111502999999999,
+      "tests": 2
+    },
+    {
+      "file": "tests/ask-deadline-wire.test.mjs",
+      "ms": 145.61612,
+      "tests": 2
+    },
+    {
+      "file": "tests/attached-files-view.test.mjs",
+      "ms": 810.4842150000001,
+      "tests": 12
+    },
+    {
+      "file": "tests/attached-files.test.mjs",
+      "ms": 220.209743,
+      "tests": 33
+    },
+    {
+      "file": "tests/auto-approve.test.mjs",
+      "ms": 3.292756,
+      "tests": 7
+    },
+    {
+      "file": "tests/auto-renew.test.mjs",
+      "ms": 333.581318,
+      "tests": 31
+    },
+    {
+      "file": "tests/backend-env.test.mjs",
+      "ms": 3.7466790000000003,
+      "tests": 8
+    },
+    {
+      "file": "tests/backend-state.test.mjs",
+      "ms": 1.4416,
+      "tests": 5
+    },
+    {
+      "file": "tests/backend-unreachable.test.mjs",
+      "ms": 1.06985,
+      "tests": 4
+    },
+    {
+      "file": "tests/background-sessions.test.js",
+      "ms": 14654.420179000004,
+      "tests": 61
+    },
+    {
+      "file": "tests/background-stream-calls.test.js",
+      "ms": 1961.573636,
+      "tests": 13
+    },
+    {
+      "file": "tests/background.test.js",
+      "ms": 29227.813307000022,
+      "tests": 311
+    },
+    {
+      "file": "tests/backup-file.test.mjs",
+      "ms": 751.0056699999999,
+      "tests": 18
+    },
+    {
+      "file": "tests/backup-format.test.mjs",
+      "ms": 29915.776488,
+      "tests": 51
+    },
+    {
+      "file": "tests/backup-inventory.test.mjs",
+      "ms": 24146.918054999995,
+      "tests": 13
+    },
+    {
+      "file": "tests/backup-keyring.test.mjs",
+      "ms": 504.8599069999999,
+      "tests": 26
+    },
+    {
+      "file": "tests/backup-redteam.test.mjs",
+      "ms": 426.70430700000003,
+      "tests": 9
+    },
+    {
+      "file": "tests/backup-run.test.mjs",
+      "ms": 414.511239,
+      "tests": 13
+    },
+    {
+      "file": "tests/backup-section.test.mjs",
+      "ms": 1187.2098939999998,
+      "tests": 22
+    },
+    {
+      "file": "tests/backup-settings.test.mjs",
+      "ms": 43.629422999999996,
+      "tests": 26
+    },
+    {
+      "file": "tests/badge.test.mjs",
+      "ms": 1214.3976969999999,
+      "tests": 7
+    },
+    {
+      "file": "tests/bench-box.test.mjs",
+      "ms": 2436.8960810000003,
+      "tests": 6
+    },
+    {
+      "file": "tests/bench-cli-help.test.mjs",
+      "ms": 8841.022755999998,
+      "tests": 6
+    },
+    {
+      "file": "tests/bench-cost.test.mjs",
+      "ms": 12.812922000000002,
+      "tests": 14
+    },
+    {
+      "file": "tests/bench-crash.test.mjs",
+      "ms": 14436.626426,
+      "tests": 49
+    },
+    {
+      "file": "tests/bench-descriptor.test.mjs",
+      "ms": 2.340799,
+      "tests": 4
+    },
+    {
+      "file": "tests/bench-electricity.test.mjs",
+      "ms": 10689.882984,
+      "tests": 26
+    },
+    {
+      "file": "tests/bench-exec-world.test.mjs",
+      "ms": 447.303615,
+      "tests": 7
+    },
+    {
+      "file": "tests/bench-files.test.mjs",
+      "ms": 378.3722279999999,
+      "tests": 14
+    },
+    {
+      "file": "tests/bench-lanes.test.mjs",
+      "ms": 523.0209309999999,
+      "tests": 9
+    },
+    {
+      "file": "tests/bench-live-spend.test.mjs",
+      "ms": 25.364663999999998,
+      "tests": 8
+    },
+    {
+      "file": "tests/bench-memory-budget.test.mjs",
+      "ms": 3420.777841999999,
+      "tests": 42
+    },
+    {
+      "file": "tests/bench-memory-card.test.mjs",
+      "ms": 5353.484189,
+      "tests": 12
+    },
+    {
+      "file": "tests/bench-memory-limit.test.mjs",
+      "ms": 1840.647472,
+      "tests": 8
+    },
+    {
+      "file": "tests/bench-memory.test.mjs",
+      "ms": 1436.883069,
+      "tests": 5
+    },
+    {
+      "file": "tests/bench-metrics.test.mjs",
+      "ms": 26.822936000000002,
+      "tests": 54
+    },
+    {
+      "file": "tests/bench-no-tab.test.mjs",
+      "ms": 9.85118,
+      "tests": 6
+    },
+    {
+      "file": "tests/bench-page.test.mjs",
+      "ms": 9550.467419,
+      "tests": 25
+    },
+    {
+      "file": "tests/bench-policies.test.mjs",
+      "ms": 5.575792,
+      "tests": 6
+    },
+    {
+      "file": "tests/bench-regress.test.mjs",
+      "ms": 1484.9104499999999,
+      "tests": 14
+    },
+    {
+      "file": "tests/bench-run-once.test.mjs",
+      "ms": 4.023626,
+      "tests": 5
+    },
+    {
+      "file": "tests/bench-scores.test.mjs",
+      "ms": 2194.833381,
+      "tests": 18
+    },
+    {
+      "file": "tests/bench-serve.test.mjs",
+      "ms": 5849.850788,
+      "tests": 10
+    },
+    {
+      "file": "tests/bench-specs.test.mjs",
+      "ms": 176.56246899999996,
+      "tests": 15
+    },
+    {
+      "file": "tests/bench-spend-predict.test.mjs",
+      "ms": 1269.6358899999998,
+      "tests": 26
+    },
+    {
+      "file": "tests/bench-spend.test.mjs",
+      "ms": 828.1090260000001,
+      "tests": 14
+    },
+    {
+      "file": "tests/bench-status.test.mjs",
+      "ms": 1385.894778,
+      "tests": 11
+    },
+    {
+      "file": "tests/bench-stream.test.mjs",
+      "ms": 675.552734,
+      "tests": 5
+    },
+    {
+      "file": "tests/bench-sweep-harness.test.mjs",
+      "ms": 4829.305068,
+      "tests": 18
+    },
+    {
+      "file": "tests/bench-sweeps.test.mjs",
+      "ms": 3072.305918,
+      "tests": 11
+    },
+    {
+      "file": "tests/bench-sync.test.mjs",
+      "ms": 1095.020162,
+      "tests": 23
+    },
+    {
+      "file": "tests/bench-vars-reach.test.mjs",
+      "ms": 216.164793,
+      "tests": 4
+    },
+    {
+      "file": "tests/bench-viewer.test.mjs",
+      "ms": 39.509508,
+      "tests": 8
+    },
+    {
+      "file": "tests/bgrun.test.mjs",
+      "ms": 1.552921,
+      "tests": 6
+    },
+    {
+      "file": "tests/blank-start.test.mjs",
+      "ms": 6.271757,
+      "tests": 13
+    },
+    {
+      "file": "tests/body-read.test.mjs",
+      "ms": 59.13940900000001,
+      "tests": 8
+    },
+    {
+      "file": "tests/broken-policy-redteam.test.mjs",
+      "ms": 752.527712,
+      "tests": 9
+    },
+    {
+      "file": "tests/browser-session.test.mjs",
+      "ms": 163.392812,
+      "tests": 6
+    },
+    {
+      "file": "tests/build-info.test.mjs",
+      "ms": 202.044029,
+      "tests": 4
+    },
+    {
+      "file": "tests/build-pin.test.mjs",
+      "ms": 4939.291326,
+      "tests": 1
+    },
+    {
+      "file": "tests/builtin-registry.test.mjs",
+      "ms": 5843.7140309999995,
+      "tests": 20
+    },
+    {
+      "file": "tests/builtin-texts.test.mjs",
+      "ms": 2570.712783,
+      "tests": 5
+    },
+    {
+      "file": "tests/bundle-editor-split.test.mjs",
+      "ms": 1069.713598,
+      "tests": 3
+    },
+    {
+      "file": "tests/bus.test.mjs",
+      "ms": 529.555923,
+      "tests": 7
+    },
+    {
+      "file": "tests/bytes-b64.test.mjs",
+      "ms": 379.38181099999997,
+      "tests": 5
+    },
+    {
+      "file": "tests/call-title.test.mjs",
+      "ms": 168.86078799999999,
+      "tests": 12
+    },
+    {
+      "file": "tests/card-bring.test.mjs",
+      "ms": 1372.7774559999998,
+      "tests": 10
+    },
+    {
+      "file": "tests/card-composer-draft.test.mjs",
+      "ms": 2910.840204,
+      "tests": 10
+    },
+    {
+      "file": "tests/card-fit.test.mjs",
+      "ms": 309.297005,
+      "tests": 3
+    },
+    {
+      "file": "tests/card-search.test.mjs",
+      "ms": 3.885068,
+      "tests": 7
+    },
+    {
+      "file": "tests/cdp-collector-realm.test.mjs",
+      "ms": 502.426056,
+      "tests": 11
+    },
+    {
+      "file": "tests/cdp-exec-hold.test.mjs",
+      "ms": 779.5805289999998,
+      "tests": 16
+    },
+    {
+      "file": "tests/cdp-stream.test.mjs",
+      "ms": 668.082758,
+      "tests": 4
+    },
+    {
+      "file": "tests/cell-edits-line.test.mjs",
+      "ms": 41.376476,
+      "tests": 29
+    },
+    {
+      "file": "tests/cell-edits-run.test.mjs",
+      "ms": 11.173922,
+      "tests": 6
+    },
+    {
+      "file": "tests/cell-edits-tool.test.mjs",
+      "ms": 1807.312166,
+      "tests": 17
+    },
+    {
+      "file": "tests/cell-edits.test.mjs",
+      "ms": 145.69261599999996,
+      "tests": 38
+    },
+    {
+      "file": "tests/cell-facts-host.test.mjs",
+      "ms": 1983.1807909999998,
+      "tests": 10
+    },
+    {
+      "file": "tests/cell-facts.test.mjs",
+      "ms": 599.6892909999998,
+      "tests": 34
+    },
+    {
+      "file": "tests/cell-labels.test.mjs",
+      "ms": 848.8065899999999,
+      "tests": 3
+    },
+    {
+      "file": "tests/change-setting-glue.test.mjs",
+      "ms": 61.90207100000001,
+      "tests": 12
+    },
+    {
+      "file": "tests/change-setting.test.mjs",
+      "ms": 39.744218000000004,
+      "tests": 46
+    },
+    {
+      "file": "tests/chart-gestures.test.mjs",
+      "ms": 8014.147116,
+      "tests": 14
+    },
+    {
+      "file": "tests/chart-view.test.mjs",
+      "ms": 1075.5443719999998,
+      "tests": 8
+    },
+    {
+      "file": "tests/chat-core.test.mjs",
+      "ms": 1094.9112360000004,
+      "tests": 83
+    },
+    {
+      "file": "tests/chat-meta.test.mjs",
+      "ms": 5.506551,
+      "tests": 10
+    },
+    {
+      "file": "tests/chat-record.test.mjs",
+      "ms": 40.410292000000005,
+      "tests": 4
+    },
+    {
+      "file": "tests/chat-restyle.test.mjs",
+      "ms": 636.068954,
+      "tests": 3
+    },
+    {
+      "file": "tests/chat-waiting.test.mjs",
+      "ms": 61.42008599999999,
+      "tests": 10
+    },
+    {
+      "file": "tests/chat-web-bundle.test.mjs",
+      "ms": 1657.268717,
+      "tests": 4
+    },
+    {
+      "file": "tests/check-doc-links.test.mjs",
+      "ms": 5.617307,
+      "tests": 8
+    },
+    {
+      "file": "tests/check-file-size.test.mjs",
+      "ms": 3.2609580000000005,
+      "tests": 7
+    },
+    {
+      "file": "tests/check-jsdoc.test.mjs",
+      "ms": 1327.40456,
+      "tests": 24
+    },
+    {
+      "file": "tests/check-markers.test.mjs",
+      "ms": 3.4421460000000006,
+      "tests": 6
+    },
+    {
+      "file": "tests/check-memory.test.mjs",
+      "ms": 6.546682999999999,
+      "tests": 9
+    },
+    {
+      "file": "tests/check-notebooks.test.mjs",
+      "ms": 3.2487559999999998,
+      "tests": 7
+    },
+    {
+      "file": "tests/check-prompt-review.test.mjs",
+      "ms": 1.631266,
+      "tests": 2
+    },
+    {
+      "file": "tests/ci-flaky.test.mjs",
+      "ms": 8.00754,
+      "tests": 22
+    },
+    {
+      "file": "tests/cited-agent-files-tripwire.test.mjs",
+      "ms": 94.13331600000001,
+      "tests": 7
+    },
+    {
+      "file": "tests/clean-browser-orphans.test.mjs",
+      "ms": 12.173432,
+      "tests": 1
+    },
+    {
+      "file": "tests/click-hide.test.mjs",
+      "ms": 4230.738372,
+      "tests": 12
+    },
+    {
+      "file": "tests/clipboard-copy.test.mjs",
+      "ms": 299.978137,
+      "tests": 6
+    },
+    {
+      "file": "tests/code-diff.test.mjs",
+      "ms": 165.66383700000003,
+      "tests": 5
+    },
+    {
+      "file": "tests/code-index.test.mjs",
+      "ms": 3310.2698830000004,
+      "tests": 14
+    },
+    {
+      "file": "tests/code-links.test.mjs",
+      "ms": 611.1620350000001,
+      "tests": 26
+    },
+    {
+      "file": "tests/code-reads-fakes.test.mjs",
+      "ms": 346.292644,
+      "tests": 26
+    },
+    {
+      "file": "tests/code-themes.test.mjs",
+      "ms": 15.515245000000002,
+      "tests": 15
+    },
+    {
+      "file": "tests/code-tools.test.mjs",
+      "ms": 1521.0448140000003,
+      "tests": 13
+    },
+    {
+      "file": "tests/compile-view-docs.test.mjs",
+      "ms": 14.723539,
+      "tests": 4
+    },
+    {
+      "file": "tests/compile-view-host.test.mjs",
+      "ms": 3761.8984589999995,
+      "tests": 11
+    },
+    {
+      "file": "tests/compile-view-tool.test.mjs",
+      "ms": 72.016341,
+      "tests": 12
+    },
+    {
+      "file": "tests/composer-chips.test.mjs",
+      "ms": 3820.502587,
+      "tests": 17
+    },
+    {
+      "file": "tests/context-container.test.mjs",
+      "ms": 437.26285,
+      "tests": 11
+    },
+    {
+      "file": "tests/context-usage.test.mjs",
+      "ms": 5349.457707,
+      "tests": 48
+    },
+    {
+      "file": "tests/count-programs.test.mjs",
+      "ms": 13.464629000000002,
+      "tests": 14
+    },
+    {
+      "file": "tests/crash-ends-turn-run.test.mjs",
+      "ms": 1498.764499,
+      "tests": 5
+    },
+    {
+      "file": "tests/crash-ends-turn.test.mjs",
+      "ms": 95.702555,
+      "tests": 20
+    },
+    {
+      "file": "tests/crash-page-fan.test.mjs",
+      "ms": 33285.411164000005,
+      "tests": 10
+    },
+    {
+      "file": "tests/crash-surface-chat.test.mjs",
+      "ms": 630.1217260000001,
+      "tests": 14
+    },
+    {
+      "file": "tests/crash-surface-panel.test.mjs",
+      "ms": 667.5178089999998,
+      "tests": 8
+    },
+    {
+      "file": "tests/crash-surfaces.test.mjs",
+      "ms": 1744.2835590000002,
+      "tests": 14
+    },
+    {
+      "file": "tests/current-client.test.mjs",
+      "ms": 6.519799999999999,
+      "tests": 10
+    },
+    {
+      "file": "tests/cut-call-run.test.js",
+      "ms": 2610.5788230000003,
+      "tests": 12
+    },
+    {
+      "file": "tests/cut-call.test.mjs",
+      "ms": 4.351000000000002,
+      "tests": 17
+    },
+    {
+      "file": "tests/debug-ring-reader.test.mjs",
+      "ms": 1489.337832,
+      "tests": 22
+    },
+    {
+      "file": "tests/delegate-send-crash.test.mjs",
+      "ms": 6.665359,
+      "tests": 7
+    },
+    {
+      "file": "tests/delegation.test.mjs",
+      "ms": 241.849434,
+      "tests": 25
+    },
+    {
+      "file": "tests/deref-file-names.test.mjs",
+      "ms": 5935.696823999999,
+      "tests": 8
+    },
+    {
+      "file": "tests/dereference.test.mjs",
+      "ms": 817.650159,
+      "tests": 74
+    },
+    {
+      "file": "tests/detached-exec.test.mjs",
+      "ms": 3898.983572,
+      "tests": 29
+    },
+    {
+      "file": "tests/devtools-port-senders.test.mjs",
+      "ms": 814.794735,
+      "tests": 9
+    },
+    {
+      "file": "tests/dialect-inside-host.test.mjs",
+      "ms": 2721.4709290000005,
+      "tests": 13
+    },
+    {
+      "file": "tests/dialect-vectors.test.mjs",
+      "ms": 7.587325,
+      "tests": 6
+    },
+    {
+      "file": "tests/diff.test.mjs",
+      "ms": 6.7148259999999995,
+      "tests": 13
+    },
+    {
+      "file": "tests/dock-layout.test.mjs",
+      "ms": 16.306806,
+      "tests": 20
+    },
+    {
+      "file": "tests/dock-zoom.test.mjs",
+      "ms": 433.133204,
+      "tests": 2
+    },
+    {
+      "file": "tests/dom-query.test.mjs",
+      "ms": 4622.722473999999,
+      "tests": 35
+    },
+    {
+      "file": "tests/dom.test.mjs",
+      "ms": 234.23023699999996,
+      "tests": 31
+    },
+    {
+      "file": "tests/dotenv.test.mjs",
+      "ms": 4.349285,
+      "tests": 5
+    },
+    {
+      "file": "tests/draft-marks.test.mjs",
+      "ms": 266.59433599999994,
+      "tests": 15
+    },
+    {
+      "file": "tests/drafts.test.mjs",
+      "ms": 1109.1632220000004,
+      "tests": 23
+    },
+    {
+      "file": "tests/drag.test.mjs",
+      "ms": 6.712434,
+      "tests": 5
+    },
+    {
+      "file": "tests/duration.test.mjs",
+      "ms": 1.291473,
+      "tests": 2
+    },
+    {
+      "file": "tests/dynamic-tools-isolated.test.mjs",
+      "ms": 2498.9870760000003,
+      "tests": 18
+    },
+    {
+      "file": "tests/dynamic-tools-run.test.mjs",
+      "ms": 951.98049,
+      "tests": 3
+    },
+    {
+      "file": "tests/dynamic-tools.test.mjs",
+      "ms": 97.39553000000001,
+      "tests": 13
+    },
+    {
+      "file": "tests/ease-height.test.mjs",
+      "ms": 448.98979699999995,
+      "tests": 4
+    },
+    {
+      "file": "tests/ecosystem.test.mjs",
+      "ms": 5.843380999999999,
+      "tests": 8
+    },
+    {
+      "file": "tests/effects.test.mjs",
+      "ms": 12.290738000000001,
+      "tests": 38
+    },
+    {
+      "file": "tests/electricity-dynamic.test.mjs",
+      "ms": 18.752451,
+      "tests": 21
+    },
+    {
+      "file": "tests/electricity-guard.test.mjs",
+      "ms": 309.009564,
+      "tests": 5
+    },
+    {
+      "file": "tests/electricity-price.test.mjs",
+      "ms": 32.136334,
+      "tests": 21
+    },
+    {
+      "file": "tests/electricity-upgrade.test.mjs",
+      "ms": 2.6224929999999995,
+      "tests": 6
+    },
+    {
+      "file": "tests/embedding.test.mjs",
+      "ms": 86.17303100000001,
+      "tests": 5
+    },
+    {
+      "file": "tests/energy-stretch.test.mjs",
+      "ms": 35.443294,
+      "tests": 14
+    },
+    {
+      "file": "tests/error-scrub.test.mjs",
+      "ms": 2463.4012880000005,
+      "tests": 30
+    },
+    {
+      "file": "tests/event-admission.test.mjs",
+      "ms": 2.9402990000000004,
+      "tests": 7
+    },
+    {
+      "file": "tests/event-cache.test.mjs",
+      "ms": 4693.236962999999,
+      "tests": 5
+    },
+    {
+      "file": "tests/events-proto.test.mjs",
+      "ms": 76.462136,
+      "tests": 6
+    },
+    {
+      "file": "tests/exec-expect-note.test.mjs",
+      "ms": 806.576529,
+      "tests": 3
+    },
+    {
+      "file": "tests/exec-lease.test.mjs",
+      "ms": 4080.9262369999997,
+      "tests": 40
+    },
+    {
+      "file": "tests/exec-page-label.test.mjs",
+      "ms": 489.87393399999996,
+      "tests": 6
+    },
+    {
+      "file": "tests/exec-trace.test.mjs",
+      "ms": 13.644645999999998,
+      "tests": 12
+    },
+    {
+      "file": "tests/exec-world.test.mjs",
+      "ms": 3612.29404,
+      "tests": 31
+    },
+    {
+      "file": "tests/export-json.test.mjs",
+      "ms": 40.94580300000002,
+      "tests": 69
+    },
+    {
+      "file": "tests/export-schema.test.mjs",
+      "ms": 821.306685,
+      "tests": 20
+    },
+    {
+      "file": "tests/export-volatile.test.mjs",
+      "ms": 14.216153,
+      "tests": 7
+    },
+    {
+      "file": "tests/export.test.mjs",
+      "ms": 156.14611599999998,
+      "tests": 30
+    },
+    {
+      "file": "tests/extract-function.test.mjs",
+      "ms": 6686.426439000001,
+      "tests": 5
+    },
+    {
+      "file": "tests/fake-llm-log.test.mjs",
+      "ms": 5646.3061800000005,
+      "tests": 14
+    },
+    {
+      "file": "tests/fetch-cache.test.mjs",
+      "ms": 40.523984000000006,
+      "tests": 8
+    },
+    {
+      "file": "tests/fetch-canon-host.test.mjs",
+      "ms": 481.00950900000004,
+      "tests": 2
+    },
+    {
+      "file": "tests/fetch-canon.test.mjs",
+      "ms": 55.75240499999999,
+      "tests": 15
+    },
+    {
+      "file": "tests/fetch-host-pin.test.mjs",
+      "ms": 46.403724000000004,
+      "tests": 21
+    },
+    {
+      "file": "tests/fetch-hub-asset.test.mjs",
+      "ms": 7.2320720000000005,
+      "tests": 9
+    },
+    {
+      "file": "tests/fetch-json-kind.test.mjs",
+      "ms": 1783.8591589999999,
+      "tests": 12
+    },
+    {
+      "file": "tests/fetch-ladder.test.mjs",
+      "ms": 3.2081910000000002,
+      "tests": 5
+    },
+    {
+      "file": "tests/fetch-lease-host.test.mjs",
+      "ms": 5912.348828999999,
+      "tests": 9
+    },
+    {
+      "file": "tests/fetch-lease.test.mjs",
+      "ms": 7039.519543999999,
+      "tests": 37
+    },
+    {
+      "file": "tests/fetch-pyodide-core.test.mjs",
+      "ms": 91.65963599999999,
+      "tests": 27
+    },
+    {
+      "file": "tests/fetch-target.test.mjs",
+      "ms": 2.5430260000000002,
+      "tests": 2
+    },
+    {
+      "file": "tests/file-chunks.test.mjs",
+      "ms": 38.885436,
+      "tests": 12
+    },
+    {
+      "file": "tests/file-pointer.test.mjs",
+      "ms": 82.96611899999999,
+      "tests": 26
+    },
+    {
+      "file": "tests/files-attached.test.mjs",
+      "ms": 948.256868,
+      "tests": 14
+    },
+    {
+      "file": "tests/files-channel-fake.test.mjs",
+      "ms": 14.841892999999999,
+      "tests": 23
+    },
+    {
+      "file": "tests/files-hide-policies.test.mjs",
+      "ms": 527.04157,
+      "tests": 27
+    },
+    {
+      "file": "tests/files-hide.test.mjs",
+      "ms": 16.385980000000004,
+      "tests": 32
+    },
+    {
+      "file": "tests/files-host.test.mjs",
+      "ms": 63.29562,
+      "tests": 4
+    },
+    {
+      "file": "tests/files-list-command.test.mjs",
+      "ms": 65.415094,
+      "tests": 18
+    },
+    {
+      "file": "tests/files-list-serve.test.mjs",
+      "ms": 22.707387999999995,
+      "tests": 23
+    },
+    {
+      "file": "tests/files-lost-line.test.mjs",
+      "ms": 5618.512276999999,
+      "tests": 33
+    },
+    {
+      "file": "tests/files-mount-py.test.mjs",
+      "ms": 22139.957576999994,
+      "tests": 18
+    },
+    {
+      "file": "tests/files-mount-real.test.mjs",
+      "ms": 23933.227028999998,
+      "tests": 23
+    },
+    {
+      "file": "tests/files-panel.test.mjs",
+      "ms": 16970.099729,
+      "tests": 49
+    },
+    {
+      "file": "tests/files-rule-proposal.test.mjs",
+      "ms": 67.97682499999999,
+      "tests": 7
+    },
+    {
+      "file": "tests/files-sweep-offscreen.test.mjs",
+      "ms": 4.111439,
+      "tests": 2
+    },
+    {
+      "file": "tests/files-sweep-tasks.test.mjs",
+      "ms": 99.335617,
+      "tests": 4
+    },
+    {
+      "file": "tests/files-sweep.test.mjs",
+      "ms": 345.75983799999995,
+      "tests": 33
+    },
+    {
+      "file": "tests/find-clones.test.mjs",
+      "ms": 6800.604109999999,
+      "tests": 20
+    },
+    {
+      "file": "tests/fit-event.test.mjs",
+      "ms": 109.537373,
+      "tests": 18
+    },
+    {
+      "file": "tests/fold-badges.test.mjs",
+      "ms": 2.082446,
+      "tests": 4
+    },
+    {
+      "file": "tests/folder-sync.test.mjs",
+      "ms": 2115.3691849999996,
+      "tests": 44
+    },
+    {
+      "file": "tests/format.test.mjs",
+      "ms": 57.538413,
+      "tests": 29
+    },
+    {
+      "file": "tests/frame-runs.test.mjs",
+      "ms": 21.691764999999997,
+      "tests": 24
+    },
+    {
+      "file": "tests/frames-lib.test.mjs",
+      "ms": 11.354369,
+      "tests": 4
+    },
+    {
+      "file": "tests/function-surface-dialect.test.mjs",
+      "ms": 36.598084,
+      "tests": 6
+    },
+    {
+      "file": "tests/function-surface-runs.test.mjs",
+      "ms": 1046.131065,
+      "tests": 4
+    },
+    {
+      "file": "tests/function-surface.test.mjs",
+      "ms": 223.60971999999998,
+      "tests": 11
+    },
+    {
+      "file": "tests/gallery.test.mjs",
+      "ms": 11095.458753000003,
+      "tests": 13
+    },
+    {
+      "file": "tests/gen-pkg-core.test.mjs",
+      "ms": 11.614464000000002,
+      "tests": 7
+    },
+    {
+      "file": "tests/genre-claims.test.mjs",
+      "ms": 528.792547,
+      "tests": 6
+    },
+    {
+      "file": "tests/geometry-check.test.mjs",
+      "ms": 1326.4003390000003,
+      "tests": 25
+    },
+    {
+      "file": "tests/gh-manifest.test.mjs",
+      "ms": 77.063558,
+      "tests": 149
+    },
+    {
+      "file": "tests/gradient-reference.test.mjs",
+      "ms": 1788.364188,
+      "tests": 26
+    },
+    {
+      "file": "tests/grant-extract.test.mjs",
+      "ms": 20.123580999999998,
+      "tests": 15
+    },
+    {
+      "file": "tests/grant-profiles.test.mjs",
+      "ms": 5.125039999999999,
+      "tests": 6
+    },
+    {
+      "file": "tests/handover-offer.test.mjs",
+      "ms": 23765.32547100001,
+      "tests": 137
+    },
+    {
+      "file": "tests/held-attention.test.mjs",
+      "ms": 2223.0783890000002,
+      "tests": 8
+    },
+    {
+      "file": "tests/held-notice.test.mjs",
+      "ms": 732.976826,
+      "tests": 9
+    },
+    {
+      "file": "tests/hide-snapshot.test.mjs",
+      "ms": 15.019428,
+      "tests": 3
+    },
+    {
+      "file": "tests/host-install.test.mjs",
+      "ms": 241.281886,
+      "tests": 8
+    },
+    {
+      "file": "tests/host-memory-render.test.mjs",
+      "ms": 851.0160860000002,
+      "tests": 15
+    },
+    {
+      "file": "tests/host-upgrade.test.mjs",
+      "ms": 358.289775,
+      "tests": 4
+    },
+    {
+      "file": "tests/housekeeping-log.test.mjs",
+      "ms": 3.181742,
+      "tests": 6
+    },
+    {
+      "file": "tests/housekeeping.test.mjs",
+      "ms": 107.450506,
+      "tests": 13
+    },
+    {
+      "file": "tests/html-to-md.test.mjs",
+      "ms": 17.087774,
+      "tests": 7
+    },
+    {
+      "file": "tests/hub-client.test.mjs",
+      "ms": 1.567801,
+      "tests": 1
+    },
+    {
+      "file": "tests/hub-file-put.test.mjs",
+      "ms": 1.6328280000000004,
+      "tests": 10
+    },
+    {
+      "file": "tests/hub-hpke.test.mjs",
+      "ms": 51.894065,
+      "tests": 6
+    },
+    {
+      "file": "tests/hub-keyring-vault.test.mjs",
+      "ms": 68.257871,
+      "tests": 10
+    },
+    {
+      "file": "tests/hub-omitted-reduce.test.mjs",
+      "ms": 203.88380899999996,
+      "tests": 54
+    },
+    {
+      "file": "tests/hub-pair-flow.test.mjs",
+      "ms": 36.165624,
+      "tests": 2
+    },
+    {
+      "file": "tests/hub-pairing.test.mjs",
+      "ms": 70.732917,
+      "tests": 5
+    },
+    {
+      "file": "tests/hub-replay-durable.test.mjs",
+      "ms": 310.10277799999994,
+      "tests": 21
+    },
+    {
+      "file": "tests/hub-revocation.test.mjs",
+      "ms": 93.704885,
+      "tests": 5
+    },
+    {
+      "file": "tests/hub-runtime.test.mjs",
+      "ms": 4.702206,
+      "tests": 5
+    },
+    {
+      "file": "tests/hub-seal.test.mjs",
+      "ms": 314.22866600000003,
+      "tests": 29
+    },
+    {
+      "file": "tests/hub-stream.test.mjs",
+      "ms": 5.950572,
+      "tests": 11
+    },
+    {
+      "file": "tests/hub-support.test.mjs",
+      "ms": 107.30324499999999,
+      "tests": 6
+    },
+    {
+      "file": "tests/hud-draft-bundles.test.mjs",
+      "ms": 53.719854,
+      "tests": 2
+    },
+    {
+      "file": "tests/image-compaction.test.mjs",
+      "ms": 677.4817580000001,
+      "tests": 24
+    },
+    {
+      "file": "tests/image-gate.test.mjs",
+      "ms": 2.5973680000000003,
+      "tests": 7
+    },
+    {
+      "file": "tests/input-dispatch.test.mjs",
+      "ms": 7.187192,
+      "tests": 16
+    },
+    {
+      "file": "tests/interview.test.mjs",
+      "ms": 802.729231,
+      "tests": 17
+    },
+    {
+      "file": "tests/isolated-exec.test.mjs",
+      "ms": 4069.0462740000007,
+      "tests": 33
+    },
+    {
+      "file": "tests/isolated-pointer.test.mjs",
+      "ms": 49637.605401,
+      "tests": 8
+    },
+    {
+      "file": "tests/job-registry.test.mjs",
+      "ms": 48.380518,
+      "tests": 15
+    },
+    {
+      "file": "tests/js-host.test.mjs",
+      "ms": 5.182226999999999,
+      "tests": 12
+    },
+    {
+      "file": "tests/js-ml.test.mjs",
+      "ms": 1895.399613,
+      "tests": 17
+    },
+    {
+      "file": "tests/js-offscreen.test.mjs",
+      "ms": 103.50869999999999,
+      "tests": 24
+    },
+    {
+      "file": "tests/js-sandbox-p3.test.mjs",
+      "ms": 3757.6190199999996,
+      "tests": 25
+    },
+    {
+      "file": "tests/js-sandbox-routing.test.mjs",
+      "ms": 15829.669165000001,
+      "tests": 24
+    },
+    {
+      "file": "tests/js-sandbox.test.mjs",
+      "ms": 14669.742224,
+      "tests": 18
+    },
+    {
+      "file": "tests/json-path.test.mjs",
+      "ms": 60.920474,
+      "tests": 1
+    },
+    {
+      "file": "tests/json-repair.test.mjs",
+      "ms": 75.399762,
+      "tests": 11
+    },
+    {
+      "file": "tests/json-tree-strings.test.mjs",
+      "ms": 3459.7925850000006,
+      "tests": 19
+    },
+    {
+      "file": "tests/json-tree-theme.test.mjs",
+      "ms": 172.334515,
+      "tests": 2
+    },
+    {
+      "file": "tests/json-tree.test.mjs",
+      "ms": 221.168659,
+      "tests": 14
+    },
+    {
+      "file": "tests/lab.test.mjs",
+      "ms": 6.054766,
+      "tests": 3
+    },
+    {
+      "file": "tests/label-match.test.mjs",
+      "ms": 2.914743,
+      "tests": 4
+    },
+    {
+      "file": "tests/lapsed-ask-redteam.test.mjs",
+      "ms": 2535.3829590000005,
+      "tests": 23
+    },
+    {
+      "file": "tests/legend.test.mjs",
+      "ms": 510.7369750000001,
+      "tests": 34
+    },
+    {
+      "file": "tests/libraries-message.test.mjs",
+      "ms": 363.995326,
+      "tests": 2
+    },
+    {
+      "file": "tests/libraries-section.test.mjs",
+      "ms": 272.284608,
+      "tests": 4
+    },
+    {
+      "file": "tests/line-map.test.mjs",
+      "ms": 7.18548,
+      "tests": 14
+    },
+    {
+      "file": "tests/links-redteam.test.js",
+      "ms": 2001.464045,
+      "tests": 8
+    },
+    {
+      "file": "tests/links.test.mjs",
+      "ms": 249.55700099999999,
+      "tests": 25
+    },
+    {
+      "file": "tests/live-call-reveal.test.mjs",
+      "ms": 2.119603,
+      "tests": 5
+    },
+    {
+      "file": "tests/live-call-view.test.mjs",
+      "ms": 5.418705000000001,
+      "tests": 4
+    },
+    {
+      "file": "tests/live-hold.test.mjs",
+      "ms": 3652.670266,
+      "tests": 13
+    },
+    {
+      "file": "tests/live-rows.test.mjs",
+      "ms": 9683.329876,
+      "tests": 33
+    },
+    {
+      "file": "tests/load-records.test.mjs",
+      "ms": 4.786096,
+      "tests": 3
+    },
+    {
+      "file": "tests/local-address-py.test.mjs",
+      "ms": 3590.795353,
+      "tests": 2
+    },
+    {
+      "file": "tests/local-address.test.mjs",
+      "ms": 193.433994,
+      "tests": 15
+    },
+    {
+      "file": "tests/local-host.test.mjs",
+      "ms": 611.9720599999999,
+      "tests": 14
+    },
+    {
+      "file": "tests/locate.test.mjs",
+      "ms": 379.113723,
+      "tests": 24
+    },
+    {
+      "file": "tests/machine-events.test.mjs",
+      "ms": 35.397508,
+      "tests": 25
+    },
+    {
+      "file": "tests/manifest-proposal.test.mjs",
+      "ms": 22.016205,
+      "tests": 14
+    },
+    {
+      "file": "tests/manifest-schemas.test.mjs",
+      "ms": 300.33259,
+      "tests": 15
+    },
+    {
+      "file": "tests/manifests-message.test.mjs",
+      "ms": 432.283669,
+      "tests": 4
+    },
+    {
+      "file": "tests/manifests-section.test.mjs",
+      "ms": 853.4902450000001,
+      "tests": 7
+    },
+    {
+      "file": "tests/marks-while-waiting.test.mjs",
+      "ms": 3.6563499999999998,
+      "tests": 9
+    },
+    {
+      "file": "tests/md-ladder.test.mjs",
+      "ms": 1177.578684,
+      "tests": 32
+    },
+    {
+      "file": "tests/menu-flyout.test.mjs",
+      "ms": 5345.688989000001,
+      "tests": 23
+    },
+    {
+      "file": "tests/merge-when-green.test.mjs",
+      "ms": 815.270256,
+      "tests": 44
+    },
+    {
+      "file": "tests/ml-dynamic-wire.test.mjs",
+      "ms": 211.262739,
+      "tests": 20
+    },
+    {
+      "file": "tests/ml-facade.test.mjs",
+      "ms": 3014.2454869999997,
+      "tests": 23
+    },
+    {
+      "file": "tests/ml-fetch-wire.test.mjs",
+      "ms": 508.52402600000005,
+      "tests": 34
+    },
+    {
+      "file": "tests/ml-fs-names.test.mjs",
+      "ms": 469.673144,
+      "tests": 58
+    },
+    {
+      "file": "tests/ml-fs-parity.test.mjs",
+      "ms": 163.150688,
+      "tests": 37
+    },
+    {
+      "file": "tests/ml-fs-space.test.mjs",
+      "ms": 245.51248900000002,
+      "tests": 18
+    },
+    {
+      "file": "tests/ml-fs-writes.test.mjs",
+      "ms": 280.992436,
+      "tests": 50
+    },
+    {
+      "file": "tests/ml-fs.test.mjs",
+      "ms": 4463.618194999999,
+      "tests": 44
+    },
+    {
+      "file": "tests/ml-member-tools.test.mjs",
+      "ms": 298.54589,
+      "tests": 8
+    },
+    {
+      "file": "tests/ml-sh-redteam.test.mjs",
+      "ms": 33315.217403999995,
+      "tests": 35
+    },
+    {
+      "file": "tests/ml-sh-survey.test.mjs",
+      "ms": 1376.337846,
+      "tests": 5
+    },
+    {
+      "file": "tests/ml-sh-wire.test.mjs",
+      "ms": 1345.3892270000001,
+      "tests": 6
+    },
+    {
+      "file": "tests/ml-sh.test.mjs",
+      "ms": 20105.052905999997,
+      "tests": 62
+    },
+    {
+      "file": "tests/ml-wire.test.mjs",
+      "ms": 19817.723222,
+      "tests": 36
+    },
+    {
+      "file": "tests/mobile-attach.test.mjs",
+      "ms": 2.448114,
+      "tests": 5
+    },
+    {
+      "file": "tests/mobile-backup.test.mjs",
+      "ms": 5.853541000000001,
+      "tests": 6
+    },
+    {
+      "file": "tests/mobile-drafts.test.mjs",
+      "ms": 650.962544,
+      "tests": 32
+    },
+    {
+      "file": "tests/mobile-imports.test.mjs",
+      "ms": 51.421623000000004,
+      "tests": 9
+    },
+    {
+      "file": "tests/mobile-list.test.mjs",
+      "ms": 37.415444,
+      "tests": 10
+    },
+    {
+      "file": "tests/mobile-sheet-open.test.mjs",
+      "ms": 21.938001,
+      "tests": 29
+    },
+    {
+      "file": "tests/model-kind.test.mjs",
+      "ms": 2.312435,
+      "tests": 3
+    },
+    {
+      "file": "tests/model-notes.test.mjs",
+      "ms": 4.718508000000001,
+      "tests": 2
+    },
+    {
+      "file": "tests/model-stats.test.mjs",
+      "ms": 16.930458999999995,
+      "tests": 58
+    },
+    {
+      "file": "tests/mount-judge.test.mjs",
+      "ms": 124.969735,
+      "tests": 13
+    },
+    {
+      "file": "tests/move-files.test.mjs",
+      "ms": 12.663389999999998,
+      "tests": 16
+    },
+    {
+      "file": "tests/move-run.test.mjs",
+      "ms": 9157.842315,
+      "tests": 52
+    },
+    {
+      "file": "tests/move-symbols.test.mjs",
+      "ms": 13012.135628999999,
+      "tests": 24
+    },
+    {
+      "file": "tests/named-reads.test.mjs",
+      "ms": 117.655981,
+      "tests": 7
+    },
+    {
+      "file": "tests/native-bridge.test.mjs",
+      "ms": 3260.696378,
+      "tests": 30
+    },
+    {
+      "file": "tests/native-search.test.mjs",
+      "ms": 189.131302,
+      "tests": 5
+    },
+    {
+      "file": "tests/nav-arrival-host.test.mjs",
+      "ms": 9443.756814,
+      "tests": 35
+    },
+    {
+      "file": "tests/nav-arrival.test.mjs",
+      "ms": 287.402098,
+      "tests": 10
+    },
+    {
+      "file": "tests/nav-barrier.test.mjs",
+      "ms": 8.211274999999999,
+      "tests": 18
+    },
+    {
+      "file": "tests/nav-handover.test.mjs",
+      "ms": 30871.321556999996,
+      "tests": 42
+    },
+    {
+      "file": "tests/nav-navigate-redteam.test.mjs",
+      "ms": 3340.0162110000006,
+      "tests": 15
+    },
+    {
+      "file": "tests/nb-checkout.test.mjs",
+      "ms": 252.105027,
+      "tests": 6
+    },
+    {
+      "file": "tests/nested-asks.test.mjs",
+      "ms": 1719.3437280000003,
+      "tests": 42
+    },
+    {
+      "file": "tests/no-tab-exec-only.test.mjs",
+      "ms": 5.174017,
+      "tests": 7
+    },
+    {
+      "file": "tests/no-tab-frame.test.mjs",
+      "ms": 434.769264,
+      "tests": 3
+    },
+    {
+      "file": "tests/no-tab-page-url.test.mjs",
+      "ms": 2599.1840870000005,
+      "tests": 20
+    },
+    {
+      "file": "tests/no-tab-run.test.mjs",
+      "ms": 30963.911617,
+      "tests": 101
+    },
+    {
+      "file": "tests/no-tab.test.mjs",
+      "ms": 2.382618,
+      "tests": 4
+    },
+    {
+      "file": "tests/node-pin.test.mjs",
+      "ms": 9.554502,
+      "tests": 5
+    },
+    {
+      "file": "tests/note-url.test.mjs",
+      "ms": 2.000411,
+      "tests": 3
+    },
+    {
+      "file": "tests/notice-say.test.mjs",
+      "ms": 1417.637316,
+      "tests": 9
+    },
+    {
+      "file": "tests/ns-reset.test.mjs",
+      "ms": 10.259775,
+      "tests": 14
+    },
+    {
+      "file": "tests/offscreen-archive-sender.test.mjs",
+      "ms": 3.797348,
+      "tests": 6
+    },
+    {
+      "file": "tests/offscreen-cell-edits.test.mjs",
+      "ms": 19.807147,
+      "tests": 9
+    },
+    {
+      "file": "tests/offscreen-store-hide.test.mjs",
+      "ms": 51.661763,
+      "tests": 2
+    },
+    {
+      "file": "tests/offscreen-worker-ids.test.mjs",
+      "ms": 44.69003700000001,
+      "tests": 13
+    },
+    {
+      "file": "tests/orb-status.test.mjs",
+      "ms": 11.554724000000002,
+      "tests": 22
+    },
+    {
+      "file": "tests/output-cap.test.mjs",
+      "ms": 83.505208,
+      "tests": 8
+    },
+    {
+      "file": "tests/output-cell.test.mjs",
+      "ms": 4709.879266,
+      "tests": 55
+    },
+    {
+      "file": "tests/output-clip.test.mjs",
+      "ms": 909.259701,
+      "tests": 16
+    },
+    {
+      "file": "tests/output-links.test.mjs",
+      "ms": 7.382818999999999,
+      "tests": 17
+    },
+    {
+      "file": "tests/page-answer-caps.test.mjs",
+      "ms": 3746.5627680000002,
+      "tests": 23
+    },
+    {
+      "file": "tests/page-gate.test.mjs",
+      "ms": 5.81074,
+      "tests": 10
+    },
+    {
+      "file": "tests/page-offer-proxy.test.mjs",
+      "ms": 572.756401,
+      "tests": 2
+    },
+    {
+      "file": "tests/page-offer-tools.test.mjs",
+      "ms": 2347.0124020000003,
+      "tests": 17
+    },
+    {
+      "file": "tests/page-policy.test.mjs",
+      "ms": 362.1389290000001,
+      "tests": 37
+    },
+    {
+      "file": "tests/page-reachable.test.mjs",
+      "ms": 35.696462,
+      "tests": 14
+    },
+    {
+      "file": "tests/page-session-key.test.mjs",
+      "ms": 1345.6066059999998,
+      "tests": 13
+    },
+    {
+      "file": "tests/page-session-origin.test.mjs",
+      "ms": 1600.4105509999997,
+      "tests": 8
+    },
+    {
+      "file": "tests/page-session-upgrade.test.mjs",
+      "ms": 575.061078,
+      "tests": 4
+    },
+    {
+      "file": "tests/pageless-chat-guard.test.mjs",
+      "ms": 1296.301532,
+      "tests": 7
+    },
+    {
+      "file": "tests/panel-painted.test.mjs",
+      "ms": 3.2603480000000005,
+      "tests": 8
+    },
+    {
+      "file": "tests/pause-site-cell.test.mjs",
+      "ms": 10208.661829,
+      "tests": 7
+    },
+    {
+      "file": "tests/pause-site-export.test.mjs",
+      "ms": 3.265397,
+      "tests": 2
+    },
+    {
+      "file": "tests/pause-site.test.mjs",
+      "ms": 2014.4327239999996,
+      "tests": 25
+    },
+    {
+      "file": "tests/payload-tool-bounds.test.mjs",
+      "ms": 1009.333882,
+      "tests": 18
+    },
+    {
+      "file": "tests/pdf-classify.test.mjs",
+      "ms": 5.276563,
+      "tests": 18
+    },
+    {
+      "file": "tests/pdf-fixtures.test.mjs",
+      "ms": 22.640673,
+      "tests": 3
+    },
+    {
+      "file": "tests/pdf-frame.test.mjs",
+      "ms": 5.206222,
+      "tests": 10
+    },
+    {
+      "file": "tests/pdf-host.test.mjs",
+      "ms": 262.01867599999997,
+      "tests": 8
+    },
+    {
+      "file": "tests/pdf-measure.test.mjs",
+      "ms": 1140.644782,
+      "tests": 38
+    },
+    {
+      "file": "tests/pdf-read.test.mjs",
+      "ms": 269.45884000000007,
+      "tests": 25
+    },
+    {
+      "file": "tests/person-word-navigate.test.mjs",
+      "ms": 1748.1021480000002,
+      "tests": 5
+    },
+    {
+      "file": "tests/phone-runtime-grant.test.mjs",
+      "ms": 3.0024070000000003,
+      "tests": 6
+    },
+    {
+      "file": "tests/pin-glide.test.mjs",
+      "ms": 3.439478,
+      "tests": 8
+    },
+    {
+      "file": "tests/pin-reorder.test.mjs",
+      "ms": 2.540539,
+      "tests": 2
+    },
+    {
+      "file": "tests/pipe-backtracking.test.mjs",
+      "ms": 810.947606,
+      "tests": 13
+    },
+    {
+      "file": "tests/pkg-archive.test.mjs",
+      "ms": 3372.594975,
+      "tests": 56
+    },
+    {
+      "file": "tests/pkg-card.test.mjs",
+      "ms": 38.505608999999986,
+      "tests": 111
+    },
+    {
+      "file": "tests/pkg-index.test.mjs",
+      "ms": 301.05890899999997,
+      "tests": 27
+    },
+    {
+      "file": "tests/pkg-install-fatal-worker.test.mjs",
+      "ms": 19926.31298,
+      "tests": 2
+    },
+    {
+      "file": "tests/pkg-install-offscreen.test.mjs",
+      "ms": 254.745494,
+      "tests": 22
+    },
+    {
+      "file": "tests/pkg-install-py.test.mjs",
+      "ms": 14828.549902,
+      "tests": 7
+    },
+    {
+      "file": "tests/pkg-mirror.test.mjs",
+      "ms": 301.17585199999996,
+      "tests": 19
+    },
+    {
+      "file": "tests/pkg-pep.test.mjs",
+      "ms": 881.970029,
+      "tests": 4
+    },
+    {
+      "file": "tests/pkg-scan-note.test.mjs",
+      "ms": 7.286162,
+      "tests": 13
+    },
+    {
+      "file": "tests/pkg-scan-py.test.mjs",
+      "ms": 21540.676576,
+      "tests": 11
+    },
+    {
+      "file": "tests/pkg-verdict.test.mjs",
+      "ms": 11093.443232999998,
+      "tests": 18
+    },
+    {
+      "file": "tests/pointer-gone.test.mjs",
+      "ms": 398.16698,
+      "tests": 15
+    },
+    {
+      "file": "tests/pointer-macro.test.mjs",
+      "ms": 19.416101,
+      "tests": 17
+    },
+    {
+      "file": "tests/policies-handler-preload.test.mjs",
+      "ms": 330.30656700000003,
+      "tests": 2
+    },
+    {
+      "file": "tests/policies-session-view-handler.test.mjs",
+      "ms": 385.645905,
+      "tests": 5
+    },
+    {
+      "file": "tests/policy-ask-worker.test.mjs",
+      "ms": 3204.739889,
+      "tests": 20
+    },
+    {
+      "file": "tests/policy-effective-view.test.mjs",
+      "ms": 29.137013,
+      "tests": 16
+    },
+    {
+      "file": "tests/policy-lift.test.mjs",
+      "ms": 113163.355106,
+      "tests": 10
+    },
+    {
+      "file": "tests/policy-proposals.test.mjs",
+      "ms": 125.00753,
+      "tests": 8
+    },
+    {
+      "file": "tests/policy-tree.test.mjs",
+      "ms": 109228.70141599998,
+      "tests": 10
+    },
+    {
+      "file": "tests/pop-picker-place.test.mjs",
+      "ms": 33.071852,
+      "tests": 11
+    },
+    {
+      "file": "tests/popup-whitelist.test.js",
+      "ms": 7497.558798999999,
+      "tests": 15
+    },
+    {
+      "file": "tests/portable-session-views.test.mjs",
+      "ms": 59.809585,
+      "tests": 2
+    },
+    {
+      "file": "tests/pr-conflicts.test.mjs",
+      "ms": 2.3175529999999998,
+      "tests": 3
+    },
+    {
+      "file": "tests/pr-intake.test.mjs",
+      "ms": 54.26015400000001,
+      "tests": 73
+    },
+    {
+      "file": "tests/presence-ask.test.mjs",
+      "ms": 1118.1594650000002,
+      "tests": 11
+    },
+    {
+      "file": "tests/privacy-archived-rows-sw.test.mjs",
+      "ms": 152.747296,
+      "tests": 12
+    },
+    {
+      "file": "tests/privacy-mode-gates.test.mjs",
+      "ms": 1305.3169069999997,
+      "tests": 23
+    },
+    {
+      "file": "tests/privacy-mode.test.mjs",
+      "ms": 2968.468517,
+      "tests": 59
+    },
+    {
+      "file": "tests/privacy-rows-latch-start.test.mjs",
+      "ms": 5.96154,
+      "tests": 1
+    },
+    {
+      "file": "tests/privacy-rows-latch-sw.test.mjs",
+      "ms": 187.29083400000002,
+      "tests": 13
+    },
+    {
+      "file": "tests/privacy-run-order.test.mjs",
+      "ms": 601.576128,
+      "tests": 2
+    },
+    {
+      "file": "tests/privacy-session-rows-sw.test.mjs",
+      "ms": 284.951381,
+      "tests": 3
+    },
+    {
+      "file": "tests/privacy-session-rows.test.mjs",
+      "ms": 1011.2425419999998,
+      "tests": 22
+    },
+    {
+      "file": "tests/program-manifest.test.mjs",
+      "ms": 301.045321,
+      "tests": 97
+    },
+    {
+      "file": "tests/prompt-display.test.mjs",
+      "ms": 6.4660660000000005,
+      "tests": 7
+    },
+    {
+      "file": "tests/prompt-pin.test.mjs",
+      "ms": 4.4961210000000005,
+      "tests": 13
+    },
+    {
+      "file": "tests/prompt-surface.test.mjs",
+      "ms": 1.781533,
+      "tests": 4
+    },
+    {
+      "file": "tests/propose-library-redteam.test.mjs",
+      "ms": 2096.9709439999997,
+      "tests": 10
+    },
+    {
+      "file": "tests/propose-library.test.mjs",
+      "ms": 3116.390647,
+      "tests": 11
+    },
+    {
+      "file": "tests/propose-manifest.test.mjs",
+      "ms": 3006.684438,
+      "tests": 9
+    },
+    {
+      "file": "tests/propose-policy-multi-redteam.test.mjs",
+      "ms": 2374.910183,
+      "tests": 13
+    },
+    {
+      "file": "tests/propose-policy-redteam.test.mjs",
+      "ms": 4955.753051,
+      "tests": 18
+    },
+    {
+      "file": "tests/propose-policy-setting.test.mjs",
+      "ms": 42123.95553199999,
+      "tests": 29
+    },
+    {
+      "file": "tests/propose-policy.test.mjs",
+      "ms": 1510.824183,
+      "tests": 21
+    },
+    {
+      "file": "tests/prose.test.mjs",
+      "ms": 4.809603999999999,
+      "tests": 13
+    },
+    {
+      "file": "tests/proto.test.mjs",
+      "ms": 59.632197999999995,
+      "tests": 11
+    },
+    {
+      "file": "tests/ps-read.test.mjs",
+      "ms": 7.775983,
+      "tests": 3
+    },
+    {
+      "file": "tests/pull-history.test.mjs",
+      "ms": 139.527166,
+      "tests": 11
+    },
+    {
+      "file": "tests/py-format.test.mjs",
+      "ms": 11.929953,
+      "tests": 14
+    },
+    {
+      "file": "tests/pyodide-no-cdn.test.mjs",
+      "ms": 8864.435869,
+      "tests": 4
+    },
+    {
+      "file": "tests/python-bench-stop-offscreen.test.mjs",
+      "ms": 6909.633514,
+      "tests": 9
+    },
+    {
+      "file": "tests/python-bench-stop.test.mjs",
+      "ms": 37358.82361299999,
+      "tests": 8
+    },
+    {
+      "file": "tests/python-bench-values.test.mjs",
+      "ms": 45066.07775800001,
+      "tests": 35
+    },
+    {
+      "file": "tests/python-bench-vars-monitoring.test.mjs",
+      "ms": 3466.278818,
+      "tests": 9
+    },
+    {
+      "file": "tests/python-bridge-caller.test.mjs",
+      "ms": 14.675882999999999,
+      "tests": 6
+    },
+    {
+      "file": "tests/python-bridge-gate.test.mjs",
+      "ms": 31571.12599200001,
+      "tests": 33
+    },
+    {
+      "file": "tests/python-ctx-slot.test.mjs",
+      "ms": 297733.109154,
+      "tests": 99
+    },
+    {
+      "file": "tests/python-dialect-buffer-args.test.mjs",
+      "ms": 11970.797621000002,
+      "tests": 13
+    },
+    {
+      "file": "tests/python-dialect-inside.test.mjs",
+      "ms": 82821.336983,
+      "tests": 112
+    },
+    {
+      "file": "tests/python-dialect-library-redteam.test.mjs",
+      "ms": 4612.703299,
+      "tests": 11
+    },
+    {
+      "file": "tests/python-dialect-library.test.mjs",
+      "ms": 5975.949449,
+      "tests": 12
+    },
+    {
+      "file": "tests/python-dialect-out-args.test.mjs",
+      "ms": 26057.968998999997,
+      "tests": 64
+    },
+    {
+      "file": "tests/python-dialect-str-kind.test.mjs",
+      "ms": 26108.91770699999,
+      "tests": 15
+    },
+    {
+      "file": "tests/python-dialect-vectors-wasm.test.mjs",
+      "ms": 13980.170299000012,
+      "tests": 99
+    },
+    {
+      "file": "tests/python-dialect-vocab.test.mjs",
+      "ms": 27176.27389600001,
+      "tests": 74
+    },
+    {
+      "file": "tests/python-entry-post.test.mjs",
+      "ms": 69.696576,
+      "tests": 20
+    },
+    {
+      "file": "tests/python-env.test.mjs",
+      "ms": 1.2285430000000002,
+      "tests": 2
+    },
+    {
+      "file": "tests/python-install.test.mjs",
+      "ms": 19194.691061999994,
+      "tests": 46
+    },
+    {
+      "file": "tests/python-keep-fixes.test.mjs",
+      "ms": 1817.3947810000002,
+      "tests": 7
+    },
+    {
+      "file": "tests/python-kernel-death.test.mjs",
+      "ms": 24516.315126,
+      "tests": 4
+    },
+    {
+      "file": "tests/python-lease-offscreen.test.mjs",
+      "ms": 24756.097112999993,
+      "tests": 28
+    },
+    {
+      "file": "tests/python-lease.test.mjs",
+      "ms": 3814.4386769999987,
+      "tests": 83
+    },
+    {
+      "file": "tests/python-lockdown.test.mjs",
+      "ms": 24808.451557,
+      "tests": 7
+    },
+    {
+      "file": "tests/python-matplotlib.test.mjs",
+      "ms": 40734.537472,
+      "tests": 18
+    },
+    {
+      "file": "tests/python-ns-dropped-sw.test.mjs",
+      "ms": 326.915306,
+      "tests": 7
+    },
+    {
+      "file": "tests/python-ns-dropped.test.mjs",
+      "ms": 98.09949900000001,
+      "tests": 20
+    },
+    {
+      "file": "tests/python-os-inside.test.mjs",
+      "ms": 77034.31315999999,
+      "tests": 25
+    },
+    {
+      "file": "tests/python-outside-mark.test.mjs",
+      "ms": 46.983425000000004,
+      "tests": 12
+    },
+    {
+      "file": "tests/python-outside-plant.test.mjs",
+      "ms": 11013.083721,
+      "tests": 2
+    },
+    {
+      "file": "tests/python-putback.test.mjs",
+      "ms": 107492.140809,
+      "tests": 84
+    },
+    {
+      "file": "tests/python-read-csv-inside.test.mjs",
+      "ms": 17312.38906,
+      "tests": 43
+    },
+    {
+      "file": "tests/python-read-csv-worker.test.mjs",
+      "ms": 20134.360928000002,
+      "tests": 5
+    },
+    {
+      "file": "tests/python-reap.test.mjs",
+      "ms": 105.38636600000001,
+      "tests": 28
+    },
+    {
+      "file": "tests/python-run-namespace-py.test.mjs",
+      "ms": 10318.051388000002,
+      "tests": 5
+    },
+    {
+      "file": "tests/python-run-namespace.test.mjs",
+      "ms": 2252.0730710000003,
+      "tests": 32
+    },
+    {
+      "file": "tests/python-spend-queue.test.mjs",
+      "ms": 97198.74753299999,
+      "tests": 15
+    },
+    {
+      "file": "tests/python-table-charge.test.mjs",
+      "ms": 15253.378781999998,
+      "tests": 6
+    },
+    {
+      "file": "tests/python-table-sources.test.mjs",
+      "ms": 635.8267000000001,
+      "tests": 10
+    },
+    {
+      "file": "tests/python-worker-bridges.test.mjs",
+      "ms": 26261.102537000002,
+      "tests": 15
+    },
+    {
+      "file": "tests/python.test.mjs",
+      "ms": 143905.19965600007,
+      "tests": 94
+    },
+    {
+      "file": "tests/ranged-reader-cell.test.mjs",
+      "ms": 3125.3451139999997,
+      "tests": 48
+    },
+    {
+      "file": "tests/ranged-reader-names.test.mjs",
+      "ms": 305.44121899999993,
+      "tests": 35
+    },
+    {
+      "file": "tests/ranged-reader-rename-hidden.test.mjs",
+      "ms": 115.34679499999999,
+      "tests": 16
+    },
+    {
+      "file": "tests/ranged-reader-splice.test.mjs",
+      "ms": 122.54001100000002,
+      "tests": 9
+    },
+    {
+      "file": "tests/ranged-reader-store-hide.test.mjs",
+      "ms": 1190.6715350000004,
+      "tests": 66
+    },
+    {
+      "file": "tests/ranged-reader-write.test.mjs",
+      "ms": 286.51033700000005,
+      "tests": 50
+    },
+    {
+      "file": "tests/ranged-reader.test.mjs",
+      "ms": 318.49460099999993,
+      "tests": 73
+    },
+    {
+      "file": "tests/raster.test.mjs",
+      "ms": 142.917487,
+      "tests": 7
+    },
+    {
+      "file": "tests/raw-view.test.mjs",
+      "ms": 162.310536,
+      "tests": 1
+    },
+    {
+      "file": "tests/read-pages-tool.test.mjs",
+      "ms": 12.750933999999999,
+      "tests": 16
+    },
+    {
+      "file": "tests/readonly-convert.test.mjs",
+      "ms": 1515.329502,
+      "tests": 19
+    },
+    {
+      "file": "tests/readonly-current.test.mjs",
+      "ms": 3196.4047530000003,
+      "tests": 48
+    },
+    {
+      "file": "tests/readonly-dates.test.mjs",
+      "ms": 57.250930999999994,
+      "tests": 6
+    },
+    {
+      "file": "tests/readonly-embed.test.mjs",
+      "ms": 821.8353439999998,
+      "tests": 18
+    },
+    {
+      "file": "tests/readonly-exec.test.mjs",
+      "ms": 27555.507972999992,
+      "tests": 223
+    },
+    {
+      "file": "tests/readonly-globals.test.mjs",
+      "ms": 103.04722100000001,
+      "tests": 6
+    },
+    {
+      "file": "tests/readonly-idioms.test.mjs",
+      "ms": 190.58024500000002,
+      "tests": 9
+    },
+    {
+      "file": "tests/readonly-jsonpath.test.mjs",
+      "ms": 6428.469158,
+      "tests": 15
+    },
+    {
+      "file": "tests/readonly-ml-table.test.mjs",
+      "ms": 505.031175,
+      "tests": 28
+    },
+    {
+      "file": "tests/readonly-pipe.test.mjs",
+      "ms": 5672.449438999998,
+      "tests": 15
+    },
+    {
+      "file": "tests/readonly-policy.test.mjs",
+      "ms": 1172.843801,
+      "tests": 53
+    },
+    {
+      "file": "tests/readonly-sh.test.mjs",
+      "ms": 458.38055399999996,
+      "tests": 15
+    },
+    {
+      "file": "tests/readonly-soundness.test.mjs",
+      "ms": 38333.320526999996,
+      "tests": 26
+    },
+    {
+      "file": "tests/readonly-stop.test.mjs",
+      "ms": 2989.564709,
+      "tests": 19
+    },
+    {
+      "file": "tests/readonly-stream.test.mjs",
+      "ms": 1053.898916,
+      "tests": 14
+    },
+    {
+      "file": "tests/readonly-tokenlist.test.mjs",
+      "ms": 2820.107019,
+      "tests": 52
+    },
+    {
+      "file": "tests/readonly-while.test.mjs",
+      "ms": 14797.922691,
+      "tests": 31
+    },
+    {
+      "file": "tests/redaction-inner-cuts.test.mjs",
+      "ms": 272.75052200000005,
+      "tests": 11
+    },
+    {
+      "file": "tests/redaction-pill.test.mjs",
+      "ms": 234.26278200000002,
+      "tests": 18
+    },
+    {
+      "file": "tests/redteam-act-consumer.test.mjs",
+      "ms": 1965.343433,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-act-host-canonical.test.mjs",
+      "ms": 709.200979,
+      "tests": 9
+    },
+    {
+      "file": "tests/redteam-agent-level-2.test.mjs",
+      "ms": 7772.493395,
+      "tests": 16
+    },
+    {
+      "file": "tests/redteam-agent-level-3.test.mjs",
+      "ms": 2792.3114920000007,
+      "tests": 22
+    },
+    {
+      "file": "tests/redteam-agent-level.test.mjs",
+      "ms": 4074.82732,
+      "tests": 26
+    },
+    {
+      "file": "tests/redteam-answer.test.mjs",
+      "ms": 5807.306335000001,
+      "tests": 18
+    },
+    {
+      "file": "tests/redteam-archive-folder.test.mjs",
+      "ms": 461.61971300000005,
+      "tests": 13
+    },
+    {
+      "file": "tests/redteam-arrow-types.test.mjs",
+      "ms": 143.478083,
+      "tests": 9
+    },
+    {
+      "file": "tests/redteam-ask-site-ui.test.mjs",
+      "ms": 10064.566598,
+      "tests": 6
+    },
+    {
+      "file": "tests/redteam-ask-site-worker.test.mjs",
+      "ms": 1299.796906,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-attach-boundary.test.mjs",
+      "ms": 2193.452465,
+      "tests": 8
+    },
+    {
+      "file": "tests/redteam-attach-path.test.mjs",
+      "ms": 47.68933,
+      "tests": 4
+    },
+    {
+      "file": "tests/redteam-attach-pdf.test.mjs",
+      "ms": 111.659111,
+      "tests": 9
+    },
+    {
+      "file": "tests/redteam-bench-stop.test.mjs",
+      "ms": 2574.3082280000003,
+      "tests": 6
+    },
+    {
+      "file": "tests/redteam-brand-tag.test.mjs",
+      "ms": 166.603014,
+      "tests": 4
+    },
+    {
+      "file": "tests/redteam-call-target.test.mjs",
+      "ms": 551.4457699999999,
+      "tests": 3
+    },
+    {
+      "file": "tests/redteam-canonical-fetch.test.mjs",
+      "ms": 37.872793,
+      "tests": 9
+    },
+    {
+      "file": "tests/redteam-capture.test.mjs",
+      "ms": 6814.1865609999995,
+      "tests": 14
+    },
+    {
+      "file": "tests/redteam-cdp-result.test.mjs",
+      "ms": 41.259131,
+      "tests": 1
+    },
+    {
+      "file": "tests/redteam-cell-facts.test.mjs",
+      "ms": 1936.765312,
+      "tests": 8
+    },
+    {
+      "file": "tests/redteam-change-setting-run.test.mjs",
+      "ms": 1082.324817,
+      "tests": 4
+    },
+    {
+      "file": "tests/redteam-change-setting.test.mjs",
+      "ms": 581.710327,
+      "tests": 18
+    },
+    {
+      "file": "tests/redteam-coerce-args.test.mjs",
+      "ms": 1449.0433380000004,
+      "tests": 108
+    },
+    {
+      "file": "tests/redteam-coercion.test.mjs",
+      "ms": 464.82533199999995,
+      "tests": 14
+    },
+    {
+      "file": "tests/redteam-compile-view.test.mjs",
+      "ms": 3481.7390979999996,
+      "tests": 12
+    },
+    {
+      "file": "tests/redteam-ctor-iterable.test.mjs",
+      "ms": 313.829128,
+      "tests": 13
+    },
+    {
+      "file": "tests/redteam-current-client.test.mjs",
+      "ms": 3186.4185350000002,
+      "tests": 13
+    },
+    {
+      "file": "tests/redteam-current-env.test.mjs",
+      "ms": 3421.487258,
+      "tests": 11
+    },
+    {
+      "file": "tests/redteam-current-runtime.test.mjs",
+      "ms": 1063.2856969999998,
+      "tests": 6
+    },
+    {
+      "file": "tests/redteam-deref-file.test.mjs",
+      "ms": 1440.999211,
+      "tests": 5
+    },
+    {
+      "file": "tests/redteam-deref-name-leak.test.mjs",
+      "ms": 1655.566696,
+      "tests": 12
+    },
+    {
+      "file": "tests/redteam-detach.test.mjs",
+      "ms": 2175.615663,
+      "tests": 10
+    },
+    {
+      "file": "tests/redteam-detached-asks-admission.test.mjs",
+      "ms": 3.812688,
+      "tests": 1
+    },
+    {
+      "file": "tests/redteam-detached-asks-restart.test.mjs",
+      "ms": 40.077827,
+      "tests": 6
+    },
+    {
+      "file": "tests/redteam-detached-asks.test.mjs",
+      "ms": 127.22353000000001,
+      "tests": 10
+    },
+    {
+      "file": "tests/redteam-dialect-late-inject.test.mjs",
+      "ms": 187.496957,
+      "tests": 3
+    },
+    {
+      "file": "tests/redteam-dialect-out-args.test.mjs",
+      "ms": 11905.718384,
+      "tests": 12
+    },
+    {
+      "file": "tests/redteam-dialect-widenings.test.mjs",
+      "ms": 342.06080099999997,
+      "tests": 13
+    },
+    {
+      "file": "tests/redteam-disagreeing-sender.test.mjs",
+      "ms": 1011.9368910000001,
+      "tests": 9
+    },
+    {
+      "file": "tests/redteam-dynamic-tools.test.mjs",
+      "ms": 25283.251479000002,
+      "tests": 15
+    },
+    {
+      "file": "tests/redteam-embed-filter.test.mjs",
+      "ms": 1138.5151540000002,
+      "tests": 9
+    },
+    {
+      "file": "tests/redteam-embed.test.mjs",
+      "ms": 152.38550099999998,
+      "tests": 6
+    },
+    {
+      "file": "tests/redteam-events-forgotten.test.mjs",
+      "ms": 2210.51157,
+      "tests": 19
+    },
+    {
+      "file": "tests/redteam-exec-console.test.mjs",
+      "ms": 645.465364,
+      "tests": 8
+    },
+    {
+      "file": "tests/redteam-exec-mode1.test.mjs",
+      "ms": 3156.181337,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-exec-page-leg.test.mjs",
+      "ms": 26867.767923999996,
+      "tests": 9
+    },
+    {
+      "file": "tests/redteam-exec-shared-world.test.mjs",
+      "ms": 506.61075900000003,
+      "tests": 20
+    },
+    {
+      "file": "tests/redteam-exec-world.test.mjs",
+      "ms": 10047.482869999998,
+      "tests": 52
+    },
+    {
+      "file": "tests/redteam-file-detail-hub.test.mjs",
+      "ms": 209.667958,
+      "tests": 12
+    },
+    {
+      "file": "tests/redteam-files-argv.test.mjs",
+      "ms": 34.716134999999994,
+      "tests": 4
+    },
+    {
+      "file": "tests/redteam-files-attached.test.mjs",
+      "ms": 608.7409269999999,
+      "tests": 5
+    },
+    {
+      "file": "tests/redteam-files-hide.test.mjs",
+      "ms": 308.98262,
+      "tests": 9
+    },
+    {
+      "file": "tests/redteam-files-list.test.mjs",
+      "ms": 849.53426,
+      "tests": 6
+    },
+    {
+      "file": "tests/redteam-files-mount.test.mjs",
+      "ms": 21762.452017,
+      "tests": 6
+    },
+    {
+      "file": "tests/redteam-files-name-mask.test.mjs",
+      "ms": 120.269148,
+      "tests": 4
+    },
+    {
+      "file": "tests/redteam-files-propose.test.mjs",
+      "ms": 4194.205178,
+      "tests": 18
+    },
+    {
+      "file": "tests/redteam-files-scrub.test.mjs",
+      "ms": 3233.5801389999997,
+      "tests": 17
+    },
+    {
+      "file": "tests/redteam-files-thumb-command.test.mjs",
+      "ms": 8.905303,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-files-thumb-hub.test.mjs",
+      "ms": 1.178284,
+      "tests": 1
+    },
+    {
+      "file": "tests/redteam-files-thumb-serve.test.mjs",
+      "ms": 302.359121,
+      "tests": 18
+    },
+    {
+      "file": "tests/redteam-files-write.test.mjs",
+      "ms": 180.87717499999997,
+      "tests": 6
+    },
+    {
+      "file": "tests/redteam-flavours.test.mjs",
+      "ms": 2691.0328,
+      "tests": 17
+    },
+    {
+      "file": "tests/redteam-fork-parent.test.mjs",
+      "ms": 969.0115719999999,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-forpage.test.mjs",
+      "ms": 335.19951499999996,
+      "tests": 9
+    },
+    {
+      "file": "tests/redteam-geometry.test.mjs",
+      "ms": 4248.520501,
+      "tests": 34
+    },
+    {
+      "file": "tests/redteam-gh-credential.test.mjs",
+      "ms": 3590.882331,
+      "tests": 10
+    },
+    {
+      "file": "tests/redteam-h6d-admitted.test.mjs",
+      "ms": 349.23746400000005,
+      "tests": 5
+    },
+    {
+      "file": "tests/redteam-handover-builtin-shadow.test.mjs",
+      "ms": 1925.083901,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-hard-python-cancel.test.mjs",
+      "ms": 15403.464662,
+      "tests": 1
+    },
+    {
+      "file": "tests/redteam-hard-python-lockdown.test.mjs",
+      "ms": 11493.808132,
+      "tests": 2
+    },
+    {
+      "file": "tests/redteam-hard-python-realm.test.mjs",
+      "ms": 10397.056503,
+      "tests": 1
+    },
+    {
+      "file": "tests/redteam-hidden-secrets.test.mjs",
+      "ms": 11.902842999999999,
+      "tests": 6
+    },
+    {
+      "file": "tests/redteam-host-callbacks.test.mjs",
+      "ms": 1277.709107,
+      "tests": 35
+    },
+    {
+      "file": "tests/redteam-host-install.test.mjs",
+      "ms": 31798.277358,
+      "tests": 4
+    },
+    {
+      "file": "tests/redteam-hud-draft-key.test.mjs",
+      "ms": 1448.5438130000002,
+      "tests": 10
+    },
+    {
+      "file": "tests/redteam-image-fetch.test.mjs",
+      "ms": 9067.996750999999,
+      "tests": 15
+    },
+    {
+      "file": "tests/redteam-inbox-pointer.test.mjs",
+      "ms": 578.319552,
+      "tests": 3
+    },
+    {
+      "file": "tests/redteam-isolated-channel.test.mjs",
+      "ms": 28044.743531,
+      "tests": 15
+    },
+    {
+      "file": "tests/redteam-isolated.test.mjs",
+      "ms": 6731.136851999999,
+      "tests": 24
+    },
+    {
+      "file": "tests/redteam-js-p2.test.mjs",
+      "ms": 326.62670700000007,
+      "tests": 20
+    },
+    {
+      "file": "tests/redteam-js-sandbox-p3.test.mjs",
+      "ms": 12032.495934,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-js-sandbox.test.mjs",
+      "ms": 8977.035568,
+      "tests": 15
+    },
+    {
+      "file": "tests/redteam-lifetimes-config.test.mjs",
+      "ms": 6455.947156,
+      "tests": 4
+    },
+    {
+      "file": "tests/redteam-look-doc.test.mjs",
+      "ms": 23.523006,
+      "tests": 2
+    },
+    {
+      "file": "tests/redteam-mermaid.test.mjs",
+      "ms": 1457.500736,
+      "tests": 11
+    },
+    {
+      "file": "tests/redteam-ml-fetch.test.mjs",
+      "ms": 4496.636349,
+      "tests": 20
+    },
+    {
+      "file": "tests/redteam-ml-fs-space.test.mjs",
+      "ms": 9716.497417999999,
+      "tests": 53
+    },
+    {
+      "file": "tests/redteam-ml-fs.test.mjs",
+      "ms": 4000.276624,
+      "tests": 9
+    },
+    {
+      "file": "tests/redteam-ml-table.test.mjs",
+      "ms": 346.976553,
+      "tests": 12
+    },
+    {
+      "file": "tests/redteam-ml-wire.test.mjs",
+      "ms": 1683.116844,
+      "tests": 8
+    },
+    {
+      "file": "tests/redteam-mount-judge.test.mjs",
+      "ms": 2.214462,
+      "tests": 3
+    },
+    {
+      "file": "tests/redteam-move-run.test.mjs",
+      "ms": 10702.577431999998,
+      "tests": 16
+    },
+    {
+      "file": "tests/redteam-nested-ask-egress.test.mjs",
+      "ms": 50.864008999999996,
+      "tests": 6
+    },
+    {
+      "file": "tests/redteam-no-tab-nav.test.mjs",
+      "ms": 3603.571989,
+      "tests": 9
+    },
+    {
+      "file": "tests/redteam-no-tab-page-url-probes.test.mjs",
+      "ms": 6566.273371000001,
+      "tests": 43
+    },
+    {
+      "file": "tests/redteam-note-text.test.mjs",
+      "ms": 947.1449,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-ns-dropped.test.mjs",
+      "ms": 100.998844,
+      "tests": 11
+    },
+    {
+      "file": "tests/redteam-offer-tools-run.test.mjs",
+      "ms": 6989.642934000001,
+      "tests": 22
+    },
+    {
+      "file": "tests/redteam-offer-tools.test.mjs",
+      "ms": 9874.041799000004,
+      "tests": 30
+    },
+    {
+      "file": "tests/redteam-offscreen-files-list.test.mjs",
+      "ms": 65.95603099999998,
+      "tests": 11
+    },
+    {
+      "file": "tests/redteam-operand-check.test.mjs",
+      "ms": 1245.8546390000001,
+      "tests": 3
+    },
+    {
+      "file": "tests/redteam-options-first.test.mjs",
+      "ms": 846.746042,
+      "tests": 14
+    },
+    {
+      "file": "tests/redteam-output-links.test.mjs",
+      "ms": 7.496543000000001,
+      "tests": 8
+    },
+    {
+      "file": "tests/redteam-page-context.test.mjs",
+      "ms": 528.346977,
+      "tests": 1
+    },
+    {
+      "file": "tests/redteam-page-namespace-boundary.test.mjs",
+      "ms": 1642.9719799999998,
+      "tests": 12
+    },
+    {
+      "file": "tests/redteam-page-policy.test.mjs",
+      "ms": 505.249955,
+      "tests": 14
+    },
+    {
+      "file": "tests/redteam-page-run-builtby.test.mjs",
+      "ms": 18278.698068,
+      "tests": 20
+    },
+    {
+      "file": "tests/redteam-page-run-moved.test.mjs",
+      "ms": 2945.38418,
+      "tests": 8
+    },
+    {
+      "file": "tests/redteam-peek-tail.test.mjs",
+      "ms": 196.858086,
+      "tests": 3
+    },
+    {
+      "file": "tests/redteam-person-input.test.mjs",
+      "ms": 423.06525,
+      "tests": 3
+    },
+    {
+      "file": "tests/redteam-person-word.test.mjs",
+      "ms": 1657.7173240000002,
+      "tests": 4
+    },
+    {
+      "file": "tests/redteam-pipe-scrub.test.mjs",
+      "ms": 2689.5244350000003,
+      "tests": 21
+    },
+    {
+      "file": "tests/redteam-pkg-candidate-end.test.mjs",
+      "ms": 77.91673399999999,
+      "tests": 6
+    },
+    {
+      "file": "tests/redteam-pkg-mirror.test.mjs",
+      "ms": 187.50164,
+      "tests": 5
+    },
+    {
+      "file": "tests/redteam-pkg-scan-note.test.mjs",
+      "ms": 14.078707000000001,
+      "tests": 3
+    },
+    {
+      "file": "tests/redteam-policies-session-view.test.mjs",
+      "ms": 377.2564090000001,
+      "tests": 8
+    },
+    {
+      "file": "tests/redteam-policy-ask-free-tiers.test.mjs",
+      "ms": 577.7930100000001,
+      "tests": 4
+    },
+    {
+      "file": "tests/redteam-policy-masked-source.test.mjs",
+      "ms": 39.63378599999999,
+      "tests": 10
+    },
+    {
+      "file": "tests/redteam-policy-tree.test.mjs",
+      "ms": 7011.205951999999,
+      "tests": 18
+    },
+    {
+      "file": "tests/redteam-policy-view-guards.test.mjs",
+      "ms": 10.309144,
+      "tests": 1
+    },
+    {
+      "file": "tests/redteam-presence-ask.test.mjs",
+      "ms": 15417.651132999998,
+      "tests": 23
+    },
+    {
+      "file": "tests/redteam-presence-race.test.mjs",
+      "ms": 15594.775802999999,
+      "tests": 36
+    },
+    {
+      "file": "tests/redteam-presence.test.mjs",
+      "ms": 6508.1956329999975,
+      "tests": 39
+    },
+    {
+      "file": "tests/redteam-privacy-mode.test.mjs",
+      "ms": 13114.772251000004,
+      "tests": 35
+    },
+    {
+      "file": "tests/redteam-propose-manifest.test.mjs",
+      "ms": 2860.663187,
+      "tests": 12
+    },
+    {
+      "file": "tests/redteam-py-namespace.test.mjs",
+      "ms": 1563.135613,
+      "tests": 2
+    },
+    {
+      "file": "tests/redteam-python-dialect-buffer-args.test.mjs",
+      "ms": 13426.070221000002,
+      "tests": 22
+    },
+    {
+      "file": "tests/redteam-python-dialect-coverage.test.mjs",
+      "ms": 14275.773155,
+      "tests": 8
+    },
+    {
+      "file": "tests/redteam-python-dialect-vocab.test.mjs",
+      "ms": 10717.730289,
+      "tests": 8
+    },
+    {
+      "file": "tests/redteam-python-hold.test.mjs",
+      "ms": 30335.647596000003,
+      "tests": 5
+    },
+    {
+      "file": "tests/redteam-python-inside.test.mjs",
+      "ms": 31735.592664000007,
+      "tests": 21
+    },
+    {
+      "file": "tests/redteam-python-keep.test.mjs",
+      "ms": 174.558143,
+      "tests": 12
+    },
+    {
+      "file": "tests/redteam-python-kernel-death.test.mjs",
+      "ms": 36.376225000000005,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-python-lease.test.mjs",
+      "ms": 810.117491,
+      "tests": 5
+    },
+    {
+      "file": "tests/redteam-python-lockdown.test.mjs",
+      "ms": 35279.15952500001,
+      "tests": 59
+    },
+    {
+      "file": "tests/redteam-python-os-subset.test.mjs",
+      "ms": 10283.932636,
+      "tests": 3
+    },
+    {
+      "file": "tests/redteam-python-outside-mark.test.mjs",
+      "ms": 18.363814,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-python-read-csv.test.mjs",
+      "ms": 25533.993859999995,
+      "tests": 16
+    },
+    {
+      "file": "tests/redteam-python-regex-backtrack.test.mjs",
+      "ms": 5593.136100000001,
+      "tests": 9
+    },
+    {
+      "file": "tests/redteam-python-sandbox.test.mjs",
+      "ms": 185995.467915,
+      "tests": 98
+    },
+    {
+      "file": "tests/redteam-python-table.test.mjs",
+      "ms": 19890.806525,
+      "tests": 6
+    },
+    {
+      "file": "tests/redteam-read-pages.test.mjs",
+      "ms": 69.42761200000001,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-readonly-sh.test.mjs",
+      "ms": 1415.5356450000002,
+      "tests": 20
+    },
+    {
+      "file": "tests/redteam-redaction-inner-cuts.test.mjs",
+      "ms": 3217.981794,
+      "tests": 26
+    },
+    {
+      "file": "tests/redteam-redaction-page-cuts.test.mjs",
+      "ms": 528.837188,
+      "tests": 4
+    },
+    {
+      "file": "tests/redteam-redaction-pill.test.mjs",
+      "ms": 26.64503,
+      "tests": 4
+    },
+    {
+      "file": "tests/redteam-release-run.test.mjs",
+      "ms": 1665.5896770000002,
+      "tests": 8
+    },
+    {
+      "file": "tests/redteam-reload-crashed.test.mjs",
+      "ms": 4507.384034,
+      "tests": 21
+    },
+    {
+      "file": "tests/redteam-render-values.test.mjs",
+      "ms": 19744.277521,
+      "tests": 23
+    },
+    {
+      "file": "tests/redteam-renderin-card.test.mjs",
+      "ms": 441.506201,
+      "tests": 1
+    },
+    {
+      "file": "tests/redteam-renderin-stored.test.mjs",
+      "ms": 118.83961399999998,
+      "tests": 6
+    },
+    {
+      "file": "tests/redteam-resolved-calls.test.mjs",
+      "ms": 39.297972,
+      "tests": 4
+    },
+    {
+      "file": "tests/redteam-run-origin.test.mjs",
+      "ms": 2132.3842360000003,
+      "tests": 14
+    },
+    {
+      "file": "tests/redteam-run-payload.test.mjs",
+      "ms": 9421.467831,
+      "tests": 16
+    },
+    {
+      "file": "tests/redteam-run-start-takeback.test.mjs",
+      "ms": 9422.876608999999,
+      "tests": 5
+    },
+    {
+      "file": "tests/redteam-scan-turn.test.mjs",
+      "ms": 339.97770499999996,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-scrub-cold.test.mjs",
+      "ms": 1027.024321,
+      "tests": 8
+    },
+    {
+      "file": "tests/redteam-scrub-window.test.mjs",
+      "ms": 19089.368484,
+      "tests": 16
+    },
+    {
+      "file": "tests/redteam-secret-fakes.test.mjs",
+      "ms": 66.554991,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-sed-awk.test.mjs",
+      "ms": 8.439829999999999,
+      "tests": 11
+    },
+    {
+      "file": "tests/redteam-send-dedupe-cap-inflight.test.mjs",
+      "ms": 223.968546,
+      "tests": 3
+    },
+    {
+      "file": "tests/redteam-send-dedupe.test.mjs",
+      "ms": 1830.358268,
+      "tests": 23
+    },
+    {
+      "file": "tests/redteam-session-folder.test.mjs",
+      "ms": 965.15886,
+      "tests": 12
+    },
+    {
+      "file": "tests/redteam-session-namespace.test.mjs",
+      "ms": 4178.302386,
+      "tests": 34
+    },
+    {
+      "file": "tests/redteam-session-row-egress.test.mjs",
+      "ms": 1141.8392470000001,
+      "tests": 12
+    },
+    {
+      "file": "tests/redteam-set-approval-owner.test.mjs",
+      "ms": 1383.749036,
+      "tests": 23
+    },
+    {
+      "file": "tests/redteam-setting-policy.test.mjs",
+      "ms": 144.355088,
+      "tests": 5
+    },
+    {
+      "file": "tests/redteam-sh-argv-pointer.test.mjs",
+      "ms": 1337.433126,
+      "tests": 2
+    },
+    {
+      "file": "tests/redteam-sh-put.test.mjs",
+      "ms": 5400.4309570000005,
+      "tests": 15
+    },
+    {
+      "file": "tests/redteam-sh-read-token-range.test.mjs",
+      "ms": 131.793562,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-shared-packages-realm.test.mjs",
+      "ms": 15295.807834,
+      "tests": 2
+    },
+    {
+      "file": "tests/redteam-shared-packages-window.test.mjs",
+      "ms": 24556.529468,
+      "tests": 9
+    },
+    {
+      "file": "tests/redteam-shared-packages.test.mjs",
+      "ms": 28021.37161,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-shell-reveals.test.mjs",
+      "ms": 890.335296,
+      "tests": 3
+    },
+    {
+      "file": "tests/redteam-signin-chain.test.mjs",
+      "ms": 1195.485831,
+      "tests": 5
+    },
+    {
+      "file": "tests/redteam-spawn-hide.test.mjs",
+      "ms": 3353.7895820000003,
+      "tests": 4
+    },
+    {
+      "file": "tests/redteam-stale-tab-id-privacy.test.mjs",
+      "ms": 2643.934153,
+      "tests": 14
+    },
+    {
+      "file": "tests/redteam-stale-tab-id-readers.test.mjs",
+      "ms": 3485.035786,
+      "tests": 21
+    },
+    {
+      "file": "tests/redteam-step-edits.test.mjs",
+      "ms": 3093.4039049999997,
+      "tests": 13
+    },
+    {
+      "file": "tests/redteam-table-name-leak.test.mjs",
+      "ms": 60.54111999999999,
+      "tests": 6
+    },
+    {
+      "file": "tests/redteam-table-plan.test.mjs",
+      "ms": 232.566647,
+      "tests": 5
+    },
+    {
+      "file": "tests/redteam-tabless-run.test.mjs",
+      "ms": 2440.68702,
+      "tests": 11
+    },
+    {
+      "file": "tests/redteam-task-ask-reader.test.mjs",
+      "ms": 35.866963,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-task-ask-runlog-model-view.test.mjs",
+      "ms": 76.686478,
+      "tests": 1
+    },
+    {
+      "file": "tests/redteam-task-ask-runlog.test.mjs",
+      "ms": 452.716038,
+      "tests": 8
+    },
+    {
+      "file": "tests/redteam-task-rows.test.mjs",
+      "ms": 1084.42804,
+      "tests": 5
+    },
+    {
+      "file": "tests/redteam-task.test.mjs",
+      "ms": 392.486528,
+      "tests": 9
+    },
+    {
+      "file": "tests/redteam-tasks-survive-turn.test.mjs",
+      "ms": 1348.385103,
+      "tests": 9
+    },
+    {
+      "file": "tests/redteam-text-captures.test.mjs",
+      "ms": 2563.1752260000003,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-thrown-text-scrub.test.mjs",
+      "ms": 4467.764976,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-tool-cap.test.mjs",
+      "ms": 2029.669496,
+      "tests": 28
+    },
+    {
+      "file": "tests/redteam-tool-throw.test.mjs",
+      "ms": 6647.271666,
+      "tests": 9
+    },
+    {
+      "file": "tests/redteam-tooltip-text.test.mjs",
+      "ms": 10225.104470999999,
+      "tests": 22
+    },
+    {
+      "file": "tests/redteam-utility-crossings.test.mjs",
+      "ms": 796.8288560000001,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam-view-draw.test.mjs",
+      "ms": 20925.301216000003,
+      "tests": 21
+    },
+    {
+      "file": "tests/redteam-view-embed.test.mjs",
+      "ms": 14033.208392999999,
+      "tests": 28
+    },
+    {
+      "file": "tests/redteam-view-from-code.test.mjs",
+      "ms": 2939.176455,
+      "tests": 21
+    },
+    {
+      "file": "tests/redteam-wiring.test.mjs",
+      "ms": 1939.681068,
+      "tests": 13
+    },
+    {
+      "file": "tests/redteam-worker-ids.test.mjs",
+      "ms": 29.125636,
+      "tests": 3
+    },
+    {
+      "file": "tests/redteam-worker-shot.test.mjs",
+      "ms": 12165.674749,
+      "tests": 10
+    },
+    {
+      "file": "tests/redteam-worker-tables-site-path.test.mjs",
+      "ms": 9.943489000000001,
+      "tests": 7
+    },
+    {
+      "file": "tests/redteam.test.js",
+      "ms": 45628.107832999995,
+      "tests": 70
+    },
+    {
+      "file": "tests/reducer-batch.test.mjs",
+      "ms": 65.57021200000001,
+      "tests": 8
+    },
+    {
+      "file": "tests/reducer-chat-steps.test.mjs",
+      "ms": 4.431527,
+      "tests": 5
+    },
+    {
+      "file": "tests/reducer-runtime-key.test.mjs",
+      "ms": 5.3390770000000005,
+      "tests": 6
+    },
+    {
+      "file": "tests/reducer-seal.test.mjs",
+      "ms": 11.258576,
+      "tests": 11
+    },
+    {
+      "file": "tests/regex-corpus-core.test.mjs",
+      "ms": 4679.447721999998,
+      "tests": 36
+    },
+    {
+      "file": "tests/regex-cost-core.test.mjs",
+      "ms": 4993.493303999999,
+      "tests": 28
+    },
+    {
+      "file": "tests/regex-cost.test.mjs",
+      "ms": 962.1413650000001,
+      "tests": 12
+    },
+    {
+      "file": "tests/relay.test.js",
+      "ms": 2157.3318159999994,
+      "tests": 74
+    },
+    {
+      "file": "tests/release.test.mjs",
+      "ms": 3021.0934680000005,
+      "tests": 18
+    },
+    {
+      "file": "tests/reminders.test.mjs",
+      "ms": 152.37207800000002,
+      "tests": 51
+    },
+    {
+      "file": "tests/replace-size.test.mjs",
+      "ms": 56.461816,
+      "tests": 7
+    },
+    {
+      "file": "tests/replay.test.mjs",
+      "ms": 1.690552,
+      "tests": 4
+    },
+    {
+      "file": "tests/reply-arrival.test.mjs",
+      "ms": 193.25490499999998,
+      "tests": 5
+    },
+    {
+      "file": "tests/request-access-bg.test.mjs",
+      "ms": 970.3262129999999,
+      "tests": 9
+    },
+    {
+      "file": "tests/reshape-fixture.test.mjs",
+      "ms": 305.384842,
+      "tests": 8
+    },
+    {
+      "file": "tests/resident-reader.test.mjs",
+      "ms": 1.3341180000000001,
+      "tests": 3
+    },
+    {
+      "file": "tests/resource-decimate.test.mjs",
+      "ms": 88.50783299999999,
+      "tests": 10
+    },
+    {
+      "file": "tests/resource-events.test.mjs",
+      "ms": 3.457727,
+      "tests": 5
+    },
+    {
+      "file": "tests/resource-host-memory.test.mjs",
+      "ms": 15.986618999999997,
+      "tests": 28
+    },
+    {
+      "file": "tests/resource-model.test.mjs",
+      "ms": 153.55894199999997,
+      "tests": 173
+    },
+    {
+      "file": "tests/resource-ownership.test.mjs",
+      "ms": 7.610544999999999,
+      "tests": 6
+    },
+    {
+      "file": "tests/resume-note-upgrade.test.mjs",
+      "ms": 53.130614,
+      "tests": 5
+    },
+    {
+      "file": "tests/review-locate.test.mjs",
+      "ms": 5649.425249000002,
+      "tests": 27
+    },
+    {
+      "file": "tests/review-look.test.mjs",
+      "ms": 22116.747935,
+      "tests": 30
+    },
+    {
+      "file": "tests/review-media.test.mjs",
+      "ms": 3665.0780299999997,
+      "tests": 16
+    },
+    {
+      "file": "tests/review-verify.test.mjs",
+      "ms": 3704.351758,
+      "tests": 22
+    },
+    {
+      "file": "tests/rounds-today.test.mjs",
+      "ms": 508.36691099999996,
+      "tests": 2
+    },
+    {
+      "file": "tests/rows-latch.test.mjs",
+      "ms": 27.967619,
+      "tests": 9
+    },
+    {
+      "file": "tests/run-log-view.test.mjs",
+      "ms": 81.657514,
+      "tests": 4
+    },
+    {
+      "file": "tests/run-log.test.mjs",
+      "ms": 94.40382500000001,
+      "tests": 34
+    },
+    {
+      "file": "tests/run-seal.test.mjs",
+      "ms": 2.631993,
+      "tests": 3
+    },
+    {
+      "file": "tests/run-start.test.mjs",
+      "ms": 19767.42873999999,
+      "tests": 113
+    },
+    {
+      "file": "tests/run-state-console-editor.test.mjs",
+      "ms": 652.311838,
+      "tests": 9
+    },
+    {
+      "file": "tests/run-state-console-live.test.mjs",
+      "ms": 5401.505715000001,
+      "tests": 9
+    },
+    {
+      "file": "tests/run-state-view.test.mjs",
+      "ms": 869.090318,
+      "tests": 40
+    },
+    {
+      "file": "tests/run-stats.test.mjs",
+      "ms": 3.9768499999999998,
+      "tests": 12
+    },
+    {
+      "file": "tests/runner-activity.test.mjs",
+      "ms": 3.872586,
+      "tests": 9
+    },
+    {
+      "file": "tests/save-session-shape.test.mjs",
+      "ms": 22194.821769000002,
+      "tests": 43
+    },
+    {
+      "file": "tests/scan-turn-paths.test.mjs",
+      "ms": 1223.994293,
+      "tests": 10
+    },
+    {
+      "file": "tests/scan-turn.test.mjs",
+      "ms": 56.61867699999999,
+      "tests": 11
+    },
+    {
+      "file": "tests/schema-join.test.mjs",
+      "ms": 13.285938000000002,
+      "tests": 20
+    },
+    {
+      "file": "tests/script-grammar.test.mjs",
+      "ms": 12.582806,
+      "tests": 15
+    },
+    {
+      "file": "tests/scrub-clip-sites.test.mjs",
+      "ms": 120.10314900000003,
+      "tests": 38
+    },
+    {
+      "file": "tests/scrub-clip-worker.test.mjs",
+      "ms": 1096.7313330000002,
+      "tests": 9
+    },
+    {
+      "file": "tests/scrub-clip.test.mjs",
+      "ms": 30.898752,
+      "tests": 15
+    },
+    {
+      "file": "tests/scrub-fold-sites.test.mjs",
+      "ms": 6319.217265,
+      "tests": 96
+    },
+    {
+      "file": "tests/scrub-pipe-mask.test.mjs",
+      "ms": 2182.27087,
+      "tests": 44
+    },
+    {
+      "file": "tests/secret-fake.test.mjs",
+      "ms": 99.69641,
+      "tests": 24
+    },
+    {
+      "file": "tests/secret-input.test.mjs",
+      "ms": 29.716965000000002,
+      "tests": 3
+    },
+    {
+      "file": "tests/secret-mask.test.mjs",
+      "ms": 638.868444,
+      "tests": 19
+    },
+    {
+      "file": "tests/secret-registry.test.mjs",
+      "ms": 8611.783357,
+      "tests": 46
+    },
+    {
+      "file": "tests/secret-scan-reference.test.mjs",
+      "ms": 14738.00415399999,
+      "tests": 210
+    },
+    {
+      "file": "tests/secret-scrub-crossings.test.mjs",
+      "ms": 5727.251139,
+      "tests": 75
+    },
+    {
+      "file": "tests/secrets-docs-arm.test.mjs",
+      "ms": 3735.2133440000002,
+      "tests": 15
+    },
+    {
+      "file": "tests/secrets-exposure.test.mjs",
+      "ms": 9836.797986,
+      "tests": 20
+    },
+    {
+      "file": "tests/secrets-section.test.mjs",
+      "ms": 775.0891799999999,
+      "tests": 6
+    },
+    {
+      "file": "tests/sed-scanners.test.mjs",
+      "ms": 2075.983738,
+      "tests": 1
+    },
+    {
+      "file": "tests/self-approval-origin.test.js",
+      "ms": 17644.775227,
+      "tests": 8
+    },
+    {
+      "file": "tests/self-source.test.mjs",
+      "ms": 2.6620329999999996,
+      "tests": 5
+    },
+    {
+      "file": "tests/send-dedupe-sent.test.mjs",
+      "ms": 14.291594,
+      "tests": 8
+    },
+    {
+      "file": "tests/send-dedupe-worker.test.mjs",
+      "ms": 455.519708,
+      "tests": 1
+    },
+    {
+      "file": "tests/send-dedupe.test.mjs",
+      "ms": 352.462356,
+      "tests": 29
+    },
+    {
+      "file": "tests/sent-tool-texts.test.mjs",
+      "ms": 1390.857008,
+      "tests": 11
+    },
+    {
+      "file": "tests/session-commands.test.mjs",
+      "ms": 238.66312099999988,
+      "tests": 90
+    },
+    {
+      "file": "tests/session-folder.test.mjs",
+      "ms": 88.35678,
+      "tests": 40
+    },
+    {
+      "file": "tests/session-groups.test.mjs",
+      "ms": 91.263619,
+      "tests": 22
+    },
+    {
+      "file": "tests/session-host.test.mjs",
+      "ms": 20.708365999999998,
+      "tests": 10
+    },
+    {
+      "file": "tests/session-index.test.mjs",
+      "ms": 102.18645600000002,
+      "tests": 60
+    },
+    {
+      "file": "tests/session-publisher.test.mjs",
+      "ms": 1349.457468,
+      "tests": 14
+    },
+    {
+      "file": "tests/session-relay.test.mjs",
+      "ms": 502.68668399999996,
+      "tests": 19
+    },
+    {
+      "file": "tests/session-row-scrub.test.mjs",
+      "ms": 1105.156534,
+      "tests": 14
+    },
+    {
+      "file": "tests/session-storage-stats.test.mjs",
+      "ms": 4.341356000000001,
+      "tests": 7
+    },
+    {
+      "file": "tests/session-store-upgrade.test.mjs",
+      "ms": 69.200039,
+      "tests": 8
+    },
+    {
+      "file": "tests/session-store.test.mjs",
+      "ms": 433.935457,
+      "tests": 33
+    },
+    {
+      "file": "tests/session-summary.test.mjs",
+      "ms": 2416.6578470000004,
+      "tests": 22
+    },
+    {
+      "file": "tests/session-title.test.mjs",
+      "ms": 1.572239,
+      "tests": 3
+    },
+    {
+      "file": "tests/set-approval-between-turns.test.mjs",
+      "ms": 2.626661,
+      "tests": 4
+    },
+    {
+      "file": "tests/set-approval-rest.test.mjs",
+      "ms": 436.87926699999997,
+      "tests": 11
+    },
+    {
+      "file": "tests/setting-class.test.mjs",
+      "ms": 121.61757999999998,
+      "tests": 11
+    },
+    {
+      "file": "tests/setting-places.test.js",
+      "ms": 7725.735048,
+      "tests": 12
+    },
+    {
+      "file": "tests/settings-search.test.mjs",
+      "ms": 294.346315,
+      "tests": 4
+    },
+    {
+      "file": "tests/settings-survey.test.mjs",
+      "ms": 75.380532,
+      "tests": 12
+    },
+    {
+      "file": "tests/sh-breadth.test.mjs",
+      "ms": 15883.637550999996,
+      "tests": 20
+    },
+    {
+      "file": "tests/sh-call.test.mjs",
+      "ms": 297.34449,
+      "tests": 90
+    },
+    {
+      "file": "tests/sh-delete-manifests.test.mjs",
+      "ms": 106.378468,
+      "tests": 75
+    },
+    {
+      "file": "tests/sh-entries.test.mjs",
+      "ms": 12.339357,
+      "tests": 12
+    },
+    {
+      "file": "tests/sh-files-argv.test.mjs",
+      "ms": 17.262789,
+      "tests": 12
+    },
+    {
+      "file": "tests/sh-host.test.mjs",
+      "ms": 2918.6098559999996,
+      "tests": 32
+    },
+    {
+      "file": "tests/sh-lease-approver.test.mjs",
+      "ms": 4.177947,
+      "tests": 6
+    },
+    {
+      "file": "tests/sh-lease.test.mjs",
+      "ms": 5876.355905000002,
+      "tests": 60
+    },
+    {
+      "file": "tests/sh-offered.test.mjs",
+      "ms": 10370.170572,
+      "tests": 7
+    },
+    {
+      "file": "tests/sh-put.test.mjs",
+      "ms": 48.634931,
+      "tests": 13
+    },
+    {
+      "file": "tests/sh-reveals.test.mjs",
+      "ms": 317.53869900000007,
+      "tests": 10
+    },
+    {
+      "file": "tests/sh-tail.test.mjs",
+      "ms": 42.04451799999999,
+      "tests": 38
+    },
+    {
+      "file": "tests/shared-packages-full-py.test.mjs",
+      "ms": 15281.267965000001,
+      "tests": 2
+    },
+    {
+      "file": "tests/shared-packages-py.test.mjs",
+      "ms": 45590.02378200001,
+      "tests": 37
+    },
+    {
+      "file": "tests/shared-watches.test.mjs",
+      "ms": 25.734569999999998,
+      "tests": 11
+    },
+    {
+      "file": "tests/shell-session-relay.test.mjs",
+      "ms": 4379.166268999999,
+      "tests": 8
+    },
+    {
+      "file": "tests/shell-shot.test.mjs",
+      "ms": 257.19629699999996,
+      "tests": 16
+    },
+    {
+      "file": "tests/shell-start-run.test.mjs",
+      "ms": 945.9047929999999,
+      "tests": 6
+    },
+    {
+      "file": "tests/shell-top-layer.test.mjs",
+      "ms": 31.335984000000003,
+      "tests": 16
+    },
+    {
+      "file": "tests/shot-mask.test.mjs",
+      "ms": 36.086057000000004,
+      "tests": 11
+    },
+    {
+      "file": "tests/sidebar-agent-run.test.js",
+      "ms": 10650.446293000003,
+      "tests": 45
+    },
+    {
+      "file": "tests/sidebar-agent-step.test.js",
+      "ms": 9676.622674,
+      "tests": 37
+    },
+    {
+      "file": "tests/sidebar-answer.test.js",
+      "ms": 20824.819371,
+      "tests": 46
+    },
+    {
+      "file": "tests/sidebar-approval.test.js",
+      "ms": 22853.314100000003,
+      "tests": 61
+    },
+    {
+      "file": "tests/sidebar-asks.test.js",
+      "ms": 5010.411921000001,
+      "tests": 17
+    },
+    {
+      "file": "tests/sidebar-bench-stop.test.js",
+      "ms": 2322.2481980000002,
+      "tests": 7
+    },
+    {
+      "file": "tests/sidebar-card.test.js",
+      "ms": 18570.041073000004,
+      "tests": 64
+    },
+    {
+      "file": "tests/sidebar-event-lane.test.js",
+      "ms": 18465.359484999997,
+      "tests": 15
+    },
+    {
+      "file": "tests/sidebar-export.test.js",
+      "ms": 6737.521763,
+      "tests": 16
+    },
+    {
+      "file": "tests/sidebar-live-call.test.js",
+      "ms": 5612.272036,
+      "tests": 11
+    },
+    {
+      "file": "tests/sidebar-output.test.js",
+      "ms": 22364.063480000004,
+      "tests": 79
+    },
+    {
+      "file": "tests/sidebar-pause-site.test.js",
+      "ms": 10324.832478,
+      "tests": 24
+    },
+    {
+      "file": "tests/sidebar-prefs.test.mjs",
+      "ms": 4.5961300000000005,
+      "tests": 6
+    },
+    {
+      "file": "tests/sidebar-prompt-display.test.js",
+      "ms": 2220.295552,
+      "tests": 7
+    },
+    {
+      "file": "tests/sidebar-render-kinds.test.js",
+      "ms": 13163.860759000001,
+      "tests": 34
+    },
+    {
+      "file": "tests/sidebar-resource.test.js",
+      "ms": 55335.209978000006,
+      "tests": 44
+    },
+    {
+      "file": "tests/sidebar-session.test.js",
+      "ms": 18666.756843,
+      "tests": 51
+    },
+    {
+      "file": "tests/sidebar-settings.test.js",
+      "ms": 25763.662814000003,
+      "tests": 67
+    },
+    {
+      "file": "tests/sidebar-start-card.test.js",
+      "ms": 7940.010413000001,
+      "tests": 12
+    },
+    {
+      "file": "tests/sidebar-view-embed.test.js",
+      "ms": 9270.663267000002,
+      "tests": 19
+    },
+    {
+      "file": "tests/sidebar-vram.test.js",
+      "ms": 5151.895898000001,
+      "tests": 17
+    },
+    {
+      "file": "tests/sign-in-docs.test.mjs",
+      "ms": 62.712061,
+      "tests": 7
+    },
+    {
+      "file": "tests/site-access-upgrade.test.mjs",
+      "ms": 895.7553289999998,
+      "tests": 11
+    },
+    {
+      "file": "tests/site-access.test.mjs",
+      "ms": 44.991341000000006,
+      "tests": 32
+    },
+    {
+      "file": "tests/site-requests.test.mjs",
+      "ms": 120.47394100000001,
+      "tests": 16
+    },
+    {
+      "file": "tests/slot-order.test.mjs",
+      "ms": 3.0350379999999997,
+      "tests": 7
+    },
+    {
+      "file": "tests/spawn-hide-list.test.mjs",
+      "ms": 11365.36175,
+      "tests": 15
+    },
+    {
+      "file": "tests/stacked-area.test.mjs",
+      "ms": 106.923912,
+      "tests": 6
+    },
+    {
+      "file": "tests/stale-tab-callers.test.mjs",
+      "ms": 862.215515,
+      "tests": 5
+    },
+    {
+      "file": "tests/stale-tab-id.test.mjs",
+      "ms": 3112.0183380000003,
+      "tests": 22
+    },
+    {
+      "file": "tests/stale-tab-run-covered.test.mjs",
+      "ms": 148.22087499999998,
+      "tests": 9
+    },
+    {
+      "file": "tests/start-field.test.mjs",
+      "ms": 182.31070600000004,
+      "tests": 17
+    },
+    {
+      "file": "tests/start-page.test.mjs",
+      "ms": 12771.217598,
+      "tests": 27
+    },
+    {
+      "file": "tests/start-run-strip.test.mjs",
+      "ms": 986.376643,
+      "tests": 3
+    },
+    {
+      "file": "tests/started-by.test.mjs",
+      "ms": 635.675251,
+      "tests": 1
+    },
+    {
+      "file": "tests/state-human-readers.test.mjs",
+      "ms": 598.5297089999999,
+      "tests": 2
+    },
+    {
+      "file": "tests/state-registry.test.mjs",
+      "ms": 664.442132,
+      "tests": 20
+    },
+    {
+      "file": "tests/state-watch.test.mjs",
+      "ms": 658.85451,
+      "tests": 12
+    },
+    {
+      "file": "tests/step-edits-export.test.mjs",
+      "ms": 137.30047800000006,
+      "tests": 11
+    },
+    {
+      "file": "tests/step-edits-hub.test.mjs",
+      "ms": 73.53444499999999,
+      "tests": 5
+    },
+    {
+      "file": "tests/step-edits-page.test.mjs",
+      "ms": 2440.397708,
+      "tests": 15
+    },
+    {
+      "file": "tests/step-edits-reduce.test.mjs",
+      "ms": 2.9737460000000002,
+      "tests": 2
+    },
+    {
+      "file": "tests/step-edits-row.test.mjs",
+      "ms": 2593.217615,
+      "tests": 11
+    },
+    {
+      "file": "tests/step-edits-store.test.mjs",
+      "ms": 535.329079,
+      "tests": 7
+    },
+    {
+      "file": "tests/step-edits.test.mjs",
+      "ms": 10.231810000000001,
+      "tests": 11
+    },
+    {
+      "file": "tests/step-needs-person.test.mjs",
+      "ms": 4.860657,
+      "tests": 7
+    },
+    {
+      "file": "tests/step-settle.test.mjs",
+      "ms": 4.696227,
+      "tests": 6
+    },
+    {
+      "file": "tests/step-streak.test.mjs",
+      "ms": 17.956369000000002,
+      "tests": 50
+    },
+    {
+      "file": "tests/storage-ring.test.mjs",
+      "ms": 1067.1179209999998,
+      "tests": 10
+    },
+    {
+      "file": "tests/storage-section.test.mjs",
+      "ms": 737.97457,
+      "tests": 8
+    },
+    {
+      "file": "tests/stored-manifests.test.mjs",
+      "ms": 65.95477900000002,
+      "tests": 16
+    },
+    {
+      "file": "tests/stream-close.test.mjs",
+      "ms": 8.041545,
+      "tests": 12
+    },
+    {
+      "file": "tests/stream-cut.test.mjs",
+      "ms": 3.0185510000000004,
+      "tests": 4
+    },
+    {
+      "file": "tests/stream-sender.test.mjs",
+      "ms": 1067.209835,
+      "tests": 5
+    },
+    {
+      "file": "tests/streaming-md.test.mjs",
+      "ms": 106.995234,
+      "tests": 11
+    },
+    {
+      "file": "tests/survey-hints-host.test.mjs",
+      "ms": 13281.836125,
+      "tests": 4
+    },
+    {
+      "file": "tests/survey-hints-sites.test.mjs",
+      "ms": 732.116815,
+      "tests": 1
+    },
+    {
+      "file": "tests/survey-hints-worker.test.mjs",
+      "ms": 1700.396983,
+      "tests": 5
+    },
+    {
+      "file": "tests/survey-hints.test.mjs",
+      "ms": 18.642032,
+      "tests": 6
+    },
+    {
+      "file": "tests/sw-agent-files-seed.test.mjs",
+      "ms": 407.289895,
+      "tests": 9
+    },
+    {
+      "file": "tests/sw-agent-files.test.mjs",
+      "ms": 43.81163,
+      "tests": 2
+    },
+    {
+      "file": "tests/sw-archive-sync.test.mjs",
+      "ms": 13.348758,
+      "tests": 8
+    },
+    {
+      "file": "tests/sw-attach.test.mjs",
+      "ms": 308.97898699999996,
+      "tests": 27
+    },
+    {
+      "file": "tests/sw-chat.test.mjs",
+      "ms": 900.3738839999997,
+      "tests": 66
+    },
+    {
+      "file": "tests/sw-energy.test.mjs",
+      "ms": 478.99777100000006,
+      "tests": 4
+    },
+    {
+      "file": "tests/sw-js-run.test.mjs",
+      "ms": 27.356362999999998,
+      "tests": 13
+    },
+    {
+      "file": "tests/sw-policies-preload.test.mjs",
+      "ms": 1129.9771120000003,
+      "tests": 14
+    },
+    {
+      "file": "tests/sw-policies-unloaded.test.mjs",
+      "ms": 2.421075,
+      "tests": 2
+    },
+    {
+      "file": "tests/sw-policies-upgrade.test.mjs",
+      "ms": 189.209319,
+      "tests": 6
+    },
+    {
+      "file": "tests/sw-policies.test.mjs",
+      "ms": 317.39834,
+      "tests": 56
+    },
+    {
+      "file": "tests/sw-prices.test.mjs",
+      "ms": 1795.924303,
+      "tests": 32
+    },
+    {
+      "file": "tests/sw-redirects.test.mjs",
+      "ms": 13151.392491999997,
+      "tests": 32
+    },
+    {
+      "file": "tests/sw-side-panel.test.mjs",
+      "ms": 985.5659810000001,
+      "tests": 44
+    },
+    {
+      "file": "tests/sw-survey-sh.test.mjs",
+      "ms": 45.75527700000001,
+      "tests": 10
+    },
+    {
+      "file": "tests/tab-favicons.test.mjs",
+      "ms": 34.21951,
+      "tests": 5
+    },
+    {
+      "file": "tests/tab-ready.test.mjs",
+      "ms": 1.824938,
+      "tests": 4
+    },
+    {
+      "file": "tests/tab-replaced.test.mjs",
+      "ms": 2.1886940000000004,
+      "tests": 5
+    },
+    {
+      "file": "tests/table-answer.test.mjs",
+      "ms": 9.211860000000001,
+      "tests": 11
+    },
+    {
+      "file": "tests/table-data.test.mjs",
+      "ms": 2204.6242500000003,
+      "tests": 46
+    },
+    {
+      "file": "tests/table-file-names.test.mjs",
+      "ms": 44.71733300000001,
+      "tests": 27
+    },
+    {
+      "file": "tests/table-literals.test.mjs",
+      "ms": 184.285776,
+      "tests": 14
+    },
+    {
+      "file": "tests/table-summary.test.mjs",
+      "ms": 11.8104,
+      "tests": 3
+    },
+    {
+      "file": "tests/tap-feedback.test.mjs",
+      "ms": 66.786221,
+      "tests": 4
+    },
+    {
+      "file": "tests/target-pick.test.mjs",
+      "ms": 169.40953600000006,
+      "tests": 17
+    },
+    {
+      "file": "tests/task-ask-card-lines.test.mjs",
+      "ms": 135.08061800000002,
+      "tests": 19
+    },
+    {
+      "file": "tests/task-ask-card.test.js",
+      "ms": 3289.281679,
+      "tests": 4
+    },
+    {
+      "file": "tests/task-ask-deck-rules.test.mjs",
+      "ms": 7.784462000000001,
+      "tests": 30
+    },
+    {
+      "file": "tests/task-ask-deck.test.js",
+      "ms": 8982.686282,
+      "tests": 18
+    },
+    {
+      "file": "tests/task-ask-detached-exec.test.mjs",
+      "ms": 1041.66617,
+      "tests": 4
+    },
+    {
+      "file": "tests/task-ask-detached-run.test.mjs",
+      "ms": 14389.544773000001,
+      "tests": 25
+    },
+    {
+      "file": "tests/task-ask-drivers.test.mjs",
+      "ms": 365.147191,
+      "tests": 7
+    },
+    {
+      "file": "tests/task-ask-ended-rows.test.mjs",
+      "ms": 549.5592809999999,
+      "tests": 9
+    },
+    {
+      "file": "tests/task-ask-ends.test.mjs",
+      "ms": 55.00873700000002,
+      "tests": 24
+    },
+    {
+      "file": "tests/task-ask-expires.test.mjs",
+      "ms": 74.071915,
+      "tests": 7
+    },
+    {
+      "file": "tests/task-ask-export.test.mjs",
+      "ms": 562.1528379999999,
+      "tests": 36
+    },
+    {
+      "file": "tests/task-ask-queue.test.mjs",
+      "ms": 11.661513,
+      "tests": 5
+    },
+    {
+      "file": "tests/task-ask-reader.test.mjs",
+      "ms": 6.319097999999998,
+      "tests": 34
+    },
+    {
+      "file": "tests/task-ask-reduce.test.mjs",
+      "ms": 36.602117,
+      "tests": 18
+    },
+    {
+      "file": "tests/task-ask-refusals.test.mjs",
+      "ms": 198.12022800000003,
+      "tests": 38
+    },
+    {
+      "file": "tests/task-ask-rest-host.test.mjs",
+      "ms": 437.013804,
+      "tests": 5
+    },
+    {
+      "file": "tests/task-ask-restart.test.mjs",
+      "ms": 1099.2338370000004,
+      "tests": 54
+    },
+    {
+      "file": "tests/task-ask-site.test.mjs",
+      "ms": 353.3306059999999,
+      "tests": 41
+    },
+    {
+      "file": "tests/task-ask-step.test.mjs",
+      "ms": 11.259528,
+      "tests": 7
+    },
+    {
+      "file": "tests/task-ask-wiring.test.mjs",
+      "ms": 566.37864,
+      "tests": 32
+    },
+    {
+      "file": "tests/task-feed.test.mjs",
+      "ms": 4838.175432,
+      "tests": 31
+    },
+    {
+      "file": "tests/task-mark.test.mjs",
+      "ms": 6.062677000000001,
+      "tests": 10
+    },
+    {
+      "file": "tests/task-readback-stop.test.mjs",
+      "ms": 331.61509800000005,
+      "tests": 12
+    },
+    {
+      "file": "tests/task-readback-unread.test.mjs",
+      "ms": 96.93674299999999,
+      "tests": 16
+    },
+    {
+      "file": "tests/task-row.test.mjs",
+      "ms": 1358.66078,
+      "tests": 19
+    },
+    {
+      "file": "tests/task-rows.test.mjs",
+      "ms": 7.8860019999999995,
+      "tests": 12
+    },
+    {
+      "file": "tests/task-say.test.mjs",
+      "ms": 1196.994816,
+      "tests": 8
+    },
+    {
+      "file": "tests/task-starts-turn.test.mjs",
+      "ms": 2189.1745769999998,
+      "tests": 13
+    },
+    {
+      "file": "tests/task-tail-pointer.test.mjs",
+      "ms": 1321.131183,
+      "tests": 15
+    },
+    {
+      "file": "tests/task-turn.test.mjs",
+      "ms": 568.6217679999999,
+      "tests": 31
+    },
+    {
+      "file": "tests/test-cover.test.mjs",
+      "ms": 5.389578,
+      "tests": 7
+    },
+    {
+      "file": "tests/test-index.test.mjs",
+      "ms": 12.448654,
+      "tests": 12
+    },
+    {
+      "file": "tests/test-shards.test.mjs",
+      "ms": 1782.486504,
+      "tests": 18
+    },
+    {
+      "file": "tests/test-slot.test.mjs",
+      "ms": 34207.325076999994,
+      "tests": 160
+    },
+    {
+      "file": "tests/test-times.test.mjs",
+      "ms": 2383.130474000001,
+      "tests": 25
+    },
+    {
+      "file": "tests/text-captures.test.mjs",
+      "ms": 3022.163743,
+      "tests": 11
+    },
+    {
+      "file": "tests/text-file-at-rest.test.mjs",
+      "ms": 228.93700700000002,
+      "tests": 10
+    },
+    {
+      "file": "tests/text-pipe.test.mjs",
+      "ms": 1854.6570519999998,
+      "tests": 67
+    },
+    {
+      "file": "tests/thrown-clip.test.mjs",
+      "ms": 3.795959,
+      "tests": 6
+    },
+    {
+      "file": "tests/thumb-host.test.mjs",
+      "ms": 7.450183,
+      "tests": 1
+    },
+    {
+      "file": "tests/thumb-image-header.test.mjs",
+      "ms": 5.951791,
+      "tests": 8
+    },
+    {
+      "file": "tests/thumb-image-workers.test.mjs",
+      "ms": 153.685762,
+      "tests": 6
+    },
+    {
+      "file": "tests/thumb-orientation.test.mjs",
+      "ms": 27.628128,
+      "tests": 7
+    },
+    {
+      "file": "tests/thumb-reach.test.mjs",
+      "ms": 21.924282,
+      "tests": 3
+    },
+    {
+      "file": "tests/thumb-worker-slot.test.mjs",
+      "ms": 124.22035799999999,
+      "tests": 10
+    },
+    {
+      "file": "tests/tip.test.mjs",
+      "ms": 4.295946,
+      "tests": 10
+    },
+    {
+      "file": "tests/token-id.test.mjs",
+      "ms": 4.886818,
+      "tests": 9
+    },
+    {
+      "file": "tests/token-pipe.test.mjs",
+      "ms": 356.97261599999996,
+      "tests": 42
+    },
+    {
+      "file": "tests/tool-details.test.mjs",
+      "ms": 194.417682,
+      "tests": 8
+    },
+    {
+      "file": "tests/tool-exec.test.mjs",
+      "ms": 5.582718000000001,
+      "tests": 5
+    },
+    {
+      "file": "tests/tool-protocol.test.mjs",
+      "ms": 276.88650300000006,
+      "tests": 20
+    },
+    {
+      "file": "tests/tools-shadow.test.mjs",
+      "ms": 302.97511,
+      "tests": 7
+    },
+    {
+      "file": "tests/tooltip-layer.test.mjs",
+      "ms": 1106.570361,
+      "tests": 22
+    },
+    {
+      "file": "tests/tooltip-text.test.mjs",
+      "ms": 6691.658939,
+      "tests": 5
+    },
+    {
+      "file": "tests/transcript-window.test.mjs",
+      "ms": 47.21552499999999,
+      "tests": 12
+    },
+    {
+      "file": "tests/trusted-input.test.mjs",
+      "ms": 373.909452,
+      "tests": 11
+    },
+    {
+      "file": "tests/turn-scrub-paths.test.mjs",
+      "ms": 1881.6727179999996,
+      "tests": 18
+    },
+    {
+      "file": "tests/turn-scrub.test.mjs",
+      "ms": 42.75171899999999,
+      "tests": 14
+    },
+    {
+      "file": "tests/usage-axis.test.mjs",
+      "ms": 864.876636,
+      "tests": 9
+    },
+    {
+      "file": "tests/use-dismiss.test.mjs",
+      "ms": 1766.1383489999998,
+      "tests": 3
+    },
+    {
+      "file": "tests/user-dynamics.test.mjs",
+      "ms": 6.715651,
+      "tests": 6
+    },
+    {
+      "file": "tests/user-focus.test.mjs",
+      "ms": 2.594717,
+      "tests": 6
+    },
+    {
+      "file": "tests/user-text.test.mjs",
+      "ms": 333.752294,
+      "tests": 6
+    },
+    {
+      "file": "tests/util.test.mjs",
+      "ms": 370.819779,
+      "tests": 25
+    },
+    {
+      "file": "tests/validate.test.mjs",
+      "ms": 2.9327520000000002,
+      "tests": 3
+    },
+    {
+      "file": "tests/value-store.test.mjs",
+      "ms": 433.856067,
+      "tests": 30
+    },
+    {
+      "file": "tests/view-compile-worker.test.mjs",
+      "ms": 1684.221708,
+      "tests": 27
+    },
+    {
+      "file": "tests/view-conformance.test.mjs",
+      "ms": 952.999832,
+      "tests": 3
+    },
+    {
+      "file": "tests/view-docs.test.mjs",
+      "ms": 137.01198200000002,
+      "tests": 12
+    },
+    {
+      "file": "tests/view-embed.test.mjs",
+      "ms": 994.3389559999999,
+      "tests": 26
+    },
+    {
+      "file": "tests/view-from-code.test.mjs",
+      "ms": 1055.256766,
+      "tests": 11
+    },
+    {
+      "file": "tests/view-grammar.test.mjs",
+      "ms": 103.29201400000001,
+      "tests": 44
+    },
+    {
+      "file": "tests/view-item-cap.test.mjs",
+      "ms": 265.86645699999997,
+      "tests": 18
+    },
+    {
+      "file": "tests/view-refusals.test.mjs",
+      "ms": 492.92660099999995,
+      "tests": 113
+    },
+    {
+      "file": "tests/view-render.test.mjs",
+      "ms": 681.4850910000001,
+      "tests": 5
+    },
+    {
+      "file": "tests/view-tsx-parity.test.mjs",
+      "ms": 310.05034099999995,
+      "tests": 2
+    },
+    {
+      "file": "tests/view-value.test.mjs",
+      "ms": 88.699683,
+      "tests": 14
+    },
+    {
+      "file": "tests/views.test.mjs",
+      "ms": 12.831176,
+      "tests": 8
+    },
+    {
+      "file": "tests/vision-characterize.test.mjs",
+      "ms": 5074.9441799999995,
+      "tests": 20
+    },
+    {
+      "file": "tests/vision-choice.test.mjs",
+      "ms": 38.297338999999994,
+      "tests": 5
+    },
+    {
+      "file": "tests/vision-host.test.mjs",
+      "ms": 462.43841399999997,
+      "tests": 10
+    },
+    {
+      "file": "tests/vitals.test.mjs",
+      "ms": 3.179179,
+      "tests": 7
+    },
+    {
+      "file": "tests/vram-ttl.test.mjs",
+      "ms": 5.539519,
+      "tests": 4
+    },
+    {
+      "file": "tests/watch-complete.test.mjs",
+      "ms": 97.055944,
+      "tests": 19
+    },
+    {
+      "file": "tests/watch-runner.test.mjs",
+      "ms": 292.422713,
+      "tests": 12
+    },
+    {
+      "file": "tests/worker-held-page-messages.test.mjs",
+      "ms": 1192.462316,
+      "tests": 4
+    },
+    {
+      "file": "tests/worker-media.test.mjs",
+      "ms": 2211.3169769999995,
+      "tests": 22
+    },
+    {
+      "file": "tests/worker-page-read.test.mjs",
+      "ms": 19908.682393999996,
+      "tests": 25
+    },
+    {
+      "file": "tests/worker-verify.test.mjs",
+      "ms": 4520.020355000001,
+      "tests": 22
+    },
+    {
+      "file": "tests/worker-vision-host.test.mjs",
+      "ms": 11704.731088000002,
+      "tests": 52
+    },
+    {
+      "file": "tests/worker-vision-unreachable.test.mjs",
+      "ms": 64.732697,
+      "tests": 8
+    },
+    {
+      "file": "tests/worker-vision.test.mjs",
+      "ms": 1278.7840669999998,
+      "tests": 12
+    }
+  ],
+  "source": {
+    "artifacts": {
+      "1": 17379647515,
+      "2": 17380550560,
+      "3": 17378884483
+    },
+    "run": 50658942700
+  }
+}
