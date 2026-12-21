@@ -633,8 +633,6 @@ const WHEEL_STEP = 40;
 /** Wheel events this soon after a wheel move are the same gesture and move nothing more. */
 const WHEEL_GESTURE_MS = 300;
 
-/** How long a leaving deck waits for its own animation before it is let go anyway: the exit is ~260ms, so this only ever fires for an animation that never ends (a paused one, a tab that draws no frames). */
-export const DECK_EXIT_FALLBACK_MS = 600;
 
 /**
  * A DECK of cards with one shown at a time: "{i} of {m}" between previous and next above the shown card (drawn only
@@ -649,7 +647,7 @@ export const DECK_EXIT_FALLBACK_MS = 600;
  * @param cls the caller's class prefix: root, head, previous, count and next also carry `cls`, `cls-head`, `cls-prev`,
  *   `cls-count` and `cls-next`
  * @param leaving the deck is on its way out: the root carries `leaving` (the stylesheet animates it away), is inert and hidden from
- *   assistive technology, and `onGone` is called once its own animations have ended, or after {@link DECK_EXIT_FALLBACK_MS}
+ *   assistive technology, and `onGone` is called once its own animations have ended or stalled ({@link afterOwnAnimations})
  * @param onGone what to do when a leaving deck's exit is over (the caller stops drawing it); called more than once is harmless
  * @group primitives, controls
  * @gallery {"index": 1, "count": 3, "label": "Example cards", "prevLabel": "Previous card", "nextLabel": "Next card", "children": "The second card of three"}
@@ -661,12 +659,10 @@ export function CardDeck({ index, count, onMove, label, prevLabel, nextLabel, cl
 }) {
     const lastWheel = useRef(-Infinity);   // state: ui — when the last wheel move happened, so one gesture moves one card
     const root = useRef<HTMLDivElement>(null);   // state: plumbing — the root, for the exit's animations
-    // The exit keeps the deck mounted until its own animation ends; the timer is for the one that never does.
+    // The exit keeps the deck mounted until its own animation ends; `afterOwnAnimations` also lets go of one that stalls or of a hidden document.
     useEffect(() => {
         if (!leaving || !onGone) return;
-        const t = setTimeout(onGone, DECK_EXIT_FALLBACK_MS);
-        const stop = afterOwnAnimations(root.current, onGone);
-        return () => { clearTimeout(t); stop(); };
+        return afterOwnAnimations(root.current, onGone);
     }, [leaving]);
     const part = (p: string): string => (cls ? `card-deck${p} ${cls}${p}` : `card-deck${p}`);
     const go = (to: number): void => { if (to >= 0 && to < count && to !== index) onMove(to); };

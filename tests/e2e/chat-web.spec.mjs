@@ -5755,15 +5755,15 @@ test("a detached task's deck under reduced motion draws no animation, in or out"
     await page.close();
 });
 
-test("a detached task's deck whose exit never ends is taken away anyway, so no ghost card stays", async () => {
+test("a detached task's deck whose exit animation stalls is taken away anyway (afterOwnAnimations' stall check), so no ghost card stays", async () => {
     const { page, errors } = await open(PHONE, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
     await page.addStyleTag({ content: ".chat.calm .task-ask-deck.leaving { animation-play-state: paused !important; }" });
     await raiseDeckAsk(page, 1);
     await stillDeck(page);
     const t0 = Date.now();
     await page.evaluate(DENY_IN_PAGE);
-    await expect(page.locator(".task-ask-deck")).toHaveCount(0, { timeout: 2500 });
-    expect(Date.now() - t0, "it waited for the animation, then gave up").toBeGreaterThanOrEqual(300);
+    await expect(page.locator(".task-ask-deck")).toHaveCount(0, { timeout: 4000 });
+    expect(Date.now() - t0, "it waited for the animation, then the stall check let go").toBeGreaterThanOrEqual(900);
     expect(errors, "no page errors").toEqual([]);
     await page.close();
 });
