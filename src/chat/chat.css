@@ -2534,15 +2534,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
    and is the only part that is ours; removing it leaves the base row unchanged. Colours are the page's own tokens, so
    the calm view's light and dark both apply; `mobile/` reads the same tokens and needs nothing new. */
 .chat-more-corner { display: flex; align-items: center; gap: 4px; }
-/* The header button: the files icon and the session's count. Not an `.hbtn` (those are round, and a round button is as wide
-   as it is tall): a pill, since it carries a number, with the same quiet look. */
-.chat-files-btn {
-    display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: 0 0 auto; padding: 0 10px; min-height: 30px;
-    border: none; border-radius: 15px; background: transparent; color: var(--fg-dim); cursor: pointer; font: inherit; font-size: .86em; line-height: 1;
-}
-.chat-files-btn:hover, .chat-files-btn.on { background: var(--panel-2); color: var(--fg); }
-.chat-more-corner .chat-files-btn, .chat.narrow .chat-head .chat-files-btn { min-height: 36px; border-radius: 18px; }
-@media (pointer: coarse) { .chat-files-btn, .chat-more-corner .chat-files-btn, .chat.narrow .chat-head .chat-files-btn { min-height: 40px; min-width: 40px; } }
+/* The header button (files-panel.tsx) is an `.hbtn`: a round icon button like the ⋮ beside it, sized by the same header rules, so its
+   hover is a circle. It was a pill of its own (padding and a 15-18px radius), which drew an oval on hover once the count left it. */
 /* The approval bar clears the corner it shares with this button, as it clears the ⋮ alone. */
 .chat-main.has-corner-files > .chat-waiting { padding-right: 132px; }
 

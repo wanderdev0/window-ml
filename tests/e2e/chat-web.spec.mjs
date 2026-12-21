@@ -4669,6 +4669,29 @@ test("files panel, phone width: the header holds the button and does not overflo
     await page.close();
 });
 
+// --- narrow width (a desktop browser's split view, ~460px): header buttons are round, a full-screen panel closes with a button, a submenu does not move the page ---
+
+const SPLIT = { width: 460, height: 900 };
+/** The box a button paints its hover with, and its radius, measured in the page after the pointer is on it. */
+async function hoverShape(page, locator) {
+    await locator.hover();
+    return locator.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { w: r.width, h: r.height, radius: parseFloat(getComputedStyle(el).borderTopLeftRadius) };
+    });
+}
+
+for (const [name, viewport] of [["desktop", DESKTOP], ["narrow", SPLIT]]) {
+    test(`the Files button's hover is a circle like the other round header buttons, at ${name} width`, async () => {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`);
+        const shape = await hoverShape(page, page.locator(".chat-files-btn"));
+        expect(Math.abs(shape.w - shape.h), `the hover box is ${shape.w} x ${shape.h}`).toBeLessThan(1);
+        expect(shape.radius, `radius ${shape.radius} of a ${shape.w}px box`).toBeGreaterThanOrEqual(shape.w / 2);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
 // --- drafts: what was typed survives the renderer crashing ---
 
 test("what was typed, and a send still unanswered, come back after the tab's renderer crashes", async () => {
