@@ -40,7 +40,7 @@ import { RequestRows, answerRequest, useWaitingRequests } from "./requests-secti
 import { SettingLbl } from "./settings-label";
 import { SETTING_TEXT } from "../../setting-text";
 import type { PanelRoute } from "../../link-address";
-import { draftOf, type PolicyDraft } from "../../page-rule-source";
+import { draftOf, type PageRule, type PolicyDraft } from "../../page-rule-source";
 
 /** The chart-window lengths the picker offers by name. The scrub strip can set others by drag, which is
  *  why the select needs to know which values it already has an option for. */
@@ -678,6 +678,15 @@ function markRow(el: Element): void {
 }
 
 /**
+ * Fill the Policies add form, once it is drawn, with the source for a page-tool card's rule. The rule travels here and never in an
+ * address: its literals are written by the page.
+ * @param rule the card's three literals (a source that does not hold up leaves the form plain)
+ */
+export function fillPolicyDraft(rule: PageRule): void {
+    policyDraft.value = draftOf(rule);
+}
+
+/**
  * Open the panel view a `window-ml:` link names (links.ts): Settings, at its tab and section, scrolled to the
  * setting's row or the Backup block. The session the link was clicked in is where `‹` returns, as from the gear.
  * @param r the resolved view
@@ -685,7 +694,7 @@ function markRow(el: Element): void {
 export function openPanelRoute(r: PanelRoute): void {
     if (r.policy) policyToEdit.value = r.policy;
     // A route with literals fills the add form with a source that held up (`draftOf`); literals that did not leave it plain.
-    if (r.newPolicy) policyDraft.value = draftOf(r.newPolicy);
+    if (r.newPolicy) fillPolicyDraft(r.newPolicy);
     showSettingsSection(r.tab, r.section, r.policy ? { policy: r.policy } : r.setting ? { setting: r.setting } : r.target);
     markReturn();
     view.value = { name: "settings" };
