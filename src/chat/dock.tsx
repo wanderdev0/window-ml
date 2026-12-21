@@ -362,7 +362,7 @@ function DockMenu({ ctx, panel, side, zoomed, full }: { ctx: DockCtx; panel: Doc
     // FULL SCREEN (a phone, or any narrow page) the menu has nothing to offer but Close: no dock side, no zoom, no group to
     // move next to. So the ⋮ is a Close button, which also keeps it from opening upward off the top of the page.
     if (full) {
-        const label = `Close ${panel.title.toLowerCase()}`;
+        const label = `Close ${panel.title}`;
         return (
             <div class="dock-menu">
                 <button class="hbtn" aria-label={label} {...cursorTipPlain(label)}
