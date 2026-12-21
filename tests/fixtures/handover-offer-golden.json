@@ -911,6 +911,37 @@
         {
           "type": "function",
           "function": {
+            "name": "compile_view",
+            "description": "Compile a view: TSX showing values of one tool output, copied and marked by the extension. Compile before the answer that embeds it. Details: `agent_api_docs({ tool: \"compile_view\" })`.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "template": {
+                  "type": "string",
+                  "description": "e.g. ({ data }) => <Text>{data.name}</Text>"
+                },
+                "tokens": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "One @tool:<id> handle"
+                },
+                "title": {
+                  "type": "string",
+                  "description": "What this call is for, in a few words."
+                }
+              },
+              "required": [
+                "template",
+                "tokens"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
             "name": "navigate",
             "description": "Navigate the browser tab to another URL (absolute or site-relative, e.g. \"/step2\" or \"https://this-site.example/page\"). The run CONTINUES on the new page: after navigating, `wait` for it to settle, then read/act as usual. This run MAY cross to other SITES (different origins) — do so only when the task needs it, and never carry sensitive info from one site into another site's forms. Navigating REPLACES the page the user is looking at; to only read a URL, use `fetch_url`. Prefer this over clicking a link when you already know the destination URL.",
             "parameters": {
@@ -1756,6 +1787,37 @@
               },
               "required": [
                 "name"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "compile_view",
+            "description": "Compile a view: TSX showing values of one tool output, copied and marked by the extension. Compile before the answer that embeds it. Details: `agent_api_docs({ tool: \"compile_view\" })`.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "template": {
+                  "type": "string",
+                  "description": "e.g. ({ data }) => <Text>{data.name}</Text>"
+                },
+                "tokens": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "One @tool:<id> handle"
+                },
+                "title": {
+                  "type": "string",
+                  "description": "What this call is for, in a few words."
+                }
+              },
+              "required": [
+                "template",
+                "tokens"
               ]
             }
           }

@@ -782,3 +782,24 @@ characters. Before, the discard reached only the run log and a stored note, and 
 Paid only by a run that had a write discarded, as the line the model reads at its next step or at the start of the
 next turn (twice if the worker dies between the step that reads it and the snapshot that stores it); nothing is added to the system prompt or the tool definitions. `tests/files-lost-line.test.mjs` pins the
 rows.
+
+## 2026-12-20: `compile_view` offered by default (`OFFER_COMPILE_VIEW`, docs/spec/PROVENANCE_TEMPLATES.md, slice 1)
+
+For the fake-model first request of a run the worker builds for the person: the `person` request of
+`tests/fixtures/handover-offer-golden.json`, built from main at 096fe3ef with the offer off and on, measured as the
+characters of the request's JSON and estimated at ~4 characters a token (`estTokens`).
+
+| | off | on | added |
+| --- | --- | --- | --- |
+| tool definitions | 22, 32,058 chars, ~8,015 tokens | 23, 32,656 chars, ~8,164 tokens | ~150 tokens |
+| whole request | 40,239 chars, ~10,060 tokens | 40,837 chars, ~10,210 tokens | 598 chars, ~150 tokens |
+
+- The added cost is `compile_view`'s definition alone (597 characters: a 185-character description ending in the pointer
+  `agent_api_docs({ tool: "compile_view" })`, and its parameters). The system prompt and every other tool's text are
+  byte-identical, and it is paid on every request of the run. Its ceiling is `BUDGET` in `tests/compile-view-host.test.mjs`.
+- The Views section and the `View component` sections are served only when the model asks `agent_api_docs`, so a run
+  pays nothing for them otherwise.
+- The docs pointer always resolves (#2523): every run that offers `compile_view` also holds `agent_api_docs`, which the
+  DEFAULT row in `tests/compile-view-host.test.mjs` asserts on both exec paths. A page-built run, and one handed over to the
+  worker, is never offered `compile_view` (`PAGE_RUN_UNUSABLE_BUILTINS`), so `withToolDetails` never has to inline
+  compile_view's details for a run that has no docs tool.
