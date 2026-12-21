@@ -96,7 +96,11 @@ async function waitAsk(runId, taskId, facts = FACTS) {
     const box = { outcome: null, settled: false };
     const p = raiseAsk(runId, 4, { kind: "fetch", consumer: "fetch", facts, task: { id: taskId, arrivedAt: Date.now() } });
     p.then((o) => { box.outcome = o; box.settled = true; });
-    await flush();
+    // Wait on the ask itself: its facts are kept asynchronously (scrubbed) before the raise is recorded, and a fixed
+    // count of ticks was occasionally too short on a loaded CI runner. A settled raise (none waiting) ends the wait too.
+    const waiting = () => keysOf(runId).some((k) => k.startsWith(`${runId}:4#`));
+    const deadline = Date.now() + 5000;
+    while (!waiting() && !box.settled && Date.now() < deadline) await new Promise((r) => setTimeout(r, 1));
     const keys = keysOf(runId).filter((k) => k.startsWith(`${runId}:4#`));
     assert.equal(keys.length, 1, "positive control: the task ask is waiting");
     const key = keys[0];
