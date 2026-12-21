@@ -543,9 +543,12 @@ function bareSubs(): RegistrySub[] {
 }
 
 /**
- * A page-started model request, scrubbed where it leaves the worker for the backend: every message's text, in every
- * role (the page composed all of them), has each registered value replaced by `[REDACTED]`, with no name and no count,
- * matched as a result read from the page is: with whitespace ignored as well.
+ * A page-started model request, scrubbed where it leaves the worker for the backend: every string and every key in it
+ * (every message's text in every role, a call's id, name and arguments, a tool result's `tool_call_id`, the model, the
+ * tools and their parameters, the schema, the server tool ids: the page composed all of them) has each registered value
+ * replaced by `[REDACTED]`, with no name and no count, matched as a result read from the page is: with whitespace
+ * ignored as well. Image bytes (a message's `images`, a content part's `image_url`) are left as they are, and so are
+ * the request's own field names and its `extend` profile. Two keys of one object that scrub to one text leave the later.
  * Nothing about it is reported to the page.
  * @param payload the request as the page sent it
  * @returns the request the backend may get (the same object when nothing matched)
@@ -554,32 +557,40 @@ export async function forBackendFromPage<T>(payload: T): Promise<T> {
     await registryReady();
     const subs = bareSubs();
     if (!subs.length || !payload || typeof payload !== "object") return payload;
-    const msgs = (payload as { messages?: unknown }).messages;
-    if (!Array.isArray(msgs)) return payload;
     let changed = false;
-    // Every message is page-composed: the whitespace-tolerant match too, as for a result read from the page.
+    // Every string is page-composed: the whitespace-tolerant match too, as for a result read from the page.
     const scrub = (t: string): string => { const r = scrubRegistry(t, subs, true).text; if (r !== t) changed = true; return r; };
-    const next = msgs.map((m) => {
-        if (!m || typeof m !== "object") return m;
-        const c = (m as { content?: unknown }).content;
-        let out = m as Record<string, unknown>;
-        if (typeof c === "string") out = { ...out, content: scrub(c) };
-        else if (Array.isArray(c)) out = { ...out, content: c.map((part) => part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string" ? { ...part, text: scrub((part as { text: string }).text) } : part) };
-        // An assistant turn carries its calls' arguments as text too: in the neutral shape every sender here builds
-        // (`{ id, name, arguments }`, a string or an object, which API_FORMATS converts at send time), and in OpenAI's
-        // wire shape (`function.arguments`) a page may send as it is.
-        const calls = (m as { tool_calls?: unknown }).tool_calls;
-        if (Array.isArray(calls)) out = { ...out, tool_calls: calls.map((tc) => {
-            if (!tc || typeof tc !== "object") return tc;
-            let call = tc as Record<string, unknown>;
-            if ("arguments" in call) call = { ...call, arguments: scrubArgs(call.arguments, scrub) };
-            const f = call.function as { arguments?: unknown } | undefined;
-            if (f && typeof f === "object" && "arguments" in f) call = { ...call, function: { ...f, arguments: scrubArgs(f.arguments, scrub) } };
-            return call;
-        }) };
+    // A request's own fields, a message's and a call's are read by name (API_FORMATS rebuilds them), so their names
+    // are kept; what a field holds is the page's.
+    const fields = (o: object, each: (k: string, v: unknown) => unknown): Record<string, unknown> => {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(o)) own(out, k, each(k, v));
         return out;
-    });
-    return changed ? { ...payload, messages: next } : payload;
+    };
+    const call = (tc: unknown): unknown => !tc || typeof tc !== "object" || Array.isArray(tc) ? scrubDecoded(tc, scrub) : fields(tc, (k, v) =>
+        k === "arguments" ? scrubArgs(v, scrub)
+        // OpenAI's wire shape (`function: { name, arguments }`), which a page may send as it is.
+        : k === "function" && v && typeof v === "object" && !Array.isArray(v) ? fields(v, (fk, fv) => (fk === "arguments" ? scrubArgs(fv, scrub) : scrubDecoded(fv, scrub)))
+        : scrubDecoded(v, scrub));
+    // A content part is sent as it is, its keys included; an image part's bytes are not text.
+    const part = (p: unknown): unknown => !p || typeof p !== "object" || Array.isArray(p) ? scrubDecoded(p, scrub) : partFields(p);
+    const partFields = (p: object): Record<string, unknown> => {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(p)) own(out, scrub(k), k === "image_url" ? v : scrubDecoded(v, scrub));
+        return out;
+    };
+    const message = (m: unknown): unknown => !m || typeof m !== "object" || Array.isArray(m) ? scrubDecoded(m, scrub) : fields(m, (k, v) =>
+        k === "images" ? v
+        : k === "content" && Array.isArray(v) ? v.map(part)
+        : k === "tool_calls" && Array.isArray(v) ? v.map(call)
+        : scrubDecoded(v, scrub));
+    const next = fields(payload, (k, v) => (k === "extend" ? v : k === "messages" && Array.isArray(v) ? v.map(message) : scrubDecoded(v, scrub)));
+    return changed ? next as T : payload;
+}
+
+/** Sets an own property, `__proto__` included (which an assignment would take as the prototype). */
+function own(o: Record<string, unknown>, k: string, v: unknown): void {
+    Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
 }
 
 /**
@@ -620,12 +631,12 @@ function scrubDecoded(v: unknown, scrub: (t: string) => string): unknown {
     }
     if (!v || typeof v !== "object") return v;
     let changed = false;
-    // No prototype: an own `__proto__` key is set as a key, not as the prototype.
-    const out: Record<string, unknown> = Object.create(null);
+    const out: Record<string, unknown> = {};
     for (const [k, x] of Object.entries(v)) {
         const k2 = scrub(k), x2 = scrubDecoded(x, scrub);
         if (k2 !== k || x2 !== x) changed = true;
-        out[k2] = x2;
+        // An own `__proto__` key is set as a key, not as the prototype; two keys that scrub to one leave the later.
+        own(out, k2, x2);
     }
     return changed ? out : v;
 }

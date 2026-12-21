@@ -225,10 +225,13 @@ on real captured output in its PR.
     the worker-hosted loop;
   - a page-started model request, where it leaves the worker for the backend
     ([`background.ts`](../../src/background.ts), `FETCH_LLM` and the stream port, keyed on the sender, never on anything
-    the page says): no registered value leaves the worker to a model backend in a page-started request. Every message
-    role is scrubbed, the user's included (the page composed all of them), with a bare `[REDACTED]`, no name and no
+    the page says): no registered value leaves the worker to a model backend in a page-started request. Every string
+    and every key of the request is scrubbed, image bytes excepted: every message in every role, the user's included, a
+    call's id, name and arguments, a tool result's `tool_call_id`, the model, the tools and their parameters, the
+    schema and the server tool ids (the page composed all of them). Each takes a bare `[REDACTED]`, no name and no
     count line, so a registered name never reaches the model a page drives, and nothing is reported back to the page: no
-    count, no flag, no difference in an answer. This covers the page-hosted loop
+    count, no flag, no difference in an answer. A name scrubbed there, a tool's or a model's, comes back to the asker as
+    the marker. Two keys of one object that scrub to one text leave the later one. This covers the page-hosted loop
     ([`ml-agent-run.ts`](../../src/ml/ml-agent-run.ts)), whose scrub cannot run in the page (threat 4); a page-reachable
     scrub message would be an oracle and does not exist (the coordinator's call, 2026-11-17, under ruling 18's order);
   - the lines the loop appends after that hook (the `@tool:` line, the cut line, the budget line);
@@ -337,8 +340,8 @@ on real captured output in its PR.
   span from its first matched character to its last is one marker; whitespace outside the span is kept. Such a result is
   one of a builtin of realm `page` or a site's own tool sent to a tab (`pageRealm`, `src/tools/tool-registry.ts`): the
   step hook's `forModel` and `forPerson` and the page-answer clip (`cutSnapshot`, which then reads the whole answer)
-  take it, and so does every message of a request `forBackendFromPage` scrubs where it leaves the worker for the
-  backend: a page-started model request, whose messages the page composed, and an extension frame's `extend: "utility"`
+  take it, and so does every string and key of a request `forBackendFromPage` scrubs where it leaves the worker for
+  the backend: a page-started model request, which the page composed, and an extension frame's `extend: "utility"`
   request, which leaves through the same scrub point and takes the same match. A call's arguments there are matched on
   their decoded strings: an object argument's keys and string values, and those of a string argument that parses as
   JSON, take the match on the decoded text and are written back as valid JSON; a string argument that does not parse
