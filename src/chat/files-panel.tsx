@@ -13,7 +13,7 @@
 // show one folder (`cwd`) of the same open directories the tree shows, and a path bar (files-path.tsx) goes to a folder
 // by name.
 import { signal } from "@preact/signals";
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import type { FileListEntry, SessionKey } from "../session/session-host";
 import { parseSessionKey } from "../session/session-host";
@@ -22,6 +22,7 @@ import { IconBack, IconChevron, IconFile, IconForward, IconJumpUp } from "../sid
 import { shortStamp, fullStamp } from "../sidebar/format";
 import { cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
 import { PanelHead } from "../sidebar/panel-head";
+import { fileGoTo, takeFileGoTo } from "../sidebar/transcript/file-goto";
 import type { ChatStore } from "./chat-store";
 import type { PlatformPrefs } from "./platform";
 import { FileRowMenu, FileShowConfirm, fileAction } from "./files-menu";
@@ -277,7 +278,7 @@ export function FilesButton({ store, sessionKey }: { store: ChatStore; sessionKe
 
 /** One row of any file browser: the kind's icon (and a chevron for a folder), the name, the size, the time. `handle`: the
  *  row is a one-file handle folder drawn as its file, and the folder's name follows the file's, dim. */
-function BaseRow({ entry, open, shared, onToggle, notes, parentReadonly, menu, handle }: { entry: FileListEntry; open: boolean; shared: boolean; onToggle: () => void; notes: boolean; parentReadonly: boolean; menu?: ComponentChildren; handle?: string }) {
+function BaseRow({ entry, open, shared, onToggle, notes, parentReadonly, menu, handle, marked }: { marked?: boolean; entry: FileListEntry; open: boolean; shared: boolean; onToggle: () => void; notes: boolean; parentReadonly: boolean; menu?: ComponentChildren; handle?: string }) {
     const dir = entry.kind === "dir";
     const label = rowLabel(entry);
     const body = <>
@@ -292,7 +293,7 @@ function BaseRow({ entry, open, shared, onToggle, notes, parentReadonly, menu, h
     // A folder whose shown name two entries share cannot be opened: the runtime refuses the path rather than guess.
     const row = dir && shared ? <div class="fp-row fp-dir fp-shared" aria-disabled="true" {...cursorTipOn("Two entries share this name")}>{body}</div>
         : dir ? <button class="fp-row fp-dir" aria-expanded={open} onClick={onToggle}>{body}</button>
-        : <div class={`fp-row fp-file${handle != null ? " fp-one" : ""}`}>{body}</div>;
+        : <div class={`fp-row fp-file${handle != null ? " fp-one" : ""}${marked ? " fp-target" : ""}`} tabIndex={marked ? -1 : undefined}>{body}</div>;
     // The menu sits beside the row, never inside it: a folder's row is a button, and a button holds no other.
     return menu ? <div class="fp-row-wrap">{row}{menu}</div> : row;
 }
@@ -302,7 +303,7 @@ export type RowMenuFor = (entry: FileListEntry, stored: string | null, detail: b
 
 /** One open directory's rows, then a "more" row, a loading row or what went wrong. Rows are keyed by position in the
  *  list: two entries may share a shown name. */
-function Level({ dirs, path, onToggle, onMore, notes, readonly = false, menuFor }: { dirs: ReadonlyMap<string, DirState>; path: string; onToggle: (p: string, stored: string | null) => void; onMore: (p: string) => void; notes: boolean; readonly?: boolean; menuFor?: RowMenuFor }) {
+function Level({ dirs, path, onToggle, onMore, notes, readonly = false, menuFor, target }: { target?: string; dirs: ReadonlyMap<string, DirState>; path: string; onToggle: (p: string, stored: string | null) => void; onMore: (p: string) => void; notes: boolean; readonly?: boolean; menuFor?: RowMenuFor }) {
     const d = dirs.get(path);
     if (!d) return null;
     const names = new Map<string, number>();
@@ -325,8 +326,8 @@ function Level({ dirs, path, onToggle, onMore, notes, readonly = false, menuFor 
                 return (
                     <li key={i} role="treeitem" data-path={p} aria-expanded={e.kind === "dir" ? open : undefined}>
                         <BaseRow entry={e} open={open} shared={(names.get(e.name) ?? 0) > 1} onToggle={() => onToggle(p, r.stored)} notes={notes} parentReadonly={readonly}
-                            menu={menuFor?.(e, r.stored, d.detail === true)} />
-                        {open ? <Level dirs={dirs} path={p} onToggle={onToggle} onMore={onMore} notes={notes} readonly={e.readonly} menuFor={menuFor} /> : null}
+                            menu={menuFor?.(e, r.stored, d.detail === true)} marked={target === p} />
+                        {open ? <Level dirs={dirs} path={p} onToggle={onToggle} onMore={onMore} notes={notes} readonly={e.readonly} menuFor={menuFor} target={target} /> : null}
                     </li>
                 );
             })}
@@ -342,14 +343,26 @@ function Level({ dirs, path, onToggle, onMore, notes, readonly = false, menuFor 
 export interface FilesNav { canBack: boolean; canForward: boolean; onBack: () => void; onForward: () => void }
 
 /** The panel's body for one mode: the path bar, then the tree, or the list or grid of `cwd`. */
-function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, editing, thumbs }: {
-    thumbs?: ThumbSource;
+function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, editing, thumbs, target, note }: {
+    thumbs?: ThumbSource; target?: string; note?: string | null;
     dirs: ReadonlyMap<string, DirState>; mode: FilesMode; cwd: string; mount?: string; onMode?: (m: FilesMode) => void; nav?: FilesNav;
     onGo?: (path: string) => Promise<string | null>; onOpen?: (path: string, stored: string | null) => void; onUp?: () => void;
     complete?: (parent: string) => Promise<readonly FileListEntry[] | null>; onPathEnd?: () => void;
     onToggle: (path: string, stored: string | null) => void; onMore: (path: string) => void; menuFor?: RowMenuFor; editing?: string;
 }) {
-    const view = { d: dirs.get(cwd), path: cwd, onOpen: onOpen ?? (() => undefined), onMore, menuFor, thumbs };
+    const view = { d: dirs.get(cwd), path: cwd, onOpen: onOpen ?? (() => undefined), onMore, menuFor, thumbs, target };
+    const body = useRef<HTMLDivElement>(null);
+    const seen = useRef<string | undefined>(undefined);   // state: plumbing (the target already scrolled to and focused)
+    // A "go to" row is brought into view and focused once, when it is first drawn, in whichever view shows it.
+    useEffect(() => {
+        if (target === undefined) { seen.current = undefined; return; }
+        if (seen.current === target) return;
+        const el = body.current?.querySelector<HTMLElement>(".fp-target");
+        if (!el) return;
+        seen.current = target;
+        el.scrollIntoView?.({ block: "nearest" });
+        el.focus?.();
+    });
     return <>
         <PanelHead><div class="fp-headctl">
             <div class="fp-nav" role="group" aria-label="History">
@@ -358,12 +371,12 @@ function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, co
             </div>
             <ModeToggle mode={mode} onMode={onMode} />
         </div></PanelHead>
-        <PathBar cwd={cwd} root={mountLabel(mount)} onGo={onGo} complete={complete} onEnd={onPathEnd} editing={editing} />
+        <PathBar cwd={cwd} root={mountLabel(mount)} onGo={onGo} complete={complete} onEnd={onPathEnd} editing={editing} note={note} />
         {mode !== "tree" && cwd !== "" ? (
             <button class="fp-up" aria-label="Up to the parent folder" {...cursorTipOn("Up to the parent folder")} onClick={onUp}><IconJumpUp /><span>Up</span></button>
         ) : null}
-        <div class="fp-body" data-mode={mode}>
-            {mode === "tree" ? <Level dirs={dirs} path="" onToggle={onToggle} onMore={onMore} notes menuFor={menuFor} />
+        <div class="fp-body" data-mode={mode} ref={body}>
+            {mode === "tree" ? <Level dirs={dirs} path="" onToggle={onToggle} onMore={onMore} notes menuFor={menuFor} target={target} />
                 : mode === "list" ? <ListView {...view} /> : <GridView {...view} />}
         </div>
     </>;
@@ -385,7 +398,11 @@ function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, co
  * @gallery loading {"dirs": {"": {"entries": [], "loading": true}}}
  * @gallery failed {"dirs": {"": {"entries": [], "error": "The runtime is unreachable"}}}
  */
-export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, thumbs }: {
+export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, thumbs, target, note }: {
+    /** the shown path of the row a "go to" asked for: marked, scrolled into view and focused once */
+    target?: string;
+    /** a sentence under the path bar (a "go to" that found no one file to mark), drawn as text */
+    note?: string | null;
     /** where the grid gets its thumbnails; absent, the grid draws icons only */
     thumbs?: ThumbSource;
     dirs: Record<string, Partial<DirState> & { entries: readonly FileListEntry[] }>;
@@ -407,7 +424,7 @@ export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, n
     return (
         <div class="fp" aria-label="Files panel" role="region">
             <FilesBody dirs={map} mode={mode} cwd={cwd} mount={mount} onMode={onMode} nav={nav} onGo={onGo} onOpen={onOpen} onUp={onUp} complete={complete} onPathEnd={onPathEnd}
-                onToggle={onToggle ?? (() => undefined)} onMore={onMore ?? (() => undefined)} menuFor={menuFor} thumbs={thumbs} />
+                onToggle={onToggle ?? (() => undefined)} onMore={onMore ?? (() => undefined)} menuFor={menuFor} thumbs={thumbs} target={target} note={note} />
         </div>
     );
 }
@@ -476,6 +493,23 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
             if (r.ok) (globalThis.requestAnimationFrame ?? setTimeout)(() => [...document.querySelectorAll<HTMLElement>(".fp [data-path]")].find((x) => x.dataset.path === to)?.scrollIntoView?.({ block: "nearest" }));
         });
     };
+    // An edits row asked for a file (file-goto.ts): one `go` to its folder, then mark the one entry that shows that name.
+    const [target, setTarget] = useState<string | undefined>(undefined);   // state: ui (the shown path a "go to" marks; none until one is asked for)
+    const [note, setNote] = useState<string | null>(null);   // state: ui (why a "go to" marked nothing, under the path bar)
+    const hash = parseSessionKey(sessionKey)?.hash ?? sessionKey;
+    useEffect(() => fileGoTo.subscribe(() => {   // runs now (a request made before this panel mounted) and on each request
+        const req = takeFileGoTo(hash);
+        if (!req) return;
+        setTarget(undefined);
+        setNote(null);
+        const parent = parentOf(req.path), name = req.path.slice(parent.length + (parent ? 1 : 0));
+        void go(parent).then((msg) => {
+            if (msg) { setNote(msg); return; }
+            const same = (tree.dirs.value.get(parent)?.entries ?? []).filter((e) => e.name === name);
+            if (same.length === 1) setTarget(req.path);
+            else setNote(same.length ? `Two files share the name ${name}; open the folder to choose.` : `No file named ${name} is listed here.`);
+        });
+    }), [hash, tree]);
     const nav: FilesNav = {
         canBack: hist.back.length > 0, canForward: hist.forward.length > 0,
         onBack: () => step(hist.back[hist.back.length - 1], goBack), onForward: () => step(hist.forward[0], goForward),
@@ -492,7 +526,7 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
     return <>
         <FilesPanelView dirs={Object.fromEntries(tree.dirs.value)} mode={mode} mount={loc.mount} onMode={setFilesMode} nav={nav} cwd={cwd} onGo={go} complete={complete} onPathEnd={() => probe.clear()}
             onOpen={(p, stored) => { tree.open(p, stored); setCwd(p); }} onUp={() => setCwd(parentOf(cwd))}
-            onToggle={onToggle} onMore={(p) => tree.more(p)} menuFor={menuFor} thumbs={tree.thumbs} />
+            onToggle={onToggle} onMore={(p) => tree.more(p)} menuFor={menuFor} thumbs={tree.thumbs} target={target} note={note} />
         <FileShowConfirm />
     </>;
 }

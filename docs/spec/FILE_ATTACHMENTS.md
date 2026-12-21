@@ -1675,17 +1675,17 @@ at cell start against the file at cell end.
 - The extension's chat page draws the row through the transcript's shared step view; a session read through a hub
   has none (the wire strips `edits`).
 
-#### Opening a changed file from its edits row (proposed 2026-12-20, Shane; NOT BUILT)
+#### Opening a changed file from its edits row (proposed 2026-12-20, Shane; slice 1 BUILT 2026-12-21, #2643)
 
 A file name in a step's "edited N files" row ("A cell's edits as diffs", above; the `StepEditsRow` component) opens
 that file in the files panel ("The files panel", above) and shows a read-only preview of the file as it is now. The
 click opens a VIEW only: it reads, it never writes, and it starts no download, no reveal and nothing on the host.
 
-**What exists today** (main at 56e957c3; Chat Page's reading, 2026-12-20):
+**What exists today** (Chat Page's reading, 2026-12-20, updated by slice 1):
 
-- No route or message opens the files panel at a path. `setFilesOpen(true)` (files-panel.tsx) opens the panel; where
-  it points is `FilesPanel`'s local state (`loc`), moved only by its own `go(path)` (`tree.reveal`, then the view's
-  folder, then scroll into view in the tree).
+- Slice 1 (#2643) opens the files panel at a path through a one-shot signal, `fileGoTo` (file-goto.ts), set by the
+  edits row's gesture and taken by the `FilesPanel` of the same session, which answers it with its own `go(path)` on
+  the file's folder and marks the file's row. No message, command or address carries it: it lives in the page.
 - No command reads a file's bytes for the panel (files-views.tsx's header says so; grid thumbnails wait on the same
   command, "The files panel", above). A preview is a new runtime command and a new component, not a reuse.
 - The files panel lives only in the chat page's Dock (`dock.tsx`, panel id `files`). The DevTools panel's transcript
@@ -1754,9 +1754,9 @@ message or by a forged sender; a hidden file's bytes are never read by a preview
 the preview's text meets the secret mask; `max` past the runtime's bound reads the bound; the hub path refuses; the
 gesture on a name in a step that a page sent (no `edits`, stripped at admission) has nothing to open.
 
-**Slices.** (1) the "go to" signal and the gesture, with no preview (the panel at the file's row); (2) the preview
-command and component, with its red-team rows; (3) Download, after its plan is read; (4) Open in Finder, after its
-red-team pass.
+**Slices.** (1) the "go to" signal and the gesture, with no preview (the panel at the file's row; BUILT, #2643);
+(2) the preview command and component, with its red-team rows; (3) Download, after its plan is read; (4) Open in
+Finder, after its red-team pass.
 
 **Open question: the DevTools panel and the overlay sidebar.** (a) The gesture opens the chat page's view of the same
 session at that file, in a new extension tab. (b) It does nothing beyond the tip, which names where the file can be

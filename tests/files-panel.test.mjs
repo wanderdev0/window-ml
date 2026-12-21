@@ -47,6 +47,7 @@ async function setup(tree, pageSize, rt = runtime) {
     await flush();
     store.open(KEY);
     await flush();
+    if (root) render(null, root);   // the last test's panel, which would otherwise still answer a "go to"
     root = document.createElement("div");
     document.body.innerHTML = "";
     document.body.appendChild(root);
@@ -844,4 +845,90 @@ test("in the tree, Back opens the way to its folder again after a collapse", asy
     await click(navBtn("Back"));
     await flush(10);
     assert.ok(rowOf("deep.txt"), "Back opened the way to attached/sub/ again");
+});
+
+// --- an edits row's "go to": the panel opens the file's folder and marks the file ---
+
+const GOTO_TREE = [dir("agent", [dir("a", [dir("b", [file("c.csv"), file("twin"), file("twin")])]), file("top.txt")])];
+const goToSignal = async () => await import("../src/sidebar/transcript/file-goto.ts");
+const marked = () => [...root.querySelectorAll(".fp-target")];
+const sayings = () => root.querySelector(".fp-path-err")?.textContent;
+
+test("a request for a file opens its folder and marks that row, scrolled into view and focused, in the tree", async () => {
+    const { requestFileGoTo, fileGoTo } = await goToSignal();
+    await setup(GOTO_TREE);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/a/b/c.csv");
+    await until(() => marked().length > 0);
+    assert.deepEqual(listed().slice(0, 4), ["", "agent", "agent/a", "agent/a/b"]);
+    assert.equal(marked().length, 1);
+    assert.equal(marked()[0].querySelector(".fp-name").textContent, "c.csv");
+    await until(() => document.activeElement === marked()[0], 100);
+    assert.equal(document.activeElement, marked()[0], "focused once it is drawn");
+    assert.equal(fileGoTo.value, null, "taken");
+    assert.equal(sayings(), undefined);
+});
+
+test("in the list the folder becomes the view's and the row is marked", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    filesMode.value = "list";
+    await setup(GOTO_TREE);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/a/b/c.csv");
+    await until(() => marked().length > 0);
+    assert.equal(root.querySelector(".fp-crumb[aria-current=location]")?.textContent, "b");
+    assert.equal(marked()[0].querySelector(".fp-name").textContent, "c.csv");
+});
+
+test("in the grid the tile is marked", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    filesMode.value = "grid";
+    await setup(GOTO_TREE);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/a/b/c.csv");
+    await until(() => marked().length > 0);
+    assert.equal(marked()[0].querySelector(".fp-name").textContent, "c.csv");
+});
+
+test("a name the folder does not list marks nothing and says so, as text", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    await setup(GOTO_TREE);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/a/b/<b>gone.csv");
+    await until(() => sayings());
+    assert.equal(sayings(), "No file named <b>gone.csv is listed here.");
+    assert.equal(root.querySelector(".fp-path-err b"), null, "drawn as text, never as markup");
+    assert.equal(marked().length, 0);
+});
+
+test("a name two entries share marks nothing and says so", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    await setup(GOTO_TREE);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/a/b/twin");
+    await until(() => sayings());
+    assert.equal(sayings(), "Two files share the name twin; open the folder to choose.");
+    assert.equal(marked().length, 0);
+});
+
+test("a folder that cannot be opened shows go's own message and marks nothing", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    await setup(GOTO_TREE);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "nowhere/x.csv");
+    await until(() => sayings());
+    assert.ok(sayings(), "a message under the path bar");
+    assert.equal(marked().length, 0);
+});
+
+test("a request for another session's hash is not taken by this panel", async () => {
+    const { requestFileGoTo, fileGoTo } = await goToSignal();
+    await setup(GOTO_TREE);
+    await mountPanel();
+    requestFileGoTo("zzzz9999", "agent/a/b/c.csv");
+    await flush(); await frame();
+    assert.equal(fileGoTo.value?.hash, "zzzz9999", "left for its own panel");
+    assert.equal(marked().length, 0);
+    assert.deepEqual(listed(), [""], "nothing was opened for it");
+    fileGoTo.value = null;
 });
