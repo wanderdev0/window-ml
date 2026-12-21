@@ -98,7 +98,7 @@ view froze on its first lines while a "[+N chars]" count ticked up beside it.
 (src/sidebar/transcript/render-panel.tsx) — a future code-ish tool (a `bash_exec`, say) wraps its own sections in it and
 inherits everything: a height cap (Settings → Appearance, per-cell drag-to-resize), scrolling, **tail-follow**
 (new output scrolls into view only while you're parked at the bottom; scroll up and it holds; a find reveal's own scroll event never re-arms
-following (`judgeScroll`, measured by `tests/output-cell.test.mjs:72`); only the reader returning to the bottom does), an output complete at its first draw opens at its TOP (`firstDrawFollow`: tail-follow arms then only if it fits, or when the caller marks the cell `live`), and an in-cell
+following (`judgeScroll`, measured by `tests/output-cell.test.mjs:72`); only the reader returning to the bottom does), an output complete at its first draw opens at its TOP (`firstDrawFollow`: tail-follow arms then only if it fits, or when the caller marks the cell `tail`; the tail cells are still-streaming output, the housekeeping and execution logs, and a python traceback, whose exception is its last line), and an in-cell
 **Ctrl+F find** (substring only — no regex — with a case toggle, match count, ↑/↓ navigation, painted via the
 CSS Custom Highlight API so the syntax highlighting underneath is untouched). `exec`'s Out is a rendered cell
 too (console / value / error sections), matching python's instead of a raw blob.
