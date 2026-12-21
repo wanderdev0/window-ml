@@ -23,6 +23,7 @@ import { fetchUrlFor } from "./sw-fetch-url";
 import { fetchKey } from "../fetch-canon";
 import { recordRunLog } from "./sw-run-log";
 import type { FetchResult, WireRealm } from "../contract";
+import { TASK_NOT_RUNNING, taskCallEnded } from "./sw-tasks";
 
 /** The longest URL `ml.fetch` takes from a cell. */
 export const CELL_FETCH_URL_MAX = 4096;
@@ -153,6 +154,8 @@ export async function fetchCall(ctx: FetchCallCtx, args: readonly unknown[]): Pr
     // judged by the same narrow rule alone (`hops`): no same-site pass. An uncovered target is refused, not asked: the
     // error names it, and the code asks for it by calling ml.fetch on it.
     const covered = (u: string, as?: string): boolean => (askedNow && u === url) || cellFetchCovered(ctx.runId, u, as ?? (u === url ? spelled : undefined));
+    // Its task ended or was cancelled while the call was judged: no request is made.
+    if (ctx.task && taskCallEnded(ctx.runId, ctx.task.id)) throw new WireError("Denied", TASK_NOT_RUNNING);
     const r = await fetchUrlFor({ url, format }, { untrusted: true, disclose: false, consented: covered, takeCred: () => false, hops: covered, onlyAsked: true });
     if (r.refusedHop) {
         const to = JSON.stringify(r.refusedHop.slice(0, 200));

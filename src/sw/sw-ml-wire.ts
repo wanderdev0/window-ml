@@ -28,6 +28,7 @@ import { dynamicMemberFor, DYNAMIC_MEMBER } from "./sw-ml-dynamic";
 import { getConfig } from "./sw-llm";
 import { isOffscreenSender } from "./sw-offscreen";
 import { serveWireCall, wirePointer, WireError, wireClient, deliverIfOpen, fakeKeyOf, type WireMember, type WireClient, type WireFrom, type WireArgsMeter, type CallTask } from "./ml-wire-serve";
+import { TASK_NOT_RUNNING, taskCallEnded } from "./sw-tasks";
 
 /** The largest value a call answers in full, as JSON characters; past it, a pointer read answers its pointer instead.
  *  One megabyte: chrome serialises each message as JSON, and a cell awaiting more than this wants a pipe, not the bytes. */
@@ -205,6 +206,11 @@ export function onMlCall(message: Partial<MlWireRequest>, sender: chrome.runtime
     // An unknown handle and a wrong sender read the same, so neither tells a caller which handles exist.
     if (!client || !senderIs(client.from, sender)) {
         sendResponse({ seq, error: { code: "Refused", message: "this sender cannot call ml over the wire" } });
+        return true;
+    }
+    // A task that is not running, or whose end is decided, has every call refused, a policy's allow included (ASYNC_CALLS.md).
+    if (task && (!client.run || taskCallEnded(client.run, task.id))) {
+        sendResponse({ seq, error: { code: "Denied", message: TASK_NOT_RUNNING } });
         return true;
     }
     // WHAT CODE IS SERVED IS FAKED (ruling 133): the members that answer what the worker holds, and every answer as it
