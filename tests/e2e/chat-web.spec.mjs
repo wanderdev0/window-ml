@@ -5823,6 +5823,204 @@ test("a detached task's waiting card is not folded away inside the next session 
     await page.close();
 });
 
+// --- a detached task's deck replaces a card the way a stack does: the outgoing card slides away over the incoming one, already in place (docs/dev/chat-page.md, "The task-ask deck's motion") ---
+// The shown card is replaced (answered with another waiting, or moved off with the arrows): the OUTGOING card stays on as an overlay,
+// slides sideways and fades over about 200 ms, and is removed when its own animation ends; the incoming card is in place from the first
+// frame (no fade, no slide), its Approve button never moves, and the deck's height eases between the two cards' heights. Read by
+// SEEKING the animations to eleven points, never by counting drawn frames.
+
+/** The deck's pre-state for a replacement: asks 1..n waiting, the first shown, the entry animation over and the hold over. */
+async function stackedDeck(page, n, cells = {}) {
+    await raiseDeckAsk(page, 1, "t1", cells[1] ?? {});
+    for (let i = 2; i <= n; i++) await raiseDeckAsk(page, i, `t${i}`, cells[i] ?? {});
+    await expect(page.locator(".task-ask-deck-count")).toHaveText(`1 of ${n}`);
+    const card = await stillDeck(page);
+    await page.waitForTimeout(450);   // the deck's hold on its answers
+    await card.scrollIntoViewIfNeeded();
+}
+/** Run `action` (source text, evaluated in the page), find the outgoing card's overlay two frames later, and seek every finite animation in the deck to eleven points. */
+function seekReplacement(page, action) {
+    return page.evaluate(async (action) => {
+        const num = (v) => Number(v);
+        const rect = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
+        eval(action);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const deck = document.querySelector(".task-ask-deck");
+        const ghosts = deck ? [...deck.querySelectorAll(".task-ask-ghost")] : [];
+        if (ghosts.length !== 1) return { ghosts: ghosts.length };
+        const ghost = ghosts[0];
+        const anims = deck.getAnimations({ subtree: true }).filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime));
+        const total = Math.max(0, ...anims.map((a) => a.effect.getComputedTiming().endTime));
+        const own = ghost.getAnimations().map((a) => a.effect.getComputedTiming().endTime);
+        for (const a of anims) a.pause();
+        const points = [];
+        for (const f of [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]) {
+            for (const a of anims) a.currentTime = f * total;
+            const card = deck.querySelector(".task-ask-card");
+            points.push({
+                f, x: new DOMMatrix(getComputedStyle(ghost).transform).m41, opacity: num(getComputedStyle(ghost).opacity), deckH: deck.getBoundingClientRect().height,
+                yes: rect(card?.querySelector(".appr-btn.yes")), cardTop: rect(card)?.y, cardOpacity: card ? num(getComputedStyle(card).opacity) : null,
+            });
+        }
+        const card = deck.querySelector(".task-ask-card");
+        const info = {
+            ghosts: 1, total, own, points, ghostW: ghost.getBoundingClientRect().width, inert: ghost.inert, ariaHidden: ghost.getAttribute("aria-hidden"),
+            cardAnims: card ? card.getAnimations().length : -1,
+        };
+        for (const a of anims) a.play();
+        return info;
+    }, action);
+}
+const monotone = (xs, dir, slack, what) => { for (let i = 1; i < xs.length; i++) expect(dir * (xs[i] - xs[i - 1]), `${what} moves one way only (point ${i})`).toBeGreaterThanOrEqual(-slack); };
+const NEXT_IN_PAGE = `document.querySelector(".task-ask-deck-next").click()`;
+const PREV_IN_PAGE = `document.querySelector(".task-ask-deck-prev").click()`;
+
+for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
+    test(`a detached task's answered card at ${name} slides out to the left and fades over the next card, then is removed`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 2);
+        const s = await seekReplacement(page, DENY_IN_PAGE);
+        expect(s.ghosts, "one outgoing card is mounted as an overlay two frames after the answer").toBe(1);
+        expect(s.inert, "inert").toBe(true);
+        expect(s.ariaHidden, "hidden from assistive technology").toBe("true");
+        expect(s.total, "its length").toBeGreaterThanOrEqual(150);
+        expect(s.total, "its length").toBeLessThanOrEqual(260);
+        expect(s.own.length, "the overlay runs its own animation").toBeGreaterThan(0);
+        expect(Math.abs(s.points[0].x), "it starts where the card was").toBeLessThanOrEqual(1);
+        expect(s.points[0].opacity, "fully visible at first").toBeGreaterThan(0.95);
+        expect(s.points.at(-1).x, "it ends well out to the left").toBeLessThan(-s.ghostW * 0.5);
+        expect(s.points.at(-1).opacity, "and faded").toBeLessThan(0.1);
+        monotone(s.points.map((p) => p.x), -1, 0.5, "its x");
+        monotone(s.points.map((p) => p.opacity), -1, 0.01, "its opacity");
+        expect(s.points[Math.floor(s.points.length / 2)].x, "it is part-way at the middle").toBeLessThan(-2);
+        expect(s.cardAnims, "the incoming card runs no animation: it is already in place").toBe(0);
+        expect(s.points.every((p) => p.cardOpacity === 1), "the incoming card is never faded").toBe(true);
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        await expect(page.locator(".task-ask-deck .task-ask-card")).toHaveCount(1);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's incoming card at ${name} keeps its Approve button in place before, during and after the outgoing overlay`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 2);
+        const s = await seekReplacement(page, DENY_IN_PAGE);
+        expect(s.ghosts, "an overlay was drawn").toBe(1);
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        await expect.poll(() => page.locator(".task-ask-card").evaluate((el) => el.getAnimations().length)).toBe(0);
+        const after = await page.locator(".task-ask-card .appr-btn.yes").boundingBox();
+        for (const p of s.points) {
+            expect(Math.abs(p.yes.x - after.x), `Approve x at f=${p.f}`).toBeLessThanOrEqual(1);
+            expect(Math.abs(p.yes.y - after.y), `Approve y at f=${p.f}`).toBeLessThanOrEqual(1);
+            expect(Math.abs(p.yes.w - after.width), `Approve width at f=${p.f}`).toBeLessThanOrEqual(1);
+            expect(Math.abs(p.yes.h - after.height), `Approve height at f=${p.f}`).toBeLessThanOrEqual(1);
+        }
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's arrows at ${name}: next slides the outgoing card to the left, previous slides it to the right`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 2);
+        const fwd = await seekReplacement(page, NEXT_IN_PAGE);
+        expect(fwd.ghosts, "next draws an outgoing overlay").toBe(1);
+        expect(fwd.points.at(-1).x, "next: out to the left").toBeLessThan(-fwd.ghostW * 0.5);
+        monotone(fwd.points.map((p) => p.x), -1, 0.5, "next: its x");
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        await expect(page.locator(".task-ask-deck-count")).toHaveText("2 of 2");
+        const back = await seekReplacement(page, PREV_IN_PAGE);
+        expect(back.ghosts, "previous draws an outgoing overlay").toBe(1);
+        expect(back.points.at(-1).x, "previous: out to the right").toBeGreaterThan(back.ghostW * 0.5);
+        monotone(back.points.map((p) => p.x), 1, 0.5, "previous: its x");
+        monotone(back.points.map((p) => p.opacity), -1, 0.01, "previous: its opacity");
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's deck at ${name} eases its height between two cards of different height, with no single jump`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        const call = "ml.sh.run(['git', 'status'])";
+        const code = ["import os", "a = 1", "b = 2", `r = await ${call}`, "c = 3", "d = 4", "print(r)"].join("\n");
+        // Ask 1 has no site (no excerpt: short); ask 2 draws the cell's excerpt (tall).
+        await stackedDeck(page, 2, { 1: { code }, 2: { site: { line: 4, col: 10, endLine: 4, endCol: 10 + call.length } } });
+        await expect(page.locator(".task-ask-excerpt")).toHaveCount(0);
+        const short = await page.locator(".task-ask-deck").evaluate((el) => el.getBoundingClientRect().height);
+        const up = await seekReplacement(page, NEXT_IN_PAGE);
+        expect(up.ghosts, "an overlay was drawn").toBe(1);
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        const tall = await page.locator(".task-ask-deck").evaluate((el) => el.getBoundingClientRect().height);
+        expect(tall - short, "the second card is taller").toBeGreaterThan(40);
+        const heights = up.points.map((p) => p.deckH);
+        expect(Math.abs(heights[0] - short), "it starts at the first card's height").toBeLessThanOrEqual(2);
+        expect(Math.abs(heights.at(-1) - tall), "and ends at the second's").toBeLessThanOrEqual(2);
+        monotone(heights, 1, 0.5, "the deck's height growing");
+        for (let i = 1; i < heights.length; i++) expect(heights[i] - heights[i - 1], `no step of the growth is a jump (point ${i})`).toBeLessThanOrEqual((tall - short) * 0.3);
+        await expect.poll(() => page.locator(".task-ask-card").evaluate((el) => el.getAnimations().length)).toBe(0);
+        await page.waitForTimeout(100);
+        const down = await seekReplacement(page, PREV_IN_PAGE);
+        expect(down.ghosts, "an overlay was drawn going back").toBe(1);
+        const dh = down.points.map((p) => p.deckH);
+        expect(Math.abs(dh[0] - tall), "back: it starts at the taller card's height").toBeLessThanOrEqual(2);
+        expect(Math.abs(dh.at(-1) - short), "back: and ends at the shorter's").toBeLessThanOrEqual(2);
+        monotone(dh, -1, 0.5, "the deck's height shrinking");
+        for (let i = 1; i < dh.length; i++) expect(dh[i - 1] - dh[i], `no step of the shrink is a jump (point ${i})`).toBeLessThanOrEqual((tall - short) * 0.3);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's deck at ${name} keeps at most one outgoing card when swapped twice in quick succession`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 3);
+        const seen = await page.evaluate(async ([next]) => {
+            const counts = [];
+            const count = () => document.querySelectorAll(".task-ask-ghost").length;
+            eval(next);
+            await new Promise((r) => requestAnimationFrame(r));
+            counts.push(count());
+            eval(next);   // the second swap lands while the first slide is still running
+            for (let i = 0; i < 40; i++) { await new Promise((r) => requestAnimationFrame(r)); counts.push(count()); }
+            return { counts, count: document.querySelector(".task-ask-deck-count")?.textContent };
+        }, [NEXT_IN_PAGE]);
+        expect(seen.count, "both moves happened").toBe("3 of 3");
+        expect(Math.max(...seen.counts), "an outgoing card was drawn").toBe(1);
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+}
+
+test("a detached task's deck under reduced motion swaps cards at once: no overlay and no running animation, for an answer and for the arrows", async () => {
+    const { page, errors } = await open(PHONE, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await stackedDeck(page, 3);
+    await page.evaluate(() => {
+        const rows = (window.__swapRows = []);
+        window.__swapStop = false;
+        const tick = () => {
+            const deck = document.querySelector(".task-ask-deck");
+            rows.push({ ghosts: document.querySelectorAll(".task-ask-ghost").length, anims: deck ? deck.getAnimations({ subtree: true }).filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime)).length : 0 });
+            if (!window.__swapStop) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+    });
+    await page.evaluate(NEXT_IN_PAGE);
+    await expect(page.locator(".task-ask-deck-count")).toHaveText("2 of 3");
+    await page.evaluate(PREV_IN_PAGE);
+    await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 3");
+    await page.waitForTimeout(450);
+    await page.evaluate(DENY_IN_PAGE);
+    await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+    await page.waitForTimeout(450);
+    const rows = await page.evaluate(() => { window.__swapStop = true; return window.__swapRows; });
+    expect(rows.length, "frames were recorded").toBeGreaterThan(10);
+    expect(rows.filter((r) => r.ghosts > 0).length, "frames with an outgoing overlay").toBe(0);
+    expect(rows.filter((r) => r.anims > 0).length, "frames with a finite animation inside the deck").toBe(0);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
 // --- a python_exec step's "edited N files" row on the chat page (FILE_ATTACHMENTS.md, "A cell's edits as diffs") ---
 // The chat page renders the transcript through the panel's own step view (DetailView → ToolStep → StepEditsRow), so a step
 // carrying `edits` draws the row here as in the sidebar. The fake host hands the store what a LOCAL reader gets, `edits`
