@@ -620,7 +620,8 @@ function scrubDecoded(v: unknown, scrub: (t: string) => string): unknown {
     }
     if (!v || typeof v !== "object") return v;
     let changed = false;
-    const out: Record<string, unknown> = {};
+    // No prototype: an own `__proto__` key is set as a key, not as the prototype.
+    const out: Record<string, unknown> = Object.create(null);
     for (const [k, x] of Object.entries(v)) {
         const k2 = scrub(k), x2 = scrubDecoded(x, scrub);
         if (k2 !== k || x2 !== x) changed = true;
