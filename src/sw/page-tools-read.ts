@@ -12,7 +12,12 @@ import { tabCovered, urlCovered } from "./sw-privacy";
 import { recordRunLog } from "./sw-run-log";
 
 /** The tools a page offered a run, and the origin of the document that offered them. */
-export interface PageTools { origin: string; tools: Record<string, unknown>[] }
+export interface PageTools {
+    origin: string;
+    tools: Record<string, unknown>[];
+    /** The id the content script minted for the offer it accepted (slice D): a call reaches the page only while the content script's own offer still has it. Never sent to the main world, the model or an export. */
+    offerId?: string;
+}
 
 /** The fields of an offered tool a run keeps; `requiresApproval` and anything else the page sent is dropped. */
 const HELD = ["name", "description", "parameters", "summary", "capabilities"] as const;

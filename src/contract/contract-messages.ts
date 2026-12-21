@@ -387,6 +387,10 @@ export interface RunToolInPagePayload {
      *  the target). A non-null error means the action can only fail → the background SKIPS the human gate
      *  and returns it. The tool's run() never fires; the precheck must not mutate the DOM. */
     precheck?: boolean;
+    /** A call to a tool the page offered (`ml.offerTools`, slice D): the main world looks the name up in the last accepted offer ONLY, never in the run's toolset or a builtin. */
+    offered?: true;
+    /** With `offered`: the offer id the run read at its assembly. The content script forwards the call only while its own offer has this id, and never passes it to the main world. */
+    offerId?: string;
 }
 
 /** The result of a delegated tool call, crossing back from the page to the background. Only the
