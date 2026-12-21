@@ -140,26 +140,27 @@ const outcome = (/** @type {string[]} */ call, /** @type {string} */ got) => [
     '    print("CELL-DENIED", str(e)[:300].replace("\\n", " "))',
 ];
 // The wait is past the turn on purpose. The cell detaches after its 1 s lease and the turn ends at once; a call raised
-// BEFORE the detach is its step's ask, which ends with the turn (F0, S1). Only a call raised after the detach is the
-// task's ask, the one a card shows and a policy can settle.
+// after the detach is the task's ask, the one a card shows and a policy can settle. A call raised BEFORE the detach and
+// still waiting moves to the task's asks at the detach (F0; ASYNC_CALLS.md, "What a detached cell can still ask for", (A)).
 /** A cell that fetches the other site after its turn has ended. */
 const fetchCell = (/** @type {any} */ site) => ["import asyncio", "await asyncio.sleep(4)", ...outcome([`    r = ml.fetch(${JSON.stringify(OTHER(site))})`], '"Another domain"')].join("\n");
 /** A cell that fetches the other site at once, before its detach. */
 const fetchNowCell = (/** @type {any} */ site) => outcome([`    r = ml.fetch(${JSON.stringify(OTHER(site))})`], '"Another domain"').join("\n");
 
-test("F0 (a stated limit): an ml.fetch raised before the cell's detach is its step's ask, denied at the turn's end; no card, and a policy added after settles nothing", async () => {
+test("F0: an ml.fetch raised before the cell's detach moves to the task's asks; its card shows, and a policy added after settles it", async () => {
     test.skip(!HAS_PYODIDE, "needs the bundled Pyodide (npm run fetch-pyodide)");
     test.setTimeout(180_000);
     const run = await detachedRun({ code: fetchNowCell });
     try {
-        await expect.poll(() => sentToModel(run.fake), { timeout: 60_000, message: "the cell read the turn's end" }).toContain("CELL-DENIED");
-        expect(sentToModel(run.fake)).toContain("was not approved (the run's turn ended before anyone answered)");
+        await waitForCard(run.sidebar);
+        expect(sentToModel(run.fake), "the turn's end refused nothing").not.toContain("the run's turn ended before anyone answered");
         await addPolicy(run.ext, { consumer: "fetch", effect: "allow", source: `(c) => c.url.startsWith(${JSON.stringify(run.site.crossOrigin + "/")})`, label: "fetch the other page" });
-        await new Promise((r) => setTimeout(r, 1500));
-        expect(sentToModel(run.fake), "nothing ran the fetch after the policy").not.toContain("CELL-GOT");
-        await expect(run.sidebar.locator(".task-ask-deck .task-ask-card"), "a step's ask never reaches the deck").toHaveCount(0);
+        await deckIsClear(run.sidebar);
+        await expect.poll(() => sentToModel(run.fake), { timeout: 60_000, message: "the moved ask's fetch ran and the cell read its result" }).toContain("CELL-GOT True");
         const { taskAsks } = await exportsOf(run.page, run.sidebar);
-        expect(taskAsks.filter((a) => a.kind === "fetch"), "no task ask").toEqual([]);
+        const ask = taskAsks.find((a) => a.kind === "fetch");
+        expect(ask, JSON.stringify(taskAsks)).toBeTruthy();
+        expect([ask.state, ask.by]).toEqual(["allowed", { policy: "fetch the other page" }]);
     } finally { await run.stop(); }
 });
 
@@ -233,7 +234,9 @@ const shCell = (/** @type {boolean} */ late) => () => [...(late ? ["import async
 test.describe("ml.sh on a real host", () => {
     test.skip(!BIN, "needs wmlhost: no built binary (`cargo build --release` in a window-ml-host checkout beside this one, or set E2E_WMLHOST)");
 
-    test("S1 (a stated limit): an ml.sh raised before the cell's detach is its step's ask, denied at the turn's end, and never a card", async () => {
+    // A Python cell's ml.sh ask raised before its detach now moves to the task's asks at the detach (ASYNC_CALLS.md, (A)),
+    // so this limit no longer holds. Plan (B) rewrites S1-S3; until it lands, S1 is parked rather than asserting the old limit.
+    test.fixme("S1 (a stated limit, superseded by (A); (B) rewrites it): an ml.sh raised before the cell's detach is its step's ask, denied at the turn's end, and never a card", async () => {
         test.skip(!HAS_PYODIDE, "needs the bundled Pyodide (npm run fetch-pyodide)");
         test.setTimeout(180_000);
         const run = await detachedRun({ code: shCell(false), sh: true });

@@ -16,6 +16,7 @@ import { signal } from "@preact/signals";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import type { FileListEntry, SessionKey } from "../session/session-host";
+import { parseSessionKey } from "../session/session-host";
 import { formatBytes } from "../resource/resource-model";
 import { IconBack, IconChevron, IconFile, IconForward, IconJumpUp } from "../sidebar/icons";
 import { shortStamp, fullStamp } from "../sidebar/format";
@@ -27,6 +28,7 @@ import { FileRowMenu, FileShowConfirm, fileAction } from "./files-menu";
 import { rowLabel, rowOf, IconFolder, truncated, RowNotes, join, storedOf } from "./files-rows";
 import { startHistory, visit, replaceAt, goBack, goForward } from "./files-history";
 import { PathBar, noSuchFolder, parsePath } from "./files-path";
+import { ThumbLoader, listedFiles, type ThumbSource } from "./files-thumbs";
 import { GridView, ListView, ModeToggle, FILES_MODES, type FilesMode } from "./files-views";
 
 /** The preference key the panel's open state is remembered under, on this device. */
@@ -83,13 +85,39 @@ export class FilesTree {
     readonly dirs = signal<ReadonlyMap<string, DirState>>(new Map());
     private readonly gens = new Map<string, number>();
 
+    /** The grid's thumbnails of this session's files: asked lazily for the entries of the open folders, held while their folder
+     *  is open, and dropped with this tree (the session or the runtime changed). */
+    readonly thumbs: ThumbLoader;
+
     /** @param mount the mount listed (absent: the `/files/` shelf) */
-    constructor(private readonly store: ChatStore, readonly key: SessionKey, readonly mount?: string) {}
+    constructor(private readonly store: ChatStore, readonly key: SessionKey, readonly mount?: string) {
+        const id = parseSessionKey(key);
+        this.thumbs = new ThumbLoader({
+            lane: id?.runtime ?? key,
+            // `files.thumbnail` draws the `/files/` shelf only
+            capable: () => !mount && !!id && store.runtime(id.runtime)?.capabilities.fileThumbnails === true,
+            listed: (p) => this.entryAt(p),
+            ask: (p) => store.fileThumbnail(key, p),
+        });
+    }
+
+    /** The file the CURRENT listing of an open folder shows at a shown path (a handle folder's one file included), or undefined. */
+    entryAt(path: string): FileListEntry | undefined {
+        const parent = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+        const grand = parent.slice(0, Math.max(0, parent.lastIndexOf("/")));
+        for (const dir of parent === "" ? [""] : [parent, grand]) {
+            const d = this.dirs.value.get(dir);
+            const e = d && listedFiles(dir, d.entries).get(path);
+            if (e) return e;
+        }
+        return undefined;
+    }
 
     private set(path: string, state: DirState | null): void {
         const next = new Map(this.dirs.value);
         if (state) next.set(path, state); else next.delete(path);
         this.dirs.value = next;
+        if (state) this.thumbs.reconcile(path, state.entries); else this.thumbs.dropFolder(path);
     }
 
     /** Open a directory and ask for its first page. Already open: nothing.
@@ -104,8 +132,10 @@ export class FilesTree {
     close(path: string): void {
         if (path === "") return;
         const next = new Map(this.dirs.value);
-        for (const p of [...next.keys()]) if (p === path || p.startsWith(`${path}/`)) { next.delete(p); this.gens.delete(p); }
+        const gone: string[] = [];
+        for (const p of [...next.keys()]) if (p === path || p.startsWith(`${path}/`)) { next.delete(p); this.gens.delete(p); gone.push(p); }
         this.dirs.value = next;
+        for (const p of gone) this.thumbs.dropFolder(p);
     }
 
     toggle(path: string, stored: string | null = null): void {
@@ -135,7 +165,7 @@ export class FilesTree {
     private readonly pageSize = new Map<string, number>();
 
     /** Let go of every open directory, and of any request still out. */
-    clear(): void { this.dirs.value = new Map(); }
+    clear(): void { this.dirs.value = new Map(); this.thumbs.clear(); }
 
     /** The state of `path` once it is not loading; undefined if it is not open (it was closed meanwhile). */
     private settled(path: string): Promise<DirState | undefined> {
@@ -312,13 +342,14 @@ function Level({ dirs, path, onToggle, onMore, notes, readonly = false, menuFor 
 export interface FilesNav { canBack: boolean; canForward: boolean; onBack: () => void; onForward: () => void }
 
 /** The panel's body for one mode: the path bar, then the tree, or the list or grid of `cwd`. */
-function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, editing }: {
+function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, editing, thumbs }: {
+    thumbs?: ThumbSource;
     dirs: ReadonlyMap<string, DirState>; mode: FilesMode; cwd: string; mount?: string; onMode?: (m: FilesMode) => void; nav?: FilesNav;
     onGo?: (path: string) => Promise<string | null>; onOpen?: (path: string, stored: string | null) => void; onUp?: () => void;
     complete?: (parent: string) => Promise<readonly FileListEntry[] | null>; onPathEnd?: () => void;
     onToggle: (path: string, stored: string | null) => void; onMore: (path: string) => void; menuFor?: RowMenuFor; editing?: string;
 }) {
-    const view = { d: dirs.get(cwd), path: cwd, onOpen: onOpen ?? (() => undefined), onMore, menuFor };
+    const view = { d: dirs.get(cwd), path: cwd, onOpen: onOpen ?? (() => undefined), onMore, menuFor, thumbs };
     return <>
         <PanelHead><div class="fp-headctl">
             <div class="fp-nav" role="group" aria-label="History">
@@ -354,7 +385,9 @@ function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, co
  * @gallery loading {"dirs": {"": {"entries": [], "loading": true}}}
  * @gallery failed {"dirs": {"": {"entries": [], "error": "The runtime is unreachable"}}}
  */
-export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor }: {
+export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, thumbs }: {
+    /** where the grid gets its thumbnails; absent, the grid draws icons only */
+    thumbs?: ThumbSource;
     dirs: Record<string, Partial<DirState> & { entries: readonly FileListEntry[] }>;
     /** the view; the tree when absent */
     mode?: FilesMode; onMode?: (m: FilesMode) => void;
@@ -374,7 +407,7 @@ export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, n
     return (
         <div class="fp" aria-label="Files panel" role="region">
             <FilesBody dirs={map} mode={mode} cwd={cwd} mount={mount} onMode={onMode} nav={nav} onGo={onGo} onOpen={onOpen} onUp={onUp} complete={complete} onPathEnd={onPathEnd}
-                onToggle={onToggle ?? (() => undefined)} onMore={onMore ?? (() => undefined)} menuFor={menuFor} />
+                onToggle={onToggle ?? (() => undefined)} onMore={onMore ?? (() => undefined)} menuFor={menuFor} thumbs={thumbs} />
         </div>
     );
 }
@@ -459,7 +492,7 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
     return <>
         <FilesPanelView dirs={Object.fromEntries(tree.dirs.value)} mode={mode} mount={loc.mount} onMode={setFilesMode} nav={nav} cwd={cwd} onGo={go} complete={complete} onPathEnd={() => probe.clear()}
             onOpen={(p, stored) => { tree.open(p, stored); setCwd(p); }} onUp={() => setCwd(parentOf(cwd))}
-            onToggle={onToggle} onMore={(p) => tree.more(p)} menuFor={menuFor} />
+            onToggle={onToggle} onMore={(p) => tree.more(p)} menuFor={menuFor} thumbs={tree.thumbs} />
         <FileShowConfirm />
     </>;
 }

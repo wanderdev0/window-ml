@@ -121,18 +121,28 @@ export function resolveApproval(key: string, decision: ApprovalDecision): boolea
  */
 export function rejudgePending(): number {
     let n = 0;
-    for (const [key, { descriptor: d }] of [...pendingApprovals]) {
-        // Facts without resolved effects are left to the person: a person's `allow` that never reads `c.effects` would
-        // otherwise answer a call whose effects nobody resolved, the case the built-in default sends to a card.
-        if ((d.consumer !== "fetch" && d.consumer !== "sh" && d.consumer !== "setting") || !d.facts || d.facts.effects === undefined) continue;
-        // A guarded setting always asks the person, in both directions (MODEL_SETTINGS.md): no policy answers its card.
-        if (d.consumer === "setting" && d.facts.class !== "ordinary") continue;
-        const j = judgeCall(d.runId, d.consumer, d.facts, d.placement);
-        if (!j.by || j.by === "builtin" || (j.decision !== "allow" && j.decision !== "deny")) continue;
-        const said = `the policy "${j.by.label}" ${j.decision === "deny" ? "refuses" : "allows"} it`;
-        if (resolveApproval(key, j.decision === "deny" ? { approved: false, source: "policy", feedback: said, policy: j.by.label } : { approved: true, source: "policy", policy: j.by.label })) n++;
-    }
+    for (const key of [...pendingApprovals.keys()]) if (rejudgeApproval(key)) n++;
     return n;
+}
+
+/**
+ * Judge one card still showing again, as {@link rejudgePending} judges each: a step ask moved to its task's asks at the
+ * detach is judged at the move (docs/spec/ASYNC_CALLS.md, "What a detached cell can still ask for", (A)).
+ * @param key the card's key
+ * @returns whether a policy answered it
+ */
+export function rejudgeApproval(key: string): boolean {
+    const d = pendingApprovals.get(key)?.descriptor;
+    if (!d) return false;
+    // Facts without resolved effects are left to the person: a person's `allow` that never reads `c.effects` would
+    // otherwise answer a call whose effects nobody resolved, the case the built-in default sends to a card.
+    if ((d.consumer !== "fetch" && d.consumer !== "sh" && d.consumer !== "setting") || !d.facts || d.facts.effects === undefined) return false;
+    // A guarded setting always asks the person, in both directions (MODEL_SETTINGS.md): no policy answers its card.
+    if (d.consumer === "setting" && d.facts.class !== "ordinary") return false;
+    const j = judgeCall(d.runId, d.consumer, d.facts, d.placement);
+    if (!j.by || j.by === "builtin" || (j.decision !== "allow" && j.decision !== "deny")) return false;
+    const said = `the policy "${j.by.label}" ${j.decision === "deny" ? "refuses" : "allows"} it`;
+    return resolveApproval(key, j.decision === "deny" ? { approved: false, source: "policy", feedback: said, policy: j.by.label } : { approved: true, source: "policy", policy: j.by.label });
 }
 onPoliciesChanged(() => { rejudgePending(); });
 
