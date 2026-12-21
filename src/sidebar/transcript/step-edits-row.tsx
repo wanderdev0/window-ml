@@ -44,8 +44,9 @@ function EditFile({ f }: { f: StepEdits["files"][number] }) {
     return (
         <div class="stedits-file">
             <div class="stedits-name"><span class="stedits-path" tabIndex={0} {...cursorTipPlain(`/files/${f.path}`)}>{f.path}</span>
-                <span class="stedits-note">{stepEditNote(f)}</span></div>
-            {view ? <><RawToggle raw={raw} onRaw={setRaw} tips={EDIT_RAW_TIPS} />{raw ? lines : <div class="stedits-view">{view}</div>}</> : lines}
+                <span class="stedits-note">{stepEditNote(f)}</span>
+                {view ? <RawToggle raw={raw} onRaw={setRaw} tips={EDIT_RAW_TIPS} /> : null}</div>
+            {view ? (raw ? lines : <div class="stedits-view">{view}</div>) : lines}
         </div>
     );
 }

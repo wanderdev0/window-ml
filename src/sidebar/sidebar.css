@@ -1552,6 +1552,8 @@ html[data-calm] .appr-note svg { color: inherit; }
 /* A file whose type draws a view (csv-renderer.tsx): the grid of removed, added and replaced records, inside the table
    view's own `.r-df-scroll > .r-df-table` markup; the row's sign and the cells that differ in a replaced pair. */
 .stedits-view { margin: 4px 0 0; max-height: 24em; overflow: auto; }
+/* The rendered|raw switch sits at the right end of the file's name line. */
+.stedits-name .rr-toggle { margin: 0 0 0 auto; align-self: center; }
 .r-df-table.csvr tr.csvr-del td { background: color-mix(in srgb, var(--err) 10%, transparent); }
 .r-df-table.csvr tr.csvr-add td { background: color-mix(in srgb, var(--ok) 10%, transparent); }
 .r-df-table.csvr tr.csvr-del td.csvr-cell-diff { background: color-mix(in srgb, var(--err) 26%, transparent); }
