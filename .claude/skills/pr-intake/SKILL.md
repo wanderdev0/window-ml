@@ -97,3 +97,18 @@ These go to the coordinator FIRST, not to a reviewer:
 
 Reviewers send the coordinator no routine verdict line. A reviewer tells the coordinator only: a security gap, a
 disputed finding, a third return of the same PR, a wrong script report.
+
+### Who everything else goes to
+
+| What you have | Goes to |
+| --- | --- |
+| A head whose report holds only the verdict and CI open | a reviewer session (`reviews-*`), report pasted |
+| A red CI job, a flake, a stuck queue | the `flaky-ci` session, with run id, job and failing row |
+| A UI change for the owner to look at (shots, look feedback, the fix-and-recheck loop); a UI-only PR's body, labels and on-screen strings; a merge conflict; a merge line; "pushed", "waiting on"; an issue draft; the flag "removed test lines" when no assertion changed | the desk session |
+| A rule or architecture question; a spec, plan or notebook; text a MODEL reads; anything that changes what a policy allows or what a page, run or remote device can reach; a red-team row list or a disputed row; a removed, changed or flipped assertion; a new tool, `ml.*` member, message type or surface; a security finding; a host, hub or fork PR; any other intake flag; a dispute between lanes | the coordinator session |
+
+The desk makes no ruling on behaviour and posts no naming comment; it forwards to the coordinator when in doubt. The
+desk clears "removed test lines" only when every removed line is a helper signature, an import, a rename, a moved line
+or a fixture literal whose replacement keeps the old behaviour by default; anything in a `tests/redteam-*` file goes to
+the coordinator. A finding about an unrepaired security gap goes to the coordinator privately and into no public text.
+The coordinator may move a further non-architecture class to the desk and says so to the lanes.

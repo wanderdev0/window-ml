@@ -83,3 +83,21 @@ repo requires (AGENTS.md, "Branches, PRs and CI").
 ## Where a record goes
 
 A record about a lane's PR goes in `README.md` here, never into a spec paragraph that lane's PR touches: the coordinator's appends to `SHELL.md:279` and `:282-285` made #1693 and #1698 conflict with main twice on 2026-11-12 (janitor-2's finding). Lanes merge main as the last step before handing over a head.
+
+## The desk
+
+A desk session takes the routine traffic off the coordinator. The one table of what goes where is the `pr-intake`
+skill, "Who everything else goes to"; this is the same split from the coordinator's side.
+
+Handed to the desk: UI changes for the owner to look at, a UI-only PR's body, labels and on-screen strings, merge
+conflicts, merge lines, "pushed" and "waiting on" notes, issue drafts, and the "removed test lines" flag when no
+assertion changed. Stays with the coordinator: rules and architecture, specs, plans and notebooks, text a model reads,
+anything that changes what a policy allows or what a page, run or remote device can reach, red-team rows, a removed,
+changed or flipped assertion, a new tool, `ml.*` member, message type or surface, security findings, host, hub and fork
+PRs, any other intake flag, and disputes between lanes.
+
+The desk makes no ruling on behaviour and forwards when in doubt. It reports to the coordinator once a day: what it
+handled, what it forwarded, and what it was unsure of.
+
+CI trouble on a PR goes to flaky-ci, not to the coordinator. When main has more than two fully queued `tests` runs,
+flaky-ci cancels all but the newest by run id. It never touches a run whose jobs have started, and never a PR run.

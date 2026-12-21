@@ -288,6 +288,8 @@ CPython), which a green local `npm test` is not. Why each of these: `docs/dev/wo
 - **Merge your own PR with `node scripts/merge-when-green.mjs <pr> --wait --merge --session <id>`** (the skill).
 - **A PR head's checklist in one read-only report: `node scripts/pr-intake.mjs <pr>`** (`--all`: the board); the `pr-intake` skill.
 - **A CI test failed: is it a known flake on main? `node scripts/ci-flaky.mjs '<title regex>'` or `--pr <n>`** (reads recent main logs; the `ci-flaky` skill). A failing local `npm test` prints the command per failure.
+- **Who to send what:** a reviewable head to a reviewer, CI trouble to flaky-ci, UI looks, conflicts and merge lines to the desk,
+  rules, specs, model-read text and security to the coordinator. The table: `pr-intake` skill, "Who everything else goes to".
 - **The `ci` skill is the playbook**; **the `background-work` skill** runs anything slow without blocking on it.
 
 ## Forked backends (patched servers)
