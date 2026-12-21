@@ -5576,7 +5576,7 @@ test("a detached task's deck head is centred on the title's first line, calm and
 
 // --- a detached task's deck moves in and out smoothly in the calm view (docs/dev/chat-page.md, "The task-ask deck's motion") ---
 // Arrival opens the card from nothing over the calm view's one beat; the last answer lets the deck fold away on the same curve
-// before it unmounts; changing the shown card fades and never collapses the deck; reduced motion draws none of it.
+// before it unmounts; changing the shown card slides the old one off (the next section) and never collapses the deck; reduced motion draws none of it.
 
 /** Answer the shown card with Deny from inside the page, so a test can look at the very next frames without a round trip. */
 const DENY_IN_PAGE = `[...document.querySelectorAll(".task-ask-card button")].find((b) => b.textContent.trim() === "Deny").click()`;
