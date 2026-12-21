@@ -18,18 +18,67 @@ import { toIsolated, onIsolated } from "./page-channel";
 // sidebar stays truly zero-cost. Ring buffer: the app handshakes only after it
 // finishes loading, so ml calls in that window were emitted into the void — we
 // buffer from "present" and REPLAY on "ready" (each event lands exactly once).
+// Before the FIRST "present" the bus holds at most PRE_PRESENT_MAX events or PRE_PRESENT_BYTES bytes for
+// PRE_PRESENT_MS after load, then nothing: the shell says "present" only once the worker opened the gate, after a late
+// injected.js already exists, and a page call in that gap (its `chat` start) would otherwise be lost.
 let debugEnabled = false;    // live emission (after the iframe app handshakes)
 let sidebarPresent = false;  // a sidebar shell exists at all
 let replayed = false;        // the ring was replayed this present-session (guards a double handshake)
 const DEBUG_RING_MAX = 200;
 const debugRing: MlDebugEvent[] = [];
+
+/** The pre-present hold's bounds: count, summed JSON length, and how long after load it holds anything at all. */
+export const PRE_PRESENT_MAX = 32, PRE_PRESENT_BYTES = 256 * 1024, PRE_PRESENT_MS = 5000;
+
+/** A pre-present hold: what a page emitted before the shell first said `present`, bounded and dropped at expiry. */
+export interface PrePresentHold {
+    /** Keep an event if the hold is still open and the event fits; the oldest are kept (they are the starts). */
+    hold(event: MlDebugEvent): void;
+    /** Hand over what is held, in order, and close the hold for good. */
+    take(): MlDebugEvent[];
+    /** Drop what is held and close the hold for good. */
+    drop(): void;
+    /** How many events are held now. */
+    size(): number;
+}
+
+/**
+ * Make the hold that keeps a page's first events until the sidebar shell says `present`.
+ * @param now the clock, in ms
+ * @param later schedules the one expiry
+ * @param bounds count, bytes and lifetime; the defaults are the rule
+ * @returns the hold, open from this moment until it expires, is taken or is dropped
+ */
+export function makePrePresentHold(now: () => number = Date.now, later: (f: () => void, ms: number) => unknown = (f, ms) => { const t = setTimeout(f, ms) as unknown as { unref?: () => void }; t?.unref?.(); return t; },
+    bounds = { max: PRE_PRESENT_MAX, bytes: PRE_PRESENT_BYTES, ms: PRE_PRESENT_MS }): PrePresentHold {
+    const until = now() + bounds.ms;
+    let held: MlDebugEvent[] = [], bytes = 0, open = true, full = false;
+    const close = (): void => { open = false; held = []; bytes = 0; };
+    later(close, bounds.ms);
+    return {
+        hold(event) {
+            if (!open) return;
+            if (now() >= until) { close(); return; }
+            if (full) return;
+            let size: number;
+            try { size = JSON.stringify(event).length; } catch { return; }
+            if (held.length >= bounds.max || bytes + size > bounds.bytes) { full = true; return; }
+            held.push(event); bytes += size;
+        },
+        take() { const out = open && now() < until ? held : []; close(); return out; },
+        drop: close,
+        size: () => held.length,
+    };
+}
+const preHold = makePrePresentHold();   // state: plumbing
 // Guarded so the module can be imported under Node (tests import it transitively via run-delegation) —
 // no window there. In the page main world (its real home) window always exists.
 if (typeof window !== "undefined") onIsolated((event) => {
     const d = event.data && event.data.__mlSidebar;
-    if (d === "present") { sidebarPresent = true; }
+    if (d === "present") { sidebarPresent = true; takeHeld(); }
     else if (d === "ready") {
         sidebarPresent = debugEnabled = true;
+        takeHeld();
         // Replay the buffered ring ONCE per session — a re-handshake (below) must not re-emit
         // events that already went out (the sidebar/panel append, they don't dedup).
         if (!replayed) { replayed = true; for (const ev of debugRing) { try { toIsolated({ __mlDebug: ev }); } catch { /* non-cloneable — ignore */ } } }
@@ -42,8 +91,17 @@ if (typeof window !== "undefined") onIsolated((event) => {
         // never having turned it on.
         sidebarPresent = debugEnabled = false;
         debugRing.length = 0;
+        preHold.drop();
     }
 });
+
+/** Move the pre-present hold into the ring, oldest first and ahead of anything emitted since; a no-op once taken. */
+function takeHeld(): void {
+    const held = preHold.take();
+    if (!held.length) return;
+    debugRing.unshift(...held);
+    if (debugRing.length > DEBUG_RING_MAX) debugRing.length = DEBUG_RING_MAX;
+}
 
 // Announce that injected.js is loaded and listening. A page-load RACE otherwise loses the
 // handshake: the shell reads config and posts `present`/`ready` — and in devtools mode it
@@ -102,7 +160,7 @@ export const emitDebug = (event: MlDebugEvent): void => {
         }
         return;   // never buffer/emit orphan internal chats
     }
-    if (!sidebarPresent) return;   // no sidebar → do nothing (disabled = zero cost)
+    if (!sidebarPresent) { preHold.hold(event); return; }   // no sidebar yet → only the bounded pre-present hold
     debugRing.push(event);
     if (debugRing.length > DEBUG_RING_MAX) debugRing.shift();
     if (!debugEnabled) return;

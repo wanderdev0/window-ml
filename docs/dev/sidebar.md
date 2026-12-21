@@ -64,7 +64,10 @@ announces `__mlSidebar:"hello"` when it loads and the shell re-sends `present`/`
 without this, the shell's immediate `ready` (devtools mode has no iframe app to wait for) could
 land before injected's async `<script>` was listening, stranding the panel un-live on Ctrl+R
 until a settings toggle. `bus.ts` replays its ring only ONCE per session so the re-handshake
-can't double-emit.
+can't double-emit. **Before the first `present`** the bus holds at most 32 events or 256 KiB for 5 s
+after load, then nothing: the shell says `present` only once the worker opened the gate, after a late
+injected.js already exists, and a page's `chat` start in that gap would otherwise be lost. The held
+events go into the ring on `present`, oldest first; `gone`, the 5 s or a taken hold ends it for good.
 
 **Keeping the extension out of a shot (`shell-shot.ts`).** Two paths. A page-hosted vision tool HIDES the sidebar with
 the window handshake (`__mlSidebarShot: hide → hidden → show`), taken only from the page's own window (`e.source`), and

@@ -1,0 +1,125 @@
+// bus-pre-present.test.mjs — a page's events before the sidebar shell's first `present`: the bounded hold (bus.ts) and the order they reach the isolated world in.
+
+import { test } from "node:test";
+import assert from "node:assert";
+
+import helpers from "./helpers.js";
+
+// bus.ts opens the page channel at load (its hello) and hands the far port over on window's event: keep that port, so this
+// file is the isolated world, posting the shell's handshake and reading what the bus sends.
+let iso = null;
+const received = [];
+globalThis.window = { addEventListener() {}, postMessage() {}, dispatchEvent(e) { iso = e.ports?.[0] ?? iso; return true; } };
+globalThis.MessageChannel = helpers.FakeMessageChannel;
+globalThis.MessageEvent = helpers.FakeMessageEvent;
+const { emitDebug, enterAgentRun, exitAgentRun, makePrePresentHold, PRE_PRESENT_MAX, PRE_PRESENT_BYTES, PRE_PRESENT_MS } = await import("../src/bus.ts");
+iso.onmessage = (e) => { if (e.data?.__mlDebug) received.push(e.data.__mlDebug); };
+
+const settle = () => new Promise((r) => setImmediate(r));
+const shell = async (d) => { iso.postMessage({ __mlSidebar: d }); await settle(); };
+const chat = (hash) => ({ kind: "chat", id: `c-${hash}`, ts: 1, save: false, session: { hash, turn: 0 }, messages: [{ role: "user", content: "what is a service worker?" }], model: "m" });
+const chatResult = (hash) => ({ kind: "chat-result", id: `c-${hash}`, ts: 2, save: false, session: { hash, turn: 0 }, content: "an answer", sources: null, structured: false, model: "m", extend: null, reasoning: null, usage: null });
+
+/** A hold on a hand-driven clock, its one expiry kept to fire by hand. */
+function handHold(bounds) {
+    let t = 1000, expire = null;
+    const h = makePrePresentHold(() => t, (f) => { expire = f; }, bounds);
+    return { h, advance: (ms) => { t += ms; }, expire: () => expire() };
+}
+
+// --- through the bus: an event before `present` reaches the isolated world once, in order, and only after `present` ---
+
+test("a chat started before present reaches the isolated world after the handshake, before its result, each once; nothing goes out before present", async () => {
+    await settle();
+    emitDebug(chat("early"));
+    enterAgentRun();
+    try { emitDebug(chatResult("subcall")); } finally { exitAgentRun(); }
+    await settle();
+    assert.deepEqual(received, [], "an event went out before the shell said present");
+
+    await shell("present");
+    emitDebug(chatResult("early"));
+    await settle();
+    assert.deepEqual(received, [], "the overlay is not live before ready: nothing goes out between present and ready");
+
+    await shell("ready");
+    assert.deepEqual(received.map((e) => `${e.kind}:${e.session.hash}`), ["chat:early", "chat-result:early"], "the held start comes first, then its result; an in-run sub-call is never held");
+
+    await shell("present");
+    await shell("ready");
+    assert.equal(received.length, 2, "a second handshake re-sent a held event");
+});
+
+test("after gone, a new handshake has no second hold: what a page emits before that present is not kept", async () => {
+    received.length = 0;
+    await shell("gone");
+    emitDebug(chat("after-gone"));
+    await shell("present");
+    await shell("ready");
+    assert.deepEqual(received, [], "an event emitted after gone and before the next present was held");
+    emitDebug(chat("live"));
+    await settle();
+    assert.deepEqual(received.map((e) => e.session.hash), ["live"], "the live path after the new handshake");
+});
+
+// --- the hold's bounds: count, bytes, time; the oldest kept; dropped at expiry; closed for good once taken or dropped ---
+
+test("the bounds are the stated rule: 32 events, 256 KiB, 5 s", () => {
+    assert.deepEqual([PRE_PRESENT_MAX, PRE_PRESENT_BYTES, PRE_PRESENT_MS], [32, 256 * 1024, 5000]);
+});
+
+test("the hold keeps the oldest events up to its count: the next one and every later one are not held", () => {
+    const { h } = handHold({ max: 3, bytes: 1e9, ms: 5000 });
+    for (const x of ["a", "b", "c", "d"]) h.hold(chat(x));
+    assert.deepEqual(h.take().map((e) => e.session.hash), ["a", "b", "c"]);
+});
+
+test("the hold stops at its bytes: an event that would pass the bound is not held, nor is a smaller one after it", () => {
+    const size = JSON.stringify(chat("a")).length;
+    const { h } = handHold({ max: 99, bytes: size * 2 + 1, ms: 5000 });
+    h.hold(chat("a")); h.hold(chat("b"));
+    h.hold({ ...chat("big"), messages: [{ role: "user", content: "x".repeat(size) }] });
+    h.hold({ kind: "chat-error", id: "e", ts: 3, session: { hash: "s", turn: 0 }, error: "e" });
+    assert.deepEqual(h.take().map((e) => e.session.hash), ["a", "b"]);
+});
+
+test("the hold expires: its timer drops what it holds, and nothing is held or handed over after", () => {
+    const { h, expire } = handHold({ max: 32, bytes: 1e9, ms: 5000 });
+    h.hold(chat("a"));
+    expire();
+    assert.equal(h.size(), 0, "expiry did not drop the held events");
+    h.hold(chat("b"));
+    assert.deepEqual(h.take(), []);
+});
+
+test("past its time with the timer not yet run, the hold drops on the next event and hands nothing over", () => {
+    const { h, advance } = handHold({ max: 32, bytes: 1e9, ms: 5000 });
+    h.hold(chat("a"));
+    advance(5000);
+    assert.deepEqual(h.take(), [], "a hold past its 5 s handed events over");
+    const b = handHold({ max: 32, bytes: 1e9, ms: 5000 });
+    b.h.hold(chat("a"));
+    b.advance(5001);
+    b.h.hold(chat("b"));
+    assert.equal(b.h.size(), 0, "an event past the bound did not drop the hold");
+});
+
+test("once taken or dropped the hold is closed for good: nothing more is held", () => {
+    const t = handHold({ max: 32, bytes: 1e9, ms: 5000 });
+    t.h.hold(chat("a"));
+    assert.equal(t.h.take().length, 1);
+    t.h.hold(chat("b"));
+    assert.deepEqual(t.h.take(), [], "a taken hold held again");
+    const d = handHold({ max: 32, bytes: 1e9, ms: 5000 });
+    d.h.hold(chat("a"));
+    d.h.drop();
+    d.h.hold(chat("b"));
+    assert.deepEqual(d.h.take(), [], "a dropped hold held again");
+});
+
+test("an event that cannot be serialised is not held", () => {
+    const { h } = handHold({ max: 32, bytes: 1e9, ms: 5000 });
+    h.hold({ ...chat("a"), big: 1n });
+    h.hold(chat("b"));
+    assert.deepEqual(h.take().map((e) => e.session.hash), ["b"]);
+});
