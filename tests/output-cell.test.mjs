@@ -106,6 +106,148 @@ test("firstDrawFollow: a live, overflowing first draw scrolls to the tail and fo
     assert.deepEqual(firstDrawFollow(long, true), { scrollToBottom: true, follow: true });
 });
 
+// --- the first draw, rendered: the cell's own effect decides where it opens, on a stubbed scroller ---
+
+const SC = "r-outscroll";
+/** Run `fn` with every `.r-outscroll` element's `scrollHeight`/`clientHeight` read from `geom` (mutable) and its `scrollTop` recorded
+ *  per element, then restore the prototype. Other elements keep jsdom's own values. Installed BEFORE the render, since the cell's
+ *  first effect reads the geometry. */
+const withScroller = async (geom, fn) => {
+    const P = doc.defaultView.Element.prototype;
+    const saved = Object.fromEntries(["scrollHeight", "clientHeight", "scrollTop"].map((k) => [k, Object.getOwnPropertyDescriptor(P, k)]));
+    const tops = new WeakMap();
+    const mine = (el) => el.classList?.contains(SC);
+    Object.defineProperty(P, "scrollHeight", { configurable: true, get() { return mine(this) ? geom.scrollHeight : saved.scrollHeight.get.call(this); } });
+    Object.defineProperty(P, "clientHeight", { configurable: true, get() { return mine(this) ? geom.clientHeight : saved.clientHeight.get.call(this); } });
+    Object.defineProperty(P, "scrollTop", { configurable: true,
+        get() { return mine(this) ? (tops.get(this) ?? 0) : saved.scrollTop.get.call(this); },
+        set(v) { if (mine(this)) tops.set(this, v); else saved.scrollTop.set.call(this, v); } });
+    try { return await fn(); }
+    finally { for (const [k, d] of Object.entries(saved)) Object.defineProperty(P, k, d); }
+};
+const scrollTops = (host) => [...host.querySelectorAll("." + SC)].map((el) => el.scrollTop);
+const LONG = { scrollHeight: 5000, clientHeight: 200 };
+const draw = async (vnode) => {
+    const host = doc.getElementById("root");
+    render(null, host);
+    render(vnode, host);
+    for (let i = 0; i < 4; i++) await tick();   // a view that loads its data in an effect mounts the cell a round later
+    return host;
+};
+const cellOf = (props) => h(OutputCell, props, h("pre", null, "line"));
+
+test("OutputCell rendered: a complete, overflowing cell mounts at its top", async () => {
+    await withScroller({ ...LONG }, async () => {
+        assert.deepEqual(scrollTops(await draw(cellOf({}))), [0]);
+    });
+});
+
+test("OutputCell rendered: the same cell marked `tail` mounts at its tail", async () => {
+    await withScroller({ ...LONG }, async () => {
+        assert.deepEqual(scrollTops(await draw(cellOf({ tail: true }))), [5000]);
+    });
+});
+
+test("OutputCell rendered: a complete cell that mounts short, then grows, follows to its tail (the first draw is decided once)", async () => {
+    const geom = { scrollHeight: 100, clientHeight: 260 };
+    await withScroller(geom, async () => {
+        const host = await draw(cellOf({}));
+        assert.deepEqual(scrollTops(host), [0], "short: nothing to scroll, but armed");
+        geom.scrollHeight = 5000; geom.clientHeight = 200;
+        render(h(OutputCell, {}, h("pre", null, "line", h("b", null, "more"))), host);
+        await tick();
+        assert.deepEqual(scrollTops(host), [5000], "a later effect is not a first draw");
+    });
+});
+
+// One row per caller that passes `tail`: a long cell from it opens at its tail.
+const sendMessageTo = (answer) => ({
+    runtime: { sendMessage: (_m, cb) => cb(answer(_m)), lastError: undefined },
+    storage: { local: { get: (_k, cb) => cb({}), set: () => {} }, onChanged: { addListener: () => {}, removeListener: () => {} } },
+});
+const viewEnv = () => {
+    const win = doc.defaultView;
+    for (const k of ["HTMLElement", "MutationObserver", "requestAnimationFrame", "cancelAnimationFrame"]) globalThis[k] ??= win[k];
+    globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+    if (!globalThis.navigator) Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: async () => {} }, platform: "Test" } });
+    require_.extensions[".css"] ??= (m) => { m.exports = {}; };
+};
+const expectTail = (host, n = 1) => {
+    const t = scrollTops(host);
+    assert.equal(t.length, n, "the cell(s) drew");
+    assert.ok(t.every((v) => v === 5000), `opened at the tail: ${t}`);
+};
+const unmount = () => render(null, doc.getElementById("root"));
+
+test("tail callers: the housekeeping log opens at its newest entry", async () => {
+    viewEnv();
+    const { HousekeepingView } = await import("../src/sidebar/housekeeping-log.tsx");
+    const evs = [{ t: 1, subsystem: "sw", kind: "start", origin: "worker" }, { t: 2, subsystem: "sw", kind: "start", origin: "worker" }];
+    globalThis.chrome = sendMessageTo((m) => (m.type === "DUMP_JOBS" ? { data: [] } : { data: evs }));
+    await withScroller({ ...LONG }, async () => {
+        try { expectTail(await draw(h(HousekeepingView, {}))); } finally { unmount(); }
+    });
+});
+
+test("tail callers: a background job's own records open at their newest entry", async () => {
+    viewEnv();
+    const { BackgroundWork } = await import("../src/sidebar/housekeeping-log.tsx");
+    const job = { id: "sessions.evict", title: "Saved-session cleanup", trigger: "when full", subsystem: "sessions", kinds: ["evict"], state: "idle" };
+    globalThis.chrome = sendMessageTo(() => ({ data: [job] }));
+    const events = [{ t: 1, subsystem: "sessions", kind: "evict", origin: "worker" }, { t: 2, subsystem: "sessions", kind: "evict", origin: "worker" }];
+    await withScroller({ ...LONG }, async () => {
+        try {
+            const host = await draw(h(BackgroundWork, { events }));
+            host.querySelector(".disc-head").click();
+            await tick();
+            expectTail(host);
+        } finally { unmount(); }
+    });
+});
+
+test("tail callers: the execution log opens at its newest entry", async () => {
+    viewEnv();
+    const { RunLogView } = await import("../src/sidebar/run-log-view.tsx");
+    const rec = (t) => ({ run: "r1", t, origin: "worker", subsystem: "page", kind: "held" });
+    globalThis.chrome = sendMessageTo(() => ({ data: { events: [rec(1), rec(2)], runs: [] } }));
+    await withScroller({ ...LONG }, async () => {
+        try { expectTail(await draw(h(RunLogView, { run: "r1" }))); } finally { unmount(); }
+    });
+});
+
+test("tail callers: a live IoBlock opens its output at the tail, a finished one at the top", async () => {
+    viewEnv();
+    const { IoBlock } = await import("../src/sidebar/transcript/agent-detail.tsx");
+    const io = (live) => h(IoBlock, { label: "Out", preview: "p", raw: h("pre", null, "x"), rawText: "x", live });
+    await withScroller({ ...LONG }, async () => {
+        try {
+            expectTail(await draw(io(true)));
+            assert.deepEqual(scrollTops(await draw(io(false))), [0]);
+        } finally { unmount(); }
+    });
+});
+
+test("tail callers: python stdout and exec console open at the tail while live", async () => {
+    await withScroller({ ...LONG }, async () => {
+        try {
+            expectTail(await draw(h(RenderPanel, { d: { type: "python-out", stdout: "a\nb" }, live: true })));
+            expectTail(await draw(h(RenderPanel, { d: { type: "exec-out", stdout: "a\nb" }, live: true })));
+            assert.deepEqual(scrollTops(await draw(h(RenderPanel, { d: { type: "python-out", stdout: "a\nb" } }))), [0], "complete: the top");
+            assert.deepEqual(scrollTops(await draw(h(RenderPanel, { d: { type: "exec-out", stdout: "a\nb" } }))), [0], "complete: the top");
+        } finally { unmount(); }
+    });
+});
+
+test("tail callers: a python traceback opens at its exception line, not live or not", async () => {
+    await withScroller({ ...LONG }, async () => {
+        try {
+            const d = { type: "python-out", error: 'File "<python_exec>", line 1, in _user\nBoom' };
+            expectTail(await draw(h(RenderPanel, { d })));
+            expectTail(await draw(h(RenderPanel, { d, live: true })));
+        } finally { unmount(); }
+    });
+});
+
 /* ---------------- the cell + its find bar (rendered) ---------------- */
 
 test("output cell: renders a scroller, no grip until it overflows, and no find bar until asked", async () => {
