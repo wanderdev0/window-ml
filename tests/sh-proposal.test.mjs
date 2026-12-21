@@ -6,14 +6,46 @@
 // (the tool's bytes beside tests/propose-policy.test.mjs, the card beside tests/background-sessions.test.js) when it is built.
 
 import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 
 const todo = (name) => test(name, { todo: "slice 2 of #2512: written before the build" }, () => {});
 
 // --- the tool, per run ---
 
-todo("without the shell, propose_policy's description and parameters are byte-identical to main's and name no sh");
-todo("with the shell, the consumer enum holds sh, the description its sh clause, and `when` names argv, program.path, cwd and paths, under 1,360 characters");
-todo("in a run without the shell, an sh proposal is refused with the sentence that names the run's consumers");
+const { proposePolicyTool } = await import("../src/tools/propose-policy-tool.ts");
+const PP = await import("../src/sw/policy-proposal.ts");
+/** What the model reads of the tool: its summary, description and parameters. */
+const facing = (t) => JSON.stringify({ summary: t.summary, description: t.description, parameters: t.parameters });
+
+test("without the shell, propose_policy's description and parameters are byte-identical to main's and name no sh", () => {
+    for (const t of [proposePolicyTool((d) => d), proposePolicyTool((d) => d, undefined, { shell: false })]) {
+        // main at 1071269d3, hashed before this slice.
+        assert.equal(createHash("sha256").update(facing(t)).digest("hex"), "a8421d87d651b3a71cc26ff78e9e62cb31aa2190163746d54e13ad7690f44cbc");
+        assert.ok(!/"sh"|ml\.sh|argv/.test(facing(t)));
+    }
+});
+
+test("with the shell, the consumer enum holds sh, the description its sh clause, and `when` names argv, program.path, cwd and paths, under 1,360 characters", () => {
+    const t = proposePolicyTool((d) => d, undefined, { shell: true });
+    const p = t.parameters.properties;
+    assert.equal(p.consumer, undefined, "the one-rule form names no consumer field, as on main");
+    assert.deepEqual(p.rules.items.properties.consumer.enum, ["fetch", "act", "setting", "sh"]);
+    assert.match(t.description, /"sh": ml\.sh calls, put to the person only when the rule lifts/);
+    for (const f of ["argv", "program.path", "cwd", "paths"]) assert.ok(p.when.description.includes(f), f);
+    const text = JSON.stringify([t.description, t.parameters]);
+    assert.ok(!/ {2}/.test(text), "no run of two spaces");
+    assert.ok(text.length < 1360, `${text.length} characters`);
+});
+
+test("in a run without the shell, an sh proposal is refused with the sentence that names the run's consumers", () => {
+    const rule = { consumer: "sh", effect: "allow", when: '(c) => c.argv[0] === "git"', label: "Run git" };
+    for (const opts of [undefined, { shell: false }]) {
+        assert.deepEqual(PP.checkProposal(rule, opts), { error: 'Error: "consumer" must be "fetch", "act" or "setting".' });
+        assert.deepEqual(PP.checkProposals({ rules: [rule] }, opts), { error: 'Error: rule 1: "consumer" must be "fetch", "act" or "setting".' });
+    }
+    assert.deepEqual(PP.checkProposal({ ...rule, consumer: "shell" }, { shell: true }), { error: 'Error: "consumer" must be "fetch", "act", "setting" or "sh".' });
+});
 todo("the tool the worker runs is built with the run's own shell flag, so what the model read and what checks the call agree");
 
 // --- lift or refuse ---
