@@ -25,6 +25,9 @@ globalThis.IntersectionObserver = class { constructor(cb) { this.cb = cb; } obse
 const { h, render } = createRequire(import.meta.url)("preact");
 const flush = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 const frame = () => new Promise((r) => setTimeout(r, 60));
+// Wait for what the grid does after a frame, polling with a cap: under load a frame outlasts a fixed wait, and a miss still
+// fails on its own assertion.
+async function until(done, cap = 400) { for (let i = 0; i < cap && !done(); i++) await flush(1); }
 
 let FilesPanel, setFilesMode;
 before(async () => { ({ FilesPanel, setFilesMode } = await import("../src/chat/files-panel.tsx")); });
@@ -61,6 +64,7 @@ const relist = async () => { store.filesChanged(KEY, { dirs: ["agent"] }); await
 
 test("a tile asks only for an image file it may, and shows the kind icon until the picture decodes, then the picture alone", async () => {
     await setup([file("a.png"), file("b.jpg"), file("c.svg"), file("d.txt"), file("e.png", { hidden: true }), file("[REDACTED:key].png"), file("sub.png", { children: [] })]);
+    await until(() => state("a.png") === "drawn" && state("b.jpg") === "drawn");
     assert.deepEqual(asked().sort(), ["agent/a.png", "agent/b.jpg"]);
     for (const n of ["c.svg", "d.txt", "e.png", "[REDACTED:key].png", "sub.png"]) assert.equal(state(n), "icon", n);
     assert.equal(state("a.png"), "drawn");
