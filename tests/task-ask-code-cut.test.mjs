@@ -50,3 +50,30 @@ test("a line whose string opens above it, highlighted with the lines around it, 
     assert.equal(plainOf(cut), "…ll in the…".slice(0, 0) + "…" + "still in the string".slice(3, 11) + "…");
     assert.equal(spans(cut).open, spans(cut).close);
 });
+
+// --- the same in JavaScript: a token that spans lines keeps its class on every kept row ---
+
+test("JS: a long template literal cut on its first row leaves the rows after it coloured as the whole cell colours them", () => {
+    const { htmlLines } = await_format;
+    const code = ["const n = 1;", "const s = `" + "long note ".repeat(40) + "`;", "const r = await ml.fetch('https://example.com/');", "console.log(r, n);"].join("\n");
+    const whole = htmlLines(highlight(code, "javascript"));
+    const cut = cutLineHtml(whole[1], 0, 200);
+    assert.equal(spans(cut).open, spans(cut).close);
+    assert.ok(plainOf(cut).endsWith("…"));
+    // rows after the cut row are the whole cell's own rows, untouched: `await` is a keyword, the call is not in a string
+    assert.match(whole[2], /<span class="hljs-keyword">await<\/span>/);
+    assert.ok(!/hljs-string[^>]*>[^<]*console/.test(whole[3]), "console.log is not inside a string");
+});
+
+test("JS: a template literal and a block comment opened above a row keep their class on the row's cut", () => {
+    const { htmlLines } = await_format;
+    const code = ["const t = `first", "still in the template ${n} & <more>", "end`;", "/* a comment", "still in the comment & <x>", "*/ const z = 2;"].join("\n");
+    const rows = htmlLines(highlight(code, "javascript"));
+    const inTpl = cutLineHtml(rows[1], 3, 15);
+    assert.match(inTpl, /^…<span class="hljs-string">/, "the template's class is reopened at the window's head");
+    assert.equal(plainOf(inTpl), "…" + "still in the template ${n} & <more>".slice(3, 15) + "…");
+    const inCom = cutLineHtml(rows[4], 6, 26);
+    assert.match(inCom, /^…<span class="hljs-comment">/, "the comment's class is reopened at the window's head");
+    assert.equal(plainOf(inCom), "…" + "still in the comment & <x>".slice(6, 26));
+    for (const c of [inTpl, inCom]) assert.equal(spans(c).open, spans(c).close);
+});
