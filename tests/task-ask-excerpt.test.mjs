@@ -113,6 +113,14 @@ test("a mark in the middle of a long line is in view with its text intact, ellip
     assert.ok(ex.lines[0].length <= CAP);
 });
 
+test("a short mark in the middle of a long line is drawn in a window about it: context kept on both sides", () => {
+    const line = "a".repeat(300) + "T()" + "b".repeat(297);
+    const ex = excerptOf([line], 1, 300, 303);
+    assert.equal(boxed(ex), "T()");
+    assert.ok(ex.mark.col > 100, `text before the mark: ${ex.mark.col}`);
+    assert.ok(ex.lines[0].length - ex.mark.endCol > 100, `text after the mark: ${ex.lines[0].length - ex.mark.endCol}`);
+});
+
 test("a mark near the start of a long line keeps the line's start", () => {
     const ex = excerptOf(["r = await ml.sh.run(['x'])" + "z".repeat(400)], 1, 10, 26);
     assert.equal(boxed(ex), "ml.sh.run(['x'])");

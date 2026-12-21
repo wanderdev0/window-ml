@@ -575,6 +575,20 @@ test("a call line past 240 characters is cut in the excerpt with the call still 
     assert.equal(exMark(w), CALL1);
 });
 
+test("a call that opens past 240 on a long line and closes on the next is boxed through the first row's last drawn character", async () => {
+    const head = "v = " + "9".repeat(400) + "; r = await ";
+    const code = ["a = 1", head + "ml.sh.run(['git',", "    'status'])", "b = 2"].join("\n");
+    const site = { line: 2, col: head.length, endLine: 3, endCol: "    'status'])".length };
+    const w = await detachedCode("tde12", code, [withSite(1, site)]);
+    const rows = [...excerpt(w).querySelectorAll(".cline")];
+    const drawn = rows[1].querySelector(".lcode").textContent;
+    assert.ok(drawn.length <= 240 && drawn.startsWith("…"), "the call's first line is cut at its start");
+    assert.ok(drawn.endsWith("ml.sh.run(['git',"), drawn);
+    const box1 = [...rows[1].querySelectorAll(".site-box")].map((e) => e.textContent).join("");
+    assert.equal(box1, "ml.sh.run(['git',", "the box runs through the row's last drawn character");
+    assert.equal([...rows[2].querySelectorAll(".site-box")].map((e) => e.textContent).join(""), "'status'])");
+});
+
 // --- the excerpt is coloured as the whole cell is, whatever was cut or opened above it ---
 
 /** What a drawn row's text is, token by token: the highlight classes it sits in (the call's box left out), adjacent pieces of one class joined. */
