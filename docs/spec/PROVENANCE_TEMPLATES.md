@@ -503,9 +503,10 @@ A leaf or an attribute of a view draws VERBATIM only when the pointer the view b
 every other origin draws COMPUTED, the weaker form of [A value the run's code made](#a-value-the-runs-code-made).
 
 - One function decides, `pointerOriginClass(tool)` (`src/tools/tool-registry.ts`), from the `tool` the worker wrote on
-  the step. A builtin is `direct` only where its `defineBuiltinTool` declaration says `direct: true` (`fetch_url`,
-  `dereference`, the page-reading tools, `look`, `locate`, `agent_api_docs`, `read_pages`); `exec`, `python_exec` and a
-  builtin declared without the property are `computed`, so a new builtin fails closed. A tool the loop called that is
+  the step. A builtin is `direct` only where its `defineBuiltinTool` declaration says `direct: true` (`fetch_url`, the
+  page-reading tools, `look`, `locate`, `agent_api_docs`, `read_pages`); `exec`, `python_exec` and a builtin declared
+  without the property are `computed`, so a new builtin fails closed. `dereference` is `computed`: it reads a pointer
+  the run holds, whatever minted it, so its piped pointer is not a direct call's output. A tool the loop called that is
   not a builtin (a site's or a server's) is `direct`. A step with no tool is `computed`.
 - The origin is read from the stored step the record's handle names (`stepOrigin`, `view-embed.ts`), never from the
   template or the value, through `viewOriginOf` (`view-render.ts`), so the sidebar and the chat page draw one class. A

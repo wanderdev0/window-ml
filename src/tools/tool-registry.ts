@@ -106,7 +106,7 @@ defineBuiltinTool({ name: "wait", factories: ["src/tools/tools.ts"], gated: fals
 defineBuiltinTool({ name: "exec", factories: ["src/tools/tools.ts"], gated: true, citable: true, realm: "page", cardLine: "Run code on this page" });
 // answer hands the elements the model chose to the person, and reaches nothing the read tools do not.
 defineBuiltinTool({ name: "answer", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "worker", cardLine: null });
-defineBuiltinTool({ name: "dereference", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "loop", direct: true, cardLine: null });
+defineBuiltinTool({ name: "dereference", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "loop", cardLine: null });
 
 defineBuiltinTool({ name: "look", factories: ["src/tools/builtin-tools.ts", "src/ml/ml-vision.ts"], gated: false, citable: true, realm: "worker", direct: true, cardLine: SHOTS });
 defineBuiltinTool({ name: "locate", factories: ["src/tools/builtin-tools.ts"], gated: false, citable: true, realm: "worker", direct: true, cardLine: SHOTS });
