@@ -1314,10 +1314,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             const r = await adoptOnTab(tabId, runId, rebuild).catch(() => null);
             return r?.pageInfo ? capPageContext(r.pageInfo, byWorker(), await cutSnapshot() ?? undefined) : undefined;
         };
-        /** End the run from its deny card, as Stop does: the controller, and any gate it waits at. */
+        /** End the run from its deny card, as Stop does: the controller, and any gate it waits at. A detached task's ask is not the turn's, so it stays (as for Stop). */
         const endRun = (): void => {
             abortCtl.abort();
-            for (const [key, entry] of [...pendingApprovals]) if (key.startsWith(`${runId}:`)) { pendingApprovals.delete(key); entry.resolve({ approved: false, cancelled: true }); }
+            for (const [key, entry] of [...pendingApprovals]) if (key.startsWith(`${runId}:`) && !entry.descriptor.task) { pendingApprovals.delete(key); entry.resolve({ approved: false, cancelled: true }); }
         };
         /**
          * What a call meets on a page its run is held on: the deny text at once (and the card, if it is not up), or the
