@@ -990,6 +990,31 @@ test("a page-composed request's registered value split by whitespace is sent as 
     assert.equal(JSON.parse(body).messages.at(-1).content, "summarise: password [REDACTED] \n done");
 });
 
+test("a registered value split by whitespace is sent as one [REDACTED] from a content part's text and from a call's arguments", T, async () => {
+    const { bg, bodies } = utilityWorld();
+    await flush();
+    // Spaces, not a newline: JSON writes a newline in a call's arguments as the escape `\n`, which is not whitespace.
+    const split = `${SECRET.value.slice(0, 6)}   ${SECRET.value.slice(6)}`;
+    const tail = SECRET.value.slice(6);
+    const places = {
+        "a content part's text": [{ role: "user", content: [{ type: "text", text: `see ${split} here` }] }],
+        "a call's arguments": [
+            { role: "user", content: "go" },
+            { role: "assistant", content: "", tool_calls: [{ id: "c1", name: "type", arguments: JSON.stringify({ text: split }) }] },
+            { role: "tool", tool_call_id: "c1", content: "ok" },
+        ],
+    };
+    for (const [where, messages] of Object.entries(places)) {
+        const before = bodies.length;
+        const r = await bg.send({ type: "FETCH_LLM", payload: { messages, extend: "utility", maxTokens: 48 } }, { url: "chrome-extension://test/sidebar/sidebar.html" });
+        await flush();
+        assert.equal(r.data, "Lamp hunt", `${where}: the call was made`);
+        const sent = bodies.slice(before);
+        assert.ok(sent.length > 0, `${where}: a body was sent`);
+        for (const b of sent) assert.ok(!b.includes(tail) && b.includes("[REDACTED]"), `${where}: ${b}`);
+    }
+});
+
 test("a utility FETCH_LLM's tool call with OBJECT arguments sends no registered value, in a value or a key, and stays an object", T, async () => {
     const { bg, bodies } = utilityWorld();
     await flush();
