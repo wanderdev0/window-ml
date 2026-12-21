@@ -86,3 +86,21 @@ test("the cut view draws as plain text with its cut marker, and Show all argumen
     assert.equal(full.textContent, line.full);
     assert.deepEqual(JSON.parse(full.textContent), { blob: "y".repeat(S.PAGE_ARGS_SHOWN + 500) });
 });
+
+// --- nothing the page wrote becomes clickable ---
+
+test("an address, a link and a @tool: pointer in the arguments draw no button, anchor or link element of the kind linkifyHtml makes, anywhere on the card", async () => {
+    const args = { a: "window-ml:settings/extension/permissions/policies", b: "https://evil.example/x?y=1", c: "@tool:add_item", d: "see @tool:add_item:out and http://x.example/" };
+    const { w, line } = await cardWorld(args, "pca5");
+    const card = w.shadow.querySelector(".page-ask");
+    const block = card.querySelector(".page-ask-args pre.code code");
+    assert.equal(block.textContent, line.shown, "the text is there, unchanged");
+    assert.ok(block.textContent.includes("https://evil.example/x?y=1") && block.textContent.includes("@tool:add_item"));
+    assert.equal(card.querySelector(".page-ask-args").querySelectorAll("a,button,[role=link],[role=button],[tabindex]").length, 0, "no control in the arguments");
+    for (const sel of ["a", "a.out-link", ".out-link", "[data-ptr]", "[data-raw]", "[data-slot]", "[role=link]", "[href]", ".hljs-link", ".hljs-link-dead"]) assert.equal(card.querySelectorAll(sel).length, 0, `no ${sel} on the card`);
+    // A click on the text opens nothing.
+    const before = w.openChatCalls?.length ?? 0;
+    block.click();
+    await w.tick();
+    assert.equal(w.openChatCalls?.length ?? 0, before);
+});
