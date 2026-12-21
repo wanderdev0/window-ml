@@ -125,6 +125,23 @@ test("the close stores line 1 as head for a CSV or TSV edited away from it, and 
     assert.equal("head" in close("agent/x.csv", far(over, "r20,a,b"), far(over, "r20,c,d")), false, "a line 1 past the bound stored a head");
 });
 
+test("under a stored head the leading gap counts records, not the header; a deleted file's header is drawn once", async () => {
+    const e = close("agent/x.csv", far("id,p,q", "r20,a,b"), far("id,p,q", "r20,c,d"));
+    assert.equal(e.rows[0].kind, "gap", "fixture: the rows open with a gap over line 1");
+    const shown = await drawn(csvRowsView(e.rows, e.head));
+    assert.equal(shown.el.querySelector(".csvr-gap").textContent, `⋮ ${e.rows[0].skipped - 1} unchanged records`, "the leading gap counted the header");
+    shown.done();
+    const one = await drawn(csvRowsView([gap(1), del("a,1", 2), add("a,2", 2)], "id,qty"));
+    assert.equal(one.el.querySelector(".csvr-gap"), null, "a gap over the header alone drew an empty gap");
+    one.done();
+    const gone = close("agent/x.csv", "id,p\nr1,a\nr2,b\n", undefined);
+    assert.equal("head" in gone, false, "a deleted file whose rows hold line 1 stored a head");
+    const { el, done } = await drawn(csvRowsView(gone.rows, gone.head));
+    assert.deepEqual([...el.querySelectorAll("thead th")].slice(1).map((t) => t.textContent), ["id", "p"]);
+    assert.deepEqual([...el.querySelectorAll("tbody tr")].map(cellsOf), [["r1", "a"], ["r2", "b"]], "the header was drawn again as a removed record");
+    done();
+});
+
 test("the store drops a head past the bound and keeps one only beside its rows", () => {
     const rows = [add("x,y", 30)];
     const entry = (head) => ({ path: "agent/a.csv", change: "edited", before: 1, after: 2, model: { added: 1, removed: 0 }, rows, head });

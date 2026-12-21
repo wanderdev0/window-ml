@@ -79,8 +79,13 @@ export function csvRowsView(rows: readonly DiffRow[], head: string | undefined):
     const header = cellsOf(split.header, delimiter);
     if (!header || header.length < 2) return null;
     const out: GridRow[] = [];
-    for (const r of split.records) {
-        if (r.kind === "gap") { out.push(r); continue; }
+    for (const [i, r] of split.records.entries()) {
+        if (r.kind === "gap") {
+            // Under a stored head the rows do not hold line 1, so a leading gap covers it: the header is not a record.
+            const skipped = head !== undefined && i === 0 ? r.skipped - 1 : r.skipped;
+            if (skipped > 0) out.push({ kind: "gap", skipped });
+            continue;
+        }
         const cells = cellsOf(r.text, delimiter);
         if (!cells || cells.length !== header.length) return null;
         out.push({ kind: r.kind, line: r.kind === "add" ? r.b : r.a, cells });
