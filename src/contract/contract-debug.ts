@@ -374,6 +374,12 @@ export interface DebugAgentStep extends DebugBase {
      *  only, removed from a page's events (event-admission.ts), and drawn by a `| view:` embed only when the id is what
      *  `viewId` mints from the record (docs/spec/PROVENANCE_TEMPLATES.md, "State"). */
     views?: import("./contract-view").ViewRecord[];
+    /** The text a `| view:` embed over this step draws against, where the result's own text is not it: a fetched JSON body
+     *  without its "Fetched" line, a piped dereference's reduction without its header (ToolResult.viewCopy). Written by
+     *  the loop, scrubbed as the Out render is. */
+    viewCopy?: string;
+    /** A fetched JSON whole's length past the panel's copy (`UI_OUT_CAP`), so a view over it is too large to draw. */
+    viewCopyChars?: number;
     /** LIVE partial output streamed by the tool as it runs (`ctx.stream` — console.log / print), for the
      *  in-flight Jupyter-style Out. A delta emit carries ONLY `{ step, seq, streamOutput }` (no `tool`) so the
      *  reducer patches it additively onto the pending row; the DONE (with `result`) supersedes it. */

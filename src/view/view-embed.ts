@@ -63,6 +63,10 @@ export type EmbedDraw = { drawn: Drawn } | { why: string };
 
 /** The fallback line for an id no step of this run compiled. */
 export const viewNotInSession = (id: string): string => `view @view:${id} is not in this session, shown as plain output`;
+/** The fallback line for a view over a JSON output past the panel's copy (`UI_OUT_CAP`), which the step keeps no copy of to
+ *  draw against (`AgentStep.viewCopyChars`). */
+export const viewTooLargeToDraw = (id: string, chars: number): string =>
+    `this output is ${chars.toLocaleString("en-US")} characters, too large to draw here, so view @view:${id} is shown as plain output`;
 /** The fallback line for an answer past `VIEW_EMBEDS_PER_ANSWER`. */
 export const viewPastCap = (id: string): string =>
     `this answer embeds more than ${VIEW_EMBEDS_PER_ANSWER} views, so view @view:${id} is shown as plain output`;

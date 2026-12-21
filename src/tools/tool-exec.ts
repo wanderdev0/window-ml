@@ -156,6 +156,10 @@ export interface ToolEnvelope {
     textChars?: number;
     /** the stored whole was kept as JSON (see ToolResult.textKind) */
     textKind?: "json";
+    /** the JSON text a view embed draws against (see ToolResult.viewCopy) */
+    viewCopy?: string;
+    /** the whole's length past the panel's copy (see ToolResult.viewCopyChars) */
+    viewCopyChars?: number;
     /** where a scrub inside the tool cut (see ToolResult.redactions) */
     redactions?: import("../secret-registry").RedactionCut[];
     /** what a mask inside the tool took before its pipe (see ToolResult.scrubbed) */
@@ -215,7 +219,7 @@ export async function executeTool(tool: MlTool, args: Record<string, unknown>, c
         // also hand back real DOM nodes / a screenshot (routed to onStep/the transcript, never the model).
         if (raw && typeof raw === "object" && typeof (raw as ToolResult).content === "string") {
             const r = raw as ToolResult;
-            return { result: r.content + note, elements: r.elements, answerMedia: r.answerMedia, answerManaged: r.answerManaged, image: r.image, imageLabel: r.imageLabel, images: r.images, render: r.render, renderIn: r.renderIn, cdpClick: r.cdpClick, cdpExec: r.cdpExec, cdpShadowClick: r.cdpShadowClick, ...(r.cdpShadowResolve ? { cdpShadowResolve: r.cdpShadowResolve } : {}), cdpType: r.cdpType, feedback: r.feedback, remoteMs: r.remoteMs, ...(r.verifyRequest ? { verifyRequest: r.verifyRequest } : {}), ...(r.textValue ? { textValue: r.textValue, ...(typeof r.textChars === "number" ? { textChars: r.textChars } : {}), ...(r.textKind === "json" ? { textKind: "json" as const } : {}) } : {}), ...(r.redactions?.length ? { redactions: r.redactions } : {}), ...(r.scrubbed ? { scrubbed: r.scrubbed } : {}), ...(typeof r.cite === "string" && r.cite ? { cite: r.cite } : {}), ...(r.edits ? { edits: r.edits } : {}) };
+            return { result: r.content + note, elements: r.elements, answerMedia: r.answerMedia, answerManaged: r.answerManaged, image: r.image, imageLabel: r.imageLabel, images: r.images, render: r.render, renderIn: r.renderIn, cdpClick: r.cdpClick, cdpExec: r.cdpExec, cdpShadowClick: r.cdpShadowClick, ...(r.cdpShadowResolve ? { cdpShadowResolve: r.cdpShadowResolve } : {}), cdpType: r.cdpType, feedback: r.feedback, remoteMs: r.remoteMs, ...(r.verifyRequest ? { verifyRequest: r.verifyRequest } : {}), ...(r.textValue ? { textValue: r.textValue, ...(typeof r.textChars === "number" ? { textChars: r.textChars } : {}), ...(r.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof r.viewCopy === "string" ? { viewCopy: r.viewCopy } : {}), ...(typeof r.viewCopyChars === "number" ? { viewCopyChars: r.viewCopyChars } : {}) } : {}), ...(r.redactions?.length ? { redactions: r.redactions } : {}), ...(r.scrubbed ? { scrubbed: r.scrubbed } : {}), ...(typeof r.cite === "string" && r.cite ? { cite: r.cite } : {}), ...(r.edits ? { edits: r.edits } : {}) };
         }
         return { result: String(raw) + note };
     } catch (e) { return { result: `Error: ${errText(e)}` + note }; }
