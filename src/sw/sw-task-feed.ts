@@ -1,8 +1,8 @@
-// sw-task-feed.ts — the person's background-task list from the worker's side: every run's task table as `TaskRow`s (TASK_LIST) and the person's Stop (TASK_CANCEL), both for extension pages only.
+// sw-task-feed.ts — the person's background-task list from the worker's side: every run's task table as `TaskRow`s (TASK_LIST), one task's output (TASK_TAIL) and the person's Stop (TASK_CANCEL), all for extension pages only.
 
 import type { SessionServer } from "../session/session-server";
-import type { TaskFeed, TaskRow } from "../contract/contract-debug";
-import { stopTaskByPerson, summaryText, setTaskTitleReader, taskRowsOf, taskRunIds, type StoredTask, type TaskStopCost } from "./sw-tasks";
+import type { TaskFeed, TaskRow, TaskTailAnswer } from "../contract/contract-debug";
+import { hydrateTasks, stopTaskByPerson, summaryText, taskOutputOf, setTaskTitleReader, taskRowsOf, taskRunIds, type StoredTask, type TaskStopCost } from "./sw-tasks";
 import { bgRuns } from "./sw-runs";
 import { runCovered } from "./run-covered";
 import { forRowText } from "./sw-scrub";
@@ -109,6 +109,27 @@ export async function personCancel(payload: unknown): Promise<{ confirmed: boole
     if (at < 1 || !isLocal(runtime) || hash !== p.run) return { confirmed: false, error: UNKNOWN_TASK };
     const r = await stopTaskByPerson(hash, p.id);
     return r ?? { confirmed: false, error: UNKNOWN_TASK };
+}
+
+/**
+ * One task's output for the person's detail (TASK_TAIL), READ-ONLY (`taskOutputOf`). The triple must belong together,
+ * split as Stop splits it: a session of another runtime, a run that is not the session's or an id the run does not hold
+ * answers as UnknownTask, so another session's task is not readable by naming its id. A run privacy mode covers has no
+ * output sent: its status stands, its text is withheld, as its summary is.
+ * @param payload `{ session, run, id }` as the list sent it
+ * @returns the answer, or why there is none
+ */
+export async function personTail(payload: unknown): Promise<TaskTailAnswer | { error: string }> {
+    const p = (payload ?? {}) as { session?: unknown; run?: unknown; id?: unknown };
+    if (typeof p.session !== "string" || typeof p.run !== "string" || typeof p.id !== "string") return { error: "session, run and id must be strings" };
+    const at = p.session.lastIndexOf(":");
+    const runtime = p.session.slice(0, at), hash = p.session.slice(at + 1);
+    if (at < 1 || !isLocal(runtime) || hash !== p.run) return { error: UNKNOWN_TASK };
+    await hydrateTasks(hash);
+    const row = taskRowsOf(hash).find((r) => r.id === p.id);
+    if (!row) return { error: UNKNOWN_TASK };
+    if (await covered(hash, server?.index.list().find((r) => r.id.hash === hash)?.page)) return { status: row.status, text: null };
+    return (await taskOutputOf(hash, p.id)) ?? { error: UNKNOWN_TASK };
 }
 
 /**

@@ -205,5 +205,22 @@ export function otherRuntimeTasks(index: ReadonlyMap<SessionKey, SessionSummary>
     return false;
 }
 
+/** The tasks pill's words and whether it carries the status dot: what one session's background counts say, or null for no pill. */
+export type TasksPillWords = { text: string; running: boolean };
+
+/**
+ * The tasks pill's words, from ONE session's background counts: "1 task" or "N tasks" while any runs (with the status
+ * dot), else "1 result waiting" or "N results waiting" while ended results wait to be read, else null (no pill). Running
+ * beats waiting. A count that is not a positive number reads as 0.
+ * @param b the session's `SessionSummary.background`, or undefined when it reports none
+ */
+export function tasksPillWords(b: Pick<NonNullable<SessionSummary["background"]>, "running" | "waiting"> | null | undefined): TasksPillWords | null {
+    const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x >= 1 ? Math.floor(x) : 0);
+    const running = n(b?.running), waiting = n(b?.waiting);
+    if (running) return { text: running === 1 ? "1 task" : `${running} tasks`, running: true };
+    if (waiting) return { text: waiting === 1 ? "1 result waiting" : `${waiting} results waiting`, running: false };
+    return null;
+}
+
 /** The line the page draws when another runtime's sessions report background work. */
 export const OTHER_RUNTIMES = "Tasks on other runtimes are not listed here.";

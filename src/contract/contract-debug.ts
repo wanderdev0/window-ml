@@ -645,3 +645,8 @@ export interface TaskRow {
 /** What the feed answers: every task the runtime holds, sorted by session then newest start first, and the runtime's clock
  *  when it answered (epoch ms). */
 export interface TaskFeed { rows: TaskRow[]; at: number }
+
+/** One task's output as the person's detail reads it (TASK_TAIL): `text` is a running task's small tail or an ended
+ *  task's stored result, scrubbed as the model reads it; null when there is none, and then `absent` is the executor's own
+ *  sentence for that (omitted when the executor has none). Model-written text: drawn as text, never as markup. */
+export interface TaskTailAnswer { status: TaskRow["status"]; text: string | null; absent?: string }
