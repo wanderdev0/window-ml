@@ -208,7 +208,7 @@ md(r"""
 ## After the change
 
 The main runs on and after the #2620 merge commit, and the PR's own run while it was open (the PR run does not have
-`mobile-android-release`, which is main/dispatch only). The `after` rows are the same ten-plus column table as above.
+`mobile-android-release`, which is main/dispatch only). The `after` rows are the same columns as the table above.
 """)
 
 code(r"""
@@ -547,9 +547,9 @@ first after-measurement:
 - **The Android split runs debug and release in parallel**: on main, `mobile-android` 9.6 min and
   `mobile-android-release` 8.9 min started together at 07:19:24Z (job 17.0 min serial before); the release job
   published `android-latest` as designed. On PRs only the 7.0 min debug job runs.
-- **Queue caveat**: the single after run started at 07:17Z on a Sunday and had almost no wait (queue sum 1.4 min, max
-  0.7), against a before mean of 52.6 min during a busy Saturday afternoon; that difference is the hour, not a measured
-  effect of the change. #2620 adds two concurrent jobs on main (a fourth e2e shard and the split release job), so the
+- **Queue caveat**: the single after run started at 07:17Z on a Monday and had almost no wait (queue sum 1.4 min, max
+  0.7), against a before mean of 52.6 min during a busy Sunday afternoon (2026-12-20); that difference is the hour, not
+  a measured effect of the change. #2620 adds two concurrent jobs on main (a fourth e2e shard and the split release job), so the
   rollback criterion — queue wait growing by more than the job time saved — needs more `AFTER_IDS` sampled at busy
   hours; add them to `AFTER_IDS` in `make-wall-time.py` and refresh the pinned inputs (`NB_REFRESH=1`).
 """)
