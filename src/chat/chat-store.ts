@@ -74,6 +74,8 @@ export class ChatStore {
     private readonly _truncated = signal<ReadonlySet<SessionKey>>(new Set());
     private readonly _earlier = signal<ReadonlyMap<SessionKey, EarlierState>>(new Map());
     private readonly _loaded = signal<ReadonlySet<SessionKey>>(new Set());
+    // state: ui — sessions whose history arrived without forming a session to draw; cleared by an event that forms one
+    private readonly _empty = signal<ReadonlySet<SessionKey>>(new Set());
     // state: ui — how long the open session's fresh subscription has heard nothing; cleared by anything it hears
     private readonly _waiting = signal<ReadonlyMap<SessionKey, Waiting>>(new Map());
     // state: plumbing — the timers that set `_waiting` for the subscription now open
@@ -140,6 +142,12 @@ export class ChatStore {
      * draws the session once.
      */
     get loaded(): ReadonlySignal<ReadonlySet<SessionKey>> { return this._loaded; }
+    /**
+     * Sessions whose history has finished arriving (`backfilled`) without any of it forming a session the transcript can
+     * draw: a run whose first event never reached its runtime's index, so all it holds is a result with no turn to put
+     * it in. The page says so instead of "Loading…" for good. An event that forms the session takes it out again.
+     */
+    get empty(): ReadonlySignal<ReadonlySet<SessionKey>> { return this._empty; }
     /**
      * The open session, when its fresh subscription has heard NOTHING from its runtime for a while: not an event, not
      * `backfilled`, not even an empty one. A resume (the store or the phone's copy already holds the session) never waits:
@@ -258,12 +266,14 @@ export class ChatStore {
             switch (act.type) {
                 case "apply":
                     this.reduce(id.runtime, act.event);
+                    if (sessionMap.has(key)) this.setEmpty(key, false);
                     this.applied.get(key)?.push({ pos: act.pos, event: act.event });
                     this.seen.get(key)?.events.push({ pos: act.pos, event: act.event });
                     this.saveSoon(key);
                     break;
                 case "reset":
                     this.setLoaded(key, false);
+                    this.setEmpty(key, false);
                     this.forgetReduced(key);
                     this.applied.set(key, []);
                     this.setEarlier(key, null);
@@ -272,6 +282,7 @@ export class ChatStore {
                     break;
                 case "backfilled": {
                     this.setLoaded(key, true);
+                    this.setEmpty(key, !sessionMap.has(key));
                     this.setTruncated(key, act.truncated);
                     const s = this.seen.get(key);
                     if (s) {
@@ -295,6 +306,7 @@ export class ChatStore {
                 }
                 case "gone":
                     this.setLoaded(key, false);
+                    this.setEmpty(key, false);
                     this.removeSession(key, true);
                     this.seen.delete(key);
                     void this.cache?.drop(key).catch(() => undefined);
@@ -460,6 +472,13 @@ export class ChatStore {
         this._loaded.value = next;
     }
 
+    private setEmpty(key: SessionKey, empty: boolean): void {
+        if (empty === this._empty.value.has(key)) return;
+        const next = new Set(this._empty.value);
+        if (empty) next.add(key); else next.delete(key);
+        this._empty.value = next;
+    }
+
     private setTruncated(key: SessionKey, truncated: boolean): void {
         if (truncated === this._truncated.value.has(key)) return;
         const next = new Set(this._truncated.value);
@@ -485,6 +504,14 @@ export class ChatStore {
         const r = await this.send({ type: "files.list", session: id, path, ...(cursor ? { cursor } : {}), ...(mount ? { mount } : {}) }, { quiet: true });
         if (path === "" && !cursor && !mount) this.takeCount(key, r);
         return r;
+    }
+
+    /** A small picture of one image file under a session's `/files/` (`files.thumbnail`). Quiet: a tile that gets none keeps
+     *  its icon, so no failure here becomes a notice. */
+    async fileThumbnail(key: SessionKey, path: string): Promise<CommandResult<"files.thumbnail">> {
+        const id = parseSessionKey(key);
+        if (!id) return { ok: false, error: { code: "not-found", message: "no such session" } };
+        return this.send({ type: "files.thumbnail", session: id, path }, { quiet: true });
     }
 
     /** Ask the root for the count alone (one entry's worth). Asks that overlap run once more after, never in parallel. */

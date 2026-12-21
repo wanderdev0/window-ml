@@ -5,6 +5,7 @@ import { DIFF_MAX_LINES, collapse, diffLines, diffStat, type DiffRow } from "../
 import { fakeSecretBytes, type FakedForm } from "../secret-fake";
 import { maskName, maskSecretBytes } from "../secret-mask";
 import { BEFORE_FILE_MAX } from "./agent-files";
+import { STEP_EDITS_HEAD_EXTENSIONS, STEP_EDITS_HEAD_MAX_BYTES } from "./step-edits";
 
 /** One side's bytes as the close read them, or why they were not read. */
 export interface EditSide { existed: boolean; size: number; bytes?: Uint8Array; why?: "large" | "budget" | "nocopy" }
@@ -28,6 +29,8 @@ export interface CellEdit {
     model?: { added: number; removed: number };
     /** The person's rows, from the masked form (`*`), collapsed. */
     rows?: DiffRow[];
+    /** The file's first line from the same masked text as `rows` (`*`), for a renderer that needs a header; see `StepEdit.head`. */
+    head?: string;
 }
 
 /** What a cell changed, in the order of its masked paths. */
@@ -81,6 +84,19 @@ function diffRows(before: string, after: string): DiffRow[] | null {
     return rows;
 }
 
+/** The `head` of an entry with rows: line 1 of the side that exists last (after, or before for a deleted file), from the
+ *  SAME `*`-masked text as the rows; undefined when the type stores none, the rows already hold that line 1, the file has
+ *  no line 1 (empty), or it is over {@link STEP_EDITS_HEAD_MAX_BYTES} in UTF-8. */
+function headOf(path: string, rows: readonly DiffRow[], text: string, deleted: boolean): string | undefined {
+    const m = /\.([A-Za-z0-9]+)$/.exec(path);
+    if (!m || !STEP_EDITS_HEAD_EXTENSIONS.includes(m[1]!.toLowerCase())) return undefined;
+    const holds = rows.some((r) => r.kind !== "gap" && (deleted ? r.kind !== "add" && r.a === 1 : r.kind !== "del" && r.b === 1));
+    if (holds) return undefined;
+    const line = text.split("\n")[0]!;
+    if (!line || new TextEncoder().encode(line).length > STEP_EDITS_HEAD_MAX_BYTES) return undefined;
+    return line;
+}
+
 /** Whether the hide rule hides `path`: anything but exactly `false`, a throw included. */
 function isHidden(hidden: (path: string) => boolean, path: string): boolean {
     try { return hidden(path) !== false; } catch { return true; }
@@ -117,10 +133,14 @@ export function cellEdits(inputs: readonly EditInput[], o: { forms: readonly Fak
             : sides.some((x) => x.bytes && isBinary(x.bytes)) ? "binary" : undefined;
         if (stat) { edit.stat = stat; files.push(edit); continue; }
         const fake = diffRows(maskedText(before, (b) => fakeSecretBytes(b, o.forms)), maskedText(after, (b) => fakeSecretBytes(b, o.forms)));
-        const star = diffRows(maskedText(before, (b) => maskSecretBytes(b, o.forms)), maskedText(after, (b) => maskSecretBytes(b, o.forms)));
+        const starBefore = maskedText(before, (b) => maskSecretBytes(b, o.forms)), starAfter = maskedText(after, (b) => maskSecretBytes(b, o.forms));
+        const star = diffRows(starBefore, starAfter);
         if (!fake || !star) { edit.stat = "lines"; files.push(edit); continue; }
         edit.model = diffStat(fake);
         edit.rows = collapse(star);
+        const deleted = edit.change === "deleted";
+        const head = headOf(k, edit.rows, deleted ? starBefore : starAfter, deleted);
+        if (head !== undefined) edit.head = head;
         files.push(edit);
     }
     return { files };

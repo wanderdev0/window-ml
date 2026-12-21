@@ -8,7 +8,7 @@ import { config, sessionMap, surface, view } from "./store";
 import { formatAddress, type PanelRoute } from "../link-address";
 import { bareHash, type SidebarServices, type SideCallRequest, type SideCallResult } from "./services";
 import { residentNow } from "./resource/panel-facts";
-import { cancelTask, listTasks, THIS_BROWSER_RUNTIME } from "./task-feed-client";
+import { cancelTask, listTasks, taskTail, THIS_BROWSER_RUNTIME } from "./task-feed-client";
 import { downloadBlob } from "./export/download";
 import { printInFrame } from "./export/print-frame";
 import { toHost } from "./parent-channel";
@@ -53,12 +53,22 @@ function sideCall(req: SideCallRequest): Promise<SideCallResult> {
     });
 }
 
+/** Ask this browser's worker to reload the tab a session's last turn crashed on (`RELOAD_CRASHED`, sw-crash-reload.ts):
+ *  the crash note's Reload on the panels, and on the extension's own chat page. An `error` is the worker's text. */
+export function askReloadCrashed(hash: string): Promise<{ ok: true } | { error: string }> {
+    return new Promise((resolve) => {
+        try { chrome.runtime.sendMessage({ type: "RELOAD_CRASHED", payload: { session: hash } }, (resp: { data?: { ok?: boolean }; error?: string } | undefined) => { void chrome.runtime.lastError; resolve(resp?.data?.ok ? { ok: true } : { error: resp?.error || "The page was not reloaded." }); }); }
+        catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }
+    });
+}
+
 /** The extension frames' services. Installed by `app.tsx` before it renders. */
 export const extensionServices: SidebarServices = {
     sideCall,
     // The session summary's tasks tab: this browser's worker's task table (TASK_LIST), and Stop on a click (TASK_CANCEL).
     tasks: listTasks,
     cancelTask,
+    taskTail,
     tasksRuntime: THIS_BROWSER_RUNTIME,
     // Without a utility model, `extend: "utility"` falls back to the (expensive) main model, and someone who has not
     // set one has not asked for glosses.
@@ -109,10 +119,7 @@ export const extensionServices: SidebarServices = {
         catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }
     }),
     // Straight to the worker, which reloads the tab the run is crashed on.
-    reloadCrashed: (hash) => new Promise((resolve) => {
-        try { chrome.runtime.sendMessage({ type: "RELOAD_CRASHED", payload: { session: hash } }, (resp: { data?: { ok?: boolean }; error?: string } | undefined) => { void chrome.runtime.lastError; resolve(resp?.data?.ok ? { ok: true } : { error: resp?.error || "The page was not reloaded." }); }); }
-        catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }
-    }),
+    reloadCrashed: askReloadCrashed,
     stillLive: () => true,   // this panel is attached to the tab that holds the run; its reduction IS the runtime's
     // This panel polls the box itself, so it has the reading; `residentNow` answers `undefined` until the
     // first /api/ps lands, which is the right answer rather than "cold".

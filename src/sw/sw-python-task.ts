@@ -8,6 +8,7 @@
 // task. A cancel is the cell's interrupt first and its sandbox's kill only when the interrupt does not land, and says
 // which; a Stop of the run cancels an attached cell the same way.
 
+import { moveStepAsks } from "./sw-asks";
 import { detachTask, firstLine, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, wakeLead, wakesOnFinish, type TaskRehydrator, type TaskOutcome, type TailAnswer, type TaskExecutor } from "./sw-tasks";
 import { cancelPyCell, heldPyResult, onPyCellStarted, PY_RESULT_LOST, tailPyCell } from "./sw-python";
 import { plainPyOutcome } from "./sw-python-late";
@@ -216,12 +217,14 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
                         (e) => done({ status: "failed", text: `python_exec failed: ${(e as Error)?.message || String(e)}`, result: null }));
                 };
             });
-            const task = detachTask(o.runId, { tool: "python_exec", startedMs, leaseMs, expectMs: o.expectMs, ...(o.code !== undefined ? { what: firstLine(o.code) } : {}), ...(o.seq !== undefined ? { step: o.seq } : {}), ref: { kind: "py", cell: o.cell, capMs: clampDetachedMs(capMs) }, exec: {
+            const task = detachTask(o.runId, { tool: "python_exec", startedMs, leaseMs, expectMs: o.expectMs, ...(o.code !== undefined ? { what: firstLine(o.code) } : {}), ...(o.seq !== undefined ? { step: o.seq } : {}), ...(o.code !== undefined ? { cell: o.code } : {}), ref: { kind: "py", cell: o.cell, capMs: clampDetachedMs(capMs) }, exec: {
                 pageBound: false,   // runs in the offscreen document
                 cancel: async () => { const answer = await cancelPyCell(o.cell); if (answer.how !== "ended") cancelled = answer; return { confirmed: true, text: pyCancelText(answer) }; },
                 tail: pyTail(o.cell),
                 tailAbsent: "", settled,
             } });
+            // What the cell is waiting on the person for goes on waiting as the task's, before the step's DONE.
+            if (o.seq !== undefined) moveStepAsks(o.runId, o.seq, task);
             holdKernel(o.runId, task, settled);
             o.onDetach?.(task);
             recordRunLog(o.runId, { subsystem: "python", kind: "detached", reason: o.expectMs !== null ? "expected" : "default", ms: leaseMs, detail: { ...(o.seq !== undefined ? { seq: o.seq } : {}), id: task, leaseMs, ...(o.expectMs !== null ? { expectMs: o.expectMs } : {}) } });

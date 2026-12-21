@@ -47,6 +47,7 @@ export interface ShEntry {
 export const ASK_DONE: Record<StepAsk["state"], string> = {
     pending: "waiting", allowed: "allowed", denied: "denied", cancelled: "cancelled", timeout: "nobody answered in time",
     unattended: "refused: nobody to ask", ended: "the turn ended first", limit: "refused: asked too often",
+    moved: "moved to its task; it is answered there",
 };
 
 /**

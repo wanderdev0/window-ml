@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # WHAT THE TOKEN MAY DO is decided HERE, not in the repository's settings. Every job reads unless it says otherwise,
-# and the two that write (`pages`, `mobile-android`) declare exactly what for, so the file is the whole policy and a
+# and the two that write (`pages`, `mobile-android-release`) declare exactly what for, so the file is the whole policy and a
 # reviewer sees a change to it in a diff.
 #
 # It used to live in the repository setting, and that is how it broke: the setting moved to read-only at some point
@@ -177,12 +177,16 @@ jobs:
             echo "Ran everything: $(echo "$other" | grep -c .) non-docs file(s) changed." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-  # THE ONLY PLACE THE HUB TESTS ACTUALLY RUN. Thirty of them, across six files, talk to a real `wmlhub` rather than
-  # a mock — and before this they skipped on every runner, because the only way to get one was to clone the hub and
-  # run cargo. So the hub's behaviour under the client that uses it was never a gate on anything.
+  # THE ONLY PLACE THE HUB TESTS ACTUALLY RUN. Every test file that imports `tests/fixtures/hub-harness.mjs` or names
+  # `HAVE_HUB` talks to a real `wmlhub` rather than a mock — and before this they skipped on every runner, because the
+  # only way to get one was to clone the hub and run cargo. So the hub's behaviour under the client that uses it was
+  # never a gate on anything.
   #
-  # The whole suite, not a chosen list of files: a LIVE test can land in any genre (`session-publisher` is in
-  # `session`, not `hub`), and a hand-kept list is one that goes stale silently in the direction of running less.
+  # Only the files that need a hub, not the whole suite: a LIVE test can land in any genre (`session-publisher` is in
+  # `session`, not `hub`), so the list is derived by grep on every run rather than hand-kept, and a test that lands
+  # in any genre joins automatically. A hand-kept list is one that goes stale silently in the direction of running
+  # less; the step fails when the grep matches nothing, so a pattern drift is red rather than a green run of zero
+  # tests.
   hub:
     needs: changes
     if: needs.changes.outputs.hub == 'true'
@@ -195,19 +199,6 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      # The whole suite, so it needs what `test` needs: the restricted-mode core and the boot's wheels. Without
-      # this the python sandbox suite fails on `No module named 'numpy'` and friends — 483 rows on 2026-11-13,
-      # any time this job actually ran (it is triggered by a `tests.yml` change too). Cached exactly as `test`.
-      - name: Cache pyodide wheels
-        id: pyocache
-        uses: actions/cache@v6
-        with:
-          path: |
-            pyodide-wheels
-            pyodide-core
-          key: pyodide-wheels-${{ hashFiles('package-lock.json', 'src/python/python-env.ts', 'tools/pyodide-dist.json') }}
-      - if: steps.pyocache.outputs.cache-hit != 'true'
-        run: npm run fetch-pyodide
       # The pinned tag's published binaries, checksum-verified and run once before anything trusts them
       # (scripts/fetch-hub.mjs). Cached by the tag, so the release is downloaded when the pin moves and not before.
       - name: Cache the hub binary
@@ -219,11 +210,24 @@ jobs:
       - if: steps.hubcache.outputs.cache-hit != 'true'
         run: npm run fetch-hub
       # Proof the suite really had a hub: `LIVE` tests SKIP with a reason when there is none, so without this a
-      # broken download would show as a green run of thirty skipped tests, which is the worst possible outcome.
+      # broken download would show as a green run of skipped tests, which is the worst possible outcome.
       # Through tsx, as the tests are: the harness imports `src/hub/keys.ts`, so plain `node` cannot load it.
       - name: The suite can see it
         run: node --import tsx -e "import('./tests/fixtures/hub-harness.mjs').then((h) => { if (!h.HAVE_HUB) { console.error(h.NO_HUB); process.exit(1); } console.log('hub binary:', h.BIN); })"
-      - run: npm test
+      - name: The files that need a hub
+        run: |
+          files="$(grep -rlE 'hub-harness|HAVE_HUB' tests --include='*.test.mjs' --include='*.test.js' | sort)"
+          if [ -z "$files" ]; then
+            echo "no test file references hub-harness or HAVE_HUB; refusing to run zero tests" >&2
+            exit 1
+          fi
+          echo "hub test files:"; echo "$files"
+          {
+            echo "HUB_FILES<<EOF"
+            echo "$files"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+      - run: npm test -- --files $HUB_FILES
 
   # The ml.sh GATE: `tests/e2e/ml-sh-host.spec.mjs` against a REAL `wmlhost`, the pinned release's binary
   # (scripts/fetch-host.mjs, tools/host-dist.json). The spec self-skips without a binary, so a broken download
@@ -661,11 +665,11 @@ jobs:
   # (background loop → tool delegation → page) against a scripted fake-LLM — deterministic, no Ollama.
   # Kept minimal on purpose (real browsers are slow); only behaviour that genuinely needs a browser
   # lives here (see CLAUDE.md "End-to-end tests"). Everything else is in the fast `test` job above.
-  # SHARDED across three jobs, each with the config's three workers: the suite is ~30 minutes of test time, and
+  # SHARDED across four jobs, each with the config's three workers: the suite is ~94 minutes of worker time, and
   # one job took ~11 minutes of wall time on every PR. Playwright splits by TEST (fullyParallel), so the two
   # heavy specs (resource-panel, bench-dock) spread across shards instead of pinning one; a spec pinned with
   # `mode: "default"` stays whole on one shard. `fail-fast: false` so one red shard does not cancel the others'
-  # report — the failures you need to read may be in all three.
+  # report — the failures you need to read may be in all four.
   # THE COMPONENT GALLERY renders every component and custom entry (scripts/gallery.mjs check). A broken @gallery
   # example or custom entry FAILS the job; a component that does not render from its inferred props is a warning,
   # annotated on the components this PR touched (docs/spec/COMPONENT_GALLERY.md, "The check").
@@ -697,11 +701,11 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 70
-    name: e2e (${{ matrix.shard }}/3)
+    name: e2e (${{ matrix.shard }}/4)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
@@ -729,8 +733,8 @@ jobs:
         run: npm run fetch-pyodide
       # The pinned hub release, for the specs that pair a client to this browser through a real `wmlhub`
       # (chat-pairing, remote-stream). Without it they SKIP, and they did on every run: the `hub` job fetches the
-      # binary but runs `npm test`, not Playwright. Cached by the pin, exactly as the `hub` job caches it, and checked
-      # the same way, so a broken download is a red step rather than a green run of skipped tests.
+      # binary, but runs the node test suite, not Playwright. Cached by the pin, exactly as the `hub` job caches it,
+      # and checked the same way, so a broken download is a red step rather than a green run of skipped tests.
       - name: Cache the hub binary
         id: hubcache
         uses: actions/cache@v6
@@ -745,7 +749,7 @@ jobs:
       # headless now (full Chromium in --headless=new); xvfb stays as a safety net for anything that asks
       # for a window (the narrated demos, E2E_HEADFUL=1) so such a run fails on its assertion, not on DISPLAY.
       - name: Run E2E
-        run: xvfb-run -a npm run test:e2e -- --shard=${{ matrix.shard }}/3
+        run: xvfb-run -a npm run test:e2e -- --shard=${{ matrix.shard }}/4
       # What a failing test SAW: Playwright's error-context snapshot of the page, its trace and screenshots, and the
       # fake-LLM request log fake-log.mjs attaches (every chat request's body and arrival time, and the script step
       # it took) to any test that failed or passed on retry. Uploaded on a flaky-pass run too, where the shard is
@@ -762,7 +766,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # ONE `e2e` status for the three shards, so a PR still has a single e2e check to read (and to require). It
+  # ONE `e2e` status for the four shards, so a PR still has a single e2e check to read (and to require). It
   # ALWAYS runs and reports under its own name — the `build` job's step-gating rule — and the STEP decides:
   # `always()` so a red shard cannot skip the gate, the code check so a docs-only change does not demand shards.
   e2e:
@@ -880,9 +884,97 @@ jobs:
              --bundle-output "$RUNNER_TEMP/android.bundle" --assets-dest "$RUNNER_TEMP/android-assets"
         working-directory: mobile
 
+  # Two jobs, not one: the debug build answers "does it package" on every PR, and the release build + rolling publish
+  # only run on main and on demand. Serial in one job, the release build was the long pole of a main run (assembleDebug
+  # 367 s + assembleRelease 488 s + ~110 s setup = 978 s); split, both run after the same `mobile-bundle` and the
+  # longest chain is the release build (~10-11 min). The setup is duplicated because running it twice in parallel is
+  # cheaper than making the debug check wait for the release build.
   mobile-android:
     needs: [changes, mobile-bundle]
     if: needs.changes.outputs.native == 'true' && needs.mobile-bundle.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      # 17 is the JDK React Native's gradle plugin targets; a newer default breaks the build before it compiles.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      # `packages: ""` because the action's DEFAULT list still names `tools`, which Google removed — the job dies on
+      # "Failed to find package 'tools'" before it has built anything. The runner image already ships an Android SDK;
+      # all this step has to do is point the environment at it, and gradle resolves the rest from the project.
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ""
+      # THE TWO NDKS GRADLE DOWNLOADS ON EVERY RUN. The runner image does not ship either version, and on 2026-12-18
+      # the ~664 MB download from Google's SDK repository arrived truncated for ~35 min, reddening three main runs with
+      # a ZipException before any build started. Kept separately from Gradle's cache: the SDK installs them under
+      # /usr/local/lib/android/sdk/ndk, outside ~/.gradle. Same key in android-flows.yml, which builds the same two.
+      # Retire a bad entry by bumping the `-v1` suffix.
+      - name: Cache the NDKs Gradle installs
+        uses: actions/cache@v6
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/27.1.12297006
+            /usr/local/lib/android/sdk/ndk/27.0.12077973
+          key: ndk-Linux-27.1.12297006-27.0.12077973-v1
+      # A cached tree missing source.properties is not an NDK: remove it so Gradle installs it as it does on a miss.
+      - name: Drop an incomplete restored NDK
+        run: |
+          for v in 27.1.12297006 27.0.12077973; do
+            d="/usr/local/lib/android/sdk/ndk/$v"
+            if [ -d "$d" ] && [ ! -f "$d/source.properties" ]; then
+              echo "removing incomplete restored NDK $v"
+              sudo rm -rf "$d"
+            fi
+          done
+      - run: npm ci
+      - run: npm ci
+        working-directory: mobile
+      # The page the WebView loads, built and synced in: without it the app compiles around an empty generated file.
+      - run: node scripts/build-web.mjs
+      - run: node mobile/scripts/sync-embed.mjs
+      # GRADLE'S DOWNLOADS, kept between runs, as in android-flows.yml (the reasoning is there). Its own key prefix:
+      # this job builds every ABI in debug and `mobile-android-release` builds arm64 in release, so their caches hold
+      # different transforms, and a hit on the other job's key would restore it and never save what this one adds.
+      - name: Cache Gradle's downloads
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-apk-debug-${{ runner.os }}-${{ hashFiles('mobile/package-lock.json', 'mobile/app.json') }}
+          restore-keys: gradle-apk-debug-${{ runner.os }}-
+      - name: Generate the native project
+        run: npx expo prebuild --platform android --no-install
+        working-directory: mobile
+      # Debug, and every ABI the project lists: this answers "does it package", and a release build's minification and
+      # single-ABI trim are what `scripts/android.mjs install` does on a machine with a device to put it on.
+      - name: Assemble the debug APK
+        run: ./gradlew assembleDebug --no-daemon
+        working-directory: mobile/android
+      - uses: actions/upload-artifact@v7
+        with:
+          name: window-ml-android-debug
+          path: mobile/android/app/build/outputs/apk/debug/*.apk
+
+  # The phone build people actually install: a debug APK expects Metro to be serving the JS, so it is a packaging
+  # check and nothing you can put on a phone. This one has the JS bundled in, minified, and trimmed to arm64-v8a —
+  # every phone made in the last decade, and a quarter of the native build. It is signed with the standard Android
+  # DEBUG key that `expo prebuild` writes, which is all a sideload needs; the consequence is that it cannot replace
+  # an install under this id signed with any other key, which has to be uninstalled first.
+  #
+  # Only on main and on demand: it adds minutes a PR does not need, since what a PR needs answered is whether the app
+  # still packages, which the debug build above already answers. Split from `mobile-android` so the two builds run in
+  # parallel instead of one after the other.
+  mobile-android-release:
+    needs: [changes, mobile-bundle]
+    if: needs.changes.outputs.native == 'true' && needs.mobile-bundle.result == 'success' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # To re-point the rolling `android-latest` release at the APK this job just built. Every other job here reads.
@@ -934,38 +1026,20 @@ jobs:
       - run: node scripts/build-web.mjs
       - run: node mobile/scripts/sync-embed.mjs
       # GRADLE'S DOWNLOADS, kept between runs, as in android-flows.yml (the reasoning is there). Its own key prefix:
-      # this job builds every ABI in debug and the flows build x86_64 in release, so their caches hold different
-      # transforms, and a hit on the other job's key would restore it and never save what this one adds.
+      # this job builds arm64 in release and `mobile-android` builds every ABI in debug, so their caches hold
+      # different transforms, and a hit on the other job's key would restore it and never save what this one adds.
       - name: Cache Gradle's downloads
         uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-apk-${{ runner.os }}-${{ hashFiles('mobile/package-lock.json', 'mobile/app.json') }}
-          restore-keys: gradle-apk-${{ runner.os }}-
+          key: gradle-apk-release-${{ runner.os }}-${{ hashFiles('mobile/package-lock.json', 'mobile/app.json') }}
+          restore-keys: gradle-apk-release-${{ runner.os }}-
       - name: Generate the native project
         run: npx expo prebuild --platform android --no-install
         working-directory: mobile
-      # Debug, and every ABI the project lists: this answers "does it package", and a release build's minification and
-      # single-ABI trim are what `scripts/android.mjs install` does on a machine with a device to put it on.
-      - name: Assemble the debug APK
-        run: ./gradlew assembleDebug --no-daemon
-        working-directory: mobile/android
-      - uses: actions/upload-artifact@v7
-        with:
-          name: window-ml-android-debug
-          path: mobile/android/app/build/outputs/apk/debug/*.apk
-      # A debug APK expects Metro to be serving the JS, so it is a packaging check and nothing you can put on a phone.
-      # The one you can is this: the JS bundled in, minified, and trimmed to arm64-v8a — every phone made in the last
-      # decade, and a quarter of the native build. It is signed with the standard Android DEBUG key that `expo
-      # prebuild` writes, which is all a sideload needs; the consequence is that it cannot replace an install under
-      # this id signed with any other key, which has to be uninstalled first.
-      #
-      # Only on main and on demand: it adds minutes to a job every PR pays for, and what a PR needs answered is
-      # whether the app still packages, which the debug build above already answers.
       - name: Assemble the release APK
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         run: |
           set -uo pipefail
           out="$(mktemp)"

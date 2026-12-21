@@ -13,7 +13,7 @@ import { checkTemplate } from "./view-compile";
 import { viewId } from "./view-id";
 import { checkAgainst } from "./view-value";
 import { errorLine } from "./view-outline";
-import { renderView, type Drawn } from "./view-render";
+import { renderView, UNKNOWN_ORIGIN, viewOriginOf, type Drawn, type ViewOrigin } from "./view-render";
 import { VIEW_EMBEDS_PER_ANSWER } from "./view-node";
 
 /** The most views one answer draws, re-exported where the embed code and its tests have always read it. */
@@ -48,6 +48,16 @@ export function findViewRecord(steps: readonly StepWithViews[], runHash: string,
     return null;
 }
 
+/**
+ * The origin of the output an embed cites, read from the STORED step the record's handle names: the same class rule the
+ * compile applies (`viewOriginOf`), so sidebar and chat page draw what the worker compiled. A step with no tool is COMPUTED.
+ * @param {{ tool?: string; step: number; localStep?: number; seq?: number } | null | undefined} step The cited step.
+ * @returns {ViewOrigin} The origin.
+ */
+export function stepOrigin(step: { tool?: string; step: number; localStep?: number; seq?: number } | null | undefined): ViewOrigin {
+    return step ? viewOriginOf(step.tool, { step: step.localStep ?? step.step, ...(step.seq !== undefined ? { seq: step.seq } : {}) }) : UNKNOWN_ORIGIN;
+}
+
 /** What drawing an embed answers: the drawn view, or the reason it is shown as plain output. */
 export type EmbedDraw = { drawn: Drawn } | { why: string };
 
@@ -71,9 +81,10 @@ function capWhy(s: string): string {
  * @param {ViewRecord} rec The view's record.
  * @param {string} id The view id, without `@view:`.
  * @param {string | undefined} text The cited output's saved text.
+ * @param {ViewOrigin} [origin] Where the cited output came from ({@link stepOrigin}); COMPUTED when not given.
  * @returns {EmbedDraw} The drawn view, or why not.
  */
-export function drawViewEmbed(rec: ViewRecord, id: string, text: string | undefined): EmbedDraw {
+export function drawViewEmbed(rec: ViewRecord, id: string, text: string | undefined, origin: ViewOrigin = UNKNOWN_ORIGIN): EmbedDraw {
     let value: unknown;
     try { value = JSON.parse(text ?? ""); }
     catch { return { why: `this output's saved copy is not one whole JSON value, so view @view:${id} is shown as plain output` }; }
@@ -82,6 +93,6 @@ export function drawViewEmbed(rec: ViewRecord, id: string, text: string | undefi
     const l2 = checkAgainst(l1, value);
     if (l2.errors.length) return { why: `view @view:${id} does not fit this output (${capWhy(errorLine(l2.errors[0]))}), shown as plain output` };
     // The render throws only where the check passed and it should not have: drawn as plain output, never half drawn.
-    try { return { drawn: renderView(l1.tree, value) }; }
+    try { return { drawn: renderView(l1.tree, value, origin) }; }
     catch { return { why: `view @view:${id} could not be drawn, shown as plain output` }; }
 }

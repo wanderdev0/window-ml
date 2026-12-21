@@ -195,11 +195,12 @@ export interface DebugAgentTurn extends DebugBase { kind: "agent-turn"; step: nu
 export interface DebugAgentStart extends DebugBase { kind: "agent"; task: string; images?: string[]; /** how the task is shown when it is not what the person typed (contract-run.ts) */ display?: import("./contract-run").PromptDisplay; model: string | null; maxSteps: number; config: DebugAgentConfig; resumed?: boolean; pageUrl?: string; pageTitle?: string; }
 
 /** Where a nested ask stands. `unattended`: the run had nobody to ask, so it was refused at once; `timeout`: nobody
- *  answered in time; `ended`: the run's turn ended while it waited; `limit`: the step had already asked too often.
+ *  answered in time; `ended`: the run's turn ended while it waited; `limit`: the step had already asked too often; `moved`: its cell detached while it waited, and the
+ *  same ask (same id) went on waiting as its task's.
  *  @unstable INTERNAL, and reachable from the published JSON export — a newer runtime may add a state, which a reader
  *  shows as "Ended." with no buttons; the generated `docs/spec/export.schema.json` marks it open rather than pinning it.
  *  Adding to it is NOT a breaking export change. */
-export type AskState = "pending" | "allowed" | "denied" | "cancelled" | "timeout" | "unattended" | "ended" | "limit";
+export type AskState = "pending" | "allowed" | "denied" | "cancelled" | "timeout" | "unattended" | "ended" | "limit" | "moved";
 
 /** Why a call asks: a policy that used to cover it is gone, or a Python cell is outside the read-only dialect. `line` for
  *  the approval card, `detail` the sentence the model read in the tool result (so the tooltip and the export show what
@@ -645,3 +646,8 @@ export interface TaskRow {
 /** What the feed answers: every task the runtime holds, sorted by session then newest start first, and the runtime's clock
  *  when it answered (epoch ms). */
 export interface TaskFeed { rows: TaskRow[]; at: number }
+
+/** One task's output as the person's detail reads it (TASK_TAIL): `text` is a running task's small tail or an ended
+ *  task's stored result, scrubbed as the model reads it; null when there is none, and then `absent` is the executor's own
+ *  sentence for that (omitted when the executor has none). Model-written text: drawn as text, never as markup. */
+export interface TaskTailAnswer { status: TaskRow["status"]; text: string | null; absent?: string }

@@ -406,6 +406,8 @@ the inbox. A model told only that something is flagged can neither act on it nor
 as `[{ code, title }]`, the title being the inbox's own line for that code (`src/chat/attention.ts`, the table the
 inbox renders), so the model's wording and the person's match. What a page could learn from it, through an approved
 isolated exec writing it into the DOM, is a fact like "spend tracking is on": accepted (Shane, 2026-10-12).
+A code that is the person's alone never crosses: `host-record-not-kept` (the process host's record of hidden files)
+is left out (`PERSON_ONLY`, `src/agent/current-runtime.ts`), and the chat page and the phone still show it.
 
 Scope: the runtime the run EXECUTES on, the local "kernel". A run hosted by a remote runtime is not covered (Shane,
 2026-10-12); the shape would hold, since it describes where the run executes, but nothing here plumbs it.

@@ -13,6 +13,7 @@ import type { ChatStore } from "./chat-store";
 import { mayCommand, resumesOnSend } from "./grants";
 import { claimsVision } from "./sees-images";
 import type { ClientPlatform } from "./platform";
+import { CRASH_NOT_RELOADED, crashOffer } from "./crash-offer";
 
 /**
  * What the ENTRY knows about a runtime's box that the chat core cannot ask for itself. `modelResident` answers for
@@ -33,7 +34,11 @@ export interface HostReadings {
     openAddress?: SidebarServices["openAddress"];
     /** The background-task feed of one runtime, where the entry has one (CHAT_PAGE.md, "Background tasks"): the web
      *  build's demo answers from a typed fixture (task-fixture.ts) until the worker's feed lands. */
-    tasks?: { runtime: RuntimeId; list: NonNullable<SidebarServices["tasks"]>; cancel: NonNullable<SidebarServices["cancelTask"]> };
+    tasks?: { runtime: RuntimeId; list: NonNullable<SidebarServices["tasks"]>; cancel: NonNullable<SidebarServices["cancelTask"]>; tail?: NonNullable<SidebarServices["taskTail"]> };
+    /** The crash line's Reload, on the extension's own chat page: `here` says whether a runtime is THIS browser's worker,
+     *  the only one holding the tab, and `send` asks it to reload a session's crashed tab (`RELOAD_CRASHED`). Absent where
+     *  no tab here can be reloaded (the web build, the phone): the line, no Reload. */
+    crashReload?: { here(runtime: RuntimeId): boolean; send(hash: string): Promise<{ ok: true } | { error: string }> };
 }
 
 /** The services for a chat page over `store`'s host. `readings` is what the entry can tell about a runtime's box. */
@@ -93,6 +98,17 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
             const r = await store.send({ type: "session.send", session: id, text, ...(images?.length ? { images } : {}), ...(files?.length ? { files } : {}), ...(asIs?.length ? { asIs } : {}), ...(vision ? { vision: true as const } : {}) }, progress ? { progress } : undefined);
             return r.ok ? { ok: true } : { ok: false, error: r.error.message || r.error.code };
         },
+        // A PAGE CRASH ENDED THE LAST TURN: the row says so (`crashed`). Reads the index signal, so the line goes when the row clears.
+        crashOffer: (key) => {
+            const row = summaryOf(key as SessionKey), id = idOf(key as SessionKey);
+            return row && id ? crashOffer(row, !readings.crashReload?.here(id.runtime)) : null;
+        },
+        ...(readings.crashReload ? {
+            reloadCrashed: (key: string) => {
+                const id = idOf(key as SessionKey);
+                return id && readings.crashReload!.here(id.runtime) ? readings.crashReload!.send(id.hash) : Promise.resolve({ error: CRASH_NOT_RELOADED });
+            },
+        } : {}),
         // A scope is a session's key, or a runtime's id on the start page. Only the entry that holds the registry has it.
         ...(readings.scanTurn ? { scanTurn: (texts: string[], scope: string) => readings.scanTurn!(parseSessionKey(scope)?.runtime ?? scope, texts) } : {}),
         cancelSession: (key) => {
@@ -158,6 +174,7 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         openAddress: readings.openAddress ?? null,
         tasks: readings.tasks?.list ?? null,
         cancelTask: readings.tasks?.cancel ?? null,
+        taskTail: readings.tasks?.tail ?? null,
         tasksRuntime: readings.tasks?.runtime ?? null,
         savePref: (key, value) => platform.prefs.set(key, value),
         saveFile: (name, data) => platform.saveFile(name, data),

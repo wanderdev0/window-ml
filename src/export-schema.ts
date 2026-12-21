@@ -399,7 +399,8 @@ export interface ExportStep {
      *  and `more`, how many further files the cell changed. Paths and rows are masked as `/files` shows them, and a file
      *  hidden later keeps the rows it was stored with. The model never read these: it read the `[files:]` line at the end of
      *  {@link ExportStep.modelResult} (or `result`). Absent when the cell changed nothing, and in exports of steps stored
-     *  before it was recorded (2026-12-19). */
+     *  before it was recorded (2026-12-19). A CSV or TSV file with rows may also carry `head`, its masked first line (at
+     *  most 4 KiB), when the rows do not hold line 1 (absent in steps stored before 2026-12-21). */
     edits?: StepEdits;
     /** The views this step compiled (`compile_view`, or `ml.view.compile` in its cell), as the worker's run host recorded
      *  them: the view id, the template and the handle as compiled, and the call's place within the step (0 for

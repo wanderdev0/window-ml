@@ -229,6 +229,12 @@ settings that enforce them). A review commit carries `Prompt-Review: <date>`; up
 **RULE — a complex analysis worth keeping, or a measurement a decision rests on, goes in a notebook, not in a
 reply:** `notebooks/<topic>/`, run with `node scripts/nb.mjs`. `docs/dev/notebooks.md`; the `notebooks` skill.
 
+**RULE — hand mechanical work to a smaller model when your harness can** (a subagent on a model known to be good at
+mechanical implementation: in Claude Code, Sonnet): UI changes, test rows, mechanical refactors, screenshot loops.
+Do it at the start of the task, to save your context. Keep security, the `exec` dialect, red-team tests, specs and
+model-read text yourself. Steer it and check what it touched, that the tests ran and the rules above; do not
+code-review its diff in full: the PR's reviewer gives it its one full review.
+
 **RULE — never pad model-facing text for alignment.** A model pays for every space; assert no run of two spaces
 (`tests/token-pipe.test.mjs`). Human-facing surfaces align freely.
 
@@ -288,6 +294,8 @@ CPython), which a green local `npm test` is not. Why each of these: `docs/dev/wo
 - **Merge your own PR with `node scripts/merge-when-green.mjs <pr> --wait --merge --session <id>`** (the skill).
 - **A PR head's checklist in one read-only report: `node scripts/pr-intake.mjs <pr>`** (`--all`: the board); the `pr-intake` skill.
 - **A CI test failed: is it a known flake on main? `node scripts/ci-flaky.mjs '<title regex>'` or `--pr <n>`** (reads recent main logs; the `ci-flaky` skill). A failing local `npm test` prints the command per failure.
+- **Who to send what:** a reviewable head to a reviewer, CI trouble to flaky-ci, UI looks, conflicts and merge lines to the desk,
+  rules, specs, model-read text and security to the coordinator. The table: `pr-intake` skill, "Who everything else goes to".
 - **The `ci` skill is the playbook**; **the `background-work` skill** runs anything slow without blocking on it.
 
 ## Forked backends (patched servers)

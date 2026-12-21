@@ -10,6 +10,11 @@ node scripts/pr-intake.mjs 2564 [--session <id>] [--json]   # one line per check
 node scripts/pr-intake.mjs --all [--json]                   # the board: a row per open PR, then main's lines
 ```
 
+Every flag prints the session it goes to, ` -> <destination>` at the end of its line (`reviewer`, `flaky-ci`, `desk`,
+`coordinator`, `lane`; `--json` carries it as `to`), and a last line `goes to: ...` lists the distinct ones whenever any
+is not the reviewer. The tables below are what the script encodes (`FLAG_DESTINATIONS`); where they differ, the script
+is what runs, and in doubt ask the coordinator.
+
 Exit 0 when every check is `ok` or `info`, 1 when any is `flag`, 2 on a tool error (`--all` exits 0, or 2 when any row
 is a tool error). Read-only and stateless: it posts nothing, merges nothing, writes no file or log. It fetches the PR
 head and main into `refs/pr-intake/<n>` and `refs/pr-intake/base-<n>` with `--refmap=` and `--no-write-fetch-head`, so
@@ -62,7 +67,7 @@ The decisions are exported functions over plain data, tested in `tests/pr-intake
 A lane merges main, then runs `node scripts/pr-intake.mjs <pr>` on every new head.
 
 When the report holds nothing open except the verdict and CI, the head goes straight to a reviewer session with the
-report pasted: a re-review to the reviewer who asked, a first review to any idle reviewer. A reviewer refuses a head
+report pasted: a re-review to the reviewer who asked, a first review to the reviewer the desk names (an idle one). A reviewer refuses a head
 sent without a report.
 
 The reviewer posts its verdict as the first line of its comment (`Named <full sha>, no change asked.` or `Reviewed at
@@ -97,3 +102,18 @@ These go to the coordinator FIRST, not to a reviewer:
 
 Reviewers send the coordinator no routine verdict line. A reviewer tells the coordinator only: a security gap, a
 disputed finding, a third return of the same PR, a wrong script report.
+
+### Who everything else goes to
+
+| What you have | Goes to |
+| --- | --- |
+| A head whose report holds only the verdict and CI open | a reviewer session (`reviews-*`), report pasted; the desk names the reviewer (a first review: an idle one; a re-review: the one who asked) |
+| A red CI job, a flake, a stuck queue | the `flaky-ci` session, with run id, job and failing row |
+| A UI change for the owner to look at (shots, look feedback, the fix-and-recheck loop); a UI-only PR's body, labels and on-screen strings; a merge conflict; a merge line; "pushed", "waiting on"; an issue draft; the flag "removed test lines" when no assertion changed | the desk session |
+| A rule or architecture question; a spec, plan or notebook; text a MODEL reads; anything that changes what a policy allows or what a page, run or remote device can reach; a red-team row list or a disputed row; a removed, changed or flipped assertion; a new tool, `ml.*` member, message type or surface; a security finding; a host, hub or fork PR; any other intake flag; a dispute between lanes | the coordinator session |
+
+The desk makes no ruling on behaviour and posts no naming comment; it forwards to the coordinator when in doubt. The
+desk clears "removed test lines" only when every removed line is a helper signature, an import, a rename, a moved line
+or a fixture literal whose replacement keeps the old behaviour by default; anything in a `tests/redteam-*` file goes to
+the coordinator. A finding about an unrepaired security gap goes to the coordinator privately and into no public text.
+The coordinator may move a further non-architecture class to the desk and says so to the lanes.

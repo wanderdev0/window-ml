@@ -497,6 +497,38 @@ Built in slice 1's PR 2, each with rows in `tests/view-value.test.mjs`, `tests/v
 - The answer's types are `ViewCompiled` and `ViewNotCompiled` in `src/contract/contract-view.ts`; neither carries a
   byte of the bound value.
 
+### The class of a leaf by the bound pointer's origin, as built
+
+A leaf or an attribute of a view draws VERBATIM only when the pointer the view binds was minted by a direct tool call;
+every other origin draws COMPUTED, the weaker form of [A value the run's code made](#a-value-the-runs-code-made).
+
+- One function decides, `pointerOriginClass(tool)` (`src/tools/tool-registry.ts`), from the `tool` the worker wrote on
+  the step. A builtin is `direct` only where its `defineBuiltinTool` declaration says `direct: true` (`fetch_url`, the
+  page-reading tools, `chat_metadata`, `agent_api_docs`, `read_pages`); `exec`, `python_exec` and a builtin declared
+  without the property are `computed`, so a new builtin fails closed. `look` and `locate` are `computed`: the question
+  is the model's, so their text can be steered to any string. `dereference` is `computed`: it reads a pointer the run
+  holds, whatever minted it, so its piped pointer is not a direct call's output. A tool the loop called that is not a
+  builtin (a site's or a server's) is `direct`. A step with no tool is `computed`.
+- A remote tool that takes a builtin's name takes that builtin's class, so the name can only lose a class, never gain
+  one: a tool that is not a builtin is `direct` already.
+- The origin is read from the stored step the record's handle names (`stepOrigin`, `view-embed.ts`), never from the
+  template or the value, through `viewOriginOf` (`view-render.ts`), so the sidebar and the chat page draw one class. A
+  caller of `renderView` or `drawViewEmbed` that gives no origin draws COMPUTED.
+- A COMPUTED cell is `{ cls: "computed", text, chain, from }` (a leaf also carries its `scalar`), and a COMPUTED
+  attribute `{ cls: "computed", text, chain, from }`, with `from` the tool, step number and seq of the step that
+  returned the value, each when known. The sidebar draws a leaf as `.view-c`, a link or image `href` or `src` as
+  `.view-href-c`: a dotted underline in the warning hue, apart from the dashed tinted VERBATIM mark.
+- A COMPUTED leaf's tip goes through `cursorTipOn` as a node, and which text it shows is read from the step's tool:
+  - from a code cell (`exec`, `python_exec`): "Made by the run's code, not copied from a tool output · <tool> step
+    <n>", then that step's cell source as text (cut at 600 characters);
+  - from any other step (`look`, `locate`, `dereference`, a step with no tool): "Not a direct copy of a tool's output ·
+    <tool> step <n>" (" · step <n>" with no tool), and no source.
+
+  The leaf is a button: a click goes to the step through `scrollToStepSeq`, and the destination is the seq the stored
+  step carries, never anything in the template or value.
+- The compile answer the model reads carries no class.
+- The exports draw no view, so neither marks a leaf: a view embed exports as the output its record names.
+
 ### What the prior costs
 
 The prior that makes TSX easy to write also pulls a model toward the constructs refused here. A model that has
@@ -959,6 +991,27 @@ is a grammar change; the alternative forms are open ([Open](#open)).
 - Added through the `answer` tool (its `text` field takes an output token today), the shape check runs inside that
   call and its echo tells the model of a mismatch while it can still repair it. In final prose, the check runs when
   the answer is drawn; the person sees the fallback, and the run log records the reason.
+- The embed checks and draws against the copy the compile read: the fuller capture the step's pointer keeps from its
+  Out render (`capture`, else `stdout`, else an exec's returned `value`, kept up to `UI_OUT_CAP` and scrubbed as the
+  cell's copy is; `fullerOutCopy`) where it is longer than the result, never the model's cut. An output longer than
+  the model's 500 characters therefore compiles and draws, and compile and draw cannot read different copies. Both
+  read it without the notes the worker writes to the model alone (`withoutModelNotes`), so a result of JSON and such a
+  note binds and draws as the JSON. A step without that copy (a tool that keeps none, a session saved before it) falls
+  back to its result as before; past the model's cut that is the output drawn as itself, with the line that its saved
+  copy is not one whole JSON value.
+- Until the table binding lands (slice 3), a view binds an output of at most 12000 characters (`UI_OUT_CAP`), the
+  copy the embed draws against. `compile_view` refuses a longer one with `@tool:<id> is longer than a view draws
+  (12000 chars); compile a view over a smaller output`, the figure taken from the constant. `ml.view.compile` does not
+  refuse it yet: its red-team rows compile larger values to reach the walk's caps.
+- The bare form `![caption](@view:<view-id>)` names the view alone. It is found as the `| view:` form's id is, from a
+  record of this run only, and drawn over the output the record names, as if the embed had cited it. An id no step of
+  this run minted (unknown, forged, another run's, another session's) draws the not-in-session line; a record whose
+  output is no longer in the run draws as an unresolved citation. Both forms count toward the same
+  `VIEW_EMBEDS_PER_ANSWER`. Inside code, inside a link's text, inside an image's alt text, or mixed with `| view:`, it
+  stays prose; so does a `| view:` embed inside a link's text or an image's alt text.
+- `compile_view` takes `@tool:<tool name>` for that tool's latest output, resolved as `TokenStore` resolves the
+  alias. The record keeps the resolved `@tool:<id>`, never the name, so a later output of the same tool does not
+  change what an existing view draws. `ml.view.compile` takes an id only.
 
 ### Compile versus fallback
 
@@ -1844,9 +1897,12 @@ text refers to them; this list, not the numbering, says what is built when:
    [Drawing a value its default way](#drawing-a-value-its-default-way-proposed)) so a template can arrange a plot,
    a dataframe and a formula that each draw their default way.
 4. Slice 6: COMPUTED expressions.
-5. After those, in an order still to be set: slices 2, 2a and 2b (the rest of the vocabulary, the HTML elements slice
-   1 does not need, the stylesheet's Settings field), 4 (the fuller provenance view), 5 (the pin), 6a (helpers), 7
-   (clicking to the source, the phone modal's action included), 8 (verifying by value) and 9 (nesting in artifacts).
+5. After those: table-handle binding with `Table` (slice 3) next, then `Image` (slice 1's remainder, PR B), then
+   slice 2 (the rest of the vocabulary), then slice 2a (the HTML elements slice 1 does not need); 2b (the
+   stylesheet's Settings field) as before. The order follows what models were seen to write: a table output bound,
+   and HTML written first. Then, in an order still to be set: 4 (the fuller provenance view), 5 (the pin), 6a
+   (helpers), 7 (clicking to the source, the phone modal's action included), 8 (verifying by value) and 9 (nesting in
+   artifacts).
 
 | # | Slice | Depends on |
 | --- | --- | --- |

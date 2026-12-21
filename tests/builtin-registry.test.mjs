@@ -117,6 +117,24 @@ test("an undeclared name is the site's own tool: not a builtin, no card line, no
     assert.deepEqual(out.tools.map((t) => t.requiresApproval), [false, true]);
 });
 
+// --- which results take the whitespace-tolerant match: the realm the registry declares, never a list by hand ---
+
+test("every realm-page builtin and every site tool takes the whitespace-tolerant match; every worker and loop builtin the exact one", async () => {
+    const { registrySubs, scrubAll } = await import("../src/secret-registry.ts");
+    const subs = registrySubs([{ name: "PW", value: "hunter2-swordfish" }]);
+    const split = "before hunter2-\n  swordfish after";
+    const names = [...reg.builtinTools().map((d) => d.name), "my_tool"];
+    for (const name of names) {
+        const realm = reg.builtinTool(name)?.realm ?? "page";
+        assert.equal(reg.pageRealm(name), realm === "page", name);
+        const out = scrubAll(split, [], subs, false, reg.pageRealm(name)).text;
+        assert.equal(out, realm === "page" ? "before [REDACTED:PW] after" : split, name);
+    }
+    // Enumerated, not sampled: both kinds are present, so neither half of the row can pass empty.
+    assert.ok(names.some((n) => reg.pageRealm(n)) && names.some((n) => !reg.pageRealm(n)));
+    for (const v of [undefined, null, 1, {}]) assert.equal(reg.pageRealm(v), true, String(v));
+});
+
 // --- a page's start drops the names a page-built run may not carry ---
 
 test("a page's START_RUN keeps every builtin name but the worker-only ones and compile_view, enumerated over the registry", async () => {

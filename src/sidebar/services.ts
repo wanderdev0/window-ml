@@ -58,6 +58,10 @@ export interface SidebarServices {
     /** Reload the page of a session's crashed tab (the crash note's button): the worker does it, on the tab it knows the
      *  run is on. Only the extension's frames have it; an `error` is the worker's text, drawn beside the button. */
     reloadCrashed?(hash: string): Promise<{ ok: true } | { error: string }>;
+    /** What a chat surface offers under a session whose last turn a page crash ended, read from the session's row
+     *  (`crash-offer.ts`); null when it did not. Only the chat page and the phone have it: the panels read the
+     *  worker's `agent-crashed` instead, and only for their own tab. Reads a signal, so a render stays subscribed. */
+    crashOffer?(session: string): import("../chat/crash-offer").CrashOffer | null;
     /** A message to a session: steers a running agent, or starts its next turn. Resolves when the host knows whether it
      *  was taken, so the composer can put the text back on a failure (drafts.ts); never rejects. `progress` hears how
      *  far each file's upload has got, on a surface that sends files ahead in chunks (the hub); others never call it. */
@@ -168,6 +172,9 @@ export interface SidebarServices {
     tasks?: (() => Promise<import("../contract/contract-debug").TaskFeed>) | null;
     /** Stop one task. `confirmed: false` when the runtime could not say it stopped; the row then shows as not confirmed. */
     cancelTask?: ((session: string, run: string, id: string) => Promise<{ confirmed: boolean }>) | null;
+    /** One task's output for its detail (docs/spec/CHAT_PAGE.md, "The data: TASK_TAIL"): a running task's tail, an ended
+     *  task's stored result, read-only. Present exactly where `tasks` is. A read that fails rejects. */
+    taskTail?: ((session: string, run: string, id: string) => Promise<import("../contract/contract-debug").TaskTailAnswer>) | null;
     /** The runtime `tasks` answers for: the nav's count sums only its sessions' running tasks. */
     tasksRuntime?: string | null;
     /** persist a display preference (the bench's state, and the like) */

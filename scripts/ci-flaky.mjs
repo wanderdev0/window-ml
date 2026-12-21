@@ -5,7 +5,7 @@
 //   node scripts/ci-flaky.mjs --pr <number> [--runs N] [--json]     each test that failed in the PR's CI, against main
 //   add --cache <dir> to keep the downloaded logs (a scratchpad folder) for the next call
 //
-// Reads the `tests` workflow's push runs on main: each e2e shard job (`e2e (N/3)`, Playwright's list reporter) and the
+// Reads the `tests` workflow's push runs on main: each e2e shard job (`e2e (N/4)`, Playwright's list reporter) and the
 // unit jobs (`unit (N/3)` and `unit (isolated bundle)`; `test (node 26)` before the unit suite was sharded), node:test's
 // spec reporter. Read-only against GitHub. It writes nothing unless given a cache folder (`--cache <dir>` or
 // CI_FLAKY_CACHE), where finished job logs are kept by job id, since they never change. Needs the `gh` CLI, logged in. A test that no log in the window

@@ -15,6 +15,7 @@
 import type { ToolCall, TokenUsage, RunStats } from "../contract/contract-chat";
 import type { AgentResult, AgentTranscriptEntry, ApprovalDecision } from "../contract/contract-agent";
 import type { RenderDescriptor, ToolFeedback, TokenRender } from "../contract/contract-render";
+import { fullerOutCopy } from "../contract/contract-render";
 import type { SubcallUsage } from "../contract/contract-debug";
 import type { PromptOrigin } from "../contract/contract-run";
 import { promptSurfaceNote } from "./prompt-surface";
@@ -1443,7 +1444,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 // `capture` when the panel's copy dropped a middle part: the pointer keeps one contiguous piece (contract-render.ts).
                 // An exec that printed nothing and RETURNED a long value has only `value`: without it, a cut return value
                 // got a pointer holding exactly the clipped part the model already had, and no note saying it was cut.
-                const fuller = (r?.type === "python-out" || r?.type === "exec-out") ? (r.capture ?? r.stdout ?? (r.type === "exec-out" ? r.value : undefined)) : undefined;
+                const fuller = fullerOutCopy(r);
                 const full = fuller && fuller.length > result.length ? fuller : undefined;
                 if (full) heldChars = full.length;
                 // A stored whole (fetch_url past its preview, a cut `task tail`) is not in the render capture, so its own length is what the cut line names.

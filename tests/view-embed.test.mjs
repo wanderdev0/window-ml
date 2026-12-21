@@ -5,12 +5,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { splitAnswer, tokenIdsIn } = await import("../src/pointers/answer-tokens.ts");
+const { splitAnswer, tokenIdsIn, answerWithoutShown } = await import("../src/pointers/answer-tokens.ts");
 const { toolToken } = await import("../src/util.ts");
 const { viewId } = await import("../src/view/view-id.ts");
 const { findViewRecord, drawViewEmbed, viewNotInSession, viewPastCap, VIEW_WHY_MAX_CHARS } = await import("../src/view/view-embed.ts");
 const { VIEW_EMBEDS_PER_ANSWER } = await import("../src/view/view-node.ts");
 const { withoutPageCuts, withoutPageWhy } = await import("../src/event-admission.ts");
+const V = { cls: "verbatim" };   // a direct tool call's output: these rows are about the draw, not the class
 const { VIEW_DOCS_EXAMPLE } = await import("../src/tools/tool-details.ts");
 
 const RUN = "a1b2c3d4";
@@ -67,6 +68,48 @@ test("a view embed inside code is being explained, not drawn", () => {
     }
 });
 
+// --- the grammar of the bare form `![caption](@view:<id>)`: an embed of a well-formed view id, or prose ---
+
+test("BARE: `![caption](@view:<id>)` is one embed token carrying the view and no output id; it names no output for the dedup", () => {
+    const v = hex(record(COMPILE_STEP));
+    const segs = splitAnswer(`Hotels:\n\n![the hotels](@view:${v})\n`);
+    const tok = segs.find((s) => s.kind === "token");
+    assert.deepEqual(tok, { kind: "token", embed: true, label: "the hotels", id: "", slot: "out", view: v, bare: true });
+    assert.deepEqual(segs.filter((s) => s.kind === "prose").map((s) => s.text), ["Hotels:\n\n", "\n"]);
+    assert.equal(tokenIdsIn(`![x](@view:${v})`).size, 0);
+    // Beside the pipe form, both are tokens, in order.
+    const both = splitAnswer(`![a](@view:${v}) and ![b](@tool:${H} | view:${v})`).filter((s) => s.kind === "token");
+    assert.deepEqual(both.map((t) => [t.bare ?? false, t.id, t.view]), [[true, "", v], [false, H, v]]);
+    // The answer-set dedup keeps a bare embed as written.
+    assert.equal(answerWithoutShown(`![a](@view:${v})`, `![b](@tool:${H})`, (id) => id), `![a](@view:${v})`);
+});
+
+test("BARE: every other spelling stays prose: the link form, a bad check character, a slot, a pipe, the mixed form, a short or long id, case", () => {
+    const v = hex(record(COMPILE_STEP));
+    const badCheck = v.slice(0, 6) + (v[6] === "0" ? "1" : "0");
+    const forms = [
+        `[link](@view:${v})`,
+        `![bad](@view:${badCheck})`,
+        `![slot](@view:${v}:out)`,
+        `![pipe](@view:${v} | raw)`,
+        `![mixed](@view:${v} | view:${v})`,
+        `![short](@view:${v.slice(0, 6)})`,
+        `![long](@view:${v}0)`,
+        `![case](@VIEW:${v})`,
+        `![space](@view: ${v})`,
+        `![lookalike](@viеw:${v})`,
+    ];
+    for (const md of forms) assert.ok(splitAnswer(md).every((s) => s.kind === "prose"), `stays prose: ${md}`);
+    // Positive control: the same id in the bare form is a token.
+    assert.ok(splitAnswer(`![ok](@view:${v})`).some((s) => s.kind === "token"));
+});
+
+test("BARE: inside a code span, a fence or a link's text the form is being mentioned, and stays prose", () => {
+    const v = hex(record(COMPILE_STEP));
+    for (const md of ["`![x](@view:" + v + ")`", "```\n![x](@view:" + v + ")\n```", `[see ![x](@view:${v}) here](https://example.com)`, `[![x](@view:${v})](https://example.com)`])
+        assert.ok(splitAnswer(md).every((s) => s.kind === "prose"), md);
+});
+
 // --- finding the view: the step's record, and only when the id is what it mints ---
 
 test("the view is found from a step's record when its id is the one minted from the run, the seq, the place, the template and the handle", () => {
@@ -116,16 +159,29 @@ const cells = (n) => ("name" in n ? [...Object.values(n.attrs), ...n.children.fl
 
 test("the view draws against the output it was compiled for, each copied value marked by its class", () => {
     const r = record(COMPILE_STEP);
-    const out = drawViewEmbed(r, hex(r), JSON.stringify(VALUE));
+    const out = drawViewEmbed(r, hex(r), JSON.stringify(VALUE), V);
     assert.ok("drawn" in out, out.why);
     const v = cells(out.drawn).filter((c) => c.cls === "verbatim").map((c) => c.text);
     assert.deepEqual(v, ["https://example.com/a", "Ambra", "89", "https://example.com/b", "Borgo", "120"]);
 });
 
+test("the class is the origin the caller read from the stored step: fields on the value or the record that name a tool, an origin or a class change nothing", () => {
+    const claim = { tool: "fetch_url", origin: { cls: "verbatim" }, class: "verbatim", cls: "verbatim", direct: true };
+    const forged = { ...claim, hotels: VALUE.hotels.map((h) => ({ ...h, ...claim })) };
+    const r = { ...record(COMPILE_STEP), ...claim };
+    for (const [label, origin] of [["an exec step's origin", { cls: "computed", from: { tool: "exec", step: 2, seq: 4 } }], ["no origin given", undefined]]) {
+        const out = drawViewEmbed(r, hex(r), JSON.stringify(forged), origin);
+        assert.ok("drawn" in out, `${label}: ${out.why}`);
+        const leaves = cells(out.drawn).filter((c) => c.cls !== "literal");
+        assert.ok(leaves.length >= 6, label);
+        assert.deepEqual([...new Set(leaves.map((c) => c.cls))], ["computed"], `${label}: every leaf computed`);
+    }
+});
+
 test("A LATER HANDLE OF THE SAME SHAPE MAY STAND IN: another output with the keys the view reads draws, with its own values", () => {
     const r = record(COMPILE_STEP);
     const later = { hotels: [{ name: "Corte", price: 75, url: "https://example.com/c", stars: 4 }] };
-    const out = drawViewEmbed(r, hex(r), JSON.stringify(later));
+    const out = drawViewEmbed(r, hex(r), JSON.stringify(later), V);
     assert.ok("drawn" in out, out.why);
     assert.deepEqual(cells(out.drawn).filter((c) => c.cls === "verbatim").map((c) => c.text), ["https://example.com/c", "Corte", "75"]);
 });
@@ -133,7 +189,7 @@ test("A LATER HANDLE OF THE SAME SHAPE MAY STAND IN: another output with the key
 test("one that does not fit is drawn as plain output, whole, with the line naming the path and the kind and no value", () => {
     const r = record(COMPILE_STEP);
     const secret = "s3cr3t-value-9f";
-    const out = drawViewEmbed(r, hex(r), JSON.stringify({ hotels: [{ name: secret, price: 1, link: "https://example.com/x" }] }));
+    const out = drawViewEmbed(r, hex(r), JSON.stringify({ hotels: [{ name: secret, price: 1, link: "https://example.com/x" }] }), V);
     assert.ok("why" in out);
     assert.match(out.why, /^view @view:[0-9a-f]{7} does not fit this output \(.*url.*\), shown as plain output$/s);
     assert.ok(!out.why.includes(secret) && !out.why.includes("example.com/x"), out.why);
@@ -143,7 +199,7 @@ test("one that does not fit is drawn as plain output, whole, with the line namin
 test("a later value whose link slot is no http(s) URL does not fit: javascript:, data:, a relative path", () => {
     const r = record(COMPILE_STEP);
     for (const url of ["javascript:alert(1)", "data:text/html,<b>x</b>", "/rel/path", "JAVASCRIPT:alert(1)"]) {
-        const out = drawViewEmbed(r, hex(r), JSON.stringify({ hotels: [{ name: "n", price: 1, url }] }));
+        const out = drawViewEmbed(r, hex(r), JSON.stringify({ hotels: [{ name: "n", price: 1, url }] }), V);
         assert.ok("why" in out, url);
         assert.ok(!out.why.includes(url), out.why);
     }
@@ -153,7 +209,7 @@ test("a saved copy that is cut or is not one JSON value is drawn as plain output
     const r = record(COMPILE_STEP);
     const whole = JSON.stringify(VALUE);
     for (const text of [whole.slice(0, whole.length - 5), `${whole}\n[stored: 1,204 more characters]`, "", undefined]) {
-        const out = drawViewEmbed(r, hex(r), text);
+        const out = drawViewEmbed(r, hex(r), text, V);
         assert.equal(out.why, `this output's saved copy is not one whole JSON value, so view ${r.view} is shown as plain output`);
     }
 });
@@ -161,7 +217,7 @@ test("a saved copy that is cut or is not one JSON value is drawn as plain output
 test("the line quotes at most VIEW_WHY_MAX_CHARS of a check error, so a value's long hostile key names stay bounded", () => {
     const r = record(COMPILE_STEP);
     const keys = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`${"k".repeat(60)}${i}<b>`, 1]));
-    const out = drawViewEmbed(r, hex(r), JSON.stringify({ hotels: [keys] }));
+    const out = drawViewEmbed(r, hex(r), JSON.stringify({ hotels: [keys] }), V);
     assert.ok("why" in out);
     const quoted = out.why.slice(out.why.indexOf("(") + 1, out.why.lastIndexOf(")"));
     assert.ok(quoted.length <= VIEW_WHY_MAX_CHARS + 1, `${quoted.length}`);
@@ -175,7 +231,7 @@ test("THE CAP'S EDGE: a check error of exactly VIEW_WHY_MAX_CHARS is quoted whol
         assert.equal(error(k).length, len);
         const template = `({ data }) => <Text>{data.a.${k}}</Text>`;
         const r = record(COMPILE_STEP, 0, template);
-        const out = drawViewEmbed(r, hex(r), JSON.stringify({ a: 5 }));
+        const out = drawViewEmbed(r, hex(r), JSON.stringify({ a: 5 }), V);
         assert.ok("why" in out);
         return { full: error(k), quoted: out.why.slice(out.why.indexOf("(") + 1, out.why.lastIndexOf(")")) };
     };
@@ -187,7 +243,7 @@ test("THE CAP'S EDGE: a check error of exactly VIEW_WHY_MAX_CHARS is quoted whol
 
 test("a template this version no longer compiles is drawn as plain output", () => {
     const bad = { ...record(COMPILE_STEP, 0, "({ data }) => <Marquee>{data.name}</Marquee>") };
-    const out = drawViewEmbed(bad, hex(bad), JSON.stringify({ name: "x" }));
+    const out = drawViewEmbed(bad, hex(bad), JSON.stringify({ name: "x" }), V);
     assert.equal(out.why, `view ${bad.view} does not compile in this version, shown as plain output`);
 });
 
@@ -199,7 +255,7 @@ test("UPGRADE: a view record an older build compiled with Image (before Image le
     const OLD = "({ data }) => <Stack><Text>{data.name}</Text><Image src={data.photo} alt=\"Photo\" /></Stack>";
     const old = record(COMPILE_STEP, 0, OLD);
     assert.ok(findViewRecord(steps(old), RUN, hex(old)), "the record is still found by its recomputed id");
-    const out = drawViewEmbed(old, hex(old), JSON.stringify({ name: "Ambra", photo: "https://example.com/p.jpg" }));
+    const out = drawViewEmbed(old, hex(old), JSON.stringify({ name: "Ambra", photo: "https://example.com/p.jpg" }), V);
     assert.equal(out.why, `view ${old.view} does not compile in this version, shown as plain output`);
     assert.ok(!("drawn" in out), "nothing is drawn from it, so no src is loaded");
 });
@@ -233,7 +289,7 @@ test("EVERY check error kind the line can quote carries a path, a kind and key n
     ];
     for (const [kind, template, value, words] of kinds) {
         const r = record(COMPILE_STEP, 0, template);
-        const out = drawViewEmbed(r, hex(r), JSON.stringify(value));
+        const out = drawViewEmbed(r, hex(r), JSON.stringify(value), V);
         assert.ok("why" in out, `${kind}: drew`);
         assert.match(out.why, /^view @view:[0-9a-f]{7} does not fit this output \(.*\), shown as plain output$/s, kind);
         assert.match(out.why, words, `${kind}: ${out.why}`);
@@ -263,4 +319,35 @@ test("the JSON export carries a step's views as recorded, and no `views` key on 
     const out = sessionToJson({ ...base, steps: [{ ...step, views: [r] }] });
     assert.deepEqual(JSON.parse(JSON.stringify(out)).session.steps[0].views, [r]);
     assert.doesNotMatch(JSON.stringify(sessionToJson({ ...base, steps: [step] })), /"views"/);
+});
+
+test("the JSON export of an exec step whose view draws from its Out copy keeps the result the model read, the cut", async () => {
+    await import("./stub-css.mjs");
+    const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
+    const { clipOut } = await import("../src/dom/dom.ts");
+    const value = JSON.stringify({ hotels: Array.from({ length: 12 }, (_, i) => ({ name: `Hotel ${i}`, price: i, url: `https://example.com/${i}` })) });
+    const cut = clipOut(value, 500);
+    const r = record(COMPILE_STEP);
+    const base = { hash: RUN, model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "done", config: { system: "s", tools: [] }, turns: [], task: "t" };
+    const steps = [{ step: 1, seq: HANDLE_STEP, tool: "exec", token: H, result: cut, renderOut: { type: "exec-out", value, valueSeen: 500 } }, { step: 2, seq: COMPILE_STEP, tool: "compile_view", result: "compiled", views: [r] }];
+    const out = JSON.parse(JSON.stringify(sessionToJson({ ...base, steps, answer: `![h](@view:${hex(r)})` })));
+    assert.ok(value.length > 500 && cut.length < value.length);
+    assert.equal(out.session.steps[0].result, cut, "the model's copy, unchanged");
+});
+
+test("the Markdown export draws a bare `@view:` embed as the output its record names, and says so for an id the run did not mint", async () => {
+    await import("./stub-css.mjs");
+    const { serializeSession } = await import("../src/sidebar/export/export.ts");
+    const r = record(COMPILE_STEP);
+    const forged = toolToken("forged", 3);
+    const base = { hash: RUN, model: "m", tag: "session", kind: "agent", createdTs: 1, lastTs: 2, status: "done", config: { system: "s", tools: [] }, turns: [], task: "t" };
+    const steps = [{ step: 1, seq: HANDLE_STEP, tool: "fetch_url", token: H, result: JSON.stringify(VALUE) }, { step: 2, seq: COMPILE_STEP, tool: "compile_view", result: "compiled", views: [r] }];
+    const { md } = serializeSession({ ...base, steps, summary: `Here:\n\n![h](@view:${hex(r)})\n\n![f](@view:${forged})` });
+    assert.match(md, /Ambra/, "the record's output is exported");
+    assert.ok(md.includes(`⟨${viewNotInSession(forged)}⟩`), "the forged id is named as not in this session");
+    assert.ok(!md.includes("⟨unresolved @tool:⟩"), "no empty unresolved citation");
+    // A session keyed `runtime:hash`: the record is found under the run's own hash, the part after the last colon.
+    const prefixed = serializeSession({ ...base, hash: `local:${RUN}`, steps, summary: `Here:\n\n![h](@view:${hex(r)})` }).md;
+    assert.match(prefixed, /Ambra/, "the record's output is exported under a prefixed session key");
+    assert.ok(!prefixed.includes("is not in this session"));
 });
