@@ -4763,7 +4763,9 @@ test("files panel, phone width: the header holds the button and does not overflo
     // A dock panel at phone width is the dock's one full-screen region, with its tab and the tab's ✕.
     await expect(page.locator(".chat-dock.full .fp")).toBeVisible();
     await expect(page.locator(".chat-dock.full").getByRole("tab", { name: "Files" })).toBeVisible();
-    await expect(page.locator(".chat-dock.full").getByRole("button", { name: "Close Files", exact: true })).toBeVisible();
+    await expect(page.locator(".chat-dock.full .dock-tab-x")).toHaveAccessibleName("Close Files");
+    await expect(page.locator(".chat-dock.full .dock-tab-x")).toHaveRole("button");
+    await expect(page.locator(".chat-dock.full .dock-tab-x")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.close();
@@ -4797,7 +4799,7 @@ test("files panel at full screen: the ⋮ is a Close button, reachable by Tab an
     await page.locator(".chat-files-btn").click();
     const dock = page.locator(".chat-dock.full");
     await expect(dock.locator(".fp")).toBeVisible();
-    const close = dock.getByRole("button", { name: "Close files", exact: true });
+    const close = dock.locator(".dock-menu").getByRole("button", { name: "Close Files", exact: true });
     await expect(close).toBeVisible();
     await expect(close).not.toHaveAttribute("title");
     await expect(dock.getByRole("button", { name: "Files options" })).toHaveCount(0);
@@ -4806,9 +4808,9 @@ test("files panel at full screen: the ⋮ is a Close button, reachable by Tab an
     let reached = false;
     for (let i = 0; i < 30 && !reached; i++) {
         await page.keyboard.press("Tab");
-        reached = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Close files");
+        reached = await page.evaluate(() => document.activeElement?.closest(".dock-menu") != null && document.activeElement?.getAttribute("aria-label") === "Close Files");
     }
-    expect(reached, "Tab never reached Close files").toBe(true);
+    expect(reached, "Tab never reached the panel's Close").toBe(true);
     await page.keyboard.press("Enter");
     await expect(page.locator(".fp")).toHaveCount(0);
     // A click closes it too, and out of full screen the ⋮ is back.
@@ -4820,7 +4822,7 @@ test("files panel at full screen: the ⋮ is a Close button, reachable by Tab an
     await expect(dock.locator(".fp")).toBeVisible();
     await page.setViewportSize(DESKTOP);
     await expect(page.locator(".chat-dock.full")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Close files", exact: true })).toHaveCount(0);
+    await expect(page.locator(".dock-menu").getByRole("button", { name: "Close Files", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Files options" })).toBeVisible();
     expect(errors).toEqual([]);
     await page.close();
