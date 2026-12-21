@@ -5403,6 +5403,24 @@ test("a detached task's deck at two cards has Tab-reachable arrows and a named c
     await page.close();
 });
 
+test("a detached task's deck arrows are at least 28px targets with a 16px chevron, at phone and desktop width", async () => {
+    for (const size of [DESKTOP, PHONE]) {
+        const { page, errors } = await open(size, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await raiseDeckAsk(page, 1);
+        await raiseDeckAsk(page, 2);
+        await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+        for (const sel of [".task-ask-deck-prev", ".task-ask-deck-next"]) {
+            const btn = await page.locator(sel).boundingBox();
+            const svg = await page.locator(`${sel} svg`).boundingBox();
+            expect(btn.width, `${sel} width at ${size.width}`).toBeGreaterThanOrEqual(28);
+            expect(btn.height, `${sel} height at ${size.width}`).toBeGreaterThanOrEqual(28);
+            expect(svg.width, `${sel} chevron width at ${size.width}`).toBeGreaterThanOrEqual(16);
+        }
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    }
+});
+
 // --- a python_exec step's "edited N files" row on the chat page (FILE_ATTACHMENTS.md, "A cell's edits as diffs") ---
 // The chat page renders the transcript through the panel's own step view (DetailView → ToolStep → StepEditsRow), so a step
 // carrying `edits` draws the row here as in the sidebar. The fake host hands the store what a LOCAL reader gets, `edits`
