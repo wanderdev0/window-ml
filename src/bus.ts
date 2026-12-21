@@ -27,7 +27,29 @@ let replayed = false;        // the ring was replayed this present-session (guar
 const DEBUG_RING_MAX = 200;
 const debugRing: MlDebugEvent[] = [];
 
-/** The pre-present hold's bounds: count, summed JSON length, and how long after load it holds anything at all. */
+// The hold serialises an event ONCE, measures that text and keeps a copy parsed back from it: what it delivers is what it
+// measured, whatever a getter, a toJSON or a later write on the page's object does. The builtins are the ones this module
+// loaded with, so a page that replaces them later changes nothing (page-channel.ts keeps its own the same way); on a page
+// that ran before injected.js, as there, they are whatever that page left.
+const stringify = JSON.stringify;   // state: fixed
+const parse = JSON.parse;   // state: fixed
+const applyFn = Reflect.apply;   // state: fixed
+const clockFn = Date.now;   // state: fixed
+
+/**
+ * A text's size in UTF-8 bytes, the unit the hold's byte bound is stated in, counted up to a limit. Compares characters,
+ * calling no method a page could replace; a surrogate counts 3 (a pair 6, never an undercount of its 4).
+ * @param s the text
+ * @param limit stop counting once past this
+ * @returns the byte count, or a number past `limit` once it is passed
+ */
+function utf8Length(s: string, limit: number): number {
+    let n = 0;
+    for (let i = 0; i < s.length && n <= limit; i++) { const c = s[i]; n += c < "\u0080" ? 1 : c < "\u0800" ? 2 : 3; }
+    return n;
+}
+
+/** The pre-present hold's bounds: count, summed JSON size in UTF-8 bytes, and how long after load it holds anything at all. */
 export const PRE_PRESENT_MAX = 32, PRE_PRESENT_BYTES = 256 * 1024, PRE_PRESENT_MS = 5000;
 
 /** A pre-present hold: what a page emitted before the shell first said `present`, bounded and dropped at expiry. */
@@ -49,7 +71,7 @@ export interface PrePresentHold {
  * @param bounds count, bytes and lifetime; the defaults are the rule
  * @returns the hold, open from this moment until it expires, is taken or is dropped
  */
-export function makePrePresentHold(now: () => number = Date.now, later: (f: () => void, ms: number) => unknown = (f, ms) => { const t = setTimeout(f, ms) as unknown as { unref?: () => void }; t?.unref?.(); return t; },
+export function makePrePresentHold(now: () => number = () => applyFn(clockFn, Date, []) as number, later: (f: () => void, ms: number) => unknown = (f, ms) => { const t = setTimeout(f, ms) as unknown as { unref?: () => void }; t?.unref?.(); return t; },
     bounds = { max: PRE_PRESENT_MAX, bytes: PRE_PRESENT_BYTES, ms: PRE_PRESENT_MS }): PrePresentHold {
     const until = now() + bounds.ms;
     let held: MlDebugEvent[] = [], bytes = 0, open = true, full = false;
@@ -60,10 +82,15 @@ export function makePrePresentHold(now: () => number = Date.now, later: (f: () =
             if (!open) return;
             if (now() >= until) { close(); return; }
             if (full) return;
-            let size: number;
-            try { size = JSON.stringify(event).length; } catch { return; }
-            if (held.length >= bounds.max || bytes + size > bounds.bytes) { full = true; return; }
-            held.push(event); bytes += size;
+            if (held.length >= bounds.max) { full = true; return; }
+            let text: unknown;
+            try { text = applyFn(stringify, JSON, [event]); } catch { return; }
+            if (typeof text !== "string") return;
+            const size = utf8Length(text, bounds.bytes - bytes);
+            if (bytes + size > bounds.bytes) { full = true; return; }
+            let copy: MlDebugEvent;
+            try { copy = applyFn(parse, JSON, [text]) as MlDebugEvent; } catch { return; }
+            held[held.length] = copy; bytes += size;
         },
         take() { const out = open && now() < until ? held : []; close(); return out; },
         drop: close,

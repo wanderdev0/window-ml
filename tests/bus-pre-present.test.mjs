@@ -12,6 +12,10 @@ const received = [];
 globalThis.window = { addEventListener() {}, postMessage() {}, dispatchEvent(e) { iso = e.ports?.[0] ?? iso; return true; } };
 globalThis.MessageChannel = helpers.FakeMessageChannel;
 globalThis.MessageEvent = helpers.FakeMessageEvent;
+// The hold reads the clock bus.ts kept at load: a skew set before the import lets a row move past the 5 s bound.
+const realNow = Date.now;
+let skew = 0;
+Date.now = () => realNow() + skew;
 const { emitDebug, enterAgentRun, exitAgentRun, makePrePresentHold, PRE_PRESENT_MAX, PRE_PRESENT_BYTES, PRE_PRESENT_MS } = await import("../src/bus.ts");
 iso.onmessage = (e) => { if (e.data?.__mlDebug) received.push(e.data.__mlDebug); };
 
@@ -38,6 +42,7 @@ test("a chat started before present reaches the isolated world after the handsha
     assert.deepEqual(received, [], "an event went out before the shell said present");
 
     await shell("present");
+    skew = PRE_PRESENT_MS + 1000;   // the hold expires between present and ready: what present took is in the ring already
     emitDebug(chatResult("early"));
     await settle();
     assert.deepEqual(received, [], "the overlay is not live before ready: nothing goes out between present and ready");
@@ -48,6 +53,7 @@ test("a chat started before present reaches the isolated world after the handsha
     await shell("present");
     await shell("ready");
     assert.equal(received.length, 2, "a second handshake re-sent a held event");
+    skew = 0;
 });
 
 test("after gone, a new handshake has no second hold: what a page emits before that present is not kept", async () => {
@@ -74,13 +80,27 @@ test("the hold keeps the oldest events up to its count: the next one and every l
     assert.deepEqual(h.take().map((e) => e.session.hash), ["a", "b", "c"]);
 });
 
-test("the hold stops at its bytes: an event that would pass the bound is not held, nor is a smaller one after it", () => {
+test("the hold stops at its bytes: an event that would pass the bound is not held, nor is one after it that would fit", () => {
     const size = JSON.stringify(chat("a")).length;
-    const { h } = handHold({ max: 99, bytes: size * 2 + 1, ms: 5000 });
+    const small = { kind: "chat-error", id: "e", ts: 3, session: { hash: "s", turn: 0 }, error: "e" };
+    // Room for a, b and the small event on its own: only the latch keeps the small one out once the big one did not fit.
+    const { h } = handHold({ max: 99, bytes: size * 2 + JSON.stringify(small).length, ms: 5000 });
     h.hold(chat("a")); h.hold(chat("b"));
     h.hold({ ...chat("big"), messages: [{ role: "user", content: "x".repeat(size) }] });
-    h.hold({ kind: "chat-error", id: "e", ts: 3, session: { hash: "s", turn: 0 }, error: "e" });
+    h.hold(small);
     assert.deepEqual(h.take().map((e) => e.session.hash), ["a", "b"]);
+});
+
+test("the byte bound counts UTF-8 bytes, not UTF-16 units: an event that fits by its length but not by its bytes is not held", () => {
+    const wide = { ...chat("wide"), messages: [{ role: "user", content: "é".repeat(100) }] };
+    const units = JSON.stringify(wide).length, bytes = new TextEncoder().encode(JSON.stringify(wide)).length;
+    assert.equal(bytes, units + 100);
+    const { h } = handHold({ max: 99, bytes: units + 50, ms: 5000 });
+    h.hold(wide);
+    assert.equal(h.size(), 0, "the hold measured UTF-16 units");
+    const fits = handHold({ max: 99, bytes, ms: 5000 });
+    fits.h.hold(wide);
+    assert.equal(fits.h.size(), 1, "an event exactly at the bound was not held");
 });
 
 test("the hold expires: its timer drops what it holds, and nothing is held or handed over after", () => {
