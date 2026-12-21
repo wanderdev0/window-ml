@@ -9,4 +9,6 @@ export const PREVIEW_SENTENCE = {
     hub: "previews are shown only on the device that holds the files",
     noRuntime: "this runtime shows no previews",
     busy: "busy reading previews, try again",
+    /** a mount's file over the host's fetch cap: no byte of it can be read, the start included (ruled 2026-12-21) */
+    tooLarge: "too large to preview",
 } as const;
