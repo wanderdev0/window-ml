@@ -337,7 +337,9 @@ on real captured output in its PR.
   span from its first matched character to its last is one marker; whitespace outside the span is kept. Such a result is
   one of a builtin of realm `page` or a site's own tool sent to a tab (`pageRealm`, `src/tools/tool-registry.ts`): the
   step hook's `forModel` and `forPerson` and the page-answer clip (`cutSnapshot`, which then reads the whole answer)
-  take it. Every other text, a form whose core is under 8 characters and the config fields' forms keep the exact match.
+  take it, and so does every message of a request `forBackendFromPage` scrubs where it leaves the worker for the
+  backend (a page-started model request, and an extension frame's `extend: "utility"` request): the page composed all of
+  them. Every other text, a form whose core is under 8 characters and the config fields' forms keep the exact match.
 - **The GitHub token's shape** (`GITHUB_TOKEN_SHAPES` in `src/secret-scrub.ts`, the one source for the match and the cut
   head's hold) has no word boundary on either side: a letter, digit or `_` glued before `gh` or after the body, or a
   registered value replaced there, no longer lets a token through. A match is a prefix and its body's run, up to 255
