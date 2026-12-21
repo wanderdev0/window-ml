@@ -43,7 +43,23 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
+      # Main's tests concurrency is per commit, so runs finish out of order: a rerun of an older main run that goes
+      # green afterwards would republish a stale dist-app. Deploy only when the triggering run's head is still main's
+      # tip, checked again right before deploy-pages because main can move while the artifact is prepared.
+      - name: Still main's tip?
+        id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/${{ github.repository }}/git/ref/heads/main" --jq .object.sha)
+          if [ "$tip" = "${{ github.event.workflow_run.head_sha }}" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::main is now $tip; skipping the deploy of ${{ github.event.workflow_run.head_sha }}"
+          fi
       - name: Download the hosted client built by the tests run
+        if: steps.tip.outputs.current == 'true'
         uses: actions/download-artifact@v8
         with:
           name: dist-app
@@ -51,8 +67,23 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Package the Pages artifact
+        if: steps.tip.outputs.current == 'true'
         uses: actions/upload-pages-artifact@v5
         with:
           path: dist-app/
+      - name: Still main's tip before deploying?
+        id: tipdeploy
+        if: steps.tip.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/${{ github.repository }}/git/ref/heads/main" --jq .object.sha)
+          if [ "$tip" = "${{ github.event.workflow_run.head_sha }}" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::main moved to $tip while preparing; skipping the deploy of ${{ github.event.workflow_run.head_sha }}"
+          fi
       - id: deploy
+        if: steps.tip.outputs.current == 'true' && steps.tipdeploy.outputs.current == 'true'
         uses: actions/deploy-pages@v5
