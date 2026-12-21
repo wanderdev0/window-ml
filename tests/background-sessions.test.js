@@ -1523,3 +1523,37 @@ test("the runtime reports closedRunGraceMin as releaseGraceMin, and a changed se
     await flush();
     assert.equal(last(), 1440, "held to a day, like the release itself");
 });
+
+test("an unknown key named with a registered value at the request, a message or a call reaches no wire body, in either format, from either sender", T, async () => {
+    const V = SECRET.value;
+    const senders = { page: { tab: { id: 7, url: "https://site.example/page" }, url: "https://site.example/page", origin: "https://site.example", frameId: 0 }, utility: { url: "chrome-extension://test/sidebar/sidebar.html" } };
+    const formats = { openai: { apiFormat: "openai" }, ollama: { apiFormat: "ollama", chatUrl: "http://host/ollama/api/chat" } };
+    for (const [fmt, over] of Object.entries(formats)) for (const [who, sender] of Object.entries(senders)) {
+        const bodies = [];
+        const bg = loadBackground({ config: { ...config, ...over, utilityModel: "tiny" }, local: { ml_secret_registry: [SECRET] }, onFetch: (call) => {
+            if (call.body) bodies.push(JSON.stringify(call.body));
+            return jsonResponse({ choices: [{ message: { content: "Lamp hunt" } }], message: { content: "Lamp hunt" }, data: [{ id: "default-model" }, { id: "tiny" }], models: [{ name: "default-model" }, { name: "tiny" }] });
+        } });
+        await flush();
+        const payload = {
+            [`req_${V}`]: "x", [`r_${V}_k`]: V,
+            messages: [
+                { role: "user", content: "go", [`msg_${V}`]: "x", [`m_${V}_k`]: V },
+                { role: "assistant", content: "", tool_calls: [
+                    { id: "c1", name: "type", arguments: {}, [`call_${V}`]: "x", [`c_${V}_k`]: V },
+                    { id: "c2", type: "function", function: { name: "type", arguments: "{}", [`fn_${V}`]: V }, [`w_${V}`]: V },
+                ] },
+                { role: "tool", tool_call_id: "c1", content: "ok", [`tool_${V}`]: V },
+                { role: "tool", tool_call_id: "c2", content: "ok" },
+            ],
+            ...(who === "utility" ? { extend: "utility" } : {}),
+            maxTokens: 16,
+        };
+        const before = bodies.length;
+        const r = await bg.send({ type: "FETCH_LLM", payload }, structuredClone(sender));
+        await flush();
+        const sent = bodies.slice(before).filter((b) => b.includes("\"messages\""));
+        assert.ok(sent.length > 0, `${fmt}/${who}: the call was made (${JSON.stringify(r).slice(0, 200)})`);
+        for (const b of sent) assert.ok(!b.includes(V.slice(0, 10)), `${fmt}/${who}: ${b}`);
+    }
+});
