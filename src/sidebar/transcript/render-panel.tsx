@@ -839,10 +839,10 @@ const FOLLOW_SLACK = 24;
 export const atBottomOf = (el: { scrollHeight: number; scrollTop: number; clientHeight: number }): boolean =>
     el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_SLACK;
 /** What a cell's FIRST draw does about tail-follow: an output complete when it appears opens at its TOP (scrollToBottom false,
- *  follow only if it fits, so a short cell that then streams more still follows), and one the caller marks `live` (still
- *  streaming as the cell mounts) takes today's rule, scroll to the tail and follow. Pure arithmetic, so it unit-tests directly. */
-export const firstDrawFollow = (el: { scrollHeight: number; scrollTop: number; clientHeight: number }, live?: boolean): { scrollToBottom: boolean; follow: boolean } =>
-    live ? { scrollToBottom: true, follow: true } : { scrollToBottom: false, follow: atBottomOf(el) };
+ *  follow only if it fits, so a short cell that then streams more still follows), and one the caller marks `tail` takes
+ *  the old rule, scroll to the end and follow. Pure arithmetic, so it unit-tests directly. */
+export const firstDrawFollow = (el: { scrollHeight: number; scrollTop: number; clientHeight: number }, tail?: boolean): { scrollToBottom: boolean; follow: boolean } =>
+    tail ? { scrollToBottom: true, follow: true } : { scrollToBottom: false, follow: atBottomOf(el) };
 /** What a scroll event means for tail-follow: only a scroll the READER made re-arms it. `ownWrite` is the `scrollTop`
  *  a find reveal wrote; the event that write causes (it clamps at the tail, so the cell looks parked at the bottom)
  *  keeps `follow` as it was. The record is spent by the first event after it, so the reader's next scroll is judged. */
@@ -1114,11 +1114,13 @@ function clearFindPaint(): void {
  *  output-area semantics:
  *   · capped height (Settings → Appearance) so a chatty run can't bury the transcript, then it SCROLLS;
  *   · drag the grip to resize THIS cell (bigger or smaller) without changing the global default;
+ *   · `tail` — the cell opens at its tail on first draw and follows it: for output still streaming, a newest-last log,
+ *     or a traceback whose exception is its last line. Without it a complete output opens at its top.
  *   · TAIL-FOLLOW — while you're parked at the bottom, new streamed output scrolls into view; scroll up and
  *     it holds still so you can read, and resumes following the moment you return to the bottom.
  *  Deliberately children-based (not a section schema): each tool's sections legitimately differ (python has a
  *  DataFrame/LaTeX/image; exec has a console), while the CONTAINER behaviour is what's worth sharing. */
-export function OutputCell({ children, text, corner, fill, live }: { children: ComponentChildren; text?: boolean; corner?: ComponentChildren; fill?: boolean; live?: boolean }) {
+export function OutputCell({ children, text, corner, fill, tail }: { children: ComponentChildren; text?: boolean; corner?: ComponentChildren; fill?: boolean; tail?: boolean }) {
     const box = useRef<HTMLDivElement>(null);
     const follow = useRef(true);                       // tail-follow armed? (parked at the bottom)
     const drawn = useRef(false);                       // has the first effect run? (the first draw decides where the cell opens)
@@ -1136,9 +1138,9 @@ export function OutputCell({ children, text, corner, fill, live }: { children: C
         const el = box.current;
         if (!el) return;
         if (!drawn.current) {
-            // First draw: complete output opens at its top; `live` (still streaming) follows the tail as before.
+            // First draw: complete output opens at its top; a `tail` cell (streaming, a log, a traceback) opens at its end and follows.
             drawn.current = true;
-            const first = firstDrawFollow(el, live);
+            const first = firstDrawFollow(el, tail);
             follow.current = first.follow;
             if (first.scrollToBottom) el.scrollTop = el.scrollHeight;
         } else if (follow.current) el.scrollTop = el.scrollHeight;
@@ -1555,8 +1557,8 @@ export function pyOutSections(d: Extract<RenderDescriptor, { type: "python-out" 
  *  bodies here is what stops the bench growing a second, subtly different renderer for the same data. */
 function PyOutBody({ id, d, marks, lineMap, fill, live }: { id: PyOutSectionId; d: Extract<RenderDescriptor, { type: "python-out" }>; marks?: [number, number][]; lineMap?: number[] | null; fill?: boolean; live?: boolean }) {
     switch (id) {
-        case "stdout": return <OutputCell text fill={fill} live={live}><SeenSplit text={d.stdout!} seen={d.seen} marks={alignedMarks(marks, d.stdout!)} /></OutputCell>;
-        case "error": return <OutputCell fill={fill}><Traceback text={d.error!} map={lineMap} /></OutputCell>;
+        case "stdout": return <OutputCell text fill={fill} tail={live}><SeenSplit text={d.stdout!} seen={d.seen} marks={alignedMarks(marks, d.stdout!)} /></OutputCell>;
+        case "error": return <OutputCell fill={fill} tail><Traceback text={d.error!} map={lineMap} /></OutputCell>;
         case "image": return <div class="r-image"><ClickableImg src={d.image!} alt="output image" /><div class="r-image-label">returned image</div></div>;
         case "token": return <code class="r-hoverable" onPointerEnter={() => highlightToken(d.token!)} onPointerLeave={clearHighlight}>{d.token}</code>;
         case "df": return <PyDfTable columns={d.df!.columns} rows={d.df!.rows} rowCount={d.df!.rowCount} value={d.df!.value} noCollapse={fill} />;
@@ -1914,7 +1916,7 @@ function ExecOutRender({ d, marks, live, ranMs, ranSince, lineMap, remoteMs }: {
                 // draws two blocks, and selecting across them by hand drags the marker's text along. The print notes
                 // come with it: they say what a printed line stands in for, and a copy without them reads as the data.
                 actions={<CopyBtn text={d.stdoutNotes?.length ? `${d.stdout}\n${d.stdoutNotes.join("\n")}` : d.stdout} tip={d.seen != null && d.seen < d.stdout.length ? "copy the whole console output, including the part the model was not sent" : "copy the console output"} />}>
-                <OutputCell text live={live}><SeenSplit text={d.stdout} seen={d.seen} marks={alignedMarks(marks, d.stdout)} />
+                <OutputCell text tail={live}><SeenSplit text={d.stdout} seen={d.seen} marks={alignedMarks(marks, d.stdout)} />
                     {d.stdoutNotes?.length ? <PrintNotes notes={d.stdoutNotes} /> : null}</OutputCell>
                 <RanFor live={live} ms={ranMs} since={ranSince} remote={remoteMs} />
             </PyOutSection> : null}

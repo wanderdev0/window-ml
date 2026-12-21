@@ -136,7 +136,7 @@ export function HousekeepingView() {
             {error ? <div class="hint err">could not read the log: {error}</div>
                 : events == null ? null
                     : !text ? <div class="hint">{all.length ? "Every subsystem is filtered out." : "Nothing recorded since the browser started."}</div>
-                        : <OutputCell text fill live><TimedOutput text={text} marks={marks} /></OutputCell>}
+                        : <OutputCell text fill tail><TimedOutput text={text} marks={marks} /></OutputCell>}
         </div>
     );
 }
@@ -204,7 +204,7 @@ export function BackgroundWork({ events }: { events: HousekeepingEvent[] }) {
                         note={<span class={`bgw-state ${j.state}`}>{jobStateText(j, now)}</span>}>
                         <div class="bgw-body">
                             <div class="hint">Runs {j.trigger}. {lastRunText(j, now)}{j.error ? ` Its live status could not be read: ${j.error}` : ""}</div>
-                            {text ? <OutputCell text live><TimedOutput text={text} marks={marks} /></OutputCell> : null}
+                            {text ? <OutputCell text tail><TimedOutput text={text} marks={marks} /></OutputCell> : null}
                         </div>
                     </Disclosure>
                 );
