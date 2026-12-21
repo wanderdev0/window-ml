@@ -3595,7 +3595,7 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* `top` centres the 28px head on the title's first line box, in the head's em (0.84 of the card's font; the title is 0.9 of it), from the card's padding edge:
    full view = 6px padding + half the title's 1.5 line (.804em) - 14px - 0 (the card's 4px margin and 1px border are outside it: -5px more);
    calm = .82em padding (.976em here) + half the title's 1.7 line (.911em) - 14px. chat-web.spec.mjs holds both to 1px. */
-.task-ask-deck-head { position: absolute; top: calc(.804em - 8px); right: 1px; z-index: 1; gap: 2px; }
+.task-ask-deck-head { position: absolute; top: calc(.804em - 8px); right: 1px; gap: 2px; }
 .task-ask-card > .appr-ask, .task-ask-ghost > .appr-ask { padding-inline-end: 8.5em; }
 html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
 /* The task-ask deck's arrows are real touch targets (28px, a 16px chevron): the 11px chevron of the shared deck read as too small

@@ -5939,6 +5939,7 @@ function seekReplacement(page, action) {
             const card = deck.querySelector(".task-ask-card");
             const gc = ghost.querySelector(".task-ask-deck-count"), cc = card?.querySelector(".task-ask-deck-count"), gr = ghost.getBoundingClientRect();
             points.push({ ghostCount: gc?.textContent ?? null, ghostCountDx: gc ? gc.getBoundingClientRect().x - gr.x : null, ghostCountDy: gc ? gc.getBoundingClientRect().y - gr.y : null, cardCount: cc?.textContent ?? null,
+                cardHeadZ: cc ? getComputedStyle(cc.closest(".task-ask-deck-head")).zIndex : null,   // the copy is inert, so a hit test cannot see it: the incoming head must not outrank it (the copy is later in the DOM)
                 f, x: new DOMMatrix(getComputedStyle(ghost).transform).m41, opacity: num(getComputedStyle(ghost).opacity), bg: getComputedStyle(ghost).backgroundColor, shadow: getComputedStyle(ghost).boxShadow, deckH: deck.getBoundingClientRect().height,
                 yes: rect(card?.querySelector(".appr-btn.yes")), cardTop: rect(card)?.y, cardOpacity: card ? num(getComputedStyle(card).opacity) : null,
             });
@@ -6011,6 +6012,7 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
         for (const p of s.points.filter((q) => q.f >= 0.2 && q.f <= 0.8)) {
             expect(p.ghostCount, `the outgoing card still says what it said (f=${p.f})`).toBe("1 of 3");
             expect(p.cardCount, `the incoming card says its own count (f=${p.f})`).toBe("1 of 2");
+            expect(p.cardHeadZ, `the incoming counter has no z-index of its own, so the copy slides over it (f=${p.f})`).toBe("auto");
         }
         expect(s.ghostButtons.length, "the copy's arrows").toBe(2);
         expect(s.ghostButtons.every((b) => b.inert && b.hidden), "the copy's arrows are inert and hidden").toBe(true);
