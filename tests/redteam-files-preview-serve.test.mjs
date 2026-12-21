@@ -568,7 +568,8 @@ test("RED TEAM (preview server R11): a flood past PREVIEW_QUEUE_MAX answers busy
     const listed = await within(500, listSrv.list("s1", "attached/h1"), "files.list during the preview flood");
     assert.ok(listed.ok, JSON.stringify(listed));
     assert.ok(listed.ok.entries.some((e) => e.name === "notes.txt" && e.kind === "file"), "files.list listed the same file");
-    const thumbSrv = filesThumbServer({ open: () => fx.open(), draw: async () => DRAWN });
+    // The thumbnail opens its own raw channel, outside fx.open's preview counts.
+    const thumbSrv = filesThumbServer({ open: () => fx.reader.openChannel("files", { formsOnce: true }), draw: async () => DRAWN });
     const thumb = await within(500, thumbSrv.thumbnail("s1", "attached/h3/plot.png"), "files.thumbnail during the preview flood");
     assert.ok(thumb.ok, JSON.stringify(thumb));
     const mount = await within(500, (async () => {
