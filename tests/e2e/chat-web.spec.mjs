@@ -5609,7 +5609,7 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
         expect(full, "the deck was drawn").toBeGreaterThan(100);
         expect(rows[0].deckH, "its first frame is a sliver of its height").toBeLessThan(full * 0.4);
         expect(rows[0].cardOpacity, "its first frame is faded").toBeLessThan(0.5);
-        expect(rows.filter((r) => r.deckH > full * 0.05 && r.deckH < full * 0.95).length, "frames part-way between").toBeGreaterThanOrEqual(3);
+        expect(rows.filter((r) => r.deckH > full * 0.05 && r.deckH < full * 0.95).length, "a frame part-way between: it opened over frames, not in one (how many depends on the runner's frame rate)").toBeGreaterThanOrEqual(1);
         for (let i = 1; i < rows.length; i++) expect(rows[i].deckH, `height never shrinks while opening (frame ${i})`).toBeGreaterThanOrEqual(rows[i - 1].deckH - 0.5);
         expect(errors, "no page errors").toEqual([]);
         await page.close();
