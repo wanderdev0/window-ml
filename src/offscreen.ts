@@ -57,6 +57,7 @@ import { AgentFiles } from "./session/agent-files";
 import { fsServer } from "./session/fs-serve";
 import { filesListServer, notifyingCommits } from "./session/files-list-serve";
 import { THUMB_SIDE, THUMB_SOURCE_MAX, filesThumbServer, type ThumbDrawn } from "./session/files-thumb-serve";
+import { filesPreviewServer } from "./session/files-preview-serve";
 import { createImageWorkers } from "./image-workers";
 import type { SlotWorker } from "./worker-slot";
 import { scanCode } from "./python/pkg-scan";
@@ -147,6 +148,10 @@ async function drawSent(msg: { bytes?: unknown; width?: unknown; height?: unknow
     try { return await imageWorkers.draw({ bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, width: msg.width, height: msg.height }); }
     catch { return { refused: "error" }; }
 }
+
+// files.preview (files-preview-serve.ts): the start of one file a request, through the model's reader (hide rule and mask),
+// a fresh channel each time, the session the worker's word; nothing is kept once the answer is sent.
+const filesPreview = filesPreviewServer({ open: () => filesReader.openChannel("files", { formsOnce: true }) });
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab) return undefined;   // the service worker's word only, like every message here
     if (msg?.type === "FS_CALL") { void fsChannels.call(msg.key, msg.session, msg.op, msg.args).then(sendResponse); return true; }
@@ -154,6 +159,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (msg?.type === "FILES_LIST") { void filesList.list(msg.session, msg.path, { cursor: msg.cursor, limit: msg.limit, detail: msg.detail === true }).then(sendResponse); return true; }
     if (msg?.type === "FILES_THUMB") { void filesThumb.thumbnail(msg.session, msg.path).then(sendResponse); return true; }
     if (msg?.type === "FILES_THUMB_DRAW") { void drawSent(msg).then(sendResponse); return true; }
+    if (msg?.type === "FILES_PREVIEW") { void filesPreview.preview(msg.session, msg.path, msg.max).then(sendResponse); return true; }
     return undefined;
 });
 

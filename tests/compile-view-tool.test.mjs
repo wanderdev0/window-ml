@@ -179,7 +179,7 @@ test("EXPORTS: run.md and run.json carry a compile_view step's template, handle 
 
 // --- the offer and the lists that pin it: one line each, kept in step ---
 
-test("handover-offer's pinned withheld set holds compile_view exactly while OFFER_COMPILE_VIEW is false", async () => {
+test("handover-offer's pinned withheld set holds compile_view whatever OFFER_COMPILE_VIEW says: a page-built run cannot use it", async () => {
     const { readFileSync } = await import("node:fs");
     const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
     const offer = /export const OFFER_COMPILE_VIEW = (true|false);/.exec(read("../src/sw/sw-run-start.ts"));
@@ -188,7 +188,7 @@ test("handover-offer's pinned withheld set holds compile_view exactly while OFFE
     assert.ok(withheld, "positive control: handover-offer.test.mjs pins its withheld set on one line");
     const names = JSON.parse(withheld[1]);
     assert.ok(names.includes("read_pages"), "positive control: the parsed set is the pinned one");
-    assert.equal(names.includes("compile_view"), offer[1] === "false",
-        offer[1] === "true" ? "the offer is on: remove compile_view from WITHHELD in tests/handover-offer.test.mjs (a run now builds its text)"
-            : "the offer is off: a hand-over withholds compile_view, so WITHHELD in tests/handover-offer.test.mjs must name it");
+    const { PAGE_RUN_UNUSABLE_BUILTINS } = await import("../src/sw/sw-runs.ts");
+    assert.ok(PAGE_RUN_UNUSABLE_BUILTINS.has("compile_view"), "a page-built run drops compile_view (sw-runs.ts)");
+    assert.ok(names.includes("compile_view"), `the offer is ${offer[1]}: a hand-over still withholds compile_view, so WITHHELD in tests/handover-offer.test.mjs must name it`);
 });

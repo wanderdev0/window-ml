@@ -101,6 +101,7 @@ const NOT_DEDUPED_UNAVAILABLE = [
     `"that page did not answer; it may still be loading"`,                     // session.resume
     `"the session's files could not be read"`, `"the session's files could not be read"`,   // files.list
     "THUMB_SENTENCE.unavailable", "THUMB_SENTENCE.unavailable",               // files.thumb
+    "PREVIEW_SENTENCE.unavailable", "PREVIEW_SENTENCE.unavailable",           // files.preview of a shelf file
     "MOUNT_SENTENCE.unavailable", "MOUNT_SENTENCE.unavailable",               // files.list of a mount
     "THUMB_SENTENCE.unavailable", "THUMB_SENTENCE.unavailable",               // files.thumbnail of a mount
     "PREVIEW_SENTENCE.unavailable", "PREVIEW_SENTENCE.unavailable",           // files.preview of a mount

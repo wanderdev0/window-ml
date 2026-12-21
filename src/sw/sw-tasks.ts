@@ -236,6 +236,8 @@ interface Task extends Omit<TaskSpec, "exec" | "what" | "onAsk"> {
     /** A page change's or a turn end's cancel took it: that cancel writes its end, and the executor's own end is dropped
      *  (it would otherwise park a result and start a turn for a call the run ended). */
     claimed?: boolean;
+    /** The model's `task cancel` was asked: its end is decided, and the executor's own end still records it. */
+    cancelAsked?: boolean;
     /** Set on a row rebuilt from storage whose executor ran in another document (a cell): the executor's end, told after the
      *  worker that started it was gone, settles it. */
     settle?: (o: TaskOutcome) => void;
@@ -1225,14 +1227,39 @@ export function takeReadTaskAsks(runId: string): StoredTaskAsk[] {
 /**
  * Whether a running task's end is decided before its row says so: its own end is being written (`ending`), another end
  * claimed it (`claimed`: a Stop, a page change, the turn's end), or the person stopped it (`personStopped`, the one of
- * these a row keeps across a worker's death). A task's call that needs approval then asks nothing. A task gone from the
+ * these a row keeps across a worker's death), or the model's `task cancel` was asked (`cancelAsked`). A task's call is
+ * then refused ({@link taskCallEnded}), and one that needs approval asks nothing. A task gone from the
  * table or not running is its row's to say.
  * @param runId the run
  * @param id the task
  */
 export function taskEndDecided(runId: string, id: string): boolean {
     const t = tasks.get(runId)?.get(id);
-    return !!t && (t.ending === true || t.claimed === true || t.personStopped === true);
+    return !!t && (t.ending === true || t.claimed === true || t.personStopped === true || t.cancelAsked === true);
+}
+
+/** The refusal of a call from a task that is not running: the words a task ask's card settles `ended` with. */
+export const TASK_NOT_RUNNING = "the run is not running here";
+
+/**
+ * The refusal of a call from a task that is not running, in the card path's form.
+ * @param what the call, as its own refusals name it (`ml.sh`, `ml.fetch("…")`)
+ * @returns `<what> was not approved (the run is not running here)`
+ */
+export function taskEndedRefusal(what: string): string {
+    return `${what} was not approved (${TASK_NOT_RUNNING})`;
+}
+
+/**
+ * Whether a call from this task is refused, on every path (a policy's allow included): the run holds no such task, its
+ * row is not `running`, or its end is decided ({@link taskEndDecided}). Read where the call arrives and again just before
+ * its effect (a process start, a request, a write).
+ * @param runId the run
+ * @param id the task
+ */
+export function taskCallEnded(runId: string, id: string): boolean {
+    const t = tasks.get(runId)?.get(id);
+    return !t || t.status !== "running" || taskEndDecided(runId, id);
 }
 
 /**
@@ -1365,6 +1392,8 @@ export async function taskAction(runId: string, args: Record<string, unknown>): 
     }
     if (op === "cancel") {
         if (t.status !== "running") return withCuts(`task ${t.id} already ${t.status}: `, t.text ?? "", "", t.cuts);
+        // Decided now: no call of its is served from here on, whatever the executor's cancel answers.
+        t.cancelAsked = true;
         const c = await t.exec.cancel();
         return `task ${t.id}: ${c.text}`;
     }
