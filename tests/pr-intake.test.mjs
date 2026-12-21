@@ -769,3 +769,38 @@ test("the verdict flag goes by its state: none to a first review, a change asked
     assert.equal(lineOf([namedOld], "verdict"), `flag  verdict: ${namedOld.detail}${REREVIEW}`);
     assert.equal(m.withDestinations([namedOld])[0].to, "reviewer");
 });
+
+test("through the real report: a change asked at the head goes to the lane, at an older head or with no verdict to the reviewer", () => {
+    const report = (comments) => {
+        const pr = { number: 9, state: "OPEN", headRefOid: H, headRefName: "x", title: "feat: x", labels: [{ name: "@core" }], mergeStateStatus: "CLEAN", body: "text\n<!-- agent-post: x -->" };
+        const ci = m.judgeCi([run(1, "tests", "completed", "success")], {}, []);
+        const files = [{ filename: "src/a.ts", status: "modified", additions: 1, deletions: 0 }];
+        const checks = m.buildChecks(pr, [{ sha: H, parents: 1, message: "feat: x" }], files, comments, ci, { commitChecks: [], clean: {}, ofMain: {} });
+        return m.finishReport(pr, files, checks, ci, { repo: R, session: "s", gh: fakeGh({}) });
+    };
+    const verdictOf = (r) => r.checks.find((c) => c.name === "verdict");
+    const post = (sha) => [{ id: 1, created_at: "2026-01-01", body: `Reviewed at ${sha}, change asked.`, kind: "issue" }];
+    const text = (r) => m.renderReport(r.checks, r.armLine).split("\n").find((l) => l.includes("  verdict: "));
+    const atHead = verdictOf(report(post(H)));
+    assert.equal(atHead.state, "change asked");
+    assert.equal(atHead.to, "lane");
+    assert.match(text(report(post(H))), / -> lane \(repair/);
+    const older = verdictOf(report(post(A)));
+    assert.equal(older.to, "reviewer");
+    assert.match(text(report(post(A))), / -> reviewer \(re-review/);
+    const none = verdictOf(report([]));
+    assert.equal(none.to, "reviewer");
+    assert.match(text(report([])), / -> reviewer \(the desk names one/);
+});
+
+test("through buildChecks: a PR both not OPEN and DIRTY goes to the coordinator, only not OPEN to the coordinator, only DIRTY to the desk", () => {
+    const to = (prOver) => {
+        const s = reportChecks([], prOver).find((c) => c.name === "state");
+        assert.equal(s.level, "flag");
+        return m.destinationOf(s).to;
+    };
+    assert.equal(to({ state: "CLOSED", mergeStateStatus: "DIRTY" }), "coordinator");
+    assert.equal(to({ state: "CLOSED" }), "coordinator");
+    assert.equal(to({ mergeStateStatus: "DIRTY" }), "desk");
+    assert.equal(to({ labels: [] }), "lane");
+});
