@@ -2366,8 +2366,13 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // told to the model and never shown to the person as a card.
                     if (name === "propose_policy") {
                         if (!offersProposals()) return `Error: propose_policy is not offered in this run.`;
-                        const c = checkProposals(args);
-                        if ("error" in c) return c.error;
+                        // "sh" only in a run the worker started with the shell (`shell` is stripped from a page's payload).
+                        const c = checkProposals(args, { shell: p.shell === true });
+                        if ("error" in c) {
+                            // Only the cause and the atom count: never a token of the rule (sh-proposal.ts).
+                            if (c.log) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: c.log.kind, reason: c.log.kind, detail: c.log.detail });
+                            return c.error;
+                        }
                         // A `setting` row is measured here, once: an allow that frees nothing, or a rule too costly to measure,
                         // is refused before any card, and the measure that passed is the one the card shows (`settingMeasures`).
                         if (c.proposals.some((q) => q.consumer === "setting")) {
@@ -2440,7 +2445,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // the person approves is `proposal`, and only that is added (the resolve below).
                     let proposal: PolicyProposal[] | undefined;
                     if (tool === "propose_policy") {
-                        const c = offersProposals() ? checkProposals(args) : undefined;
+                        const c = offersProposals() ? checkProposals(args, { shell: p.shell === true }) : undefined;
                         if (c && "proposals" in c) {
                             proposal = c.proposals;
                             const messages = runMessages();

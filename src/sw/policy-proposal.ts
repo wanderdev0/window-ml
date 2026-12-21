@@ -14,6 +14,8 @@ import { CONFIG_ENUMS, SETTING_CLASSES, configTypeOk, domainAllows, knownTimeZon
 import { DEFAULT_CONFIG, modelFilterAllows, type MlConfig } from "../contract/contract-config";
 import { SETTING_TEXT } from "../setting-text";
 import { settingFacts } from "./sw-change-setting";
+import type { PolicyTree } from "../readonly-exec/policy-lift";
+import { checkShRule, type ShRefusalLog, type ShRule } from "./sh-proposal";
 import { POLICY_LABEL_MAX, POLICY_SOURCE_MAX, PROPOSAL_ROWS_MAX } from "./policy-valid";
 
 /** A proposal as the worker accepted it: the strings it checked, which are what the card shows and what is added. */
@@ -23,6 +25,8 @@ export interface PolicyProposal {
     effect: PolicyEffect;
     source: string;
     label: string;
+    /** An "sh" rule's tree and what it admits, for the card the person reads (sh-proposal.ts); the store keeps `source`. */
+    sh?: { tree: PolicyTree; breadth: ShRule["breadth"] };
 }
 
 /** One `fetch_url` call this run made, and what became of it. */
@@ -115,7 +119,7 @@ export interface ProposalRun { shell?: boolean }
  * @param run what the run offers: with the shell, "sh" is a consumer
  * @returns the accepted proposal, or the error the model reads
  */
-export function checkProposal(args: Record<string, unknown>, run: ProposalRun = {}): { proposal: PolicyProposal } | { error: string } {
+export function checkProposal(args: Record<string, unknown>, run: ProposalRun = {}): { proposal: PolicyProposal } | { error: string; log?: ShRefusalLog } {
     const { effect, when, label } = args;
     const consumer = args.consumer ?? "fetch";
     // "sh" only in a run with the shell, whose tool named it; elsewhere the sentence is main's, naming no sh.
@@ -130,6 +134,12 @@ export function checkProposal(args: Record<string, unknown>, run: ProposalRun = 
     // The card quotes the label inside the worker's own sentences: a quote or a line break in it could pass the model's
     // words off as the worker's measure.
     if (/["\p{Cc}\p{Zl}\p{Zp}]/u.test(label)) return { error: `Error: "label" may not hold a double quote, a line break or a control character.` };
+    // An sh rule is lifted, measured, pinned and written back; the person approves the source written from its tree.
+    if (consumer === "sh") {
+        const r = checkShRule(when);
+        if ("error" in r) return r;
+        return { proposal: { consumer, effect, source: r.source, label: label.trim(), sh: { tree: r.tree, breadth: r.breadth } } };
+    }
     // Evaluated once over a probe: a policy that cannot be read, or reads a field a fetch call does not have, is
     // refused here rather than shown to the person as a rule that would never answer anything.
     const probe = consumer === "act" ? actFacts(FIXED_PROBE_URLS[0], "click", { tag: "button", href: null, name: "" })
@@ -149,7 +159,7 @@ export { PROPOSAL_ROWS_MAX };
  * @param run what the run offers: with the shell, "sh" is a consumer
  * @returns the accepted rows in the order sent, or the error the model reads
  */
-export function checkProposals(args: Record<string, unknown>, run: ProposalRun = {}): { proposals: PolicyProposal[] } | { error: string } {
+export function checkProposals(args: Record<string, unknown>, run: ProposalRun = {}): { proposals: PolicyProposal[] } | { error: string; log?: ShRefusalLog } {
     if (args.rules === undefined) {
         const c = checkProposal(args, run);
         return "error" in c ? c : { proposals: [c.proposal] };
@@ -163,7 +173,7 @@ export function checkProposals(args: Record<string, unknown>, run: ProposalRun =
         const r = rules[i];
         if (!r || typeof r !== "object" || Array.isArray(r)) return { error: `Error: rule ${i + 1} must be an object { effect, when, label }.` };
         const c = checkProposal(r as Record<string, unknown>, run);
-        if ("error" in c) return { error: c.error.replace(/^Error: /, `Error: rule ${i + 1}: `) };
+        if ("error" in c) return { ...c, error: c.error.replace(/^Error: /, `Error: rule ${i + 1}: `) };
         proposals.push(c.proposal);
     }
     return { proposals };
