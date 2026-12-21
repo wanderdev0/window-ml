@@ -4664,6 +4664,7 @@ test("files panel, phone width: the header holds the button and does not overflo
     await expect(page.locator(".chat-dock.full .fp")).toBeVisible();
     await expect(page.locator(".chat-dock.full").getByRole("tab", { name: "Files" })).toBeVisible();
     await expect(page.locator(".chat-dock.full .dock-tab-x")).toHaveAccessibleName("Close Files");
+    await expect(page.locator(".chat-dock.full .dock-tab-x")).toHaveRole("button");
     await expect(page.locator(".chat-dock.full .dock-tab-x")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     expect(errors).toEqual([]);
