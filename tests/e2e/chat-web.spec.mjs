@@ -4579,7 +4579,7 @@ test("files panel views: the list sorts with folders first and says so in aria-s
     await expect(page.locator(".fp-tile .fp-kind-icon").first()).toBeVisible();
     await expect(page.locator(".fp-tile", { hasText: "out.json" }).locator(".fp-kind-code")).toHaveCount(1);
     await page.getByRole("button", { name: "Up to the parent folder" }).click();
-    await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
+    await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("Files");
     await page.reload();
     await page.locator(".chat").waitFor();
     await expect(page.getByRole("radio", { name: "Grid view" })).toHaveAttribute("aria-checked", "true");
