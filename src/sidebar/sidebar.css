@@ -3468,6 +3468,12 @@ html[data-focus] .action-verb { font-weight: 500; }
 .view-drawn .view-list { margin: 0; padding-left: 1.2em; }
 .view-drawn .view-v { border-bottom: 1px dashed var(--cite); background: color-mix(in srgb, var(--cite) 12%, transparent); padding: 0 2px; border-radius: 3px; }
 .view-drawn .view-href-v { text-decoration-style: dashed; text-decoration-color: var(--cite); }
+/* A value the run's code made (COMPUTED, a channel of its own): a dotted underline in the warning hue over no tint, so it
+   cannot be read as the dashed, tinted copied mark above. */
+.view-drawn .view-c { border-bottom: 2px dotted var(--warn); padding: 0 2px; cursor: help; }
+.view-drawn .view-c[role="button"] { cursor: pointer; }
+.view-drawn .view-href-c { text-decoration-style: dotted; text-decoration-color: var(--warn); }
+.view-computed-code { margin: 4px 0 0; max-height: 12em; overflow: auto; white-space: pre-wrap; font-size: 11px; }
 .view-drawn .view-absent, .view-drawn .view-capped { color: var(--fg-dim); font-style: italic; }
 .view-frame { margin-top: 4px; font-size: 11px; color: var(--fg-faint); }
 /* The model's caption → a small caption under a block citation (the "reps"/"regions"/"totals & breakdown" labels). */

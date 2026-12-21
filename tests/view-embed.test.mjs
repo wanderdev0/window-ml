@@ -11,6 +11,7 @@ const { viewId } = await import("../src/view/view-id.ts");
 const { findViewRecord, drawViewEmbed, viewNotInSession, viewPastCap, VIEW_WHY_MAX_CHARS } = await import("../src/view/view-embed.ts");
 const { VIEW_EMBEDS_PER_ANSWER } = await import("../src/view/view-node.ts");
 const { withoutPageCuts, withoutPageWhy } = await import("../src/event-admission.ts");
+const V = { cls: "verbatim" };   // a direct tool call's output: these rows are about the draw, not the class
 const { VIEW_DOCS_EXAMPLE } = await import("../src/tools/tool-details.ts");
 
 const RUN = "a1b2c3d4";
@@ -158,7 +159,7 @@ const cells = (n) => ("name" in n ? [...Object.values(n.attrs), ...n.children.fl
 
 test("the view draws against the output it was compiled for, each copied value marked by its class", () => {
     const r = record(COMPILE_STEP);
-    const out = drawViewEmbed(r, hex(r), JSON.stringify(VALUE));
+    const out = drawViewEmbed(r, hex(r), JSON.stringify(VALUE), V);
     assert.ok("drawn" in out, out.why);
     const v = cells(out.drawn).filter((c) => c.cls === "verbatim").map((c) => c.text);
     assert.deepEqual(v, ["https://example.com/a", "Ambra", "89", "https://example.com/b", "Borgo", "120"]);
@@ -167,7 +168,7 @@ test("the view draws against the output it was compiled for, each copied value m
 test("A LATER HANDLE OF THE SAME SHAPE MAY STAND IN: another output with the keys the view reads draws, with its own values", () => {
     const r = record(COMPILE_STEP);
     const later = { hotels: [{ name: "Corte", price: 75, url: "https://example.com/c", stars: 4 }] };
-    const out = drawViewEmbed(r, hex(r), JSON.stringify(later));
+    const out = drawViewEmbed(r, hex(r), JSON.stringify(later), V);
     assert.ok("drawn" in out, out.why);
     assert.deepEqual(cells(out.drawn).filter((c) => c.cls === "verbatim").map((c) => c.text), ["https://example.com/c", "Corte", "75"]);
 });
@@ -175,7 +176,7 @@ test("A LATER HANDLE OF THE SAME SHAPE MAY STAND IN: another output with the key
 test("one that does not fit is drawn as plain output, whole, with the line naming the path and the kind and no value", () => {
     const r = record(COMPILE_STEP);
     const secret = "s3cr3t-value-9f";
-    const out = drawViewEmbed(r, hex(r), JSON.stringify({ hotels: [{ name: secret, price: 1, link: "https://example.com/x" }] }));
+    const out = drawViewEmbed(r, hex(r), JSON.stringify({ hotels: [{ name: secret, price: 1, link: "https://example.com/x" }] }), V);
     assert.ok("why" in out);
     assert.match(out.why, /^view @view:[0-9a-f]{7} does not fit this output \(.*url.*\), shown as plain output$/s);
     assert.ok(!out.why.includes(secret) && !out.why.includes("example.com/x"), out.why);
@@ -185,7 +186,7 @@ test("one that does not fit is drawn as plain output, whole, with the line namin
 test("a later value whose link slot is no http(s) URL does not fit: javascript:, data:, a relative path", () => {
     const r = record(COMPILE_STEP);
     for (const url of ["javascript:alert(1)", "data:text/html,<b>x</b>", "/rel/path", "JAVASCRIPT:alert(1)"]) {
-        const out = drawViewEmbed(r, hex(r), JSON.stringify({ hotels: [{ name: "n", price: 1, url }] }));
+        const out = drawViewEmbed(r, hex(r), JSON.stringify({ hotels: [{ name: "n", price: 1, url }] }), V);
         assert.ok("why" in out, url);
         assert.ok(!out.why.includes(url), out.why);
     }
@@ -195,7 +196,7 @@ test("a saved copy that is cut or is not one JSON value is drawn as plain output
     const r = record(COMPILE_STEP);
     const whole = JSON.stringify(VALUE);
     for (const text of [whole.slice(0, whole.length - 5), `${whole}\n[stored: 1,204 more characters]`, "", undefined]) {
-        const out = drawViewEmbed(r, hex(r), text);
+        const out = drawViewEmbed(r, hex(r), text, V);
         assert.equal(out.why, `this output's saved copy is not one whole JSON value, so view ${r.view} is shown as plain output`);
     }
 });
@@ -203,7 +204,7 @@ test("a saved copy that is cut or is not one JSON value is drawn as plain output
 test("the line quotes at most VIEW_WHY_MAX_CHARS of a check error, so a value's long hostile key names stay bounded", () => {
     const r = record(COMPILE_STEP);
     const keys = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`${"k".repeat(60)}${i}<b>`, 1]));
-    const out = drawViewEmbed(r, hex(r), JSON.stringify({ hotels: [keys] }));
+    const out = drawViewEmbed(r, hex(r), JSON.stringify({ hotels: [keys] }), V);
     assert.ok("why" in out);
     const quoted = out.why.slice(out.why.indexOf("(") + 1, out.why.lastIndexOf(")"));
     assert.ok(quoted.length <= VIEW_WHY_MAX_CHARS + 1, `${quoted.length}`);
@@ -217,7 +218,7 @@ test("THE CAP'S EDGE: a check error of exactly VIEW_WHY_MAX_CHARS is quoted whol
         assert.equal(error(k).length, len);
         const template = `({ data }) => <Text>{data.a.${k}}</Text>`;
         const r = record(COMPILE_STEP, 0, template);
-        const out = drawViewEmbed(r, hex(r), JSON.stringify({ a: 5 }));
+        const out = drawViewEmbed(r, hex(r), JSON.stringify({ a: 5 }), V);
         assert.ok("why" in out);
         return { full: error(k), quoted: out.why.slice(out.why.indexOf("(") + 1, out.why.lastIndexOf(")")) };
     };
@@ -229,7 +230,7 @@ test("THE CAP'S EDGE: a check error of exactly VIEW_WHY_MAX_CHARS is quoted whol
 
 test("a template this version no longer compiles is drawn as plain output", () => {
     const bad = { ...record(COMPILE_STEP, 0, "({ data }) => <Marquee>{data.name}</Marquee>") };
-    const out = drawViewEmbed(bad, hex(bad), JSON.stringify({ name: "x" }));
+    const out = drawViewEmbed(bad, hex(bad), JSON.stringify({ name: "x" }), V);
     assert.equal(out.why, `view ${bad.view} does not compile in this version, shown as plain output`);
 });
 
@@ -241,7 +242,7 @@ test("UPGRADE: a view record an older build compiled with Image (before Image le
     const OLD = "({ data }) => <Stack><Text>{data.name}</Text><Image src={data.photo} alt=\"Photo\" /></Stack>";
     const old = record(COMPILE_STEP, 0, OLD);
     assert.ok(findViewRecord(steps(old), RUN, hex(old)), "the record is still found by its recomputed id");
-    const out = drawViewEmbed(old, hex(old), JSON.stringify({ name: "Ambra", photo: "https://example.com/p.jpg" }));
+    const out = drawViewEmbed(old, hex(old), JSON.stringify({ name: "Ambra", photo: "https://example.com/p.jpg" }), V);
     assert.equal(out.why, `view ${old.view} does not compile in this version, shown as plain output`);
     assert.ok(!("drawn" in out), "nothing is drawn from it, so no src is loaded");
 });
@@ -275,7 +276,7 @@ test("EVERY check error kind the line can quote carries a path, a kind and key n
     ];
     for (const [kind, template, value, words] of kinds) {
         const r = record(COMPILE_STEP, 0, template);
-        const out = drawViewEmbed(r, hex(r), JSON.stringify(value));
+        const out = drawViewEmbed(r, hex(r), JSON.stringify(value), V);
         assert.ok("why" in out, `${kind}: drew`);
         assert.match(out.why, /^view @view:[0-9a-f]{7} does not fit this output \(.*\), shown as plain output$/s, kind);
         assert.match(out.why, words, `${kind}: ${out.why}`);

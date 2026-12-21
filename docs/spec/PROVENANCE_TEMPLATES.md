@@ -497,6 +497,29 @@ Built in slice 1's PR 2, each with rows in `tests/view-value.test.mjs`, `tests/v
 - The answer's types are `ViewCompiled` and `ViewNotCompiled` in `src/contract/contract-view.ts`; neither carries a
   byte of the bound value.
 
+### The class of a leaf by the bound pointer's origin, as built
+
+A leaf or an attribute of a view draws VERBATIM only when the pointer the view binds was minted by a direct tool call;
+every other origin draws COMPUTED, the weaker form of [A value the run's code made](#a-value-the-runs-code-made).
+
+- One function decides, `pointerOriginClass(tool)` (`src/tools/tool-registry.ts`), from the `tool` the worker wrote on
+  the step. A builtin is `direct` only where its `defineBuiltinTool` declaration says `direct: true` (`fetch_url`,
+  `dereference`, the page-reading tools, `look`, `locate`, `agent_api_docs`, `read_pages`); `exec`, `python_exec` and a
+  builtin declared without the property are `computed`, so a new builtin fails closed. A tool the loop called that is
+  not a builtin (a site's or a server's) is `direct`. A step with no tool is `computed`.
+- The origin is read from the stored step the record's handle names (`stepOrigin`, `view-embed.ts`), never from the
+  template or the value, through `viewOriginOf` (`view-render.ts`), so the sidebar and the chat page draw one class. A
+  caller of `renderView` or `drawViewEmbed` that gives no origin draws COMPUTED.
+- A COMPUTED cell is `{ cls: "computed", text, chain, from }` (a leaf also carries its `scalar`), and a COMPUTED
+  attribute `{ cls: "computed", text, chain, from }`, with `from` the tool, step number and seq of the step that
+  returned the value, each when known. The sidebar draws a leaf as `.view-c`, a link or image `href` or `src` as
+  `.view-href-c`: a dotted underline in the warning hue, apart from the dashed tinted VERBATIM mark.
+- A COMPUTED leaf's tip, through `cursorTipOn` as a node, says the run's code made the value and names the step, and
+  shows that step's cell source as text (cut at 600 characters). The leaf is a button: a click goes to the step through
+  `scrollToStepSeq`, and the destination is the seq the stored step carries, never anything in the template or value.
+- The compile answer the model reads carries no class.
+- The exports draw no view, so neither marks a leaf: a view embed exports as the output its record names.
+
 ### What the prior costs
 
 The prior that makes TSX easy to write also pulls a model toward the constructs refused here. A model that has

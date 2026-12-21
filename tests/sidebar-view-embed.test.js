@@ -140,7 +140,8 @@ async function stepRun(answer, out, views, { hash = HASH, more = [] } = {}) {
     await openRun(w);
     return w;
 }
-const valuesDrawn = (a) => [...a.querySelectorAll(".view-drawn .view-v")].map((e) => e.textContent);
+/** The values a view drew, copied or computed: which of the two is the class tests' business, below. */
+const valuesDrawn = (a) => [...a.querySelectorAll(".view-drawn .view-v, .view-drawn .view-c")].map((e) => e.textContent);
 
 test("an exec output past the model's cut compiles and draws as a view from its Out copy; the step's model-facing result is unchanged", async () => {
     const { clipOut } = await import("../src/dom/dom.ts");
@@ -306,4 +307,32 @@ test("UPGRADE: steps saved before the repair (exec-out and python-out copies pas
     assert.equal(lines.length, 1);
     assert.match(lines[0], /^this output's saved copy is not one whole JSON value, so view @view:[0-9a-f]{7} is shown as plain output$/);
     assert.deepEqual([...a.querySelectorAll(".view-drawn .view-frame")].map((e) => e.textContent.split(" · ")[1]), ["exec", "python_exec"]);
+});
+
+// --- the class of the marks: a direct tool's output is copied, the run's own code's is computed ---
+
+test("a view over an exec output draws its leaves COMPUTED (its own mark, a tip, a link to the step), over a fetch_url output COPIED", async () => {
+    const r = await record(2);
+    const id = r.view.slice(6);
+    const ex = await stepRun(`![h](@tool:${OUT} | view:${id})`, { tool: "exec", arguments: { js: "return { hotels }" }, result: JSON.stringify(VALUE) }, [r]);
+    const a = answerEl(ex);
+    assert.equal(a.querySelectorAll(".view-drawn .view-v").length, 0, "nothing is marked copied");
+    assert.deepEqual([...a.querySelectorAll(".view-drawn .view-c")].map((e) => e.textContent), ["Ambra", "89", "Borgo", "120"]);
+    assert.ok([...a.querySelectorAll(".view-drawn .view-c")].every((e) => e.getAttribute("role") === "button" && e.dataset.chain), "each computed leaf goes to its step");
+    assert.deepEqual([...a.querySelectorAll("a.view-link")].map((e) => e.classList.contains("view-href-c") && !e.classList.contains("view-href-v")), [true, true]);
+    const fx = await stepRun(`![h](@tool:${OUT} | view:${id})`, { tool: "fetch_url", result: JSON.stringify(VALUE) }, [r]);
+    assert.equal(answerEl(fx).querySelectorAll(".view-drawn .view-c").length, 0);
+    assert.equal(answerEl(fx).querySelectorAll(".view-drawn .view-v").length, 4);
+});
+
+test("UPGRADE: the saved session of the build before the class (fixture): the exec and python_exec views draw computed, never copied", async () => {
+    const { events } = require("./fixtures/view-ui-copy-session.json");
+    const w = await loadSidebarWorld();
+    for (const ev of events) await w.dispatch(ev);
+    await w.flush();
+    await openRun(w);
+    const a = answerEl(w);
+    assert.equal(a.querySelectorAll(".view-drawn").length, 2);
+    assert.equal(a.querySelectorAll(".view-drawn .view-v").length, 0, "no leaf of a view over code's value is copied");
+    assert.ok(a.querySelectorAll(".view-drawn .view-c").length > 0);
 });

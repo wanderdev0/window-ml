@@ -3,7 +3,8 @@
 // the bottom-of-answer Result / Feedback / Reused blocks. Extracted from app.tsx; sits above ./render-panel.
 import { withoutModelNotes } from "./model-notes";
 import { ViewDrawn, ViewFallback } from "./view-drawn";
-import { drawViewEmbed, findViewRecord, viewNotInSession, viewPastCap, type EmbedDraw } from "../../view/view-embed";
+import { codeOf } from "./summaries";
+import { drawViewEmbed, findViewRecord, stepOrigin, viewNotInSession, viewPastCap, type EmbedDraw } from "../../view/view-embed";
 import { VIEW_EMBEDS_PER_ANSWER } from "../../view/view-node";
 import type { ComponentChildren } from "preact";
 import { h } from "preact";
@@ -224,8 +225,8 @@ function TokenRef({ seg, run, scope, standalone, viewAt }: { seg: Extract<Answer
         const saved = viewSavedCopy(step);
         const rec = (viewAt ?? 0) < VIEW_EMBEDS_PER_ANSWER ? findViewRecord(run.steps ?? [], hash, seg.view) : null;
         const out: EmbedDraw = (viewAt ?? 0) >= VIEW_EMBEDS_PER_ANSWER ? { why: viewPastCap(seg.view) }
-            : rec ? drawViewEmbed(rec, seg.view, saved) : { why: viewNotInSession(seg.view) };
-        if ("drawn" in out) return <TokBlock node={<ViewDrawn drawn={out.drawn} frame={`view of @tool:${seg.id} · ${name}`} />} label={label} tip={provenance} name={name} onJump={jump} />;
+            : rec ? drawViewEmbed(rec, seg.view, saved, stepOrigin(step)) : { why: viewNotInSession(seg.view) };
+        if ("drawn" in out) return <TokBlock node={<ViewDrawn drawn={out.drawn} frame={`view of @tool:${seg.id} · ${name}`} source={{ code: codeOf(step)?.text, jump: (seq) => scrollToStepSeq(seq, run.hash) }} />} label={label} tip={provenance} name={name} onJump={jump} />;
         return <TokBlock node={<>{node}<ViewFallback why={out.why} /></>} label={label} tip={provenance} name={name} onJump={jump} />;
     }
     if (block) return <TokBlock node={node} label={label} tip={tip} name={name} onJump={jump} />;
