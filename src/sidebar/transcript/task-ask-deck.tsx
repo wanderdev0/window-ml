@@ -249,6 +249,8 @@ function DeckCard({ a, hash, now, held, swap, cardRef, i, count, move }: { a: He
             if (!s) return false;
             const begun = e.detail === 0 ? a.id : s.pressed;   // a keyboard press is on the card it belongs to
             s.pressed = undefined;
+            // The outgoing copy is inert and catches no click, so a POINTER press (detail > 0) at its place reaches the incoming card's button: refused for the overlay's life. A keyboard press (detail 0) targets the focused card.
+            if (e.detail > 0 && (e.currentTarget as HTMLElement | null)?.closest(".task-ask-deck")?.querySelector(":scope > .task-ask-ghost")) return false;
             return deckAccepts({ askId: begun, at: Date.now() }, frontOf(s));
         },
     };

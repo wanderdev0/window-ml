@@ -634,7 +634,11 @@ const WHEEL_STEP = 40;
 const WHEEL_GESTURE_MS = 300;
 
 
-/** A card deck's head: previous, "i of m", next. Drawn by {@link CardDeck} above the shown card, or by a caller inside each card (`headIn`). `go` is the deck's move, which ignores a target outside the deck. */
+/**
+ * A card deck's head: previous, "i of m", next. Drawn by {@link CardDeck} above the shown card, or by a caller inside each card (`headIn`). `go` is the deck's move, which ignores a target outside the deck.
+ * @group primitives, controls
+ * @gallery none drawn by CardDeck and by the task-ask deck's card, which the gallery shows
+ */
 export function DeckHead({ index, count, go, prevLabel, nextLabel, cls }: { index: number; count: number; go: (to: number) => void; prevLabel: string; nextLabel: string; cls?: string }) {
     const part = (p: string): string => (cls ? `card-deck${p} ${cls}${p}` : `card-deck${p}`);
     return (
