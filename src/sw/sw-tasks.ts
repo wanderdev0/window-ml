@@ -1242,6 +1242,15 @@ export function taskEndDecided(runId: string, id: string): boolean {
 export const TASK_NOT_RUNNING = "the run is not running here";
 
 /**
+ * The refusal of a call from a task that is not running, in the card path's form.
+ * @param what the call, as its own refusals name it (`ml.sh`, `ml.fetch("…")`)
+ * @returns `<what> was not approved (the run is not running here)`
+ */
+export function taskEndedRefusal(what: string): string {
+    return `${what} was not approved (${TASK_NOT_RUNNING})`;
+}
+
+/**
  * Whether a call from this task is refused, on every path (a policy's allow included): the run holds no such task, its
  * row is not `running`, or its end is decided ({@link taskEndDecided}). Read where the call arrives and again just before
  * its effect (a process start, a request, a write).

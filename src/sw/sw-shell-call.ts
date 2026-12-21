@@ -16,7 +16,7 @@ import type { TokenStore } from "../pointers/token-pipe";
 import { bytesOf, HostError, hostTakesEnvelope, READ_CHUNK, type HostClient, type HostPutFacts, type HostEnvelope, type HostFacts, type HostStream } from "../shell/host-protocol";
 import { credentialFor, envelopeFor, isShipped, factsFlavour, flavourReplan, envelopeMismatch, envelopeText, manifestFor, manifestsFor, parseShRun, planSpawn, protectedChangesText, shFacts, shOut, shOutcome, shResult, wireCodeOf, REVEALS_CAUSE, revealsAllowOf, revealsListed, ShRefused, SH_HEAD_BYTES, SH_HOST_TIMEOUT_MS, SH_LEASE_MS, type ShFacts, type ShOut, type ShResult, type ShRunRequest, utf8CutTail } from "../shell/sh-call";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
-import { detachedCapMs, detachTask, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, TASK_NOT_RUNNING, taskCallEnded, wakeLead, wakesOnFinish, type TailAnswer, type TaskOutcome } from "./sw-tasks";
+import { detachedCapMs, detachTask, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, taskCallEnded, taskEndedRefusal, wakeLead, wakesOnFinish, type TailAnswer, type TaskOutcome } from "./sw-tasks";
 import { toolToken } from "../util";
 import { defineState } from "../state-registry";
 import { binaryKind } from "./body-read";
@@ -427,7 +427,7 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                 if (again.decision === "deny") { await discard(); return refuse("Denied", `ml.sh: ${denyText(again.by)}`); }
                 if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh: the run was cancelled"); }
                 // Its task ended or was cancelled while the call was judged: nothing starts.
-                if (taskOver(ctx)) { await discard(); return refuse("Denied", TASK_NOT_RUNNING); }
+                if (taskOver(ctx)) { await discard(); return refuse("Denied", taskEndedRefusal("ml.sh")); }
                 // Listening BEFORE the start: a cancel that lands while the host is starting it still reaches it (finding C).
                 const onAbort = () => { void h.client.cancel(id).catch(() => { /* not started yet, or already done */ }); };
                 ctx.signal.addEventListener("abort", onAbort);
@@ -830,11 +830,11 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
             try {
                 for (let at = 0; at < bytes.length; at += READ_CHUNK) {
                     if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh.put: the run was cancelled; nothing was written"); }
-                    if (taskOver(ctx)) { await discard(); return refuse("Denied", `ml.sh.put: ${TASK_NOT_RUNNING}; nothing was written`); }
+                    if (taskOver(ctx)) { await discard(); return refuse("Denied", `${taskEndedRefusal("ml.sh.put")}; nothing was written`); }
                     await h.client.write(facts.id, at, { $bytes: bytesToB64(bytes.subarray(at, at + READ_CHUNK)) });
                 }
                 if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh.put: the run was cancelled; nothing was written"); }
-                if (taskOver(ctx)) { await discard(); return refuse("Denied", `ml.sh.put: ${TASK_NOT_RUNNING}; nothing was written`); }
+                if (taskOver(ctx)) { await discard(); return refuse("Denied", `${taskEndedRefusal("ml.sh.put")}; nothing was written`); }
             } catch (e) { await discard(); return failure(e); }
             let done;
             // A commit consumes the put whatever its outcome: nothing to discard after it.
