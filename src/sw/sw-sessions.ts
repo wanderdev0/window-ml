@@ -6,6 +6,7 @@ import { forgetFilesLost } from "./sw-files-lost";
 import { addFilesRule, removeFilesRule } from "./sw-files-hide";
 import { listSessionFiles } from "./sw-files-list";
 import { thumbnailSessionFile } from "./sw-files-thumb";
+import { panelMounts } from "./sw-files-mounts";
 import { previewSessionFile } from "./sw-files-preview";
 import { restoreChatRecord } from "../session/chat-record";
 import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policies";
@@ -488,6 +489,7 @@ export function configureSessionCommands(run: RunDeps): void {
         removeFilesRule,
         listFiles: listSessionFiles,
         thumbnailFile: thumbnailSessionFile,
+        panelMounts,
         previewFile: (hash, path, max) => previewSessionFile(hash, path, max),
         renameSession,
         ...(sessionStore ? { storageReport } : {}),
@@ -891,6 +893,8 @@ export const sessionServer = new SessionServer(new SessionIndex({ runtime: local
     command: runCommand,
     // Every row leaves through the latch and the by-value scrub.
     row: shownRow,
+    // A session's folder-on-disk mounts are held only while a page looks at it.
+    unwatched: (hash) => { void panelMounts.release(hash); },
     ...(sessionStore ? {
         stored: readKept,
         // Only a kept session's events are stored, so only they have a position `session.backfill` can page from.

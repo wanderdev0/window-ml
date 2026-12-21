@@ -773,7 +773,15 @@ export interface FilesListing {
     /** the root (`path: ""`) only: how many files the session holds. A client never presents `attached` alone as the
      *  total; `agent` is absent where this runtime does not count the files a run made. */
     count?: { attached: number; agent?: number };
+    /** The root (`path: ""`) of `files`, to a person's command only, while a local host is connected and has a root: one
+     *  entry per `ml.sh` root, listed by its `token` as `mount` (FILE_ATTACHMENTS.md, "The browser over a folder on
+     *  disk"). Absent otherwise. */
+    mounts?: FilesMountRoot[];
 }
+
+/** One root the files panel may list: an opaque token minted by the runtime, never reused, and the root's last path
+ *  segment (a number suffix on a repeat). Never the root's path. */
+export interface FilesMountRoot { token: string; name: string }
 
 /** The most bytes `files.preview` reads of a file's start, whatever `max` the caller asked: one bound for the shelf's
  *  half and a mount's (ruled 2026-12-21). */

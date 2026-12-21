@@ -56,7 +56,7 @@ import { RangedReader } from "./session/ranged-reader";
 import { AgentFiles } from "./session/agent-files";
 import { fsServer } from "./session/fs-serve";
 import { filesListServer, notifyingCommits } from "./session/files-list-serve";
-import { filesThumbServer } from "./session/files-thumb-serve";
+import { THUMB_SIDE, THUMB_SOURCE_MAX, filesThumbServer, type ThumbDrawn } from "./session/files-thumb-serve";
 import { filesPreviewServer } from "./session/files-preview-serve";
 import { createImageWorkers } from "./image-workers";
 import type { SlotWorker } from "./worker-slot";
@@ -135,6 +135,20 @@ const filesThumb = filesThumbServer({
     open: () => filesReader.openChannel("files", { formsOnce: true }),
     draw: (req) => imageWorkers.draw(req),
 });
+/**
+ * Draw a folder-on-disk file's thumbnail from bytes the worker read from the host (files-mounts.ts), in the same image
+ * worker as a shelf file's: the request is checked again here, and anything off its shape is refused undrawn.
+ * @param msg `{ bytes: base64, width, height }`
+ */
+async function drawSent(msg: { bytes?: unknown; width?: unknown; height?: unknown }): Promise<ThumbDrawn> {
+    const side = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= THUMB_SIDE;
+    if (typeof msg.bytes !== "string" || !side(msg.width) || !side(msg.height)) return { refused: "error" };
+    const bytes = b64ToBytes(msg.bytes);
+    if (!bytes || bytes.length > THUMB_SOURCE_MAX) return { refused: "error" };
+    try { return await imageWorkers.draw({ bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, width: msg.width, height: msg.height }); }
+    catch { return { refused: "error" }; }
+}
+
 // files.preview (files-preview-serve.ts): the start of one file a request, through the model's reader (hide rule and mask),
 // a fresh channel each time, the session the worker's word; nothing is kept once the answer is sent.
 const filesPreview = filesPreviewServer({ open: () => filesReader.openChannel("files", { formsOnce: true }) });
@@ -144,6 +158,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (msg?.type === "FS_END") fsChannels.end(msg.key);
     if (msg?.type === "FILES_LIST") { void filesList.list(msg.session, msg.path, { cursor: msg.cursor, limit: msg.limit, detail: msg.detail === true }).then(sendResponse); return true; }
     if (msg?.type === "FILES_THUMB") { void filesThumb.thumbnail(msg.session, msg.path).then(sendResponse); return true; }
+    if (msg?.type === "FILES_THUMB_DRAW") { void drawSent(msg).then(sendResponse); return true; }
     if (msg?.type === "FILES_PREVIEW") { void filesPreview.preview(msg.session, msg.path, msg.max).then(sendResponse); return true; }
     return undefined;
 });
