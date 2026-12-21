@@ -18,8 +18,8 @@ import { POLICY_LABEL_MAX, POLICY_SOURCE_MAX, PROPOSAL_ROWS_MAX } from "./policy
 
 /** A proposal as the worker accepted it: the strings it checked, which are what the card shows and what is added. */
 export interface PolicyProposal {
-    /** What the rule judges: a `fetch_url` or navigate (the default), a click or a type on a page, or a `change_setting`. */
-    consumer: "fetch" | "act" | "setting";
+    /** What the rule judges: a `fetch_url` or navigate (the default), a click or a type on a page, a `change_setting`, or an ml.sh call (a run with the shell). */
+    consumer: "fetch" | "act" | "setting" | "sh";
     effect: PolicyEffect;
     source: string;
     label: string;
@@ -106,15 +106,22 @@ export function relatedProbes(matched: readonly string[]): { siblings: string[];
     return { siblings: [...siblings], variants: [...variants] };
 }
 
+/** What the run offers that decides which consumers a proposal may name: `shell`, a run with ml.sh, adds "sh". */
+export interface ProposalRun { shell?: boolean }
+
 /**
  * Check a proposal's arguments as the model sent them; any failure is said to the model and no card is shown.
  * @param args the call's arguments
+ * @param run what the run offers: with the shell, "sh" is a consumer
  * @returns the accepted proposal, or the error the model reads
  */
-export function checkProposal(args: Record<string, unknown>): { proposal: PolicyProposal } | { error: string } {
+export function checkProposal(args: Record<string, unknown>, run: ProposalRun = {}): { proposal: PolicyProposal } | { error: string } {
     const { effect, when, label } = args;
     const consumer = args.consumer ?? "fetch";
-    if (consumer !== "fetch" && consumer !== "act" && consumer !== "setting") return { error: `Error: "consumer" must be "fetch", "act" or "setting".` };
+    // "sh" only in a run with the shell, whose tool named it; elsewhere the sentence is main's, naming no sh.
+    const sh = run.shell === true;
+    if (consumer !== "fetch" && consumer !== "act" && consumer !== "setting" && !(sh && consumer === "sh"))
+        return { error: sh ? `Error: "consumer" must be "fetch", "act", "setting" or "sh".` : `Error: "consumer" must be "fetch", "act" or "setting".` };
     if (effect !== "allow" && effect !== "deny" && effect !== "ask") return { error: `Error: "effect" must be "allow", "deny" or "ask".` };
     if (typeof when !== "string" || !when.trim()) return { error: `Error: "when" must be the policy's code, a function (c) => boolean.` };
     if (when.length > POLICY_SOURCE_MAX) return { error: `Error: "when" is longer than ${POLICY_SOURCE_MAX} characters; a policy is a predicate, not a program.` };
@@ -139,11 +146,12 @@ export { PROPOSAL_ROWS_MAX };
  * Check a proposal as the model sent it: a list of `rules`, or the one-rule form (`effect`, `when`, `label`) older calls
  * use. Each row is checked as {@link checkProposal} does, and a bad row refuses the whole proposal, naming the row.
  * @param args the call's arguments
+ * @param run what the run offers: with the shell, "sh" is a consumer
  * @returns the accepted rows in the order sent, or the error the model reads
  */
-export function checkProposals(args: Record<string, unknown>): { proposals: PolicyProposal[] } | { error: string } {
+export function checkProposals(args: Record<string, unknown>, run: ProposalRun = {}): { proposals: PolicyProposal[] } | { error: string } {
     if (args.rules === undefined) {
-        const c = checkProposal(args);
+        const c = checkProposal(args, run);
         return "error" in c ? c : { proposals: [c.proposal] };
     }
     if (args.effect !== undefined || args.when !== undefined || args.label !== undefined) return { error: `Error: send either "rules" or "effect", "when" and "label", not both.` };
@@ -154,7 +162,7 @@ export function checkProposals(args: Record<string, unknown>): { proposals: Poli
     for (let i = 0; i < rules.length; i++) {
         const r = rules[i];
         if (!r || typeof r !== "object" || Array.isArray(r)) return { error: `Error: rule ${i + 1} must be an object { effect, when, label }.` };
-        const c = checkProposal(r as Record<string, unknown>);
+        const c = checkProposal(r as Record<string, unknown>, run);
         if ("error" in c) return { error: c.error.replace(/^Error: /, `Error: rule ${i + 1}: `) };
         proposals.push(c.proposal);
     }
