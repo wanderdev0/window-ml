@@ -46,7 +46,26 @@ test("in a run without the shell, an sh proposal is refused with the sentence th
     }
     assert.deepEqual(PP.checkProposal({ ...rule, consumer: "shell" }, { shell: true }), { error: 'Error: "consumer" must be "fetch", "act", "setting" or "sh".' });
 });
-todo("the tool the worker runs is built with the run's own shell flag, so what the model read and what checks the call agree");
+test("the tool the worker runs is built with the run's own shell flag, so what the model read and what checks the call agree", async () => {
+    const W = await import("../src/sw/worker-tools.ts");
+    const L = await import("../src/sw/sw-local-tools.ts");
+    const rule = { consumer: "sh", effect: "allow", when: '(c) => c.argv[0] === "git"', label: "Run git" };
+    for (const shell of [false, true]) {
+        const id = `run-shp-${shell}`;
+        const [read] = W.workerToolTexts(id, ["propose_policy"], shell);
+        const [runs] = W.buildWorkerTools(id, 5, () => "https://x.example/", ["propose_policy"], undefined, shell);
+        const shown = L.workerTexts(id, { tools: [{ name: "propose_policy" }], ...(shell ? { shell: true } : {}) }).get("propose_policy");
+        assert.equal(facing(read), facing(proposePolicyTool((d) => d, undefined, { shell })));
+        assert.equal(facing(runs), facing(read), "the tool that runs is the tool the model read");
+        // What the model is shown adds the shared `title` field; the rest is the tool's own.
+        const { title: _t, ...rest } = shown.parameters.properties;
+        assert.equal(JSON.stringify(rest), JSON.stringify(read.parameters.properties));
+        assert.equal(shown.description.includes('"sh": ml.sh calls'), shell);
+        const out = String(await runs.run(rule));
+        assert.equal(out.includes('"consumer" must be "fetch", "act" or "setting".'), !shell, out);
+        W.dropWorkerTools(id);
+    }
+});
 
 // --- lift or refuse ---
 
