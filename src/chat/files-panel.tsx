@@ -238,7 +238,7 @@ export function FilesButton({ store, sessionKey }: { store: ChatStore; sessionKe
     const { text } = filesLabel(count);
     const on = filesOpen.value;
     return (
-        <button class={`chat-files-btn${on ? " on" : ""}`} aria-label={text} aria-expanded={on} aria-pressed={on}
+        <button class={`hbtn chat-files-btn${on ? " on" : ""}`} aria-label={text} aria-expanded={on} aria-pressed={on}
             {...cursorTipPlain(text)} onClick={() => setFilesOpen(!on)}>
             <IconFile />
         </button>

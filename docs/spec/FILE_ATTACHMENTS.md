@@ -2002,11 +2002,13 @@ rewritten in place; an old step never gains a `head`.
 **Red-team rows** (written by a red-team session, not the builder): a registered secret value in a CSV header or cell
 never shows in `head` or in the rendered grid; a header past the bound gives no `head` and the line rows; `head` never
 reaches a page's dump, a page's admitted event, a hub event or a backfill; a hidden file has no `head`; a step's total
-stored bytes with `head` stay at or under `STEP_EDITS_ROWS_MAX_BYTES`; a registered value containing a comma, a quote,
-a tab or a CRLF, in the header and in a cell, gives the line rows and no grid; a `head` whose column count differs from
-the rows' gives the line rows and no grid. For the `whole text` form, with the preview command's rows (written then,
-by the same rule): a registered value in a previewed CSV's header or cell never shows in the grid; a cut text draws no
-partial record and no record count; a text past the bound is never given to a renderer whole.
+stored bytes with `head` stay at or under `STEP_EDITS_ROWS_MAX_BYTES`; a registered value never shows in the grid or the
+line rows, and where masking breaks a record's structure (an unquoted comma, tab or CRLF, or a value that takes the
+field's closing quote), in the header or in a cell, the file gives the line rows and no grid (the mask is one star per
+byte, so a value quoted inside a valid record keeps its column count and draws as stars); a `head` whose column count
+differs from the rows' gives the line rows and no grid. For the `whole text` form, with the preview command's rows
+(written then, by the same rule): a registered value in a previewed CSV's header or cell never shows in the grid; a cut
+text draws no partial record and no record count; a text past the bound is never given to a renderer whole.
 
 **Slices.** (1) This section, as a spec PR. (1a) This amendment, the second input form, as a spec PR. (2) The registry
 with both forms in its contract, `head` at the close and in the cut, the CSV renderer's `rows` form, the switch in the

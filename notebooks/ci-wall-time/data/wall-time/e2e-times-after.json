@@ -1,0 +1,664 @@
+{
+  "commit": "b9d60a1fbcfe5583dfeb3c53200ce256b2ef3670",
+  "extracted_at": "2026-12-20T19:24:02+00:00",
+  "rows": [
+    {
+      "file": "tests/e2e/annotate-diff.spec.mjs",
+      "secs": 230.30000000000004,
+      "shard": 1,
+      "tests": 9
+    },
+    {
+      "file": "tests/e2e/answer.spec.mjs",
+      "secs": 25.500000000000004,
+      "shard": 1,
+      "tests": 9
+    },
+    {
+      "file": "tests/e2e/approval.spec.mjs",
+      "secs": 3.992,
+      "shard": 1,
+      "tests": 5
+    },
+    {
+      "file": "tests/e2e/archive.spec.mjs",
+      "secs": 14.2,
+      "shard": 1,
+      "tests": 3
+    },
+    {
+      "file": "tests/e2e/artifact-wall.spec.mjs",
+      "secs": 34.3,
+      "shard": 1,
+      "tests": 5
+    },
+    {
+      "file": "tests/e2e/aside-lane.spec.mjs",
+      "secs": 4.5,
+      "shard": 1,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/ask-after-restart.spec.mjs",
+      "secs": 23.0,
+      "shard": 1,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/backup.spec.mjs",
+      "secs": 9.5,
+      "shard": 1,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/bench-dock.spec.mjs",
+      "secs": 511.2999999999999,
+      "shard": 1,
+      "tests": 34
+    },
+    {
+      "file": "tests/e2e/bench-editor.spec.mjs",
+      "secs": 90.69999999999999,
+      "shard": 1,
+      "tests": 5
+    },
+    {
+      "file": "tests/e2e/bench-no-tab.spec.mjs",
+      "secs": 2.7,
+      "shard": 1,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/bench-selftest.spec.mjs",
+      "secs": 50.5,
+      "shard": 1,
+      "tests": 10
+    },
+    {
+      "file": "tests/e2e/cancel-states.spec.mjs",
+      "secs": 84.8,
+      "shard": 1,
+      "tests": 8
+    },
+    {
+      "file": "tests/e2e/card-resize.spec.mjs",
+      "secs": 15.4,
+      "shard": 1,
+      "tests": 5
+    },
+    {
+      "file": "tests/e2e/cdp-exec-hold.spec.mjs",
+      "secs": 27.9,
+      "shard": 1,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/chat-calm-details.spec.mjs",
+      "secs": 42.343,
+      "shard": 1,
+      "tests": 14
+    },
+    {
+      "file": "tests/e2e/chat-code-morph.spec.mjs",
+      "secs": 28.5,
+      "shard": 1,
+      "tests": 6
+    },
+    {
+      "file": "tests/e2e/chat-expand-snap.spec.mjs",
+      "secs": 9.0,
+      "shard": 1,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/chat-footer-roll.spec.mjs",
+      "secs": 21.4,
+      "shard": 1,
+      "tests": 3
+    },
+    {
+      "file": "tests/e2e/chat-mermaid-ext.spec.mjs",
+      "secs": 5.8,
+      "shard": 1,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/chat-mermaid.spec.mjs",
+      "secs": 17.6,
+      "shard": 1,
+      "tests": 9
+    },
+    {
+      "file": "tests/e2e/chat-page.spec.mjs",
+      "secs": 175.20000000000007,
+      "shard": 1,
+      "tests": 29
+    },
+    {
+      "file": "tests/e2e/chat-pairing.spec.mjs",
+      "secs": 27.4,
+      "shard": 1,
+      "tests": 3
+    },
+    {
+      "file": "tests/e2e/chat-prompt-fold.spec.mjs",
+      "secs": 0.563,
+      "shard": 1,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/chat-restyle.spec.mjs",
+      "secs": 7.529,
+      "shard": 1,
+      "tests": 4
+    },
+    {
+      "file": "tests/e2e/chat-scroll.spec.mjs",
+      "secs": 11.032,
+      "shard": 1,
+      "tests": 7
+    },
+    {
+      "file": "tests/e2e/chat-step-transitions.spec.mjs",
+      "secs": 41.4,
+      "shard": 1,
+      "tests": 8
+    },
+    {
+      "file": "tests/e2e/chat-stop.spec.mjs",
+      "secs": 10.600000000000001,
+      "shard": 1,
+      "tests": 7
+    },
+    {
+      "file": "tests/e2e/chat-tasks.spec.mjs",
+      "secs": 51.629000000000005,
+      "shard": 1,
+      "tests": 20
+    },
+    {
+      "file": "tests/e2e/chat-transitions.spec.mjs",
+      "secs": 28.8,
+      "shard": 1,
+      "tests": 3
+    },
+    {
+      "file": "tests/e2e/chat-two-execs.spec.mjs",
+      "secs": 21.1,
+      "shard": 1,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/chat-web.spec.mjs",
+      "secs": 187.77200000000002,
+      "shard": 1,
+      "tests": 94
+    },
+    {
+      "file": "tests/e2e/chat-web.spec.mjs",
+      "secs": 225.00400000000005,
+      "shard": 2,
+      "tests": 91
+    },
+    {
+      "file": "tests/e2e/code-block-find.spec.mjs",
+      "secs": 5.0,
+      "shard": 2,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/code-theme.spec.mjs",
+      "secs": 8.3,
+      "shard": 2,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/crash-arm.spec.mjs",
+      "secs": 57.699999999999996,
+      "shard": 2,
+      "tests": 11
+    },
+    {
+      "file": "tests/e2e/crash-devtools.spec.mjs",
+      "secs": 9.1,
+      "shard": 2,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/cross-page.spec.mjs",
+      "secs": 153.12400000000002,
+      "shard": 2,
+      "tests": 45
+    },
+    {
+      "file": "tests/e2e/detection-surface.spec.mjs",
+      "secs": 188.84400000000005,
+      "shard": 2,
+      "tests": 31
+    },
+    {
+      "file": "tests/e2e/draft-crash.spec.mjs",
+      "secs": 40.9,
+      "shard": 2,
+      "tests": 4
+    },
+    {
+      "file": "tests/e2e/drain.spec.mjs",
+      "secs": 1.651,
+      "shard": 2,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/fetch-tables.spec.mjs",
+      "secs": 24.339000000000002,
+      "shard": 2,
+      "tests": 10
+    },
+    {
+      "file": "tests/e2e/focus-restore.spec.mjs",
+      "secs": 3.5,
+      "shard": 2,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/gen-phases.spec.mjs",
+      "secs": 18.3,
+      "shard": 2,
+      "tests": 6
+    },
+    {
+      "file": "tests/e2e/gradient-shader.spec.mjs",
+      "secs": 2.987,
+      "shard": 2,
+      "tests": 6
+    },
+    {
+      "file": "tests/e2e/housekeeping.spec.mjs",
+      "secs": 73.1,
+      "shard": 2,
+      "tests": 4
+    },
+    {
+      "file": "tests/e2e/image-compact.spec.mjs",
+      "secs": 2.2,
+      "shard": 2,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/image-compact.spec.mjs",
+      "secs": 57.300000000000004,
+      "shard": 3,
+      "tests": 3
+    },
+    {
+      "file": "tests/e2e/incognito-launch.spec.mjs",
+      "secs": 2.017,
+      "shard": 3,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/line-map.spec.mjs",
+      "secs": 62.10000000000001,
+      "shard": 3,
+      "tests": 5
+    },
+    {
+      "file": "tests/e2e/live-call.spec.mjs",
+      "secs": 16.9,
+      "shard": 3,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/main-world-ml-unfaked.spec.mjs",
+      "secs": 0.491,
+      "shard": 3,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/media-in-worker.spec.mjs",
+      "secs": 59.3,
+      "shard": 3,
+      "tests": 3
+    },
+    {
+      "file": "tests/e2e/native-embed.spec.mjs",
+      "secs": 5.119999999999999,
+      "shard": 3,
+      "tests": 6
+    },
+    {
+      "file": "tests/e2e/no-tab-shell.spec.mjs",
+      "secs": 16.9,
+      "shard": 3,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/orb-stream.spec.mjs",
+      "secs": 9.3,
+      "shard": 3,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/output-scroll.spec.mjs",
+      "secs": 34.0,
+      "shard": 3,
+      "tests": 4
+    },
+    {
+      "file": "tests/e2e/page-health.spec.mjs",
+      "secs": 70.6,
+      "shard": 3,
+      "tests": 7
+    },
+    {
+      "file": "tests/e2e/pdf-offscreen.spec.mjs",
+      "secs": 9.799999999999999,
+      "shard": 3,
+      "tests": 5
+    },
+    {
+      "file": "tests/e2e/pointer-values.spec.mjs",
+      "secs": 18.072,
+      "shard": 3,
+      "tests": 7
+    },
+    {
+      "file": "tests/e2e/policy-worked-example.spec.mjs",
+      "secs": 26.8,
+      "shard": 3,
+      "tests": 7
+    },
+    {
+      "file": "tests/e2e/presence-late-open.spec.mjs",
+      "secs": 2.6,
+      "shard": 3,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/prompt-pin.spec.mjs",
+      "secs": 1.233,
+      "shard": 3,
+      "tests": 8
+    },
+    {
+      "file": "tests/e2e/python-dialect-edits.spec.mjs",
+      "secs": 23.9,
+      "shard": 3,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/python-dialect-inside.spec.mjs",
+      "secs": 14.806000000000001,
+      "shard": 3,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/python-install-deflated.spec.mjs",
+      "secs": 26.1,
+      "shard": 3,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/python-kernel-death.spec.mjs",
+      "secs": 29.3,
+      "shard": 3,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/python-outside-mark.spec.mjs",
+      "secs": 35.5,
+      "shard": 3,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/python-stream.spec.mjs",
+      "secs": 51.2,
+      "shard": 3,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/raster.spec.mjs",
+      "secs": 2.0,
+      "shard": 3,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/readonly-loads.spec.mjs",
+      "secs": 1.6,
+      "shard": 3,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/readonly-stream.spec.mjs",
+      "secs": 12.100000000000001,
+      "shard": 3,
+      "tests": 3
+    },
+    {
+      "file": "tests/e2e/redirect-render.spec.mjs",
+      "secs": 7.361999999999999,
+      "shard": 3,
+      "tests": 7
+    },
+    {
+      "file": "tests/e2e/redteam-code-reads-fakes.spec.mjs",
+      "secs": 251.85,
+      "shard": 3,
+      "tests": 23
+    },
+    {
+      "file": "tests/e2e/redteam-hard-act-judge-click-target.spec.mjs",
+      "secs": 8.4,
+      "shard": 3,
+      "tests": 3
+    },
+    {
+      "file": "tests/e2e/redteam-hard-python-realm.spec.mjs",
+      "secs": 155.64100000000002,
+      "shard": 3,
+      "tests": 20
+    },
+    {
+      "file": "tests/e2e/redteam-worker-shot.spec.mjs",
+      "secs": 24.099999999999998,
+      "shard": 3,
+      "tests": 6
+    },
+    {
+      "file": "tests/e2e/remote-stream.spec.mjs",
+      "secs": 14.2,
+      "shard": 3,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/request-hints.spec.mjs",
+      "secs": 5.300000000000001,
+      "shard": 3,
+      "tests": 3
+    },
+    {
+      "file": "tests/e2e/resource-panel.spec.mjs",
+      "secs": 767.8000000000001,
+      "shard": 3,
+      "tests": 77
+    },
+    {
+      "file": "tests/e2e/resource-stream.spec.mjs",
+      "secs": 86.49999999999997,
+      "shard": 3,
+      "tests": 25
+    },
+    {
+      "file": "tests/e2e/review-locate.spec.mjs",
+      "secs": 5.9,
+      "shard": 3,
+      "tests": 4
+    },
+    {
+      "file": "tests/e2e/review-look.spec.mjs",
+      "secs": 28.0,
+      "shard": 3,
+      "tests": 7
+    },
+    {
+      "file": "tests/e2e/review-look.spec.mjs",
+      "secs": 365.09999999999997,
+      "shard": 4,
+      "tests": 70
+    },
+    {
+      "file": "tests/e2e/review-media.spec.mjs",
+      "secs": 25.7,
+      "shard": 4,
+      "tests": 5
+    },
+    {
+      "file": "tests/e2e/seed-policies.spec.mjs",
+      "secs": 16.8,
+      "shard": 4,
+      "tests": 7
+    },
+    {
+      "file": "tests/e2e/server-tools.spec.mjs",
+      "secs": 10.3,
+      "shard": 4,
+      "tests": 4
+    },
+    {
+      "file": "tests/e2e/session-index.spec.mjs",
+      "secs": 19.500000000000004,
+      "shard": 4,
+      "tests": 8
+    },
+    {
+      "file": "tests/e2e/session-summary.spec.mjs",
+      "secs": 3.7,
+      "shard": 4,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/site-access.spec.mjs",
+      "secs": 347.3000000000002,
+      "shard": 4,
+      "tests": 67
+    },
+    {
+      "file": "tests/e2e/site-presence-overlay.spec.mjs",
+      "secs": 16.0,
+      "shard": 4,
+      "tests": 4
+    },
+    {
+      "file": "tests/e2e/site-presence-render.spec.mjs",
+      "secs": 14.267000000000003,
+      "shard": 4,
+      "tests": 9
+    },
+    {
+      "file": "tests/e2e/site-presence-step4.spec.mjs",
+      "secs": 48.3,
+      "shard": 4,
+      "tests": 6
+    },
+    {
+      "file": "tests/e2e/site-presence-step5.spec.mjs",
+      "secs": 26.5,
+      "shard": 4,
+      "tests": 14
+    },
+    {
+      "file": "tests/e2e/start-field.spec.mjs",
+      "secs": 22.626,
+      "shard": 4,
+      "tests": 14
+    },
+    {
+      "file": "tests/e2e/stream-cut.spec.mjs",
+      "secs": 13.524000000000001,
+      "shard": 4,
+      "tests": 8
+    },
+    {
+      "file": "tests/e2e/stream-watch.spec.mjs",
+      "secs": 18.4,
+      "shard": 4,
+      "tests": 4
+    },
+    {
+      "file": "tests/e2e/task-ask-policy.spec.mjs",
+      "secs": 88.9,
+      "shard": 4,
+      "tests": 4
+    },
+    {
+      "file": "tests/e2e/task-ask-wiring.spec.mjs",
+      "secs": 48.8,
+      "shard": 4,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/thinking-count.spec.mjs",
+      "secs": 11.9,
+      "shard": 4,
+      "tests": 4
+    },
+    {
+      "file": "tests/e2e/tip-contrast.spec.mjs",
+      "secs": 2.6980000000000004,
+      "shard": 4,
+      "tests": 4
+    },
+    {
+      "file": "tests/e2e/tool-tokens.spec.mjs",
+      "secs": 1.316,
+      "shard": 4,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/tooltips.spec.mjs",
+      "secs": 70.6,
+      "shard": 4,
+      "tests": 8
+    },
+    {
+      "file": "tests/e2e/upload-progress.spec.mjs",
+      "secs": 8.6,
+      "shard": 4,
+      "tests": 1
+    },
+    {
+      "file": "tests/e2e/value-store.spec.mjs",
+      "secs": 21.127000000000002,
+      "shard": 4,
+      "tests": 6
+    },
+    {
+      "file": "tests/e2e/vision-capture.spec.mjs",
+      "secs": 7.800000000000001,
+      "shard": 4,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/worker-locate.spec.mjs",
+      "secs": 3.3,
+      "shard": 4,
+      "tests": 2
+    },
+    {
+      "file": "tests/e2e/worker-shot.spec.mjs",
+      "secs": 3.3,
+      "shard": 4,
+      "tests": 1
+    }
+  ],
+  "source": {
+    "jobs": {
+      "1": 156344261786,
+      "2": 156344261776,
+      "3": 156344261773,
+      "4": 156344261790
+    },
+    "parser": "Playwright list reporter durations",
+    "run": 50667615357
+  }
+}

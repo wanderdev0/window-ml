@@ -14,6 +14,11 @@ export const STEP_EDITS_ROW_FILES_MAX = 10;
 export const STEP_EDITS_ROWS_MAX = 2000;
 /** The most entries a step stores; the rest are a count (`more`). */
 export const STEP_EDITS_ENTRIES_MAX = 100;
+/** The most bytes (UTF-8) a stored `head` takes; a longer first line gives none. Counted in {@link STEP_EDITS_ROWS_MAX_BYTES}. */
+export const STEP_EDITS_HEAD_MAX_BYTES = 4 * 1024;
+/** The extensions whose entries store a `head`: the ones a renderer reads it for (CSV and TSV). A fixed list here, not the
+ *  sidebar's registry, so the store never imports a view; a type with no renderer stores none. */
+export const STEP_EDITS_HEAD_EXTENSIONS: readonly string[] = ["csv", "tsv"];
 
 /** Why a stored entry shows its sizes only: the close's reasons, and the store's own two ("long": past the step's byte or
  *  row bound; "many": past {@link STEP_EDITS_ROW_FILES_MAX} files with rows). */
@@ -31,6 +36,9 @@ export interface StepEdit {
     stat?: StepStatOnly;
     /** The person's rows, from the masked form, collapsed. */
     rows?: DiffRow[];
+    /** The file's first line, masked as the rows are, for a renderer that needs a header (CSV/TSV only); absent when the
+     *  rows already hold line 1, the file has no line 1, the type has no renderer that reads it, or it is over the bound. */
+    head?: string;
 }
 
 /** A python_exec step's `edits` field: the entries in masked-path order, and how many more the cell changed. */
@@ -49,14 +57,16 @@ export function stepEdits(edits: CellEdits | undefined): StepEdits | undefined {
     const kept = edits.files.slice(0, STEP_EDITS_ENTRIES_MAX);
     let bytes = 0, rows = 0, rowFiles = 0;
     const files = kept.map((f): StepEdit => {
-        const { model: _m, rows: r, ...rest } = f;
+        const { model: _m, rows: r, head: h, ...rest } = f;
         if (!r) return rest;
         // An entry with rows has no `stat` of its own (the close sets one only where there is no diff).
         if (rowFiles >= STEP_EDITS_ROW_FILES_MAX) return { ...rest, stat: "many" };
-        const b = enc.encode(JSON.stringify(r)).length;
+        // A head rides only with its rows, bounded, and its bytes count with theirs; a cut entry keeps neither.
+        const head = h !== undefined && enc.encode(h).length <= STEP_EDITS_HEAD_MAX_BYTES ? h : undefined;
+        const b = enc.encode(JSON.stringify(r)).length + (head !== undefined ? enc.encode(head).length : 0);
         if (bytes + b > STEP_EDITS_ROWS_MAX_BYTES || rows + r.length > STEP_EDITS_ROWS_MAX) return { ...rest, stat: "long" };
         bytes += b; rows += r.length; rowFiles++;
-        return { ...rest, rows: r };
+        return head !== undefined ? { ...rest, rows: r, head } : { ...rest, rows: r };
     });
     const more = edits.files.length - kept.length;
     return more > 0 ? { files, more } : { files };
