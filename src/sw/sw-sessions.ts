@@ -6,6 +6,7 @@ import { forgetFilesLost } from "./sw-files-lost";
 import { addFilesRule, removeFilesRule } from "./sw-files-hide";
 import { listSessionFiles } from "./sw-files-list";
 import { thumbnailSessionFile } from "./sw-files-thumb";
+import { previewSessionFile } from "./sw-files-preview";
 import { restoreChatRecord } from "../session/chat-record";
 import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policies";
 import { HASH_RE, hintSession, type SentFile } from "../contract/contract-run";
@@ -487,6 +488,7 @@ export function configureSessionCommands(run: RunDeps): void {
         removeFilesRule,
         listFiles: listSessionFiles,
         thumbnailFile: thumbnailSessionFile,
+        previewFile: (hash, path, max) => previewSessionFile(hash, path, max),
         renameSession,
         ...(sessionStore ? { storageReport } : {}),
         listModels: async () => {

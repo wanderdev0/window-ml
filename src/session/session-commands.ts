@@ -17,6 +17,7 @@ import { bytesToB64 } from "../contract/bytes-b64";
 import { clientUiOf } from "../agent/current-client";
 import type { SessionHistory } from "./session-store";
 import type { Command, CommandError, CommandFrom, CommandResult, CommandType, FilesListing, ListedSession, ModelChoice, SessionId, SessionSummary, StorageReport, TabGroupInfo, TabInfo } from "./session-host";
+import { FILE_PREVIEW_MAX } from "./session-host";
 import type { SessionIndex } from "./session-index";
 import { capTitle } from "./session-title";
 import { fitEvent, hubEventBudget, jsonBytes } from "./fit-event";
@@ -27,6 +28,8 @@ import { holdsShownMarker } from "../secret-scrub";
 import { imageHeader } from "./image-header";
 import { isFilePath } from "./mount-path";
 import { thumbRefusal, THUMB_SENTENCE, type FilesThumbAnswer } from "./files-thumb-serve";
+import { isPreviewMax, previewRefusal, type FilesPreviewAnswer } from "./files-preview-serve";
+import { PREVIEW_SENTENCE } from "./files-preview";
 import { handedOn } from "./send-dedupe";
 import { PAGE_KEY_PREFIX } from "./page-session-key";
 
@@ -157,6 +160,10 @@ export interface CommandDeps {
     /** a small picture of one image file of a session's `/files/`, drawn in the offscreen document
      *  (files-thumb-serve.ts); the command's own failure with its fixed sentence, or the picture */
     thumbnailFile?(hash: string, path: string): Promise<FilesThumbAnswer>;
+    /** the start of one file of a session's `/files/`, at most `max` bytes (already clamped to `FILE_PREVIEW_MAX`), read
+     *  in the offscreen document through the model's reader (files-preview-serve.ts); the preview, or the command's own
+     *  failure with its fixed sentence */
+    previewFile?(hash: string, path: string, max: number): Promise<FilesPreviewAnswer>;
     /** name a session (a capped, non-empty title), or with null return it to a generated title */
     renameSession(hash: string, title: string | null): void;
     /** every event this runtime still holds for a session, oldest first; empty when it holds none */
@@ -996,6 +1003,30 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if ("ok" in r) return ok(r.ok);
             // Only a sentence this command may carry reaches a client, whatever the server said.
             const refused = thumbRefusal(r.fail, r.message);
+            return fail(refused.fail, refused.message);
+        },
+
+        "files.preview": async (c, from) => {
+            // A hub device is never shown a file's bytes: the sender decides, never a field of the command, and it is
+            // refused before anything is looked up or read (FILE_ATTACHMENTS.md, "The preview").
+            if (from.via !== "this browser") return fail("unsupported", PREVIEW_SENTENCE.hub);
+            const s = session(c);
+            if (s.error) return s.error;
+            if (!deps.previewFile) return fail("unsupported", PREVIEW_SENTENCE.noRuntime);
+            // A mount's file is the host's half (files-host); this half reads the store only, and without `mount` every
+            // path is a store path, so a root's name used as a folder is simply not found.
+            if (c.mount !== undefined) return fail("unsupported", PREVIEW_SENTENCE.noRuntime);
+            if (!isFilePath(c.path)) return fail("invalid", PREVIEW_SENTENCE.path);
+            if (!isPreviewMax(c.max)) return fail("invalid", PREVIEW_SENTENCE.max);
+            // PRIVACY MODE does not cover a preview, and there is no gate (ruled 2026-12-21): it is the person viewing their
+            // own session's files, with no run and no tab, as `files.list` and `files.thumbnail` are.
+            let r: FilesPreviewAnswer;
+            try { r = await deps.previewFile(s.id.hash, c.path, Math.min(c.max ?? FILE_PREVIEW_MAX, FILE_PREVIEW_MAX)); }
+            catch { return fail("unavailable", PREVIEW_SENTENCE.unavailable); }
+            if (!r || typeof r !== "object") return fail("unavailable", PREVIEW_SENTENCE.unavailable);
+            if ("ok" in r) return ok(r.ok);
+            // Only a sentence this command may carry reaches a client, whatever the server said.
+            const refused = previewRefusal(r.fail, r.message);
             return fail(refused.fail, refused.message);
         },
 
