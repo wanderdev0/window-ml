@@ -400,3 +400,26 @@ test("the strings of the card are exactly the accepted ones", async () => {
     const src = fs.readFileSync(new URL("../src/page-ask.ts", import.meta.url), "utf8");
     for (const s of [S4, S4B, S6, S7, "Offered by the page at ", ", written by the page", "This is the page's own tool named ", ", not the built-in one.", " stands for your secret ", "; the page never gets its value."]) assert.ok(src.includes(s), s);
 });
+
+// --- the arguments' cut is pretty's, copied: the two never drift ---
+
+test("the card's arguments view gives what the sidebar's pretty gives, on a shared fixture: short, a string, exactly at the cap, one past it, long, and one JSON cannot write", async () => {
+    const { S } = await load();
+    const { pretty } = await import("../src/sidebar/format.ts");
+    const circular = { a: 1 }; circular.self = circular;
+    const atCap = "x".repeat(S.PAGE_ARGS_SHOWN);
+    const fixtures = [
+        { sku: "A-1", qty: 2 },
+        "a plain string",
+        atCap,
+        atCap + "y",
+        { rows: Array.from({ length: 900 }, (_, i) => ({ i, name: `item ${i}` })) },
+        circular,
+        { n: 10n },
+    ];
+    for (const args of fixtures) {
+        const line = S.pageCardLines({ args }).find((l) => l.key === "args");
+        assert.equal(line.shown, pretty(args, S.PAGE_ARGS_SHOWN), "the card's cut matches pretty's");
+        assert.equal(line.shown, pretty(args), "the card's cap is pretty's default cap");
+    }
+});
