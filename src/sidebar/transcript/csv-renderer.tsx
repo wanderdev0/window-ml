@@ -94,8 +94,8 @@ export function csvRowsView(rows: readonly DiffRow[], head: string | undefined):
     pairReplaced(out);
     const sign = (r: Extract<GridRow, { cells: string[] }>) => (r.kind === "del" ? "−" : r.kind === "add" ? "+" : "");
     const tip = (r: Extract<GridRow, { cells: string[] }>) => r.replaced
-        ? (r.kind === "del" ? "Replaced: the record before, at this line of the file before." : "Replaced: the record after, at this line of the file after.")
-        : r.kind === "del" ? "Removed, at this line of the file before." : r.kind === "add" ? "Added, at this line of the file after." : "Unchanged context.";
+        ? (r.kind === "del" ? cursorTipOn("Replaced: the record before, at this line of the file before.") : cursorTipOn("Replaced: the record after, at this line of the file after."))
+        : r.kind === "del" ? cursorTipOn("Removed, at this line of the file before.") : r.kind === "add" ? cursorTipOn("Added, at this line of the file after.") : cursorTipOn("Unchanged context.");
     return (
         <div class="r-df-scroll">
             <table class="r-df-table csvr">
@@ -103,7 +103,7 @@ export function csvRowsView(rows: readonly DiffRow[], head: string | undefined):
                 <tbody>{out.map((r, i) => r.kind === "gap"
                     ? <tr key={i} class="csvr-gap"><td colSpan={header.length + 1}>{`⋮ ${r.skipped} unchanged record${r.skipped === 1 ? "" : "s"}`}</td></tr>
                     : <tr key={i} class={`csvr-${r.kind}${r.replaced ? " csvr-rep" : ""}`}>
-                        <td class="r-df-idx" {...cursorTipOn(tip(r))}>{sign(r)}{r.line}</td>
+                        <td class="r-df-idx" {...tip(r)}>{sign(r)}{r.line}</td>
                         {r.cells.map((c, j) => <td key={j} class={[parseNumericCell(c) != null ? "r-td-num" : "", r.diff?.has(j) ? "csvr-cell-diff" : ""].filter(Boolean).join(" ") || undefined}>{c}</td>)}
                     </tr>)}
                 </tbody>
