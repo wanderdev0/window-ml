@@ -1164,7 +1164,7 @@
           }
         },
         "edits": {
-          "description": "The person's rows of what a python_exec cell changed under `/files/agent/`, as the step stored them: each file's masked path (relative to `/files/`), its change, its sizes in bytes, and either its diff rows or why it shows sizes only (`stat`: the close's reason, `long` past the step's byte or row bound, `many` past the files that keep rows), and `more`, how many further files the cell changed. Paths and rows are masked as `/files` shows them, and a file hidden later keeps the rows it was stored with. The model never read these: it read the `[files:]` line at the end of modelResult (or `result`). Absent when the cell changed nothing, and in exports of steps stored before it was recorded (2026-12-19).",
+          "description": "The person's rows of what a python_exec cell changed under `/files/agent/`, as the step stored them: each file's masked path (relative to `/files/`), its change, its sizes in bytes, and either its diff rows or why it shows sizes only (`stat`: the close's reason, `long` past the step's byte or row bound, `many` past the files that keep rows), and `more`, how many further files the cell changed. Paths and rows are masked as `/files` shows them, and a file hidden later keeps the rows it was stored with. The model never read these: it read the `[files:]` line at the end of modelResult (or `result`). Absent when the cell changed nothing, and in exports of steps stored before it was recorded (2026-12-19). A CSV or TSV file with rows may also carry `head`, its masked first line (at most 4 KiB), when the rows do not hold line 1 (absent in steps stored before 2026-12-21).",
           "$ref": "#/$defs/StepEdits"
         },
         "views": {
@@ -2979,6 +2979,10 @@
               }
             ]
           }
+        },
+        "head": {
+          "description": "The file's first line, masked as the rows are, for a renderer that needs a header (CSV/TSV only); absent when the rows already hold line 1, the file has no line 1, the type has no renderer that reads it, or it is over the bound.",
+          "type": "string"
         }
       },
       "required": [

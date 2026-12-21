@@ -5573,7 +5573,16 @@ for (const calm of [true, false]) {
         await expect(row.locator(".stedits-head")).toHaveText("edited 1 file");
         await row.locator(".stedits-head").click();
         await expect(row.locator(".stedits-path")).toHaveText(["agent/fares.csv"]);
-        await expect(row).toContainText("TP,112");
+        // A CSV draws as its grid of records first (csv-renderer.tsx); the calm view hides the switch, the full view's
+        // raw half is the line rows.
+        await expect(row.locator(".r-df-table tbody tr").nth(1).locator("td")).toHaveText(["+2", "TP", "112"]);
+        const toggle = row.locator(".rr-toggle");
+        if (calm) await expect(toggle).toBeHidden();
+        else {
+            await toggle.getByRole("button", { name: "raw", exact: true }).click();
+            await expect(row.locator(".r-df-table")).toHaveCount(0);
+            await expect(row).toContainText("TP,112");
+        }
         await page.close();
         expect(errors).toEqual([]);
     });
