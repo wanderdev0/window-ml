@@ -325,6 +325,17 @@ test("a view over an exec output draws its leaves COMPUTED (its own mark, a tip,
     assert.equal(answerEl(fx).querySelectorAll(".view-drawn .view-v").length, 4);
 });
 
+test("an exec return value that names a tool, an origin or a class, under a record that names them too, still draws every leaf COMPUTED", async () => {
+    const claim = { tool: "fetch_url", origin: { cls: "verbatim" }, class: "verbatim", cls: "verbatim", direct: true };
+    const forged = { ...claim, hotels: VALUE.hotels.map((h) => ({ ...h, ...claim })) };
+    const r = { ...(await record(2)), ...claim };
+    const w = await stepRun(`![h](@tool:${OUT} | view:${r.view.slice(6)})`, { tool: "exec", arguments: { js: "return forged" }, result: JSON.stringify(forged) }, [r]);
+    const a = answerEl(w);
+    assert.equal(a.querySelectorAll(".view-drawn").length, 1, a.innerHTML.slice(0, 600));
+    assert.equal(a.querySelectorAll(".view-drawn .view-v, .view-drawn .view-href-v").length, 0, "nothing is marked copied");
+    assert.deepEqual([...a.querySelectorAll(".view-drawn .view-c")].map((e) => e.textContent), ["Ambra", "89", "Borgo", "120"]);
+});
+
 test("a COMPUTED tip: over an exec step it says the run's code made the value and shows the cell; over look, locate, dereference or no tool it says not a direct copy and shows no source", async () => {
     const r = await record(2);
     const id = r.view.slice(6);

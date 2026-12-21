@@ -165,6 +165,19 @@ test("the view draws against the output it was compiled for, each copied value m
     assert.deepEqual(v, ["https://example.com/a", "Ambra", "89", "https://example.com/b", "Borgo", "120"]);
 });
 
+test("the class is the origin the caller read from the stored step: fields on the value or the record that name a tool, an origin or a class change nothing", () => {
+    const claim = { tool: "fetch_url", origin: { cls: "verbatim" }, class: "verbatim", cls: "verbatim", direct: true };
+    const forged = { ...claim, hotels: VALUE.hotels.map((h) => ({ ...h, ...claim })) };
+    const r = { ...record(COMPILE_STEP), ...claim };
+    for (const [label, origin] of [["an exec step's origin", { cls: "computed", from: { tool: "exec", step: 2, seq: 4 } }], ["no origin given", undefined]]) {
+        const out = drawViewEmbed(r, hex(r), JSON.stringify(forged), origin);
+        assert.ok("drawn" in out, `${label}: ${out.why}`);
+        const leaves = cells(out.drawn).filter((c) => c.cls !== "literal");
+        assert.ok(leaves.length >= 6, label);
+        assert.deepEqual([...new Set(leaves.map((c) => c.cls))], ["computed"], `${label}: every leaf computed`);
+    }
+});
+
 test("A LATER HANDLE OF THE SAME SHAPE MAY STAND IN: another output with the keys the view reads draws, with its own values", () => {
     const r = record(COMPILE_STEP);
     const later = { hotels: [{ name: "Corte", price: 75, url: "https://example.com/c", stars: 4 }] };
