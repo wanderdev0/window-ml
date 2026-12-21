@@ -56,11 +56,11 @@ test("the exact code text is the default; the toggle opens a tree on a click, an
     await withCard(args, async (card, line) => {
         assert.equal(codeOf(card).textContent, line.shown);
         assert.equal(treeOf(card), null, "no tree until a click");
-        assert.equal(toggle(card).getAttribute("aria-label"), "Show as tree");
+        assert.equal(toggle(card).getAttribute("aria-label"), S.PAGE_ARGS_VIEW.toTree);
         click(toggle(card));
         await until(() => treeOf(card), "the tree");
         assert.equal(codeOf(card), null, "the tree replaces the text");
-        assert.equal(toggle(card).getAttribute("aria-label"), "Show as text");
+        assert.equal(toggle(card).getAttribute("aria-label"), S.PAGE_ARGS_VIEW.toText);
         assert.equal(toggle(card).getAttribute("aria-pressed"), "true");
         // Nothing the data holds opens a node: the root is open, every member that is a container is closed.
         assert.equal(card.querySelectorAll(".page-ask-args .jt-branch > .tri.open").length, 1, "only the root is open");
@@ -138,14 +138,20 @@ test("a collapsed node shows how many entries it hides, and drops the count when
         click(toggle(card));
         await until(() => treeOf(card), "the tree");
         const counts = () => [...card.querySelectorAll(".page-ask-args .jt-hidden")].map((el) => el.textContent);
-        assert.deepEqual(counts(), ["1 entry hidden", "2 entries hidden", "3 entries hidden"]);
+        assert.deepEqual(counts(), [S.entriesHidden(1), S.entriesHidden(2), S.entriesHidden(3)]);
         click(card.querySelector(".page-ask-args .jt-branch.jt-clickable ~ .jt-node .jt-branch.jt-clickable") ?? card.querySelectorAll(".page-ask-args .jt-branch.jt-clickable")[1]);
         await until(() => counts().length === 2, "one node opened");
-        assert.deepEqual(counts(), ["2 entries hidden", "3 entries hidden"]);
+        assert.deepEqual(counts(), [S.entriesHidden(2), S.entriesHidden(3)]);
     });
 });
 
 // --- the panel's own value tree is unchanged ---
+
+test("the hidden count reads 1 entry, and n entries past one", () => {
+    assert.equal(S.entriesHidden(1), "1 entry hidden");
+    assert.equal(S.entriesHidden(2), "2 entries hidden");
+    assert.equal(S.entriesHidden(40), "40 entries hidden");
+});
 
 test("ValueOut's tree keeps its behaviour: a hover card for a string with escapes, raw characters, no hidden count", async () => {
     const host = doc.createElement("div");

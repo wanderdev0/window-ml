@@ -8,6 +8,7 @@ import { fmtAge } from "../timestamps";
 import { cursorTipOn, cursorTipPlain, openCtxMenu, type CtxItem } from "../ui-kit";
 import { copyText } from "../clipboard";
 import { HoverCard } from "../hover-card";
+import { entriesHidden, moreCharsMark } from "../../page-ask";
 
 /** Marks where a CUT-OFF value ended: a JSON value whose text was clipped is drawn as the part that arrived, and this
  *  sentinel, placed as the last member of the innermost container open at the cut, draws a "truncated" row there. */
@@ -57,7 +58,7 @@ function StrLeaf({ s, cls, sep, allOpen, inert }: { s: string; cls: string; sep:
     const long = !allOpen && s.length > JT_STR_CUT;
     // Inert: the escapes are written out, a cut ends in the page-ask card's own marker, and no hover card opens (below).
     const text = inert
-        ? long && !full ? <>{visibleEscapes(cutString(s))}… ({s.length - cutEnd(s, JT_STR_CUT)} more chars)</> : visibleEscapes(JSON.stringify(s))
+        ? long && !full ? <>{visibleEscapes(cutString(s))}{moreCharsMark(s.length - cutEnd(s, JT_STR_CUT))}</> : visibleEscapes(JSON.stringify(s))
         : long && !full ? <>{cutString(s)}…</> : JSON.stringify(s);
     const val = <>{text}{sep}</>;
     // One closing newline would draw a blank last line in the card.
@@ -221,7 +222,7 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, schema, desc, unknown, 
             {label ?? (k != null ? <JtKey name={k} desc={desc} unknown={unknown} inert={inert} /> : null)}
             {open ? <span class="jt-brace">{arr ? "[" : "{"}</span> : <span class="jt-preview">{jtPreview(v as object, from != null)}</span>}
             {open ? null : sep}
-            {!open && inert ? <span class="jt-hidden">{entries.length} {entries.length === 1 ? "entry" : "entries"} hidden</span> : null}
+            {!open && inert ? <span class="jt-hidden">{entriesHidden(entries.length)}</span> : null}
             {trail}
         </div>
         {open ? <>

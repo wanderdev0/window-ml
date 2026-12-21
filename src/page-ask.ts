@@ -47,6 +47,25 @@ export interface PageCardLine {
     route?: PanelRoute;
 }
 
+/** The page card's view toggle: its aria-label and tip, and its visible text, in each view. */
+export const PAGE_ARGS_VIEW = { toTree: "Show as tree", toText: "Show as text", tree: "tree", text: "text" } as const;
+
+/**
+ * What a collapsed node of the card's inert tree says it hides.
+ * @param n the entries hidden
+ */
+export function entriesHidden(n: number): string {
+    return `${n} ${n === 1 ? "entry" : "entries"} hidden`;
+}
+
+/**
+ * The mark after a cut, in the card's text view and its tree.
+ * @param n the characters left out
+ */
+export function moreCharsMark(n: number): string {
+    return `… (${n} more chars)`;
+}
+
 /** The most characters of the arguments the card shows before it cuts, and the cut and its "… (N more chars)" mark below, are `pretty`'s in src/sidebar/format.ts, COPIED: that file pulls in the highlighter, mermaid and the sidebar store, which the worker and the hub's publisher (both reach this file) must not load. */
 export const PAGE_ARGS_SHOWN = 6000;
 
@@ -100,7 +119,7 @@ export function pageCardLines(facts: Record<string, unknown> | null | undefined,
         const cut = full.length > PAGE_ARGS_SHOWN;
         out.push({
             key: "args", parts: [ours("Arguments, as the page receives them")], label: "Arguments, as the page receives them",
-            shown: cut ? `${full.slice(0, PAGE_ARGS_SHOWN)}\n… (${full.length - PAGE_ARGS_SHOWN} more chars)` : full,
+            shown: cut ? `${full.slice(0, PAGE_ARGS_SHOWN)}\n${moreCharsMark(full.length - PAGE_ARGS_SHOWN)}` : full,
             ...(cut ? { fullLabel: "Show all arguments", full } : {}),
         });
     }

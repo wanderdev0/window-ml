@@ -10,7 +10,7 @@ import { services } from "../services";
 import { surface, codeLineNumbers } from "../store";
 import { CodeBlock } from "../code-block";
 import { JsonNode } from "./json-tree";
-import { argsTreeValue, pageCardLines, type PageCardLine, type PageCardPart } from "../../page-ask";
+import { argsTreeValue, pageCardLines, PAGE_ARGS_VIEW, type PageCardLine, type PageCardPart } from "../../page-ask";
 import type { StepAsk } from "../../contract";
 
 /** Whether `text` is JSON, so the block is highlighted as JSON; "text" is the highlighter's escaped plain form (no `lang` would auto-detect). */
@@ -59,11 +59,11 @@ export const pageAskGuard = (id: string): { down: (e: PointerEvent) => void; ok:
 function ArgsRow({ a, l }: { a: StepAsk; l: PageCardLine }) {
     const [asTree, setAsTree] = useState(false);
     const tv = useMemo(() => argsTreeValue(a.facts?.args, l.shown, !!l.fullLabel), [a.facts?.args, l.shown, l.fullLabel]);
-    const label = asTree ? "Show as text" : "Show as tree";
+    const label = asTree ? PAGE_ARGS_VIEW.toText : PAGE_ARGS_VIEW.toTree;
     return (
         <div class="page-ask-args" onClickCapture={() => pageAskMoved(a.id)}>
             <div class="page-ask-label">{l.label}</div>
-            {tv ? <button type="button" class={`code-tool page-ask-view${asTree ? " on" : ""}`} aria-pressed={asTree} aria-label={label} {...cursorTipPlain(label)} onClick={() => setAsTree((v) => !v)}>{asTree ? "text" : "tree"}</button> : null}
+            {tv ? <button type="button" class={`code-tool page-ask-view${asTree ? " on" : ""}`} aria-pressed={asTree} aria-label={label} {...cursorTipPlain(label)} onClick={() => setAsTree((v) => !v)}>{asTree ? PAGE_ARGS_VIEW.text : PAGE_ARGS_VIEW.tree}</button> : null}
             {tv && asTree ? <div class="page-ask-json page-ask-tree"><JsonNode v={tv.value} inert /></div> : <ArgsBlock text={l.shown} />}
             {l.fullLabel ? <details><summary>{l.fullLabel}</summary><ArgsBlock text={l.full} /></details> : null}
         </div>
