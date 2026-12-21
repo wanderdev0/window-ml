@@ -1309,22 +1309,34 @@ session's `/files` is the folder on disk. The `files-changed` hint is sent today
 (`src/sw/sw-sessions.ts:1066`), on an event that attaches files (`src/session/session-server.ts:254`) and on a change
 to the hiding rules (`src/background.ts:1897`). It is never sent at the end of an `ml.sh` call.
 
-**Which folders the tree shows** (Q1):
+**Which folders the tree shows** (Q1; the mount ruled by the coordinator, 2026-12-21):
 
-- Each root the host is configured with (Settings, Programs (`ml.sh`)), as a mount beside `files`. The runtime mounts
-  it for the session with `mode: "ro"`, under the session's own stamp, on the first `files.list` that names it. No
-  other path is mounted for the panel, and a client never sends a path to mount.
-- The client names a mount by an opaque token the runtime mints per host mount. A token is never reused: a host
-  reconnect restarts the host's `m<n>` counter, so the host's id is never the token. The token map lives in worker
-  memory and dies with the worker (`docs/dev/state.md`), after which a token answers as an unknown one and the client
-  lists the roots again.
-- A token the session does not hold, another session's token, or one whose mount is gone answers as a path outside
+- The roots are the `ml.sh` roots, `shellRoots` (Settings, Programs (`ml.sh`)), one setting for the whole runtime. So
+  every session shows the same roots, which is what Q1's "the roots the session holds" means.
+- **The roots listing.** `files.list` of `files` at `path: ""` answers, beside `count`, `mounts: [{ token, name }]`,
+  one per root, while a host is connected and has a root. The field is absent otherwise, and an older client ignores
+  it. `name` is the root's last path segment. Where two roots share one, each is named by its last two segments
+  (`work/proj`). A hub client gets the same `token` and `name`, and never the full path. Listing the roots mounts
+  nothing.
+- **The mount.** The runtime makes it, under the session's own stamp, on the first `files.list` naming a root's token.
+  It uses `mode: "ro"`, with no `uploads` and no `create`. A client never sends a path to mount.
+- **A panel mount writes nothing into the folder**: no marker, no `info/exclude` line, no record and no temp file.
+  The host writes a marker and the exclude line only when it makes or adopts a session's folder, which needs
+  `uploads`. On a `"ro"` mount, `store`, `remove` and `rename` are `EROFS` (window-ml-host PROTOCOL.md, "Mounts").
+- **The token.** The client holds only an opaque token the runtime mints per root. A token is never reused: a host
+  reconnect restarts the host's `m<n>` counter, so the host's id is never the token. The map from token to root and
+  host mount lives in worker memory and dies with the worker (`docs/dev/state.md`). After that the token answers as
+  an unknown one, and the client lists the roots again.
+- A token the session was not given, another session's token, or one whose mount is gone answers as a path outside
   the mount does (`invalid`, item 8).
 - The session's own folder is not a second tree. While `mountForSession` has no caller, `files` is the shelf. Once
   `/files` is the folder ("The proposal: primary follows the host"), `files` names it, and the panel shows no other
   mount for it.
-- The runtime unmounts a session's panel mounts when its last subscriber ends. The host's 64 mounts per connection
-  answers `Busy`, and the listing then answers `unavailable`.
+- **Release, and the cap.** The runtime releases a session's panel mounts when the session's last subscriber ends.
+  It holds at most 16 panel mounts per runtime (`PANEL_MOUNTS_MAX`, proposed), well under the host's 64 per
+  connection, so `ml.sh` and the session folders keep the rest. At the cap, the least recently listed panel mount is
+  released and its token dropped, and its next listing answers as an unknown token. A host `Busy` on a panel mount
+  answers `unavailable`.
 
 **The listing** (Q2):
 
@@ -1422,6 +1434,11 @@ requires runs before the code PR merges. Each row below is written as a test tha
 11. A run, `ml.fs`, a tool or a page message reaching any of the three commands with a mount token is refused.
 12. More than 64 thumbnail requests for one page, or more than four in flight, never makes more host reads than the
     bound.
+13. Listing and thumbnailing a root leaves the folder's entries and bytes unchanged: no marker, no exclude line and no
+    temp file appear.
+14. A client opening many sessions and roots never brings the host connection to `Busy`: past `PANEL_MOUNTS_MAX`,
+    the least recently listed panel mount is released first.
+15. A roots listing carries each root's `name` and `token` only. A hub client never gets a root's full path.
 
 #### A `python_install` candidate worker
 
