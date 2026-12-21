@@ -85,6 +85,51 @@ test("off mode: a page's own sessions are not listed until listPageSessions is o
     } finally { await ext.context.close(); await fake.stop(); await site.stop(); }
 });
 
+// --- a dormant page's early events are held by the bus and dropped when the shell wakes ---
+
+test("off mode: a chat made while dormant stays unlisted when listPageSessions turns on within the hold's 5 s, and a chat made after it is listed", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const site = await startPageServer({});
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off" });
+        fake.setScript([{ content: "a" }, { content: "b" }]);
+        const rows = await indexReader(ext);
+        const page = await ext.context.newPage();
+        await page.goto(site.url + "/");
+        await waitForMl(page);
+        await page.evaluate(() => window.ml.chat("before"));
+        // No reload and no wait: the hold has 5 s from the page's load, and this is well inside it.
+        await configureExtension(ext.sw, { listPageSessions: true });
+        await page.waitForTimeout(400);   // the shell's handshake (gone, then present) after the storage change
+        await page.evaluate(() => window.ml.chat("after"));
+        await expect.poll(async () => strip(await rows())).toEqual([{ kind: "chat", status: "done", task: "after", url: site.url + "/" }]);
+        await page.waitForTimeout(500);
+        expect((await rows()).map((r) => r.task), "the dormant chat was reported once listing woke").toEqual(["after"]);
+    } finally { await ext.context.close(); await fake.stop(); await site.stop(); }
+});
+
+test("a debug surface switched on within the hold's 5 s of a dormant off-mode page does not report what the page did while dormant", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const site = await startPageServer({});
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off" });
+        fake.setScript([{ content: "a" }, { content: "b" }]);
+        const rows = await indexReader(ext);
+        const page = await ext.context.newPage();
+        await page.goto(site.url + "/");
+        await waitForMl(page);
+        await page.evaluate(() => window.ml.chat("before"));
+        await configureExtension(ext.sw, { debugMode: "overlay" });
+        await page.waitForTimeout(400);
+        await page.evaluate(() => window.ml.chat("after"));
+        await expect.poll(async () => strip(await rows())).toEqual([{ kind: "chat", status: "done", task: "after", url: site.url + "/" }]);
+        await page.waitForTimeout(500);
+        expect((await rows()).map((r) => r.task), "the dormant chat was reported once the overlay woke").toEqual(["after"]);
+    } finally { await ext.context.close(); await fake.stop(); await site.stop(); }
+});
+
 test("commands through the page: a message continues a page's chat and says it started a turn; after a reload the page no longer has it", async () => {
     const fake = await startFakeLlm({ model: "fake-model" });
     const site = await startPageServer({});
