@@ -1538,7 +1538,11 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    slides out over the rows that have come back, for as long as `useDismiss` keeps it mounted. */
 @keyframes chat-page-in { from { opacity: 0; transform: translateX(100%); } }
 @keyframes chat-page-out { to { opacity: 0; transform: translateX(100%); } }
-.chat-menu:has(> .chat-menu-page) { position: relative; overflow: hidden; }
+/* `position: relative` is the page's containing block while it slides out, but only for a sheet with no position of its own:
+   at the weight of `.chat-menu:has(...)` it beat `.chat-gear-menu`'s `position: absolute`, so on a phone opening a submenu put
+   the gear's sheet back IN FLOW inside the list's head, which grew and pushed the whole page about. `:where` keeps it at zero. */
+:where(.chat-menu:has(> .chat-menu-page)) { position: relative; }
+.chat-menu:has(> .chat-menu-page) { overflow: hidden; }
 .chat-menu:has(> .chat-menu-page:not(.closing)) > :not(.chat-menu-page) { display: none; }
 .chat-menu-page { display: flex; flex-direction: column; animation: chat-page-in .2s cubic-bezier(.2, .7, .3, 1) both; }
 .chat-menu-page.closing { position: absolute; inset: 6px; animation: chat-page-out .16s cubic-bezier(.4, 0, 1, 1) both; pointer-events: none; }

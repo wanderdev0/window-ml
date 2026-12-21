@@ -4741,6 +4741,35 @@ test("files panel at desktop width: the ⋮ menu opens fully inside the window",
     await page.close();
 });
 
+test("the full-screen sessions list: opening a gear submenu leaves the page where it was", async () => {
+    const { page, errors } = await open(SPLIT);
+    await page.locator(".chat-list").waitFor();
+    // What the page looks like: the list and its head and first row where they are, and nothing in the document scrolled.
+    const layout = () => page.evaluate(() => {
+        const box = (sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r && [r.x, r.y, r.width, r.height].map(Math.round); };
+        const scrolled = [...document.querySelectorAll("*")].filter((e) => e.scrollTop || e.scrollLeft).map((e) => `${e.tagName}.${e.className}`);
+        return { list: box(".chat-list"), head: box(".chat-list .head"), row: box(".chat-list .chat-row"), scrolled,
+            doc: [document.scrollingElement.scrollTop, document.scrollingElement.scrollLeft, window.scrollX, window.scrollY] };
+    });
+    // The rows glide in when the list first draws: measure when no animation is left running.
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished)));
+    const before = await layout();
+    expect(before.scrolled).toEqual([]);
+    await page.locator(".chat-gear-btn").first().click();
+    await expect(page.locator(".chat-gear-menu")).toBeVisible();
+    await page.getByRole("menuitem", { name: /^Theme for this page/ }).click();
+    const sub = page.getByRole("group", { name: "Theme for this page" });
+    await expect(sub).toBeVisible();
+    await expect(sub.locator(".chat-menu-sub").first()).toBeFocused();
+    const after = await layout();
+    expect(after).toEqual(before);
+    const r = await sub.evaluate((el) => { const b = el.closest(".chat-menu").getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: innerWidth, h: innerHeight }; });
+    expect(r.l).toBeGreaterThanOrEqual(0); expect(r.t).toBeGreaterThanOrEqual(0);
+    expect(r.r).toBeLessThanOrEqual(r.w); expect(r.b).toBeLessThanOrEqual(r.h);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- drafts: what was typed survives the renderer crashing ---
 
 test("what was typed, and a send still unanswered, come back after the tab's renderer crashes", async () => {
