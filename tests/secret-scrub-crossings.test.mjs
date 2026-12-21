@@ -1325,3 +1325,67 @@ test("an own __proto__ key in a call's arguments is kept when another string in 
     assert.ok(Object.hasOwn(obj, "__proto__") && obj.s === "a [REDACTED] b", "an object argument keeps its own key");
     assert.deepEqual(JSON.parse(JSON.stringify(obj)), JSON.parse(`{"__proto__":{"k":"v"},"s":"a [REDACTED] b"}`));
 });
+
+// --- a request forBackendFromPage scrubs: every string and every key of it, image bytes excepted ---
+
+test("every string and every key of a page-started request takes the match, but the image bytes", async () => {
+    const split = `${VALUE.slice(0, 6)}\n ${VALUE.slice(6)}`;
+    const img = `data:image/png;base64,${Buffer.from(VALUE).toString("base64")}${VALUE}`;
+    const payload = {
+        model: `m-${VALUE}`,
+        tools: [{ type: "function", function: { name: `t_${VALUE}`, description: `about ${split}`, parameters: { type: "object", properties: { [`k${VALUE}`]: { type: "string", description: VALUE, enum: [VALUE] } }, required: [`k${VALUE}`] } } }],
+        schema: { type: "object", properties: { [VALUE]: { type: "string" } } },
+        toolIds: [`tool-${VALUE}`],
+        messages: [
+            { role: "user", content: [{ type: "text", text: "a", note: `n ${VALUE}`, [VALUE]: "x" }, { type: "image_url", image_url: { url: img } }], images: [img] },
+            { role: "user", content: { odd: `o ${split}` } },
+            { role: "assistant", content: "", reasoning: `r ${VALUE}`, tool_calls: [{ id: `c_${VALUE}`, name: `t_${VALUE}`, arguments: {} }, { id: `w_${VALUE}`, type: "function", function: { name: `t_${VALUE}`, arguments: "{}" } }] },
+            { role: "tool", tool_call_id: `c_${VALUE}`, content: "ok" },
+        ],
+    };
+    const out = await forBackendFromPage(structuredClone(payload));
+    const text = JSON.stringify(out).replaceAll(img, "");
+    assert.ok(!leaks(text), text);
+    assert.equal(out.messages[0].content[1].image_url.url, img, "a content part's image bytes are kept");
+    assert.deepEqual(out.messages[0].images, [img], "a message's images are kept");
+    assert.equal(out.model, "m-[REDACTED]");
+    assert.equal(out.tools[0].function.name, "t_[REDACTED]");
+    assert.deepEqual(out.tools[0].function.parameters.required, ["k[REDACTED]"]);
+    assert.ok(Object.hasOwn(out.tools[0].function.parameters.properties, "k[REDACTED]"), "a parameter's key");
+});
+
+test("a call's id and the tool result's tool_call_id stay paired when both carry a registered value", async () => {
+    const out = await forBackendFromPage({ messages: [
+        { role: "assistant", content: "", tool_calls: [{ id: `c_${VALUE}`, name: "type", arguments: {} }, { id: "c2", name: "type", arguments: {} }] },
+        { role: "tool", tool_call_id: `c_${VALUE}`, content: "ok" },
+        { role: "tool", tool_call_id: "c2", content: "ok" },
+    ] });
+    const [a, b] = out.messages[0].tool_calls;
+    assert.ok(!leaks(a.id), a.id);
+    assert.equal(out.messages[1].tool_call_id, a.id, "the scrubbed pair");
+    assert.equal(out.messages[2].tool_call_id, b.id, "the untouched pair");
+});
+
+test("two parameter keys that scrub to one text leave one key, no value, and a schema that parses", async () => {
+    const one = `k${VALUE}`, two = `k${VALUE.slice(0, 6)} ${VALUE.slice(6)}`;
+    const out = await forBackendFromPage({ tools: [{ type: "function", function: { name: "f", parameters: { type: "object", properties: { [one]: { type: "string" }, [two]: { type: "number" } }, required: [one, two] } } }], messages: [{ role: "user", content: "hi" }] });
+    const p = JSON.parse(JSON.stringify(out.tools[0].function.parameters));
+    assert.ok(!leaks(JSON.stringify(p)), JSON.stringify(p));
+    assert.deepEqual(Object.keys(p.properties), ["k[REDACTED]"]);
+    assert.deepEqual(p.properties["k[REDACTED]"], { type: "number" }, "the later key wins");
+    assert.deepEqual(p.required, ["k[REDACTED]", "k[REDACTED]"]);
+});
+
+test("a request with no registered value in it leaves as the same object, byte for byte", async () => {
+    const payload = {
+        model: "m", tools: [{ type: "function", function: { name: "f", description: "d", parameters: { type: "object", properties: { a: { type: "string" } }, required: ["a"] } } }],
+        schema: { type: "object" }, toolIds: ["t"], extend: "utility", maxTokens: 8,
+        messages: [{ role: "user", content: [{ type: "text", text: "a", note: "n" }], images: ["data:image/png;base64,AAAA"] }, { role: "assistant", content: "", tool_calls: [{ id: "c", name: "f", arguments: { a: "x" } }] }, { role: "tool", tool_call_id: "c", content: "ok" }],
+    };
+    const before = JSON.stringify(payload);
+    const out = await forBackendFromPage(payload);
+    assert.equal(out, payload, "the same object");
+    assert.equal(JSON.stringify(out), before);
+    _setRegistryForTest([]);
+    try { assert.equal(await forBackendFromPage(payload), payload, "an empty registry"); } finally { _setRegistryForTest([{ name: NAME, value: VALUE }]); }
+});

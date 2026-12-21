@@ -383,6 +383,7 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
         const ctl: ExecLeaseCtl = {
             tag,
             ...(o.onStream ? { stream: (text: string, ts?: number) => { tail.push(text); if (!detached) o.onStream?.(text, ts); } } : {}),
+            // Every end of its task cancels the lease first (`cancelOnce`), so this refuses each call from then on, a policy's allow included.
             guard: (serve) => (req) => (cancelling ? Promise.resolve({ error: REFUSED }) : serve(req)),
             inner: async (f) => {
                 if (innerOpen++ === 0) { innerSince = Date.now(); if (timer) { clearTimeout(timer); timer = undefined; } }

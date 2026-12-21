@@ -17,8 +17,8 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
 
-// The built worker reads OFFER_COMPILE_VIEW = false; `offer` sets it per run, before the run's worker is loaded (the
-// same patch compile-view-host.test.mjs uses to stand in for PR 6 offering the tool).
+// The built worker reads OFFER_COMPILE_VIEW = true; `offer` sets it per run, before the run's worker is loaded, so a
+// test pins either side (the same patch compile-view-host.test.mjs uses to stand in for the offer).
 const realRead = fs.readFileSync;
 let offer = false;
 fs.readFileSync = function (p, ...rest) {

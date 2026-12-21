@@ -1,6 +1,6 @@
 // compile-view-host.test.mjs — `compile_view` in a whole worker-built run (isolated-harness runOn over the built
-// worker): not offered by default, and then a name outside the run's tools whose text no call pays; offered (the
-// bundle's OFFER_COMPILE_VIEW flipped, as PR 6 will), answered by the run host at its own step with the same compile
+// worker): offered by default (OFFER_COMPILE_VIEW), kept out of a resumed run whose stored tools lack it; with the
+// bundle's offer patched off, a name outside the run's tools whose text no call pays; offered, answered by the run host at its own step with the same compile
 // `ml.view.compile` reaches (docs/spec/PROVENANCE_TEMPLATES.md, "The function form", "The compile step", "How the model
 // learns of it"). The tool's own rows are in compile-view-tool.test.mjs.
 import { test } from "node:test";
@@ -9,12 +9,13 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 
-// The built worker reads OFFER_COMPILE_VIEW = false; `offer` sets it per test, before the run's worker is loaded.
+// The built worker reads OFFER_COMPILE_VIEW = true; `offer` sets it per test, before the run's worker is loaded (null:
+// the bundle as built).
 const realRead = fs.readFileSync;
-let offer = false;
+let offer = null;
 fs.readFileSync = function (p, ...rest) {
     const text = realRead.call(this, p, ...rest);
-    if (typeof text === "string" && String(p).endsWith(path.join("dist", "background.js"))) {
+    if (offer !== null && typeof text === "string" && String(p).endsWith(path.join("dist", "background.js"))) {
         const patched = text.replace(/var OFFER_COMPILE_VIEW = (true|false);/, `var OFFER_COMPILE_VIEW = ${offer};`);
         if (patched === text && !text.includes(`var OFFER_COMPILE_VIEW = ${offer};`)) throw new Error("compile-view-host.test: dist/background.js has no `var OFFER_COMPILE_VIEW = ...;` (rebuild dist/)");
         return patched;
@@ -35,20 +36,55 @@ const T = "({ data }) => <Text>{data.a}</Text>";
 const MARK = "ZQXVALUE";
 /** An exec's answer: its returned value, the isolated-world note after it dropped. */
 const answerOf = (text) => JSON.parse(String(text).split("\n\n(Ran in an isolated world")[0]);
-/** A whole run with the offer set to `on`: fetch `value` as JSON, then `steps` (a tool step's `args` may be a function of the fetch's id). */
-async function run(on, value, steps, opts = {}) {
+/** A whole run with the offer set to `on` (null: as built): fetch `value` as JSON, then `steps` (a tool step's `args` may be a function of the fetch's id). */
+async function run(on, value, steps, opts = {}, path = "userScripts") {
     offer = on;
     try {
-        return await runOn("userScripts", steps, { fetches: [{ url: DATA, token: "v" }], bodies: { [DATA]: JSON.stringify(value) }, types: { [DATA]: "application/json" }, ...opts });
-    } finally { offer = false; }
+        return await runOn(path, steps, { fetches: [{ url: DATA, token: "v" }], bodies: { [DATA]: JSON.stringify(value) }, types: { [DATA]: "application/json" }, ...opts });
+    } finally { offer = null; }
 }
+/** The names of the tools each model request of a run offered. */
+const offers = (r) => r.bg.calls.filter((c) => c.url.includes("/chat/completions")).map((c) => (c.body.tools ?? []).map((t) => t.function?.name ?? t.name));
 /** The tool definitions the run's first model call carried. */
 const toolsSent = (r) => r.bg.calls.find((c) => c.url.includes("/chat/completions")).body.tools ?? [];
 const cv = (args) => ({ name: "compile_view", args });
 
-// --- not offered (slice 1, PR 5): the name is outside the run's tools, and no call pays its text ---
+// --- the default, and the upgrade: offered to a run built now, never added to one built without it ---
 
-test("NOT OFFERED: a default worker-built run's model calls carry no compile_view text: 0 tokens added per call", HT, async () => {
+test("DEFAULT: a worker-built run from the bundle as built offers compile_view, and agent_api_docs beside it, on either exec path", HT, async () => {
+    for (const path of ["userScripts", "readonly"]) {
+        const names = offers(await run(null, { a: MARK }, [], {}, path))[0];
+        assert.ok(names.includes("compile_view"), `${path}: compile_view is offered: ${names}`);
+        // Its description points at agent_api_docs for the components (#2523): a run offered it always holds the docs.
+        assert.ok(names.includes("agent_api_docs"), `${path}: agent_api_docs is offered beside it: ${names}`);
+    }
+});
+
+test("UPGRADE: a run stored without compile_view, restored after a worker restart, is not offered it on its next turn; the same run built now is", HT, async () => {
+    // What a run built before the offer went on stored: its tools without compile_view. Put back as the turn's snapshot
+    // (a settled turn drops it), the worker evicted, then the person's follow-up resumes it from what was stored.
+    let snap;
+    const between = (i, { bg }) => { if (!snap) snap = structuredClone(Object.entries(bg.localStore).find(([k]) => k.startsWith("ml_bgrun_"))); };
+    const onEnd = async (bg, hash) => {
+        assert.equal(snap?.[0], `ml_bgrun_${hash}`, "the run's snapshot was stored while it ran");
+        for (let i = 0; i < 4000 && bg.localStore[snap[0]]; i++) await new Promise((r) => setTimeout(r, 0));
+        const old = snap[1].p.tools;
+        assert.ok(old.some((t) => t.name === "compile_view"), "positive control: the snapshot holds the tool before it is taken out");
+        bg.localStore[snap[0]] = { ...snap[1], p: { ...snap[1].p, tools: old.filter((t) => t.name !== "compile_view") }, ts: Date.now() };
+        await bg.context.__mlEvictForTest();
+    };
+    const steps = [() => "return 0;", { end: true }, cv((id) => ({ template: T, tokens: [`@tool:${id}`] }))];
+    const r = await run(null, { a: MARK }, steps, { between, onEnd });
+    const o = offers(r);
+    assert.ok(o[0].includes("compile_view"), "the first turn, built now, is offered it");
+    assert.ok(!o.at(-1).includes("compile_view"), `the resumed turn is offered what was stored: ${o.at(-1)}`);
+    assert.equal(r.results.at(-1), 'Error: no tool named "compile_view".');
+    assert.ok(!r.results.join("\n").includes("@view:"), "no view was minted");
+});
+
+// --- not offered (the bundle's offer patched off): the name is outside the run's tools, and no call pays its text ---
+
+test("NOT OFFERED: a worker-built run with the offer off's model calls carry no compile_view text: 0 tokens added per call", HT, async () => {
     const r = await run(false, { a: MARK }, []);
     const sent = toolsSent(r);
     assert.ok(sent.length > 0, "the run's call carried its tools");
@@ -62,7 +98,7 @@ test("NOT OFFERED: a model naming compile_view is answered the loop's own 'no to
     assert.ok(!r.results.join("\n").includes("@view:"), "no view was minted");
 });
 
-// --- offered (as PR 6 will): the run host answers, at the call's own step ---
+// --- offered: the run host answers, at the call's own step ---
 
 test("OFFERED: the would-be figure: compile_view's definition adds at most BUDGET tokens to every call", HT, async () => {
     const r = await run(true, { a: MARK }, []);
@@ -218,4 +254,11 @@ test("DOCS: agent_api_docs serves no Views section and no compile_view reference
     assert.ok(!String(off.results[1]).includes("A view is"));
     assert.match(String(on.results[0]), /Views/, "the default view lists the Views section");
     assert.match(String(on.results[1]), /^## Tool reference: `compile_view`/);
+    // Image is not documented yet (VIEW_DOCUMENTED): what the model reads of views names no image, tag or photo of it.
+    const { viewsSection, viewComponentSections } = await import("../src/tools/api-docs-tool.ts");
+    const comps = viewComponentSections(() => true);
+    assert.ok(viewsSection(() => true).startsWith("## Views") && comps.length > 3, "positive control: a run with the tool is served both");
+    for (const [what, text] of [["the Views section", viewsSection(() => true)], ...comps.map((c) => [c.name, c.body]), ["the compile_view reference", String(on.results[1])]]) {
+        assert.ok(!/\bImage\b|<img|photo/i.test(text), `${what} names an image: ${text.match(/.{0,60}(\bImage\b|<img|photo).{0,60}/i)?.[0]}`);
+    }
 });

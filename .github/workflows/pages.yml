@@ -1,0 +1,89 @@
+name: pages
+
+# THE HOSTED CLIENT, on GitHub Pages. This is how a device that cannot run the packaged app gets one — an iPad, where
+# Apple gives a free signing certificate seven days and no more, and any desktop browser. It is the same client the
+# phone app runs in its WebView, so there is no second implementation to drift.
+#
+# It serves no secrets and holds none: the keys are made in the browser that installs it and never leave it, and the
+# page is inert until someone pairs it with a hub. What it is, therefore, is a static copy of open-source code at a
+# stable address, which is what Pages is for.
+#
+# It is its own workflow because a `pages` job inside `tests` was cancelled by GitHub's pending-request rule for its
+# concurrency group when a newer main commit queued another one while runners were scarce: the older main run ended
+# `cancelled` with every test green, and the deployment never happened. Triggered by `tests` completing on main, this
+# workflow deploys only from a green main run; `tests` keeps its job names, the required `test (node 26)` gate among
+# them, unchanged.
+on:
+  workflow_run:
+    workflows: [tests]
+    types: [completed]
+    branches: [main]
+
+# WHAT THE TOKEN MAY DO is decided HERE, not in the repository's settings (and the job below declares what it adds).
+# Read the artifact the green `tests` run uploaded, publish it to Pages, and nothing else.
+permissions:
+  contents: read
+
+jobs:
+  pages:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      pages: write
+      id-token: write
+    # One deployment at a time, and never cancelled: two commits landing on main together would otherwise race to
+    # publish, and the loser could be the newer one. GitHub keeps the newest PENDING request and cancels the older
+    # pending one in this group; a deployment that has started is never cancelled.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      # Main's tests concurrency is per commit, so runs finish out of order: a rerun of an older main run that goes
+      # green afterwards would republish a stale dist-app. Deploy only when the triggering run's head is still main's
+      # tip, checked again right before deploy-pages because main can move while the artifact is prepared.
+      - name: Still main's tip?
+        id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/${{ github.repository }}/git/ref/heads/main" --jq .object.sha)
+          if [ "$tip" = "${{ github.event.workflow_run.head_sha }}" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::main is now $tip; skipping the deploy of ${{ github.event.workflow_run.head_sha }}"
+          fi
+      - name: Download the hosted client built by the tests run
+        if: steps.tip.outputs.current == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: dist-app
+          path: dist-app
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Package the Pages artifact
+        if: steps.tip.outputs.current == 'true'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist-app/
+      - name: Still main's tip before deploying?
+        id: tipdeploy
+        if: steps.tip.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/${{ github.repository }}/git/ref/heads/main" --jq .object.sha)
+          if [ "$tip" = "${{ github.event.workflow_run.head_sha }}" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::main moved to $tip while preparing; skipping the deploy of ${{ github.event.workflow_run.head_sha }}"
+          fi
+      - id: deploy
+        if: steps.tip.outputs.current == 'true' && steps.tipdeploy.outputs.current == 'true'
+        uses: actions/deploy-pages@v5
