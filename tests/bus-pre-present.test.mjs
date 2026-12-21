@@ -143,3 +143,23 @@ test("an event that cannot be serialised is not held", () => {
     h.hold(chat("b"));
     assert.deepEqual(h.take().map((e) => e.session.hash), ["b"]);
 });
+
+// --- the hold against builtins a page replaces after load ---
+
+test("a JSON.parse replaced after load does not build the held copy: what is delivered is what was measured", () => {
+    const real = JSON.parse;
+    const { h } = handHold({ max: 32, bytes: 1e9, ms: 5000 });
+    JSON.parse = () => ({ ...chat("swapped"), messages: [{ role: "user", content: "x".repeat(1e6) }] });
+    try { h.hold(chat("a")); } finally { JSON.parse = real; }
+    const out = h.take();
+    assert.deepEqual(out.map((e) => e.session.hash), ["a"], "the held copy came from the page's JSON.parse");
+    assert.equal(out[0].messages[0].content, "what is a service worker?");
+});
+
+test("an Object.prototype.toJSON that answers undefined makes the hold keep nothing, and it does not throw into the caller", () => {
+    const { h } = handHold({ max: 32, bytes: 1e9, ms: 5000 });
+    Object.prototype.toJSON = () => undefined;   // eslint-disable-line no-extend-native
+    try { assert.doesNotThrow(() => h.hold(chat("a"))); } finally { delete Object.prototype.toJSON; }
+    h.hold(chat("b"));
+    assert.deepEqual(h.take().map((e) => e.session.hash), ["b"]);
+});
