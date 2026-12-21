@@ -21,9 +21,9 @@ code = lambda s: cells.append(nbf.v4.new_code_cell(s.strip()))
 md(r"""
 # CI wall time: queue wait, the critical path, and the 2026-12-20 rebalance
 
-A `tests` run on main took 23.9 to 44.5 minutes in the seven successful full-code runs before this change (mean 29.7),
-while the longest dependency chain inside it (run created → changes → a job → its gate) was 15.4 to 19.5 minutes
-(mean 18.2). The gap is GitHub's
+A `tests` run on main took 23.9 to 31.0 minutes in the six successful full-code first-attempt runs before this change
+(mean 27.3), while the longest dependency chain inside it (run created → changes → a job → its gate) was 15.4 to 19.5
+minutes (mean 18.1). The gap is GitHub's
 hosted-runner scheduling: GitHub Free allows about 20 concurrent jobs account-wide, so a job waits from the moment its
 inputs are ready until a runner frees up. That wait is the largest single lever after the jobs themselves.
 
@@ -82,9 +82,9 @@ def collect_runs():
     runs = []
     for rid in BEFORE_IDS + [PR_RUN_ID] + AFTER_IDS:
         r = json.loads(gh(f"repos/{REPO}/actions/runs/{rid}"))
-        jobs = json.loads(gh(f"repos/{REPO}/actions/runs/{rid}/jobs?per_page=100&filter=all"))["jobs"]
+        jobs = json.loads(gh(f"repos/{REPO}/actions/runs/{rid}/jobs?per_page=100&filter=latest"))["jobs"]
         runs.append({
-            "id": r["id"], "head_sha": r["head_sha"], "created_at": r["created_at"],
+            "id": r["id"], "attempt": r.get("run_attempt", 1), "head_sha": r["head_sha"], "created_at": r["created_at"],
             "updated_at": r["updated_at"], "conclusion": r["conclusion"], "event": r["event"],
             "jobs": [{
                 "id": j["id"], "name": j["name"], "status": j["status"], "conclusion": j["conclusion"],
@@ -130,6 +130,8 @@ NEEDS = {
 }
 
 def key(name):
+    if name.startswith("unit (isolated"):
+        return "unit-isolated-bundle"
     if name.startswith("unit ("):
         return "unit-shard"
     if name.startswith("e2e ("):
@@ -180,7 +182,7 @@ for run in RUNS:
     full = {"changes", "unit-shard", "e2e-shard", "build"} <= keys
     mq = max(m["jobs"], key=lambda j: j["queue_min"]) if m["jobs"] else {"name": "", "queue_min": 0}
     rows.append({
-        "run": run["id"],
+        "run": run["id"], "attempt": run.get("attempt", 1),
         "group": "pr" if run["id"] == PR_RUN_ID else ("after" if run["id"] in AFTER_IDS else "before"),
         "created": run["created_at"], "sha": run["head_sha"][:8], "conclusion": run["conclusion"], "full_code": full,
         "wall_min": round(m["wall_min"], 1), "crit_min": round(m["crit_min"], 1),
@@ -194,12 +196,13 @@ runs_df
 md(r"""
 ## Before the change: wall time against the critical path
 
-Every successful full-code main run before #2620. `queue` is the sum of every job's wait for a runner; the last two
-columns are the longest single wait and its job.
+Every successful full-code main run before #2620, on its first attempt. `queue` is the sum of every job's wait for a
+runner; the last two columns are the longest single wait and its job. Run 50648135369 was rerun after a failed e2e
+shard; its latest attempt (ranks 2 in the raw table above) starts after a wait for a person, so it is excluded.
 """)
 
 code(r"""
-before_df = runs_df[(runs_df.group == "before") & (runs_df.conclusion == "success") & runs_df.full_code].copy()
+before_df = runs_df[(runs_df.group == "before") & (runs_df.attempt == 1) & (runs_df.conclusion == "success") & runs_df.full_code].copy()
 cols = ["run", "created", "sha", "wall_min", "crit_min", "queue_min", "max_queue_min", "max_queue_job"]
 before_df[cols].sort_values("created").reset_index(drop=True)
 """)
@@ -217,7 +220,7 @@ after_df[cols].sort_values("created").reset_index(drop=True)
 """)
 
 code(r"""
-summary = (runs_df[(runs_df.conclusion == "success") & runs_df.full_code & runs_df.group.isin(["before", "after"])]
+summary = (runs_df[(runs_df.attempt == 1) & (runs_df.conclusion == "success") & runs_df.full_code & runs_df.group.isin(["before", "after"])]
            .groupby("group")
            .agg(runs=("run", "count"), wall_mean=("wall_min", "mean"), wall_median=("wall_min", "median"),
                 wall_min=("wall_min", "min"), wall_max=("wall_min", "max"),
@@ -245,7 +248,7 @@ def job_rows(run, group):
 grp = dict(zip(runs_df.run, runs_df.group))
 jl = []
 for run in RUNS:
-    if run["conclusion"] != "success" or grp.get(run["id"]) == "pr":
+    if run["conclusion"] != "success" or grp.get(run["id"]) == "pr" or run.get("attempt", 1) != 1:
         continue
     keys = {key(j["name"]) for j in run["jobs"] if j["conclusion"] != "skipped"}
     if not {"changes", "unit-shard", "e2e-shard", "build"} <= keys:
@@ -268,9 +271,10 @@ md(r"""
 Per-file test worker time from the three `e2e (k/3)` logs of run 50658942700 (1,039 tests in 105 files, 94.8
 worker-min; shards 36.2 / 29.1 / 29.5 worker-min) and the four `e2e (k/4)` logs of #2620's PR run 50667615357 (1,041
 tests in 105 files, 96.5 worker-min; shards 30.3 / 13.6 / 32.4 / 20.3 worker-min). Playwright's `--shard=k/N` assigns
-tests by count in file order, not by duration. Longest-processing-time (LPT) on the per-file times is the lower bound
-a duration-aware split could aim for; a file's tests can also be split by Playwright's `fullyParallel`, so these bins
-are an upper bound on a test-level LPT.
+tests by count in file order, not by duration. The lower bound for any k-way split is `max(sum/k, heaviest file)`
+(`ideal_min`); longest-processing-time (LPT) is a heuristic that packs the files largest first, and its bins here
+match that bound. A file's tests can also be split by Playwright's `fullyParallel`, so these bins are an upper bound
+on a test-level LPT.
 """)
 
 code(r"""
@@ -354,19 +358,21 @@ md(r"""
 The three shards on run 50658942700 did 36.2 / 29.1 / 29.5 worker-min (walls 13.4 / 11.2 / 11.1 min). Four shards on
 #2620's PR run did 30.3 / 13.6 / 32.4 / 20.3 worker-min (walls 11.5 / 5.7 / 11.9 / 7.8 min): Playwright's test-count
 sharding landed the heavy files (resource-panel.spec.mjs 12.8 worker-min, bench-dock.spec.mjs 8.5) together on
-shards 3 and 1, so the heaviest shard wall fell from 13.4 to 11.9 min, not to the ~8 min the LPT lower bound (23.7
-worker-min for four shards) suggests. A duration-aware file partition would be needed to reach that; five shards' LPT
-is 19.0 worker-min (~6.5 min wall at three workers), at the cost of one more job in the queue.
+shards 3 and 1, so the heaviest shard wall fell from 13.4 to 11.9 min, not to the ~8 min the `sum/k` lower bound (23.7
+worker-min for four shards, matched by LPT's bins) suggests. A duration-aware file partition would be needed to reach
+that; five shards' LPT partition is 19.0 worker-min (~6.5 min wall at three workers), at the cost of one more job in
+the queue.
 """)
 
 md(r"""
 ## Unit shards: the current weights
 
 The latest `unit-times-k.jsonl` artifacts of run 50658942700: 995 files, 18,751 tests, 78.4 worker-min across the
-three shards. `scripts/test-shards.mjs list k/3` gives the current partition; the sums show how even it is against an
-LPT split of the same measured times. The current weights date from 2026-12-19 and leave shard 1 about 15% heavy
-(29.9 vs 23.0 min); rebuilding them from these times would bring all three to ~26.1 min, but the weights refresh is
-not part of #2620.
+three shards. The partition is the pinned output of `node scripts/test-shards.mjs list k/3` (`unit-shards.json`, taken
+at extraction from the checkout's weights and test list); the sums show how even it is against an unweighted LPT split
+of the same measured times. The current weights date from 2026-12-19 and leave shard 1 about 15% heavy (29.9 vs 23.0
+min); rebuilding them from these times would bring all three to ~26.1 min, but the weights refresh is not part of
+#2620.
 """)
 
 code(r"""
@@ -396,15 +402,21 @@ print(len(unit_df), "files,", int(unit_df.tests.sum()), "tests,", round(unit_df.
 """)
 
 code(r"""
-def shard_list(k, total=3):
-    out = subprocess.run(["node", "scripts/test-shards.mjs", "list", f"{k}/{total}"], cwd=wmlnb.ROOT,
-                         capture_output=True, text=True, check=True).stdout
-    return [l.strip() for l in out.splitlines() if l.strip()]
+def collect_unit_shard_lists():
+    out = {}
+    for k in (1, 2, 3):
+        r = subprocess.run(["node", "scripts/test-shards.mjs", "list", f"{k}/3"], cwd=wmlnb.ROOT,
+                           capture_output=True, text=True, check=True)
+        out[str(k)] = [l.strip() for l in r.stdout.splitlines() if l.strip()]
+    return out
+
+unit_shard_lists = wmlnb.extract(DATA / "unit-shards.json", collect_unit_shard_lists,
+                                 source={"run": "node scripts/test-shards.mjs list k/3 (current checkout weights)"})
 
 ms_by_file = dict(zip(unit_df.file, unit_df.ms))
 unit_rows = []
 for k in (1, 2, 3):
-    files = ["tests/" + f if not f.startswith("tests/") else f for f in shard_list(k)]
+    files = ["tests/" + f if not f.startswith("tests/") else f for f in unit_shard_lists[str(k)]]
     unit_rows.append({"shard": f"{k}/3", "files": len(files),
                       "worker_min": round(sum(ms_by_file.get(f, 0.0) for f in files) / 60000, 1),
                       "unweighted_lpt_min": None})
@@ -526,7 +538,7 @@ Each extract records what it was read from, the commit and the time; the noteboo
 
 code(r"""
 pd.DataFrame(wmlnb.provenance(DATA / "runs.json", DATA / "e2e-times.json", DATA / "e2e-times-after.json",
-                 DATA / "unit-times.json", DATA / "hub.json"))
+                 DATA / "unit-times.json", DATA / "unit-shards.json", DATA / "hub.json"))
 """)
 
 md(r"""
@@ -535,20 +547,20 @@ md(r"""
 The three edits in #2620 were merged on 2026-12-21 (`1c1caf28`), and main run 50749988730 on the merge commit is the
 first after-measurement:
 
-- **Wall time 29.7 → 15.7 minutes** (before mean of 7 runs, 23.9–44.5; single after run 15.7). The critical path fell
-  18.2 → 15.5 min.
+- **Wall time 27.3 → 15.7 minutes** (before mean of 6 first-attempt runs, 23.9–31.0; single after run 15.7). The
+  critical path fell 18.1 → 15.5 min.
 - **What holds the critical path now is e2e (3/4) at 15.2 min** (its shard walls were 13.8 / 5.8 / 15.2 / 8.6 min on
   this run, 11.5 / 5.7 / 11.9 / 7.8 on #2620's PR run). Playwright's count-based sharding leaves the heavy files
-  together, so the four-shard LPT ideal (23.7 worker-min per shard, vs the measured 30.3 / 13.6 / 32.4 / 20.3 on the PR
-  run) is not reached; a duration-aware file partition is the next lever, and would take e2e's heaviest shard toward
-  ~8-9 min.
+  together, so the four-shard `sum/k` bound (23.7 worker-min per shard, matched by LPT's bins, vs the measured 30.3 /
+  13.6 / 32.4 / 20.3 on the PR run) is not reached; a duration-aware file partition is the next lever, and would take
+  e2e's heaviest shard toward ~8-9 min.
 - **hub went 22.6 → 1.0 min** (job, 22.3 → 0.6 min test step; 17,748 → 284 tests, 19 files, 0 skipped) and stayed on
   main (run 50749988730: 1.0 min, 284 tests, 19 files).
 - **The Android split runs debug and release in parallel**: on main, `mobile-android` 9.6 min and
   `mobile-android-release` 8.9 min started together at 07:19:24Z (job 17.0 min serial before); the release job
   published `android-latest` as designed. On PRs only the 7.0 min debug job runs.
 - **Queue caveat**: the single after run started at 07:17Z on a Monday and had almost no wait (queue sum 1.4 min, max
-  0.7), against a before mean of 52.6 min during a busy Sunday afternoon (2026-12-20); that difference is the hour, not
+  0.7), against a before mean of 52.8 min during a busy Sunday afternoon (2026-12-20); that difference is the hour, not
   a measured effect of the change. #2620 adds two concurrent jobs on main (a fourth e2e shard and the split release job), so the
   rollback criterion — queue wait growing by more than the job time saved — needs more `AFTER_IDS` sampled at busy
   hours; add them to `AFTER_IDS` in `make-wall-time.py` and refresh the pinned inputs (`NB_REFRESH=1`).
