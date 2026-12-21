@@ -321,6 +321,23 @@ test("loose: a hit never starts, ends or lies inside a marker the scrub writes, 
     }
 });
 
+test("loose: a hit that overlaps a marker by one character at either edge is not one, for a spaced and an unspaced marker", () => {
+    const spaced = SCRUB.SHOWN_MARKERS.find((m) => /\s/.test(m));
+    assert.ok(spaced, "a marker with whitespace inside exists");
+    for (const m of [spaced, "[REDACTED:OTHER]"]) {
+        const subs = subsOf(e("ENDS", "zzzzzzz["), e("STARTS", "]yyyyyyy"));
+        for (const text of [`zzzzzzz ${m} q`, `q ${m}yyyyyyy`]) {
+            assert.equal(R.scrubAll(text, [], subs, false, true).text, text, `${m}: ${text}`);
+        }
+    }
+});
+
+test("loose: an exact hit starting where a loose span ends leaves that span counted as spread", () => {
+    const r = R.scrubAll("a hunter2- swordfishhunter2-swordfish b", [], PW(), false, true);
+    assert.equal(r.text, "a [REDACTED:PW][REDACTED:PW] b");
+    assert.equal(r.spread, 1);
+});
+
 // --- raw bytes ---
 
 test("scrubBytes: a match among non-UTF-8 bytes", () => {
