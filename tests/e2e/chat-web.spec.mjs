@@ -1662,7 +1662,7 @@ test("a cursor tip paints over the dialog and the popover it was hovered in", as
     // The tip was under the modal: `.chat .cursor-tip { z-index: 70 }` outranked the tip's own layer and sat below the
     // backdrop's 80, so the "Pick a tab" (i) opened its tip behind the card.
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
-    await page.locator(".composer .chat-pagepick-go").click();
+    await page.locator(".chat-lede-sub .chat-pagepick-go").click();
     const dialog = page.getByRole("dialog", { name: "Pick a tab" });
     await expect(dialog).toBeVisible();
     expect(await tipIsOnTop(page, dialog.getByRole("button", { name: "What carries over" })), "the (i) tip over the dialog").toBe(true);
@@ -4348,18 +4348,18 @@ test("a row marks its background tasks in both views, and draws nothing for a lo
     }
 });
 
-test("a run with no tab shows a banner, keeps the composer, and the page chip beside send opens the attach form", async () => {
+test("a run with no tab shows a banner, keeps the composer, and the page pick in the header opens the attach form", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
     // The demo runtime resumes with no tab (`detachedResume`), so a run whose tab closed keeps its composer, not the bar.
     await expect(page.locator(".chat-resume")).toHaveCount(0);
-    await expect(page.locator(".composer .chat-pagepick-go")).toHaveText("page: none ▾");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
 
     await setBackground(page, CAPPED, { running: 1, waiting: 0, noTab: true });
     await expect(page.locator(".chat-notab")).toContainText("This run has no tab. 1 running in background. A result is read at its next turn.");
     await expect(page.locator(".chat-notab")).toContainText("A message sent here starts its next turn, with no page.");
     // The banner says; the chip acts. "Bring it here" is gone.
     await expect(page.locator(".chat-notab button")).toHaveCount(0);
-    await page.locator(".composer .chat-pagepick-go").click();
+    await page.locator(".chat-lede-sub .chat-pagepick-go").click();
     await expect(page.locator(".chat-dialog h2")).toHaveText("Pick a tab");
     await expect(page.locator(".chat-dialog .tp-pill-tab")).toBeVisible();
     // Over the composer, not in its place: the bar stays under the backdrop.
@@ -4371,7 +4371,7 @@ test("a run with no tab shows a banner, keeps the composer, and the page chip be
 test("the attach form offers the tab picked last time when it opens again, and so does the start page", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
     const pill = page.locator(".chat-dialog .tp-pill-tab");
-    await page.locator(".composer .chat-pagepick-go").click();
+    await page.locator(".chat-lede-sub .chat-pagepick-go").click();
     await expect(pill).toContainText("The front page");
     await pill.click();
     await page.locator(".tp-pop .tp-title", { hasText: "Your cart" }).click();
@@ -4380,7 +4380,7 @@ test("the attach form offers the tab picked last time when it opens again, and s
     await expect(page.locator(".chat-dialog")).toHaveCount(0);
 
     await page.reload();
-    await page.locator(".composer .chat-pagepick-go").click();
+    await page.locator(".chat-lede-sub .chat-pagepick-go").click();
     await expect(pill, "the pick outlives the dialog and a reload").toContainText("Your cart");
     await page.locator(".chat-dialog-actions .btn", { hasText: "Cancel" }).click();
     await page.goto(page.url().replace(/#.*$/, "#/"));
@@ -4397,7 +4397,7 @@ test("a run whose tab closed, on the demo runtime (detachedResume), still says w
     await expect(page.locator(".chat-resume")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Resume on a page" })).toHaveCount(0);
     await expect(page.locator(".composer")).toBeVisible();
-    await expect(page.locator(".composer .chat-pagepick-go")).toHaveText("page: none ▾");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
     // One way forward, not two (the pinned row's rule): a send resumes it with no tab, so Continue is not offered.
     await expect(page.locator(".continue-wrap")).toHaveCount(0);
     expect(errors).toEqual([]);
@@ -4438,19 +4438,20 @@ test("the first send to a run whose tab closed resumes it with no tab; a refused
     await expect.poll(sent).toEqual(["session.resume", "session.resume", "session.send"]);
     await expect(box).toHaveValue("");
     await expect(page.locator(".chat-notab")).toContainText("This run has no tab.");
-    await expect(page.locator(".composer .chat-pagepick-go")).toHaveText("page: none ▾");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
     expect(errors).toEqual([]);
     await page.close();
 });
 
 test("the page chip waits for a running turn to end, and reads the tab's title on a run with a tab", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
-    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "running" }), CAPPED);
-    await expect(page.locator(".composer .chat-pagepick-wait")).toHaveText("page: none · picking a tab waits for the turn to end");
-    await expect(page.locator(".composer .chat-pagepick-go")).toHaveCount(0);
+    // A run with no page at all: nothing to show as a read-only chip, so the header says picking waits. (With a page, a busy run shows the chip.)
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "running", page: undefined }), CAPPED);
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-wait")).toHaveText("page: none · picking a tab waits for the turn to end");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveCount(0);
     await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search", tabId: 9 } }), CAPPED);
     // The demo runtime says `detachTab`, so a run with a tab opens the picker, whose "No tab" row detaches it.
-    await expect(page.locator(".composer .chat-pagepick")).toHaveText("Fare search ▾");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick")).toHaveText("Fare search ▾");
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -4458,7 +4459,7 @@ test("the page chip waits for a running turn to end, and reads the tab's title o
 test("the attach form on a run with a tab says what a detach keeps once No tab is chosen, and what a move keeps before", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
     await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search", tabId: 9 } }), CAPPED);
-    await page.locator(".composer .chat-pagepick").click();
+    await page.locator(".chat-lede-sub .chat-pagepick").click();
     await expect(page.locator(".chat-dialog h2")).toHaveText("Pick a tab");
     const info = page.locator(".chat-dialog-title .appr-info"), lost = page.locator('[data-field="lost"]');
     await info.click();
@@ -4479,6 +4480,81 @@ test("a device without the grant to resume gets no page picker and no Bring it h
     await expect(page.locator(".chat-notab")).toHaveText("This run has no tab.");
     await expect(page.locator(".chat-pagepick-go")).toHaveCount(0);
     await expect(page.locator(".chat-notab button")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the header's one device and its page pick ---
+
+const knowOnly = (page, ids) => page.evaluate((keep) => { for (const id of ["laptop", "lab-box", "desk-pc", "old-mac"]) if (!keep.includes(id)) globalThis.__chatFake.removeRuntime(id); }, ids);
+const whereOf = (page) => page.locator(".chat-lede-sub, .chat-head-sub").first();
+
+test("the device's name is in the sub-line only when two runtimes are known, and an offline second one keeps it", async () => {
+    for (const [name, viewport, sub] of [["wide: the transcript's first line", DESKTOP, ".chat-lede-sub"], ["compact: the header", SPLIT, ".chat-head-sub"]]) {
+        // CAPPED has a page, so the sub-line exists at one runtime too (the page is what it says then).
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CAPPED)}`);
+        await expect(page.locator(sub), `${name}: four runtimes`).toContainText("Work laptop");
+        await knowOnly(page, ["laptop"]);
+        await expect(page.locator(sub), `${name}: one runtime hides the name`).not.toContainText("Work laptop");
+        await expect(page.locator(sub + " .chat-page"), "and keeps the page").toHaveText("flights.example");
+        await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", { online: true }));
+        expect(errors).toEqual([]);
+        await page.close();
+        // Two known: shown; the second going offline keeps it.
+        const two = await open(viewport, `#/s/${encodeURIComponent(CAPPED)}`);
+        await knowOnly(two.page, ["laptop", "desk-pc"]);
+        await expect(two.page.locator(sub), `${name}: two runtimes show it`).toContainText("Work laptop");
+        await two.page.evaluate(() => globalThis.__chatFake.setRuntime("desk-pc", { online: false }));
+        await expect(two.page.locator(sub), `${name}: the second going offline keeps it`).toContainText("Work laptop");
+        await two.page.evaluate(() => globalThis.__chatFake.setRuntime("desk-pc", { online: true }));
+        await expect(two.page.locator(sub)).toContainText("Work laptop");
+        expect(two.errors).toEqual([]);
+        await two.page.close();
+    }
+});
+
+test("with one runtime and no page the sub-line is not drawn at all, at compact and at wide", async () => {
+    for (const [viewport, sub] of [[SPLIT, ".chat-head-sub"], [DESKTOP, ".chat-lede-sub"]]) {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`);
+        await knowOnly(page, ["laptop"]);
+        // A chat has no page. The head draws no empty line; the transcript's first line keeps only the model, with no leading dot.
+        if (sub === ".chat-head-sub") await expect(page.locator(sub)).toHaveCount(0);
+        else expect((await page.locator(".chat-lede-sub").innerText()).trim().startsWith("·")).toBe(false);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("the composer draws no page pick in any state; the header draws it and a busy run shows the read-only chip", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CAPPED)}`);
+    const composerPick = page.locator(".composer .chat-pagepick");
+    // Idle, no tab: the pick is in the header.
+    await expect(page.locator(".composer")).toBeVisible();
+    await expect(composerPick).toHaveCount(0);
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
+    // Busy: the header shows the read-only chip (the page the run has), with no pick.
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "running" }), CAPPED);
+    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveText("flights.example");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveCount(0);
+    await expect(composerPick).toHaveCount(0);
+    // On a tab, between turns: still none in the composer, a pick in the header.
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search", tabId: 9 } }), CAPPED);
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("Fare search ▾");
+    await expect(composerPick).toHaveCount(0);
+    // This device may not resume: no pick anywhere, the chip stays.
+    await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", { grants: [{ scope: "view" }] }));
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveCount(0);
+    await expect(composerPick).toHaveCount(0);
+    await expect(page.locator(".chat-lede-sub .chat-page")).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("compact: the header's page pick opens the attach form, and the composer holds none", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CAPPED)}`);
+    await expect(page.locator(".composer .chat-pagepick")).toHaveCount(0);
+    await page.locator(".chat-head-sub .chat-pagepick-go").click();
+    await expect(page.locator(".chat-dialog h2")).toHaveText("Pick a tab");
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -5434,7 +5510,7 @@ test("pause marks, upgrade: an ask stored with no site, or with a field this bui
 // --- the draft mark: a session holding unsent text says so on its list row (docs/spec/DRAFTS.md, G1) ---
 
 test("phone: a session holding unsent text is marked on its list row, and the mark goes when the box is cleared @mobile", async () => {
-    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`);
+    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, null, true);
     const box = page.locator(".composer .cinput");
     const mark = row(page, CHAT).getByRole("img", { name: "Unsent draft" });
     await box.fill("not sent yet");

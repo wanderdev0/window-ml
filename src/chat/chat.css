@@ -688,6 +688,18 @@ button.chat-page-go:hover { color: var(--fg); }
 .chat-pagepick { color: var(--fg-faint); max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .85em; align-self: center; }
 button.chat-pagepick-go { font: inherit; font-size: .85em; background: none; border: none; padding: 0 4px; cursor: pointer; }
 button.chat-pagepick-go:hover { color: var(--fg); }
+/* IN THE SUB-LINE (session-where.tsx), where the pick now lives: a line of text, so the header's size and no 44px box (a finger gets a hidden area
+   instead, below), and the line WRAPS rather than clipping, or at 390px "Work laptop · flights.example · page: none ▾" lost its pick behind an
+   ellipsis, where nothing could reach it. Each chip stays whole. */
+.chat-head-sub { white-space: normal; overflow: visible; }
+.chat-head-sub .chat-page, .chat-head-sub .chat-pagepick { white-space: nowrap; }
+/* A compact header's model sits at the right of the title: it keeps its name up to a share of the bar, and the title column gives way. */
+.chat.compact .chat-head > .chat-head-model { flex: 0 0 auto; max-width: 40%; }
+.chat-head-sub .chat-pagepick, .chat-lede-sub .chat-pagepick { font-size: 1em; align-self: auto; }
+button.chat-pagepick-go:is(.chat-head-sub *, .chat-lede-sub *) { padding: 0 2px; min-height: 0; position: relative; text-decoration: underline dotted; text-underline-offset: 3px; }
+@media (pointer: coarse) {
+    button.chat-pagepick-go:is(.chat-head-sub *, .chat-lede-sub *)::after { content: ""; position: absolute; inset: -11px -6px; }
+}
 .chat-pagepick-wait { max-width: none; }
 /* NARROW: the visible text is the short form, and the full sentence stays the accessible name (`aria-label`). */
 @media (max-width: 480px) {

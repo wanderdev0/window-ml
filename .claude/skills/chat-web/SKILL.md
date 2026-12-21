@@ -55,6 +55,7 @@ spec's `page.evaluate`:
 | `__chatFake.restart(key, false)` | `backfilled` truncated: the transcript stays, with a note |
 | `__chatFake.deleteSession(key)` | `gone` + index `remove`: back to the list, with a notice |
 | `__chatFake.setRuntime(id, { online: false })` | a runtime going offline (grants and capabilities the same way) |
+| `__chatFake.removeRuntime(id)` | a runtime gone from the list (a device unpaired): the page then knows fewer runtimes |
 | `__chatFake.handlers["session.send"] = () => ({ ok: false, error: { code: "forbidden", message: "…" } })` | a refusal |
 | `__chatFake.latencyMs = 800` | slow delivery, to see loading states |
 

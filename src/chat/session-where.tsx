@@ -1,0 +1,38 @@
+// session-where.tsx — WHERE A SESSION RUNS, as the sub-line under its title says it: the device when there are several, and the page.
+//
+// Both the session header (a narrow window) and the transcript's first line (a wide calm page) draw this line, so it is
+// one function that both call rather than the same condition written twice.
+
+import type { ComponentChildren } from "preact";
+import type { RuntimeInfo, SessionId, SessionKey, SessionSummary } from "../session/session-host";
+import type { ChatStore } from "./chat-store";
+import { PageChip, PagePick, tabFocus } from "./page-chip";
+import { pagePickState } from "./page-pick-state";
+
+/** Is the device's name worth reading? Only when this store knows two or more runtimes, online or not: an offline second device still means the first one's name says something. */
+export function showsDeviceName(store: ChatStore): boolean {
+    return store.runtimes.value.length >= 2;
+}
+
+/**
+ * The page a session works on, in the sub-line: the read-only chip of its page as ever (it brings the run's tab forward), and
+ * beside it the PAGE PICK where this device may pick one now, which opens the attach form through `onPick`. A run with no page
+ * has only the pick, or what the pick says (`page: none`, or that picking waits for the turn to end). Picking is allowed between
+ * turns, where the runtime lets a run change its page and this device may resume the session (`pagePickState`); a busy run shows the chip.
+ */
+function pageSlot(store: ChatStore, rt: RuntimeInfo | undefined, summary: SessionSummary | undefined, sessionKey: SessionKey, onPick: () => void): ComponentChildren {
+    const pick = pagePickState(rt, sessionKey, summary, store.host.self);
+    const page = summary?.page;
+    const chip = page ? <PageChip page={page} onShow={tabFocus(store, rt, summary)} /> : null;
+    if (pick && pick.canPick && !pick.busy && (!pick.onTab || pick.detachTab)) return <>{chip}{chip ? " · " : null}<PagePick page={page} busy={false} detachTab={pick.detachTab} onPick={onPick} /></>;
+    if (chip) return chip;
+    return pick ? <PagePick busy={pick.busy} detachTab={pick.detachTab} onPick={pick.canPick ? onPick : undefined} /> : null;
+}
+
+/** The sub-line's content — the device's name when `showsDeviceName`, then " · " and the page — or null when there is neither. */
+export function sessionWhere(store: ChatStore, rt: RuntimeInfo | undefined, id: SessionId | null, summary: SessionSummary | undefined, sessionKey: SessionKey, onPick: () => void): ComponentChildren {
+    const name = showsDeviceName(store) ? rt?.name ?? id?.runtime : null;
+    const page = pageSlot(store, rt, summary, sessionKey, onPick);
+    if (!name && !page) return null;
+    return <>{name}{name && page ? " · " : null}{page}</>;
+}

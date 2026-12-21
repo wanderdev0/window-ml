@@ -49,8 +49,8 @@ import { DockFrame, type DockPanel } from "./dock";
 import { categoryOf } from "./dock-layout";
 import type { ChatExtras } from "./extras";
 import { clientUi, lightboxSrc, type ClientPlatform } from "./platform";
-import { PageChip, PagePick, tabFocus } from "./page-chip";
-import { pagePickState } from "./page-pick-state";
+import { tabFocus } from "./page-chip";
+import { sessionWhere } from "./session-where";
 import { FilesButton, filesButtonShown, FilesPanel, filesOpen, loadFilesOpen, setFilesOpen } from "./files-panel";
 import { SessionList } from "./session-list";
 import { useLayout, type Layout } from "./narrow";
@@ -128,17 +128,13 @@ function useHashRoute(): void {
     }, [key, main, tab, summary, preset]);
 }
 
-/** What a session's composer draws beside send: a chat's "This model sees images" toggle (sees-images.tsx), an agent
- *  run's page on a runtime that runs one with no tab (`PagePick`, opening the attach form through `onPick`), and the
- *  model picker where the page puts it below. */
-function composerTools(store: ChatStore, rt: RuntimeInfo | undefined, summary: SessionSummary | undefined, sessionKey: SessionKey, modelBelow: boolean, onPick: () => void) {
+/** What a session's composer draws beside send: a chat's "This model sees images" toggle (sees-images.tsx) and the
+ *  model picker where the page puts it below. The page pick is not here: it is in the header (`sessionWhere`). */
+function composerTools(store: ChatStore, rt: RuntimeInfo | undefined, summary: SessionSummary | undefined, sessionKey: SessionKey, modelBelow: boolean) {
     if (!rt || !summary) return undefined;
     const eye = summary.kind === "chat" ? <ChatSeesImages store={store} rt={rt} model={summary.model ?? null} /> : null;
-    // The phone asks the same question (snapshot.ts `pagePick`).
-    const pick = pagePickState(rt, sessionKey, summary, store.host.self);
-    const page = pick ? <PagePick page={summary.page} busy={pick.busy} detachTab={pick.detachTab} onPick={pick.canPick ? onPick : undefined} /> : null;
     const picker = modelBelow && summary.model ? <ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} quiet /> : null;
-    return eye || page || picker ? <>{eye}{page}{picker}</> : undefined;
+    return eye || picker ? <>{eye}{picker}</> : undefined;
 }
 
 /** Sessions whose runtime answered `unsupported` to a switch: their loop runs in a page, whose script owns the model. */
@@ -451,6 +447,8 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     const [attaching, setAttaching] = useState(false);
     useEffect(() => { setResuming(false); setAttaching(false); }, [sessionKey]);
     const title = summary?.title || s?.title || summary?.task || s?.task || "Session";
+    // WHERE IT RUNS, for the header's sub-line and the transcript's first line: the device only when there are several, and the page pick.
+    const where = sessionWhere(store, rt, id, summary, sessionKey, () => setAttaching(true));
     const waiting = (summary?.pendingApprovals ?? 0) > 0 && !!rt && mayCommand(rt, "approval.answer", { key: sessionKey, summary }, store.host.self);
     const jumpToApproval = () => (scroller.current?.querySelector(".astep-approve") as HTMLElement | null)?.scrollIntoView({ block: "center", behavior: "smooth" });
     // The bar at the top exists for a gate several screens down a long run. When the gate is ON SCREEN it says,
@@ -530,10 +528,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
                         title is still one tap away, at the top of the ⋮ menu. */}
                     <span class="chat-head-title">
                         {phone && summary?.model && rt ? <ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} /> : <b>{truncate(title, 120)}</b>}
-                        <span class="chat-head-sub">
-                            {rt?.name ?? id?.runtime}
-                            {summary?.page ? <> · <PageChip page={summary.page} onShow={tabFocus(store, rt, summary)} /></> : null}
-                        </span>
+                        {where ? <span class="chat-head-sub">{where}</span> : null}
                     </span>
                     <span class="sp" />
                     {!phone && !modelBelow && summary?.model && rt ? <ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} /> : null}
@@ -553,7 +548,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
             <div class="view chat-transcript fade-edges" ref={scroller} onScroll={onScroll}
                 onWheel={markScroll} onTouchMove={markScroll} onPointerDown={markTap} onKeyDown={markTap}>
                 <div ref={content}>
-                    {bare ? <Lede title={title} rt={rt} summary={summary} id={id} store={store} sessionKey={sessionKey} native={native || modelBelow} /> : null}
+                    {bare ? <Lede title={title} where={where} rt={rt} summary={summary} id={id} store={store} sessionKey={sessionKey} native={native || modelBelow} /> : null}
                     <EarlierEdge store={store} sessionKey={sessionKey} scroller={scroller} rtName={rt?.name} truncated={truncated} />
                     {s && ready ? <HistoryPaint.Provider value={firstPaint}><DetailView hash={sessionKey} /></HistoryPaint.Provider>
                         : s ? <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />
@@ -584,7 +579,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
                         <span class="chat-resume-what">The tab this run worked in has closed.</span><span class="chat-resume-go">Resume on a page</span>
                     </button>
             ) : s && canDrive && !(noTab && canResume) ? <Composer s={s} multiline keys={{ learned: knowsKeys(keyUse.value), used: noteKeyUse }}
-                tools={composerTools(store, rt, summary, sessionKey, modelBelow, () => setAttaching(true))} />
+                tools={composerTools(store, rt, summary, sessionKey, modelBelow)} />
                 : s && rt && !(noTab && canDrive) ? <div class="chat-readonly">{!rt.online ? `${rt.name} is offline. You can read this session, and send to it once it is back.` : `This device may watch sessions on ${rt.name}, not drive them.`}</div>
                     : null}
             {/* The attach form is a dialog OVER the composer, beside it rather than in its place: in its place, opening
@@ -632,12 +627,11 @@ function DeviceViews({ extras, rt }: { extras?: ChatExtras; rt?: RuntimeInfo }) 
  * read. Here it is the transcript's first line, so it is there when you land on the session and gone the moment
  * you scroll, which is exactly how long it is worth the room.
  */
-function Lede({ title, rt, summary, id, store, sessionKey, native }: {
-    title: string; rt?: RuntimeInfo; summary?: SessionSummary; id: SessionId | null; store: ChatStore; sessionKey: SessionKey;
+function Lede({ title, where, rt, summary, id, store, sessionKey, native }: {
+    title: string; where: preact.ComponentChildren; rt?: RuntimeInfo; summary?: SessionSummary; id: SessionId | null; store: ChatStore; sessionKey: SessionKey;
     /** the model is shown elsewhere: the phone app's header, or a wide page's composer */
     native?: boolean;
 }) {
-    const show = tabFocus(store, rt, summary);
     const peek = usePeek(store, id, rt, sessionKey, summary);
     return (
         <div class="chat-lede">
@@ -647,11 +641,10 @@ function Lede({ title, rt, summary, id, store, sessionKey, native }: {
                 joins the line that already says where the session runs and what page it is on, in the same quiet text
                 the composer's picker uses: still openable, no longer announcing itself. */}
             <span class="chat-lede-sub">
-                {rt?.name ?? id?.runtime}
-                {summary?.page ? <> · <PageChip page={summary.page} onShow={show} /></> : null}
+                {where}
                 <PagePeek peek={peek} />
                 {!native && summary?.model && rt
-                    ? <><span class="chat-lede-sep" aria-hidden="true">·</span><ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} quiet /></>
+                    ? <>{where ? <span class="chat-lede-sep" aria-hidden="true">·</span> : null}<ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} quiet /></>
                     : null}
             </span>
         </div>
