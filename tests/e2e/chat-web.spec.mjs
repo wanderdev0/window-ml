@@ -5856,7 +5856,7 @@ function seekReplacement(page, action) {
             for (const a of anims) a.currentTime = f * total;
             const card = deck.querySelector(".task-ask-card");
             points.push({
-                f, x: new DOMMatrix(getComputedStyle(ghost).transform).m41, opacity: num(getComputedStyle(ghost).opacity), deckH: deck.getBoundingClientRect().height,
+                f, x: new DOMMatrix(getComputedStyle(ghost).transform).m41, opacity: num(getComputedStyle(ghost).opacity), bg: getComputedStyle(ghost).backgroundColor, shadow: getComputedStyle(ghost).boxShadow, deckH: deck.getBoundingClientRect().height,
                 yes: rect(card?.querySelector(".appr-btn.yes")), cardTop: rect(card)?.y, cardOpacity: card ? num(getComputedStyle(card).opacity) : null,
             });
         }
@@ -5895,6 +5895,22 @@ for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
         expect(s.points.every((p) => p.cardOpacity === 1), "the incoming card is never faded").toBe(true);
         await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
         await expect(page.locator(".task-ask-deck .task-ask-card")).toHaveCount(1);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's outgoing card at ${name} is opaque over the incoming one for most of its travel, and fades only near the end`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 2);
+        const s = await seekReplacement(page, DENY_IN_PAGE);
+        expect(s.ghosts, "an overlay was drawn").toBe(1);
+        const alpha = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return 0; const v = m[1].split(/[ ,/]+/).filter(Boolean); return v.length > 3 ? Number(v[3]) : 1; };
+        for (const p of s.points.filter((q) => q.f <= 0.5)) {
+            expect(alpha(p.bg), `its background is opaque (f=${p.f}, ${p.bg})`).toBe(1);
+            expect(p.opacity, `it is not see-through while it covers the next card (f=${p.f})`).toBe(1);
+            expect(p.shadow, `it has an edge of its own (f=${p.f})`).not.toBe("none");
+        }
+        expect(s.points.at(-1).opacity, "it is gone by the end").toBeLessThan(0.05);
         expect(errors, "no page errors").toEqual([]);
         await page.close();
     });
