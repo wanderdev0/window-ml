@@ -693,6 +693,8 @@ button.chat-pagepick-go:hover { color: var(--fg); }
    ellipsis, where nothing could reach it. Each chip stays whole. */
 .chat-head-sub { white-space: normal; overflow: visible; }
 .chat-head-sub .chat-page, .chat-head-sub .chat-pagepick { white-space: nowrap; }
+/* ONE PIECE OF THE SUB-LINE (session-where.tsx): the device, the page chip or the page pick, kept whole, with the dot that precedes it inside it, so a wrap breaks before a dot and never leaves one at a line's end. */
+.chat-where-part { white-space: nowrap; }
 /* A compact header's model sits at the right of the title: it keeps its name up to a share of the bar, and the title column gives way. */
 .chat.compact .chat-head > .chat-head-model { flex: 0 0 auto; max-width: 40%; }
 .chat-head-sub .chat-pagepick, .chat-lede-sub .chat-pagepick { font-size: 1em; align-self: auto; }

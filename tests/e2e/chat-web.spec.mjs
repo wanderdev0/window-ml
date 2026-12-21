@@ -4550,6 +4550,25 @@ test("the composer draws no page pick in any state; the header draws it and a bu
     await page.close();
 });
 
+for (const [name, viewport, touch] of [["compact 460px", { width: 460, height: 900 }, false], ["phone 390px", PHONE, true]]) {
+    test(`${name}, two runtimes and the pick showing: no dot of the sub-line is left at the end of a line`, async () => {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CAPPED)}`, null, touch);
+        await expect(page.locator(".chat-head-sub .chat-pagepick-go")).toBeVisible();
+        // MEASURED: each dot sits on the same line as the text of the part it leads (its top is the part's top), so a wrap came before it.
+        const rows = await page.evaluate(() => [...document.querySelectorAll(".chat-head-sub .chat-where-sep")].map((sep) => {
+            const part = sep.parentElement;
+            return { sepTop: Math.round(sep.getBoundingClientRect().top), partTop: Math.round(part.getBoundingClientRect().top) };
+        }));
+        expect(rows.length, "device, chip and pick: two dots").toBe(2);
+        for (const r of rows) { expect(r.sepTop, JSON.stringify(rows)).toBe(r.partTop); }
+        // And the line does wrap at this width, so the row means something: the parts are not all on one line.
+        const tops = await page.evaluate(() => [...new Set([...document.querySelectorAll(".chat-head-sub .chat-where-part")].map((p) => Math.round(p.getBoundingClientRect().top)))]);
+        expect(tops.length, "the sub-line wrapped").toBeGreaterThan(1);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
 test("compact: the header's page pick opens the attach form, and the composer holds none", async () => {
     const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CAPPED)}`);
     await expect(page.locator(".composer .chat-pagepick")).toHaveCount(0);
