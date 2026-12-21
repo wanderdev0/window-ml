@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";   // export.ts imports a bundled .css: stub it before the imports below
 import { wireRun, wireCall, OFFSCREEN, SITE } from "./ml-wire-harness.mjs";
+import { fakeNativeHost } from "./fake-native-host.mjs";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
@@ -410,15 +411,16 @@ function stepRun(o = {}) {
     const ctl = new AbortController();
     const stepEvents = [];
     const taskEvents = [];
+    const fail = { n: 0 };   // the next `fail.n` events to the task-ask surface throw, as a surface that fails does
     const running = new Set([seq]);
     const unhostAsks = asks.hostAsks({ runId, routing: "ui", unattended: false, signal: ctl.signal, running: (s) => running.has(s), stepOf: () => 1, emit: (_s, list) => stepEvents.push(structuredClone(list)), ...(o.waitMs ? { waitMs: o.waitMs } : {}) });
-    const unhostTasks = asks.hostTaskAsks({ runId, routing: "ui", emit: (ev) => taskEvents.push(structuredClone(ev)), ...(o.waitMs ? { waitMs: o.waitMs } : {}) });
+    const unhostTasks = asks.hostTaskAsks({ runId, routing: "ui", emit: (ev) => { if (fail.n > 0) { fail.n--; throw new Error("the task surface failed"); } taskEvents.push(structuredClone(ev)); }, ...(o.waitMs ? { waitMs: o.waitMs } : {}) });
     const ask = (url, over = {}, at = seq) => asks.raiseAsk(runId, at, { kind: "fetch", consumer: "fetch", facts: fetchFacts(url), ...over });
     const detach = (spec = {}, step = seq) => detachTask(runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step,
         exec: { pageBound: false, cancel: async () => ({ confirmed: true, text: "" }), tail: () => "", tailAbsent: "", settled: new Promise(() => {}) }, ...spec });
     const lastStep = (id) => stepEvents.flat().filter((a) => a.id === id).at(-1);
     const lastTask = (id) => taskEvents.filter((e) => e.ask.id === id).at(-1)?.ask;
-    return { runId, seq, ctl, stepEvents, taskEvents, running, ask, detach, lastStep, lastTask, unhostAsks, unhostTasks,
+    return { runId, seq, ctl, stepEvents, taskEvents, fail, running, ask, detach, lastStep, lastTask, unhostAsks, unhostTasks,
         move: (taskId, at = seq) => asks.moveStepAsks(runId, at, taskId),
         idOf: (at = seq) => keysOf(runId).map((k) => k.slice(k.lastIndexOf("#") + 1)).filter((_, i) => keysOf(runId)[i].startsWith(`${runId}:${at}#`)),
         end: () => { for (const k of keysOf(runId)) resolveApproval(k, { approved: false, source: "user" }); unhostAsks(); unhostTasks(); } };
@@ -711,4 +713,143 @@ test("run log: the move writes one record naming the ask's kind and the task; a 
         assert.equal(mv[0].reason, "denied", "it names how the move settled it");
         assert.equal(mv[0].level, "warn");
     } finally { r.end(); }
+});
+
+// --- review rows: the exec task's move, a failed move's queue reset, the re-judge before the policy store loads ---
+
+const { leaseExec } = await import("../src/sw/sw-exec-task.ts");
+const { runInboxes } = await import("../src/sw/sw-runs.ts");
+const { openTasks } = await import("../src/sw/sw-tasks.ts");
+
+/**
+ * Review 1 drives `leaseExec` (the isolated exec's lease, sw-exec-task.ts) with the real sw-asks / sw-tasks modules. A
+ * real exec's own `ml.sh` ask cannot be the waiting one: `ctl.inner` stops the lease's clock while an `ml.sh` call is
+ * open, so the exec only detaches once that ask is answered. What can wait on the step at the detach is an ask raised
+ * by a call the lease does not wrap, so the row raises one on the exec's seq directly.
+ */
+test("review 1: a step ask still waiting when an exec's lease detaches it moves to the exec's task: the step's copy reads `moved`, the task's ask is pending under the same id, one Approve runs the call once", T, async () => {
+    const r = stepRun();
+    let finishScript; const script = new Promise((res) => { finishScript = res; });
+    let leased;
+    try {
+        runInboxes.set(r.runId, { tabId: 7, queue: [] });
+        openTasks(r.runId, () => {});
+        const ran = [];
+        const p = r.ask("https://api.example/data").then((o) => { if (o.allowed) ran.push("fetch"); return o; });
+        await flush();
+        const [id] = r.idOf();
+        assert.ok(id, "the call's ask waits on the step");
+        assert.deepEqual(r.taskEvents, [], "control: before the detach the ask is the step's alone");
+        leased = leaseExec({ runId: r.runId, tabId: 7, code: "await work()", seq: r.seq, expectMs: 30, how: "cdp", canDebug: false, run: () => script, late: () => ({ status: "done", text: "", result: null }) });
+        const out = await leased;
+        assert.ok("detached" in out, `the exec detached (${JSON.stringify(out)})`);
+        assert.equal(r.lastStep(id).state, "moved", "the step's copy settled moved");
+        const ev = r.taskEvents.find((e) => e.ask.id === id);
+        assert.equal(ev?.ask.state, "pending", "the task's ask is pending under the same id");
+        assert.equal(ev.ask.task.id, out.detached.id, "it names the exec's task");
+        assert.deepEqual(keysOf(r.runId), [`${r.runId}:${r.seq}#${id}`], "one gate");
+        assert.deepEqual(ran, [], "nothing ran before the answer");
+        resolveApproval(keysOf(r.runId)[0], { approved: true, source: "user" });
+        const o = await p;
+        assert.equal(o.state, "allowed");
+        assert.deepEqual(ran, ["fetch"], "the call ran once");
+        assert.equal(r.taskEvents.filter((e) => e.ask.id === id && e.ask.state === "pending").length, 1, "one pending card");
+    } finally { finishScript?.(); r.end(); runInboxes.delete(r.runId); }
+});
+
+test("review 2: a move whose first event fails leaves the ask with its step and resets the task's queue and count: the task's next ask shows, and 64 asks of the task are all admitted", T, async () => {
+    const r = stepRun();
+    const later = [];
+    try {
+        const p = r.ask("https://api.example/data");
+        await flush();
+        const [id] = r.idOf();
+        const t = r.detach();
+        r.fail.n = 1;
+        r.move(t);
+        await flush();
+        assert.equal(r.fail.n, 0, "the move's first event threw");
+        assert.ok(!r.taskEvents.some((e) => e.ask.id === id), "no task ask was shown");
+        assert.equal(r.lastStep(id).state, "pending", "the ask stayed with its step, pending");
+        assert.deepEqual(keysOf(r.runId), [`${r.runId}:${r.seq}#${id}`], "one gate, the step's");
+        // The task's next ask shows now: a task still marked as showing would queue it behind the one that failed.
+        const sent = [];
+        const raise = (n) => { const q = asks.raiseAsk(r.runId, r.seq, { kind: "fetch", consumer: "fetch", facts: fetchFacts(`https://api.example/later${n}`), task: { id: t, arrivedAt: Date.now() } }); later.push(q); sent.push(false); q.then(() => { sent[n] = true; }); };
+        raise(0);
+        await flush();
+        assert.ok(r.taskEvents.some((e) => e.ask.id !== id && e.ask.state === "pending"), `the task's next ask shows at once (events ${JSON.stringify(r.taskEvents.map((e) => [e.ask.id, e.ask.state]))})`);
+        // The count: the failed move was no ask of the task, so all 64 of its asks are admitted (the 65th would not be).
+        for (let n = 1; n < 64; n++) raise(n);
+        await flush();
+        assert.ok(!sent.some(Boolean), `no ask of the 64 settled at the raise (${sent.filter(Boolean).length} settled; the failed move's count leaked if the last was refused for the limit)`);
+        assert.ok(!r.taskEvents.some((e) => e.ask.refused === "limit"), "none refused for the limit");
+        void p;
+    } finally {
+        for (let i = 0; i < 70 && keysOf(r.runId).length; i++) { for (const k of keysOf(r.runId)) resolveApproval(k, { approved: false, source: "user" }); await flush(); }
+        r.end();
+        await Promise.race([Promise.allSettled(later), sleep(300)]);   // a queue that never advanced leaves its asks unsettled: the assertion above is what fails
+    }
+});
+
+
+/** A stored global `fetch` policy that answers every fetch. */
+const ALLOW_FETCH = { id: "allow-fetch", scope: "global", consumer: "fetch", effect: "allow", source: "(c) => true", label: "allow-fetch", origin: "person", created: 1760000000000 };
+
+test("review 3: an ask raised before the policy store has read its storage, which a stored allow policy answers once the read finishes (no change event), is allowed at the move with no card and one run-log record", T, async () => {
+    // tests/ml-wire-harness.mjs `wireRun` does not forward `holdPolicies`, so its python_exec cell run is built here on loadBackground.
+    let load; const holdPolicies = new Promise((res) => { load = res; });
+    let turns = 0, wire, bg, cellMsg;
+    const events = [];
+    let release; const held = new Promise((res) => { release = res; });
+    bg = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", debugMode: "off", ...ON },
+        siteGate: true, openTabs: [SITE], local: { ml_policies_global: [ALLOW_FETCH] }, holdPolicies,
+        onFetch: async (c) => {
+            if (c.url === OTHER) return new Response('{"n":42}', { status: 200, headers: { "content-type": "text/plain" } });
+            if (/\/(api|v1)\/models$/.test(c.url)) return jsonResponse({ data: [{ id: "default-model" }] });
+            if (!c.url.includes("/chat/completions")) return jsonResponse({});
+            return turns++ === 0
+                ? jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: "c0", type: "function", function: { name: "python_exec", arguments: JSON.stringify({ code: "await long_job()", expect_ms: 30 }) } }] } }] })
+                : jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onPyRun: async (msg) => {
+            if (msg.type !== "PY_RUN") return { ok: true, prewarm: "started" };
+            wire = JSON.parse(JSON.stringify(msg.wire)); cellMsg = msg;
+            early = wireCall(bg, wire, "fetch", [OTHER]);
+            await until(() => events.some((e) => e.kind === "agent-step" && (e.asks ?? []).some((a) => a.state === "pending")), 4000);
+            // The store's read finishes now: `loaded` is set and nothing re-judges the waiting ask.
+            load();
+            await sleep(5);
+            assert.equal(stepAsk({ events }, askId())?.state, "pending", "control: the load alone did not answer the ask");
+            await bg.send({ type: "PY_STARTED", cell: msg.cell, client: wire.client, startedAt: Date.now() }, { ...OFFSCREEN });
+            await held;
+            return { ok: true, value: "cell ran", stdout: "" };
+        },
+        onTabMessage: async (_t, msg) => {
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
+            if (msg.type === "ML_DEBUG_TO_PAGE") events.push(msg.event);
+            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+            return { result: "" };
+        },
+    });
+    let early;
+    const askId = () => earlyAskIds({ events })[0];
+    const { hash } = await bg.context.__mlStartUserRunForTest(SITE.id, { task: "read the report", surface: "hud" });
+    const run = { events, bg, hash };
+    try {
+        await until(() => askId(), 5000).catch(() => assert.fail(`the call raised no step ask (events ${JSON.stringify(events.map((e) => e.kind))})`));
+        const id = askId();
+        // The cell detaches at its 30 ms lease: the move judges the ask again and the stored allow policy decides it.
+        const o = await Promise.race([early, sleep(4000).then(() => "timeout")]);
+        assert.ok(o !== "timeout" && o.error === undefined, `the call was answered (${JSON.stringify(o)}; step ${JSON.stringify(stepStates(run, id))})`);
+        assert.equal(fetchCount(bg), 1, "the call ran once");
+        assert.deepEqual(taskStates(run, id), [], "no card reached the task deck");
+        assert.ok(!stepStates(run, id).includes("moved"), `never moved (${JSON.stringify(stepStates(run, id))})`);
+        assert.equal(stepAsk(run, id).state, "allowed");
+        assert.equal(stepAsk(run, id).by?.policy, "allow-fetch", "the policy is named");
+        const log = (await bg.send({ type: "DUMP_RUN_LOG", payload: { run: hash } }, { url: "chrome-extension://test/chat.html" }))?.data?.events ?? [];
+        assert.ok(log.some((e) => e.subsystem === "consent" && e.kind === "ask"), `the ask has a consent record in the run log (${JSON.stringify(log.filter((e) => e.subsystem === "consent").map((e) => [e.kind, e.reason]))})`);
+        void cellMsg;
+    } finally { load(); release(); await bg.context.__mlCancelAllRunsForTest(); }
 });
