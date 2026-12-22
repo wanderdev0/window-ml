@@ -330,6 +330,46 @@ test("a name a manifest lists as a subcommand but the call grammar reads as an o
     for (const v of ["-x", "", "toString"]) assert.deepEqual(of(v), ["runner --run"], JSON.stringify(v));
 });
 
+test("the shorter list holds at a nested level: gh pr view leaves out pr's options, and a rule that leaves the word after pr open keeps them", () => {
+    // No option of gh or gh pr is worth a warning in the shipped manifest, so the row gives each level one.
+    const gh = structuredClone(SHIPPED_MANIFESTS.gh), run = { effects: ["runs-code"] };
+    gh.command.flags["--top"] = run; gh.command.subcommands.pr.flags["--mid"] = run; gh.command.subcommands.pr.subcommands.view.flags["--leaf"] = run;
+    const of = (rest) => flagList(`(c) => c.argv[0] === "gh" && ${rest}`, { gh });
+    const TOP = "runner --top", MID = "runner pr/--mid", LEAF = "runner pr/view/--leaf";
+    assert.deepEqual(of('c.argv[1] === "pr" && c.argv[2] === "view"'), [LEAF]);
+    for (const [name, rest] of Object.entries({
+        "pr's position not pinned": 'c.argv[1] === "pr"',
+        "a word between pr and the pinned one": 'c.argv[1] === "pr" && c.argv[3] === "view"',
+        "a prefix after pr": 'c.argv[1] === "pr" && c.argv[2].startsWith("vi")',
+        "a word that is no subcommand of pr": 'c.argv[1] === "pr" && ["view", "rerun"].includes(c.argv[2])',
+    })) {
+        const got = of(rest);
+        assert.ok(got.includes(MID) && got.includes(LEAF), `${name}: ${got.join(", ")}`);
+        assert.ok(!got.includes(TOP), `${name}: gh's own level is pinned`);
+    }
+    const open = of('c.argv[2] === "view"');
+    assert.ok([TOP, MID, LEAF].every((w) => open.includes(w)), "the word after gh open: every level's");
+});
+
+test("a subcommand after an option's value keeps its own options though the word a rule pins is a subcommand of it", () => {
+    const run = { effects: ["runs-code"] };
+    const gh = structuredClone(SHIPPED_MANIFESTS.gh);
+    gh.command.flags["--opt"] = { value: true }; gh.command.subcommands.pr.flags["--mid"] = run;
+    const { describePre } = SHIPPED_DESCRIBE;
+    for (const [rule, argv] of [
+        ['c.argv[2] === "view"', ["gh", "--opt", "view", "pr", "--mid"]],
+        ['c.argv[2] === "view" && c.argv[4] === "view"', ["gh", "--opt", "view", "--opt", "view", "pr", "--mid"]],
+        ['c.argv[2] === "view" && c.argv[3] === "pr"', ["gh", "--opt", "view", "pr", "--mid"]],
+    ]) {
+        const src = `(c) => c.argv[0] === "gh" && ${rule}`;
+        assert.ok(treeVerdict(lift(src), callView(argv), ROOT, "allow"), `control: ${rule} admits ${argv.join(" ")}`);
+        const d = describePre(argv, gh, { version: "2.80.0" });
+        assert.deepEqual(d.description.subcommand, ["pr"], `control: ${argv.join(" ")} is read as gh pr`);
+        assert.ok(d.terms.some((t) => t.term === "runs-code"), "control: and --mid as pr's own option");
+        assert.ok(flagList(src, { gh }).includes("runner pr/--mid"), rule);
+    }
+});
+
 test("a pinned subcommand leaves out the level's own options also when a constant later in the call leaves their clusters undecided", () => {
     const m = { ...SHIPPED_MANIFESTS.git, command: { effects: [], noPaths: true, clusters: true, flags: { "-r": { effects: ["runs-code"] } }, subcommands: { ok: { effects: [], noPaths: true, flags: {} } } } };
     const of = (word) => flagList(`(c) => c.argv[0] === "git" && ${word} && c.argv[2] !== "-abc"`, { git: m });

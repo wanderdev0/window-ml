@@ -245,8 +245,8 @@ const pastItsLevel = (argv: readonly string[], i: number, under: readonly string
 
 /**
  * One probe for each flag, primary and subcommand of a manifest: the first call the tree admits of the few it is tried
- * in, or the plainest when it admits none of them. A call that carries the flag past its own level is the choice only
- * when no other is admitted, and is then judged on everything but the flag. A tree fixes the shape of a call more often than the flag in it, so
+ * in, or the plainest when it admits none of them. A call that carries the flag past its own level is not taken: the
+ * deeper level's flags have probes of their own. A tree fixes the shape of a call more often than the flag in it, so
  * the place that worked last is tried first, and each token starts its search where the one before it stopped.
  */
 function* tokenProbes(tree: PolicyTree, bases: readonly Draft[], m: ProgramManifest): Generator<ShProbe> {
@@ -260,16 +260,15 @@ function* tokenProbes(tree: PolicyTree, bases: readonly Draft[], m: ProgramManif
         const tries: Place[] = [...(s.good ? [s.good] : []), s.places[0]];
         for (let i = 0; tries.length < PLACES_TRIED && i < s.places.length; i++) tries.push(s.places[(s.next + i) % s.places.length]);
         s.next = (s.next + PLACES_TRIED - 2) % s.places.length;
-        let plain: TreeFacts | undefined, hit: TreeFacts | undefined, past: TreeFacts | undefined;
+        let plain: TreeFacts | undefined, hit: TreeFacts | undefined;
         for (const p of tries) {
             const argv = placed(bases[p.base].host.argv, t.under, formsOf[p.base][p.form], p);
             const facts = callFacts(bases[p.base], argv, m);
             if (p === s.places[0]) plain = facts;
-            if (!admits(tree, facts)) continue;
-            if (flag && pastItsLevel(argv, 1 + t.under.length + p.at, t.under, m)) { past ??= facts; continue; }
+            if (!admits(tree, facts) || (flag && pastItsLevel(argv, 1 + t.under.length + p.at, t.under, m))) continue;
             hit = facts; s.good = p; break;
         }
-        yield { kind: "flag", facts: hit ?? past ?? plain!, ...(flag && (hit || !past) ? { flag } : {}) };
+        yield { kind: "flag", facts: hit ?? plain!, ...(flag ? { flag } : {}) };
     }
 }
 

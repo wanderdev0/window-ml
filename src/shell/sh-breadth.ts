@@ -277,26 +277,31 @@ function spellings(tree: PolicyTree, cmd: CommandSpec, flag: string): string[] |
 }
 
 /**
- * The positions from `start` on that a token need be tried at: each one the tree names, and the first it does not.
- * No atom tells two unnamed positions apart but an argument count, which a string at a later one only narrows, and what
- * may follow the first includes what may follow any other.
+ * The positions from `start` on that a token need be tried at: each one the tree names, the first it does not, and the
+ * first it does not whose next it does not name either. No atom tells two unnamed positions apart but an argument count,
+ * which a string at a later one only narrows. What may follow does tell them apart: a subcommand whose next word the
+ * tree fixes has no options of its own ({@link fixesSubcommand}), and one further on may (`c.argv[2] === "view"` admits
+ * `gh --opt view pr --flag`). After the last of these positions the next word is open, so it stands for every later one.
  */
 function positionsFrom(named: ReadonlySet<number>, start: number): number[] {
     let free = start;
     while (named.has(free)) free++;
-    return [...[...named].filter((k) => k >= start), free].sort((a, b) => a - b);
+    let open = free;
+    while (named.has(open) || named.has(open + 1)) open++;
+    return [...new Set([...[...named].filter((k) => k >= start), free, open])].sort((a, b) => a - b);
 }
 
 /**
  * Whether the tree fixes the word at `start`, the first a command level reads, to that level's own subcommands: every
  * value it may hold there is one of them, non-empty and no option. `describeCall` then reads that word as the
  * subcommand, so no option of the level and no later subcommand is in any admitted call. Tried are the tree's string
- * constants on any field, each also extended, a fresh value and the empty one; an atom over every element decides none
- * of them, so a tree that has only such an atom here fixes nothing.
+ * constants on any field, each also extended, and a fresh value; the empty word needs no try of its own, as a tree that
+ * tells it from the fresh value names it as a constant. An atom over every element decides none of them, so a tree that
+ * has only such an atom here fixes nothing.
  */
 function fixesSubcommand(tree: PolicyTree, cmd: CommandSpec, base: Env, start: number): boolean {
     const consts = stringConstants(tree);
-    const held = [...consts, ...consts.map((c) => c + FRESH), FRESH, ""].filter((v) => may(tree, fix(base, [[["argv", start], v]])));
+    const held = [...consts, ...consts.map((c) => c + FRESH), FRESH].filter((v) => may(tree, fix(base, [[["argv", start], v]])));
     return held.length > 0 && held.every((v) => v !== "" && !v.startsWith("-") && Object.hasOwn(cmd.subcommands ?? {}, v));
 }
 

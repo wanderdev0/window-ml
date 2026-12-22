@@ -450,6 +450,56 @@ test("a flag probe speaks for the level describeCall reads its flag at: a droppe
         assert.ok(claimed > 3, `control: ${when}: ${claimed} admitted probes carry a flag`);
     }
 });
+test("a rule that does not pin the subcommand has a probe credited to its own level for every flag of every level it admits", () => {
+    const G = 'c.argv[0] === "git"';
+    for (const [when, admitted] of [
+        [GIT, () => true],
+        [`(c) => ${G} && c.argv[1] !== "push"`, (u) => u !== "push"],
+        [`(c) => ${G} && !c.argv[1].startsWith("pu")`, (u) => !u.startsWith("pu")],
+        ['(c) => c.program.path === "/usr/bin/git"', () => true],
+    ]) {
+        const r = ruleOf(when), got = {}, want = {};
+        for (const p of PROBES.shProbes(r.tree, r.breadth)) if (p.flag?.program === "git" && holds(r.tree, p.facts)) { const u = p.flag.under.join(" "); (got[u] ??= new Set()).add(p.flag.flag); }
+        const count = (cmd, under) => { if (admitted(under[0] ?? "")) { const n = Object.keys(cmd.flags ?? {}).length; if (n) want[under.join(" ")] = n; } for (const [n, s] of Object.entries(cmd.subcommands ?? {})) count(s, [...under, n]); };
+        count(SHIPPED_MANIFESTS.git.command, []);
+        assert.ok(want[""] > 10 && want.log > 10, "control: git's own level and log's both have flags");
+        assert.deepEqual(Object.fromEntries(Object.entries(got).map(([u, s]) => [u, s.size]).sort()), Object.fromEntries(Object.entries(want).sort()), when);
+    }
+});
+/** Run `body` with flags lent to a shipped manifest's command, each `[command, flag, spec]`, and give back what was there. */
+const withFlags = (lent, body) => {
+    const before = lent.map(([cmd, flag]) => [cmd, flag, Object.hasOwn(cmd.flags, flag), cmd.flags[flag]]);
+    try { for (const [cmd, flag, spec] of lent) cmd.flags[flag] = spec; return body(); }
+    finally { for (const [cmd, flag, had, was] of before) { if (had) cmd.flags[flag] = was; else delete cmd.flags[flag]; } }
+};
+test("a spelling two levels share is judged as what describeCall says it is after the subcommand: log's own effect is on the card, and a card without it is refused", () => {
+    const git = SHIPPED_MANIFESTS.git.command, log = git.subcommands.log;
+    const LOG = '(c) => c.argv[0] === "git" && c.argv[1] === "log"', had = log.flags["-c"];
+    assert.ok(git.flags["-c"].runner || git.flags["-c"].effects?.includes("runs-code"), "control: git's own -c runs a program");
+    // No shipped subcommand shares a spelling with git and has an effect of its own there, so the row lends log one.
+    withFlags([[log, "-c", { effects: ["write"] }]], () => {
+        const r = ruleOf(LOG), of = r.breadth.warnings.filter((w) => w.flag === "-c");
+        assert.deepEqual(of.map((w) => `${w.kind} ${w.under.join(" ")}`), ["writes log"], "log's meaning, and not git's");
+        assert.equal(SHP.probeShRule(r, "allow"), undefined, "control: the true derivation agrees");
+        const short = { ...r, breadth: { ...r.breadth, warnings: r.breadth.warnings.filter((w) => w.flag !== "-c") } };
+        assert.equal(SHP.probeShRule(short, "allow")?.log.detail.probe, "flag", "log -c left out is found");
+    });
+    assert.equal(log.flags["-c"], had, "control: the manifest is as it was");
+});
+test("the judge finds a nested level's dropped option when the word after it is open, and asks for none when it is pinned", () => {
+    const gh = SHIPPED_MANIFESTS.gh.command, mid = (w) => w.flag === "--mid";
+    withFlags([[gh.subcommands.pr, "--mid", { effects: ["runs-code"] }]], () => {
+        const pinned = ruleOf('(c) => c.argv[0] === "gh" && c.argv[1] === "pr" && c.argv[2] === "view"');
+        assert.equal(pinned.breadth.warnings.some(mid), false);
+        assert.equal(SHP.probeShRule(pinned, "allow"), undefined);
+        for (const rest of ['c.argv[1] === "pr"', 'c.argv[1] === "pr" && c.argv[2].startsWith("--")', 'c.argv[1] === "pr" && c.argv[3] === "view"']) {
+            const r = ruleOf(`(c) => c.argv[0] === "gh" && ${rest}`);
+            assert.equal(r.breadth.warnings.some(mid), true, rest);
+            assert.equal(SHP.probeShRule(r, "allow"), undefined, `control: ${rest}`);
+            assert.equal(SHP.probeShRule({ ...r, breadth: { ...r.breadth, warnings: r.breadth.warnings.filter((w) => !mid(w)) } }, "allow")?.log.detail.probe, "flag", rest);
+        }
+    });
+});
 test("the programs probed are the rule's own, so a derivation that leaves one out is found", () => {
     const none = { values: [], prefixes: [], other: false };
     for (const [when, change] of [[GIT, { program: none }], ['(c) => ["git", "rm"].includes(c.argv[0])', { program: { ...none, values: ["git"] } }], ['(c) => c.program.path === "/usr/bin/git"', { programPath: none }]]) {
