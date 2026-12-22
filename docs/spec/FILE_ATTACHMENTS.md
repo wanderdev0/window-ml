@@ -557,7 +557,7 @@ The files a session holds, in one place, in the CALM view.
   then it is movable, resizable and tabbable like any other: the tab bar is its header and its close, and the layout
   (where it sits, the edge's size, a split) is remembered per device. Later calm panels (pinned messages, a canvas) are
   Dock panels too. A panel has a category, `kind: "user" | "dev"` (absent is `dev`), that decides only where its opener
-  lives (a user panel opens from the session, as Files does from its header button), whether the calm view offers that
+  lives (a user panel opens from the session, as Files does from its `⋮` menu), whether the calm view offers that
   opener (a user panel always; a dev panel as it does today) and the order of tabs in a shared group (user panels
   before dev ones, applied where a panel joins a group, never by re-sorting a stored layout). Moving, resizing and
   remembering do not read it.
@@ -575,7 +575,7 @@ The files a session holds, in one place, in the CALM view.
   the list and the grid it sets the folder. It only NAVIGATES: no row action is reachable by typing, a hidden folder
   completes with its mark and nothing of what is inside is read, and nothing outside the session's files completes or
   opens (a leading `/`, `~`, `\`, an empty segment, `.` and `..` are refused with the same message and send no listing).
-- **Getting rid of it.** Closed until opened, from a header button carrying the session's file count. It never opens
+- **Getting rid of it.** Closed until opened, from the Files row of the session's `⋮` menu, which carries the file count. It never opens
   itself: attaching a file moves the count, not the panel. Whether it is open is remembered per device (UI state,
   marked as such in the state registry), and a close button sits in its header.
 - **Narrow screens.** The Dock draws every open panel as ONE full-screen region over the whole page, with their tabs
@@ -1298,8 +1298,8 @@ RULED 2026-11-17 (Shane's idea, the details the coordinator's calls, in the coor
 #### The browser over a folder on disk (item 8's slice)
 
 PROPOSED (2026-12-21; the plan ruled by the coordinator the same day, its Q1 to Q8 and seven limits). BUILT the same
-day except the change hint ("As built", at the end of this section). It specs item 8's two halves, the listing and
-the change hint, plus thumbnails and previews of a file in such a folder.
+day, the change hint the day after ("As built", at the end of this section). It specs item 8's two halves, the listing
+and the change hint, plus thumbnails and previews of a file in such a folder.
 It adds no host call and changes no host protocol: every call below is in window-ml-host's PROTOCOL.md, "Mounts". The
 panel is the chat page's (#2599); this section is what the runtime asks the host for and what it answers the panel.
 
@@ -1365,10 +1365,17 @@ to the hiding rules (`src/background.ts:1897`). It is never sent at the end of a
 
 **The change hint** (limit 3):
 
-- At the end of an `ml.sh` call in a session that has listed a mount, the runtime sends that session one
-  `files-changed`, with no `dirs`: every open directory is listed again.
-- It is sent when any root the session has listed holds the call's cwd, or holds a path operand with `role: "write"`
-  (`pathArgs`, `src/shell/sh-call.ts`). It is sent once per call, whatever it changed.
+- At the end of an `ml.sh` call or a committed `ml.sh.put` in a session that has listed a mount, the runtime sends that
+  session one `files-changed`, with no `dirs`: every open directory is listed again.
+- It goes only to the session the call ran in. A session that never listed the root gets nothing, and neither does
+  another session that listed the same root: it sees the change at its next listing.
+- It is sent when any root the session has listed holds the call's cwd, the repository a git call acts in, a path
+  operand with `role: "write"` (`pathArgs`, `src/shell/sh-call.ts`), or the file the put landed. It is sent at most once
+  per session in 250 ms, after the window ends, whatever the calls changed.
+- Only a call that started sends it. One refused, never approved, or cancelled before its start sends nothing; one that
+  ran and failed, or was cancelled while running, sends it, since what it wrote before then is on disk.
+- The event is its type and its session on every route, a hub subscriber's included: no path, root token or program
+  name.
 - Why no `dirs`: they are shown paths of `files` only. A mount-qualified form is a session-contract change, left for
   a later slice. "No dirs" already means every open one, so an older client reads it correctly.
 - The named cost of item 8 stands. A change made outside an `ml.sh` call, or while no client is connected, is seen
@@ -1469,8 +1476,16 @@ the text above, this is what the code does:
   disconnect or an `unsub`), and the session's panel mounts are released then.
 - **The shelf half never reads a folder through the host.** A path in `files` with no `mount` is the shelf's, and no
   code path turns it into a host `mount`, `stat`, `list` or `fetch`.
-- **Not built: the change hint** ("The change hint", above). `PanelMounts.touches(hash, cwd, writePaths)` answers
-  whether a call reached a listed root, but no `ml.sh` call asks it yet, so a change is seen at the next listing.
+- **The change hint, as built.** `sw-shell-call.ts` reports the end of every call that started, however it ended: done,
+  killed, or the host gone mid-call; a detached call at its real end. `PanelMounts.touches` compares it with the roots
+  the session listed, and the session server sends `files-changed` with no `dirs`. It counts the call's cwd, the
+  repository a git call acts in (`git -C <dir>`, whose argument is a read), each `role: "write"` path, and the file an
+  `ml.sh.put` landed. A root counts from its listing until the panel is released, also after the mount cap let its
+  host mount go. A hint waits 250 ms and covers every call of the session that ends meanwhile, so a
+  script of many calls does not list the open folders once per call.
+- **Named cost of the hint.** A program with no manifest that writes by an absolute path outside its cwd sends no hint:
+  its arguments have no roles. The change is seen at the next listing. A worker restart forgets every listed root, and a
+  worker evicted while a hint waits out its 250 ms loses that hint: the change shows at the next listing.
 
 #### A `python_install` candidate worker
 
@@ -1731,7 +1746,7 @@ outside text) gains one line saying what the gesture does. Double-click is not u
 
 **What it does, by surface.**
 
-- The chat page: opens the files panel if closed (as its header button does: the panel still never opens by itself),
+- The chat page: opens the files panel if closed (as the session menu's Files row does: the panel still never opens by itself),
   moves it to the file's folder and selects the file's row, then shows the preview beside or under the row. The panel's
   location is lifted out of `FilesPanel`'s local state into a one-shot "go to" signal the panel consumes and answers
   with its existing `go`, so there is one reveal, not two.

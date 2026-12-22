@@ -7,7 +7,7 @@
 //
 // Listing is lazy: a directory is asked for (`files.list`, one page) when the person opens it, and dropped when they
 // close it, so a closed directory holds nothing and reopening it asks again. Whether the panel is open is remembered
-// per device and never moved by an attach: the header button's label and tip count it instead. The panel is a Dock panel (dock.tsx,
+// per device and never moved by an attach: the session menu's Files row counts it instead. The panel is a Dock panel (dock.tsx,
 // id "files"): the tab bar, the close and the resize are the dock's, the toggle between views goes into the bar at its right end, and
 // the list and the grid
 // show one folder (`cwd`) of the same open directories the tree shows, and a path bar (files-path.tsx) goes to a folder
@@ -263,7 +263,7 @@ export class FilesTree {
     }
 }
 
-/** How many files the header button says, and the words for it: with only `attached` known it never presents that as the
+/** How many files the session menu's Files row says, and the words for it: with only `attached` known it never presents that as the
  *  total, so the name says "attached". */
 export function filesLabel(count: { attached: number; agent?: number }): { n: number; text: string } {
     const n = count.agent == null ? count.attached : count.attached + count.agent;
@@ -271,30 +271,9 @@ export function filesLabel(count: { attached: number; agent?: number }): { n: nu
     return { n, text: count.agent == null ? `${n} attached ${noun(n)}` : `${n} ${noun(n)}` };
 }
 
-/** Whether {@link FilesButton} draws for a session: the runtime has given it a file count. The session pane reads the
- * same test to put `has-corner-files` on `.chat-main`, so the class and the button cannot disagree. */
+/** Whether the session menu offers its Files row: the runtime has given the session a file count (it answers `files.list` as unsupported, or has not answered yet, otherwise). */
 export function filesButtonShown(store: ChatStore, sessionKey: SessionKey): boolean {
     return !!store.filesCount.value.get(sessionKey);
-}
-
-/**
- * The header button: the files icon, opening and closing the panel; the session's file count is in its tip and label. Absent where the runtime
- * has not said (it answers `files.list` as unsupported, or has not answered yet).
- *
- * @group chat
- * @gallery none needs a ChatStore that has been told a count
- */
-export function FilesButton({ store, sessionKey }: { store: ChatStore; sessionKey: SessionKey }) {
-    if (!filesButtonShown(store, sessionKey)) return null;
-    const count = store.filesCount.value.get(sessionKey)!;
-    const { text } = filesLabel(count);
-    const on = filesOpen.value;
-    return (
-        <button class={`hbtn chat-files-btn${on ? " on" : ""}`} aria-label={text} aria-expanded={on} aria-pressed={on}
-            {...cursorTipPlain(text)} onClick={() => setFilesOpen(!on)}>
-            <IconFile />
-        </button>
-    );
 }
 
 /** One row of any file browser: the kind's icon (and a chevron for a folder), the name, the size, the time. `handle`: the
