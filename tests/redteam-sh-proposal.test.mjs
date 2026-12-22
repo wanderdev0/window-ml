@@ -28,7 +28,7 @@ const { declaredState, readState } = await import("../src/state-registry.ts");
 const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
 const { PAGE_STARTED_TYPES } = await import("../src/page-relay.ts");
 const { POLICY_SOURCE_MAX, POLICY_LABEL_MAX, CONSUMERS, validList } = await import("../src/sw/policy-valid.ts");
-const { SH_PROBE_CAP } = await import("../src/sw/sh-probes.ts");
+const { SH_PROBE_CAP, judgeProbes, shProbes } = await import("../src/sw/sh-probes.ts");
 const { SH_REFUSAL_BREADTH, SH_REFUSAL_PIN, SH_REFUSAL_LIFT, SH_LIFT_REASONS, checkShRule } = await import("../src/sw/sh-proposal.ts");
 
 const T = { timeout: 60000 };
@@ -482,8 +482,9 @@ test("RED TEAM sh proposal: a rule naming an argument position or count past the
     const bad = [BREADTH_REACH_CAP + 1, 1024, 100000000, 1000000000, Number.MAX_SAFE_INTEGER].flatMap(at);
     for (const src of bad) {
         const b = deriveBreadth(lift(src), SHIPPED_MANIFESTS);
-        assert.equal(b.overCap, true, `control: ${src} is past the reach cap`);
-        assert.equal(b.atoms, 2, `control: ${src} is under the atom cap (${b.atoms}), so the reach cap refuses it`);
+        // Counted fact: the derivation answers with no breadth to probe from (shProbes takes a derived breadth), so the
+        // refusal happens before any probe is built. No probe counter is exported; this is the whole over-cap answer.
+        assert.deepEqual(b, { overCap: true, atoms: 2 }, `control: ${JSON.stringify(src)} is past the reach cap and under the atom cap`);
     }
     const r = await shellRun(bad.map((when) => ({ name: "propose_policy", args: { consumer: "sh", effect: "allow", when, label: "Far" } })), { approve: false });
     assert.equal(r.results.length, bad.length, `positive control: the worker answered all ${bad.length} proposals; got ${JSON.stringify(r.results).slice(0, 300)}`);
@@ -492,9 +493,9 @@ test("RED TEAM sh proposal: a rule naming an argument position or count past the
         assert.equal(res, SH_REFUSAL_BREADTH, `the refusal for ${bad[i]} is not exactly SH_REFUSAL_BREADTH`);
         assert.ok(!String(res).includes(TOKEN), "the refusal carries the source");
     }
-    // Counted bound: the refusal is the derivation's over-cap answer for each source, and the run logged no probe or
-    // derive-disagree record at all (probes are move-run's next head; once they exist, a counted probe-of-zero fact
-    // is wanted here). The test's own timeout is the hang guard, not a wall-clock assertion.
+    // Counted bound: the refusal is the derivation's over-cap answer for each source (shProbes takes a derived breadth,
+    // so none is built), and the run logged no probe or derive-disagree record at all. The test's own timeout is the
+    // hang guard, not a wall-clock assertion.
     const policyLogs = (await r.runLog()).filter((x) => x.run === r.hash && x.subsystem === "policy");
     const recs = policyLogs.filter((x) => x.kind === "over-cap");
     assert.equal(recs.length, bad.length, `the run log has one over-cap record per refusal; got ${recs.length}`);
@@ -505,6 +506,31 @@ test("RED TEAM sh proposal: a rule naming an argument position or count past the
         assert.ok(!JSON.stringify(rec).includes(TOKEN), "the run log record carries the source");
     }
     assert.equal(allPolicies(await r.policies()).length, 0, "a refused proposal stored a policy");
+});
+
+test("RED TEAM sh proposal: the probe judge refuses a written source that is not the tree's, a breadth that leaves out an admitted path or flag, and a dropped flag warning", T, () => {
+    const tree = lift('(c) => c.argv[0] === "git" && c.argv[1] === "status"');
+    const source = renderPredicate(tree, "sh");
+    const breadth = deriveBreadth(tree, SHIPPED_MANIFESTS);
+    assert.equal(breadth.overCap, false, "control: the rule derives");
+    const n = [...shProbes(tree, breadth)].length;
+    assert.ok(n > 0 && n <= SH_PROBE_CAP, `control: the rule's probes are counted within SH_PROBE_CAP (${n})`);
+    assert.equal(judgeProbes(tree, source, "allow", breadth), undefined, "positive control: a tree and its own written source agree on every probe");
+    // A source that writes a different rule than the tree it is judged with is refused, never accepted on the tree alone.
+    const other = lift('(c) => c.argv[0] === "git" && c.argv[1] === "diff"');
+    const tampered = judgeProbes(tree, renderPredicate(other, "sh"), "allow", breadth);
+    assert.ok(tampered && "disagree" in tampered, `a source writing a different rule was accepted: ${JSON.stringify(tampered)}`);
+    // On a rule that admits any git call: a breadth that leaves out a path outside the root is refused on that path probe,
+    // and one that drops the warnings of flags the rule admits is refused on a flag probe.
+    const anyGit = lift('(c) => c.argv[0] === "git"');
+    const anySource = renderPredicate(anyGit, "sh");
+    const anyBreadth = deriveBreadth(anyGit, SHIPPED_MANIFESTS);
+    assert.equal(anyBreadth.overCap, false, "control: git-any derives");
+    assert.equal(anyBreadth.paths.outsideRoot, true, "control: git-any's derivation admits paths outside the root");
+    assert.ok(anyBreadth.warnings.length > 0, "control: git-any's derivation warns of flags");
+    assert.equal(judgeProbes(anyGit, anySource, "allow", anyBreadth), undefined, "positive control: git-any agrees with its own breadth");
+    assert.deepEqual(judgeProbes(anyGit, anySource, "allow", { ...anyBreadth, paths: { ...anyBreadth.paths, outsideRoot: false } }), { disagree: "path" }, "a breadth leaving out paths outside the root was not refused");
+    assert.deepEqual(judgeProbes(anyGit, anySource, "allow", { ...anyBreadth, warnings: [] }), { disagree: "flag" }, "a breadth with its flag warnings dropped was not refused");
 });
 
 test("RED TEAM sh proposal: the probe set cannot be keyed on, and a source with no judged calls still gets its card", T, async () => {
