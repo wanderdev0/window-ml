@@ -352,7 +352,7 @@ test("ALIAS: a tool that made no output answers `unknown handle` with the name a
 
 // --- the bound: a value longer than the copy an embed draws against is refused at compile ---
 
-test("BOUND: compile_view's held values refuse a text longer than UI_OUT_CAP with the one sentence; at UI_OUT_CAP it compiles", async () => {
+test("BOUND: a run's held values, for compile_view and ml.view.compile alike, refuse a text longer than UI_OUT_CAP with the one sentence; at UI_OUT_CAP it compiles", async () => {
     const pad = (n) => { const base = JSON.stringify({ a: { b: "" } }); return JSON.stringify({ a: { b: "x".repeat(n - base.length) } }); };
     const atCap = ptr(1, { out: "{}", full: pad(UI_OUT_CAP) });
     const over = ptr(2, { out: "{}", full: pad(UI_OUT_CAP + 1) });
@@ -367,11 +367,13 @@ test("BOUND: compile_view's held values refuse a text longer than UI_OUT_CAP wit
     const stored = ptr(3, { value: "v:big" });
     const s = await resolveHandle(h(stored), bounded([stored], { "v:big": pad(UI_OUT_CAP + 1) }));
     assert.equal(s.error, viewTooLong(h(stored)));
-    // heldValues sets the bound for the tool's form only; ml.view.compile's held values (no flag) compile the same value.
+    // heldValues sets the bound for both forms: compile_view's (with the flag) and ml.view.compile's (without it).
     const store = new TokenStore();
     store.note(over);
-    assert.equal(heldValues(store, async () => "", NO_FORMS, true).bounded, true);
-    assert.ok(compiled(await compileView(T("{data.a.b}"), h(over), MINT, heldValues(store, async () => "", NO_FORMS))), "unbounded without the flag");
+    for (const forTool of [true, undefined]) {
+        const c = await viewCallFor({ runHash: RUN, seq: 9 }, heldValues(store, async () => "", NO_FORMS, forTool))(T("{data.a.b}"), h(over));
+        assert.deepEqual(c.errors.map((e) => e.text), [viewTooLong(h(over))], `forTool ${forTool}`);
+    }
 });
 
 test("BOUND: the sentence's figure is UI_OUT_CAP's, written in plain digits, and carries no run of two spaces", () => {
