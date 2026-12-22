@@ -3,9 +3,10 @@
 **Status: being built, on Shane's word (2026-12-22), in slices.** Built: SELECTION and the click model, which are
 selecting rows, a double click to open, the count and clear button in the path bar's row, the right-click menu (Hide
 for several rows at once when every one offers it) and the arrow, Enter and Escape keys (`files-selection.ts`,
-`files-pointer.tsx`); and the commands `files.delete` and `files.rename` under `agent/`, with the live run's line.
-Nothing in the panel sends either command yet: Rename, Move, Download, Delete, F2, the Delete key and dropping rows are
-not built. Proposed: the rest, `files.read` included. This is
+`files-pointer.tsx`); the commands `files.delete` and `files.rename` under `agent/`, with the live run's line; and
+`files.read` with the client's whole-file read (`src/chat/file-download.ts`). Nothing in the panel sends any of the
+three commands yet: Rename, Move, Download, Delete, F2, the Delete key and dropping rows are not built. Proposed: the
+rest. This is
 the slice that [`FILE_ATTACHMENTS.md`](FILE_ATTACHMENTS.md) names in "The person deletes or moves a file" and "The files
 panel and a storage page": delete, rename, move and download from the files panel, on the `/files/` shelf. The panel
 itself, its listing (`files.list`) and its one menu item today (Hide or Show, `policy.files`) are that spec's, as built.
@@ -88,10 +89,15 @@ Three session-contract commands (`SESSION_CONTRACT.md`, "Commands"), answered by
   exist. One `rename` op, so no bytes are copied, whatever the file's size. The op carries `noReplace`, asked inside the
   store's transaction, so a file or folder that appears at `to` a moment before the commit still refuses it. The option is
   off for every other caller: `ml.fs` and Python replace a file or an empty folder, as before.
-- `files.read { session, path, offset, length }`: a range of a file's bytes for Download, at most 512 KiB a call (the
-  shelf's chunk size), base64 in the answer. The page reads the file range by range and writes each to the save target
-  (`showSaveFilePicker`'s stream where the platform has it; else it assembles one Blob, which holds the file once in the
-  page's memory, a stated limit for a file near the quota).
+- `files.read { session, path, offset, length, version? }`: a range of a file's bytes for Download, at most 512 KiB a call
+  (the shelf's chunk size), base64 in the answer beside the file's `size` and `version`. The page reads the file range by
+  range, each once and in order, and sends back the `version` the range before answered: a file replaced in between is
+  a `conflict`, so a download is never half the old file and half the new. `version` is opaque. For a file under
+  `attached/`, whose bytes never change under one handle, it is a fixed word, never the stored hash: that is the hash of
+  the real bytes, by which a guess at a value the mask hides could be checked.
+- The page keeps each range as a Blob, which the browser holds outside the page's memory, and saves the whole through the
+  platform's `saveFile` with no picker, as plain bytes whatever the file is. The saved name is the shown name, with each
+  character a new name may not hold ("A new name") as `_`.
 
 The names are proposals for the coordinator; `files.preview` stays the ml-fs lane's and is not reused for Download,
 since it answers text up to a cap and Download needs every byte.
