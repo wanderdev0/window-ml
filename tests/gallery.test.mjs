@@ -167,6 +167,28 @@ test("the theme toggle drives the code theme too: dark code blocks under dark, l
     } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+// A `<code>` with no family of its own takes the BROWSER's `monospace`, which is another face than the panel's code font
+// (the UA stylesheet names it on code/pre/kbd/samp, so inheriting from a mono `<pre>` does not reach the `<code>` in
+// it). Only a real browser applies that stylesheet, so this is measured on drawn components: a highlighted block, and
+// inline code in three kinds of prose.
+test("no code, pre, kbd or samp in a component is left in the browser's own monospace", { skip: !HAVE_BROWSER && "no Playwright Chromium here (the gallery CI job runs it)" }, () => {
+    const ids = ["ToolStep", "LocalBackup", "LibraryRow", "GrantCard"];
+    // The component's own tile, or what it drew outside the gallery's markup (a dialog is portalled to the body). The
+    // gallery's own prose around the tiles has `<code>` too, and is not what is checked here.
+    const expr = "[...document.querySelectorAll('code, pre, kbd, samp')].filter((e) => e.textContent.trim()"
+        + " && (e.closest('.gl-frame') || !e.closest('[class^=\"gl-\"], [class*=\" gl-\"]')))"
+        + ".map((e) => [e.parentElement.className + ' > ' + e.tagName.toLowerCase() + '.' + e.className, getComputedStyle(e).fontFamily])";
+    const r = execFileSync("node", ["scripts/gallery.mjs", "shot", ...ids, "--eval", expr], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 180_000 });
+    const perId = [...r.matchAll(/^eval: (.*)$/gm)].map((m) => JSON.parse(m[1]));
+    assert.strictEqual(perId.length, ids.length, r);
+    const bare = [];
+    perId.forEach((found, i) => {
+        assert.ok(found.length, `${ids[i]} drew no code element, so it checks nothing`);
+        for (const [where, family] of found) if (family === "monospace") bare.push(`${ids[i]}: ${where}`);
+    });
+    assert.deepStrictEqual([...new Set(bare)], []);
+});
+
 test("shot fails when a custom entry draws something other than its props ask for (the stage's ready contract)", { skip: !HAVE_BROWSER && "no Playwright Chromium here (the gallery CI job runs it)" }, () => {
     const dir = mkdtempSync(path.join(tmpdir(), "gallery-mismatch-"));
     try {
