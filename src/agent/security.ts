@@ -44,9 +44,9 @@ export const suspiciousChars = (str: string): { index: number; code: string; nam
 export const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Co}]/gu;
 
 /** The characters an approval surface shows as a marker: every one of {@link INVISIBLE}, the control characters but the line
- *  feed and the tab (C0, DEL, C1), and the line and paragraph separators. The ONE class both written forms and the warning
+ *  feed and the tab (C0, DEL, C1), the line and paragraph separators, and half of a surrogate pair on its own. The ONE class both written forms and the warning
  *  read. `INVISIBLE` stays its own: it decides what a path, a tool id or a package card strips. */
-const MARKED = `[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]|${INVISIBLE.source}`;
+const MARKED = `[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029\\p{Cs}]|${INVISIBLE.source}`;
 const MARKED_TEXT = new RegExp(MARKED, "gu");
 const MARKED_LINE = new RegExp(`[\\n\\t]|${MARKED}`, "gu");
 
@@ -123,13 +123,14 @@ function markedName(c: string): string {
 
 /**
  * Generate a warning banner for the approval prompt when any key or string of the args, at any depth, holds a character an
- * approval surface marks ({@link visibleControls}).
+ * approval surface marks ({@link visibleControls}). Not the two selectors that pick an emoji's text or picture form: they are
+ * marked where they are drawn, but nearly every emoji carries one, and a warning on each would be read by nobody.
  *
  * @param {Object} args The arguments object to check.
  * @returns {string} Warning banner if suspicious chars found, empty string otherwise.
  */
 export const suspiciousArgsWarning = (args: unknown): string => {
-    const found = stringsIn(args).flatMap((s) => s.match(MARKED_TEXT) ?? []);
+    const found = stringsIn(args).flatMap((s) => s.match(MARKED_TEXT) ?? []).filter((c) => c !== "\uFE0E" && c !== "\uFE0F");
     if (!found.length) return "";
     const names = [...new Set(found.map(markedName))].slice(0, 4).join(", ");
     return `⚠ WARNING: ${found.length} hidden/suspicious character(s) — ${names} ` +

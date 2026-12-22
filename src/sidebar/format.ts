@@ -44,7 +44,7 @@ export const fullStamp = (ts?: number): string =>
     new Date(ts || Date.now()).toLocaleString(undefined,
         { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 /** Cut to n characters with an ellipsis. */
-export const truncate = (s: string, n: number): string => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+export const truncate = (s: string, n: number): string => (s.length > n ? s.slice(0, n - 1).replace(/[\ud800-\udbff]$/, "") + "…" : s);
 // One-line preview for a collapsed assistant reply: first non-empty line,
 // truncated. `more` marks that content is hidden (so we show a trailing …).
 export function collapsedPreview(s: string): { text: string; more: boolean } {
