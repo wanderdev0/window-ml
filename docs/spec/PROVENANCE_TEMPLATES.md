@@ -1044,8 +1044,9 @@ or `![caption](@tool:<id> | view:<name>)`.
 - A name resolves only within its own session, and never to a view of another session or run host.
 - A name is a handle and nothing more. It is on the step's record beside the id (`ViewRecord.name`), the id is not minted
   from it, and a record found by name passes the same id check as one found by id. A cell can compute a name from page
-  text, so it is drawn as text only, and a name the secret scrub would change leaves the view unrecorded, as a template
-  does.
+  text, so it is drawn as text only, and a name the secret scrub would change, written or cleaned, is not kept: no form
+  of it is in the compile's answer, the record or an export, outside the call's own arguments (a stated limit of the
+  scrub for every tool), and the view is unrecorded, as for such a template.
 
 ### Compile versus fallback
 

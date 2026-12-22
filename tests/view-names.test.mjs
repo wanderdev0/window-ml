@@ -21,6 +21,8 @@ const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
 const { serializeSession } = await import("../src/sidebar/export/export.ts");
 const { compileViewTool } = await import("../src/tools/compile-view-tool.ts");
 const { TOOL_DETAILS } = await import("../src/tools/tool-details.ts");
+const { ShowWork } = await import("../src/sidebar/card/card-showwork.tsx");
+const { cardShowWorkHash } = await import("../src/sidebar/store.ts");
 const { AgentRunView } = await import("../src/sidebar/transcript/agent-detail.tsx");
 
 const T = { timeout: 60000 };
@@ -64,13 +66,13 @@ test("no model-read string about names has two spaces in a row, and each example
 const DATA = "https://data.example/v.json";
 const TPL_A = "({ data }) => <Text>{data.a}</Text>", TPL_B = "({ data }) => <Text>{data.b}</Text>";
 /** Compile through the tool or through a cell's code: `[template, name][]`, one step each; the answers and the steps. */
-async function compiles(path, how, list, value = { a: "ALPHA", b: "BETA", evil: "](@view:x) DEADBEE" }) {
+async function compiles(path, how, list, value = { a: "ALPHA", b: "BETA", evil: "](@view:x) DEADBEE" }, opts = {}) {
     const steps = [];
     const r = await runOn(how, list.map(([tpl, name, js]) => (path === "tool"
         ? { name: "compile_view", args: (id) => ({ template: tpl, tokens: [`@tool:${id}`], ...(name === undefined ? {} : { name }) }) }
         : { name: "exec", args: (id) => ({ js: js ? js(tpl, id) : `return JSON.stringify(await ml.view.compile(${JSON.stringify(tpl)}, "@tool:${id}"${name === undefined ? "" : `, { name: ${JSON.stringify(name)} }`}))` }) })), {
         fetches: [{ url: DATA, token: "v" }], bodies: { [DATA]: JSON.stringify(value) }, types: { [DATA]: "application/json" },
-        onStep: (_bg, e) => { if ((e.tool === "exec" || e.tool === "compile_view") && e.result !== undefined) steps.push(e); },
+        onBg: opts.onBg, onStep: (_bg, e) => { if ((e.tool === "exec" || e.tool === "compile_view") && e.result !== undefined) steps.push(e); },
     });
     return { results: r.results.map((t) => t.split("\n\n(Ran in an isolated world")[0]), steps, hash: r.hash };
 }
@@ -116,11 +118,42 @@ test("a name a cell builds from page text keeps only a name's characters; a gett
         [TPL_A, "", call("{ get name() { ran++; return 'x'; } }")],
         [TPL_A, "", call("{ name: { toString() { ran++; return 'x'; } } }")],
         [TPL_A, "", call("'hotels'")],
+        [TPL_A, "", call("{ name: 2026 }")],
     ]);
     const got = results.map((r) => JSON.parse(r));
-    assert.deepEqual(got, [{ ran: 0, name: "viewx-deadbee" }, { ran: 0, errors: [VIEW_NAME_IS_ID] }, { ran: 0, errors: [VIEW_NAME_EMPTY] }, { ran: 0, errors: [VIEW_NAME_EMPTY] }, { ran: 0 }]);
+    assert.deepEqual(got, [{ ran: 0, name: "viewx-deadbee" }, { ran: 0, errors: [VIEW_NAME_IS_ID] }, { ran: 0, errors: [VIEW_NAME_EMPTY] }, { ran: 0, errors: [VIEW_NAME_EMPTY] }, { ran: 0 }, { ran: 0, name: "2026" }]);
     assert.equal(steps[0].views[0].name, "viewx-deadbee");
+    assert.equal(steps[5].views[0].name, "2026");
 });
+
+// --- a name that holds a registered value ---
+
+/** Made-up registered values, each with the name a call writes. Cleaning alters the first three into text the registry does not know; the last is one only once cleaned. */
+const HELD = [
+    ["its case", "Orchid-Lantern-4471", "Orchid-Lantern-4471"],
+    ["a dropped character", "orchid.meridian.4471", "orchid.meridian.4471"],
+    ["the cut", `quartz-${"lantern-meridian-".repeat(4)}4471`, `quartz-${"lantern-meridian-".repeat(4)}4471`],
+    ["registered as cleaned", "velvet-harbor-4471", "Velvet Harbor 4471"],
+];
+for (const [path, how] of [["tool", "userScripts"], ["function", "userScripts"], ["function", "cdp"]]) {
+    test(`${path} on ${how}: a name the scrub would change, written or cleaned, is in no answer, record or export, and its view is unrecorded`, T, async () => {
+        const js = (written) => (tpl, id) => `const r = await ml.view.compile(${JSON.stringify(tpl)}, "@tool:${id}", { name: ${JSON.stringify(written.slice(0, 5))} + ${JSON.stringify(written.slice(5))} }); return JSON.stringify({ named: "name" in r, compiled: !!r.view, all: r });`;
+        const { results, steps, hash } = await compiles(path, how, [...HELD.map(([, , written]) => [TPL_A, written, js(written)]), [TPL_A, "plain", js("plain")]], undefined,
+            { onBg: (bg) => bg.setLocal({ ml_secret_registry: HELD.map(([, value], k) => ({ name: `r${k}`, value })) }) });
+        // The call's own arguments are kept as the model wrote them, for every tool (SECRET_HANDLES.md, the stated limits).
+        const s = { ...session(), hash, steps: steps.map(({ arguments: _a, renderIn: _r, ...st }) => ({ ...st, arguments: {} })) };
+        const exports = [JSON.stringify(sessionToJson(s)), serializeSession(s).md];
+        for (const [i, [why, , written]] of HELD.entries()) {
+            const clean = cleanViewName(written);
+            assert.match(results[i], path === "tool" ? /^compiled @view:/ : /"compiled":true/, `${why}: the view still compiles`);
+            if (path === "tool") assert.doesNotMatch(results[i], /^name /m, why); else assert.equal(JSON.parse(results[i]).named, false, why);
+            assert.ok(!results[i].includes(clean), `${why}: the answer`);
+            assert.equal(steps[i].views, undefined, `${why}: the record`);
+            for (const e of exports) assert.ok(!e.includes(clean), `${why}: an export`);
+        }
+        assert.equal(steps[HELD.length].views[0].name, "plain", "positive control: a name with no registered value is kept");
+    });
+}
 
 // --- the grammar: a name where an id may stand ---
 
@@ -188,6 +221,30 @@ test("a name used again: the earlier message keeps its view and the later one dr
     assert.deepEqual(await drawn(session(false)), ["ALPHA"], "the follow-up has compiled under the name and has not answered");
 });
 
+test("a name used again over another output: the earlier message draws its own view over its own output", async () => {
+    const s = session(), OUT2 = toolToken(RUN, 4);
+    const other = { a: "GAMMA", b: "DELTA" };
+    s.steps.splice(2, 0, { step: 3, seq: 4, tool: "fetch_url", token: OUT2, result: JSON.stringify(other), viewCopy: JSON.stringify(other) });
+    const handle = `@tool:${OUT2}`;
+    s.steps[3].views = [{ view: viewId({ runHash: RUN, seq: 3, n: 0 }, TPL_A, handle), template: TPL_A, handle, n: 0, name: "hotels" }];
+    assert.deepEqual(await drawn(s), ["ALPHA", "GAMMA"]);
+});
+
+test("the card's Show work: an earlier task's answer keeps the view its name meant then", async () => {
+    const s = session();
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    cardShowWorkHash.value = s.hash;
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    try {
+        render(h(ShowWork, { run: s }), root); await tick();
+        root.querySelector(".run-block-head").click(); await tick();   // the earlier task's block, collapsed at first
+        root.querySelector(".acard-ans .astep-head").click(); await tick();
+        const got = [...root.querySelectorAll(".acard-ans .view-drawn .view-v")].map((e) => e.textContent);
+        assert.deepEqual(got, ["ALPHA"]);
+    } finally { cardShowWorkHash.value = ""; render(null, root); root.remove(); }
+});
+
 test("both exports carry the echo line and each record's name, and the Markdown export resolves a name by the message it is in", () => {
     const s = session();
     const j = JSON.parse(JSON.stringify(sessionToJson(s))).session;
@@ -207,6 +264,8 @@ test("a name resolves in its own session only, through the id check: another run
     assert.equal(findViewRecord(own, "deadbeef", "hotels"), null, "the same steps under another session's hash");
     assert.equal(findViewRecord([{ step: 1, seq: 1, views: [{ ...rec(1, TPL_A, "hotels"), template: TPL_B }] }], RUN, "hotels"), null, "a record that does not mint its id");
     assert.equal(findViewRecord(own, RUN, "hotel"), null, "no fuzzy match");
+    const two = [0, 1].map((n) => ({ view: viewId({ runHash: RUN, seq: 1, n }, TPL_A, `@tool:${OUT}`), template: TPL_A, handle: `@tool:${OUT}`, n, name: "hotels" }));
+    for (const views of [two, [...two].reverse()]) assert.equal(findViewRecord([{ step: 1, seq: 1, views }], RUN, "hotels").n, 1, "two views of one name on one step: the later call's");
     assert.equal(findViewRecord([{ step: 1, seq: 1, views: [{ ...rec(1, TPL_A), name: "deadbee" }] }], RUN, "deadbee"), null, "an id's form is never looked up as a name");
     assert.equal(findViewRecord([{ step: 1, seq: 1, views: [{ ...rec(1, TPL_A), name: { toString: () => "hotels" } }] }], RUN, "hotels"), null, "a record's name that is no text");
 });
