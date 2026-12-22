@@ -1,6 +1,7 @@
 // files-manage.ts — the fixed sentences and answer shapes of the person's file commands, `files.delete` and `files.rename` (docs/spec/FILE_MANAGE.md).
 
 import { isFilePath } from "./mount-path";
+import { NEW_NAME_SENTENCE } from "./new-name";
 
 /** Every refusal `files.delete` and `files.rename` may carry: fixed text, never a path, a name or a reader's own words. */
 export const MANAGE_SENTENCE = {
@@ -13,6 +14,8 @@ export const MANAGE_SENTENCE = {
     noFolder: "no such folder in this session's files",
     inside: "a folder cannot be moved into itself",
     hidden: "Show this file before you rename it: the rule that hides it would not follow the new name.",
+    /** a new name with a character no new name may hold (new-name.ts); the model's own calls carry the same words */
+    name: NEW_NAME_SENTENCE,
     reserved: "That name is reserved.",
     shared: "That name could be read as another file's.",
     changed: "the files changed while this ran; nothing was changed by it",

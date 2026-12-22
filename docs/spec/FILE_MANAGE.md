@@ -117,6 +117,25 @@ hidden file would come out shown. Hence:
 - Download of a hidden file is not offered, and `files.read` on one is refused (the browser never reads a hidden
   file's bytes, FILE_ATTACHMENTS.md, "The file browser shows the mounts", item 3).
 - A reserved or ambiguous target name is refused as `ml.fs` refuses it, with the same rules.
+- A new name with a control or direction character is refused ("A new name").
+
+**A new name.** A name set under `/files/agent/` may not hold a control character (C0, DEL, C1), U+2028, U+2029, or a
+direction embedding, override or isolate (U+202A to U+202E, U+2066 to U+2069): a name with one can be drawn as another
+name, or as two lines. The set is one constant, `NEW_NAME_REFUSED` (`src/session/new-name.ts`). The zero-width joiner and
+non-joiner, U+200E, U+200F and the variation selectors are allowed, since scripts and emoji need them; the panel's marking
+shows those.
+
+- It holds for every caller alike, asked in the reader's write path: `files.rename`, and `ml.fs` and Python creating a
+  file or folder, copying onto a new name, or renaming to one. A refusal is EINVAL and changes nothing.
+- Every segment of the path that is not stored yet is a new name. A segment already stored is not: an older folder with
+  such a name still takes a cleanly named file. A path something is stored at sets no name, so an older file is still
+  written, read, listed, deleted, and renamed to a clean name.
+- A move keeps the file's name but sets it at a new path, so an older file with such a name is renamed before it is moved.
+  What is under a renamed folder keeps its names.
+- Names under `attached/` are stored as they came: nothing there is refused or rewritten.
+- The refusal is one fixed sentence with no name in it (`NEW_NAME_SENTENCE`): `a new file or folder name cannot hold a
+  control character, a line separator or a text-direction character`. `ml.fs` throws it as `EINVAL: <sentence>, <syscall>`.
+  In Python it is `OSError` with errno 22 and the interpreter's own text, `Invalid argument`.
 
 **Which bytes a Download carries.** The bytes the panel's content view would show, which are the store's bytes for a
 shown file and the masked copy for a masked file (each registered value replaced by its fake, SECRET_HANDLES.md, ruling
@@ -292,10 +311,13 @@ Every string a person reads, as literals for the coordinator (`<name>`, `<n>` an
   folder. It can't be undone.`); with hidden files, a second line
   `<n> of them are hidden from the model.` (`1 of them is hidden from the model.`); buttons `Delete` and `Cancel`.
 - Move dialog: title `Move <name>`; field label `Folder`; buttons `Move` and `Cancel`.
+- Under the rename field, only while its text holds a control, direction or invisible character, the name with each such
+  character marked, by the marking the approval surfaces use. A text field cannot draw the marks itself. No words of its own.
 - Refusals, shown under the row or in the dialog:
   - `A file named <name> is already in <folder>.`
   - `There is no folder <folder> in this session's files.`
   - `Show this file before you rename it: the rule that hides it would not follow the new name.`
+  - `A new file or folder name cannot hold a control character, a line separator or a text-direction character.`
   - `That name is reserved.` and `That name could be read as another file's.`
   - `This file was changed while you were renaming it. Try again.` (a commit that lost a race)
   - `The session's files could not be changed.` (the store failed)

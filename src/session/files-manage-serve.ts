@@ -40,7 +40,7 @@ function refusal(e: unknown, missing: "source" | "folder"): { fail: ManageFail; 
     switch (code) {
         case "ENOENT": case "ENOTDIR": return refuse("not-found", missing === "source" ? MANAGE_SENTENCE.missing : MANAGE_SENTENCE.noFolder);
         case "EEXIST": return refuse("conflict", MANAGE_SENTENCE.taken);
-        case "EINVAL": return refuse("invalid", MANAGE_SENTENCE.inside);
+        case "EINVAL": return refuse("invalid", why === "name" ? MANAGE_SENTENCE.name : MANAGE_SENTENCE.inside);
         case "EAGAIN": return refuse("conflict", MANAGE_SENTENCE.changed);
         case "EROFS": return refuse("invalid", MANAGE_SENTENCE.path);
         case "EACCES": return why === "reserved" ? refuse("invalid", MANAGE_SENTENCE.reserved)

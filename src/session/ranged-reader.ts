@@ -7,6 +7,7 @@ import { holdsShownMarker } from "../secret-scrub";
 import { FILES_CHUNK, type DirPage, type FileStat, type FilesChannel, type FsError, type FsSpace, type Txn, type WriteFlags, quotedPath } from "../python/files-reader";
 import { AgentFilesError, BEFORE_CELL_MAX, BEFORE_FILE_MAX, type AgentOp, type CellSide, type CellTouched, type LostWrite } from "./agent-files";
 import { cellEdits, type EditInput, type EditSide } from "./cell-edits";
+import { holdsRefusedChar, NEW_NAME_SENTENCE } from "./new-name";
 import { fsError, VNode, AgentStore, FilesSource, Volume, filesVolume } from "./files-volume";
 import { Writer, absolute, TxnState, pendingDir, noSpace, overwrite, zeros, isBrowserFull, browserFull } from "./files-txn";
 
@@ -391,6 +392,20 @@ export class RangedReader {
             if (await isHidden(s, p)) throw hiddenRefusal(syscall, given);
             return { path: p, given, node };
         };
+        /**
+         * Refuse a path that would set a new name holding a character no new name may (new-name.ts): every segment that
+         * is not stored yet is a new name, so an older folder with such a name still takes a clean one under it.
+         * @param at what {@link writable} answered; a path something is stored at sets no name
+         */
+        const nameable = async <A extends { path: string; node: VNode | null }>(s: string, at: A, syscall: string): Promise<A> => {
+            if (at.node || !holdsRefusedChar(at.path)) return at;
+            const segs = at.path.split("/");
+            for (const [i, seg] of segs.entries()) {
+                if (!holdsRefusedChar(seg) || await resolve(s, segs.slice(0, i + 1).join("/"), syscall)) continue;
+                throw { ...fsError("EINVAL", syscall, undefined, `EINVAL: ${NEW_NAME_SENTENCE}`), why: "name" } satisfies FsError;
+            }
+            return at;
+        };
         const stateOf = (s: string, t: unknown, syscall: string): TxnState => {
             const id = txnOf(s, t, syscall);
             let st = txs.get(id);
@@ -441,6 +456,7 @@ export class RangedReader {
             if (n && flags === "x") throw fsError("EEXIST", syscall, given);
             if (!n) {
                 if (flags === "r+") throw fsError("ENOENT", syscall, given);
+                await nameable(s, { path: p, node: n }, syscall);
                 // A folder this transaction made counts: its commit applies the mkdir before the file.
                 const parent = p.slice(0, p.lastIndexOf("/"));
                 const made = pendingDir(st.items, rel(parent));
@@ -660,7 +676,7 @@ export class RangedReader {
                 wfds.delete(wfd as number);
             }),
             rename: (from, to, txn, opts) => change("rename", txn, async (s) => {
-                const a = await writable(s, from, "rename"), b = await writable(s, to, "rename");
+                const a = await writable(s, from, "rename"), b = await nameable(s, await writable(s, to, "rename"), "rename");
                 if (a.node?.kind === "dir" && a.path !== b.path && await movesHidden(s, rel(a.path), rel(b.path))) throw movedHiddenRefusal("rename", a.given);
                 return named({ op: "rename", from: rel(a.path), to: rel(b.path), ...(opts?.noReplace ? { noReplace: true as const } : {}) }, a, b);
             }),
@@ -668,7 +684,7 @@ export class RangedReader {
             mkdir: (path, txn) => change("mkdir", txn, async (s) => {
                 const p = canonical(path, "mkdir");
                 if (p === "agent") throw fsError("EEXIST", "mkdir", p);
-                const a = await writable(s, p, "mkdir");
+                const a = await nameable(s, await writable(s, p, "mkdir"), "mkdir");
                 return named({ op: "mkdir", path: rel(a.path) }, a);
             }),
             rmdir: (path, txn) => change("rmdir", txn, async (s) => { const a = await writable(s, path, "rmdir"); return named({ op: "rmdir", path: rel(a.path) }, a); }),
