@@ -272,7 +272,7 @@ test("for every reason the lifter returns, refusal 1 carries no identifier, stri
     const REWORDED = { "a call the fragment does not have": "a call the rule language does not have", "has of an operation or kind outside the algebra": "has of an operation or kind the rule language does not know" };
     for (const w of fixed) assert.equal(SHP.liftWhy(w), REWORDED[w] ?? w, `a fixed reason is listed: ${w}`);
     for (const r of SHP.SH_LIFT_REASONS) assert.ok(!/fragment|algebra/.test(r), `listed: ${r}`);
-    assert.equal(SHP.SH_LIFT_REASONS.length, 46);
+    assert.equal(SHP.SH_LIFT_REASONS.length, 47);
     // Every reason it builds from the source is mapped to a listed one whatever it quotes: each site's text with a token.
     const built = [...lifter.matchAll(/\bno\(`((?:[^`\\]|\\.)*)`\)/g)].map((m) => m[1]);
     assert.ok(built.length >= 12, `control: the lifter's built reasons were read (${built.length})`);
@@ -750,7 +750,7 @@ test("every dimension is always present, in a fixed order, so two cards compare 
 
 test("the model's own text of a rule is drawn only as its arguments: labelled as what the model sent, outside the card's derived block", WK_T, async () => {
     const { agentStart, agentStep } = wkRequire("./sidebar-helpers");
-    const when = '/* MODEL_TEXT */ (c) => c.argv[0] === "git"', r = SHP.checkShRule(when);
+    const when = '/* MODEL_TEXT\u202e\u200b */ (c) => c.argv[0] === "git"', r = SHP.checkShRule(when);
     const renderIn = CARD.proposalRender([{ consumer: "sh", effect: "allow", source: r.source, label: "Run git", sh: r }], (q) => CARD.shCardNote(q, { calls: [], whole: true, dropped: false }));
     try {
         const w = await loadSidebarWorld();
@@ -768,6 +768,12 @@ test("the model's own text of a rule is drawn only as its arguments: labelled as
         const holders = () => [...w.shadow.querySelectorAll("*")].filter((e) => !/^(STYLE|SCRIPT)$/.test(e.tagName) && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.includes("MODEL_TEXT")));
         const preview = io.querySelector(":scope > summary.io-label");
         assert.match(preview.textContent, /^In: /);
+        // A hidden character of the model's text is drawn as a marker in an element of its own, in the preview and the raw view alike.
+        const marked = (el, where) => {
+            assert.ok(!/[\u202e\u200b]/.test(el.textContent), `${where} draws a hidden character raw`);
+            assert.deepEqual([...el.querySelectorAll(".ctl-mark")].map((m) => m.textContent), ["\\u202e", "\\u200b"], where);
+        };
+        marked(preview, "the preview");
         assert.ok(holders().length > 0 && holders().every((e) => preview.contains(e)), holders().map((e) => e.outerHTML.slice(0, 120)).join("\n"));
         const SENT = "What the model sent. This is not the rule you are approving.";
         assert.ok(!io.textContent.includes(SENT), "the derived view does not carry the raw view's line");
@@ -777,6 +783,7 @@ test("the model's own text of a rule is drawn only as its arguments: labelled as
         await w.tick();
         const view = io.querySelector(".io-raw");
         assert.ok(view?.textContent.includes("MODEL_TEXT"), "the raw view shows it");
+        marked(view, "the raw view");
         assert.equal(view.previousElementSibling?.textContent, SENT, "the line stands directly above the raw view, visible without a hover");
         assert.equal(io.querySelector(".rp-note"), null, "the raw view stands in the derived block's place, never beside or inside it");
         assert.ok(holders().every((e) => preview.contains(e) || view.contains(e)));

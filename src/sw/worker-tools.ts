@@ -688,7 +688,8 @@ export function buildWorkerTools(runId: string, tabId: number, tabUrl: () => str
     if (!wanted.length) return [];
     const ctx: RunCtx = runs.get(runId) ?? newRunCtx(runId, tabId, tabUrl, false);
     // State made earlier (by ensureRunState, for a verify) learns the run's tools here.
-    ctx.tabId = tabId; ctx.tabUrl = tabUrl; ctx.python = names.includes("python_exec"); ctx.shell = shell;
+    ctx.tabId = tabId; ctx.tabUrl = tabUrl; ctx.python = names.includes("python_exec");
+    ctx.shell = shell;
     if (media) ctx.media = media;
     runs.set(runId, ctx);
     return makeWorkerTools(runId, ctx, wanted);
