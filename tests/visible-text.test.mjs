@@ -261,18 +261,54 @@ test("a site's reason for asking is stored with the class written out as text, s
 // --- the warning reads keys and nested values ---
 
 test("the warning covers the class in keys and values at every depth, and counts each once", () => {
-    for (const [place, build] of TREE_PLACES) for (const c of CLASS.filter((c) => c !== "\ufe0f"))
+    for (const [place, build] of TREE_PLACES) for (const c of CLASS)
         assert.match(sec.suspiciousArgsWarning(build(`x${c}y`)), /^⚠ WARNING: 1 hidden\/suspicious character/, `${place}, ${hex(c)}`);
     assert.match(sec.suspiciousArgsWarning({ "a\u202e": { "b\u200b": ["\u0085"] } }), /WARNING: 3 .*RIGHT-TO-LEFT OVERRIDE, ZERO WIDTH SPACE, CONTROL CHARACTER/);
 });
 
-test("an emoji's variation selector alone draws no warning, and is still shown; with a hidden character beside it the warning counts that one", () => {
-    for (const s of ["\u2764\ufe0f", "\u2764\ufe0e"]) {
-        assert.equal(sec.suspiciousArgsWarning({ [s]: [s] }), "");
-        assert.notEqual(sec.visibleControls(s), s);
-        assert.match(sec.suspiciousArgsWarning({ k: `${s}\u202e` }), /WARNING: 1 .*RIGHT-TO-LEFT OVERRIDE/);
+// --- a listed emoji sequence is drawn as it is ---
+
+const HEART = "\u2764\ufe0f", FAMILY = "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}";
+const tags = (s) => [...s].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join("");
+const ENGLAND = `\u{1f3f4}${tags("gbeng")}\u{e007f}`;
+const LISTED = [HEART, FAMILY, ENGLAND, "1\ufe0f\u20e3"];
+/** Text that holds the same characters outside a listed sequence, and the ones that are marked. */
+const UNLISTED = [
+    ["a\ufe0f", ["\ufe0f"]], [`${HEART}\ufe0f`, ["\ufe0f"]], ["\u2764\ufe0e", ["\ufe0e"]],
+    ["\u{1f468}\u200d", ["\u200d"]], [`${FAMILY}\u200d`, ["\u200d"]], ["a\u200db", ["\u200d"]],
+    ["a\u{e0041}", ["\u{e0041}"]], [`${ENGLAND}${tags("x")}`, [tags("x")]],
+    [`\u{1f3f4}${tags("gbenh")}\u{e007f}`, [...tags("gbenh"), "\u{e007f}"]],
+    [`${HEART}\u202e${FAMILY}`, ["\u202e"]], [`\u200b${HEART}`, ["\u200b"]],
+];
+
+test("a listed emoji sequence has no marker in the tree, the page card's JSON, the inline JSON or the sentence, and draws no warning", () => {
+    for (const s of LISTED) {
+        assert.deepEqual([sec.visibleControls(s), sec.visibleControlsLine(s), sec.visibleEscapes(s)], [s, s, s]);
+        assert.equal(sec.suspiciousArgsWarning({ [s]: [`a ${s} b`] }), "");
+        const args = { [`k${s}`]: `a ${s} b` };
+        for (const [what, node] of [
+            ["tree", h(JsonNode, { v: args, visible: true, allOpen: true, defaultOpen: true })],
+            ["page card", h(PageAskFacts, { a: pageAsk(args) })],
+            ["inline JSON", h(ApprovalBody, { st: step(args), hash: "r1", goal: "g" })],
+            ["sentence", h(ApprovalBody, { st: step(args, { tool: "type", renderIn: { type: "action", verb: "Type", kind: "field", input: `a ${s} b`, target: `k${s}` } }), hash: "r1", goal: "" })],
+        ]) drawn(node, (root) => {
+            assert.ok(root.textContent.includes(`a ${s} b`) && root.textContent.includes(`k${s}`), `${what}: ${JSON.stringify(root.textContent)}`);
+            assert.equal(root.querySelector(".ctl-mark"), null, `${what}, ${JSON.stringify(s)}`);
+        });
     }
-    assert.match(sec.suspiciousArgsWarning({ k: "a\u200db" }), /WARNING: 1 .*ZERO WIDTH JOINER/);
+});
+
+test("the same characters outside a listed sequence are marked, and the warning counts exactly the marked ones", () => {
+    for (const [text, marked] of UNLISTED) {
+        const got = (form) => sec.markedParts(text, form).filter((p) => p.mark).map((p) => p.text);
+        assert.deepEqual(got("prose"), marked.map(mark), JSON.stringify(text));
+        assert.deepEqual(got("json"), marked.map(inJson), JSON.stringify(text));
+        assert.match(sec.suspiciousArgsWarning({ k: text }), new RegExp(`WARNING: ${marked.length} hidden`), JSON.stringify(text));
+    }
+});
+
+test("JSON text with emoji and a marked character parses back to the same value", () => {
+    for (const s of [...LISTED, ...UNLISTED.map(([t]) => t)]) assert.deepEqual(JSON.parse(sec.visibleEscapes(JSON.stringify({ [s]: s }))), { [s]: s });
 });
 
 test("clean arguments, and arguments that hold themselves, draw no warning", () => {
