@@ -281,8 +281,8 @@ LEAVES: dict[str, dict[str, Any]] = {
                     "why": "a new Decimal (measured: not either argument); Decimal is immutable either way"},
     "Decimal.quantize": {"effects": "pure; sets the thread context's sticky flags (Inexact, Rounded), as Decimal arithmetic does, which the inside run puts back",
                          "returns": "fresh", "cost": "digits",
-                         "why": "a new Decimal rounded to the exponent; its context= can only be the thread context, the one "
-                                "getcontext() returns, which the cell never owns (ruled in, coverage 2026-11-23)"},
+                         "why": "a new Decimal rounded to the exponent; its context= is the one the cell runs under, whose flags are put back, "
+                                "since a name holding another context asks when it is read (ruled in, coverage 2026-11-23)"},
     **{f"decimal.{n}": {"effects": "pure", "returns": "internal", "cost": "O(1)",
                         "why": "a rounding mode, a module-level str constant that quantize's rounding= takes (ruled in, coverage 2026-11-23)"}
        for n in ("ROUND_CEILING", "ROUND_DOWN", "ROUND_FLOOR", "ROUND_HALF_DOWN", "ROUND_HALF_EVEN", "ROUND_HALF_UP", "ROUND_UP",

@@ -278,6 +278,46 @@ for (const [label, full, cells] of LEFT) {
         for (const code of cells) await asks(t, code, /the name f, which holds /, full);
     });
 }
+// --- a decimal context an approved cell left ---
+
+const CTX = "import decimal\nfrom decimal import Decimal\nc = decimal.Context()\nboxed = [c]\nkeyed = {'k': {'c': c}}\nspread = (1.5, c)\nnamed = {'value': 1.5, 'context': c}\nmade = pd.Series([c], dtype=object)\nC = decimal.Context\ndef mk():\n    return c";
+const FLAGS = "repr((sorted(s.__name__ for s in c.flags if c.flags[s]), sorted(s.__name__ for s in c.traps if c.traps[s]), c.prec))";
+const FRESH = "([], ['DivisionByZero', 'InvalidOperation', 'Overflow'], 28)";
+const CTX_USES = ["Decimal(1.5, c)", "Decimal(1.5, context=c)", "Decimal('bad', c)", "Decimal(*(1.5, c))", "Decimal(**{'value': 1.5, 'context': c})",
+    "Decimal('1.55').quantize(Decimal('1.0'), None, c)", "Decimal('1.55').quantize(Decimal('1.0'), context=c)", "Decimal('1.55').quantize(*(Decimal('1.0'), None, c))",
+    "Decimal('1.5').max(Decimal('sNaN'), c)", "Decimal('1.5').max(Decimal('sNaN'), context=c)", "Decimal('1.5').max(*(Decimal('sNaN'), c))",
+    "a = (1.5, c)\nDecimal(*a)", "k = c\nDecimal(1.5, k)", "(lambda: Decimal(1.5, c))()",
+    "Decimal(1.5, boxed[0])", "Decimal(1.5, keyed['k']['c'])", "Decimal(*spread)", "Decimal(**named)", "Decimal(1.5, made.iloc[0])", "Decimal(1.5, mk())"];
+for (const use of CTX_USES) {
+    test(`a decimal context left by an approved cell asks before it is changed: ${use.replace("\n", "; ")}`, { timeout: 60000 }, async (t) => {
+        if (skip) return t.skip(skip);
+        const code = `from decimal import Decimal\n${use}`;
+        await asks(t, code, /the name \w+, which holds a decimal context/, CTX);
+        assert.strictEqual(await inside(code, CTX, FLAGS), FRESH, "the context is as the approved cell left it");
+    });
+}
+test("a cell can neither make a decimal context nor reach one", { timeout: 60000 }, async (t) => {
+    for (const code of ["import decimal\nk = decimal.Context()", "from decimal import Context", "from decimal import BasicContext", "import decimal\nk = decimal.DefaultContext",
+        "import decimal\nk = decimal.getcontext().copy()", "k = c.copy()", "import decimal\nk = decimal.localcontext()", "import decimal\nwith decimal.localcontext() as k:\n    1",
+        "import copy, decimal\nk = copy.copy(decimal.getcontext())", "import copy, decimal\nk = copy.deepcopy(decimal.getcontext())", "import decimal\nk = type(decimal.getcontext())()",
+        "import decimal\nk = decimal.getcontext().__class__()", "k = type(c)()", "k = C()", "k = q.c", "k = boxed[0]", "k = keyed['k']['c']", "k = made.iloc[0]"]) {
+        await asks(t, code, /not in dialect/, `${CTX}\nimport types\nq = types.SimpleNamespace(c=c)`);
+    }
+});
+test("the decimal context a cell itself runs under, left under a name, is read freely and put back", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    // Each run is a task of its own, with a decimal context of its own unless one existed before it: this makes one, so
+    // the approved cell and the cell after it share it. Unshared, the name holds another context, and asks (above).
+    py.runPython("import decimal\ndecimal.getcontext()", { globals: host });
+    const full = "import decimal\nc = decimal.getcontext()\nc.clear_flags()";
+    for (const use of ["Decimal(1.5, c)", "Decimal('1.5').quantize(Decimal('1.0'), context=c)"]) {
+        await runs(t, `from decimal import Decimal\nstr(${use})`, "1.5", full);
+        assert.strictEqual(await inside(`from decimal import Decimal\nstr(${use})`, full, FLAGS), FRESH);
+    }
+});
+
+// --- what the name check reads, and does not ---
+
 test("the check runs no pandas method, so none an approved cell replaced", { timeout: 60000 }, async (t) => {
     if (skip) return t.skip(skip);
     const names = { "pd.Series": ["tolist", "dtype", "iloc", "__iter__"], "pd.Index": ["tolist", "dtype", "__iter__"], "pd.DataFrame": ["iloc", "columns", "index", "dtypes", "shape", "__iter__"] };

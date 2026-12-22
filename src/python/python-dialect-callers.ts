@@ -151,7 +151,8 @@ def _ml_callers_after(_restricted, restricted, _admitted, _refused):
     return ""
 
 def _ml_names_check(restricted, _admitted, _refused):
-    import ast, builtins, collections, itertools, operator, functools, sys, types
+    import ast, builtins, collections, decimal, itertools, operator, functools, sys, types
+    _context, _thread_context = decimal.Context, decimal.getcontext
     _scalar = {type(None), bool, int, float, complex, str, bytes, range}
     _iters = (map, filter, zip, enumerate, reversed, type(iter(int, 1))) + tuple(
         _t for _t in vars(itertools).values() if isinstance(_t, type))
@@ -181,7 +182,8 @@ def _ml_names_check(restricted, _admitted, _refused):
         # A class no loaded module holds under its own name: one a full cell wrote (its __module__ says builtins there).
         return getattr(sys.modules.get(_k.__module__), _k.__qualname__.split(".")[0], None) is None
     def _held(_root):
-        # What a value holds that a call the gate allows would run unjudged, or None: a C method already bound to its
+        # What a value holds that a call the gate allows would run unjudged or set flags on, or None: a decimal context
+        # that is not this cell's, a C method already bound to its
         # receiver or read off its class, a builtin the dialect does not admit, an iterator that calls a function when
         # it is read. Containers, object arrays, a defaultdict's factory and what a function closes over or names are
         # followed.
@@ -194,6 +196,9 @@ def _ml_names_check(restricted, _admitted, _refused):
             if _t in _scalar or id(_x) in _seen:
                 continue
             _seen[id(_x)] = _x
+            # A decimal context other than the one this cell runs under, whose flags the run puts back.
+            if issubclass(_t, _context) and _x is not _thread_context():
+                return "a decimal context"
             if issubclass(_t, types.BuiltinFunctionType):
                 _n = _x.__name__
                 if isinstance(_x.__self__, types.ModuleType):
