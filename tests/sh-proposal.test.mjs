@@ -346,21 +346,202 @@ test("a rule pinned to gh with any subcommand is checked in under 1 s, and so is
 
 // --- the run's sh calls ---
 
-todo("a judged sh call's facts are kept for its run, capped at the act record's cap");
-todo("the record is worker-only in the state registry, and is in no JSON export and not in what the model reads of the run");
-todo("the card reads only counts from the record, never an argv or a path; after a worker restart it counts the calls since the restart");
+const REC = await import("../src/sw/sh-calls.ts");
+const CARD = await import("../src/sw/sh-card.ts");
+const { declaredState, readState } = await import("../src/state-registry.ts");
+const { decide, decidePut } = await import("../src/sw/sw-shell-call.ts");
+
+/** One judged call's facts, as the shell call path hands them to the judge. */
+const callOf = (argv, over = {}) => ({
+    argv, program: { path: "/usr/bin/" + (argv[0] ?? ""), inRoot: false, fingerprint: "1:2:3:4" }, cwd: { path: "/w/proj", inRoot: true },
+    env: { set: [], secrets: [], free: true }, repo: null, repoConfigRunsCode: false, paths: [], credential: null, hiddenSecrets: [], tilde: [], files: [],
+    effects: [], mode: "host", sandboxed: true, placement: "host-sandbox", ...over,
+});
+let runs = 0;
+const newRun = () => `sh-calls-${++runs}`;
+
+test("a judged sh call's facts are kept for its run, capped at the act record's cap", async () => {
+    const run = newRun(), other = newRun();
+    REC.openShCalls(run);
+    for (let i = 0; i < REC.SH_CALLS_PER_RUN + 5; i++) REC.noteShCall(run, callOf(["git", "log", String(i)]));
+    const r = REC.shCallsOf(run);
+    assert.equal(REC.SH_CALLS_PER_RUN, 100);
+    assert.equal(r.calls.length, REC.SH_CALLS_PER_RUN);
+    assert.equal(r.calls.at(-1).argv[2], String(REC.SH_CALLS_PER_RUN + 4), "the latest are the ones kept");
+    assert.deepEqual([r.whole, r.dropped], [true, true], "it says calls were dropped");
+    assert.deepEqual(REC.shCallsOf(other), { calls: [], whole: false, dropped: false }, "another run's record is its own");
+    const facts = callOf(["git", "log"]);
+    REC.noteShCall(other, facts);
+    facts.argv[1] = "push";
+    assert.equal(REC.shCallsOf(other).calls[0].argv[1], "log", "the record holds a copy");
+});
+
+test("the judge's own two entries feed the record: a call and a put, once each", async () => {
+    const run = newRun();
+    // No process host and no policy: a call with no effects is the built-in default's, so nothing asks.
+    await Promise.race([decide({ runId: run, seq: 1, signal: new AbortController().signal }, callOf(["ls"])), new Promise((r) => setTimeout(r, 200))]);
+    assert.deepEqual(REC.shCallsOf(run).calls.map((c) => c.argv), [["ls"]]);
+    const put = callOf([], { program: { path: "", inRoot: false }, put: { exists: false, rel: "a.txt" } });
+    await Promise.race([decidePut({ runId: run, seq: 2, signal: new AbortController().signal }, put), new Promise((r) => setTimeout(r, 200))]);
+    assert.equal(REC.shCallsOf(run).calls.length, 2);
+});
+
+test("the record is worker-only in the state registry, and no reader of a run's state gets it", async () => {
+    const d = declaredState().find((x) => x.id === "run.shCalls");
+    assert.ok(d, "declared");
+    assert.deepEqual([d.realm, d.audience, d.read], ["worker", "never", undefined]);
+    const run = newRun();
+    REC.noteShCall(run, callOf(["git", "RECORD_ONLY_TOKEN"]));
+    for (const who of ["model", "human"]) assert.ok(!JSON.stringify(await readState({ runId: run }, who)).includes("RECORD_ONLY_TOKEN"), who);
+});
+
+/** The card's note for a rule, over `calls` recorded for its run. */
+const cardOf = (when, { effect = "allow", label = "A label", calls = [], whole = true, dropped = false } = {}) => {
+    const r = SHP.checkShRule(when, effect);
+    assert.equal(r.error, undefined, r.error);
+    return CARD.shCardNote({ consumer: "sh", effect, source: r.source, label, sh: r }, { calls, whole, dropped });
+};
+const line = (note, head) => note.split("\n").find((l) => l.startsWith(head + ": "))?.slice(head.length + 2);
+
+test("the card reads only counts from the record, never an argv or a path; after a worker restart it counts the calls since the restart", () => {
+    const calls = [callOf(["git", "log", "SECRET_ARG"]), callOf(["git", "push"], { cwd: { path: "/w/SECRET_DIR", inRoot: true } }), callOf(["ls"])];
+    const when = '(c) => c.argv[0] === "git" && c.argv[1] === "log"';
+    const note = cardOf(when, { calls });
+    assert.ok(note.split("\n").includes("Matches 1 of this run's 3 sh calls."), note);
+    assert.ok(!/SECRET_/.test(note));
+    assert.ok(cardOf(when, { calls, whole: false }).includes("Matches 1 of the 3 sh calls this run made since the extension last restarted."));
+    assert.ok(cardOf(when, { calls, dropped: true }).includes("Matches 1 of this run's last 3 sh calls."), "a capped record is not called the whole run");
+    assert.ok(cardOf(when, { calls, effect: "deny" }).includes("Matches 1 of this run's 3 sh calls."), "a deny's matches are the calls it would refuse");
+});
+
+test("a recorded call the rule admits and its derivation says it cannot refuses the proposal", () => {
+    const r = SHP.checkShRule('(c) => c.argv[0] === "git"');
+    const calls = [callOf(["git", "status"], { cwd: { path: "/else", inRoot: false } })];
+    assert.equal(SHP.probeRecordedCalls(r, "allow", calls), undefined, "control: they agree");
+    const bad = { ...r, breadth: { ...r.breadth, cwd: { ...r.breadth.cwd, outsideRoot: false } } };
+    const got = SHP.probeRecordedCalls(bad, "allow", calls);
+    assert.equal(got.error, SHP.SH_REFUSAL_BREADTH);
+    assert.deepEqual(got.log, { kind: "derive-disagree", detail: { probe: "call", atoms: 1 } });
+});
 
 // --- the card ---
 
-todo("an sh proposal's card leads with the derived block, then the sentence rendered from the tree, then the rendered predicate as code, and holds none of the model's text");
-todo("the derived block has one line per dimension and says when a list is empty");
-todo("the warning line names a runner flag, a writing or network flag, a path-valued flag, a path outside the folders given, a secret path and an unannotated program");
-todo("a proposal of an sh rule and a fetch rule draws each rule in its own section with its own note");
-todo("the card names the roots with the words Settings uses for them (\"workspace folders\"), read from the same text Settings draws");
-todo("every derived part of the card is drawn as plain text, never markdown or a link, with control and format characters made visible as on the page ask card, and each part capped with the cut marker");
-todo("a dimension whose list is cut says \"and N more\", and no warning item is ever dropped by a cap");
-todo("a dimension the reader could not derive says \"not known\" and adds a warning item, never the narrow value");
-todo("every dimension is always present, in a fixed order, so two cards compare line by line");
+const { SETTING_TEXT } = await import("../src/setting-text.ts");
+const HEADS = ["Program", "Subcommand", "Arguments", "Paths", "Working folder", "Repositories whose config can run a program", "Runs"];
+
+test("an sh proposal's card says what is proposed, then the derived block, the count, the label line, and the sentence rendered from the tree", () => {
+    const when = '/* MODEL_TEXT */ (c) => c.argv[0] === "git" && c.argv[1] === "log"';
+    const note = cardOf(when, { label: "Read the log" });
+    const at = (t) => { const i = note.indexOf(t); assert.ok(i >= 0, `${t} in:\n${note}`); return i; };
+    const order = [CARD.SH_CARD.does.allow, "Program: git", "Runs: ", "Matches ", "This also allows:", "The model calls this rule: Read the log", TREE.renderSentence(SHP.checkShRule(when).tree, "sh")].map(at);
+    assert.deepEqual(order, [...order].sort((a, b) => a - b));
+    assert.ok(!note.includes("MODEL_TEXT"));
+});
+
+test("the card says what each effect does, and only an allow says it also allows", () => {
+    const when = '(c) => c.argv[0] === "git"';
+    for (const e of ["allow", "ask", "deny"]) assert.ok(cardOf(when, { effect: e }).startsWith(CARD.SH_CARD.does[e]), e);
+    assert.equal(new Set(Object.values(CARD.SH_CARD.does)).size, 3);
+    for (const e of ["ask", "deny"]) { const n = cardOf(when, { effect: e }); assert.ok(!n.includes("This also allows:")); assert.ok(n.includes("This also covers:")); }
+});
+
+test("the derived block has one line per dimension, in the accepted words", () => {
+    const T = CARD.SH_CARD, folders = T.folders;
+    const open = cardOf('(c) => c.argv[0] === "git"');
+    assert.equal(line(open, "Program"), "git");
+    assert.equal(line(open, "Subcommand"), "any subcommand");
+    assert.equal(line(open, "Arguments"), "0 or more");
+    assert.equal(line(open, "Paths"), `also outside your ${folders}, also secret files`);
+    assert.equal(line(open, "Working folder"), "anywhere");
+    assert.equal(line(open, "Repositories whose config can run a program"), "matched, also when the config could not be read");
+    assert.equal(line(open, "Runs"), "in the sandbox on this computer, on this computer without the sandbox or in a container");
+    const tight = cardOf('(c) => c.argv[0] === "git" && ["log","show"].includes(c.argv[1]) && c.argv[2].startsWith("--format=") && c.argv.length === 3 && c.cwd.inRoot && c.repoConfigRunsCode === false && c.placement === "host-sandbox" && c.paths.every((p) => p.inRoot && !p.secret)');
+    assert.equal(line(tight, "Subcommand"), "log or show");
+    assert.equal(line(tight, "Argument 2"), "starts with --format=");
+    assert.equal(line(tight, "Arguments"), "2");
+    assert.equal(line(tight, "Paths"), `only inside your ${folders}, never a secret file`);
+    assert.equal(line(tight, "Working folder"), `inside your ${folders}`);
+    assert.equal(line(tight, "Repositories whose config can run a program"), "not matched");
+    assert.equal(line(tight, "Runs"), "in the sandbox on this computer");
+    assert.equal(line(cardOf('(c) => ["git","rg"].includes(c.argv[0]) && !c.paths.some((p) => p.inRoot || !p.inRoot)'), "Program"), "git or rg");
+    assert.equal(line(cardOf('(c) => c.argv[0] === "git" && c.cwd.path === "/w/proj"'), "Working folder"), "/w/proj");
+    // A program with no subcommands, and an option where a subcommand would be, name the position, not a subcommand.
+    for (const [when, v] of [['(c) => c.argv[0] === "rg" && c.argv[1] === "TODO"', "TODO"], ['(c) => c.argv[0] === "git" && c.argv[1] === "-C"', "-C"]]) {
+        assert.equal(line(cardOf(when), "Subcommand"), "any subcommand");
+        assert.equal(line(cardOf(when), "Argument 1"), v);
+    }
+    assert.equal(line(cardOf('(c) => c.argv[0] === "git" && c.argv[1] === "log" && c.argv[1] === "show"'), "Subcommand"), "none", "an empty list is said");
+});
+
+test("the warning lines name a runner flag, a writing or network flag, a path-valued flag, a path outside the folders, a secret path and an unannotated program, one per line", () => {
+    const git = cardOf('(c) => c.argv[0] === "git"').split("\n"), gh = cardOf('(c) => c.argv[0] === "gh"').split("\n");
+    const foo = cardOf('(c) => c.argv[0] === "foo"').split("\n");
+    for (const l of ["`git -c`: runs a program", "`git diff --output`: writes a file", "`git -C`: names a path", `a path outside your ${CARD.SH_CARD.folders}`, "a secret file"]) assert.ok(git.includes(l), l);
+    assert.ok(gh.includes("`gh api --method`: reaches the network"));
+    assert.ok(foo.includes("`foo`: no manifest describes this program, so what it can do is unknown"));
+    // Every warning of the derivation is on the card, none cut.
+    for (const p of ["git", "gh", "rg"]) {
+        const r = SHP.checkShRule(`(c) => c.argv[0] === "${p}"`), ls = cardOf(`(c) => c.argv[0] === "${p}"`).split("\n");
+        for (const w of r.breadth.warnings) if (w.flag) assert.ok(ls.some((l) => l.startsWith("`" + [p, ...w.under, w.flag].join(" ") + "`: ")), `${p} ${w.flag}`);
+    }
+    const none = cardOf('(c) => c.argv[0] === "git" && c.argv.length === 1 && c.cwd.inRoot && c.paths.every((p) => p.inRoot && !p.secret)');
+    assert.ok(!none.includes("This also allows:"), "nothing to warn of, no warning line");
+});
+
+test("a proposal of an sh rule and a fetch rule draws each rule in its own section with its own note", async () => {
+    const c = PP.checkProposals({ rules: [
+        { consumer: "sh", effect: "allow", when: SH_RULE.when, label: "Run git" },
+        { effect: "deny", when: '(c) => c.url.startsWith("https://x.example/")', label: "No x" },
+    ] }, SHELL);
+    assert.equal(c.error, undefined);
+    const card = CARD.proposalRender(c.proposals, (q) => (q.consumer === "sh" ? CARD.shCardNote(q, { calls: [], whole: true, dropped: false }) : "FETCH NOTE"));
+    assert.equal(card.rules.length, 2);
+    assert.deepEqual(card.rules.map((r) => r.effect), ["allow", "deny"]);
+    assert.ok(card.rules[0].note.includes("Program: git"));
+    assert.equal(card.rules[1].note, "FETCH NOTE");
+    assert.equal(card.rules[0].source, c.proposals[0].source);
+});
+
+test("the card names the roots with the words Settings uses for them, read from the same text Settings draws", () => {
+    assert.equal(CARD.SH_CARD.folders, SETTING_TEXT.shellRoots.name.toLowerCase());
+});
+
+test("every derived part of the card and the label is plain text: control and format characters visible, no markup, each part capped with the cut marker", () => {
+    const cp = (n) => String.fromCodePoint(n);
+    const label = `a${cp(0x202e)}b [x](https://e.example) <img src=x> \`code\``;
+    const n = cardOf('(c) => c.argv[0] === "git" && c.argv[1] === "[y](https://e.example)<b>\\n`z"', { label });
+    for (const raw of [cp(0x202e), "](", "<img", "<b>"]) assert.ok(!n.includes(raw), JSON.stringify(raw));
+    assert.ok(n.includes("a⟨U+202E⟩b"));
+    assert.ok(line(n, "Subcommand").includes("⟨U+000A⟩"), "a newline of a constant never starts a line of the card");
+    assert.ok(line(n, "Subcommand").includes("⟨U+0060⟩"), "a backtick cannot end a code span");
+    const long = "a".repeat(5000);
+    const l = line(cardOf(`(c) => c.argv[0] === "git" && c.argv[1] === "${long}"`), "Subcommand");
+    assert.ok(l.length < 400 && l.includes("…(+"), l.slice(0, 80));
+});
+
+test("a dimension whose list is cut says \"and N more\", and no warning item is ever dropped by a cap", () => {
+    const names = Array.from({ length: 60 }, (_, i) => `sub${i}`);
+    const s = line(cardOf(`(c) => c.argv[0] === "git" && ${JSON.stringify(names)}.includes(c.argv[1])`), "Subcommand");
+    assert.ok(s.startsWith("sub0, sub1, ") && s.endsWith(` and ${60 - CARD.LIST_MAX} more`), s);
+    const progs = Array.from({ length: 60 }, (_, i) => `prog${i}`);
+    const n = cardOf(`(c) => ${JSON.stringify(progs)}.includes(c.argv[0])`);
+    for (const p of progs) assert.ok(n.includes("`" + p + "`: no manifest describes this program"), p);
+});
+
+test("a dimension the reader could not derive says \"not known\" and adds a warning item, never the narrow value", () => {
+    const r = SHP.checkShRule('(c) => c.argv[0] === "git" && c.placement === "host-sandbox"');
+    const n = CARD.shCardNote({ consumer: "sh", effect: "allow", source: r.source, label: "x", sh: { ...r, breadth: { ...r.breadth, placement: ["host-sandbox", "elsewhere"] } } }, { calls: [], whole: true, dropped: false });
+    assert.equal(line(n, "Runs"), "not known");
+    assert.ok(n.slice(n.indexOf("This also allows:")).split("\n").includes("Runs: not known"));
+});
+
+test("every dimension is always present, in a fixed order, so two cards compare line by line", () => {
+    for (const when of ['(c) => c.argv[0] === "git"', '(c) => c.argv[0] === "foo" && c.argv.length === 1', '(c) => c.argv[0] === "gh" && c.argv[1] === "api" && c.cwd.inRoot']) {
+        const at = HEADS.map((h) => cardOf(when).split("\n").findIndex((l) => l.startsWith(h + ": ")));
+        assert.ok(at.every((i) => i > 0), `${when}: ${at}`);
+        assert.deepEqual(at, [...at].sort((a, b) => a - b));
+    }
+});
 
 // --- approval and judging ---
 
