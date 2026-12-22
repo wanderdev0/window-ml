@@ -137,6 +137,16 @@ test("a tree past the atom cap is refused with refusal 2, byte-identical whateve
     // At the cap, it is not refused for its size.
     assert.ok("proposal" in PP.checkProposal({ ...SH_RULE, when: over("git", BREADTH_ATOM_CAP, "x") }, SHELL));
 });
+test("a rule naming an argument position or count past the reach cap is refused with refusal 2 at once, however large the number", () => {
+    const at = (n) => [`(c) => c.argv[0] === "gh" && c.argv.length === ${n}`, `(c) => c.argv[0] === "gh" && c.argv[${n}] === "SECRET_X"`];
+    for (const when of at(24)) assert.ok("proposal" in PP.checkProposal({ ...SH_RULE, when }, SHELL), `control, at the cap: ${when}`);
+    // Smallest first: a derivation that walks every position fails here before it reaches the numbers it would hang on.
+    for (const n of [25, 1024, 1e9, Number.MAX_SAFE_INTEGER]) for (const when of at(n)) {
+        const r = PP.checkProposal({ ...SH_RULE, when }, SHELL);
+        assert.equal(r.error, SHP.SH_REFUSAL_BREADTH, when);
+        assert.deepEqual(r.log, { kind: "over-cap", detail: { atoms: 2 } });
+    }
+});
 todo("a probe the tree admits that the derivation said it cannot admit refuses the proposal with refusal 2; the run log records derive-disagree with no argv, path or source");
 test("a tree that leaves the program open, or pins it to the empty string, is refused with refusal 3, byte-identical whatever the source", () => {
     for (const when of ["(c) => true", '(c) => c.argv[0] === ""', '(c) => c.argv[1] === "SECRET_SUB"', '(c) => c.argv[0] !== "rm"', '(c) => c.argv[0] === "git" || c.argv[1] === "log"']) {
