@@ -4,7 +4,7 @@
 
 import type { MsgLinker } from "./msg-links";
 
-/** The longest target a file link may have, in characters as written; a longer one stays the text it was written as. */
+/** The longest target a file link may have, in UTF-16 code units (`length`) of the whole target as written, before decoding; a longer one stays the text it was written as. */
 export const FILE_LINK_MAX = 4096;
 
 /** What a file link names: `path` under `/files/` (`agent/report.csv`), as the files panel takes it, and `tip`, the decoded path that opens (`/files/agent/report.csv`). */
