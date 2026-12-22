@@ -451,8 +451,8 @@ export function runEmbed(host: SessionHost, opts: { account: BridgeAccount | nul
 function Embed({ store, open }: { store: ChatStore; open: { value: SessionKey | null } }) {
     const key = open.value;
     return (
-        <div class="chat calm narrow native-embed" style={codeFs.value ? `--code-fs: ${codeFs.value}px` : undefined}>
-            {key ? <SessionPane store={store} sessionKey={key} narrow native onGate={reportGate} /> : null}
+        <div class="chat calm narrow phone native-embed" style={codeFs.value ? `--code-fs: ${codeFs.value}px` : undefined}>
+            {key ? <SessionPane store={store} sessionKey={key} layout="phone" native onGate={reportGate} /> : null}
         </div>
     );
 }

@@ -5,7 +5,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
-const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
+const { closeSidebarWorlds, loadSidebarWorld, loadPageWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult, openRun, hoverTip } = require("./sidebar-helpers");
 
 after(closeSidebarWorlds);
@@ -193,6 +193,126 @@ test("GONE VALUE: a step with no Out copy draws its result; past the cut that is
     // Positive control: the same step with a short whole result draws the view.
     const ok = await stepRun(`![h](@tool:${OUT} | view:${r.view.slice(6)})`, { tool: "fetch_url", result: JSON.stringify(VALUE) }, [r]);
     assert.ok(answerEl(ok).querySelector(".view-drawn"));
+});
+
+// --- a fetched JSON body: the view draws against the body the worker wrote on the step, not the "Fetched" result ---
+
+/** The real fetch_url tool over a stubbed ml.fetch answering `value` as JSON, with a keep that returns a key: its ToolResult. */
+async function fetchedStep(value) {
+    const url = "https://data.example/hotels.json";
+    const body = JSON.stringify(value, null, 2);
+    const world = loadPageWorld({ config: { model: "m" }, onRuntimeMessage: (m) => m.type === "FETCH_URL" ? { data: { url, status: 200, ok: true, type: "json", text: body, json: value, schema: "{ hotels: { name: string; price: number; url: string }[] }" } } : undefined });
+    world.ml._keepText = async () => "vk1";
+    const tr = await world.ml.fetchTool().run({ url });
+    assert.equal(typeof tr, "object", "a kept body answers a ToolResult");
+    return { tr, body, url };
+}
+const fetchFields = (tr) => ({ tool: "fetch_url", result: tr.content, textValue: tr.textValue, textKind: tr.textKind, ...(tr.viewCopy !== undefined ? { viewCopy: tr.viewCopy } : {}), ...(tr.viewCopyChars !== undefined ? { viewCopyChars: tr.viewCopyChars } : {}) });
+
+test("END TO END: the real fetch_url over a JSON body writes viewCopy and textKind json; a view over that step draws, its leaves VERBATIM", async () => {
+    const { tr, body } = await fetchedStep(VALUE);
+    assert.equal(tr.viewCopy, body);
+    assert.equal(tr.textKind, "json");
+    assert.equal(tr.viewCopyChars, undefined);
+    assert.match(tr.content, /^Fetched https:\/\/data\.example\/hotels\.json — HTTP 200, type: json\./, "the result opens with the head the view cannot parse");
+    const r = await record(2);
+    const w = await stepRun(`![h](@tool:${OUT} | view:${r.view.slice(6)})`, fetchFields(tr), [r]);
+    const a = answerEl(w);
+    assert.ok(a.querySelector(".view-drawn"), `drawn, not the fallback: ${a.innerHTML.slice(0, 400)}`);
+    assert.ok(!a.querySelector(".view-fallback"));
+    assert.deepEqual([...a.querySelectorAll(".view-drawn .view-v")].map((e) => e.textContent), ["Ambra", "89", "Borgo", "120"]);
+    assert.equal(a.querySelectorAll(".view-drawn .view-c").length, 0, "fetch_url is a direct tool: nothing computed");
+});
+
+test("a JSON body over 600 characters, whose result carries the JSON schema line, still draws from viewCopy; one past UI_OUT_CAP carries its length and draws the too-large line", async () => {
+    const { viewSavedCopy } = await import("../src/sidebar/transcript/answer-render.tsx");
+    const { viewTooLargeToDraw } = await import("../src/view/view-embed.ts");
+    const { UI_OUT_CAP } = await import("../src/contract/contract-chat.ts");
+    const big = await fetchedStep(LONG);
+    assert.ok(big.body.length > 600 && big.body.length <= UI_OUT_CAP);
+    assert.match(big.tr.content, /JSON schema: /, "the result carries the shape line");
+    assert.equal(viewSavedCopy({ step: 1, ...fetchFields(big.tr) }), big.body, "the copy a view draws against is the body, not the result");
+    const r = await record(2);
+    const w = await stepRun(`![h](@tool:${OUT} | view:${r.view.slice(6)})`, fetchFields(big.tr), [r]);
+    assert.equal(answerEl(w).querySelectorAll(".view-drawn .view-v").length, 24, "12 hotels, a name and a price each: " + answerEl(w).innerHTML.slice(0, 400));
+    // Past the cap: the length, no copy.
+    const huge = { hotels: Array.from({ length: 400 }, (_, i) => ({ name: `Hotel ${i}`, price: i, url: `https://example.com/h${i}` })) };
+    const past = await fetchedStep(huge);
+    assert.ok(past.body.length > UI_OUT_CAP);
+    assert.equal(past.tr.viewCopy, undefined);
+    assert.equal(past.tr.viewCopyChars, past.body.length);
+    assert.equal(past.tr.textKind, "json");
+    const w2 = await stepRun(`![h](@tool:${OUT} | view:${r.view.slice(6)})`, fetchFields(past.tr), [r]);
+    const a = answerEl(w2);
+    assert.ok(!a.querySelector(".view-drawn"));
+    assert.equal(a.querySelector(".view-fallback").textContent, viewTooLargeToDraw(r.view.slice(6), past.body.length));
+    assert.match(a.querySelector(".view-fallback").textContent, /^this output is \d{2},\d{3} characters, too large to draw here, so view @view:[0-9a-f]{7} is shown as plain output$/);
+});
+
+test("UPGRADE: a fetch_url step saved before viewCopy (fixture: the Fetched head, no viewCopy, no viewCopyChars) still renders, with today's saved-copy line", async () => {
+    const fixture = { tool: "fetch_url", result: `Fetched https://data.example/hotels.json — HTTP 200, type: json.\n\n${JSON.stringify(VALUE, null, 2)}` };
+    const r = await record(2);
+    const w = await stepRun(`![h](@tool:${OUT} | view:${r.view.slice(6)})`, fixture, [r]);
+    const a = answerEl(w);
+    assert.ok(!a.querySelector(".view-drawn"));
+    assert.equal(a.querySelector(".view-fallback").textContent, `this output's saved copy is not one whole JSON value, so view ${r.view} is shown as plain output`);
+    assert.match(a.textContent, /Ambra/, "the output is still drawn as itself");
+});
+
+// --- a piped dereference: the view draws against the reduction its minted pointer holds, not the header-prefixed result ---
+
+/** The loop's own dereference over a python_exec output holding `value`, piped as `pipe` (or not): every step it emitted. */
+async function derefSteps(value, pipe) {
+    const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
+    const { TokenStore } = await import("../src/pointers/token-pipe.ts");
+    const tools = ["python_exec", "dereference"].map((name) => ({ name, description: "", parameters: { type: "object", properties: {} } }));
+    const turns = [
+        { content: "", tool_calls: [{ id: "c1", name: "python_exec", arguments: { code: "df", token: true } }] },
+        { content: "", tool_calls: [{ id: "c2", name: "dereference", arguments: { token: "python_exec", ...(pipe ? { pipe } : {}) } }] },
+    ];
+    const emitted = [];
+    let i = 0;
+    await runAgentLoop("t", { tools, maxSteps: () => 6, toolTokens: true, runHash: HASH, tokenStore: new TokenStore() }, {
+        callModel: async () => turns[i++] || { content: "done", tool_calls: [] },
+        runTool: async (name) => name === "python_exec" ? { result: JSON.stringify(value) } : { result: "" },
+        autoApprove: () => null,
+        emit: (ev) => emitted.push(ev),
+        buildMessages: (task) => [{ role: "user", content: task }],
+        pushAssistant: (m, msg) => m.push({ role: "assistant", ...msg }),
+        pushToolResult: (m, c, result) => m.push({ role: "tool", content: result }),
+    });
+    return emitted.filter((e) => e.tool === "dereference" && !e.pending);
+}
+
+test("a PIPED dereference over a JSON pointer emits viewCopy, the reduction without its header, and a view over it draws with its leaves COMPUTED; an unpiped one emits none", async () => {
+    const piped = (await derefSteps(VALUE, ".hotels")).at(-1);
+    assert.ok(piped, "the loop emitted the dereference step");
+    assert.match(piped.result, /^@tool:[0-9a-f]{7} \(/, "the result opens with the header");
+    assert.equal(typeof piped.viewCopy, "string");
+    assert.deepEqual(JSON.parse(piped.viewCopy), VALUE.hotels, "the reduction");
+    assert.ok(!piped.viewCopy.startsWith("@tool:"), "no header in the copy");
+    assert.equal(piped.viewCopyChars, undefined);
+    assert.ok(piped.token, "the reduction minted a pointer");
+    const unpiped = (await derefSteps(VALUE)).at(-1);
+    assert.ok(unpiped);
+    assert.equal(unpiped.viewCopy, undefined, "no reduction, no copy");
+    assert.equal("viewCopy" in unpiped, false);
+    // Draw: a view compiled over the minted pointer.
+    const { viewId } = await import("../src/view/view-id.ts");
+    const tpl = "({ data }) => <List>{data.map(h => <Li key={h.name}>{h.name} {h.price}</Li>)}</List>";
+    const handle = `@tool:${piped.token}`;
+    const rec = { view: viewId({ runHash: HASH, seq: 3, n: 0 }, tpl, handle), template: tpl, handle, n: 0 };
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart(HASH, "hotels"));
+    await w.dispatch(agentStep(HASH, 1, { seq: 1, tool: "dereference", token: piped.token, result: piped.result, viewCopy: piped.viewCopy }));
+    await w.dispatch(agentStep(HASH, 2, { seq: 3, tool: "compile_view", result: "compiled", views: [rec] }));
+    await w.dispatch(agentResult(HASH, `![h](@tool:${piped.token} | view:${rec.view.slice(6)})`, 3));
+    await w.flush();
+    await openRun(w);
+    const a = answerEl(w);
+    assert.ok(a.querySelector(".view-drawn"), `drawn, not the fallback: ${a.innerHTML.slice(0, 400)}`);
+    assert.deepEqual([...a.querySelectorAll(".view-drawn .view-c")].map((e) => e.textContent), ["Ambra", "89", "Borgo", "120"]);
+    assert.equal(a.querySelectorAll(".view-drawn .view-v").length, 0, "dereference is computed: nothing copied");
 });
 
 // --- the bare form `![caption](@view:<id>)`: this run's record, over the output it names ---

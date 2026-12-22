@@ -685,6 +685,30 @@ test("every model-bound read of a stored whole (a pointer read, a pipe's head, g
     }
 });
 
+// --- the copy a `| view:` embed draws against: a fetched JSON body with a registered value in it ---
+
+test("a fetched JSON body with a registered value keeps none of it in the step's view copy, which still parses as the JSON", T, async () => {
+    const emits = [];
+    let turn = 0;
+    const body = JSON.stringify({ host: "h", password: VALUE, rows: [1, 2] });
+    await runAgentLoop("go", { tools: [{ name: "fetch_url" }], maxSteps: () => 3, tokenStore: new TokenStore(), toolTokens: true, runHash: "abc12345" }, {
+        callModel: async () => (turn++ === 0 ? { content: "", tool_calls: [{ id: "c1", name: "fetch_url", arguments: { url: "https://x.example/a.json" } }] } : { content: "done", tool_calls: [] }),
+        approve: async () => true, autoApprove: () => null,
+        buildMessages: (task) => [{ role: "user", content: task }],
+        pushAssistant: (m, msg) => m.push({ role: "assistant", ...msg }),
+        runTool: async () => ({ result: `Fetched https://x.example/a.json — HTTP 200, type: json.\n\n${body}`, textValue: "k1", textKind: "json", viewCopy: body }),
+        pushToolResult: (m, call, content) => m.push({ role: "tool", tool_call_id: call.id, content }),
+        emit: (ev) => emits.push(ev),
+        forModel: async (_n, r) => (await forModel(r)).text,
+        scrubStored: forStored,
+    });
+    const done = emits.find((e) => e.tool === "fetch_url" && e.result != null);
+    assert.ok(!leaks(done.viewCopy) && done.viewCopy.includes(MARK), done.viewCopy);
+    const v = JSON.parse(done.viewCopy);
+    assert.deepEqual({ ...v, password: undefined }, { host: "h", password: undefined, rows: [1, 2] }, "only the value changed");
+    assert.ok(v.password.includes(MARK));
+});
+
 // --- a GitHub token at a glued edge: what is beside a token is not part of it ---
 
 // On main the token was `\b(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})\b` (secret-scrub.ts): a word
