@@ -998,3 +998,84 @@ test("ml.execServerTool: passing onOutput asks the server to stream", async () =
     await world.ml.execServerTool("srv1", "x", {}, { onOutput: () => {} });
     assert.equal(payload.stream, true, "streaming is opt-in: a caller with nowhere to put frames doesn't ask for them");
 });
+
+// --- sampling travels with the request payload ---
+
+test("ml.chat, createChat and ml.step forward sampling, and send no key when it is absent", async () => {
+    const payloads = [];
+    const world = loadPageWorld({ onRuntimeMessage: (msg) => { if (msg.payload && msg.payload.messages) payloads.push(msg.payload); return { data: "ok" }; } });
+    const s = { temperature: 0, seed: 3, topK: 10 };
+    await world.ml.chat("hi", { sampling: s });
+    assert.deepEqual(payloads.at(-1).sampling, s);
+    const h = world.ml.createChat({ sampling: s });
+    await h.chat("a");
+    await h.chat("b");
+    assert.deepEqual(payloads.at(-2).sampling, s, "stored on the history, sent each turn");
+    assert.deepEqual(payloads.at(-1).sampling, s);
+    await h.chat("c", { sampling: { temperature: 1 } });
+    assert.deepEqual(payloads.at(-1).sampling, { temperature: 1 }, "a per-turn value overrides");
+    assert.deepEqual(h.fork().sampling, s, "a fork keeps it");
+    await world.ml.step([{ role: "user", content: "x" }], { sampling: s });
+    assert.deepEqual(payloads.at(-1).sampling, s);
+    await world.ml.chat("plain");
+    assert.ok(!("sampling" in payloads.at(-1)));
+    await world.ml.step([{ role: "user", content: "x" }]);
+    assert.ok(!("sampling" in payloads.at(-1)));
+});
+
+test("sampling survives a save and a resume: the saved payload holds it, and the resumed chat's next turn sends it", async () => {
+    const s = { temperature: 0, seed: 3 };
+    const saves = [];
+    const first = loadPageWorld({ onRuntimeMessage: (m) => { if (m.type === "SAVE_SESSION") { saves.push(m.payload); return { data: true }; } return { data: "ok" }; } });
+    const h = first.ml.createChat({ model: "m", save: true, sampling: s });
+    await h.chat("a");
+    await new Promise(r => setTimeout(r, 10));   // let the fire-and-forget save land
+    assert.equal(saves.length, 1);
+    assert.deepEqual(saves[0].session.sampling, s);
+
+    // A second page world has no copy in memory, so the chat comes back from what the first one saved.
+    const session = JSON.parse(JSON.stringify({ ...saves[0].session, hash: saves[0].hash }));
+    const resumeWith = async (stored) => {
+        const sent = [];
+        const world = loadPageWorld({ onRuntimeMessage: (m) => {
+            if (m.type === "GET_SESSION") return { data: stored };
+            if (m.payload && m.payload.messages) sent.push(m.payload);
+            return { data: "ok" };
+        } });
+        const back = await world.ml.resumeChat(stored.hash);
+        await back.chat("b");
+        return sent[0];
+    };
+    assert.deepEqual((await resumeWith(session)).sampling, s);
+    const { sampling: _dropped, ...older } = session;
+    assert.ok(!("sampling" in await resumeWith(older)), "a chat saved before sampling existed resumes without one");
+});
+
+test("a chat's debug event records sampling: the chat's own in config, the turn's in request, neither when unset", async () => {
+    const world = loadPageWorld({ onRuntimeMessage: () => ({ data: "ok" }) });
+    const events = [];
+    world.fromInjected((e) => { if (e.data?.__mlDebug?.kind === "chat") events.push(e.data.__mlDebug); });
+    world.asContent({ __mlSidebar: "ready" });
+    await new Promise(r => setTimeout(r, 0));
+    const s = { temperature: 0, seed: 3 }, turn = { temperature: 1 };
+    await world.ml.createChat({ sampling: s }).chat("a", { sampling: turn });
+    await world.ml.createChat({}).chat("b");
+    await new Promise(r => setTimeout(r, 10));
+    const [set, unset] = ["a", "b"].map((text) => events.find((e) => e.request?.messages.at(-1).content === text));
+    assert.deepEqual(set.config.sampling, s);
+    assert.deepEqual(set.request.sampling, turn);
+    assert.ok(!("sampling" in unset.config) && !("sampling" in unset.request));
+});
+
+test("ml.chat, createChat, a history's chat and ml.step refuse a bad sampling as a bad argument naming the field, and send nothing", async () => {
+    const sent = [];
+    const world = loadPageWorld({ onRuntimeMessage: (msg) => { if (msg.payload && msg.payload.messages) sent.push(msg.payload); return { data: "ok" }; } });
+    const bad = (call, field) => (e) => e.name === "TypeError" && e.message.startsWith(`${call}: sampling.${field}`);
+    await assert.rejects(world.ml.chat("hi", { sampling: { temperature: -1 } }), bad("ml.chat", "temperature"));
+    assert.throws(() => world.ml.createChat({ sampling: { seed: "1" } }), bad("ml.createChat", "seed"));
+    const h = world.ml.createChat({});
+    await assert.rejects(h.chat("a", { sampling: { topP: 2 } }), bad("ml.chat", "topP"));
+    await assert.rejects(world.ml.step([{ role: "user", content: "x" }], { sampling: { top_k: 5 } }), bad("ml.step", "top_k"));
+    await assert.rejects(world.ml.step([{ role: "user", content: "x" }], { sampling: "greedy" }), (e) => e.name === "TypeError" && /^ml\.step: sampling must be an object/.test(e.message));
+    assert.equal(sent.length, 0, "nothing reached the worker");
+});

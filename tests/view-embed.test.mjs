@@ -39,7 +39,7 @@ test("an embed of an output by its id with `| view:<id>` is one token carrying t
     assert.equal(splitAnswer(`![v](@tool:${H} | raw)`).find((s) => s.kind === "token")?.fmt, "raw");
 });
 
-test("every other spelling of `| view:` is no token: the link form, `:in`, an alias, a bad check character, case, a second cast, no id, an over-long id", () => {
+test("every other spelling of `| view:` is no token: the link form, `:in`, an alias, a bad check character, case, a second cast, no id", () => {
     const v = hex(record(COMPILE_STEP));
     const badCheck = v.slice(0, 6) + (v[6] === "0" ? "1" : "0");
     const forms = [
@@ -51,7 +51,6 @@ test("every other spelling of `| view:` is no token: the link form, `:in`, an al
         `![case](@tool:${H} | View:${v})`,
         `![two](@tool:${H} | view:${v} | raw)`,
         `![none](@tool:${H} | view:)`,
-        `![long](@tool:${H} | view:${v}0)`,
         `![lookalike](@tool:${H} | viеw:${v})`,
     ];
     for (const md of forms) {
@@ -84,7 +83,7 @@ test("BARE: `![caption](@view:<id>)` is one embed token carrying the view and no
     assert.equal(answerWithoutShown(`![a](@view:${v})`, `![b](@tool:${H})`, (id) => id), `![a](@view:${v})`);
 });
 
-test("BARE: every other spelling stays prose: the link form, a bad check character, a slot, a pipe, the mixed form, a short or long id, case", () => {
+test("BARE: every other spelling stays prose: the link form, a bad check character, a slot, a pipe, the mixed form, case", () => {
     const v = hex(record(COMPILE_STEP));
     const badCheck = v.slice(0, 6) + (v[6] === "0" ? "1" : "0");
     const forms = [
@@ -93,8 +92,6 @@ test("BARE: every other spelling stays prose: the link form, a bad check charact
         `![slot](@view:${v}:out)`,
         `![pipe](@view:${v} | raw)`,
         `![mixed](@view:${v} | view:${v})`,
-        `![short](@view:${v.slice(0, 6)})`,
-        `![long](@view:${v}0)`,
         `![case](@VIEW:${v})`,
         `![space](@view: ${v})`,
         `![lookalike](@viеw:${v})`,

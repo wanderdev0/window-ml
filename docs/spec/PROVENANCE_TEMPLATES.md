@@ -810,8 +810,8 @@ draws COMPUTED ([Python results as a view's data](#python-results-as-a-views-dat
 ### The shape of the function (PROPOSED)
 
 ```js
-const r = await ml.view.compile(template, [handle]);
-// compiled:     { view: "@view:<id>", handle: "@tool:<id>", requires: "<shape>", draws: "<outline>" }
+const r = await ml.view.compile(template, [handle], { name });   // name optional
+// compiled:     { view: "@view:<id>", handle: "@tool:<id>", name?: "<name>", requires: "<shape>", draws: "<outline>" }
 // not compiled: { errors: [{ line, col, text }], more: 0 }
 ```
 
@@ -822,7 +822,7 @@ const r = await ml.view.compile(template, [handle]);
 - Applying from code: the embed string `![caption](@tool:<id> | view:<view-id>)`, added to the answer set with
   `ml.answer({ add })` ([`TOOL_TOKENS.md`](TOOL_TOKENS.md)) or written in the final prose. Not checked: whether
   `ml.answer`'s `add` accepts an embed with a pipe today.
-- `compile_view` the tool is exactly one call, `ml.view.compile(args.template, args.tokens[0])`, and its answer is the
+- `compile_view` the tool is exactly one call, `ml.view.compile(args.template, args.tokens[0], { name: args.name })`, and its answer is the
   result written as the text lines of [What the model gets back](#what-the-model-gets-back). Same arguments, same
   answer; a test asserts it per fixture. Both forms exist because small models keep the tool form. `tokens` stays a
   list for a later slice's several handles; in slice 1 a list of any other length, or an entry that is not one bare
@@ -1023,6 +1023,34 @@ is a grammar change; the alternative forms are open ([Open](#open)).
 - `compile_view` takes `@tool:<tool name>` for that tool's latest output, resolved as `TokenStore` resolves the
   alias. The record keeps the resolved `@tool:<id>`, never the name, so a later output of the same tool does not
   change what an existing view draws. `ml.view.compile` takes an id only.
+
+### A view's name
+
+Ruled by the coordinator, 2026-12-22. A compile may name its view: `ml.view.compile(template, handle, { name })`, or
+`compile_view`'s `name`. An embed then writes the name where it would write the id: `![caption](@view:<name>)`
+or `![caption](@tool:<id> | view:<name>)`.
+
+- A name is a-z, 0-9, `_` and `-`, at most 60 characters. The compile lower-cases it, turns each run of whitespace into
+  one `-`, drops every other character, cuts it to 60, and trims `-` from both ends. It answers with the result (`name`
+  in the function's fields; the tool's line `name <name>, embed it with ![caption](@view:<name>)`). A reference goes
+  through the same cleaning, then matches exactly; there is no fuzzy match.
+- Two names are refused, each with a fixed sentence that does not quote them: one that cleans to an id's form
+  ("a view's name cannot have the form of an id (7 hex characters); choose another"), and one with none of a name's
+  characters ("a view's name uses a-z, 0-9, _ and -; this one has none of them"). Blank text is no name.
+- A reference is cleaned first. One that then has an id's form is an id and never a name, so an id written in upper case
+  is that id; one whose check character is wrong stays prose.
+- A reference to a name no view holds draws no view: the line `view @view:<name> is not in this session, shown as plain
+  output` stands in its place, and the `@tool:<id> | view:<name>` form draws that output plain beside it.
+- A name used again means the latest view so named, among those compiled by the time of the message that embeds it
+  (the answer's `atStep`). An earlier message keeps the view it drew, live, after a reload and in the exports.
+- A name resolves only within its own session, and never to a view of another session or run host.
+- A name is a handle and nothing more. It is on the step's record beside the id (`ViewRecord.name`), the id is not minted
+  from it, and a record found by name passes the same id check as one found by id. A cell can compute a name from page
+  text, so it is drawn as text only, and a name the secret scrub would change, written or cleaned, is not kept: no form
+  of it is in the compile's answer, the record or an export, outside the call's own arguments (a stated limit of the
+  scrub for every tool), and the view is unrecorded, as for such a template. The answer then
+  says `no name was kept, embed it by its id` (the function's `note`, the tool's line), with no reason, and says the same
+  when the scrub is missing or cannot read the secrets.
 
 ### Compile versus fallback
 
