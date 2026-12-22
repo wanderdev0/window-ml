@@ -105,8 +105,8 @@ test("a `search` or `pointer` build names the section by its gloss in the defaul
 // --- the `system` and `atmark` arms (the secrets-exposure sweep) ---
 
 const GOLDEN_PROMPTS = [
-    "2933b052db8d2854e1f92f3ea572faee99a0ee4e0135fd2635431d7771837aff", "6902f095244fd29cc1090a1b1f7126238224b81e2480dc613220aec32ac507ff",
-    "61d92011bf1914a2fba0ca4cf13e27e72c482ec137576749403d26a80c4eed66", "17b5a5eed8b66d9de9d291cf37a260c8cae717dab42e8338da361e28c6f0c9bf",
+    "192481ff0bbbd9becbcd882e6a89f21aed4f9854d43c442cd3f17c7495bfc38f", "897e718c5ae4c7d2d8146d475fab01f26b13df1a7b39e27cfc51ab58ccaa79dc",
+    "be2f726bbffcc2bef82cad9237dfad9c469b891947876e9e783910f52825c891", "17b5a5eed8b66d9de9d291cf37a260c8cae717dab42e8338da361e28c6f0c9bf",
 ];
 const NAMES = ["exec", "python_exec", "agent_api_docs", "findByText", "fetch_url"];
 const FACTS = [
@@ -118,7 +118,9 @@ const sha = (t) => createHash("sha256").update(t).digest("hex");
 test("shipped build, define off: the system prompt is byte for byte what origin/main (100cd44f) composed, in four compositions", async () => {
     // The hashes were computed on a checkout of main before the arms existed (the same facts, the same function).
     // The first three recomputed 2026-12-16 when the lifetimes list's fetch sentence became "A fetch task: until you
-    // answer, or 5 min." (fetch_url's lease); the fourth, a custom system prompt, carries no lifetimes list.
+    // answer, or 5 min." (fetch_url's lease); the fourth, a custom system prompt, carries no lifetimes list. The first
+    // three recomputed again 2026-12-21 when the default prompt gained MSG_LINKS_CLAUSE (LINKS.md, "Slice 3"); the
+    // fourth is unchanged, since a site's own prompt gets none of our clauses.
     const { composeSystemPrompt } = await import("../src/agent/run-assembly.ts");
     assert.equal(arm.SECRETS_DOCS_ARM, "none");
     assert.equal(arm.secretsSystemSection(), "");

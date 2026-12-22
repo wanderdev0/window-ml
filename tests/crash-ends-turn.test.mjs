@@ -21,7 +21,8 @@ const { PageUnreachable } = await import("../src/sw/page-reachable.ts");
 const { activeRuns } = await import("../src/sw/sw-runs.ts");
 const { pageCallRun, crashedThisTurn, beginTurn, endTurn } = await import("../src/sw/crash-latch.ts");
 const { workerPageTable, PAGE_READ_REFUSED, PAGE_READ_MOVED } = await import("../src/sw/worker-page-read.ts");
-const { runAgentLoop, CRASH_UNSENT_RESULT, CRASH_SUMMARY } = await import("../src/agent/agent-loop.ts");
+const { runAgentLoop, CRASH_UNSENT_RESULT } = await import("../src/agent/agent-loop.ts");
+const { CRASH_SUMMARY } = await import("../src/agent/crash-summary.ts");
 
 const crashedTab = () => { tab = { status: "unloaded", discarded: false }; };
 const send = (tabId, payload) => delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload }).then(() => null, (x) => x);
