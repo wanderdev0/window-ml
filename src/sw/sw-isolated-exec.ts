@@ -167,14 +167,18 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
     // ml.dynamicTools: \`ml.dynamicTools.<bundle>.<fn>(args)\`, each call ONE request carrying the bundle, the function and the
     // arguments as data; the worker holds it to the run's own tools and asks the person (sw-ml-dynamic.ts). A function is
     // frozen and has nothing under it, so a second dot reaches nothing.
-    const __dyn = __B.members.includes("dynamicTools") && __chanAsk ? new Proxy(Object.freeze(Object.create(null)), { get(_t, b) {
+    // Called itself, \`ml.dynamicTools("@page"[, "<name>"])\`, it asks the worker for the listing.
+    const __dynAsk = (args) => __chanAsk({ op: "dyn", args }).catch((e) => { if (e && e.code === ${JSON.stringify(ISO_DYN_OFF)}) __no("dynamicTools", true); throw e; });
+    const __dyn = __B.members.includes("dynamicTools") && __chanAsk ? new Proxy(Object.freeze(Object.setPrototypeOf(() => {}, null)), { apply(_t, _this, a) {
+        return __dynAsk(a.length > 1 && a[1] !== undefined ? [a[0], a[1]] : [a[0]]);
+    }, get(_t, b) {
         if (typeof b === "symbol" || b === "then" || b === "toJSON") return undefined;
         return new Proxy(Object.freeze(Object.create(null)), { get(_u, f) {
             if (typeof f === "symbol" || f === "then" || f === "toJSON") return undefined;
             return Object.freeze((args) => {
                 if (args !== undefined && (args === null || typeof args !== "object" || Array.isArray(args))) return Promise.reject(new TypeError("ml.dynamicTools." + b + "." + f + " takes its arguments as one object"));
                 // Switched off since the exec started: the member is gone, and the call reads as one to a member it lacks.
-                return __chanAsk({ op: "dyn", args: [b, f, args === undefined ? {} : JSON.parse(JSON.stringify(args))] }).catch((e) => { if (e && e.code === ${JSON.stringify(ISO_DYN_OFF)}) __no("dynamicTools", true); throw e; });
+                return __dynAsk([b, f, args === undefined ? {} : JSON.parse(JSON.stringify(args))]);
             });
         }, set() { return false; } });
     }, set() { return false; } }) : undefined;

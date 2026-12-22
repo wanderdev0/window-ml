@@ -21,6 +21,8 @@ import type { ServerOutcome } from "../tools/server-ask";
 import { localRemoteTool } from "./sw-local-tools";
 import { recordRunLog } from "./sw-run-log";
 import type { RenderDescriptor, ToolRenderInput } from "../contract";
+import { PAGE_BUNDLE, PAGE_LISTING_ONLY } from "./page-tool-text";
+import { pageToolCall, pageToolListing } from "./page-tool-route";
 
 /** The wire member's name. */
 export const DYNAMIC_MEMBER = "dynamicTools";
@@ -93,8 +95,16 @@ const DYN_LABEL_CUT = 64;
  */
 export async function dynamicToolCall(ctx: DynamicCallCtx, a: readonly unknown[]): Promise<string> {
     const [bundle, fn] = a;
+    // One or two arguments is the listing, `ml.dynamicTools("@page")` or `("@page", "<name>")`: only the page's tools have one.
+    if (a.length === 1 || a.length === 2) {
+        if (bundle !== PAGE_BUNDLE) throw new WireError("BadRequest", PAGE_LISTING_ONLY);
+        if (fn !== undefined && fn !== null && typeof fn !== "string") throw new WireError("BadRequest", "ml.dynamicTools: a listing takes a tool's name as a string");
+        return pageToolListing(ctx, typeof fn === "string" ? fn : undefined);
+    }
     if (typeof bundle !== "string" || typeof fn !== "string") throw new WireError("BadRequest", "ml.dynamicTools takes a bundle id and a function name, as ml.dynamicTools.<bundle>.<fn>(args)");
     const args = argsOf(a[2]);
+    // What the run's page offered it: never looked for among the server's tools, nor a server tool among these.
+    if (bundle === PAGE_BUNDLE) return pageToolCall(ctx, fn, args);
     const label = JSON.stringify(`${bundle.slice(0, DYN_LABEL_CUT)}.${fn.slice(0, DYN_LABEL_CUT)}`);
     // THE RUN'S OWN SET: only a tool this run's worker registered. Nothing else is asked about.
     const tool = localRemoteTool(ctx.runId, bundle, fn);

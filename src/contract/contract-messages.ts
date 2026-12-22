@@ -277,6 +277,8 @@ export interface StartRunPayload {
      *  of each, checked by `offerToolsError`. A page's START_RUN cannot set it (`PAGE_STRIPPED_KEYS`). Absent: none offered,
      *  or a run stored before this field existed. */
     pageTools?: import("../sw/page-tools-read").PageTools;
+    /** Set in place of `pageTools` when the run lost them: why, and the origin that had offered them. Never cleared: a run takes one offer. */
+    pageToolsDropped?: { cause: import("../sw/page-tool-text").PageToolsDropCause; origin: string };
 }
 
 /** The serializable state a fresh document needs to rebuild a background-hosted run's BUILTIN toolset after

@@ -199,6 +199,45 @@ defineState({
     read: ({ runId }) => (runId ? runBuiltWithFunctionSurface(runId) || undefined : undefined),
 });
 
+/** Every payload held for a run now: the settled run's, and the one its running turn was hosted with (each later snapshot is written from that one). */
+const heldPayloads = (runId: string): StartRunPayload[] => [...new Set([bgRuns.get(runId)?.p, turnByRun.get(runId)?.().payload])].filter((q) => q !== undefined);
+
+/**
+ * The tools a run's page offered it, while it still has them: read once at the run's assembly, dropped for good when the
+ * tab left that page, the page changed its offer or its origin lost its approval.
+ * @param runId the run
+ * @returns the tools with the origin that offered them, or undefined
+ */
+export function pageToolsOf(runId: string): import("./page-tools-read").PageTools | undefined {
+    const all = heldPayloads(runId);
+    return all.some((q) => q.pageToolsDropped) ? undefined : all.find((q) => q.pageTools)?.pageTools;
+}
+
+/** Why a run's page tools were dropped, and the origin that had offered them; undefined when none were. */
+export const pageToolsDropOf = (runId: string): StartRunPayload["pageToolsDropped"] => heldPayloads(runId).find((q) => q.pageToolsDropped)?.pageToolsDropped;
+
+/**
+ * Drop a run's page tools for good, keeping why. In memory only: the turn stores it (`PageToolHost.storeDrop`).
+ * @param runId the run
+ * @param cause what changed
+ */
+export function dropPageTools(runId: string, cause: import("./page-tool-text").PageToolsDropCause): void {
+    for (const q of heldPayloads(runId)) {
+        if (!q.pageTools) continue;
+        q.pageToolsDropped = { cause, origin: q.pageTools.origin };
+        delete q.pageTools;
+    }
+}
+defineState({
+    id: "run.page-tools", scope: "run", realm: "worker", audience: "model", lostOn: [],
+    describe: "The tools the run's page offered it, by origin and name, or why they were dropped (\"origin\": the tab left that site; \"offer\": the page reloaded or offered again; \"approval\": the site may no longer use window.ml). Kept on the run's snapshot and the saved session's payload.",
+    read: ({ runId }) => {
+        if (!runId) return undefined;
+        const held = pageToolsOf(runId), gone = pageToolsDropOf(runId);
+        return held ? { origin: held.origin, names: held.tools.map((t) => t.name) } : gone && { dropped: gone.cause, origin: gone.origin };
+    },
+});
+
 /** TEST-ONLY (`__mlEvictForTest`): forget the hand-overs held in memory, as an eviction does; storage keeps them. */
 export function dropHandedMemoryForTest(): void { handedToWorker.clear(); }
 

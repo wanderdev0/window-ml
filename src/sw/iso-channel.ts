@@ -62,7 +62,7 @@ export interface IsoDeps {
     view?: (template: string, handle: string) => Promise<IsoAnswer>;
     /** `ml.dynamicTools`'s calls, `(bundle, fn, args)`, bound by the worker to the run and the step the exec runs in
      *  (sw-ml-dynamic.ts); absent unless the switch is on and the script names it. Each is asked of the person there. */
-    dyn?: (args: [string, string, Record<string, unknown>]) => Promise<IsoAnswer>;
+    dyn?: (args: [string, string, Record<string, unknown>] | [string] | [string, unknown]) => Promise<IsoAnswer>;
 }
 
 /** The sentence a refused request throws in the world. */
@@ -195,6 +195,10 @@ export function isoServer(runId: string, reads: readonly PreRead[], deps: IsoDep
             // Unbound, the world has no ml.dynamicTools to send this from: only a request built by hand gets here, and it is
             // answered as any request the worker does not answer, so no sentence names a member this exec cannot call.
             if (!deps.dyn) return { error: ISO_REFUSED.malformed };
+            // The listing, `ml.dynamicTools("<bundle>"[, "<name>"])`: the worker says which bundle has one.
+            if (Array.isArray(a) && (a.length === 1 || a.length === 2)) {
+                try { return await deps.dyn(a.length === 1 ? [a[0] as string] : [a[0] as string, a[1]]); } catch (e) { return { error: (e as Error)?.message || String(e) }; }
+            }
             // Exactly a bundle id, a function name and one plain object of arguments.
             if (!Array.isArray(a) || a.length !== 3 || typeof a[0] !== "string" || typeof a[1] !== "string" || !a[2] || typeof a[2] !== "object" || Array.isArray(a[2])) return { error: ISO_REFUSED.malformed };
             try { return await deps.dyn([a[0], a[1], a[2] as Record<string, unknown>]); } catch (e) { return { error: (e as Error)?.message || String(e) }; }

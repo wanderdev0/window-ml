@@ -101,7 +101,7 @@ export function pageListedName(name: string): string {
  * Text with every unprinted character shown as `⟨U+XXXX⟩`.
  * @param s the text
  */
-function shownUnprinted(s: string): string {
+export function shownUnprinted(s: string): string {
     return s.replace(UNPRINTED, (c) => `⟨U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}⟩`);
 }
 
