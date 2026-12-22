@@ -21,7 +21,7 @@ const { jsonResponse, loadBackground } = require("./helpers");
 const { liftPolicy } = await import("../src/readonly-exec/policy-lift.ts");
 const { renderPredicate, renderSentence, evalTree } = await import("../src/readonly-exec/policy-tree.ts");
 const { evalPolicy } = await import("../src/readonly-exec/policy-realm.ts");
-const { deriveBreadth, programPin, BREADTH_ATOM_CAP } = await import("../src/shell/sh-breadth.ts");
+const { deriveBreadth, programPin, BREADTH_ATOM_CAP, BREADTH_REACH_CAP } = await import("../src/shell/sh-breadth.ts");
 const { SHIPPED_MANIFESTS } = await import("../src/shell/sh-call.ts");
 const { putFacts } = await import("../src/shell/sh-put.ts");
 const { declaredState, readState } = await import("../src/state-registry.ts");
@@ -464,6 +464,47 @@ test("RED TEAM sh proposal: no lifted card understates its tree's dangerous flag
     } else {
         assert.match(r2.results[0] ?? "", /^Error: /, "an adversarial tree was neither shown nor refused");
     }
+});
+
+test("RED TEAM sh proposal: a rule naming an argument position or count past the reach cap is refused as over-cap, with no card and nothing stored", T, async () => {
+    const TOKEN = "REACH_3b9e_SECRET";
+    const at = (n) => [
+        `(c) => c.argv[0] === "gh" && c.argv.length === ${n}`,
+        `(c) => c.argv[0] === "gh" && c.argv[${n}] === "${TOKEN}"`,
+    ];
+    // Positive control: the same shapes at the cap lift, are under both caps and reach a card.
+    for (const src of at(BREADTH_REACH_CAP)) {
+        assert.equal(deriveBreadth(lift(src), SHIPPED_MANIFESTS).overCap, false, `control: ${src} is under the caps`);
+        const ok = await shellRun([{ name: "propose_policy", args: { consumer: "sh", effect: "allow", when: src, label: "At the cap" } }], { approve: false });
+        assert.ok(shCard(ok), `positive control: ${src} reaches a card; results: ${JSON.stringify(ok.results).slice(0, 300)}`);
+    }
+    // Past the cap, by one and by huge numbers, for a length and for a position: over-cap with only the atom count, never the source.
+    const bad = [BREADTH_REACH_CAP + 1, 1024, 100000000, 1000000000, Number.MAX_SAFE_INTEGER].flatMap(at);
+    for (const src of bad) {
+        const b = deriveBreadth(lift(src), SHIPPED_MANIFESTS);
+        assert.equal(b.overCap, true, `control: ${src} is past the reach cap`);
+        assert.equal(b.atoms, 2, `control: ${src} is under the atom cap (${b.atoms}), so the reach cap refuses it`);
+    }
+    const r = await shellRun(bad.map((when) => ({ name: "propose_policy", args: { consumer: "sh", effect: "allow", when, label: "Far" } })), { approve: false });
+    assert.equal(r.results.length, bad.length, `positive control: the worker answered all ${bad.length} proposals; got ${JSON.stringify(r.results).slice(0, 300)}`);
+    assert.equal(r.cards.length, 0, "a rule past the reach cap reached a card");
+    for (const [i, res] of r.results.entries()) {
+        assert.equal(res, SH_REFUSAL_BREADTH, `the refusal for ${bad[i]} is not exactly SH_REFUSAL_BREADTH`);
+        assert.ok(!String(res).includes(TOKEN), "the refusal carries the source");
+    }
+    // Counted bound: the refusal is the derivation's over-cap answer for each source, and the run logged no probe or
+    // derive-disagree record at all (probes are move-run's next head; once they exist, a counted probe-of-zero fact
+    // is wanted here). The test's own timeout is the hang guard, not a wall-clock assertion.
+    const policyLogs = (await r.runLog()).filter((x) => x.run === r.hash && x.subsystem === "policy");
+    const recs = policyLogs.filter((x) => x.kind === "over-cap");
+    assert.equal(recs.length, bad.length, `the run log has one over-cap record per refusal; got ${recs.length}`);
+    assert.equal(policyLogs.length, bad.length, `the run log has a non-over-cap policy record for a reach-cap refusal: ${JSON.stringify(policyLogs.map((x) => x.kind))}`);
+    for (const rec of recs) {
+        assert.deepEqual(Object.keys(rec.detail ?? {}).sort(), ["atoms"], "the run log detail holds more than the atom count");
+        assert.equal(rec.detail.atoms, 2);
+        assert.ok(!JSON.stringify(rec).includes(TOKEN), "the run log record carries the source");
+    }
+    assert.equal(allPolicies(await r.policies()).length, 0, "a refused proposal stored a policy");
 });
 
 test("RED TEAM sh proposal: the probe set cannot be keyed on, and a source with no judged calls still gets its card", T, async () => {
