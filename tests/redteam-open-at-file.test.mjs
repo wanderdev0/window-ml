@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, pageKey, loadBackground } = require("./helpers");
 
 const T = { timeout: 10000 };
 const CHAT = "chrome-extension://test/chat.html";
@@ -102,13 +102,16 @@ test("an approved page's tab is refused too; the extension's card iframe in a pa
 
 test("a listed session and path open exactly chat.html#/s/local:<hash>, and the port gets the target as plain data", T, async () => {
     const bg = await listed();
+    const before = plain([bg.stored, bg.localStore, bg.sessionStore, bg.tabMessages]);
     const payload = { file: TARGET, url: "https://evil.example/x", href: `${CHAT}#/s/local:bbbb0002/file/agent%2Fa.txt`, hash: `#/s/local:bbbb0002`, tabId: 99, windowId: 99 };
     eq(await openAt(bg, payload), { data: true });
     eq(bg.tabsCreated, [{ url: URL_AT }], "the opened URL is ours, the listed session's hash only");
+    eq([bg.stored, bg.localStore, bg.sessionStore, bg.tabMessages], before, "the click wrote no store and sent no tab message");
     eq(moves(bg), []);
     eq(bg.windowsUpdated, []);
     const json = JSON.stringify(calls(bg));
-    for (const s of ["evil.example", "bbbb0002", "agent", "a.txt", "%2F"]) assert.equal(json.includes(s), false, `a tab call or storage held ${s}`);
+    for (const s of ["evil.example", "bbbb0002", "a.txt", "%2F"]) assert.equal(json.includes(s), false, `a tab call or storage held ${s}`);
+    for (const t of bg.tabsCreated) for (const s of ["agent/a.txt", "a.txt", "%2F"]) assert.equal(t.url.includes(s), false, `a created tab URL held ${s}`);
     const port = bg.connect("ml-sessions", chatSender(FIRST_TAB));
     eq(fileFrames(port), [{ type: "file", hash: HASH, path: PATH }], "exactly the target frame, nothing more");
 });
@@ -300,24 +303,64 @@ test("a click from a privacy-covered tab opens at the file, and the covered page
         session: { privacyModeSession: true },
         openTabs: [{ id: 9, windowId: 3, url: SECRET, title: TITLE, active: true, status: "complete" }],
     });
+    const messagesAtStart = plain(bg.tabMessages);
     const covered = { url: "chrome-extension://test/sidebar.html", tab: { id: 9, url: SECRET, title: TITLE }, frameId: 3 };
-    const before = bg.calls.length;
+    const callsBefore = bg.calls.length;
     eq(await openAt(bg, { file: TARGET }, covered), { data: true }, "the cover does not refuse the click");
     eq(bg.tabsCreated, [{ url: URL_AT }], "the opened address is the session's, not the covered tab's");
     eq(moves(bg), []);
     eq(bg.windowsUpdated, []);
-    assert.equal(bg.calls.length, before, "no model call, no run");
+    assert.equal(bg.calls.length, callsBefore, "no model call, no run");
     const port = bg.connect("ml-sessions", chatSender(FIRST_TAB));
     eq(fileFrames(port), [{ type: "file", hash: HASH, path: PATH }], "the frame carries only the hash and path");
 
     await flush();
     const panel = { url: "chrome-extension://test/panel.html" };
     const hk = await bg.send({ type: "DUMP_HOUSEKEEPING" }, panel);
-    eq(bg.tabMessages, [], "nothing was sent back to the covered tab");
+    eq(bg.tabMessages, messagesAtStart, "no tab message was sent by the click");
+    assert.equal(bg.tabMessages.some(([id]) => id === 9), false, "no message was addressed to the covered tab");
     const snapshot = JSON.stringify([...calls(bg), hk, URL_AT, fileFrames(port)]);
     for (const s of ["vault.test", "T0K3N", TITLE]) assert.equal(snapshot.includes(s), false, `the covered tab's ${JSON.stringify(s)} crossed`);
     assert.equal(snapshot.includes(`${SECRET}`), false, "the covered tab's URL crossed nowhere");
     assert.equal(snapshot.includes(JSON.stringify(SECRET).slice(1, -1)), false);
+});
+
+// --- a click naming a page-built chat's raw hash, whose session is indexed under the page's key ---
+
+test("a click naming a page's raw hash while its session is indexed under the page's key opens nothing and changes no store", T, async () => {
+    const SITE = "https://site7.example/";
+    const ORIGIN = "https://site7.example";
+    const RAW = "cccc0003";
+    const bg = await listed({
+        siteGate: true,
+        local: { ml_site_schema: 2, ml_site_always: [ORIGIN, "https://site7.example"], ml_site_agents: { [ORIGIN]: "always", "https://site7.example": "always" } },
+        openTabs: [{ id: 7, windowId: 3, url: SITE, title: "Site 7", active: true }],
+    });
+    const pageTab = { url: SITE, origin: ORIGIN, tab: { id: 7, url: SITE, title: "Site 7" }, frameId: 0 };
+    const start = { kind: "chat", id: RAW, ts: 1000, save: true, session: { hash: RAW, turn: 0 }, request: { model: "m", messages: [{ role: "user", content: "hi" }] }, config: {} };
+    await bg.send({ type: "ML_SESSION_EVENT", event: start }, pageTab);
+    for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 5));
+    const PK = pageKey(ORIGIN, RAW);
+    assert.notEqual(PK, RAW);
+    // Fixture: the page's session is indexed under its origin's key, not under the raw hash the page named.
+    const port = bg.connect("ml-sessions", { url: "chrome-extension://test/panel.html" });
+    port.send({ type: "sessions" });
+    await flush();
+    const indexed = new Set();
+    for (const m of port.messages) {
+        if (m.type !== "index") continue;
+        if (m.update.type === "snapshot") for (const s of m.update.sessions) indexed.add(s.id.hash);
+        else if (m.update.type === "upsert") indexed.add(m.update.session.id.hash);
+    }
+    assert.equal(indexed.has(PK), true, "fixture: indexed under the page's key");
+    assert.equal(indexed.has(RAW), false, "fixture: the raw hash is not indexed");
+    const before = plain([bg.stored, bg.localStore, bg.sessionStore, bg.tabMessages]);
+    const card = { url: "chrome-extension://test/sidebar.html", tab: { id: 7, url: SITE, title: "Site 7" }, frameId: 3 };
+    eq(await openAt(bg, { file: { hash: RAW, path: PATH } }, card), { error: "refused" }, "the raw hash names no listed session");
+    eq(bg.tabsCreated, [], "nothing opened");
+    eq(moves(bg), [], "no tab moved");
+    eq(bg.windowsUpdated, []);
+    eq([bg.stored, bg.localStore, bg.sessionStore, bg.tabMessages], before, "no store changed and no tab message was sent");
 });
 
 // --- the link and route shapes: a file path stays a plain label, never an address (row h) ---
