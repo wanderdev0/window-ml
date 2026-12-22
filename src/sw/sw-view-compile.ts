@@ -36,8 +36,8 @@ export interface HeldValues {
     /** The id of a tool's latest output in the run's pointers, or null when it made none. Present only where a handle
      *  may name a tool (`compile_view`); without it a tool's name is no handle. */
     latestOf?(tool: string): string | null;
-    /** Whether a text longer than `UI_OUT_CAP` is refused (`viewTooLong`): set for `compile_view`, whose views the
-     *  panel draws against its copy of at most that many characters. */
+    /** Whether a text longer than `UI_OUT_CAP` is refused (`viewTooLong`): set by {@link heldValues} for `compile_view`
+     *  and `ml.view.compile` alike, since the panel draws either's view against its copy of at most that many characters. */
     bounded?: boolean;
     /** The secret scrub at the crossing into model context (sw-scrub.ts `forModel`), which a view's name is checked
      *  against before it is kept. Without it no name is kept. */
@@ -176,16 +176,16 @@ export interface PointerStore {
  * @param {(key: string) => Promise<string>} readStored A stored value's whole, under the run's claim (`readStoredText(key, runId)`).
  * @param {() => Promise<readonly FakedForm[] | null>} forms The session's forms (`sessionFakeForms(runId)`).
  * @param {boolean} [forTool] For `compile_view`: a tool's name is a handle, meaning its latest output, resolved as
- *   `TokenStore.resolveRef` resolves one (the compile then binds that output's id), and a text longer than `UI_OUT_CAP`
- *   is refused.
- * @returns {HeldValues} What `compileView` reads through.
+ *   `TokenStore.resolveRef` resolves one (the compile then binds that output's id).
+ * @returns {HeldValues} What `compileView` reads through; a text longer than `UI_OUT_CAP` is refused, whichever form asks.
  */
 export function heldValues(store: PointerStore, readStored: (key: string) => Promise<string>, forms: () => Promise<readonly FakedForm[] | null>, forTool?: boolean): HeldValues {
     return {
         pointer: (id) => { const r = store.resolveRef(id); return r.via === "id" ? r.value : null; },
         readStored,
         forms,
-        ...(forTool ? { latestOf: (tool: string) => { const r = store.resolveRef(tool); return r.via === "tool" && r.value ? r.value.id : null; }, bounded: true } : {}),
+        bounded: true,
+        ...(forTool ? { latestOf: (tool: string) => { const r = store.resolveRef(tool); return r.via === "tool" && r.value ? r.value.id : null; } } : {}),
     };
 }
 

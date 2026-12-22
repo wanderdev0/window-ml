@@ -80,6 +80,27 @@ for (const route of ["userScripts", "readonly"]) {
     });
 }
 
+// --- the two routes cut one result alike ---
+
+test("the same long ml.sh.run result is cut at the same character on an approved exec's two mechanisms and in the survey", T, async () => {
+    const call = { argv: ["ls"], host: { done: () => ({ ...LONG, code: 0 }) } };
+    // What differs between two runs of one call: its duration and the ids of its streams. Each is put back at one width.
+    const same = (s) => s.replace(/"durationMs":\d+/, '"durationMs":0').replace(/@tool:[0-9a-f]{7}/g, "@tool:0000000");
+    let first;
+    for (const route of ["userScripts", "cdp", "readonly"]) {
+        const { text, value, log } = await plainReturn(route, call);
+        assert.equal(log.some((x) => x.kind === "readonly-worker"), route === "readonly", `${route}: the route the call took`);
+        const m = /^([\s\S]*?)… \[first (\d+) of (\d+) chars\](?:\n|$)/.exec(text);   // the loop's own notes may follow
+        assert.ok(m, `${route}: cut, with the note: ${text.slice(-80)}`);
+        assert.deepEqual([m[1].length, Number(m[2]), Number(m[3])], [CAP, CAP, value.length], route);
+        assert.equal(m[1], value.slice(0, CAP), `${route}: the model's copy is the start of the panel's`);
+        const whole = JSON.parse(value);
+        assert.deepEqual([whole.stdout.text, whole.stderr.text], [LONG.out, LONG.err], `${route}: the panel's copy is whole`);
+        first ??= same(value);
+        assert.equal(same(value), first, `${route}: the same value as the first route's`);
+    }
+});
+
 // --- the upgrade: a result saved in the old order ---
 
 test("a step saved with the old order (streams first, sha256 on each) exports as it was saved", () => {

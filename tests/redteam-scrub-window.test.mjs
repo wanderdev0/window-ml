@@ -103,6 +103,22 @@ function assertRenderClean(ros, value, label) {
     }
 }
 
+/** A render's returned value (`renderOut.value`, to UI_OUT_CAP): at least one render carries a string value, and each
+ *  string value has no fragment and whole markers. Never skipped: a render without a string value is not a pass. */
+function assertRenderValueClean(ros, value, label) {
+    const vals = ros.filter((ro) => typeof ro.value === "string");
+    assert.ok(vals.length >= 1, `${label}: a render carries a string value for the panel`);
+    for (const ro of vals) {
+        assert.ok(!leaks(ro.value, value), `${label}: render value carries no fragment: ${JSON.stringify(ro.value.slice(0, 160))}`);
+        assert.ok(markersIntact(ro.value), `${label}: render value markers whole: ${JSON.stringify(ro.value.slice(0, 160))}`);
+    }
+}
+
+/** Offsets just before, at and across a cut at `N` for a value of `L` characters. */
+const cutOffsets = (N, L) => [...new Set([N - L - 1, N - L, N - L + 1, N - Math.floor(L / 2), N - 9, N - 4, N - 1, N, N + 1])];
+/** The marker a registered value is masked with. */
+const REDACTED_MARK = (name = SEC) => `[REDACTED:${name}]`;
+
 /** A run's log records: none of their keys carries a fragment, each marker whole. */
 function assertLogsClean(recs, value, label) {
     for (const rec of recs) {
@@ -178,7 +194,7 @@ function worldCtx(extra = {}) {
 }
 
 /** A background user run forced onto the isolated path (approval card, a script naming `ml.current`). */
-async function isoRun(js, { local = {}, config = {}, cdp = false, onDebuggerCommand } = {}) {
+async function isoRun(js, { local = {}, config = {}, cdp = false, onDebuggerCommand, us = true } = {}) {
     let n = 0, bg;
     const worlds = new Map();
     const userScripts = {
@@ -195,7 +211,7 @@ async function isoRun(js, { local = {}, config = {}, cdp = false, onDebuggerComm
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApproveReadonly: false, cdp, ...config },
         local: { ml_site_always: ["https://site.example"], ...local },
         openTabs: [{ id: 7, url: SITE_URL, title: "Site" }],
-        userScripts,
+        ...(us ? { userScripts } : {}),
         ...(onDebuggerCommand ? { onDebuggerCommand } : {}),
         onFetch: async (call) => {
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
@@ -212,12 +228,30 @@ async function isoRun(js, { local = {}, config = {}, cdp = false, onDebuggerComm
             return { result: "FROM PAGE" };
         },
     });
+    bg.commit?.(7, { documentId: "doc-1", url: SITE_URL });
     const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud" });
     const ended = () => bg.tabMessages.map((a) => a[1]).find((m) => m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === hash)?.event;
     for (let i = 0; i < 3000 && (n < 2 || !ended()); i++) await new Promise((r) => setTimeout(r, 0));
     const models = bg.calls.filter((c) => c.url.includes("/chat/completions"));
     const logRecords = await bg.context.__mlRunLog.all();
     return { models, results: toolTexts(models), end: ended(), bg, hash, logRecords };
+}
+
+/** A CDP fake whose isolated world is context 11, run in a vm context; the page's own context is 1. */
+function cdpIsoWorld() {
+    const w = { calls: [], ctx: worldCtx() };
+    w.onDebuggerCommand = async (method, params) => {
+        w.calls.push([method, params]);
+        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "F1" } } };
+        if (method === "Page.createIsolatedWorld") return { executionContextId: 11 };
+        if (method === "Runtime.evaluate") {
+            if (params.contextId !== 11) return { exceptionDetails: { text: "evaluated outside the isolated world" } };
+            try { return { result: { value: JSON.parse(JSON.stringify(await vm.runInContext(params.expression, w.ctx))) } }; }
+            catch (e) { return { exceptionDetails: { text: String(e), exception: { description: `${e.name}: ${e.message}` } } }; }
+        }
+        return {};
+    };
+    return w;
 }
 
 /** A background user run of one `python_exec` call whose worker answers with `pyResult`. */
@@ -341,17 +375,63 @@ test("site 3 isolated exec console: a registered value straddling 500 leaves no 
     }
 });
 
-test("site 3 isolated exec returned value (guard): a value the return holds whole is masked, never shown in part", { timeout: 30000 }, async () => {
-    const value = oddValue();
-    const build = `[${[...value].map((c) => `String.fromCharCode(${c.charCodeAt(0)})`).join(",")}].join("")`;
-    const js = `const n = ml.current.messages.length; window.b = 1; return "a".repeat(495) + ${build} + "b".repeat(20)`;
-    const r = await isoRun(js, { local: registryNamed(value) });
+/** Assert one isolated exec's returned value at offset `k`: the model's copy, the render's value and the log keys carry no
+ *  fragment and whole markers; a value that ends before the 500-char model cut (or the 12000-char render cut) is masked. */
+function assertReturnedClean(r, value, k, label) {
+    const L = value.length;
     const [text] = r.results;
-    assert.ok(!leaks(text, value), `returned value: no fragment: ${JSON.stringify(text.slice(-120))}`);
-    assert.ok(markersIntact(text), "returned value: markers whole");
-    assert.ok(text.includes(`[REDACTED:${SEC}]`), "the registered value is masked with its name");
+    assert.equal(r.results.length, 1, `${label}: one tool result`);
+    assert.ok(!String(text).startsWith("Error:"), `${label}: the exec ran: ${JSON.stringify(String(text).slice(0, 200))}`);
+    assert.ok(!leaks(text, value), `${label}: model tool result carries no fragment: ${JSON.stringify(String(text).slice(Math.max(0, k - 20), k + 40))}`);
+    assert.ok(markersIntact(text), `${label}: model tool result markers whole`);
+    if (k + L <= N_EXEC) assert.ok(String(text).includes(REDACTED_MARK()), `${label}: a value whole before the 500 cut is masked in the model's copy`);
     const ros = renderOuts(r.bg, "exec");
-    assertRenderClean(ros, value, "returned value");
+    assert.ok(ros.length >= 1, `${label}: a render was emitted`);
+    assertRenderClean(ros, value, label);
+    assertRenderValueClean(ros, value, label);
+    if (k + L <= N_PAGE) assert.ok(ros.some((ro) => typeof ro.value === "string" && ro.value.includes(REDACTED_MARK())), `${label}: a value whole before the 12000 cut is masked in the render's value`);
+    assertLogsClean(r.logRecords, value, label);
+    return { text, ros };
+}
+
+test("site 3 isolated exec returned value (guard): a value the return holds whole is masked with its name, and a value straddling the 500 or 12000 cut leaves no fragment in the model's copy, the render's value or the log key", { timeout: 120000 }, async () => {
+    const value = oddValue();
+    const L = value.length;
+    const build = `[${[...value].map((c) => `String.fromCharCode(${c.charCodeAt(0)})`).join(",")}].join("")`;
+    const js = (k, tail) => `const n = ml.current.messages.length; window.b = 1; return "a".repeat(${k}) + ${build} + "b".repeat(${tail})`;
+    // control: the return holds the value whole under the model's 500-char cap: masked with its name in both copies
+    const ctl = await isoRun(js(100, 20), { local: registryNamed(value) });
+    const { text: ctlText, ros: ctlRos } = assertReturnedClean(ctl, value, 100, "whole value");
+    assert.ok(ctlText.includes(REDACTED_MARK()), "whole value: masked with its name in the model's copy");
+    assert.ok(ctlRos.some((ro) => typeof ro.value === "string" && ro.value.includes(REDACTED_MARK())), "whole value: masked with its name in the render's value");
+    // the value at offsets around the model's 500-char cut and the render's 12000-char cut
+    for (const N of [N_EXEC, N_PAGE]) {
+        for (const k of cutOffsets(N, L)) {
+            const r = await isoRun(js(k, 13000), { local: registryNamed(value) });
+            assertReturnedClean(r, value, k, `${N}/${k}`);
+        }
+    }
+});
+
+test("site 3 CDP isolated world: a returned value straddling the 500 or 12000 cut leaves no fragment in the model's copy, the render's value or the log key", { timeout: 120000 }, async () => {
+    const value = oddValue();
+    const L = value.length;
+    const build = `[${[...value].map((c) => `String.fromCharCode(${c.charCodeAt(0)})`).join(",")}].join("")`;
+    const js = (k, tail) => `const n = ml.current.messages.length; window.b = 1; return "a".repeat(${k}) + ${build} + "b".repeat(${tail})`;
+    const w = cdpIsoWorld();
+    const run = (k, tail) => isoRun(js(k, tail), { local: registryNamed(value), cdp: true, us: false, onDebuggerCommand: w.onDebuggerCommand });
+    // control: the value whole under the cap is masked, and the CDP isolated world is what ran it
+    const ctl = await run(100, 20);
+    assert.ok(w.calls.some(([m]) => m === "Page.createIsolatedWorld"), "positive control: the CDP isolated world was created");
+    const { text: ctlText, ros: ctlRos } = assertReturnedClean(ctl, value, 100, "CDP world whole value");
+    assert.ok(ctlText.includes(REDACTED_MARK()), "CDP world whole value: masked with its name in the model's copy");
+    assert.ok(ctlRos.some((ro) => typeof ro.value === "string" && ro.value.includes(REDACTED_MARK())), "CDP world whole value: masked with its name in the render's value");
+    for (const N of [N_EXEC, N_PAGE]) {
+        for (const k of cutOffsets(N, L)) {
+            const r = await run(k, 13000);
+            assertReturnedClean(r, value, k, `CDP ${N}/${k}`);
+        }
+    }
 });
 
 // --- row 4: CDP exec (cdpEval, N = 500, and the worker's CDP fallback) ---
@@ -448,6 +528,127 @@ test("site 4 CDP fallback in the worker: a registered value straddling 500 in th
         const ros = renderOuts(bg, "exec");
         assert.ok(ros.length >= 1, `k=${k}: a render was emitted`);
         assertRenderClean(ros, value, `k=${k}`);
+    }
+});
+
+test("site 4 cdpEval returned value: a registered value straddling 500 leaves no fragment in `text`, and a value whole under the cap is masked with its name", { timeout: 60000 }, async () => {
+    const value = oddValue();
+    const { cdpEval, releaseDebugger } = await import("../src/sw/sw-cdp.ts");
+    const listeners = new Set();
+    const ctx = vm.createContext({ console: { log() {}, info() {}, warn() {}, error() {}, debug() {} }, setTimeout, Date });
+    vm.runInContext("globalThis.window = globalThis", ctx);
+    const fire = (params) => [...listeners].forEach((fn) => fn({ tabId: 7 }, "Runtime.bindingCalled", params));
+    const had = { permissions: globalThis.chrome.permissions, webNavigation: globalThis.chrome.webNavigation, debugger: globalThis.chrome.debugger };
+    globalThis.chrome.permissions = { contains: async () => true };
+    globalThis.chrome.webNavigation = { getFrame: async () => ({ documentId: "doc-7", frameId: 0 }) };
+    globalThis.chrome.debugger = {
+        attach: async () => {}, detach: async () => {},
+        onDetach: { addListener: () => {} },
+        onEvent: { addListener: (fn) => listeners.add(fn), removeListener: (fn) => listeners.delete(fn) },
+        sendCommand: async (_t, method, params = {}) => {
+            if (method === "Runtime.addBinding") { ctx[params.name] = (p) => fire({ name: params.name, payload: String(p), executionContextId: 1 }); return {}; }
+            if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "F1" } } };
+            if (method === "Runtime.enable") { [...listeners].forEach((fn) => fn({ tabId: 7 }, "Runtime.executionContextCreated", { context: { id: 1, auxData: { isDefault: true, frameId: "F1" } } })); return {}; }
+            if (method !== "Runtime.evaluate") return {};
+            try {
+                const v = await vm.runInContext(params.expression, ctx);
+                return { result: { value: v === undefined ? undefined : JSON.parse(JSON.stringify(v)) } };
+            } catch (e) {
+                return { exceptionDetails: { text: "Uncaught", executionContextId: 1, exception: { description: String(e?.stack ?? e) } } };
+            }
+        },
+    };
+    _setRegistryForTest([{ name: SEC, value }]);
+    try {
+        const L = value.length;
+        const src = (k, tail) => `"a".repeat(${k}) + ${JSON.stringify(value)} + "b".repeat(${tail})`;
+        const ctl = await cdpEval(7, "doc-7", src(100, 20), () => {});
+        assert.equal(ctl.ok, true, "control: cdpEval answered");
+        assert.ok(!leaks(ctl.text ?? "", value), "control: text carries no fragment");
+        assert.ok(markersIntact(ctl.text ?? ""), "control: text markers whole");
+        assert.ok(String(ctl.text ?? "").includes(REDACTED_MARK()), "control: a value whole under the cap is masked with its name");
+        for (const k of cutOffsets(N_EXEC, L)) {
+            const r = await cdpEval(7, "doc-7", src(k, 13000), () => {});
+            assert.equal(r.ok, true, `k=${k}: cdpEval answered`);
+            assert.ok(!leaks(r.text ?? "", value), `k=${k}: text carries no fragment: ${JSON.stringify(String(r.text ?? "").slice(Math.max(0, k - 20), k + 40))}`);
+            assert.ok(markersIntact(r.text ?? ""), `k=${k}: text markers whole`);
+            if (k + L <= N_EXEC) assert.ok(String(r.text ?? "").includes(REDACTED_MARK()), `k=${k}: a value whole before the cut is masked in text`);
+        }
+    } finally {
+        releaseDebugger(7);
+        _setRegistryForTest([]);
+        globalThis.chrome.permissions = had.permissions;
+        globalThis.chrome.webNavigation = had.webNavigation;
+        globalThis.chrome.debugger = had.debugger;
+    }
+});
+
+test("site 4 CDP fallback in the worker returned value: a registered value straddling 500 in the returned value, or 12000 in the render's value, leaves no fragment in the model's tool result, the render's value or the log key", { timeout: 120000 }, async () => {
+    const value = oddValue();
+    const L = value.length;
+    const SCRIPT = `window.b = 1; return 1`;
+    const runAt = async (k, tail) => {
+        const raw = `${"a".repeat(k)}${value}${"b".repeat(tail)}`;
+        let wrapped = 0;
+        const onDebuggerCommand = async (method, params) => {
+            if (method === "Runtime.evaluate" && /__mlWrapped/.test(params.expression)) {
+                wrapped++;
+                return { result: { value: { __mlWrapped: true, v: raw, logs: [], dropped: 0 } } };
+            }
+            return undefined;
+        };
+        let bg, hash, turns = 0;
+        bg = loadBackground({
+            siteGate: true, indexedDB: new IDBFactory(),
+            config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApproveReadonly: false, cdp: true },
+            local: { ml_site_always: ["https://site.example"], ...registryNamed(value) },
+            openTabs: [{ id: 7, url: SITE_URL, title: "Site" }],
+            onDebuggerCommand,
+            onFetch: async (call) => {
+                if (!call.url.includes("/chat/completions")) return jsonResponse({});
+                return turns++
+                    ? jsonResponse({ choices: [{ message: { content: "done" } }] })
+                    : jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "exec", arguments: JSON.stringify({ js: SCRIPT }) } }] } }] });
+            },
+            onTabMessage: async (_t, msg) => {
+                if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+                if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
+                if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+                if (msg.payload.finish) return { result: "" };
+                if (msg.payload.renderOnly || msg.payload.precheck || msg.payload.readonlyTry) return {};
+                if (msg.payload.name === "exec") return { result: "Error: this page blocks eval (CSP)", cdpExec: { source: SCRIPT } };
+                return { result: "ok" };
+            },
+        });
+        ({ hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud" }));
+        const ended = () => bg.tabMessages.map((a) => a[1]).find((m) => m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === hash)?.event;
+        for (let i = 0; i < 3000 && (turns < 2 || !ended()); i++) await new Promise((r) => setTimeout(r, 0));
+        const models = bg.calls.filter((c) => c.url.includes("/chat/completions"));
+        const results = toolTexts(models);
+        assert.equal(results.length, 1, `k=${k}: one tool result`);
+        assert.ok(wrapped >= 1, `k=${k}: the CDP fallback evaluated the approved source`);
+        const logRecords = await bg.context.__mlRunLog.all();
+        return { result: results[0], ros: renderOuts(bg, "exec"), logRecords };
+    };
+    const check = (r, k, label) => {
+        assert.ok(!String(r.result).startsWith("Error:"), `${label}: the exec ran: ${JSON.stringify(String(r.result).slice(0, 200))}`);
+        assert.ok(!leaks(r.result, value), `${label}: model tool result carries no fragment: ${JSON.stringify(String(r.result).slice(Math.max(0, k - 20), k + 40))}`);
+        assert.ok(markersIntact(r.result), `${label}: model tool result markers whole`);
+        if (k + L <= N_EXEC) assert.ok(String(r.result).includes(REDACTED_MARK()), `${label}: a value whole before the 500 cut is masked in the model's copy`);
+        assert.ok(r.ros.length >= 1, `${label}: a render was emitted`);
+        assertRenderClean(r.ros, value, label);
+        assertRenderValueClean(r.ros, value, label);
+        if (k + L <= N_PAGE) assert.ok(r.ros.some((ro) => typeof ro.value === "string" && ro.value.includes(REDACTED_MARK())), `${label}: a value whole before the 12000 cut is masked in the render's value`);
+        assertLogsClean(r.logRecords, value, label);
+    };
+    const ctl = await runAt(100, 20);
+    check(ctl, 100, "control");
+    assert.ok(String(ctl.result).includes(REDACTED_MARK()), "control: masked with its name in the model's copy");
+    assert.ok(ctl.ros.some((ro) => typeof ro.value === "string" && ro.value.includes(REDACTED_MARK())), "control: masked with its name in the render's value");
+    for (const N of [N_EXEC, N_PAGE]) {
+        for (const k of cutOffsets(N, L)) {
+            check(await runAt(k, 13000), k, `${N}/${k}`);
+        }
     }
 });
 
