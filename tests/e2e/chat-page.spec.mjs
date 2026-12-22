@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { launchExtension, configureExtension, waitForMl, pageSessionKeyOf, watchSessionEvents, fillCodeMirror } from "./harness.mjs";
+import { launchExtension, configureExtension, waitForMl, pageSessionKeyOf, watchSessionEvents, fillCodeMirror, openRunInSidebar } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
 
@@ -95,6 +95,51 @@ test("the popup opens the chat page, and opening it again focuses the one that i
         await expect.poll(() => ext.context.pages().filter((p) => p.url().endsWith("popup.html")).length).toBe(0);
         expect(ext.context.pages().filter((p) => p.url().startsWith(url)).length, "the open chat page is reused").toBe(1);
     } finally { await ext.context.close(); }
+});
+
+test("a Cmd or Ctrl-click on a changed file in the sidebar opens the chat page with its files panel at that file; again, in the page already open", async () => {
+    test.skip(!fs.existsSync(new URL("../../dist/pyodide/pyodide.mjs", import.meta.url)), "needs the Pyodide core in dist/pyodide (npm run fetch-pyodide, then build)");
+    test.setTimeout(120000);
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const site = await startPageServer({});
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "overlay" });
+        const page = await ext.context.newPage();
+        await page.goto(site.url);
+        await waitForMl(page);
+        const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url?.startsWith(u))?.id, site.url);
+        fake.setScript([
+            { tool: "python_exec", args: { code: "for n in ('one', 'two'):\n    with open(f'/files/agent/{n}.txt', 'w') as f:\n        f.write(n + ' here\\n')" } },
+            { content: "done" },
+        ]);
+        await ext.sw.evaluate((id) => globalThis.__mlStartUserRunForTest(id, { task: "write two files", hud: "quiet", surface: "overlay" }, { approvalRouting: "both" }), tabId);
+        await expect.poll(async () => {
+            for (const g of await ext.sw.evaluate(() => globalThis.__mlApprovals.list())) await ext.sw.evaluate((k) => globalThis.__mlApprovals.resolve(k, true), g.key);
+            return fake.calls().length;
+        }, { timeout: 60000 }).toBe(2);
+
+        const frame = await openRunInSidebar(page, { task: "write two files" });
+        const row = frame.locator(".stedits");
+        if (!await row.count()) await frame.locator(".astep.tool").first().click();
+        await row.getByText(/2 files/).click();
+        const base = `chrome-extension://${ext.extensionId}/chat.html`;
+        const chats = () => ext.context.pages().filter((p) => p.url().startsWith(base));
+        await frame.locator(".stedits-path", { hasText: "agent/one.txt" }).click({ modifiers: ["ControlOrMeta"] });
+        await expect.poll(() => chats().length).toBe(1);
+        const chat = chats()[0];
+        await expect(chat.locator(".fp-target .fp-name")).toHaveText("one.txt", { timeout: 20000 });
+        const at = chat.url();
+        expect(decodeURIComponent(at), "the session and nothing of the path").toMatch(/chat\.html#\/s\/local:[\w-]+$/);
+
+        // The page is open now: the second click reaches it down the port it already holds, at the same address.
+        await chat.keyboard.press("Escape");
+        await page.bringToFront();
+        await frame.locator(".stedits-path", { hasText: "agent/two.txt" }).click({ modifiers: ["ControlOrMeta"] });
+        await expect(chat.locator(".fp-target .fp-name")).toHaveText("two.txt", { timeout: 20000 });
+        expect(chats().length, "the open chat page is reused").toBe(1);
+        expect(decodeURIComponent(chat.url()), "the same session").toBe(decodeURIComponent(at));   // the page writes the key encoded, the worker does not
+    } finally { await ext.context.close(); await fake.stop(); await site.stop(); }
 });
 
 test("a link from the HUD card (OPEN_CHAT_PAGE) sends the open chat page to the view, and the browser's Back returns it to the route it was on", async () => {

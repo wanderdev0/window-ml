@@ -236,6 +236,45 @@ anything but text; an address with a tab id in it (`s/<key>/tab/123`) parsing to
 asks for the session's tab, not a remembered id (the session rebound to another tab between render and click switches
 to the new one); the upgrade: an older build shows a `/tab` link as its label.
 
+## Opening the chat page at a file (a click, not an address)
+
+**Built 2026-12-22** (Shane: a Cmd-click on a file from DevTools or the overlay sidebar opens the chat page at the
+file). The DevTools panel and the overlay sidebar have no files panel, so the gesture on an edits row's file name
+opens the chat page at that session, with its files panel at that file. On the chat page the same gesture opens the
+panel in place, as before.
+
+**It is not an address.** The grammar above gains nothing: `s/<runtime:hash>/file/<path>` in a reply stays a plain
+label, and typed by hand it opens the session only. A model cannot write a link that opens a file; only a person's
+click on a row does.
+
+**The path is never in a URL.** The worker opens or focuses the chat page at `#/s/<runtime:hash>` and holds
+`{ hash, path }` in memory, keyed by the tab it opened. It sends one `file` frame on that tab's `ml-sessions` port:
+at once if the port is attached (a chat page already open at that session gets it with its address unchanged),
+otherwise when it attaches. The target is dropped once sent, or when the tab closes. If the worker is evicted before
+that, the page opens at the session with no file and no error.
+
+- **Who asks**: `OPEN_CHAT_PAGE` with `file: { hash, path }`, from an extension page only; it is not in `HANDLE_MAP`.
+  The worker refuses a malformed `file`, a hash its session index does not hold, and `file` together with `address`.
+  A refusal opens nothing, not even the bare chat page. One case is refused for now: a chat a page built is listed
+  under its origin's own key, and the sidebar in that tab knows it by the page's name for it, which is not a session
+  this browser lists. The click then does nothing.
+- **Who sends the frame**: only the worker, only to the chat page's own port in the tab it opened. Another tab, the
+  sidebar and the DevTools panel get none, and their ports do not use the target up. No hub and no web-build host
+  sends the frame. The client takes it only where the chat page's extension entry asked for it, and ignores it
+  anywhere else, or when it is malformed.
+- **What the frame does**: what the same click does on the chat page. The path is plain data, looked up in the
+  session's own file list: the file's row is marked and its preview opens. Nothing is downloaded, and nothing is
+  returned to a page, a run or a model.
+- **Where no preview opens**, the panel says why, in the words `GO_TO_SENTENCE` holds (`src/chat/files-rows.tsx`). The
+  person sees hidden names in their own panel, so a hidden file and a missing one differ:
+  - hidden from the model: its row is marked, with the hidden mark, whose tip is `Hidden from the model`; nothing of
+    the file is read;
+  - not there: `No file named <name> is listed here.`;
+  - a name two entries of the folder share: `Two files share the name <name>; open the folder to choose.`
+- **A click from a tab privacy mode covers is not refused** (the coordinator's ruling, 2026-12-22, Shane may
+  override). The worker reads nothing of the sender's tab for it: no URL, title or tab id reaches the opened address
+  or a stored record.
+
 ## Slice 3: a link to an earlier answer in the same session
 
 **Status: proposed and accepted 2026-12-21 (the coordinator, from Shane's request in the calm-chat-motion session);
