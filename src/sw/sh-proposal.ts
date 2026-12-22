@@ -4,6 +4,8 @@ import { liftPolicy, type PolicyTree } from "../readonly-exec/policy-lift";
 import { renderPredicate } from "../readonly-exec/policy-tree";
 import { deriveBreadth, programPin, type ShBreadth } from "../shell/sh-breadth";
 import { SHIPPED_MANIFESTS } from "../shell/sh-call";
+import type { PolicyEffect } from "../readonly-exec";
+import { judgeProbes, type ShProbeKind } from "./sh-probes";
 
 /** The shapes an "sh" rule may take, as the refusal for one that did not lift lists them. */
 const SH_SHAPES = 'An "sh" rule is put to them only when it is one arrow `(c) => …`, after `const` literals only, built from `&&`, `||` and `!` over: `c.argv[k] === "x"`, `["x","y"].includes(c.argv[k])`, `c.argv[k].startsWith("--x=")`, `c.argv.length === n`, `c.program.path`, `c.cwd.path`, `c.cwd.inRoot`, `c.repoConfigRunsCode === false`, `c.placement`, `c.mode`, and `c.paths.every(p => p.inRoot && !p.secret)` or `.some(…)`. It must name the program: `c.argv[0] === "git"`.';
@@ -115,19 +117,33 @@ export function liftWhy(why: string): ShLiftReason {
 }
 
 /** What the run log records of a refused "sh" rule: the cause and the atom count, never a token of the rule. */
-export type ShRefusalLog = { kind: "over-cap"; detail: { atoms: number } } | { kind: "derive-disagree"; detail: { probe: string; atoms: number } };
+export type ShRefusalLog = { kind: "over-cap"; detail: { atoms: number } } | { kind: "derive-disagree"; detail: { probe: ShProbeKind; atoms: number } };
 
 /** An "sh" rule the person may be asked about: its tree, the source written from it, and what it admits. */
 export type ShRule = { tree: PolicyTree; source: string; breadth: Extract<ShBreadth, { overCap: false }> };
 
 /**
- * Check an "sh" rule's source: lift it, measure it against the atom cap, pin its program, and write it back. Every
+ * Test what was derived of a rule on its probes (sh-probes.ts).
+ * @returns nothing when they agree; else refusal 2, and what the run log records of it: a rule with more probes than the
+ *   cap as over-cap, a disagreement by the kind of the probe that found it
+ */
+export function probeShRule(r: ShRule, effect: PolicyEffect): { error: string; log: ShRefusalLog } | undefined {
+    const { atoms } = r.breadth;
+    const j = judgeProbes(r.tree, r.source, effect, r.breadth);
+    if (!j) return undefined;
+    return { error: SH_REFUSAL_BREADTH, log: "overCap" in j ? { kind: "over-cap", detail: { atoms } } : { kind: "derive-disagree", detail: { probe: j.disagree, atoms } } };
+}
+
+/**
+ * Check an "sh" rule's source: lift it, measure it against the caps, pin its program, write it back, and test what was
+ * derived of it on its probes. Every
  * refusal is one of the fixed sentences; the source the person approves is the one written from the tree, never the
  * model's text. Pure: a refusal the run log keeps comes back as `log`, for the host to record.
  * @param when the rule's source, as the model sent it
+ * @param effect the rule's effect
  * @returns the rule, or the error the model reads (and what the run log records of it)
  */
-export function checkShRule(when: string): ShRule | { error: string; log?: ShRefusalLog } {
+export function checkShRule(when: string, effect: PolicyEffect = "allow"): ShRule | { error: string; log?: ShRefusalLog } {
     const l = liftPolicy(when, "sh");
     if (!l.tree) return { error: SH_REFUSAL_LIFT(liftWhy(l.why)) };
     const tree = l.tree;
@@ -138,5 +154,6 @@ export function checkShRule(when: string): ShRule | { error: string; log?: ShRef
     // A tree no source of the fragment writes (a constant the dialect cannot spell) is one the person cannot read exactly.
     let source: string;
     try { source = renderPredicate(tree, "sh"); } catch { return { error: SH_REFUSAL_BREADTH }; }
-    return { tree, source, breadth };
+    const rule: ShRule = { tree, source, breadth };
+    return probeShRule(rule, effect) ?? rule;
 }

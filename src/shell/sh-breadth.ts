@@ -34,10 +34,17 @@ const FRESH = "\u0000fresh\u0000";
 /** A list the question assumes holds one element with these facts (or this string, for argv). */
 type Witness = { list: string; elem: string | Readonly<Record<string, unknown>> };
 
-/** The facts a question fixes. `known` is keyed by a field's path from `c` as JSON; `argv` fixes the whole list. */
-type Env = { known: ReadonlyMap<string, unknown>; argvLen?: number; argv?: readonly string[]; witness?: Witness };
+/** The facts a question fixes. `known` is keyed by a field's path from `c` as JSON; `hi` is the highest argv position it
+ *  fixes to a string (−1 when none); `argv` fixes the whole list. */
+type Env = { known: ReadonlyMap<string, unknown>; hi: number; argvLen?: number; argv?: readonly string[]; witness?: Witness };
 
-const keyOf = (f: TreeField): string => JSON.stringify(f);
+/** Each field array's key, kept so a question asked thousands of times over one tree does not spell it again. */
+const KEYS = new WeakMap<TreeField, string>();   // state: cache
+const keyOf = (f: TreeField): string => {
+    let k = KEYS.get(f);
+    if (k === undefined) KEYS.set(f, k = JSON.stringify(f));
+    return k;
+};
 
 /** A field's value under the question, or UNKNOWN. */
 function lookup(f: TreeField, env: Env, elem: Witness["elem"] | undefined): unknown {
@@ -55,16 +62,6 @@ function lookup(f: TreeField, env: Env, elem: Witness["elem"] | undefined): unkn
         return UNKNOWN;
     }
     return env.known.has(keyOf(f)) ? env.known.get(keyOf(f)) : UNKNOWN;
-}
-
-/** The highest argv position the question fixes to a string (−1 when none). */
-function highestKnownArg(env: Env): number {
-    let hi = -1;
-    for (const [k, v] of env.known) {
-        const f = JSON.parse(k) as TreeField;
-        if (f[0] === "argv" && typeof f[1] === "number" && typeof v === "string") hi = Math.max(hi, f[1]);
-    }
-    return hi;
 }
 
 const and = (xs: K[]): K => (xs.includes(false) ? false : xs.includes(null) ? null : true);
@@ -91,8 +88,7 @@ function kleene(t: PolicyTree, env: Env, elem?: Witness["elem"], elemType?: Fiel
             if (env.argv) return t.values.includes(env.argv.length);
             if (env.argvLen !== undefined) return t.values.includes(env.argvLen);
             // A string fixed at position k means more than k arguments.
-            const hi = highestKnownArg(env);
-            return t.values.every((n) => n <= hi) ? false : null;
+            return t.values.every((n) => n <= env.hi) ? false : null;
         }
         case "some": case "every": {
             const lt = typeAt(ROOT, t.list);
@@ -119,11 +115,15 @@ const may = (tree: PolicyTree, env: Env): boolean => kleene(tree, env) !== false
 /** A question fixing `known` (by field path) on top of `base`. */
 function fix(base: Env, sets: readonly [TreeField, unknown][], more: Partial<Env> = {}): Env {
     const known = new Map(base.known);
-    for (const [f, v] of sets) known.set(keyOf(f), v);
-    return { ...base, ...more, known };
+    let hi = base.hi;
+    for (const [f, v] of sets) {
+        known.set(keyOf(f), v);
+        if (f[0] === "argv" && typeof f[1] === "number" && typeof v === "string") hi = Math.max(hi, f[1]);
+    }
+    return { ...base, ...more, known, hi };
 }
 
-const EMPTY: Env = { known: new Map() };
+const EMPTY: Env = { known: new Map(), hi: -1 };
 
 // --- the atoms, and the constants each field is compared with ---
 
@@ -233,7 +233,7 @@ function argvReach(tree: PolicyTree): number {
 }
 
 /** Why a flag or primary is worth a warning, from its manifest entry. */
-function flagKinds(spec: FlagSpec | PrimarySpec): ("runner" | "writes" | "network" | "path-flag")[] {
+export function flagKinds(spec: FlagSpec | PrimarySpec): ("runner" | "writes" | "network" | "path-flag")[] {
     const out: ("runner" | "writes" | "network" | "path-flag")[] = [];
     const eff = spec.effects ?? [];
     if (spec.runner || eff.includes("runs-code")) out.push("runner");
@@ -277,14 +277,24 @@ function spellings(tree: PolicyTree, cmd: CommandSpec, flag: string): string[] |
 }
 
 /**
+ * The positions from `start` on that a token need be tried at: each one the tree names, and the first it does not.
+ * No atom tells two unnamed positions apart but an argument count, which a string at a later one only narrows, and what
+ * may follow the first includes what may follow any other.
+ */
+function positionsFrom(named: ReadonlySet<number>, start: number): number[] {
+    let free = start;
+    while (named.has(free)) free++;
+    return [...[...named].filter((k) => k >= start), free].sort((a, b) => a - b);
+}
+
+/**
  * The warnings for one admitted program's flags, walking the subcommands the tree may admit. Each level is read as
  * describeCall reads it: through `flavoured`, once for each flavour the manifest may run as (an overlay's flags are
  * flags too), with its options from `start` on (argv[2] under an interpreted script's manifest) and its subcommand at
  * any position from there, since options before a subcommand belong to the level above (`git -C /w diff`).
  */
-function flagWarnings(tree: PolicyTree, m: ProgramManifest, cmd: CommandSpec, under: string[], base: Env, start: number, reach: number, out: BreadthWarning[]): void {
-    // Past the highest position the tree fixes every position is alike, so one past it, or `start`, stands for them all.
-    const last = Math.max(reach + 1, start);
+function flagWarnings(tree: PolicyTree, m: ProgramManifest, cmd: CommandSpec, under: string[], base: Env, start: number, named: ReadonlySet<number>, out: BreadthWarning[]): void {
+    const at = positionsFrom(named, start);
     const levels = m.flavours ? ([undefined, "gnu", "bsd"] as const).map((f) => flavoured(cmd, m, f)) : [cmd];
     for (const level of levels) {
         const tokens: [string, FlagSpec | PrimarySpec][] = [...Object.entries(level.flags ?? {}), ...Object.entries(level.primaries ?? {})];
@@ -294,16 +304,16 @@ function flagWarnings(tree: PolicyTree, m: ProgramManifest, cmd: CommandSpec, un
             const forms = spellings(tree, level, flag);
             const admitted = forms === "undecided" || forms.some((form) => {
                 const witness: Witness = { list: keyOf(["argv"]), elem: form };
-                for (let k = start; k <= last; k++) if (may(tree, fix(base, [[["argv", k], form]], { witness }))) return true;
+                for (const k of at) if (may(tree, fix(base, [[["argv", k], form]], { witness }))) return true;
                 return false;
             });
             if (admitted) for (const kind of kinds) out.push({ kind, program: m.program, under, flag });
         }
     }
     for (const [name, sub] of Object.entries(cmd.subcommands ?? {})) {
-        for (let k = start; k <= last; k++) {
+        for (const k of at) {
             const env = fix(base, [[["argv", k], name]]);
-            if (may(tree, env)) flagWarnings(tree, m, sub, [...under, name], env, k + 1, Math.max(reach, k + 1), out);
+            if (may(tree, env)) flagWarnings(tree, m, sub, [...under, name], env, k + 1, named, out);
         }
     }
 }
@@ -338,7 +348,7 @@ export function deriveBreadth(tree: PolicyTree, manifests: Readonly<Record<strin
         const ms = candidateManifests(value, list);
         // A program no manifest describes has effects nobody annotated: the card says so, as empty warnings read as narrow.
         if (!ms.length) warnings.push({ kind: "unannotated", program: value });
-        for (const m of ms) flagWarnings(tree, m, m.command, [], fix(EMPTY, [[field, value]]), m.entrypoint ? 2 : 1, reach, warnings);
+        for (const m of ms) flagWarnings(tree, m, m.command, [], fix(EMPTY, [[field, value]]), m.entrypoint ? 2 : 1, positions, warnings);
     }
     const seen = new Set<string>();
     for (let i = warnings.length - 1; i >= 0; i--) { const k = JSON.stringify(warnings[i]); if (seen.has(k)) warnings.splice(i, 1); else seen.add(k); }

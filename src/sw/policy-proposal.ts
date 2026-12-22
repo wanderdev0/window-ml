@@ -17,6 +17,7 @@ import { settingFacts } from "./sw-change-setting";
 import type { PolicyTree } from "../readonly-exec/policy-lift";
 import { checkShRule, type ShRefusalLog, type ShRule } from "./sh-proposal";
 import { POLICY_LABEL_MAX, POLICY_SOURCE_MAX, PROPOSAL_ROWS_MAX } from "./policy-valid";
+import { randoms, randomLabel } from "./random-label";
 
 /** A proposal as the worker accepted it: the strings it checked, which are what the card shows and what is added. */
 export interface PolicyProposal {
@@ -61,19 +62,6 @@ export const FIXED_PROBE_URLS: readonly string[] = ["http://127.0.0.1/", "http:/
 
 /** The suffixes random probe hosts are drawn under: common public ones, and the reserved ones no real site uses. */
 const PROBE_SUFFIXES = ["com", "org", "net", "io", "invalid", "example"];
-
-/** Random integers below `n`, `count` of them. */
-function randoms(count: number, n: number): number[] {
-    const r = new Uint32Array(count);
-    crypto.getRandomValues(r);
-    return [...r].map((x) => x % n);
-}
-
-/** A DNS label of random letters and digits, of random length (3 to 12): no prefix, no fixed shape to exclude. */
-function randomLabel(): string {
-    const [len, ...cs] = randoms(13, 36);
-    return cs.slice(0, 3 + (len % 10)).map((c) => c.toString(36)).join("");
-}
 
 /**
  * URLs on hosts no run uses: the fixed ones, then a random host under each of `PROBE_SUFFIXES` with a random path. Drawn
@@ -136,7 +124,7 @@ export function checkProposal(args: Record<string, unknown>, run: ProposalRun = 
     if (/["\p{Cc}\p{Zl}\p{Zp}]/u.test(label)) return { error: `Error: "label" may not hold a double quote, a line break or a control character.` };
     // An sh rule is lifted, measured, pinned and written back; the person approves the source written from its tree.
     if (consumer === "sh") {
-        const r = checkShRule(when);
+        const r = checkShRule(when, effect);
         if ("error" in r) return r;
         return { proposal: { consumer, effect, source: r.source, label: label.trim(), sh: { tree: r.tree, breadth: r.breadth } } };
     }
