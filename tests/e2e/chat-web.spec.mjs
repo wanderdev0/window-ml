@@ -26,6 +26,13 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => { await browser?.close(); server?.close(); });
 
+/** Open the session's ⋮ menu and return its Files row (the files panel's door; it was a header button). */
+async function openFilesMenu(page) {
+    await page.getByRole("button", { name: "Session options" }).click();
+    return page.getByRole("menuitem", { name: /^Files/ });
+}
+/** Open the files panel the way a person does: ⋮, then Files. */
+async function openFilesPanel(page) { await (await openFilesMenu(page)).click(); }
 /** A fresh page at a viewport, failing the test on any page error. `prefs` seeds this device's stored view
  *  preferences before the first paint (the web adapter keeps them in localStorage under `wml-chat:`), which is
  *  how a test says which READING RULES it is about rather than inheriting whatever the defaults happen to be. */
@@ -1593,7 +1600,8 @@ test("one session, one menu: the list's dots and the chat's offer the same thing
     // The open session's menu: the same list, plus the one thing that can only be done where a transcript is held.
     await row(page, WAITING).click();
     await page.locator(".chat-head-more").first().click();
-    expect(await labels(".chat-head-menu")).toEqual(["Summary", "Pin to the top", "Add to group…", "Rename…", "Look at the page", "Export chat…", "Copy session id", "Delete…"]);
+    // (Files is the open session's alone: the runtime has given it a file count, and the panel is a page-level thing.)
+    expect(await labels(".chat-head-menu")).toEqual(["Summary", "Files", "Pin to the top", "Add to group…", "Rename…", "Look at the page", "Export chat…", "Copy session id", "Delete…"]);
     // CALM VIEW IS NOT AMONG THEM. It is how the page reads, not something done to this session, and it lives in the
     // gear with the other page-wide choices — it used to be here too, behind a condition on the window's width.
     await expect(page.locator(".chat-head-menu")).not.toContainText("Calm view");
@@ -4650,11 +4658,10 @@ test("a run that still has its tab keeps the composer and shows no banner", asyn
 
 test("files panel, desktop: closed until opened, a folder lists on opening, and the open state survives a reload", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
-    const button = page.locator(".chat-files-btn");
-    await expect(button).toBeVisible();
-    await expect(button).toHaveAttribute("aria-label", /^\d+ files$/);
+    await expect(page.locator(".chat-files-btn"), "no standalone Files button in the header").toHaveCount(0);
+    await expect(await openFilesMenu(page)).toHaveAccessibleName(/^Files — \d+ files$/);
     await expect(page.locator(".fp")).toHaveCount(0);
-    await button.click();
+    await page.getByRole("menuitem", { name: /^Files/ }).click();
     await expect(page.locator(".fp")).toBeVisible();
     await page.locator(".fp-row", { hasText: "attached" }).first().click();
     // Each handle folder holds one file, so it is drawn as that file with its handle after the name (`only`), and opening attached/ lists nothing more.
@@ -4673,8 +4680,100 @@ test("files panel, desktop: closed until opened, a folder lists on opening, and 
     await page.getByRole("tab", { name: "Files" }).hover();
     await page.getByRole("button", { name: "Close Files" }).click();
     await expect(page.locator(".fp")).toHaveCount(0);
+    // The menu's row is a toggle: a pick opens the panel, and a second pick closes it.
+    await openFilesPanel(page);
+    await expect(page.locator(".fp")).toBeVisible();
+    await openFilesPanel(page);
+    await expect(page.locator(".fp"), "the Files row closes an open panel").toHaveCount(0);
     expect(errors).toEqual([]);
     await page.close();
+});
+
+test("the Files row is in the session's ⋮ menu exactly when the runtime lists files, in every header, and there is no Files button", async () => {
+    const SPLIT_W = { width: 460, height: 900 };
+    // the corner ⋮ of the wide calm page, the wide header band (calm off) and the compact window's header
+    for (const [label, viewport, prefs] of [["wide calm corner", DESKTOP, null], ["wide header", DESKTOP, { "view.calm": false }], ["compact header", SPLIT_W, null]]) {
+        for (const listed of [true, false]) {
+            const { page, errors } = await open(viewport, "", prefs);
+            await page.evaluate((l) => { globalThis.__chatFake.filesListed = l; }, listed);
+            await page.evaluate((h) => { location.hash = h; }, `#/s/${encodeURIComponent(CHAT)}`);
+            await page.locator(".chat-transcript").waitFor();
+            const row = await openFilesMenu(page);
+            await expect(row, `${label}, files ${listed ? "listed" : "not listed"}`).toHaveCount(listed ? 1 : 0);
+            await expect(page.locator(".chat-files-btn"), `${label}: no standalone button`).toHaveCount(0);
+            await expect(page.locator(".chat-head, .chat-more-corner").getByRole("button", { name: /files/i }), `${label}: nothing in the header is named Files`).toHaveCount(0);
+            if (listed) {
+                await expect(page.locator(".fp")).toHaveCount(0);
+                await row.click();
+                await expect(page.locator(".fp"), `${label}: the row opens the panel`).toBeVisible();
+                await expect(page.getByRole("menu", { name: "Session options" })).toHaveCount(0);
+            }
+            expect(errors).toEqual([]);
+            await page.close();
+        }
+    }
+});
+
+test("the session header is short: a desktop window's header is at most 50px, and a phone's bar keeps its height", async () => {
+    for (const [label, viewport, prefs, touch] of [["wide header", DESKTOP, { "view.calm": false }, false], ["compact header", { width: 460, height: 900 }, null, false]]) {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`, prefs, touch);
+        await page.locator(".chat-head").waitFor();
+        const h = await page.locator(".chat-head").evaluate((el) => el.getBoundingClientRect().height);
+        expect(h, `${label}: header is ${h}px tall (was ~61px with 10px above and below the title block)`).toBeLessThanOrEqual(50);
+        // never below what a 36px icon button needs
+        expect(h, `${label}: ${h}px`).toBeGreaterThanOrEqual(40);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, null, true);
+    await page.locator(".chat-head").waitFor();
+    const h = await page.locator(".chat-head").evaluate((el) => el.getBoundingClientRect().height);
+    expect(h, `phone: the bar is ${h}px (out of scope for the trim)`).toBeGreaterThanOrEqual(70);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the session header's two lines of text start at the same left edge: phone, compact and wide", async () => {
+    for (const [label, viewport, prefs, touch] of [["phone", PHONE, null, true], ["compact", { width: 460, height: 900 }, null, false], ["wide", DESKTOP, { "view.calm": false }, false]]) {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`, prefs, touch);
+        await page.locator(".chat-head .chat-head-sub").waitFor();
+        // the TEXT's left edge, not its box's: the phone's first line is a button with padding of its own
+        const [first, second] = await page.locator(".chat-head .chat-head-title").evaluate((el) => {
+            const left = (root) => {
+                const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, (n) => n.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP);
+                const range = document.createRange();
+                range.selectNodeContents(walk.nextNode());
+                return range.getBoundingClientRect().left;
+            };
+            return [left(el), left(el.querySelector(".chat-head-sub"))];
+        });
+        expect(Math.abs(first - second), `${label}: the first line starts at ${first}px, the line under it at ${second}px`).toBeLessThan(0.5);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("the time under a short message of yours is one line, below the bubble and inside the page: desktop and phone", async () => {
+    for (const [label, viewport, touch] of [["desktop", DESKTOP, false], ["compact", { width: 460, height: 900 }, false], ["phone", PHONE, true]]) {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`, null, touch);
+        await page.evaluate((key) => {
+            const f = globalThis.__chatFake, q = f.held.get(key).log[0].event;
+            f.emit(key, { ...q, id: "short-1", ts: Date.now(), session: { ...q.session, turn: 1 }, request: { ...q.request, messages: [{ role: "user", content: "Ok?" }] } });
+        }, CHAT);
+        const bubble = page.locator(".msg.user", { hasText: "Ok?" });
+        await bubble.locator(".mrow .time").waitFor();
+        const m = await bubble.evaluate((el) => {
+            const range = document.createRange();
+            range.selectNodeContents(el.querySelector(".mrow .time"));
+            const t = range.getBoundingClientRect(), lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+            return { lines: lines.size, timeTop: t.top, timeLeft: t.left, bubbleBottom: el.getBoundingClientRect().bottom };
+        });
+        expect(m.lines, `${label}: ${JSON.stringify(m)}`).toBe(1);
+        expect(m.timeTop, `${label}: the time starts under the bubble`).toBeGreaterThanOrEqual(m.bubbleBottom);
+        expect(m.timeLeft, `${label}: the time is inside the page`).toBeGreaterThanOrEqual(0);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
 });
 
 test("files panel, grid: every tile's icon box is the same height and every name the same distance from its tile's top, whatever its thumbnail state", async () => {
@@ -4688,7 +4787,7 @@ test("files panel, grid: every tile's icon box is the same height and every name
         f("hidden.png", 9, { hidden: true }), { name: "plots", children: [] },
     ];
     await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, [{ name: "agent", children }]]);
-    await page.locator(".chat-files-btn").click();
+    await openFilesPanel(page);
     await page.getByRole("radio", { name: "Grid view" }).click();
     await page.locator(".fp-tile", { hasText: "agent" }).first().click();
     await expect(page.locator('.fp-tile[data-thumb="drawn"]')).toHaveCount(3);
@@ -4708,7 +4807,7 @@ test("files panel, grid: every tile's icon box is the same height and every name
 
 test("files panel views: the list sorts with folders first and says so in aria-sort, the grid draws kind icons, and the view survives a reload", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
-    await page.locator(".chat-files-btn").click();
+    await openFilesPanel(page);
     await expect(page.getByRole("radio", { name: "Tree view" })).toHaveAttribute("aria-checked", "true");
     await page.getByRole("radio", { name: "List view" }).click();
     await expect(page.locator(".fp-list")).toBeVisible();
@@ -4735,7 +4834,7 @@ test("files panel views: the list sorts with folders first and says so in aria-s
 
 test("files panel path bar: completes by prefix from the keyboard, says in words that a path does not exist, Escape cancels, and the tree expands to the path", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
-    await page.locator(".chat-files-btn").click();
+    await openFilesPanel(page);
     const input = page.getByRole("combobox", { name: "Path" });
     await page.locator(".fp-path").click({ position: { x: 150, y: 5 } });
     await expect(input).toBeFocused();
@@ -4764,7 +4863,7 @@ test("files panel path bar: completes by prefix from the keyboard, says in words
 
 test("files panel is a dock panel: moved to the left edge and resized, it is there at that width after a reload and after closing and reopening it", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
-    await page.locator(".chat-files-btn").click();
+    await openFilesPanel(page);
     await expect(page.locator(".chat-dock-right .fp")).toBeVisible();
     await page.getByRole("button", { name: "Files options" }).click();
     await page.getByRole("menuitemradio", { name: "Dock to the left" }).click();
@@ -4785,7 +4884,7 @@ test("files panel is a dock panel: moved to the left edge and resized, it is the
     await page.getByRole("tab", { name: "Files" }).hover();
     await page.getByRole("button", { name: "Close Files" }).click();
     await expect(page.locator(".fp")).toHaveCount(0);
-    await page.locator(".chat-files-btn").click();
+    await openFilesPanel(page);
     await expect(page.locator(".chat-dock-left .fp")).toBeVisible();
     expect(Math.abs((await page.locator(".chat-dock-left").boundingBox()).width - w1)).toBeLessThanOrEqual(1);
     expect(errors).toEqual([]);
@@ -4794,7 +4893,7 @@ test("files panel is a dock panel: moved to the left edge and resized, it is the
 
 test("files panel menu: Hide marks the row at once, Show asks first and then clears it, and a default-hidden file is shown by a show rule", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
-    await page.locator(".chat-files-btn").click();
+    await openFilesPanel(page);
     await page.locator(".fp-row", { hasText: "agent" }).first().click();
     const out = page.locator(".fp-row-wrap", { hasText: "out.json" });
     await out.hover();
@@ -4828,11 +4927,11 @@ test("files panel menu: Hide marks the row at once, Show asks first and then cle
     await page.close();
 });
 
-test("files panel, phone width: the header holds the button and does not overflow, and the panel opens over the chat", async () => {
+test("files panel, phone width: the header holds no Files button, does not overflow, and the panel opens over the chat from the menu", async () => {
     const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`);
-    await expect(page.locator(".chat-files-btn")).toBeVisible();
+    await expect(page.locator(".chat-files-btn")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-    await page.locator(".chat-files-btn").click();
+    await openFilesPanel(page);
     // A dock panel at phone width is the dock's one full-screen region, with its tab and the tab's ✕.
     await expect(page.locator(".chat-dock.full .fp")).toBeVisible();
     await expect(page.locator(".chat-dock.full").getByRole("tab", { name: "Files" })).toBeVisible();
@@ -4847,29 +4946,9 @@ test("files panel, phone width: the header holds the button and does not overflo
 // --- narrow width (a desktop browser's split view, ~460px): header buttons are round, a full-screen panel closes with a button, a submenu does not move the page ---
 
 const SPLIT = { width: 460, height: 900 };
-/** The box a button paints its hover with, and its radius, measured in the page after the pointer is on it. */
-async function hoverShape(page, locator) {
-    await locator.hover();
-    return locator.evaluate((el) => {
-        const r = el.getBoundingClientRect();
-        return { w: r.width, h: r.height, radius: parseFloat(getComputedStyle(el).borderTopLeftRadius) };
-    });
-}
-
-for (const [name, viewport] of [["desktop", DESKTOP], ["narrow", SPLIT]]) {
-    test(`the Files button's hover is a circle like the other round header buttons, at ${name} width`, async () => {
-        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`);
-        const shape = await hoverShape(page, page.locator(".chat-files-btn"));
-        expect(Math.abs(shape.w - shape.h), `the hover box is ${shape.w} x ${shape.h}`).toBeLessThan(1);
-        expect(shape.radius, `radius ${shape.radius} of a ${shape.w}px box`).toBeGreaterThanOrEqual(shape.w / 2);
-        expect(errors).toEqual([]);
-        await page.close();
-    });
-}
-
 test("files panel at full screen: the ⋮ is a Close button, reachable by Tab and Enter, and widening the window brings the ⋮ menu back", async () => {
     const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`);
-    await page.locator(".chat-files-btn").click();
+    await openFilesPanel(page);
     const dock = page.locator(".chat-dock.full");
     await expect(dock.locator(".fp")).toBeVisible();
     const close = dock.locator(".dock-menu").getByRole("button", { name: "Close Files", exact: true });
@@ -4887,11 +4966,11 @@ test("files panel at full screen: the ⋮ is a Close button, reachable by Tab an
     await page.keyboard.press("Enter");
     await expect(page.locator(".fp")).toHaveCount(0);
     // A click closes it too, and out of full screen the ⋮ is back.
-    await page.locator(".chat-files-btn").click();
+    await openFilesPanel(page);
     await expect(close).toBeVisible();
     await close.click();
     await expect(page.locator(".fp")).toHaveCount(0);
-    await page.locator(".chat-files-btn").click();
+    await openFilesPanel(page);
     await expect(dock.locator(".fp")).toBeVisible();
     await page.setViewportSize(DESKTOP);
     await expect(page.locator(".chat-dock.full")).toHaveCount(0);
@@ -4903,7 +4982,7 @@ test("files panel at full screen: the ⋮ is a Close button, reachable by Tab an
 
 test("files panel at desktop width: the ⋮ menu opens fully inside the window", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
-    await page.locator(".chat-files-btn").click();
+    await openFilesPanel(page);
     await page.getByRole("button", { name: "Files options" }).click();
     const menu = page.getByRole("menu", { name: "Files options" });
     await expect(menu).toBeVisible();

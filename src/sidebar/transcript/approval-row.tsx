@@ -61,7 +61,7 @@ export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, file
     /** The answers ignore input and say so (`aria-disabled`, `.held`): the deck's card just changed under the pointer. */
     held?: boolean;
     /** Gates every answer press: `down` on pointerdown, and a click answers only when `ok` says so. */
-    guard?: { down: () => void; ok: (e: MouseEvent) => boolean } }) {
+    guard?: { down: (e: PointerEvent) => void; ok: (e: MouseEvent) => boolean } }) {
     const [why, setWhy] = useState(false);
     const [saying, setSaying] = useState(false);
     const note = useRef<HTMLTextAreaElement>(null);

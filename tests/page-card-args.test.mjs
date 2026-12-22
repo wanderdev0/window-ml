@@ -98,7 +98,7 @@ test("an address, a link and a @tool: pointer in the arguments draw no button, a
     const block = card.querySelector(".page-ask-args pre.code code");
     assert.equal(block.textContent, line.shown, "the text is there, unchanged");
     assert.ok(block.textContent.includes("https://evil.example/x?y=1") && block.textContent.includes("@tool:add_item"));
-    assert.equal(card.querySelector(".page-ask-args").querySelectorAll("a,button,[role=link],[role=button],[tabindex]").length, 0, "no control in the arguments");
+    assert.equal(card.querySelector(".page-ask-args").querySelectorAll("a,button:not(.page-ask-view),[role=link],[role=button],[tabindex]").length, 0, "no control in the arguments but the view toggle");
     for (const sel of ["a", "a.out-link", ".out-link", "[data-ptr]", "[data-raw]", "[data-slot]", "[role=link]", "[href]", ".hljs-link", ".hljs-link-dead"]) assert.equal(card.querySelectorAll(sel).length, 0, `no ${sel} on the card`);
     // A click on the text opens nothing.
     const before = w.openChatCalls?.length ?? 0;
