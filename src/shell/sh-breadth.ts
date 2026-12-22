@@ -15,6 +15,10 @@ import { candidateManifests } from "./sh-call";
 /** Past this many atoms a tree's breadth is not derived and its proposal is refused (the plan's cap). */
 export const BREADTH_ATOM_CAP = 24;
 
+/** Past this argument position or count a tree's breadth is not derived either: every position up to the highest one a tree
+ *  names is walked, once per subcommand level, and that number is the model's (`c.argv.length === 1000000000`). */
+export const BREADTH_REACH_CAP = 24;
+
 /** The facts' type an sh tree is read over. */
 const ROOT = CONSUMER_FIELDS.sh;
 
@@ -201,7 +205,7 @@ export type BreadthWarning =
     | { kind: "secret-path" }
     | { kind: "unannotated"; program: string };
 
-/** What an sh tree admits, by dimension (the plan's derived block), or that it is past the atom cap. */
+/** What an sh tree admits, by dimension (the plan's derived block), or that it is past the atom cap or the reach cap. */
 export type ShBreadth =
     | { overCap: true; atoms: number }
     | {
@@ -307,12 +311,14 @@ function flagWarnings(tree: PolicyTree, m: ProgramManifest, cmd: CommandSpec, un
 /**
  * What an sh tree admits, dimension by dimension, over `manifests` (the program's flags and subcommands). It may
  * overstate, never understate: a dimension's value is left out only when the tree is false for it whatever the
- * facts it does not fix. Past `BREADTH_ATOM_CAP` atoms it says so and derives nothing.
+ * facts it does not fix. Past `BREADTH_ATOM_CAP` atoms, or an
+ * argument position past `BREADTH_REACH_CAP`, it says so and derives nothing.
  */
 export function deriveBreadth(tree: PolicyTree, manifests: Readonly<Record<string, ProgramManifest>>): ShBreadth {
     const atoms = atomList(tree).length;
     if (atoms > BREADTH_ATOM_CAP) return { overCap: true, atoms };
     const reach = argvReach(tree);
+    if (reach > BREADTH_REACH_CAP) return { overCap: true, atoms };
     const program = admittedOn(tree, ["argv", 0]);
     const positions = new Set<number>();
     for (const a of atomList(tree)) if ("field" in a && a.field[0] === "argv" && typeof a.field[1] === "number" && a.field[1] > 0) positions.add(a.field[1]);
