@@ -108,8 +108,17 @@ export function treeVerdict(tree: PolicyTree, c: TreeFacts, root: FieldType, eff
 /** Refuse to write a tree no source of the fragment lifts to. */
 const unwritable = (why: string): never => { throw new Error(`a tree that cannot be written as a source: ${why}`); };
 
-/** A string in the dialect's own escapes, which read `\n`, `\t`, `\r` and `\<c>` as `<c>`, and nothing else. */
+/** A character drawn as nothing, as a line break or as a change of text order, other than the three the dialect can escape. */
+const UNSEEN = /(?![\n\r\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+/** Refuse a constant holding an {@link UNSEEN} character: the dialect has no `\u`, so it could only be written raw, where a reader cannot see it. */
+function seen(s: string): string {
+    return UNSEEN.test(s) ? unwritable("a constant with a character that is not visible") : s;
+}
+
+/** A string in the dialect's own escapes, which read `\n`, `\t`, `\r` and `\<c>` as `<c>`, and nothing else; refused if {@link seen} refuses it. */
 function quote(s: string): string {
+    seen(s);
     return '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t") + '"';
 }
 
@@ -136,7 +145,7 @@ function fieldExpr(path: TreeField): string {
 /** A literal regex body matching `s` exactly: every character the lifter reads as syntax, escaped. */
 function regexText(s: string): string {
     if (s.includes("\n")) unwritable("a line break in a prefix written as a regex");
-    return s.replace(/[\\^$.*+?()[\]{}|/]/g, (ch) => "\\" + ch);
+    return seen(s).replace(/[\\^$.*+?()[\]{}|/]/g, (ch) => "\\" + ch);
 }
 
 /** Write one node; `elemType` is set inside a quantifier, whose element is `x`. */
