@@ -7,7 +7,12 @@ const require_ = createRequire(import.meta.url);
 
 let h, render, doc, win, D, ui, ApprovalBody, AskList, FactList, LiveCall, PageAskFacts, ApprovalRow, approval, handle;
 
+/** The channels opened by what is imported here (src/page-channel.ts opens one on import): left open, one keeps this file's process alive. */
+const channels = [];
+
 before(async () => {
+    const Real = globalThis.MessageChannel;
+    globalThis.MessageChannel = class extends Real { constructor() { super(); channels.push(this); } };
     const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true });
     globalThis.window = dom.window;
     globalThis.document = dom.window.document;
@@ -28,7 +33,7 @@ before(async () => {
     approval = await import("../src/agent/approval.ts");
     handle = await import("../src/ml/ml-agent-handle.ts");
 });
-after(() => { render(null, doc.getElementById("root")); });
+after(() => { render(null, doc.getElementById("root")); doc.defaultView.close(); for (const c of channels) c.port1.close(); });
 
 /** One of each kind the marker is for: a direction override, a zero-width space, a C1 control, a line separator. */
 const HIDDEN = ["\u202e", "\u200b", "\u0085", "\u2028"];
@@ -42,6 +47,13 @@ function drawn(node, body) {
     const root = doc.getElementById("root");
     try { render(null, root); render(node, root); return body(root); } finally { render(null, root); }
 }
+/** The same for a body that waits for a redraw. */
+async function drawnLater(node, body) {
+    const root = doc.getElementById("root");
+    try { render(null, root); render(node, root); return await body(root); } finally { render(null, root); }
+}
+/** A redraw a click asked for has happened. */
+const settled = () => new Promise((r) => setTimeout(r, 20));
 /** Every tag's text is drawn with markers that are elements, and no text of the surface holds a hidden character. */
 function shows(root, ...tags) {
     const text = root.textContent;
@@ -62,10 +74,16 @@ const outBlock = (d) => h(D.IoBlock, { label: "Out", preview: "", render: d, raw
 
 // --- a tool's own render of its input, every type of it ---
 
+/** The formatter breaks a line after U+2028, so formatted code is checked marker by marker: each is there, and nothing hidden is left. */
+function showsEach(root, tag) {
+    const text = root.textContent;
+    assert.ok(text.includes(`${tag}⟨U+202E⟩x⟨U+200B⟩x⟨U+0085⟩x⟨U+2028⟩`), `${tag}: ${JSON.stringify(text.slice(0, 400))}`);
+    assert.deepEqual(HIDDEN.filter((c) => text.includes(c)).map(hex), [], "nothing hidden is left in the drawn text");
+}
+
 /** Each render type a tool can give its input, with the texts of it that are drawn. */
 const RENDERS = {
     "code": [{ type: "code", text: `f("${bad("src")}")`, lang: "javascript", note: bad("note") }, "src", "note"],
-    "code, formatted": [{ type: "code", text: `f("${bad("src")}")`, lang: "javascript", format: true }, "src"],
     "code with rules": [{ type: "code", text: "x", lang: "javascript", rules: [{ effect: "allow", source: `"${bad("r1")}"`, note: bad("n1") }, { effect: "deny", source: `"${bad("r2")}"`, note: bad("n2") }] }, "r1", "n1", "r2", "n2"],
     "python-in": [{ type: "python-in", mode: "script", code: `x = "${bad("py")}"`, tables: [{ name: bad("var"), columns: [bad("col")], rows: [[bad("cell")]], source: { kind: "fetch", label: bad("from") } }] }, "py", "var", "col", "cell", "from"],
     "table": [{ type: "table", columns: [bad("col")], rows: [[bad("cell")]] }, "col", "cell"],
@@ -83,6 +101,10 @@ for (const [name, [d, ...tags]] of Object.entries(RENDERS)) {
     });
 }
 
+test("the In cell's render shows the class: code, formatted", () => {
+    drawn(inBlock({ type: "code", text: `f("${bad("src")}")`, lang: "javascript", format: true }), (root) => showsEach(root, "src"));
+});
+
 test("a render of a tool's OUTPUT keeps its text as it was", () => {
     for (const [d] of [RENDERS.keyval, RENDERS.table, RENDERS.elements]) drawn(outBlock(d), (root) => {
         assert.equal(root.querySelectorAll(".ctl-mark").length, 0, d.type);
@@ -90,9 +112,14 @@ test("a render of a tool's OUTPUT keeps its text as it was", () => {
     });
 });
 
-test("a revised call's diff shows the class on both sides", () => {
+test("a revised call's diff shows the class on both sides", async () => {
     const revision = { ref: "ab12", tool: "python_exec", before: `a = "${bad("old")}"`, claim: bad("claim") };
-    drawn(inBlock({ type: "python-in", mode: "script", code: `a = "${bad("new")}"`, revision }), (root) => shows(root, "old", "new", "claim"));
+    await drawnLater(inBlock({ type: "python-in", mode: "script", code: `a = "${bad("new")}"`, revision }), async (root) => {
+        const tab = [...root.querySelectorAll(".r-diff-tools button")].find((b) => b.textContent.trim() === "diff");
+        tab.click();
+        await settled();
+        shows(root, "old", "new", "claim");
+    });
 });
 
 test("a setting's, a package's and a files rule's card leave nothing of the class hidden", () => {
@@ -110,8 +137,9 @@ test("a setting's, a package's and a files rule's card leave nothing of the clas
 
 const step = (o) => ({ step: 1, seq: 1, tool: "t", pending: true, awaitingApproval: true, arguments: { a: 1 }, ...o });
 
-test("a step waiting for approval shows the class in the tool's name, the model's title and the schema notes", () => {
-    drawn(h(D.ToolStep, { st: step({ tool: bad("tool"), arguments: { a: 1, title: bad("title") }, argIssues: [bad("issue")] }) }), (root) => {
+test("a step waiting for approval shows the class in the tool's name, the model's title and the schema notes", async () => {
+    await drawnLater(h(D.ToolStep, { st: step({ tool: bad("tool"), arguments: { a: 1, title: bad("title") }, argIssues: [bad("issue")] }) }), async (root) => {
+        if (!root.querySelector(".astep-body")) { root.querySelector(".astep-head").click(); await settled(); }
         shows(root, "tool", "issue");
         assert.ok(root.querySelector(".tool-name").textContent === shownBad("tool"));
         assert.ok(root.querySelector(".astep-said").textContent.includes(shownBad("title")));
@@ -138,7 +166,7 @@ test("a sheet's title shows the class", () => {
 // --- the off-mode card ---
 
 test("the off-mode card shows the class in the goal, the code and the tool's name", () => {
-    drawn(h(ApprovalBody, { st: { tool: "exec", arguments: { js: `f("${bad("code")}")` } }, hash: "h", goal: bad("goal") }), (root) => shows(root, "goal", "code"));
+    drawn(h(ApprovalBody, { st: { tool: "exec", arguments: { js: `f("${bad("code")}")` } }, hash: "h", goal: bad("goal") }), (root) => { shows(root, "goal"); showsEach(root, "code"); });
     drawn(h(ApprovalBody, { st: { tool: bad("tool"), arguments: {} }, hash: "h", goal: "g" }), (root) => shows(root, "tool"));
     drawn(h(ApprovalBody, { st: { tool: "t", arguments: {}, renderIn: { type: "keyval", pairs: [[bad("key"), bad("val")]] } }, hash: "h", goal: "g" }), (root) => shows(root, "key", "val"));
 });

@@ -23,7 +23,7 @@ before(async () => {
     ({ RequestRow } = await import("../src/sidebar/settings/requests-section.tsx"));
     site = await import("../src/site-requests.ts");
 });
-after(() => { render(null, doc.getElementById("root")); });
+after(() => { render(null, doc.getElementById("root")); doc.defaultView.close(); });
 
 const ask = (reason) => site.askAccess({ v: site.REQUESTS_SCHEMA, entries: [] }, { always: [], session: [], denied: [], agents: {}, selfApprove: [] }, { reason },
     { origin: "https://a.example", domain: "a.example", gesture: true, sitesMayAsk: true, openedByAgent: false, now: 1_000_000 }).created;

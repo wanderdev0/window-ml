@@ -28,7 +28,7 @@ before(async () => {
     ({ PageAskFacts } = await import("../src/sidebar/transcript/page-ask-card.tsx"));
     ({ SiteQuote, SiteWaitPrompt } = await import("../src/sidebar/card/card-start.tsx"));
 });
-after(() => { render(null, doc.getElementById("root")); });
+after(() => { render(null, doc.getElementById("root")); doc.defaultView.close(); });
 
 /** Draws one node and gives the root to `body`. */
 function drawn(node, body) {
