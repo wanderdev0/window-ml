@@ -142,6 +142,13 @@ function linkTip(url: string): string {
     return `Opens ${where} in a new tab`;
 }
 
+/** What may stand between a link's brackets, for every form {@link markdown} draws: no bracket, or a closed pair one level
+ *  deep. So a label starts at its own `[`, and an unclosed one before it (`on [0, 1) see [docs](…)`) stays text. */
+const LINK_LABEL = String.raw`((?:[^\[\]]|\[[^\[\]]*\])+)`;
+const MSG_LINK = new RegExp(String.raw`(?<!!)\[${LINK_LABEL}\]\(msg:-([1-9][0-9]{0,2})\)`, "g");
+const ADDRESS_LINK = new RegExp(String.raw`(?<!!)\[${LINK_LABEL}\]\(window-ml:([A-Za-z0-9_/-]+)\)`, "g");
+const WEB_LINK = new RegExp(String.raw`\[${LINK_LABEL}\]\((https?:\/\/[^)\s]+)\)`, "g");
+
 /**
  * Model-written Markdown as escaped HTML: fenced code highlighted, tables, links with their destination as the tip.
  * `math: true` renders LaTeX ($…$, $$…$$, \(…\), \[…\]) with KaTeX. A ```mermaid fence is a diagram block from the
@@ -203,26 +210,29 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
         // is HTML-escaped upstream, so the stashed HTML is safe.)
         const spans: string[] = [];
         const stash = (html: string): string => { spans.push(html); return `@@IS${spans.length - 1}@@`; };
+        // A label's own stashed spans, put back before the label is stashed itself: a code span as code, a link or button
+        // as its text, so no element of ours ever sits inside another.
+        const putBack = (s: string): string => s.replace(/@@IS(\d+)@@/g, (_, i: string) => spans[+i].startsWith("<code>") ? spans[+i] : spans[+i].replace(/<[^>]*>/g, ""));
         const staged = t
             .replace(/`([^`]+)`/g, (_, c: string) => stash(`<code>${c}</code>`))
             // `opts.msg` is given only for the model's own reply in its own session's transcript (LINKS.md, "Slice 3"): the
             // form is `msg:-N`, N from 1 to 999, whole. A button that msg-links.ts scrolls on, never an `<a>`, so no URL
             // handling can reach it; `msg` says whether N resolves, and false leaves the label. It runs BEFORE the link
-            // passes and its label may hold one level of brackets, so a link, a `window-ml:` link or an image written
+            // passes and its label may hold one level of brackets (`LINK_LABEL`), so a link, a `window-ml:` link or an image written
             // inside the label is part of the label's TEXT, never an element inside the button.
-            .replace(/(?<!!)\[((?:[^\[\]]|\[[^\]]*\])+)\]\(msg:-([1-9][0-9]{0,2})\)/g, (m: string, txt: string, n: string) => {
+            .replace(MSG_LINK, (m: string, txt: string, n: string) => {
                 if (!opts.msg || quoted) return m;
                 const label = emph(txt.replace(/@@IS(\d+)@@/g, (_, i: string) => spans[+i]).replace(/<[^>]*>/g, ""));
                 if (!opts.msg(+n)) return stash(label);
                 return stash(`<button type="button" class="md-link md-msg" data-msg="${n}">${label}</button>`);
             })
-            .replace(/(?<!!)\[([^\]]+)\]\(window-ml:([A-Za-z0-9_/-]+)\)/g, (m: string, txt: string, address: string) => {
+            .replace(ADDRESS_LINK, (m: string, txt: string, address: string) => {
                 const tip = opts.addr && !quoted ? opts.addr(address) : null;
                 if (tip === null) return opts.addr && !quoted ? emph(txt) : m;
-                return stash(`<button type="button" class="md-link md-addr tt" data-addr="${address}" data-tip="${escapeHtml(tip)}">${emph(txt)}</button>`);
+                return stash(`<button type="button" class="md-link md-addr tt" data-addr="${address}" data-tip="${escapeHtml(tip)}">${putBack(emph(txt))}</button>`);
             })
-            .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (m: string, txt: string, url: string) => opts.links === false ? stash(m)
-                : stash(`<a class="md-link tt" href="${url}" target="_blank" rel="noopener" data-tip="${linkTip(url)}">${emph(txt)}</a>`));
+            .replace(WEB_LINK, (m: string, txt: string, url: string) => opts.links === false ? stash(putBack(m))
+                : stash(`<a class="md-link tt" href="${url}" target="_blank" rel="noopener" data-tip="${linkTip(url)}">${putBack(emph(txt))}</a>`));
         return emph(staged).replace(/@@IS(\d+)@@/g, (_, i: string) => spans[+i]);
     };
     // GFM table helpers. Cells are already-escaped `text` (never raw source), so
