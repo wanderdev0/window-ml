@@ -1024,9 +1024,9 @@ is a grammar change; the alternative forms are open ([Open](#open)).
 
 ### A view's name
 
-Ruled by the coordinator, 2026-12-22 (Shane: a friendly name the model chooses, with the id still valid). A compile may
-name its view: `ml.view.compile(template, handle, { name })`, or `compile_view`'s `name`. An embed then writes the name
-where it would write the id: `![caption](@view:<name>)` or `![caption](@tool:<id> | view:<name>)`.
+Ruled by the coordinator, 2026-12-22. A compile may name its view: `ml.view.compile(template, handle, { name })`, or
+`compile_view`'s `name`. An embed then writes the name where it would write the id: `![caption](@view:<name>)`
+or `![caption](@tool:<id> | view:<name>)`.
 
 - A name is a-z, 0-9, `_` and `-`, at most 60 characters. The compile lower-cases it, turns each run of whitespace into
   one `-`, drops every other character, cuts it to 60, and trims `-` from both ends. It answers with the result (`name`
@@ -1035,7 +1035,10 @@ where it would write the id: `![caption](@view:<name>)` or `![caption](@tool:<id
 - Two names are refused, each with a fixed sentence that does not quote them: one that cleans to an id's form
   ("a view's name cannot have the form of an id (7 hex characters); choose another"), and one with none of a name's
   characters ("a view's name uses a-z, 0-9, _ and -; this one has none of them"). Blank text is no name.
-- A reference with an id's form is an id and never a name; one whose check character is wrong stays prose.
+- A reference is cleaned first. One that then has an id's form is an id and never a name, so an id written in upper case
+  is that id; one whose check character is wrong stays prose.
+- A reference to a name no view holds draws no view: the line `view @view:<name> is not in this session, shown as plain
+  output` stands in its place, and the `@tool:<id> | view:<name>` form draws that output plain beside it.
 - A name used again means the latest view so named, among those compiled by the time of the message that embeds it
   (the answer's `atStep`). An earlier message keeps the view it drew, live, after a reload and in the exports.
 - A name resolves only within its own session, and never to a view of another session or run host.

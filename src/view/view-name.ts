@@ -44,12 +44,12 @@ export function viewNameOf(raw: unknown): { name?: string } | { error: string } 
 }
 
 /**
- * Whether a reference in an answer can name a view: a well-formed id, or anything that cleans to a name. Text with an
- * id's form that is not one (a wrong check character, upper case) names nothing, since no view may take it as a name.
+ * Whether a reference in an answer can name a view. It is cleaned first; what then has an id's form is an id, so one
+ * written in upper case is that id, and one with a wrong check character names nothing, since no view may take it as a name.
  * @param {string} ref The reference, without `@view:` or `view:`.
  * @returns {boolean} Whether it is a reference.
  */
 export function isViewRef(ref: string): boolean {
     const name = cleanViewName(ref);
-    return !!name && (isTokenShape(name) ? isTokenValid(ref) : true);
+    return !!name && (isTokenShape(name) ? isTokenValid(name) : true);
 }

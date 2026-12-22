@@ -44,13 +44,14 @@ export interface StepWithViews {
  * @returns {ViewRecord | null} The record, or null when no step of the run compiled that view.
  */
 export function findViewRecord(steps: readonly StepWithViews[], runHash: string, ref: string, atStep?: number): ViewRecord | null {
-    const name = isTokenShape(ref) ? undefined : cleanViewName(ref);
-    if (name === "") return null;
+    const clean = cleanViewName(ref);
+    if (!clean) return null;
+    const name = isTokenShape(clean) ? undefined : clean;
     let found: { r: ViewRecord; seq: number } | null = null;
     for (const s of steps) {
         if (typeof s.seq !== "number" || !Array.isArray(s.views)) continue;
         for (const r of s.views) {
-            if (!r || typeof r.view !== "string" || (name === undefined ? r.view !== `@view:${ref}` : r.name !== name) || typeof r.template !== "string" || typeof r.handle !== "string" || typeof r.n !== "number") continue;
+            if (!r || typeof r.view !== "string" || (name === undefined ? r.view !== `@view:${clean}` : r.name !== name) || typeof r.template !== "string" || typeof r.handle !== "string" || typeof r.n !== "number") continue;
             if (viewId({ runHash, seq: s.seq, n: r.n }, r.template, r.handle) !== r.view) continue;
             if (name === undefined) return r;
             if (atStep !== undefined && typeof s.step === "number" && s.step > atStep) continue;

@@ -138,6 +138,20 @@ test("an embed may write a name in both forms, in any case; the link form, code,
     assert.equal(isViewRef("hotel-list"), true);
 });
 
+test("an id written in upper case is that id on both embed forms: a token, and the record it finds is the id's, never a name's", () => {
+    const H = toolToken(RUN, 1);
+    // A template whose view's id holds a letter, so that upper case is another spelling.
+    let r; for (let i = 0; !r || !/[a-f]/.test(r.view.slice(6)); i++) r = rec(2, `({ data }) => <Text>{data.a} ${i}</Text>`);
+    const id = r.view.slice(6), up = id.toUpperCase();
+    assert.notEqual(up, id);
+    for (const md of [`![c](@view:${up})`, `![c](@tool:${H} | view:${up})`]) {
+        const [seg] = splitAnswer(md);
+        assert.equal(seg.kind, "token", md);
+        assert.equal(findViewRecord([{ step: 2, seq: 2, views: [r] }], RUN, seg.view), r, md);
+    }
+    assert.equal(findViewRecord([{ step: 2, seq: 2, views: [{ ...rec(2, TPL_A), name: id }] }], RUN, up), null, "a record that names itself by the id's text");
+});
+
 // --- which view a name means, in each message ---
 
 const OUT = toolToken(RUN, 1);
