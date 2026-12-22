@@ -4,7 +4,7 @@ import assert from "node:assert";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import ts from "typescript";
+import { ts } from "../scripts/refactor/project.mjs";
 import { JSDOM } from "jsdom";
 const require_ = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
