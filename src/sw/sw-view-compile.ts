@@ -16,6 +16,7 @@ import { UI_OUT_CAP } from "../contract/contract-chat";
 import { checkTemplate } from "../view/view-compile";
 import { checkAgainst } from "../view/view-value";
 import { errorLine } from "../view/view-outline";
+import { bindTable, tableTotals, viewTooWide, VIEW_MAX_COLUMNS, type Totals } from "../view/view-table";
 import { VIEW_MAX_CHARS, VIEW_MAX_ERRORS, type ViewError } from "../view/view-node";
 import type { ViewCompileResult, ViewCompiled, ViewNotCompiled, ViewRecord } from "../contract/contract-view";
 import { fakeValue, FakedKeysClash, type FakedForm } from "../secret-fake";
@@ -73,18 +74,26 @@ export function unknownHandle(handle: string): string {
 }
 
 /**
- * The value a handle names, for the run that names it: parsed JSON, or the error the answer carries. A stored whole is
- * read under the run's claim; a pointer that holds only its preview is read from the capture the run kept.
+ * The value a handle names, for the run that names it: parsed JSON or a table bound as `{ columns, rows }`, or the
+ * error the answer carries. A stored JSON whole is read under the run's claim; a pointer that holds only its preview is
+ * read from the capture the run kept. A table binds the rows the pointer holds, which are the rows the panel draws, so
+ * its stored whole is never read; `totals` carries the source's row count.
  * @param {string} handle The handle as the run wrote it.
  * @param {HeldValues} held The run's own pointers and stored values.
- * @returns {Promise<{ value: unknown } | { error: string }>} The value, or the error text, which carries no value.
+ * @returns {Promise<{ value: unknown; totals?: Totals } | { error: string }>} The value, or the error text, which carries no value.
  */
-export async function resolveHandle(handle: string, held: HeldValues): Promise<{ value: unknown } | { error: string }> {
+export async function resolveHandle(handle: string, held: HeldValues): Promise<{ value: unknown; totals?: Totals } | { error: string }> {
     const m = HANDLE.exec(handle);
     if (!m || !isTokenShape(m[1])) return { error: "a handle is one @tool:<id> string, as a step's result names it" };
     const p = held.pointer(m[1]);
     if (!p) return { error: unknownHandle(handle) };
-    if (p.kind !== "json") return { error: `${handle} holds ${p.kind === "image" ? "an image" : p.kind}, not JSON; a view binds a JSON value in this version` };
+    if (p.kind === "table" && p.table) {
+        if (p.table.columns.length > VIEW_MAX_COLUMNS) return { error: `${handle} ${viewTooWide(p.table.columns.length)}` };
+        const { data, total } = bindTable({ columns: p.table.columns, rows: p.table.rows, rowCount: p.table.shape?.[0] });
+        const f = await faked(handle, data, held);
+        return "error" in f ? f : { value: f.value, totals: tableTotals(f.value, total) };
+    }
+    if (p.kind !== "json") return { error: `${handle} holds ${p.kind === "image" ? "an image" : p.kind}, not JSON or a table; a view binds a JSON value or a table` };
     let text: string;
     if (p.value) {
         try { text = await held.readStored(p.value); }
@@ -97,8 +106,13 @@ export async function resolveHandle(handle: string, held: HeldValues): Promise<{
     try { value = JSON.parse(text); }
     // The parser's message quotes the text it stopped at, which is the value: it is not passed on.
     catch { return { error: `${handle} does not hold one whole JSON value (its result was cut, or it is not JSON)` }; }
-    // Faked as code reads a pointer (ruling 133), keys included, before anything reads it: a key that is a registered
-    // value lists as its fake. A registered NAME is not a form and passes unchanged, as on the pointer-read path.
+    return faked(handle, value, held);
+}
+
+/** The value as the compile reads it: faked as code reads a pointer (ruling 133), keys and column names included, before
+ *  anything reads it, so a key that is a registered value lists as its fake. A registered NAME is not a form and passes
+ *  unchanged, as on the pointer-read path. */
+async function faked(handle: string, value: unknown, held: HeldValues): Promise<{ value: unknown } | { error: string }> {
     const forms = await held.forms().catch(() => null);
     if (!forms) return { error: VIEW_FORMS_UNREADABLE };
     try { return { value: fakeValue(value, forms) }; }
@@ -122,7 +136,7 @@ export async function compileView(template: string, written: string, mint: ViewM
     const handle = b.handle;
     const r = await resolveHandle(handle, held);
     if ("error" in r) return notCompiled([{ line: 0, col: 0, endLine: 0, endCol: 0, text: r.error }, ...l1.errors]);
-    const l2 = checkAgainst(l1, r.value);
+    const l2 = checkAgainst(l1, r.value, r.totals);
     if (l2.errors.length || l2.requires === undefined || l2.draws === undefined) return notCompiled(l2.errors);
     return { view: viewId(mint, template, handle), handle, requires: l2.requires, draws: l2.draws };
 }

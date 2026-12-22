@@ -256,13 +256,16 @@ export const TOOL_DETAILS: Readonly<Record<string, string>> = {
     // tool. The example's two answers are the compiler's own (tests/compile-view-docs.test.mjs compiles them); no run of two
     // spaces, which a model would copy into its own templates.
     compile_view: [
-        "A view is a TSX arrow function over ONE JSON tool output: ({ data }) => <Stack>...</Stack>. Each {chain} draws a " +
+        "A view is a TSX arrow function over ONE tool output, JSON or a table: ({ data }) => <Stack>...</Stack>. Each {chain} draws a " +
         "value the extension copies from that output and marks as copied; text you write draws unmarked. Learn the " +
         "output's shape first: dereference({ token: \"@tool:<id>\", pipe: \"schema\" }).",
         "Components: Stack, Row, Text, List with Li, Link href={chain}; each is described in agent_api_docs({ search: " +
         "\"View component\" }). Any other tag is an error that names what is admitted. Iterate with " +
-        "{data.items.map(x => <Li key={x.id}>{x.name}</Li>)} inside Stack or List; a long list draws its first part and " +
-        "says \"n of N\".",
+        "{data.items.map(x => <Li key={x.id}>{x.name}</Li>)} inside Stack, Row or List; a long list draws its first " +
+        "part and says \"n of N\".",
+        "A table output (a fetched CSV, a DataFrame python_exec returned) binds as data = { columns, rows }, each row an " +
+        "object by column name: {data.rows.map(r => <Li key={r.sku}>{r.sku}: {r[\"unit price\"]}</Li>)}. A view draws a " +
+        "table's first 200 rows.",
         "A slot is a member chain only: {data.a.b}, {x.price}, {data.a?.b}. Refused: arithmetic, calls other than .map, " +
         "template strings, spreads, style, className and on* attributes. href takes one chain or one http(s) string.",
         "The answer names the view, the shape it requires and what it draws, or each error with its line and column. It " +

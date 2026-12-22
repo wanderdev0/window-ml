@@ -15,6 +15,7 @@ import { checkAgainst } from "./view-value";
 import { errorLine } from "./view-outline";
 import { renderView, UNKNOWN_ORIGIN, viewOriginOf, type Drawn, type ViewOrigin } from "./view-render";
 import { VIEW_EMBEDS_PER_ANSWER } from "./view-node";
+import { bindTable, tableTotals, VIEW_MAX_COLUMNS, type TableSource, type Totals } from "./view-table";
 
 /** The most views one answer draws, re-exported where the embed code and its tests have always read it. */
 export { VIEW_EMBEDS_PER_ANSWER };
@@ -80,23 +81,30 @@ function capWhy(s: string): string {
 }
 
 /**
- * Draw a recorded view against the output an embed cites, checked again first: the saved copy must be one whole JSON
- * value and the template must still compile and fit it, or the embed is drawn as plain output with the reason.
+ * Draw a recorded view against the output an embed cites, checked again first: a table output is bound as the compile
+ * bound it, any other saved copy must be one whole JSON value, and the template must still compile and fit it, or the embed is drawn as plain output with the reason.
  * @param {ViewRecord} rec The view's record.
  * @param {string} id The view id, without `@view:`.
- * @param {string | undefined} text The cited output's saved text.
+ * @param {string | undefined | TableSource} saved The cited output's saved text, or its table where its render is one.
  * @param {ViewOrigin} [origin] Where the cited output came from ({@link stepOrigin}); COMPUTED when not given.
  * @returns {EmbedDraw} The drawn view, or why not.
  */
-export function drawViewEmbed(rec: ViewRecord, id: string, text: string | undefined, origin: ViewOrigin = UNKNOWN_ORIGIN): EmbedDraw {
-    let value: unknown;
-    try { value = JSON.parse(text ?? ""); }
+export function drawViewEmbed(rec: ViewRecord, id: string, saved: string | undefined | TableSource, origin: ViewOrigin = UNKNOWN_ORIGIN): EmbedDraw {
+    let value: unknown, totals: Totals | undefined;
+    if (typeof saved === "object") {
+        try {
+            if (saved.columns.length > VIEW_MAX_COLUMNS) return { why: `this output has ${saved.columns.length} columns, more than a view draws, so view @view:${id} is shown as plain output` };
+            const b = bindTable(saved);
+            value = b.data;
+            totals = tableTotals(b.data, b.total);
+        } catch { return { why: `this output's table could not be read, so view @view:${id} is shown as plain output` }; }
+    } else try { value = JSON.parse(saved ?? ""); }
     catch { return { why: `this output's saved copy is not one whole JSON value, so view @view:${id} is shown as plain output` }; }
     const l1 = checkTemplate(rec.template);
     if (l1.errors.length || !l1.tree) return { why: `view @view:${id} does not compile in this version, shown as plain output` };
-    const l2 = checkAgainst(l1, value);
+    const l2 = checkAgainst(l1, value, totals);
     if (l2.errors.length) return { why: `view @view:${id} does not fit this output (${capWhy(errorLine(l2.errors[0]))}), shown as plain output` };
     // The render throws only where the check passed and it should not have: drawn as plain output, never half drawn.
-    try { return { drawn: renderView(l1.tree, value, origin) }; }
+    try { return { drawn: renderView(l1.tree, value, origin, totals) }; }
     catch { return { why: `view @view:${id} could not be drawn, shown as plain output` }; }
 }

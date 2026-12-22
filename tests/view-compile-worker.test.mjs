@@ -115,11 +115,11 @@ test("a handle that is not one @tool:<id> string is a syntax error, before any l
     assert.equal(asked, 0, "a malformed handle reads nothing the run holds");
 });
 
-test("a pointer that is not JSON names its kind and nothing it holds", async () => {
+test("a pointer that is neither JSON nor a table it holds names its kind and nothing it holds", async () => {
     for (const [kind, said] of [["text", "text"], ["table", "table"], ["image", "an image"], ["code", "code"]]) {
         const p = ptr(1, { kind, out: `${SECRET} ${kind}` });
         const r = await compileView(T("{data.a.b}"), h(p), MINT, held([p]));
-        assert.deepEqual(r.errors, [{ line: 0, col: 0, text: `${h(p)} holds ${said}, not JSON; a view binds a JSON value in this version` }], kind);
+        assert.deepEqual(r.errors, [{ line: 0, col: 0, text: `${h(p)} holds ${said}, not JSON or a table; a view binds a JSON value or a table` }], kind);
         noValue(r, kind);
     }
 });
