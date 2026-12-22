@@ -924,8 +924,8 @@ test("a run's gate is not answered by a sender with no tab and no extension URL;
 // human approves it (via the fanned gate), the delegated page-side eval is CSP-BLOCKED and hands back a
 // cdpExec signal, and the background re-runs it via the debugger. The page echoes a DECOY source to prove the
 // background runs only the human-APPROVED args.js (unforgeable), never the page's value.
-async function driveCdpExec({ cdp, debuggerPermission = true, pageEcho, approvedJs = "await ml.fetch('https://api.example/x').then(r => r.type)", simulateLogs = [], realEval = false }) {
-    const evals = [];
+async function driveCdpExec({ cdp, debuggerPermission = true, pageEcho, approvedJs = "await ml.fetch('https://api.example/x').then(r => r.type)", simulateLogs = [], realEval = false, execArgs = {} }) {
+    const evals = [], steps = [];
     let toolResult = null, n = 0, bg;
     bg = loadBackground({
         config: baseConfig({ cdp }),
@@ -945,13 +945,14 @@ async function driveCdpExec({ cdp, debuggerPermission = true, pageEcho, approved
         },
         onFetch: (call) => {
             n++;
-            if (n === 1) return jsonResponse({ choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "exec", arguments: JSON.stringify({ js: approvedJs }) } }] } }] });
+            if (n === 1) return jsonResponse({ choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "exec", arguments: JSON.stringify({ js: approvedJs, ...execArgs }) } }] } }] });
             const msgs = call.body?.messages || [];
             const tr = [...msgs].reverse().find(m => m.role === "tool");
             toolResult = tr ? (typeof tr.content === "string" ? tr.content : JSON.stringify(tr.content)) : null;
             return jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
         onTabMessage: async (tabId, msg) => {
+            if (msg?.type === "ML_DEBUG_TO_PAGE" && msg.event?.tool === "exec" && msg.event.result !== undefined) steps.push(msg.event);
             if (msg?.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) {
                 await bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
             }
@@ -969,7 +970,7 @@ async function driveCdpExec({ cdp, debuggerPermission = true, pageEcho, approved
         model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
     } }, { tab: { id: 8 } });
     await new Promise(r => setTimeout(r, 0));   // let the run's .finally (releaseDebugger → detach) settle after sendResponse
-    return { res, evals, toolResult, approvedJs, attached: bg.debuggerCalls.some(c => c[0] === "attach"), detached: bg.debuggerCalls.some(c => c[0] === "detach") };
+    return { res, evals, steps, toolResult, approvedJs, attached: bg.debuggerCalls.some(c => c[0] === "attach"), detached: bg.debuggerCalls.some(c => c[0] === "detach") };
 }
 
 test("CDP exec (ON + granted): a CSP-blocked exec re-runs the APPROVED source via the debugger — never the page's echo", async () => {
@@ -995,6 +996,30 @@ test("CDP exec: console.log output is captured and prefixed onto the value (not 
     assert.match(toolResult, /page-writable \(ran in page world\):\nconsole:/, "console output is surfaced");
     assert.match(toolResult, /before: 3/, "the logged lines reach the model");
     assert.match(toolResult, /value: CDP-RAN/, "the completion value is still there, after the logs");
+});
+
+test("CDP exec: a long returned value is cut as the page-world exec cuts it: exec's cap for the model, raised by maxChars, UI_OUT_CAP for the panel and the pointer", async () => {
+    const { fullerOutCopy } = await import("../src/contract/contract-render.ts");
+    const { UI_OUT_CAP } = await import("../src/contract/contract-chat.ts");
+    const { OUTPUT_CAP } = await import("../src/contract/contract-pointers.ts");
+    const { default: DEF, ceiling: CEIL } = OUTPUT_CAP.exec;
+    const HEAD = "page-writable (ran in page world):\n", note = (n) => `… [first ${n} of 20000 chars]`;
+    const drive = (approvedJs, execArgs) => driveCdpExec({ cdp: true, debuggerPermission: true, pageEcho: "x", realEval: true, approvedJs, execArgs });
+    const long = await drive(`return "y".repeat(20000);`);
+    assert.equal(long.toolResult, HEAD + "y".repeat(DEF) + note(DEF));
+    const out = long.steps.at(-1).renderOut;
+    assert.equal(out.value, "y".repeat(UI_OUT_CAP) + note(UI_OUT_CAP));
+    assert.equal(out.valueSeen, DEF, "the panel marks where the model's copy ended");
+    assert.equal((await drive(`return "y".repeat(${DEF});`)).toolResult, HEAD + "y".repeat(DEF), "a value at the cap is unchanged");
+    const both = `console.log("c".repeat(20000)); return "y".repeat(20000);`;
+    const raised = await drive(both, { maxChars: 3000, maxCharsReason: "the list is long" });
+    assert.equal(raised.toolResult, `${HEAD}console:\n${"c".repeat(3000)}${note(3000)}\n\nvalue: ${"y".repeat(3000)}${note(3000)}`);
+    assert.equal(raised.steps.at(-1).renderOut.valueSeen, 3000);
+    assert.equal(raised.steps.at(-1).renderOut.seen, 3000);
+    const over = await drive(both, { maxChars: CEIL + 1, maxCharsReason: "the list is long" });
+    assert.ok(over.toolResult.endsWith(`${note(CEIL)}\n\n(output limit clamped to ${CEIL} chars — the hard ceiling.)`));
+    // With no console output the step's pointer keeps the value's copy.
+    assert.equal(fullerOutCopy(out), out.value);
 });
 
 test("CDP exec past the output ceiling: the page-side capture stops at it, and the model is told after its clip", async () => {

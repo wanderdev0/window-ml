@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runOn } from "./isolated-harness.mjs";
+import { returnedValue, runOn } from "./isolated-harness.mjs";
 import { fakeNativeHost } from "./fake-native-host.mjs";
 import { shCardLines, unaskedLines } from "../src/shell/sh-call.ts";
 
@@ -14,8 +14,11 @@ const T = { timeout: Number(process.env.ML_SH_T) || 60000 };
 const ON = { shellEnabled: true, shellRoots: ["/w/proj"] };
 const NO_FETCH = { fetches: [] };
 
-/** The value an exec returned, parsed from the result the model read (`value: <json>`). */
+/** The value an exec returned, parsed from the step's panel copy (the model's is cut at exec's cap), or from the result
+ *  the model read (`value: <json>`) where the step kept none. */
 function valueOf(result) {
+    const whole = returnedValue(result);
+    if (whole !== undefined) return JSON.parse(whole);
     const m = /^value: (.*)$/m.exec(result) ?? /^(\{.*\})$/m.exec(result);
     assert.ok(m, `no value in: ${result}`);
     return JSON.parse(m[1]);
@@ -282,6 +285,7 @@ test("a host that lists github gets the credential with the manifest's hash; the
     assert.equal(ask.asked.length, 1, "always asked");
     assert.equal(JSON.stringify(ask.asked[0].facts.credential), JSON.stringify({ provider: "github", sends: "your GitHub token", held: true, ports: [443], hosts: ["api.github.com", "github.com"] }));
     assert.ok(!results[0].includes(token), `the token reached the model: ${results[0]}`);
+    assert.ok(!returnedValue(results[0]).includes(token), "the token is in the step's panel copy");
     assert.match(results[0], /\[a GitHub token\]/);
 });
 

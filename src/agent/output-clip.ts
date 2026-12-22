@@ -122,6 +122,9 @@ export const OUTPUT_CEILING = 32_000_000;
 export const ceilingNote = (dropped: number): string =>
     `[output stopped at the ${OUTPUT_CEILING}-char limit: ${dropped} more chars were printed and not kept. Print less: filter, count or aggregate in the script.]`;
 
+/** What the MODEL is told after an exec's result when its `maxChars` asked for more than the tool's ceiling: the limit it got. */
+export const clampedNote = (cap: number): string => `(output limit clamped to ${cap} chars — the hard ceiling.)`;
+
 /** The first line of every MAIN-world exec result, as the model reads it. The code shares that world with the page, which
  *  can rewrite the builtins the collector, the value's `JSON.stringify` and an error's text go through (and, on a
  *  strict-CSP page with streaming, call the stream binding), so the console lines, the `value:` and an error may all be
