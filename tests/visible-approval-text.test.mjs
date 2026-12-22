@@ -138,7 +138,7 @@ test("a sheet's title shows the class", () => {
 // --- the off-mode card ---
 
 test("the off-mode card shows the class in the goal, the code and the tool's name", () => {
-    drawn(h(ApprovalBody, { st: { tool: "exec", arguments: { code: `f("${bad("code")}")` } }, hash: "h", goal: bad("goal") }), (root) => shows(root, "goal", "code"));
+    drawn(h(ApprovalBody, { st: { tool: "exec", arguments: { js: `f("${bad("code")}")` } }, hash: "h", goal: bad("goal") }), (root) => shows(root, "goal", "code"));
     drawn(h(ApprovalBody, { st: { tool: bad("tool"), arguments: {} }, hash: "h", goal: "g" }), (root) => shows(root, "tool"));
     drawn(h(ApprovalBody, { st: { tool: "t", arguments: {}, renderIn: { type: "keyval", pairs: [[bad("key"), bad("val")]] } }, hash: "h", goal: "g" }), (root) => shows(root, "key", "val"));
 });
@@ -213,6 +213,7 @@ test("the page prompts show the class in the tool's name and the arguments", () 
     for (const t of seen) {
         assert.ok(t.includes(shownBad("tool")), t);
         assert.deepEqual(HIDDEN.filter((c) => t.includes(c)).map(hex), [], "nothing hidden is left in the prompt");
-        assert.ok(t.includes("a\\u202eb"), "an argument has its JSON escape");
+        assert.ok(t.includes("a⟨U+202E⟩b"), "a text argument");
+        assert.ok(t.includes(`["\\u200b"]`), "inside JSON it is the JSON escape");
     }
 });
