@@ -166,6 +166,8 @@ export const RAN_PER_RUN = 64, RAN_RUNS_MAX = 32;
 const versions = new Map<string, string | null>();   // state: declared below as "shell.versions"
 /** Where the scrub cut in a stream's text as the script got it (`scrubbedHead`), for a detached call's outcome (`taskOutcomeOf`). */
 const streamCuts = new WeakMap<ShOut, RedactionCut[]>();   // state: plumbing — beside the stream object, gone with it
+/** The host's sha256 of a stream it kept, for the worker's own reads (`streamShaOf`): never on the object the script gets. */
+const streamSha = new WeakMap<ShOut, string>();   // state: plumbing — beside the stream object, gone with it
 const watched = new WeakSet<HostClient>();   // state: plumbing — the clients whose closing already forgets what they held
 
 defineState({
@@ -467,7 +469,7 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
             }
             const stdout = await keep(ctx, h, done.stdout, f);
             const stderr = await keep(ctx, h, done.stderr, f);
-            const result: ShResult = { ...shResult(done, f, plan.description, { stdout, stderr }, asked), approvedBy: verdict.by, ...(verdict.waitedMs !== undefined ? { waitedMs: verdict.waitedMs } : {}) };
+            const result: ShResult = shResult(done, f, plan.description, { stdout, stderr }, asked, verdict);
             recordRunLog(ctx.runId, { ...(result.ok ? {} : { level: "warn" as const }), subsystem: "shell", kind: "run", reason: verdict.by === "person" ? "person" : verdict.by === "builtin" ? "builtin" : "policy",
                 ms: done.durationMs, detail: { seq: ctx.seq, program: f.argv[0] ?? "", code: done.code ?? -1, placement: f.placement,
                     ...(result.killed ? { killed: result.killed } : {}), ...(result.peakFootprint !== undefined ? { peakFootprint: result.peakFootprint } : {}),
@@ -634,6 +636,7 @@ async function keep(ctx: ShCallContext, h: ShellHost, s: HostStream, f: ShFacts)
     // Its own seed, so it never collides with the loop's per-step ids.
     const id = toolToken(`${ctx.runId}:sh:${crypto.randomUUID()}`, ctx.seq);
     const out = await scrubbedHead(shOut(s, `@tool:${id}`, head), head, s.size, (c) => noteInnerCuts(ctx, c));
+    streamSha.set(out, s.sha256);
     ctx.tokens.note({ id, tool: "ml.sh", kind: "text", out: out.text, in: JSON.stringify(f.argv), t: Date.now(), step: ctx.local.step, seq: ctx.local.seq });
     if (head.length >= s.size) { await h.client.release(s.ptr).catch(() => { /* gone */ }); return out; }
     held.set(id, { runId: ctx.runId, ptr: s.ptr, size: s.size, client: h.client });
@@ -643,6 +646,13 @@ async function keep(ctx: ShCallContext, h: ShellHost, s: HostStream, f: ShFacts)
     for (const [old] of mine.slice(0, Math.max(0, mine.length - SH_HELD_PER_RUN))) releaseOne(old);
     return out;
 }
+
+/**
+ * The host's sha256 of a stream of a call the worker itself made, from the object `shRun` answered.
+ * @param o the stream
+ * @returns the hash, or null for a stream the host could not keep
+ */
+export function streamShaOf(o: ShOut): string | null { return streamSha.get(o) ?? null; }
 
 /**
  * A stream's head as it crosses into the script: the config's and the registered secrets taken out (`forModel`), and,

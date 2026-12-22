@@ -717,7 +717,7 @@ test("utf8CutTail on invalid bytes at a cut: 0 to 3, and never a valid character
 });
 
 test("a stream the host could not keep is an error, and a truncated one is never complete", () => {
-    assert.deepEqual(shOut({ error: "disk full" }, null, new Uint8Array()), { token: null, size: 0, truncated: false, sha256: "", text: "", complete: false, error: "disk full" });
+    assert.deepEqual(shOut({ error: "disk full" }, null, new Uint8Array()), { token: null, size: 0, truncated: false, complete: false, error: "disk full", text: "" });
     const t = shOut({ ptr: "out:1", size: 2, sha256: "ab", truncated: true }, "@tool:abc1234", new TextEncoder().encode("hi"));
     assert.equal(t.complete, false);
     assert.equal(t.token, "@tool:abc1234");
