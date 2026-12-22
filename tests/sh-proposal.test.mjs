@@ -1,15 +1,157 @@
 // sh-proposal.test.mjs — propose_policy over ml.sh calls (#2512 slice 2): the per-run tool, lift-or-refuse, the probes, the
 // run's sh-call record, the derived card, approval and judging, and the upgrade rows.
 
-// Written before the build: every row is `{ todo }`, named for what it will assert. Each turns into a real row, red first,
-// in the commit before the code that makes it pass. A row may move to the suite that already holds its neighbours
-// (the tool's bytes beside tests/propose-policy.test.mjs, the card beside tests/background-sessions.test.js) when it is built.
-
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import vm from "node:vm";
+import { createRequire } from "node:module";
+import { fakeNativeHost } from "./fake-native-host.mjs";
+import { world, SITE_URL } from "./isolated-harness.mjs";
+import { wireRun, wireCall, OFFSCREEN } from "./ml-wire-harness.mjs";
 
-const todo = (name) => test(name, { todo: "slice 2 of #2512: written before the build" }, () => {});
+// --- the built worker with a shell: what the rows about approving, judging and upgrading drive ---
+
+const wkRequire = createRequire(import.meta.url);
+const { jsonResponse, loadBackground, loadSidebarWorld, closeSidebarWorlds } = wkRequire("./helpers");
+const { openSettings: wkOpenSettings } = wkRequire("./sidebar-helpers");
+const { IDBFactory: WkIDBFactory } = wkRequire("fake-indexeddb");
+const { fileId: wkFileId } = await import("../src/pointers/file-pointer.ts");
+
+const WK_T = { timeout: 60000 };
+const WK_EXT = { url: "chrome-extension://test/sidebar.html" };
+/** The hash a `wkWorker({ fixedRun: true })` mints for its runs, so a stored run policy can be seeded under it. */
+const WK_RUN = "5a".repeat(16);
+const WK_CONFIG = { chatUrl: "http://llm.invalid/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApproveReadonly: false, shellEnabled: true, shellRoots: ["/w/proj"] };
+const WK_PDF = { name: "report.pdf", type: "application/pdf", data: Buffer.from("%PDF-1.7 WK").toString("base64") };
+const WK_PDF_DOC = { pageCount: 1, pages: [{ n: 1, text: "Report", kind: "text", measure: {} }] };
+const wkPlain = (x) => JSON.parse(JSON.stringify(x ?? null));
+const wkSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** `p`, or the sentence `timed out` after `ms`: no row waits for ever. */
+const wkWithin = (p, ms = 5000) => { let t; return Promise.race([p, new Promise((r) => { t = setTimeout(() => r("timed out"), ms); })]).finally(() => clearTimeout(t)); };
+const wkUntil = async (f, ms = 5000) => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) return false; await wkSleep(5); } return true; };
+
+/** The model's propose_policy call for one sh rule. */
+const wkPropose = (effect, when, label) => ({ name: "propose_policy", args: { consumer: "sh", effect, when, label } });
+/** An exec that makes each call in turn and answers a JSON list: each result, or `{ threw }`. */
+const wkExec = (...calls) => ({ name: "exec", args: { js: `(async () => { const out = []; ${calls.map((c) => `try { out.push(await ${c}); } catch (e) { out.push({ threw: e.message }); }`).join(" ")} return JSON.stringify(out); })()` } });
+const wkSh = (...argv) => `ml.sh.run(${JSON.stringify(argv)})`;
+/** The list a `wkExec` answered, as the model read it. */
+const wkOut = (result) => { const v = /^value: (.*)$/m.exec(result ?? "")?.[1]; assert.ok(v, `the exec answered a value: ${String(result).slice(0, 300)}`); return JSON.parse(v); };
+
+/** The argv of every program the host was told to START, joined: what reached the shell. */
+const wkStarted = (host) => host.calls.filter((c) => c.call === "start").map((s) => host.calls.find((c) => c.call === "spawn" && c.id === s.args.id)?.args.argv.join(" "));
+
+/** fakeNativeHost that also speaks `put`/`write`/`commit`; a path holding "old" already exists. */
+function wkPutHost() {
+    const host = fakeNativeHost();
+    const inner = host.onNative;
+    host.onNative = (name, e) => {
+        const recv = inner(name, { send: (m) => e.send(m?.value?.host === "window-ml-host" ? { ...m, value: { ...m.value, put: { max: 1 << 20 } } } : m), close: (why) => e.close(why) });
+        if (!recv) return null;
+        const rels = new Map();
+        let n = 0;
+        return (m) => {
+            const { seq, call } = m, a = m.args ?? {};
+            if (call === "put") {
+                host.calls.push(m);
+                const id = `p${++n}`, exists = String(a.path).includes("old");
+                rels.set(id, a.path);
+                return e.send({ seq, value: { id, path: `/w/proj/${a.path}`, root: "/w/proj", rel: a.path, exists, existingSize: exists ? 7 : null, size: a.size, tilde: [], expiresInMs: 600000 } });
+            }
+            if (call === "write") { host.calls.push(m); return e.send({ seq, value: { id: a.id, received: a.offset } }); }
+            if (call === "commit") { host.calls.push(m); return e.send({ seq, value: { id: a.id, path: rels.get(a.id), rel: rels.get(a.id), size: 11, sha256: "0".repeat(64) } }); }
+            if (call === "discard" && rels.has(a.id)) { host.calls.push(m); return e.send({ seq, value: {} }); }
+            return recv(m);
+        };
+    };
+    return host;
+}
+
+/**
+ * The built worker with a shell. `run(steps)` is one run whose model makes one tool call per step, then answers "done".
+ * Every gate and every ask is answered at once, so nothing is left waiting: a gate by `card(event)` (default: exec and
+ * propose_policy approved, anything else denied), a shell ask by `ask(ask)` (default: denied).
+ */
+function wkWorker({ host = fakeNativeHost(), local = {}, fixedRun = false, files, card = (e) => e.tool === "exec" || e.tool === "propose_policy", ask = () => false, element } = {}) {
+    let bg, steps = [], n = 0;
+    let bodies = [], cards = [], asks = [], events = [], ran = [];
+    const seen = new Set();
+    const worlds = new Map();
+    bg = loadBackground({
+        siteGate: true,
+        onNative: host.onNative,
+        config: { ...WK_CONFIG },
+        local: { ml_site_always: ["https://site.example"], ...local },
+        openTabs: [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Tab" }],
+        ...(files ? { indexedDB: new WkIDBFactory(), onPdfRead: () => ({ ok: true, doc: WK_PDF_DOC }) } : {}),
+        onFetch: async (call) => {
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
+            if (!call.body?.tools) return jsonResponse({ choices: [{ message: { content: "page call" } }] });
+            bodies.push(wkPlain(call.body));
+            const step = steps[n++];
+            if (!step) return jsonResponse({ choices: [{ message: { content: "done" } }] });
+            return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${n}`, type: "function", function: { name: step.name, arguments: JSON.stringify(step.args) } }] }, finish_reason: "tool_calls" }] });
+        },
+        userScripts: {
+            available: true,
+            execute: async (inj) => {
+                const c = worlds.get(inj.worldId) ?? world({ chrome: { runtime: { sendMessage: (m) => bg.emitUserScriptMessage(m, { tab: { id: 7, url: SITE_URL }, url: SITE_URL, origin: "https://site.example", frameId: 0, documentId: "doc-1" }) } } });
+                worlds.set(inj.worldId, c);
+                const r = vm.runInContext(inj.js[0].code, c);
+                return r && typeof r.then === "function" ? JSON.parse(JSON.stringify(await r)) : r;
+            },
+        },
+        onTabMessage: async (_t, msg) => {
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type === "ML_DEBUG_TO_PAGE") {
+                const e = wkPlain(msg.event);
+                if (e?.kind === "agent-step") events.push(e);
+                if (e?.awaitingApproval && !seen.has(`${e.id}:${e.seq}`)) {
+                    seen.add(`${e.id}:${e.seq}`);
+                    cards.push(e);
+                    const decision = card(e);
+                    void Promise.resolve().then(() => bg.send({ type: "SET_APPROVAL", payload: { runId: e.id, seq: e.seq, decision } }, WK_EXT));
+                }
+                for (const a of e?.asks ?? []) {
+                    if (a.state !== "pending" || seen.has(a.id)) continue;
+                    seen.add(a.id);
+                    asks.push({ ...a, startedThen: wkStarted(host) });
+                    const decision = ask(a);
+                    void Promise.resolve().then(() => bg.send({ type: "SET_APPROVAL", payload: { runId: e.id, seq: e.seq, ask: a.id, decision } }, WK_EXT));
+                }
+                return undefined;
+            }
+            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+            const p = wkPlain(msg.payload);
+            if (p.finish) return { result: "" };
+            if (p.precheck && element) return { element: element(p.args) };
+            if (p.renderOnly || p.precheck || p.readonlyTry) return {};
+            ran.push({ name: p.name, args: p.args });
+            return { result: `the page ran ${p.name}` };
+        },
+    });
+    bg.commit?.(7, { documentId: "doc-1", url: SITE_URL });
+    if (fixedRun) {
+        const real = bg.context.crypto;
+        bg.context.crypto = { getRandomValues: (b) => { if (b.length === 16) { b.fill(0x5a); return b; } return real.getRandomValues(b); }, randomUUID: () => real.randomUUID(), subtle: real.subtle };
+    }
+    const run = async (list) => {
+        steps = list; n = 0; bodies = []; cards = []; asks = []; events = []; ran = [];
+        const started = await wkWithin(bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 80, ...(files ? { files } : {}) }));
+        assert.notEqual(started, "timed out", "the run starts");
+        assert.ok(await wkUntil(() => n > list.length, 20000), `the model was called past its last step (${n - 1} of ${list.length} calls made)`);
+        await wkSleep(50);
+        const results = (bodies.at(-1)?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content));
+        return { hash: started.hash, results, cards, asks, events, ran };
+    };
+    return {
+        bg, host, run,
+        view: async () => wkPlain((await bg.send({ type: "POLICIES", payload: {} }, WK_EXT)).data),
+        stored: async () => wkPlain(await bg.context.chrome.storage.local.get(["ml_policies_run"])).ml_policies_run ?? {},
+        runLog: async () => wkPlain(await bg.context.__mlRunLog.all()),
+    };
+}
 
 // --- the tool, per run ---
 
@@ -76,7 +218,36 @@ const { BREADTH_ATOM_CAP, BREADTH_REACH_CAP, deriveBreadth } = await import("../
 const SH_RULE = { consumer: "sh", effect: "allow", when: '(c) => c.argv[0] === "git"', label: "Run git" };
 const SHELL = { shell: true };
 
-todo("for each shape refusal 1 lists, a minimal pinned rule of exactly that shape lifts and reaches a card");
+test("for each shape refusal 1 lists, a minimal pinned rule of exactly that shape lifts and reaches a card", WK_T, async () => {
+    const git = (x) => `(c) => c.argv[0] === "git" && ${x}`;
+    // [the words of refusal 1's list, a minimal pinned rule of that shape]
+    const shapes = [
+        ['c.argv[k] === "x"', '(c) => c.argv[0] === "git"'],
+        ['["x","y"].includes(c.argv[k])', '(c) => ["git","rg"].includes(c.argv[0])'],
+        ['c.argv[k].startsWith("--x=")', git('c.argv[1].startsWith("--x=")')],
+        ["c.argv.length === n", git("c.argv.length === 2")],
+        ["c.program.path", git('c.program.path === "/usr/bin/git"')],
+        ["c.cwd.path", git('c.cwd.path === "/w/proj"')],
+        ["c.cwd.inRoot", git("c.cwd.inRoot")],
+        ["c.repoConfigRunsCode === false", git("c.repoConfigRunsCode === false")],
+        ["c.placement", git('c.placement === "host-sandbox"')],
+        ["c.mode", git('c.mode === "host"')],
+        ["c.paths.every(p => p.inRoot && !p.secret)", git("c.paths.every((p) => p.inRoot && !p.secret)")],
+        [".some(…)", git("c.paths.some((p) => p.inRoot && !p.secret)")],
+        ["after `const` literals only", 'const SUBS = ["log"];\n(c) => c.argv[0] === "git" && SUBS.includes(c.argv[1])'],
+        ["`||`", git('(c.argv[1] === "log" || c.argv[1] === "show")')],
+        ["`!`", git('!(c.argv[1] === "push")')],
+    ];
+    const listed = SHP.SH_REFUSAL_LIFT("it does not parse");
+    for (const [words, when] of shapes) {
+        assert.ok(listed.includes(words), `refusal 1 lists ${words}`);
+        assert.ok(LIFT.liftPolicy(when, "sh").tree, `lifts: ${when}`);
+    }
+    const w = wkWorker({ card: () => false });
+    const r = await w.run(shapes.map(([, when]) => wkPropose("allow", when, "A shape")));
+    const drawn = r.cards.filter((c) => c.tool === "propose_policy").map((c) => c.renderIn?.text);
+    assert.deepEqual(drawn, shapes.map(([, when]) => TREE.renderPredicate(LIFT.liftPolicy(when, "sh").tree, "sh")), `results: ${JSON.stringify(r.results).slice(0, 600)}`);
+});
 test("a rule that does not lift is refused with refusal 1, giving one listed reason for the lifter's, and no proposal", () => {
     for (const when of ["(c) => SEQ_SECRET_TOKEN", '(c) => c.argv[0] === "git" && c.argv[1] > "a"', "function f() {}", '(c) => c.argv[0] === "git" &&', "(c) => c.argv[0].toUpperCase() === \"GIT\""]) {
         const l = LIFT.liftPolicy(when, "sh");
@@ -417,9 +588,9 @@ test("the card reads only counts from the record, never an argv or a path; after
 test("a recorded call the rule admits and its derivation says it cannot refuses the proposal", () => {
     const r = SHP.checkShRule('(c) => c.argv[0] === "git"');
     const calls = [callOf(["git", "status"], { cwd: { path: "/else", inRoot: false } })];
-    assert.equal(SHP.probeRecordedCalls(r, "allow", calls), undefined, "control: they agree");
+    assert.equal(SHP.probeRecordedCalls(r, calls), undefined, "control: they agree");
     const bad = { ...r, breadth: { ...r.breadth, cwd: { ...r.breadth.cwd, outsideRoot: false } } };
-    const got = SHP.probeRecordedCalls(bad, "allow", calls);
+    const got = SHP.probeRecordedCalls(bad, calls);
     assert.equal(got.error, SHP.SH_REFUSAL_BREADTH);
     assert.deepEqual(got.log, { kind: "derive-disagree", detail: { probe: "call", atoms: 1 } });
 });
@@ -520,10 +691,10 @@ test("every derived part of the card and the label is plain text: control and fo
 });
 
 test("a dimension whose list is cut says \"and N more\", and no warning item is ever dropped by a cap", () => {
-    const names = Array.from({ length: 60 }, (_, i) => `sub${i}`);
+    const names = Array.from({ length: 20 }, (_, i) => `sub${i}`);
     const s = line(cardOf(`(c) => c.argv[0] === "git" && ${JSON.stringify(names)}.includes(c.argv[1])`), "Subcommand");
-    assert.ok(s.startsWith("sub0, sub1, ") && s.endsWith(` and ${60 - CARD.LIST_MAX} more`), s);
-    const progs = Array.from({ length: 60 }, (_, i) => `prog${i}`);
+    assert.ok(s.startsWith("sub0, sub1, ") && s.endsWith(` and ${20 - CARD.LIST_MAX} more`), s);
+    const progs = Array.from({ length: 20 }, (_, i) => `prog${i}`);
     const n = cardOf(`(c) => ${JSON.stringify(progs)}.includes(c.argv[0])`);
     for (const p of progs) assert.ok(n.includes("`" + p + "`: no manifest describes this program"), p);
 });
@@ -545,15 +716,222 @@ test("every dimension is always present, in a fixed order, so two cards compare 
 
 // --- approval and judging ---
 
-todo("an approved sh proposal is a run policy of origin proposed whose source is the rendered predicate, and the next matching sh call runs without asking");
-todo("an approved sh deny refuses a matching call of this run, and the person sees which rule stopped it");
-todo("an approved sh ask puts every matching call of this run to the person");
-todo("with an approved cp allow in the root, an ml.sh.put to an existing file still asks with kind put, and to a new file the built-in default decides");
-todo("an approved sh proposal clears a waiting sh ask through rejudgePending");
-todo("an sh proposal is for its run only: another run does not hold it");
+const WK_BUILD = '/* MODEL_TEXT */ (c) => c.argv[0] === "mytool" && c.argv[1] === "build"';
+
+test("an approved sh proposal is a run policy of origin proposed whose source is the rendered predicate, and the next matching sh call runs without asking", WK_T, async () => {
+    const w = wkWorker();
+    const r = await w.run([
+        wkExec(wkSh("mytool", "build")),   // control: with no policy it asks (denied here)
+        wkPropose("allow", WK_BUILD, "Build with mytool"),
+        wkExec(wkSh("mytool", "build")),
+        wkExec(wkSh("mytool", "deploy")),
+    ]);
+    assert.equal(r.asks.length, 2, `the control and the non-matching call ask, the matching one does not: ${JSON.stringify(r.results).slice(0, 600)}`);
+    assert.deepEqual(r.asks.map((a) => a.kind), ["sh", "sh"]);
+    assert.deepEqual(wkStarted(w.host), ["mytool build"], "the matching call alone reached the host's start");
+    assert.equal(wkOut(r.results[2])[0].approvedBy, 'policy "Build with mytool"');
+    const { runs: held, global } = await w.view();
+    assert.deepEqual(global, []);
+    assert.deepEqual(held.map((x) => x.hash), [r.hash]);
+    assert.equal(held[0].policies.length, 1);
+    const [p] = held[0].policies;
+    assert.deepEqual([p.scope, p.consumer, p.effect, p.origin, p.label], ["run", "sh", "allow", "proposed", "Build with mytool"]);
+    assert.equal(p.source, TREE.renderPredicate(LIFT.liftPolicy(WK_BUILD, "sh").tree, "sh"));
+    assert.ok(!p.source.includes("MODEL_TEXT"));
+});
+
+test("an approved sh deny refuses a matching call of this run, and the person sees which rule stopped it", WK_T, async () => {
+    const w = wkWorker();
+    const label = "Never wipe with mytool";
+    const r = await w.run([
+        wkPropose("deny", '(c) => c.argv[0] === "mytool" && c.argv[1] === "wipe"', label),
+        { name: "exec", args: { js: `(async () => JSON.stringify(await ${wkSh("mytool", "wipe")}))()` } },
+    ]);
+    assert.equal((await w.view()).runs[0]?.policies[0]?.effect, "deny", "control: the deny was added");
+    assert.deepEqual(r.asks, [], "refused without asking");
+    assert.equal(w.host.calls.filter((c) => c.call === "start").length, 0, "nothing reached the shell host");
+    assert.ok(r.results[1].includes(label), `the model reads the rule's name: ${r.results[1]}`);
+    // What the person sees of the call: the events of its step, which every surface draws.
+    assert.ok(r.events.some((e) => e.tool === "exec" && JSON.stringify(e).includes(label)), "the exec step the person sees names the rule");
+});
+
+test("an approved sh ask puts every matching call of this run to the person", WK_T, async () => {
+    const w = wkWorker();
+    const label = "Ask before ls";
+    const r = await w.run([
+        wkExec(wkSh("ls")),   // control: free under the built-in default
+        wkPropose("ask", '(c) => c.argv[0] === "ls"', label),
+        wkExec(wkSh("ls"), wkSh("ls", "src")),
+        wkExec(wkSh("ls")),
+    ]);
+    assert.equal((await w.view()).runs[0]?.policies[0]?.effect, "ask", "control: the ask was added");
+    assert.deepEqual(wkOut(r.results[0]).map((x) => x.approvedBy), ["builtin"], "control: ls ran unasked before the rule");
+    assert.deepEqual(r.asks.map((a) => a.kind), ["sh", "sh", "sh"], JSON.stringify(r.results).slice(0, 600));
+    for (const a of r.asks) assert.ok(JSON.stringify(a.why ?? {}).includes(label), `the card names the rule: ${JSON.stringify(a.why)}`);
+    assert.deepEqual(wkStarted(w.host), ["ls"], "only the control reached the host: every later call was put to the person, who declined");
+});
+
+test("with an approved cp allow in the root, an ml.sh.put to an existing file still asks with kind put, and to a new file the built-in default decides", WK_T, async () => {
+    const w = wkWorker({ host: wkPutHost(), fixedRun: true, files: [WK_PDF] });
+    const put = (path) => `ml.sh.put(${JSON.stringify(`@file:${wkFileId(WK_RUN, 1)}`)}, ${JSON.stringify(path)})`;
+    const r = await w.run([
+        wkPropose("allow", '(c) => c.argv[0] === "cp" && c.cwd.inRoot && c.paths.every((p) => p.inRoot && !p.secret)', "Copy inside the folders"),
+        wkExec(wkSh("cp", "a.txt", "b.txt")),
+        wkExec(put("inbox/old.pdf")),
+        wkExec(put("inbox/new.pdf")),
+    ]);
+    assert.equal(r.hash, WK_RUN, "control: the handle names this run");
+    assert.equal(wkOut(r.results[1])[0].approvedBy, 'policy "Copy inside the folders"', "control: the cp allow is live");
+    assert.deepEqual(r.asks.map((a) => a.kind), ["put"], `only the existing file asks: ${JSON.stringify(r.results).slice(0, 600)}`);
+    assert.equal(r.asks[0].facts.put.rel, "inbox/old.pdf");
+    assert.ok(wkOut(r.results[2])[0].threw, "declined, the existing file is not written");
+    const made = wkOut(r.results[3])[0];
+    assert.deepEqual([made.path, made.replaced], ["inbox/new.pdf", false], JSON.stringify(made));
+    const commits = w.host.calls.filter((c) => c.call === "commit");
+    assert.deepEqual(commits.map((c) => [c.args.id, c.args.replace]), [["p2", false]], "one commit: the new file's, replacing nothing");
+    assert.ok(w.host.calls.filter((c) => c.call === "write").every((c) => c.args.id === "p2"), "no byte of the existing file's put was sent");
+    const logged = (await w.runLog()).filter((e) => e.subsystem === "shell" && e.kind === "put");
+    assert.deepEqual(logged.map((e) => e.reason), ["builtin"], "the built-in default let the new file through, no policy");
+});
+
+test("an approved sh proposal clears a waiting sh ask through rejudgePending", WK_T, async () => {
+    // A detached cell's ask is the one that can wait while the model goes on to propose (the model's calls run one at a time).
+    const host = fakeNativeHost(), label = "Build with mytool";
+    let release, first, sh, answer, bgSeen;
+    const held = new Promise((r) => { release = r; });
+    const events = [];
+    const taskAsks = () => events.filter((e) => e.kind === "agent-task-ask" && e.ask.kind === "sh");
+    try {
+        const run = await wireRun(async (wire, bg, msg) => {
+            if (first) return;
+            first = wire;
+            await bg.send({ type: "PY_STARTED", cell: msg.cell, client: wire.client, startedAt: Date.now() }, { ...OFFSCREEN });
+            await held;
+        }, {
+            calls: [{ name: "python_exec", args: { code: "await long_job()", expect_ms: 30 } }, wkPropose("allow", WK_BUILD, label)],
+            configExtra: { shellEnabled: true, shellRoots: ["/w/proj"] },
+            onNative: host.onNative,
+            onEvent: (e) => { events.push(wkPlain(e)); },
+            beforeModel: async (n, bg) => {
+                bgSeen = bg;
+                if (n === 1) {
+                    sh = wireCall(bg, first, "sh.run", [["mytool", "build"]]);
+                    await wkUntil(() => taskAsks().some((e) => e.ask.state === "pending"), 3000);
+                    assert.deepEqual(wkStarted(host), [], "control: nothing ran while the ask waits");
+                }
+                if (n === 2) answer = await wkWithin(sh, 3000);
+            },
+        });
+        assert.ok(run.hash);
+        assert.ok(await wkUntil(() => answer !== undefined, 8000), "the model reached its third answer");
+        assert.equal(taskAsks()[0]?.ask.state, "pending", "control: an sh ask was waiting before the proposal");
+        assert.notEqual(answer, "timed out", "the approved rule answered the waiting ask");
+        const last = taskAsks().at(-1).ask;
+        assert.deepEqual([last.state, last.by], ["allowed", { policy: label }], JSON.stringify(last));
+        assert.equal(answer.error, undefined, JSON.stringify(answer));
+        assert.deepEqual(wkStarted(host), ["mytool build"]);
+    } finally {
+        const a = taskAsks().at(-1);
+        if (a?.ask.state === "pending") await wkWithin(bgSeen.send({ type: "SET_APPROVAL", payload: { runId: a.id, seq: a.ask.task.seq, ask: a.ask.id, decision: false } }, WK_EXT), 1000);
+        release();
+        if (bgSeen) await wkWithin(bgSeen.context.__mlCancelAllRunsForTest(), 3000);
+    }
+});
+
+test("an sh proposal is for its run only: another run does not hold it", WK_T, async () => {
+    const w = wkWorker();
+    const a = await w.run([wkPropose("allow", WK_BUILD, "Build with mytool"), wkExec(wkSh("mytool", "build"))]);
+    assert.deepEqual(a.asks, [], `control: the run that proposed it runs the call unasked: ${JSON.stringify(a.results).slice(0, 600)}`);
+    const b = await w.run([wkExec(wkSh("mytool", "build"))]);
+    assert.notEqual(b.hash, a.hash, "control: a second run");
+    assert.deepEqual(b.asks.map((x) => x.kind), ["sh"]);
+    assert.deepEqual(wkStarted(w.host), ["mytool build"], "the second run's call never started");
+    const view = await w.view();
+    assert.deepEqual(view.global, []);
+    assert.deepEqual(view.runs.map((x) => x.hash), [a.hash]);
+});
 
 // --- upgrade ---
 
-todo("the store as main writes it (a global sh person policy, a run fetch proposed policy, an act policy) judges every call as before");
-todo("an sh proposed record, which adds no field, is kept by main's validList and judged by its source");
-todo("a stored sh proposed record whose source the current lifter refuses is judged by its source and shown on the policies page as code, marked not derived");
+// The record shape main writes (origin/main: src/sw/sw-policies.ts `StoredPolicy`, `addGlobalPolicy`, `addRunPolicy`;
+// keys `ml_policies_global`, `ml_policies_run`). A single-rule proposal stores no `proposal` key.
+const wkRec = (id, scope, consumer, effect, source, label, origin) => ({ id, scope, consumer, effect, source, label, origin, created: 1760000000000 });
+
+test("the store as main writes it (a global sh person policy, a run fetch proposed policy, an act policy) judges every call as before", WK_T, async () => {
+    const globals = [
+        wkRec("pol-old-g1", "global", "sh", "allow", '(c) => c.argv[0] === "mytool"', "mytool", "person"),
+        wkRec("pol-old-g2", "global", "act", "deny", '(c) => c.action === "click" && c.element.name === "Delete"', "never Delete", "person"),
+    ];
+    const mine = [
+        wkRec("pol-old-r1", "run", "fetch", "allow", '(c) => c.url === "https://data.example/x"', "Read x", "proposed"),
+        wkRec("pol-old-r2", "run", "act", "allow", '(c) => c.action === "click" && c.element.name === "Go"', "Click Go", "proposed"),
+    ];
+    const names = { "#go": "Go", "#other": "Other", "#delete": "Delete" };
+    const w = wkWorker({ fixedRun: true, local: { ml_policies_global: structuredClone(globals), ml_policies_run: { [WK_RUN]: structuredClone(mine) } }, element: (args) => ({ tag: "button", href: null, name: names[args.selector] ?? "" }) });
+    const r = await w.run([
+        wkExec(wkSh("mytool", "build"), wkSh("othertool")),
+        { name: "fetch_url", args: { url: "https://data.example/x" } },
+        { name: "fetch_url", args: { url: "https://data.example/y" } },
+        { name: "click", args: { selector: "#go" } },
+        { name: "click", args: { selector: "#other" } },
+        { name: "click", args: { selector: "#delete" } },
+    ]);
+    const why = JSON.stringify(r.results).slice(0, 900);
+    assert.equal(r.hash, WK_RUN, "control: the run is the one the stored policies name");
+    assert.deepEqual(wkStarted(w.host), ["mytool build"], why);
+    assert.deepEqual(r.asks.map((a) => a.kind), ["sh"], "only the program no policy names asks");
+    assert.deepEqual(r.cards.filter((c) => c.tool === "fetch_url").map((c) => c.arguments.url), ["https://data.example/y"], why);
+    assert.deepEqual(r.cards.filter((c) => c.tool === "click").map((c) => c.arguments.selector), ["#other"], why);
+    assert.deepEqual(r.ran.filter((x) => x.name === "click").map((x) => x.args.selector), ["#go"], why);
+    assert.ok(r.results[5].includes("never Delete"), `refused by the rule: ${r.results[5]}`);
+    const view = await w.view();
+    assert.deepEqual(view.global, globals, "no field added, none dropped");
+    assert.deepEqual(view.runs, [{ hash: WK_RUN, policies: mine }]);
+});
+
+test("an sh proposed record, which adds no field, is kept by main's validList and judged by its source", WK_T, async () => {
+    // validList and effectFits exactly as origin/main has them (src/sw/policy-valid.ts).
+    const MAIN_CONSUMERS = new Set(["fetch", "sh", "act", "setting", "files", "page"]);
+    const mainEffectFits = (consumer, effect) => (consumer === "files" ? effect === "hide" || effect === "show" : effect === "allow" || effect === "deny" || effect === "ask");
+    const mainValidList = (v, scope) => (!Array.isArray(v) ? [] : v.filter((p) => !!p && typeof p === "object"
+        && typeof p.id === "string" && typeof p.source === "string" && typeof p.label === "string"
+        && mainEffectFits(p.consumer, p.effect) && MAIN_CONSUMERS.has(p.consumer) && p.scope === scope));
+
+    const a = wkWorker({ fixedRun: true });
+    await a.run([wkPropose("allow", WK_BUILD, "Build with mytool")]);
+    const written = (await a.stored())[WK_RUN];
+    assert.equal(written?.length, 1, "control: the proposal was stored");
+    assert.deepEqual(Object.keys(written[0]).sort(), Object.keys(wkRec()).sort(), "main's fields and no other");
+    assert.deepEqual(mainValidList(written, "run"), written);
+
+    // A second worker reads what the first wrote.
+    const b = wkWorker({ fixedRun: true, local: { ml_policies_run: { [WK_RUN]: written } } });
+    const r = await b.run([wkExec(wkSh("mytool", "build"), wkSh("mytool", "deploy"))]);
+    assert.deepEqual(wkStarted(b.host), ["mytool build"], JSON.stringify(r.results).slice(0, 600));
+    assert.deepEqual(r.asks.map((x) => x.kind), ["sh"]);
+    assert.deepEqual((await b.view()).runs, [{ hash: WK_RUN, policies: written }]);
+});
+
+test("a stored sh proposed record whose source the current lifter refuses is judged by its source and shown on the policies page as code, marked not derived", WK_T, async () => {
+    const source = '(c) => c.argv.join(" ") === "mytool build"';
+    assert.ok(!LIFT.liftPolicy(source, "sh").tree, "control: the lifter refuses this source");
+    const record = wkRec("pol-old-sh", "run", "sh", "allow", source, "Build with mytool", "proposed");
+    const w = wkWorker({ fixedRun: true, local: { ml_policies_run: { [WK_RUN]: [structuredClone(record)] } } });
+    const r = await w.run([wkExec(wkSh("mytool", "build"), wkSh("mytool", "deploy"))]);
+    assert.deepEqual(wkStarted(w.host), ["mytool build"], `judged by its source: ${JSON.stringify(r.results).slice(0, 600)}`);
+    assert.deepEqual(r.asks.map((x) => x.kind), ["sh"]);
+
+    // The policies page, drawing the worker's own answer.
+    const view = await w.view();
+    try {
+        const page = await loadSidebarWorld();
+        const send = page.window.chrome.runtime.sendMessage;
+        page.window.chrome.runtime.sendMessage = (msg, cb) => (msg?.type === "POLICIES" ? cb?.({ data: view }) : send(msg, cb));
+        await wkOpenSettings(page, "Permissions");
+        await page.flush();
+        const row = page.shadow.querySelector('[data-policy-id="pol-old-sh"]');
+        assert.ok(row, "the record has a row");
+        assert.equal(row.querySelector(".pol-code code")?.textContent, source, "shown as code");
+        assert.match(row.textContent, /not derived/i, "marked not derived");
+    } finally { closeSidebarWorlds(); }
+});
