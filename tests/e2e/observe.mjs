@@ -60,6 +60,8 @@ const main = async () => {
         watchNotes: process.env.WATCH_NOTES ? JSON.parse(process.env.WATCH_NOTES) : {},
         // SURFACE=hud|overlay|chat → a run started as a person does from that UI (click, type, python_exec), not a console ml.agent.
         surface: process.env.SURFACE || null,
+        // SAMPLING='{"seed":42,"temperature":0}' → the sampling settings of every model step, console or UI run (runOnce `sampling`).
+        sampling: process.env.SAMPLING ? JSON.parse(process.env.SAMPLING) : null,
         backend,
         warm: process.env.WARM !== "0",
         warmAll: !!process.env.WARM_ALL,

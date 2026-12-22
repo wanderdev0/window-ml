@@ -293,6 +293,7 @@ export async function shRun(ctx: ShCallContext, args: readonly unknown[]): Promi
             if (ctx.lease === false) return;
             const leaseMs = r.expectMs ?? SH_LEASE_MS, startedMs = Date.now();
             timer = setTimeout(() => {
+                if (ctx.signal.aborted) return;   // a stopped turn's call is being cancelled: it never becomes a task
                 const settled = new Promise<TaskOutcome>((done) => { settleTask = (a) => done(taskOutcomeOf(a)); });
                 const task = detachTask(ctx.runId, { tool: "ml.sh", startedMs, leaseMs, expectMs: r.expectMs ?? null, ref: { kind: "sh" }, what: r.argv.join(" "), step: ctx.seq, exec: {
                     pageBound: false,   // runs in the host's process
@@ -473,6 +474,8 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                 const before = f.described ? undefined : await readOperands(h, ctx.runId, facts);
                 let ran = false;
                 try {
+                    // Again after the read: nothing awaits between this and the start.
+                    if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh: the run was cancelled"); }
                     try { await h.client.start(id, asked); }
                     catch (e) {
                         if (!(e instanceof HostError && e.code === "PinChanged")) throw e;

@@ -21,6 +21,7 @@ import { REVEALS_CAUSE, revealsText } from "../shell/sh-call";
 import { fetchKey, hostHasTrailingDot, policyHost } from "../fetch-canon";
 import { policyRefusal } from "../policy-refusal";
 import { liftPolicy } from "../readonly-exec/policy-lift";
+import type { SettingChange } from "./sw-change-setting";
 
 /** Which kind of call a policy is about; a policy is only ever evaluated over calls of its own consumer. `sh` is
  *  `ml.sh` (docs/spec/SHELL.md), whose facts its own consumer builds. `setting` is `change_setting`
@@ -387,18 +388,34 @@ export function policyView(): { global: StoredPolicy[]; runs: { hash: string; po
     };
 }
 
-/** A consumer whose default row is drawn from its facts, not assumed: a probe call of its kind, whose effects say whether the free tier ever frees it. */
-const DEFAULT_PROBES: Partial<Record<PolicyConsumer, () => { effects: EffectsData }>> = {
-    page: () => pageToolFacts("https://probe.invalid", "probe", "0".repeat(64), null),
+/** One consumer's default row: a call of its kind, built by the function that builds the real one's facts, and the words shown when the free tier does not free it. */
+interface DefaultRow { probe: () => { effects: EffectsData }; label: string }
+
+/**
+ * The default row of every consumer `judgeCall` judges, which the session view draws. The EFFECT is never written here: it is what the
+ * built-in default answers for `probe`. The LABEL is, and what it names as running without asking lives below the judge: for `fetch`,
+ * `autoApprove`'s `fetch_url` branch (agent-host.ts); for `act`, `judgeAct` (sw-run-host.ts). A branch added there is named here.
+ * `sh` has no probe: the free tier frees some of its calls and not others, which is what the built-in words say.
+ */
+const DEFAULT_ROWS: Record<Exclude<PolicyConsumer, "files">, DefaultRow | null> = {
+    fetch: { probe: () => fetchFacts("https://probe.invalid/"),
+        label: "Built-in: a fetch no policy matches asks. These run without asking: the page the run is on and its origin, and an origin you approved in this run. Without your login only: a URL you approved in this run or earlier in the same tab, and this extension's own source when that setting is on." },
+    act: { probe: () => actFacts("https://probe.invalid/", "click", { tag: "button", href: null, name: "" }),
+        label: "Built-in: a click or typing no policy matches asks, except on a site you let approve its own actions" },
+    setting: { probe: () => settingFacts({ key: "theme", from: "auto", to: "dark", class: "ordinary", widens: false }),
+        label: "Built-in: a setting change no policy matches asks" },
+    page: { probe: () => pageToolFacts("https://probe.invalid", "probe", "0".repeat(64), null),
+        label: "Built-in: a call to a tool a page offers asks" },
+    sh: null,
 };
 
-/** The words of the default row of a consumer whose calls the free tier never frees. Its script is, as the built-in's is, the condition under which a call runs without asking: here, never. */
-const NEVER_FREE_ROW = Object.freeze({ label: "Built-in: a call to a tool a page offers asks", source: "(c) => false" });
+/** The script an asking default row shows: as the built-in's is, the condition under which the judge lets an unmatched call run. Here, never. */
+const NEVER_FREE = "(c) => false";
 
-/** What the default row of a consumer says: `ask`, with its own words, when its probe call is never freed (what {@link judgeCall} answers a call no policy matches); `allow` with the built-in words otherwise and for a consumer with no probe. */
+/** What the default row of a consumer says: `ask` with its own words when the built-in default does not free its probe, as {@link judgeCall} answers; else `allow` with the built-in words. */
 function defaultRowOf(consumer: string): { effect: PolicyEffect; label?: string; source?: string } {
-    const probe = DEFAULT_PROBES[consumer as PolicyConsumer]?.();
-    return probe && !builtinFrees(probe.effects) ? { effect: "ask", ...NEVER_FREE_ROW } : { effect: "allow" };
+    const row = DEFAULT_ROWS[consumer as keyof typeof DEFAULT_ROWS];
+    return row && !builtinFrees(row.probe().effects) ? { effect: "ask", label: row.label, source: NEVER_FREE } : { effect: "allow" };
 }
 
 /**
@@ -890,4 +907,13 @@ export function withPolicies<T extends object>(current: T, runId: string): T & {
  *  `files` rule is left out: a hidden file reads as absent, and its path in this list would say it exists. */
 export function policiesForModel(runId: string): { scope: StoredPolicy["scope"]; effect: StoredPolicy["effect"]; label: string; source: string }[] {
     return [...globals, ...(byRun.get(runId) ?? [])].filter((p) => p.consumer !== "files").map((p) => ({ scope: p.scope, effect: p.effect, label: p.label, source: p.source }));
+}
+
+/**
+ * The facts a `setting` policy sees (POLICIES.md): the key, both values, the class, whether this change widens, and an
+ * effect nobody resolved, so the built-in default frees nothing.
+ * @param c the checked change
+ */
+export function settingFacts(c: SettingChange): Record<string, unknown> & { effects: EffectsData } {
+    return { kind: "setting", key: c.key, from: c.from, to: c.to, class: c.class, widens: c.widens, effects: "unknown" };
 }

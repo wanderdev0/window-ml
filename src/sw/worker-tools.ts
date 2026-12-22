@@ -23,6 +23,7 @@ import { isLibraryDraft, libraryOutcome } from "./sw-library-proposal";
 import type { FetchLlmPayload, FetchResult, MlApi, MlTool, ShotBox, SubcallUsage, TokenUsage, ToolContext, ToolResult } from "../contract";
 import { withFetchLease } from "../agent/fetch-lease";
 import { fetchExpectMs, leaseFetch } from "./sw-fetch-task";
+import { turnSignal } from "./sw-call-dispatch";
 import type { TaskOutcome } from "./sw-tasks";
 import type { MintToken } from "../python/python-tool";
 import { spendOf } from "../contract/contract-chat";
@@ -632,6 +633,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         ...(onStdout ? { stream: onStdout } : {}),
         ...(ctx.pyCall?.inside ? { inside: true } : {}),
         ...(ctx.pyCall?.bridges ? { bridges: true } : {}),
+        stopped: () => !!turnSignal(ctx.runId, pyCall?.step?.seq)?.aborted,
         ...(leased ? { cell: requestId, detachedMaxMs, onWire: (h: string) => { wireHandle = h; } } : {}),
         ...(pyCall ? { onCellFacts: (f: { wire: { member: string; calls: number }[]; markSet: boolean }) => { pyCall.facts = { ...pyCall.facts, wire: f.wire, ...(f.markSet ? { markSet: true } : {}) }; } } : {}),
     });

@@ -357,7 +357,13 @@ separate piece of work; this section is the worker's contract.
   effect across every scope (`deny`, then `ask`, then `allow`), so a session `allow` does not override a global `deny`.
   `overrides` follows that order: a row beats the rows of the same consumer with a weaker effect, on a call both match; equal
   effects override nothing. `wins` is true when no row of the consumer beats it. The layer only decides which of two rows of the
-  same effect `judgeCall` names. The default never overrides (it is the weakest) and is beaten by any `ask` or `deny`.
+  same effect `judgeCall` names. The default is what happens when no stored policy matches, so it overrides nothing and
+  every stored policy that matches beats it, an `allow` included.
+- **The default row says what `judgeCall` does with an unmatched call.** Its effect is the built-in default's answer to a call
+  built by the consumer's own facts function (`DEFAULT_ROWS`, `sw-policies.ts`): `ask` for `fetch`, `act`, `setting` and `page`,
+  whose calls the free tier never frees, and the built-in rule for `sh`, whose calls it frees by their effects. `navigate` is judged
+  as a fetch and takes the `fetch` row. The words of the `fetch` and `act` rows also name what runs unasked below the judge.
+  They are written by hand: a test drives each exception they name, but a new exception nobody adds to the words is not caught.
 - **A consumer with another order registers it.** The hide and show consumer of ruling 34 orders by most specific, a tie hides,
   and a session `show` beats a default `hide`; it calls `registerPrecedence(consumer, (a, b) => …)` beside its judge, and `wins`,
   `overrides`, `overriddenBy` and a removal's `exposes` follow it. The enumeration test for such a consumer runs against its OWN

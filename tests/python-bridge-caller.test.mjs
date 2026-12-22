@@ -92,3 +92,30 @@ test("pythonRunBridged: runs marked and forgotten in the same tick keep each oth
         "a forget racing a mark drops only its own run");
     for (const id of ["same-tick-1", "same-tick-3", "same-tick-4"]) deletePythonRun(id);
 });
+
+// --- a stopped turn's cell is not sent (`PythonCaller.stopped`) ---
+
+test("a caller whose turn is stopped sends no PY_RUN; one whose turn is live does", async () => {
+    assert.ok(await pyRun({ code: CODE }, caller({ stopped: () => false })), "positive control");
+    const before = sent.length;
+    const r = await runPython({ code: CODE }, "req-stopped", caller({ stopped: () => true }));
+    assert.match(String(r.error), /not run: its turn was stopped/);
+    assert.equal(sent.slice(before).filter((m) => m.type === "PY_RUN").length, 0, "no cell was sent");
+});
+
+test("a turn stopped while the send fails for a lost offscreen document: the cell is not sent again", async () => {
+    let stopped = false;
+    const real = chrome.runtime.sendMessage;
+    chrome.runtime.sendMessage = async (m) => {
+        sent.push(m);
+        if (m.type !== "PY_RUN") return { ok: true };
+        stopped = true;
+        throw new Error("Could not establish connection. Receiving end does not exist.");
+    };
+    try {
+        const before = sent.length;
+        const r = await runPython({ code: CODE }, "req-retry", caller({ stopped: () => stopped }));
+        assert.match(String(r.error), /not run: its turn was stopped/);
+        assert.equal(sent.slice(before).filter((m) => m.type === "PY_RUN").length, 1, "the one send that failed, and no retry");
+    } finally { chrome.runtime.sendMessage = real; }
+});
