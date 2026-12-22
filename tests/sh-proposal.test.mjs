@@ -160,6 +160,16 @@ test("the proposal carries the rendered predicate as its source, never the model
     assert.equal(q.consumer, "sh");
     assert.equal(q.label, "Run git");
 });
+test("a rule with an invisible, control or line-separator character in a constant is refused with refusal 2, never put to the person", () => {
+    for (const cp of [0x0000, 0x200f, 0x2028, 0x2029, 0x202a, 0x202e, 0x2066]) {
+        const when = `(c) => c.argv[0] === "git" && c.argv[1] === "a${String.fromCodePoint(cp)}b"`;
+        assert.ok(LIFT.liftPolicy(when, "sh").tree, `control: U+${cp.toString(16)} lifts`);
+        assert.deepEqual(PP.checkProposal({ ...SH_RULE, when }, SHELL), { error: SHP.SH_REFUSAL_BREADTH }, `U+${cp.toString(16)}`);
+    }
+    // The three the dialect can escape are written, visibly.
+    const { proposal } = PP.checkProposal({ ...SH_RULE, when: '(c) => c.argv[0] === "git" && c.argv[1] === "a\\n\\r\\tb"' }, SHELL);
+    assert.ok(proposal.source.includes('"a\\n\\r\\tb"'), proposal.source);
+});
 
 // --- the probes ---
 
