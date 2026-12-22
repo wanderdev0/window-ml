@@ -36,7 +36,7 @@ async function setup(files, { hide = [], forms = [], timeoutMs } = {}) {
     const open = () => { const ch = reader.openChannel("files", { formsOnce: true }); return { ...ch, dispose: () => { disposed++; ch.dispose(); } }; };
     const server = filesReadServer({ open, timeoutMs });
     const ask = (path) => async (offset, length, version) => { const r = await server.read(HASH, path, offset, length, version); return "ok" in r ? { ok: true, data: r.ok } : { ok: false, error: { code: r.fail, message: r.message } }; };
-    return { server, put, ask, reader, disposed: () => disposed };
+    return { server, put, ask, attached, source, reader, disposed: () => disposed };
 }
 const bytesOf = async (blob) => Buffer.from(await blob.arrayBuffer());
 const text = (r) => Buffer.from(r.ok.base64, "base64").toString();
@@ -78,6 +78,7 @@ test("an attached file downloads masked, and its answer never carries the hash o
     const r = await w.server.read(HASH, "attached/aaaaaaaa/in.txt", 0, 100);
     assert.equal(text(r), `open:${FAKE}`);
     assert.ok(!JSON.stringify(r).includes(REAL_SHA));
+    assert.notEqual((await (await setup({}, { forms: FORMS })).server.read(HASH, "attached/aaaaaaaa/in.txt", 0, 100)).ok.version, r.ok.version, "the same bytes under another server's key: nothing to compare a guess with");
     assert.ok("ok" in await w.server.read(HASH, "attached/aaaaaaaa/in.txt", 3, 100, r.ok.version), "its version is good for the next range");
 });
 
@@ -114,6 +115,23 @@ test("a file replaced between two ranges is refused, never half old and half new
     let n = 0;
     const r = await readWholeFile(async (o, l, v) => { if (n++ === 1) await w.put("a.bin", Buffer.alloc(FILE_READ_MAX + 9, 2)); return w.ask("agent/a.bin")(o, l, v); });
     assert.deepEqual(r, { error: S.changed });
+});
+
+test("a handle that comes to hold another file refuses the next range; a file attached under its own handle does not", T, async () => {
+    const w = await setup({}), path = "attached/aaaaaaaa/in.txt";
+    const { version } = (await w.server.read(HASH, path, 0, 3)).ok;
+    w.attached.push({ ...w.attached[0], handle: "bbbbbbbb", key: "k2", sha256: "b".repeat(64) });
+    assert.ok("ok" in await w.server.read(HASH, path, 3, 3, version), "attached again: another path");
+    w.attached[0] = { ...w.attached[0], sha256: "c".repeat(64) };
+    assert.deepEqual(await w.server.read(HASH, path, 3, 3, version), { fail: "conflict", message: S.changed });
+    w.attached.shift();
+    assert.deepEqual(await w.server.read(HASH, path, 3, 3, version), { fail: "not-found", message: S.missing });
+});
+
+test("a version is good for its own file only: another file's, a made-up one and an empty one are a conflict", T, async () => {
+    const w = await setup({ "a.txt": "same", "b.txt": "same" });
+    const { version } = (await w.server.read(HASH, "agent/b.txt", 0, 4)).ok;
+    for (const v of [version, "attached", "", "0".repeat(32)]) assert.deepEqual(await w.server.read(HASH, "agent/a.txt", 0, 4, v), { fail: "conflict", message: S.changed }, v);
 });
 
 test("a reader that never answers is given up on, its channel let go", T, async () => {

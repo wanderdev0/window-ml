@@ -19,9 +19,17 @@ export interface FilesReadDeps {
     timeoutMs?: number;
 }
 
-/** What an attached file answers as its version: its bytes never change under one handle. Its STORED version is the
- *  hash of its real bytes, by which a guess at a value the mask hides could be checked, so it is never sent. */
-const ATTACHED_VERSION = "attached";
+/**
+ * A file's version as an answer carries it: a digest keyed with this server's own random salt. The stored one never
+ * leaves, since an attached file's is the hash of its real bytes, by which a guess at a value the mask hides could be
+ * checked. The session and the path are in it, so a version is good for its own file only and two files never compare.
+ * @param salt the server's, never sent
+ * @param parts the session, the path and the stored version
+ */
+async function opaqueVersion(salt: string, ...parts: string[]): Promise<string> {
+    const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([salt, ...parts]))));
+    return [...d.subarray(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 const refuse = (fail: ReadFail, message: string): FileReadAnswer => ({ fail, message });
 
@@ -44,14 +52,15 @@ function refusal(e: unknown, at: "stat" | "read"): FileReadAnswer {
  * @param deps the channel opener
  */
 export function filesReadServer(deps: FilesReadDeps) {
+    const salt = [...crypto.getRandomValues(new Uint8Array(32))].join();
     /** Stat, open, and read one range on a channel; the caller disposes of it. */
-    async function range(ch: FilesChannel, path: string, offset: number, length: number, version?: string): Promise<FileReadAnswer> {
+    async function range(ch: FilesChannel, session: string, path: string, offset: number, length: number, version?: string): Promise<FileReadAnswer> {
         let at: "stat" | "read" = "stat";
         try {
             await ch.stat(path);   // tells a shared name from a hidden file, both EACCES; the open refuses a folder and a hidden file
             at = "read";
             const f = await ch.open(path);
-            const now = path.startsWith("agent/") ? f.version : ATTACHED_VERSION;
+            const now = await opaqueVersion(salt, session, path, f.version);
             if (version !== undefined && version !== now) return refuse("conflict", READ_SENTENCE.changed);
             const buf = new Uint8Array(Math.max(0, Math.min(length, f.size - offset)));
             const n = buf.length ? await ch.read(f.fd, offset, buf.length, buf) : 0;
@@ -77,7 +86,7 @@ export function filesReadServer(deps: FilesReadDeps) {
             const late = new Promise<FileReadAnswer>((resolve) => { timer = setTimeout(() => resolve(refuse("unavailable", READ_SENTENCE.unavailable)), deps.timeoutMs ?? READ_TIMEOUT_MS); });
             try {
                 ch.setSession(session);
-                return await Promise.race([range(ch, path, offset as number, length as number, version as string | undefined), late]);
+                return await Promise.race([range(ch, session, path, offset as number, length as number, version as string | undefined), late]);
             } catch { return refuse("unavailable", READ_SENTENCE.unavailable); } finally { clearTimeout(timer); ch.dispose(); }
         },
     };
