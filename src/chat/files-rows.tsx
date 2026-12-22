@@ -42,7 +42,7 @@ export function RowNotes({ entry, parentReadonly = false }: { entry: FileListEnt
     // `realName` is what the row shows; the masked `name` is what the model sees it as.
     return (
         <span class="fp-notes">
-            {entry.hidden ? <span class="fp-note fp-hidden" role="img" aria-label="Hidden" {...cursorTipOn(GO_TO_SENTENCE.hidden)}><IconEyeOff /></span> : null}
+            {entry.hidden ? <span class="fp-note fp-hidden" role="img" aria-label="Hidden" {...cursorTipPlain(GO_TO_SENTENCE.hidden)}><IconEyeOff /></span> : null}
             {sees != null ? <span class="fp-note fp-sees" role="img" aria-label={`The model sees this as ${sees}`} {...cursorTipPlain(`The model sees this as ${sees}`)}><IconEye /></span> : null}
             {entry.readonly && !parentReadonly ? <span class="fp-note fp-ro" role="img" aria-label="Read-only" {...cursorTipOn("Read-only")}><IconLock /></span> : null}
         </span>
