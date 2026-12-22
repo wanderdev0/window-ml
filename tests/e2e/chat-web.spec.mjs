@@ -4728,6 +4728,26 @@ test("the session header is short: a desktop window's header is at most 50px, an
     await page.close();
 });
 
+test("the session header's two lines of text start at the same left edge: phone, compact and wide", async () => {
+    for (const [label, viewport, prefs, touch] of [["phone", PHONE, null, true], ["compact", { width: 460, height: 900 }, null, false], ["wide", DESKTOP, { "view.calm": false }, false]]) {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`, prefs, touch);
+        await page.locator(".chat-head .chat-head-sub").waitFor();
+        // the TEXT's left edge, not its box's: the phone's first line is a button with padding of its own
+        const [first, second] = await page.locator(".chat-head .chat-head-title").evaluate((el) => {
+            const left = (root) => {
+                const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, (n) => n.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP);
+                const range = document.createRange();
+                range.selectNodeContents(walk.nextNode());
+                return range.getBoundingClientRect().left;
+            };
+            return [left(el), left(el.querySelector(".chat-head-sub"))];
+        });
+        expect(Math.abs(first - second), `${label}: the first line starts at ${first}px, the line under it at ${second}px`).toBeLessThan(0.5);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
 test("files panel, grid: every tile's icon box is the same height and every name the same distance from its tile's top, whatever its thumbnail state", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
     const f = (name, n, o = {}) => ({ name, size: 20000 + n * 777, mtimeMs: 1795100000000 + n * 1000, ...o });

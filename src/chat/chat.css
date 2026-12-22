@@ -2239,6 +2239,8 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* Not even on hover: a heading that grows a surface under the pointer is a heading pretending to be a button in a
    bar where the real buttons are round. The caret is what says it opens, and it is enough. */
 .tp-pill.chat-head-model:hover .tp-pill-text { color: var(--fg); }
+/* On the phone the model is the bar's first line: pulled left by its own 4px padding, its text starts where the line under it does. */
+.chat.phone .chat-head-title .tp-pill.chat-head-model { margin-left: -4px; }
 
 /* SOMETHING WAITING ON YOU IS THE ACCENT, not the warning yellow the panel uses (`--notice`, sidebar.css).
    TRYING THIS OUT — the phone app draws the same idea in the same accent, and the two surfaces showing one state in
