@@ -156,7 +156,7 @@ const copyMenu = (v: unknown, path: string): CtxItem[] => [
 export function JsonNode({ k, v, depth = 0, defaultOpen, schema, desc, unknown, allOpen, cut, unsent, dim, path, label, trail, times, menuExtra, comma, inert }: { k?: string; v: unknown; depth?: number; defaultOpen?: boolean; schema?: JsonSchemaNode; desc?: string; unknown?: boolean; allOpen?: boolean; cut?: string;
     /** For a value from OUTSIDE (a page's arguments): nothing a value says becomes a control. No hover card, every control
      *  and format character written out as an escape (in a key too), a long string cut with `… (N more chars)` and its
-     *  show-all, and a collapsed node says how many entries it hides. The collapse toggles are the only controls. */ inert?: boolean;
+     *  show-all, and a collapsed node says how many entries it hides (a list in its preview, an object after it). The collapse toggles are the only controls. */ inert?: boolean;
     /** Another member follows this one in its container: the row ends in a `,`, as the JSON would. */ comma?: boolean;
     /** Container → index of its first member the model was NOT sent (see JT_SEEN). */ unsent?: WeakMap<object, number>;
     /** This member was not sent to the model: drawn dimmed. */ dim?: boolean;
@@ -222,7 +222,8 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, schema, desc, unknown, 
             {label ?? (k != null ? <JtKey name={k} desc={desc} unknown={unknown} inert={inert} /> : null)}
             {open ? <span class="jt-brace">{arr ? "[" : "{"}</span> : <span class="jt-preview">{jtPreview(v as object, from != null)}</span>}
             {open ? null : sep}
-            {!open && inert ? <span class="jt-hidden">{entriesHidden(entries.length)}</span> : null}
+            {/* A list's preview already says its size. */}
+            {!open && inert && !arr ? <span class="jt-hidden">{entriesHidden(entries.length)}</span> : null}
             {trail}
         </div>
         {open ? <>

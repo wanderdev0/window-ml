@@ -64,7 +64,7 @@ function ArgsRow({ a, l }: { a: StepAsk; l: PageCardLine }) {
         <div class="page-ask-args" onClickCapture={() => pageAskMoved(a.id)}>
             <div class="page-ask-label">{l.label}</div>
             {tv ? <button type="button" class={`code-tool page-ask-view${asTree ? " on" : ""}`} aria-pressed={asTree} aria-label={label} {...cursorTipPlain(label)} onClick={() => setAsTree((v) => !v)}>{asTree ? PAGE_ARGS_VIEW.text : PAGE_ARGS_VIEW.tree}</button> : null}
-            {tv && asTree ? <div class="page-ask-json page-ask-tree"><JsonNode v={tv.value} inert /></div> : <ArgsBlock text={l.shown} />}
+            {tv && asTree ? <div class="page-ask-json"><div class="code"><div class="hljs page-ask-tree"><JsonNode v={tv.value} inert /></div></div></div> : <ArgsBlock text={l.shown} />}
             {l.fullLabel ? <details><summary>{l.fullLabel}</summary><ArgsBlock text={l.full} /></details> : null}
         </div>
     );
