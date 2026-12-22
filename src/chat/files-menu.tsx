@@ -68,7 +68,8 @@ export async function runFileAction(store: ChatStore, key: SessionKey, entry: Fi
 
 /** Close an open row menu on a press outside `inside`, on a scroll, or on Escape (which then calls `onEscape`). */
 function useMenuClose(open: boolean, close: () => void, inside: { current: Element | null }[], onEscape?: () => void): void {
-    useEffect(() => {
+    // A layout effect: the menu listens by the time it is on screen, so an Escape that follows at once is not lost.
+    useLayoutEffect(() => {
         if (!open) return;
         const onDown = (e: Event) => { const t = e.target as Node; if (!inside.some((r) => r.current?.contains(t))) close(); };
         const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); onEscape?.(); } };
