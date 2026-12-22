@@ -172,6 +172,15 @@ test("a call cancelled while its card waits sends no hint", T, async () => {
     assert.deepEqual([ends, hints, host.names().includes("start")], [[], [], false]);
 });
 
+test("a call that needs no card, cancelled before it starts, sends no hint", T, async () => {
+    const { host } = world();
+    await open("stopped", 0);
+    const r = await shRun(ctxFor("stopped", { signal: AbortSignal.abort() }), [["ls"]]);
+    assert.deepEqual([r.code, r.error], ["Denied", "ml.sh: the run was cancelled"]);
+    settled();
+    assert.deepEqual([ends, hints, host.names().includes("start")], [[], [], false]);
+});
+
 test("a call nobody can approve sends no hint", T, async () => {
     const { host } = world();
     await open("unasked", 0);
