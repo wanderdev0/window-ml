@@ -1259,7 +1259,7 @@ test("what an <Li> refuses it refuses as elsewhere, with advice that compiles in
     assert.deepEqual(li("<List><Li>a</Li></List>").map((e) => e.text), ["<Li> holds text, slots, <Link>, <Text>, <Row> and <Stack>; put <List> inside a <Stack> in the <Li>"]);
     assert.deepEqual(li("<Li>a</Li>").map((e) => e.text), ["<Li> holds text, slots, <Link>, <Text>, <Row> and <Stack>; an <Li> stands in a <List>"]);
     const outside = (inner) => checkTemplate(`({ data }) => <Stack>${inner}</Stack>`).errors.map((e) => [e.construct, e.text]);
-    for (const bad of ["<Text><Text>a</Text></Text>", "<Text bold>a</Text>", "<Row>a</Row>", "<Row>{data.a}</Row>", "<Row><Li>a</Li></Row>", "<Card>a</Card>", "<Link>a</Link>",
+    for (const bad of ["<Text><Text>a</Text></Text>", "<Text bold>a</Text>", "<Row>a</Row>", "<Row>{data.c}</Row>", "<Row><Li>a</Li></Row>", "<Card>a</Card>", "<Link>a</Link>",
         '<Link href="https://a.example"><Text>a</Text></Link>', "<Text>\u202Ea</Text>", '<Stack style="x"></Stack>', "<Marquee />"]) {
         assert.ok(outside(bad).length, bad);
         assert.deepEqual(li(bad).map((e) => [e.construct, e.text]), outside(bad), bad);

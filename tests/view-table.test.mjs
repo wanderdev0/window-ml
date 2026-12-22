@@ -3,8 +3,12 @@
 // (docs/spec/PROVENANCE_TEMPLATES.md, "Which values a view binds").
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { runOn } from "./isolated-harness.mjs";
 
-const { bindTable, tableTotals, VIEW_MAX_COLUMNS } = await import("../src/view/view-table.ts");
+const require = createRequire(import.meta.url);
+
+const { bindTable, tableTotals, viewTooWide, VIEW_MAX_COLUMNS } = await import("../src/view/view-table.ts");
 const { VIEW_MAX_ITEMS } = await import("../src/view/view-node.ts");
 const { tableOf, tableOfRender, RENDER_TABLE_ROWS } = await import("../src/table/table-data.ts");
 const { checkTemplate } = await import("../src/view/view-compile.ts");
@@ -12,7 +16,9 @@ const { checkAgainst } = await import("../src/view/view-value.ts");
 const { renderView, viewOriginOf } = await import("../src/view/view-render.ts");
 const { drawViewEmbed } = await import("../src/view/view-embed.ts");
 const { compileView, compiled } = await import("../src/sw/sw-view-compile.ts");
-const { derefPipe } = await import("../src/pointers/token-pipe.ts");
+const { TOOL_DETAILS } = await import("../src/tools/tool-details.ts");
+const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
+const { derefPipe, TokenStore } = await import("../src/pointers/token-pipe.ts");
 const { toolToken } = await import("../src/util.ts");
 
 const COLS = ["sku", "units", "unit price"];
@@ -109,6 +115,57 @@ test("a DataFrame draws as made by code, a fetched table as copied", () => {
     const { data } = bindTable({ columns: COLS, rows: ROWS }), tree = checkTemplate(TPL).tree;
     assert.ok(cells(renderView(tree, data, viewOriginOf("python_exec"))).every((c) => c.cls === "computed"));
     assert.ok(cells(renderView(tree, data, viewOriginOf("fetch_url"))).every((c) => c.cls === "verbatim"));
+});
+
+// --- the outputs the model is told bind as a table ---
+
+/** The pointer one loop step mints from what its tool answered. */
+async function mintFrom(name, answer) {
+    const store = new TokenStore();
+    let turn = 0;
+    await runAgentLoop("t", { tools: [{ name, description: "", parameters: { type: "object", properties: {} } }], maxSteps: () => 3, toolTokens: true, runHash: RUN, tokenStore: store, claimValue: () => {} }, {
+        callModel: async () => (turn++ === 0 ? { content: "", tool_calls: [{ id: "c1", name, arguments: {} }] } : { content: "done", tool_calls: [] }),
+        runTool: async () => answer,
+        autoApprove: () => null,
+        buildMessages: (task) => [{ role: "user", content: task }],
+        pushAssistant: (m, msg) => m.push({ role: "assistant", ...msg }),
+        pushToolResult: (m, c, result) => m.push({ role: "tool", content: result }),
+    });
+    return store.all()[0];
+}
+
+test("a CSV the worker's fetch_url read binds as a table; the same CSV fetched with a pipe is text", { timeout: 60000 }, async () => {
+    const url = "https://data.example/stock.csv", tpl = "({ data }) => <Text>{data.rows[0].sku}</Text>";
+    const ask = (id) => `return await ml.view.compile(${JSON.stringify(tpl)}, "@tool:${id}")`;
+    const run = (args) => runOn("userScripts", [ask], { fetches: [{ url, token: "stock", ...args }], bodies: { [url]: "sku,units\nA1,3\nB2,5\n" } });
+    const whole = JSON.parse((await run({})).results[0].split("\n\n(Ran in an isolated world")[0]);
+    assert.match(whole.view ?? "", /^@view:[0-9a-f]{7}$/, JSON.stringify(whole));
+    assert.match((await run({ pipe: "head 2" })).results[0], /holds text, not JSON or a table/);
+});
+
+test("a DataFrame python_exec returned binds as a table, small or past its preview; the sandbox's half is in python.test.mjs", async () => {
+    const { ml } = require("./helpers").loadDomWorld();
+    for (const extra of [{}, { rowCount: 5000, value: "v00000000000000aa" }]) {
+        ml.pythonExec = async () => ({ ok: true, value: "  sku  units", stdout: "", resultTable: { columns: COLS, rows: ROWS, ...extra } });
+        const out = await ml.pythonTool().run({ code: "return df" });
+        const p = await mintFrom("python_exec", { result: out.content, renderOut: out.render });
+        assert.equal(p.kind, "table");
+        assert.ok(compiled(await compile(TPL, p)), JSON.stringify(extra));
+    }
+});
+
+test("every render that types a pointer a table stores the table on it, also with no rows", async () => {
+    for (const renderOut of [{ type: "table", columns: COLS, rows: [] }, { type: "python-out", df: { columns: COLS, rows: [] } }]) {
+        const p = await mintFrom("fetch_url", { result: "x", renderOut });
+        assert.equal(p.kind, "table");
+        assert.deepEqual([p.table.columns, p.table.rows], [COLS, []]);
+        assert.ok(compiled(await compile("({ data }) => <Text>{data.columns[0]}</Text>", p)));
+    }
+});
+
+test("the figures the model reads are the constants", () => {
+    assert.equal(/A view draws a table's first (\d+) rows/.exec(TOOL_DETAILS.compile_view)?.[1], String(VIEW_MAX_ITEMS));
+    assert.equal(/at most (\d+)/.exec(viewTooWide(VIEW_MAX_COLUMNS + 1))?.[1], String(VIEW_MAX_COLUMNS));
 });
 
 // --- the shape the model reads ---

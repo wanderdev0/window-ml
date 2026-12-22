@@ -7,7 +7,7 @@
 // docs/spec/PROMPT_BUDGET.md, step 3.
 
 import type { MlTool } from "../contract/contract-agent";
-import { VIEW_EMBEDS_PER_ANSWER } from "../view/view-node";
+import { VIEW_EMBEDS_PER_ANSWER, VIEW_MAX_ITEMS } from "../view/view-node";
 
 /** `python_exec`'s `ml.table` and `cast` texts in full: its MECHANICS, served by {@link TOOL_DETAILS}. The
  *  schema carries {@link PYTHON}, the triggers (docs/spec/PROMPT_BUDGET.md, round 3: measured on five models). */
@@ -263,9 +263,9 @@ export const TOOL_DETAILS: Readonly<Record<string, string>> = {
         "\"View component\" }). Any other tag is an error that names what is admitted. Iterate with " +
         "{data.items.map(x => <Li key={x.id}>{x.name}</Li>)} inside Stack, Row or List; a long list draws its first " +
         "part and says \"n of N\".",
-        "A table output (a fetched CSV, a DataFrame python_exec returned) binds as data = { columns, rows }, each row an " +
+        "A table output (a CSV fetched without pipe, a DataFrame python_exec returned) binds as data = { columns, rows }, each row an " +
         "object by column name: {data.rows.map(r => <Li key={r.sku}>{r.sku}: {r[\"unit price\"]}</Li>)}. A view draws a " +
-        "table's first 200 rows.",
+        `table's first ${VIEW_MAX_ITEMS} rows.`,
         "A slot is a member chain only: {data.a.b}, {x.price}, {data.a?.b}. Refused: arithmetic, calls other than .map, " +
         "template strings, spreads, style, className and on* attributes. href takes one chain or one http(s) string.",
         "The answer names the view, the shape it requires and what it draws, or each error with its line and column. It " +

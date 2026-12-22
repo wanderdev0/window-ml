@@ -87,6 +87,7 @@ export async function resolveHandle(handle: string, held: HeldValues): Promise<{
     if (!m || !isTokenShape(m[1])) return { error: "a handle is one @tool:<id> string, as a step's result names it" };
     const p = held.pointer(m[1]);
     if (!p) return { error: unknownHandle(handle) };
+    // The run loop types a pointer "table" from the table it stores on it, so a table pointer always holds one.
     if (p.kind === "table" && p.table) {
         if (p.table.columns.length > VIEW_MAX_COLUMNS) return { error: `${handle} ${viewTooWide(p.table.columns.length)}` };
         const { data, total } = bindTable({ columns: p.table.columns, rows: p.table.rows, rowCount: p.table.shape?.[0] });

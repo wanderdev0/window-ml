@@ -248,8 +248,10 @@ A pointer's kind is one of `text`, `json`, `table`, `image`, `code` (`TokenKind`
 - Slice 3, the iteration slice, binds a `table` pointer. A table is held on the pointer as the one `TableLike`
   (`contract-fetch.ts`): `columns`, `shape` (the source's row and column counts), `dtypes`, and `rows` as arrays of
   cells. A view binds it as `data = { columns, rows }` with each row an object keyed by column name, so a cell reads
-  `row.sku`, or `row["unit price"]` for a name that is not an identifier. A repeated column name takes a numeric suffix
-  (`total`, `total.1`), a short row's missing cell is null, and so is a number JSON cannot write. `shape` gives the N of
+  `row.sku`, or `row["unit price"]` for a name that is not an identifier. The first column of a repeated name keeps it, and each
+  later one takes the first free numeric suffix, skipping every name the table already has; a name unique in the source
+  is never changed. So the columns `total`, `total`, `total.1`, `total` bind as `total`, `total.2`, `total.1`, `total.3`.
+  A short row's missing cell is null, and so is a number JSON cannot write. `shape` gives the N of
   "n of N". `schema`, as the first stage on a table pointer, prints the same row-object form with the source's row
   count: the shape the model reads is the shape it binds. Every other stage still reads rows as cell arrays
   (`token-pipe.ts`).
