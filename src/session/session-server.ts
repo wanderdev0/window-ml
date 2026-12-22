@@ -34,7 +34,10 @@ export type SessionsServerMessage =
     | { type: "runtime"; runtime: RuntimeInfo }
     | { type: "index"; update: SessionIndexUpdate }
     | { type: "stream"; sub: number; message: SessionStreamMessage }
-    | { type: "result"; id: number; result: CommandResult<CommandType> };
+    | { type: "result"; id: number; result: CommandResult<CommandType> }
+    /** the file this page was opened at (`OPEN_CHAT_PAGE`'s `file`): sent once, unasked, and only to the chat page in the
+     *  tab the worker opened or focused for it. Names only: nothing sends it yet. */
+    | { type: "file"; hash: string; path: string };
 
 /** Runs one command. Throwing is reported as `failed`. */
 export type CommandHandler = (command: Command) => Promise<CommandResult<CommandType>>;

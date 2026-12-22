@@ -20,8 +20,8 @@ export function chatHashFor(address: unknown): string | null {
 export interface ChatFileTarget { hash: string; path: string }
 
 /**
- * The chat page's hash for a session's file (`#/s/<runtime:hash>/file/<encoded path>`), or null to refuse: a target of
- * another shape, or a session this browser does not list. The path is only ever one encoded segment.
+ * The chat page's hash for the session of a file target (`#/s/<runtime:hash>`), or null to refuse: a target of another
+ * shape, or a session this browser does not list. The path is never part of it: a URL can end in browser history.
  * Names only: refuses everything until it is built.
  * @param _file the sender's `payload.file`
  * @param _known whether this browser's session index lists a hash
@@ -29,6 +29,16 @@ export interface ChatFileTarget { hash: string; path: string }
 export function chatFileHashFor(_file: unknown, _known: (hash: string) => boolean): string | null {
     return null;
 }
+
+/**
+ * Hold the file the chat page in tab `tabId` is to open, for that page's own `ml-sessions` port to be sent once
+ * (`{ type: "file" }`, session-server.ts). A second hold for the tab replaces the first.
+ * Names only: holds nothing until it is built.
+ */
+export function holdChatFile(_tabId: number, _file: ChatFileTarget): void { /* names only */ }
+
+/** Forget the file held for a tab: the tab closed. Names only until it is built. */
+export function dropChatFile(_tabId: number): void { /* names only */ }
 
 /**
  * Open the chat page in a tab of its own, or focus it where it is already open, at `hash`. Focused rather than opened
