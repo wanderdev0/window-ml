@@ -337,7 +337,8 @@ def kind_methods(kinds):
 # checker on a C method does not survive a */** call (the gate sees the bound builtin, not the descriptor its tables
 # key on), so `a.round(**{"out": b})` wrote an array the cell did not own; listed again once the fork maps the bound
 # builtin back to its descriptor (tests/python-dialect-out-args.test.mjs).
-UNLISTED = {("numpy", "ndarray"): {"round": "a C method that writes its out argument; its checker does not survive * or ** spreading"}}
+_OUT = "a C method with an out argument; its checker does not survive * or ** spreading"
+UNLISTED = {("numpy", "ndarray"): {n: _OUT for n in ("any", "max", "mean", "round", "sum")}}
 
 # Names listed whatever the count: ruled in (V1, repl-specs 2026-11-19) from the cell replay's first refusals on #1997,
 # where each stopped a cell the count's threshold had not reached. Series.dtype and DataFrame.dtypes are NOT here:

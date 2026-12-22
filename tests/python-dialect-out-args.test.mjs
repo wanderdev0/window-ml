@@ -107,6 +107,67 @@ for (const [label, code] of ROUND_ROWS) {
     });
 }
 
+// --- ndarray.any, max, mean and sum are not listed either, for the same reason: every form asks, cold and warm ---
+
+/** Each unlisted method's positional arguments before `out`. numpy's `any` also takes a dtype by position, unlike its docstring. */
+const UNLISTED_ARGS = { any: ["0, None", "0"], max: ["0"], mean: ["0, None"], sum: ["0, None"] };
+
+/** Every form of calling an unlisted method: with no argument, and with `out` bound by keyword, **, position and *. */
+const unlistedForms = (m) => [["no argument", `${M}.${m}()`], ["out=", `${M}.${m}(axis=0, out=b)`], ["out through **", `k = {"axis": 0, "out": b}\n${M}.${m}(**k)`],
+    ...UNLISTED_ARGS[m].flatMap((a) => [[`(${a}, b)`, `${M}.${m}(${a}, b)`], [`*[${a}, b]`, `a = [${a}, b]\n${M}.${m}(*a)`]]),
+    ["bound to a name first", `f = ${M}.${m}\nf(axis=0, out=b)`], ["off the class", `np.ndarray.${m}(${M}, axis=0, out=b)`], ["by getattr", `getattr(${M}, "${m}")(axis=0, out=b)`]];
+
+/** The same methods on the array a DataFrame or Series holding `b` hands back. */
+const wrappedForms = (m) => ["values", "to_numpy()"].flatMap((via) => [
+    [`DataFrame.${via}`, `d = pd.DataFrame({"x": b, "y": b * 2})\nd.${via}.${m}(axis=1, out=b)`],
+    [`Series.${via}`, `s = pd.DataFrame({"x": b * 2})["x"]\ns.${via}.${m}(axis=0, keepdims=True, out=b[:1])`],
+    [`Series.${via} of b itself, **`, `s = pd.DataFrame({"x": b})["x"]\nk = {"axis": 0, "keepdims": True, "out": b[:1]}\ns.${via}.${m}(**k)`]]);
+
+/** A kernel of its own, so its first cells meet a numpy that has imported none of its helpers. */
+async function coldKernel() {
+    const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
+    const own = await loadPyodide({ indexURL: PYODIDE_DIR });
+    await own.loadPackage(["numpy", "pandas", "pillow"]);
+    assert.strictEqual(String(await own.runPythonAsync(dialectSetup(FILES))), "");
+    return own;
+}
+
+test("ndarray.any, max, mean and sum ASK in every form, on a cold kernel and after inside cells have used numpy", { timeout: 120000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const shared = py;
+    py = await coldKernel();
+    try {
+        const all = async (state) => {
+            for (const m of Object.keys(UNLISTED_ARGS)) for (const [label, code] of unlistedForms(m)) {
+                const r = await inside(`import numpy as np\n${code}`);
+                assert.match(r.refused ?? "", /not in dialect: /, `${state}, ${m}, ${label}: ${JSON.stringify(r)}`);
+                assert.strictEqual(r.after, UNTOUCHED, `${state}, ${m}, ${label}`);
+            }
+            // Refused at the method itself, so the row does not pass on a refusal of the expression before it.
+            for (const m of Object.keys(UNLISTED_ARGS)) for (const [label, code] of wrappedForms(m)) {
+                const r = await inside(`import pandas as pd\n${code}`);
+                assert.match(r.refused ?? "", new RegExp(`attribute '${m}' of numpy\\.ndarray`), `${state}, ${m}, ${label}: ${JSON.stringify(r)}`);
+                assert.strictEqual(r.after, UNTOUCHED, `${state}, ${m}, ${label}`);
+            }
+        };
+        await all("cold");
+        // Two inside cells that make numpy import its helpers; the interpreter then shows it by a call from a frame whose
+        // globals have no __builtins__, which raises KeyError until they are cached.
+        for (const code of ["str(df)", "df.sum()"]) { const r = await inside(code); assert.ok(!r.refused && !r.error, `${code}: ${JSON.stringify(r)}`); }
+        const cached = py.runPython(`
+import types, numpy as np
+def _call(m):
+    g = {"a": np.array([1., 2.])}
+    f = types.FunctionType(compile("def f(): return a." + m + "()", "x", "exec").co_consts[0], g)
+    g.pop("__builtins__", None)
+    try: f(); return True
+    except KeyError: return False
+repr([m for m in ("max", "sum") if _call(m)])`);
+        assert.strictEqual(String(cached), "['max', 'sum']", "the two cells no longer warm numpy: find ones that do");
+        await all("warm");
+    } finally { py = shared; }
+});
+
 // --- every other write path into an unowned value that was probed: each refused, or harmless ---
 
 const WRITE_PATHS = [
@@ -145,13 +206,10 @@ test("pandas: a shallow copy is the cell's own under copy-on-write; writing it l
     assert.strictEqual(r.after, UNTOUCHED, JSON.stringify(r));
 });
 
-// --- ENUMERATED: every admitted callable taking out, and every admitted ufunc, is in DIALECT_OUT_ARGS or has a reason ---
+// --- ENUMERATED: every admitted callable taking out, and every admitted ufunc, is in DIALECT_OUT_ARGS ---
 
-/** Admitted leaves taking `out` that are NOT callable inside today: each with the reason and a row showing `b` is untouched. */
-const OUT_ELSEWHERE = {
-    "ndarray.any": "a C method never lifted, so it errors inside today (KeyError '__builtins__'); the descriptor PR lifts it with this check",
-    "ndarray.max": "the same", "ndarray.mean": "the same", "ndarray.sum": "the same",
-};
+// No row here may accept a listed name because calling it errors today: an error is a state of the interpreter, not a
+// rule, and it can go away. A callable taking `out` is in DIALECT_OUT_ARGS or it is not listed.
 
 /** Every admitted callable (all four manifests' tables and the builtins) whose signature, or failing that its docstring's
  *  first paragraph, takes `out`, and every admitted ufunc, by name. Restores the setup afterwards. */
@@ -191,19 +249,10 @@ json.dumps(sorted(hits))
 
 const listed = () => DIALECT_OUT_ARGS.map(([mod, name]) => `${mod}.${name}`);
 
-test("ENUMERATED: every admitted callable taking out, and every admitted ufunc, is checked or has a reason; none is new", { timeout: 120000 }, async (t) => {
+test("ENUMERATED: every admitted callable taking out, and every admitted ufunc, is checked; none is new", { timeout: 120000 }, async (t) => {
     if (skip) return t.skip(skip);
     const found = await takesOut();
-    assert.deepStrictEqual(found, [...listed(), ...Object.keys(OUT_ELSEWHERE)].sort(), "an admitted callable takes out: add it to DIALECT_OUT_ARGS, or give its reason");
-    for (const name of Object.keys(OUT_ELSEWHERE)) {
-        const m = name.split(".")[1];
-        for (const code of [`np.array([[1., 2.], [3., 4.]]).${m}(axis=0, out=b)`, `k = {"axis": 0, "out": b}\nnp.array([[1., 2.], [3., 4.]]).${m}(**k)`,
-            `a = [0, b] if "${m}" in ("any", "max") else [0, None, b]\nnp.array([[1., 2.], [3., 4.]]).${m}(*a)`]) {
-            const r = await inside(`import numpy as np\n${code}`);
-            assert.ok(r.error && !r.value, `${name}: an error, before any write: ${JSON.stringify(r)}`);
-            assert.strictEqual(r.after, UNTOUCHED, `${name}: ${code}: ${JSON.stringify(r)}`);
-        }
-    }
+    assert.deepStrictEqual(found, listed().sort(), "an admitted callable takes out: add it to DIALECT_OUT_ARGS, or unlist it");
 });
 
 // --- the interim rule: a listed C method takes no argument that can write, since no checker on it survives * or ** ---
@@ -211,7 +260,7 @@ test("ENUMERATED: every admitted callable taking out, and every admitted ufunc, 
 /** Argument names that can write: into an array (out) or a file or buffer (the to_string family). */
 const WRITE_CAPABLE = ["out", "buf", "path", "file", "fname", "fp", "path_or_buf", "path_or_buffer", "filename", "stream", "filepath_or_buffer"];
 
-test("ENUMERATED: no admitted C method takes an argument that can write, but those shown to error before writing", { timeout: 120000 }, async (t) => {
+test("ENUMERATED: no admitted C method takes an argument that can write", { timeout: 120000 }, async (t) => {
     if (skip) return t.skip(skip);
     const out = py.runPython(`
 import inspect, json, restricted
@@ -232,10 +281,10 @@ json.dumps(res)
 `);
     assert.strictEqual(String(await py.runPythonAsync(dialectSetup(FILES))), "");
     const methods = JSON.parse(String(out));
-    assert.ok(Object.keys(methods).length >= 7, `only ${Object.keys(methods).length} C methods: the enumeration is broken`);
+    assert.ok(Object.keys(methods).length >= 3, `only ${Object.keys(methods).length} C methods: the enumeration is broken`);
     for (const [name, ps] of Object.entries(methods)) {
         assert.notStrictEqual(ps, null, `${name}: a C method whose signature cannot be read; read it by hand`);
-        if (ps.length) assert.ok(name in OUT_ELSEWHERE, `${name} takes ${ps}: a C method with an argument that can write is not listed`);
+        assert.deepStrictEqual(ps, [], `${name} takes ${ps}: a C method with an argument that can write is not listed`);
     }
 });
 
