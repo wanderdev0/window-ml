@@ -755,7 +755,7 @@ test("the verdict flag goes by its state: none to a first review, a change asked
         const r = m.resolveVerdict(comments, commits, head);
         return { name: "verdict", level: r.level, detail: r.detail, items: [], state: r.state, atHead: r.atHead };
     };
-    const FIRST = " -> reviewer (the desk names one for a first review)", REREVIEW = " -> reviewer (re-review by the reviewer who asked; a clean merge of main needs none)";
+    const FIRST = " -> reviewer (first review: see the `review` line below)", REREVIEW = " -> reviewer (re-review by the reviewer who asked; a clean merge of main needs none)";
     const none = v([]);
     assert.equal(lineOf([none], "verdict"), `flag  verdict: ${none.detail}${FIRST}`);
     const asked = v([{ id: 1, created_at: "2026-01-01", body: `Reviewed at ${H}, change asked.` }]);
@@ -790,7 +790,7 @@ test("through the real report: a change asked at the head goes to the lane, at a
     assert.match(text(report(post(A))), / -> reviewer \(re-review/);
     const none = verdictOf(report([]));
     assert.equal(none.to, "reviewer");
-    assert.match(text(report([])), / -> reviewer \(the desk names one/);
+    assert.match(text(report([])), / -> reviewer \(first review: see the/);
 });
 
 test("through buildChecks: a PR both not OPEN and DIRTY goes to the coordinator, only not OPEN to the coordinator, only DIRTY to the desk", () => {
@@ -803,4 +803,41 @@ test("through buildChecks: a PR both not OPEN and DIRTY goes to the coordinator,
     assert.equal(to({ state: "CLOSED" }), "coordinator");
     assert.equal(to({ mergeStateStatus: "DIRTY" }), "desk");
     assert.equal(to({ labels: [] }), "lane");
+});
+
+// --- who to ask for a first review ---
+
+const REVIEW_CHECKS = [{ name: "verdict", level: "flag", detail: "no verdict", items: [], state: "none or stale", atHead: undefined }];
+const ARM = "not armable: verdict";
+const REPORT = { pr: 12, checks: REVIEW_CHECKS, armLine: ARM };
+const found = (o) => () => ({ pick: null, stale: false, ask: null, ...o });
+const ask = (o) => m.firstReview(REPORT, { repo: "wanderdev0/window-ml", files: ["src/a.ts"], ...o });
+
+test("a first review names the pick and the whole message to send, above the arm line", () => {
+    const review = ask({ load: found({ pick: "reviews-2" }) });
+    const raw = m.renderReport(REVIEW_CHECKS, ARM);
+    assert.equal(review.message, `Can you take the first review of #12 now? Answer yes or no.\n${raw}\nEnd every turn with: REVIEW-QUEUE: active #n; waiting #n`);
+    const text = m.renderReport(REVIEW_CHECKS, ARM, review);
+    assert.ok(text.includes(`review: ask reviews-2. Send it this message:\n----- message -----\n${review.message}\n----- end of message -----`), text);
+    assert.equal(text.split("\n").at(-1), ARM);
+    assert.match(m.renderReport(REVIEW_CHECKS, ARM, ask({ load: found({ pick: "reviews-3", stale: true }) })), /review: ask reviews-3 \(ask first, its line is stale\)/);
+});
+
+test("with no pick the report says to ask the desk, with the reason", () => {
+    const review = ask({ load: found({ ask: "no transcript folder given" }) });
+    assert.deepEqual(review, { note: "ask the desk for a reviewer (no transcript folder given)" });
+    assert.ok(m.renderReport(REVIEW_CHECKS, ARM, review).includes("\nreview: ask the desk for a reviewer (no transcript folder given)\n"));
+});
+
+test("a re-review gets no pick, and another repository or a docs or notebook PR goes to the coordinator", () => {
+    const load = () => assert.fail("no pick is read");
+    const rereview = { ...REPORT, checks: [{ ...REVIEW_CHECKS[0], atHead: false }] };
+    assert.equal(m.firstReview(rereview, { repo: "wanderdev0/window-ml", files: ["src/a.ts"], load }), null);
+    assert.match(ask({ repo: "o/other", load }).note, /coordinator/);
+    assert.match(ask({ files: ["docs/a.md", "notebooks/n/a.ipynb"], load }).note, /coordinator/);
+});
+
+test("the folder flags are parsed", () => {
+    const o = m.parseArgs(["12", "--transcripts", "t", "--sessions", "s"]);
+    assert.deepEqual([o.pr, o.transcripts, o.sessions], [12, "t", "s"]);
 });

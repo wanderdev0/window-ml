@@ -11,6 +11,7 @@
 //   node scripts/pr-intake.mjs --all [--json]        # the BOARD: one row per open PR, then main's lines; exit 0, 2 when any row is a tool error
 //   … --repo owner/name                              # default wanderdev0/window-ml
 //   … --session <id>                                 # your session id, filled into the arm line
+//   … --transcripts <dir> --sessions <dir>           # for a first review: name the reviewer (review-load.mjs; or its env vars)
 //
 // READ-ONLY and stateless: it calls `gh` and `git`, posts nothing, merges nothing, writes no log and no file; GitHub is
 // the only source. It fetches the PR head and main into `refs/pr-intake/<n>` and `refs/pr-intake/base-<n>`, and deletes
@@ -21,6 +22,7 @@
 
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { pickReviewer } from "./review-load.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const DEFAULT_REPO = "wanderdev0/window-ml";
@@ -520,7 +522,7 @@ const CONFLICT_NOTE = "a code conflict edit is read by the reviewer who named th
  */
 export const FLAG_DESTINATIONS = {
     // no verdict at all: a first review; a change asked at the head: the lane repairs; a verdict at an older head: a re-review.
-    "verdict": (c) => c.atHead === undefined ? { to: "reviewer", note: "the desk names one for a first review" }
+    "verdict": (c) => c.atHead === undefined ? { to: "reviewer", note: "first review: see the `review` line below" }
         : c.state === "change asked" && c.atHead ? { to: "lane", note: "repair, then back to the reviewer who asked" }
         : { to: "reviewer", note: "re-review by the reviewer who asked; a clean merge of main needs none" },
     "CI": { to: "flaky-ci" },
@@ -554,8 +556,45 @@ export function withDestinations(checks) {
     return checks.map((c) => { const d = destinationOf(c); return d ? { ...c, to: d.to } : c; });
 }
 
-/** The report as text: one `level  name: detail -> destination` line per check, its items indented, a summary line, then the arm line. */
-export function renderReport(checks, arm) {
+// --- who to ask for a first review ---
+
+/** A file whose change the coordinator reads, not a reviewer, when a PR holds nothing else: docs, specs, notebooks. */
+const forCoordinator = (f) => f.startsWith("docs/") || f.endsWith(".md") || f.startsWith("notebooks/");
+
+/**
+ * Who to ask for a FIRST review, or null when the head needs none (it has a verdict, so a re-review goes to the reviewer
+ * who asked). `note` is set when nobody is named; else `pick` and `message`, the whole message to send.
+ * @param {{pr: number, checks: object[], armLine: string}} r a report from `intake`
+ * @param {{repo: string, files: string[], load?: () => {pick: string|null, stale: boolean, ask: string|null}}} o the
+ *   PR's repo and changed paths, and the pick (`pickReviewer`)
+ * @returns {{note: string}|{pick: string, stale: boolean, message: string}|null}
+ */
+export function firstReview(r, { repo, files, load = () => pickReviewer() }) {
+    const v = r.checks.find((c) => c.name === "verdict");
+    if (!v || v.level !== "flag" || v.atHead !== undefined) return null;
+    if (repo !== DEFAULT_REPO) return { note: "no pick for another repository: the coordinator names the reviewer" };
+    if (files.length && files.every(forCoordinator)) return { note: "no pick for a docs, spec or notebook PR: it goes to the coordinator" };
+    const found = load();
+    if (found.ask) return { note: `ask the desk for a reviewer (${found.ask})` };
+    const message = [
+        `Can you take the first review of #${r.pr} now? Answer yes or no.`,
+        renderReport(r.checks, r.armLine),
+        "End every turn with: REVIEW-QUEUE: active #n; waiting #n",
+    ].join("\n");
+    return { pick: found.pick, stale: found.stale, message };
+}
+
+/** `firstReview`'s result as the report's lines. */
+function reviewLines(review) {
+    if (review.note) return [`review: ${review.note}`];
+    return [`review: ask ${review.pick}${review.stale ? " (ask first, its line is stale)" : ""}. Send it this message:`, "----- message -----", review.message, "----- end of message -----"];
+}
+
+/**
+ * The report as text: one `level  name: detail -> destination` line per check, its items indented, a summary line, the
+ * `firstReview` lines when there are some, then the arm line.
+ */
+export function renderReport(checks, arm, review = null) {
     const out = [], seen = new Set();
     for (const c of checks) {
         const d = destinationOf(c);
@@ -564,6 +603,7 @@ export function renderReport(checks, arm) {
         for (const i of c.items) out.push(`        ${i}`);
     }
     if ([...seen].some((t) => t !== "reviewer")) out.push(`goes to: ${DESTINATIONS.filter((t) => seen.has(t)).join(", ")}`);
+    if (review) out.push("", ...reviewLines(review));
     out.push("", arm);
     return out.join("\n");
 }
@@ -779,7 +819,7 @@ function intake(n, repo, session, gh = GH, memo = {}) {
     }
     const checks = buildChecks(pr, commits, files, comments, ci, gitInfo);
     if (note) checks[0].items.push(note);
-    return finishReport(pr, files, checks, ci, { repo, session, gh, memo });
+    return { ...finishReport(pr, files, checks, ci, { repo, session, gh, memo }), _files: files.map((f) => f.filename) };
 }
 
 /**
@@ -810,20 +850,20 @@ function board(repo, session) {
     return { rows, main: mainBoard(repo, GH) };
 }
 
-/** Parse argv into `{pr, repo, json, session, all}`; throws a ToolError on a missing or unknown argument. */
+/** Parse argv into `{pr, repo, json, session, all}`, plus `transcripts` and `sessions` when given; throws a ToolError on a missing or unknown argument. */
 export function parseArgs(argv) {
     const o = { repo: DEFAULT_REPO, json: false, session: "", pr: 0, all: false };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === "--json") o.json = true;
         else if (a === "--all") o.all = true;
-        else if (a === "--repo" || a === "--session") {
+        else if (a === "--repo" || a === "--session" || a === "--transcripts" || a === "--sessions") {
             if (!argv[i + 1]) throw new ToolError(`${a} needs a value`);
             o[a.slice(2)] = argv[++i];
         } else if (/^[0-9]+$/.test(a)) o.pr = Number(a);
         else throw new ToolError(`unknown argument ${a}`);
     }
-    if (!o.pr && !o.all) throw new ToolError("usage: node scripts/pr-intake.mjs <pr> [--repo owner/name] [--json] [--session <id>]  |  --all [--json]");
+    if (!o.pr && !o.all) throw new ToolError("usage: node scripts/pr-intake.mjs <pr> [--repo owner/name] [--json] [--session <id>] [--transcripts <dir> --sessions <dir>]  |  --all [--json]");
     return o;
 }
 
@@ -836,8 +876,9 @@ function main() {
             process.exitCode = boardExitCode(b.rows);
             return;
         }
-        const { _branch, _mergeState, ...r } = intake(o.pr, o.repo, o.session);
-        console.log(o.json ? JSON.stringify(r, null, 2) : renderReport(r.checks, r.armLine));
+        const { _branch, _mergeState, _files, ...r } = intake(o.pr, o.repo, o.session);
+        const review = firstReview(r, { repo: o.repo, files: _files, load: () => pickReviewer({ transcripts: o.transcripts, sessions: o.sessions }) });
+        console.log(o.json ? JSON.stringify(review ? { ...r, review } : r, null, 2) : renderReport(r.checks, r.armLine, review));
         process.exitCode = exitCode(r.checks);
     } catch (e) {
         console.error(`pr-intake: ${e.message}`);
