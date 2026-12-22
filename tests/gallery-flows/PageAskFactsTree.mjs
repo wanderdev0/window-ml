@@ -4,10 +4,10 @@
 export default async ({ page, tile, shot }) => {
     const fail = (m) => { throw new Error(m); };
     await shot("text");
-    // Both views draw in one frame: the same border, background and padding.
+    // Both views draw in one frame: the same border, background and padding, and the same type on a value.
     const frame = () => tile.locator(".page-ask-args .page-ask-json .code").first().evaluate((el) => {
-        const o = getComputedStyle(el), i = getComputedStyle(el.querySelector(".hljs"));
-        return JSON.stringify([o.border, o.borderRadius, o.backgroundColor, i.backgroundColor, i.padding, i.fontSize, el.getBoundingClientRect().left, el.getBoundingClientRect().width]);
+        const o = getComputedStyle(el), i = getComputedStyle(el.querySelector(".hljs")), t = getComputedStyle(el.querySelector(".hljs-string"));
+        return JSON.stringify([o.border, o.borderRadius, o.backgroundColor, i.backgroundColor, i.padding, t.fontFamily, t.fontSize, t.lineHeight, el.getBoundingClientRect().left, el.getBoundingClientRect().width]);
     });
     const textFrame = await frame();
     const toggle = tile.locator(".page-ask-view");
