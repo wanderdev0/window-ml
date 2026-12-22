@@ -91,7 +91,7 @@ import { secretRegistryOp } from "./sw/sw-secret-registry";
 import { addFilesRule, filesHideList, removeFilesRule, signalFilesHideChanges } from "./sw/sw-files-hide";
 import { pythonPrewarm, pythonExec, pythonInterrupt, relayPyStdout, deletePythonRun, dropPythonLibraries, pythonReaped, filesAttached, filesSecretForms, filesSpliced, filesQuota, filesLost, pythonStarted, pythonDone } from "./sw/sw-python";
 import { focusLineFor } from "./sw/sw-focus";
-import { chatHashFor, openChatPage } from "./sw/sw-open-chat";
+import { chatFileHashFor, chatHashFor, openChatPage } from "./sw/sw-open-chat";
 import { eventSession, pageMayWrite, withoutPageWhy, WORKER_ONLY_KINDS, type WorkerClaim } from "./event-admission";   // what a page may add to a session the worker speaks for
 import { withoutStepEdits } from "./session/step-edits";   // a page's dump carries no step's `edits`
 import { fetchUrlFor, pageFetchCaller } from "./sw/sw-fetch-url";
@@ -1327,7 +1327,11 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         // which draws no Settings (docs/spec/LINKS.md). EXTENSION-ORIGIN ONLY, by the sender's URL (the card is our
         // iframe in a page tab, so `sender.tab` is set), and not in HANDLE_MAP, so a page cannot reach it. The URL is
         // `chat.html` and the hash of an address a link resolves (`chatHashFor`), never one the sender sends.
-        const hash = isExtensionSender(sender) ? chatHashFor(message.payload?.address) : null;
+        // A payload with a `file` opens at that file of a listed session (`chatFileHashFor`); it never falls back to the bare page.
+        const file = message.payload?.file;
+        const hash = !isExtensionSender(sender) ? null
+            : file === undefined ? chatHashFor(message.payload?.address)
+            : chatFileHashFor(file, (h) => sessionServer.index.get(h) != null);
         if (hash == null) { sendResponse({ error: "refused" }); return true; }
         openChatPage(hash).then(() => sendResponse({ data: true }), (e) => sendResponse({ error: (e as Error)?.message || String(e) }));
         return true;   // async

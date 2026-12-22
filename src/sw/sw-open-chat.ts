@@ -15,6 +15,21 @@ export function chatHashFor(address: unknown): string | null {
     return `#/${address}`;
 }
 
+/** What an extension surface sends to open the chat page at a file of a session: the session's hash and the path under
+ *  `/files/`, as `OPEN_CHAT_PAGE`'s `payload.file`. */
+export interface ChatFileTarget { hash: string; path: string }
+
+/**
+ * The chat page's hash for a session's file (`#/s/<runtime:hash>/file/<encoded path>`), or null to refuse: a target of
+ * another shape, or a session this browser does not list. The path is only ever one encoded segment.
+ * Names only: refuses everything until it is built.
+ * @param _file the sender's `payload.file`
+ * @param _known whether this browser's session index lists a hash
+ */
+export function chatFileHashFor(_file: unknown, _known: (hash: string) => boolean): string | null {
+    return null;
+}
+
 /**
  * Open the chat page in a tab of its own, or focus it where it is already open, at `hash`. Focused rather than opened
  * twice: it is one view of this browser's sessions, and two of them would each hold their own port and scroll position.

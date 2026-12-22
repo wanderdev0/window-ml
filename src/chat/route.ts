@@ -22,6 +22,9 @@ export interface Route {
     session?: string;
     /** With `session`: its summary page is open on this tab (`s/<runtime:hash>/summary/tasks`). */
     summary?: SummaryTab;
+    /** With `session`: the files panel opens at this file, by its path under `/files/` (`s/<runtime:hash>/file/<path, one encoded
+     *  segment>`). Read once and never written back: it only shows. Names only here: `parseRoute` does not read it yet. */
+    file?: string;
     main?: MainRoute;
     /** With `main: "tasks"`: the one status filter the address presets (`tasks/running`). */
     status?: TaskStatusName;
