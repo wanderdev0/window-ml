@@ -67,7 +67,7 @@ import { __resetBrowserSessionForTest } from "./sw/browser-session";
 import { __resetRowTabsForTest } from "./sw/row-tabs";
 import { isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, senderHostsRunBetweenTurns, reconcileTabPins, startingControllers, abortStart, startingOwnedBy } from "./sw/sw-runs";
 import { personCancel, personTail, taskFeed } from "./sw/sw-task-feed";
-import { cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome } from "./sw/sw-tasks";
+import { cancelLevelLostTasks, cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome } from "./sw/sw-tasks";
 import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from "./sw/sw-task-rows";
 import { onTabClosed, releaseAtOf, restoreReleases } from "./sw/sw-release";
 import { moveTabKey } from "./sw/tab-replaced";
@@ -78,7 +78,7 @@ import { approvalFor, approvalsReady, navigationSettled, configureStartApproval,
 import { panelWaits } from "./sw/sw-badge";   // the toolbar badge: what is waiting for the person, per tab
 import { AGENT_LEVEL_TYPES, PAGE_STARTED_TYPES, PAGE_UNGATED_TYPES, RUN_CONTROL_TYPES } from "./page-relay";
 import type { SiteRunEvent } from "./contract/contract-debug";
-import { START_REFUSED } from "./agent-start";
+import { CANCELLED_NO_LEVEL, START_REFUSED } from "./agent-start";
 import { startUserRun, userRunAction, steerRun, noteRefusedTurn, noteRunLine } from "./sw/sw-run-start";
 import { ImagesRefused } from "./image-gate";
 import { FilesRefused, cleanFiles, isPdfFile, pdfToPageRun, textFiles } from "./attached-files";
@@ -1803,9 +1803,9 @@ chrome.runtime.onConnect.addListener(serveSessionsPort);
 
 /**
  * Abort a background-hosted run and close its open gates. Returns whether there was anything live to stop.
- * @param o `tasks`: also settle the waiting asks of the run's detached tasks, which a Stop leaves in place
+ * @param o `levelLost`: also settle the waiting asks of the run's detached tasks, which a Stop leaves in place
  */
-function cancelBackgroundRun(runId: string, o?: { tasks?: boolean }): boolean {
+function cancelBackgroundRun(runId: string, o?: { levelLost?: boolean }): boolean {
     // A start still waiting on the restore, the config or the start card has no controller yet: abort that
     // registration too, or this Stop is dropped and the run starts anyway.
     const starting = abortStart(runId);
@@ -1822,16 +1822,21 @@ function cancelBackgroundRun(runId: string, o?: { tasks?: boolean }): boolean {
     // undefined so the signal never aborts). A bare `false` there read as a DENY → the loop stepped on
     // forever ("auto-denied + can't Stop", the reported bug). A later SET_APPROVAL click finds no entry — a
     // harmless no-op. A detached TASK's ask (its descriptor carries `task`) is not the turn's: a Stop ends the turn only,
-    // never background work, so that ask stays and the task's own end settles it (docs/spec/ASYNC_CALLS.md). `o.tasks` (a site that
-    // loses the agent level during a turn, which is not a Stop) settles those asks too.
+    // never background work, so that ask stays and the task's own end settles it (docs/spec/ASYNC_CALLS.md). `o.levelLost` (a site
+    // that loses the agent level, during a turn or between turns, which is not a Stop) settles those asks too, with the
+    // no-level note; `dropRevoked` then cancels the run's detached tasks.
     for (const [key, entry] of [...pendingApprovals]) {
-        if (key.startsWith(`${runId}:`) && (o?.tasks || !entry.descriptor.task)) { pendingApprovals.delete(key); entry.resolve({ approved: false, cancelled: true }); gates++; }
+        if (!key.startsWith(`${runId}:`)) continue;
+        if (entry.descriptor.task && !o?.levelLost) continue;
+        pendingApprovals.delete(key);
+        entry.resolve({ approved: false, cancelled: true, ...(entry.descriptor.task ? { feedback: CANCELLED_NO_LEVEL } : {}) });
+        gates++;
     }
     return starting || !!ctl || gates > 0;
 }
 
 // A site's agent cancelled because the site lost the agent level while it ran (Q9) is stopped like the Stop button.
-configureStartApproval({ cancelRun: (runId, o) => { cancelBackgroundRun(runId, o); } });
+configureStartApproval({ cancelRun: (runId, o) => { cancelBackgroundRun(runId, o); }, cancelTasks: cancelLevelLostTasks });
 
 // The chat page's commands reach the runs through these; everything else they need is the browser's (sw-sessions.ts).
 configureSessionCommands({
