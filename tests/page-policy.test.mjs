@@ -62,6 +62,15 @@ test("a store written before `page` existed reads unchanged, and the other consu
     assert.equal(judged, EXPECTED_OLD);
 });
 
+test("the session view of that store: each old policy as stored, over a default row that says what an unmatched call does", () => {
+    const rows = P.sessionPolicies("h-old").rows.filter((r) => r.consumer !== "files");
+    assert.deepEqual(rows.filter((r) => r.layer === "default").map((r) => [r.consumer, r.entry.effect]).sort(), [["act", "ask"], ["fetch", "ask"], ["setting", "ask"], ["sh", "allow"]]);
+    const old = [...OLD_STORE.ml_policies_global, ...OLD_STORE.ml_policies_run["h-old"]];
+    assert.deepEqual(rows.filter((r) => r.layer !== "default").map((r) => [r.entry.id, r.entry.effect, r.entry.source, r.entry.label]), old.map((p) => [p.id, p.effect, p.source, p.label]));
+    assert.equal(rows.find((r) => r.entry.id === "pol-old-g4").wins, true, "an allow stored before is not drawn as overridden by the default");
+    assert.deepEqual(stored, OLD_STORE, "reading it writes nothing");
+});
+
 test("a page call against that store asks, with no policy and no free tier to answer it", async () => {
     const f = facts(ORIGIN, "add", await D.pageToolDescriptor(SCHEMA));
     const d = P.pageToolPolicy("h-old", f);
@@ -331,46 +340,19 @@ test("the default row of the page consumer is drawn as asking, because judgeCall
     } finally { P.removePolicy(p.id); }
 });
 
-test("the page default row carries its own words and the asking effect, and the other consumers' default rows keep the built-in words", () => {
-    const made = ["page", "fetch"].map(inert);
+test("the page default row carries its own words and the asking effect, and a consumer the free tier can free keeps the built-in words", () => {
+    const made = ["page", "sh"].map(inert);
     try {
         const rows = P.sessionPolicies("h-old").rows.filter((r) => r.layer === "default");
-        const page = rows.find((r) => r.consumer === "page"), fetch = rows.find((r) => r.consumer === "fetch");
+        const page = rows.find((r) => r.consumer === "page"), sh = rows.find((r) => r.consumer === "sh");
         assert.deepEqual({ label: page.entry.label, source: page.entry.source, effect: page.entry.effect },
             { label: "Built-in: a call to a tool a page offers asks", source: "(c) => false", effect: "ask" });
-        assert.deepEqual({ label: fetch.entry.label, source: fetch.entry.source, effect: fetch.entry.effect },
+        assert.deepEqual({ label: sh.entry.label, source: sh.entry.source, effect: sh.entry.effect },
             { label: P.BUILTIN_POLICY.label, source: P.BUILTIN_POLICY.source, effect: "allow" });
     } finally { for (const p of made) P.removePolicy(p.id); }
 });
 
-// What each consumer's call is when no policy matches it, from its facts: `free()` frees a call whose effects sit inside the bound.
-const FREE_PROBES = {
-    fetch: { facts: { kind: "fetch", url: "cache", host: "", effects: [] }, placement: "worker-survey" },
-    sh: { facts: { argv: ["pwd"], effects: [{ op: "read", res: { kind: "fs", inRoot: true, path: "/r/x" } }] }, placement: "host-sandbox" },
-};
-
-test("every consumer is classified: the view's default row against judgeCall's answer to a call no policy matches", () => {
-    const ids = [...V.CONSUMERS].filter((c) => c !== "files").sort();
-    assert.deepEqual(ids, ["act", "fetch", "page", "setting", "sh"], "a new consumer is added here, with its default row compared to judgeCall");
-    const made = ids.map(inert);
-    try {
-        for (const c of ["fetch", "sh"]) {
-            const j = P.judgeCall("h-old", c, FREE_PROBES[c].facts, FREE_PROBES[c].placement);
-            assert.equal(j.by, "builtin", `${c}: a free call is the default's`);
-            assert.equal(defaultEffect(c), "allow", `${c}: the default row allows what the free tier frees`);
-        }
-        assert.equal(defaultEffect("page"), P.judgeCall("h-old", "page", facts(ORIGIN, "add", "ab".repeat(32))).decision === undefined ? "ask" : "allow");
-        // `files` has no default row of this kind: its four defaults are hiding rules (filesViewRows), not an allow or an ask.
-    } finally { for (const p of made) P.removePolicy(p.id); }
-});
-
-// `act` and `setting` facts carry effects `unknown`, so no call of theirs is ever free and judgeCall asks every call no policy matches,
-// while the view draws their default row as allow. Left as it is on purpose (the coordinator's stop condition): these rows state what it should be.
-for (const c of ["act", "setting"])
-test(`${c}: the default row asks, as judgeCall does for every call of a consumer whose facts are never free`, { todo: `the view draws the ${c} default row as allow` }, () => {
-    const p = inert(c);
-    try { assert.equal(defaultEffect(c), "ask"); } finally { P.removePolicy(p.id); }
-});
+// Every other consumer's default row is held against judgeCall in tests/policy-default-row.test.mjs.
 
 // --- one refusal sentence, for act and for page ---
 
