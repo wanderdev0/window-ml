@@ -231,6 +231,14 @@ test("a probe the tree admits that the derivation said it cannot admit refuses t
     const narrowed = { ...two.breadth, args: [{ index: 1, admitted: { values: ["log"], prefixes: [], other: false } }] };
     assert.equal(SHP.probeShRule({ ...two, breadth: narrowed }, "allow")?.log.kind, "derive-disagree");
 });
+test("the programs probed are the rule's own, so a derivation that leaves one out is found", () => {
+    const none = { values: [], prefixes: [], other: false };
+    for (const [when, change] of [[GIT, { program: none }], ['(c) => ["git", "rm"].includes(c.argv[0])', { program: { ...none, values: ["git"] } }], ['(c) => c.program.path === "/usr/bin/git"', { programPath: none }]]) {
+        const r = ruleOf(when);
+        assert.equal(SHP.probeShRule(r, "allow"), undefined, `control: ${when}`);
+        assert.equal(SHP.probeShRule({ ...r, breadth: { ...r.breadth, ...change } }, "allow")?.log.kind, "derive-disagree", when);
+    }
+});
 test("every probe is judged by the tree's evaluator and by the policy realm on the rendered predicate, and the two agree", () => {
     const shapes = [GIT, '(c) => c.argv[0] === "git" && c.argv[1] === "log" && c.paths.every((p) => p.inRoot && !p.secret)', '(c) => c.argv[0] === "gh" && !c.effects.has("write") && !c.effects.unknown',
         '(c) => c.argv[0] === "git" && c.cwd.inRoot && c.repoConfigRunsCode === false', '(c) => c.argv[0] === "cat" && c.paths.some((p) => p.path.startsWith("/w/src/"))',
