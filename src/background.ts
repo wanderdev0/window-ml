@@ -40,7 +40,7 @@ import { executeServerTool, serverToolResult } from "./sw/sw-tools";   // run ON
 import { fetchOllamaInfo, getConfig, fetchLLM, streamLLM, prepareRequest, observeRequests, modelCapabilities, listAvailableModels, listServerTools, setModel, listLoadedModels, unloadModels, modelCapabilitiesBatch, embedTexts } from "./sw/sw-llm";   // LLM request/response layer (config, per-format request build, chat calls, model plumbing)
 import { subscribeResourceEvents, recentFrames, resourceStreamStatus } from "./sw/sw-events";
 import { energyRequest, cutOpenStretches, watchPower, watchSpot } from "./sw/sw-energy";
-import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, sessionsLoaded, saveChatSession, senderPage, serveSessionsPort, sessionServer, runOriginOf, sessionStorageStats, sessionStore, storageReport, workerClaimOf } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
+import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, sessionsLoaded, localRuntimeId, saveChatSession, senderPage, serveSessionsPort, sessionServer, runOriginOf, sessionStorageStats, sessionStore, storageReport, workerClaimOf } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
 import { backupAction, backupFailure } from "./sw/sw-backup";   // backup and restore, for Settings
 import { archiveCall, folderAction } from "./sw/sw-archive";   // the session archive's folder, for Settings
 import { startFilesSweep } from "./sw/sw-agent-files";   // the sweep of run-made files no session holds
@@ -91,7 +91,7 @@ import { secretRegistryOp } from "./sw/sw-secret-registry";
 import { addFilesRule, filesHideList, removeFilesRule, signalFilesHideChanges } from "./sw/sw-files-hide";
 import { pythonPrewarm, pythonExec, pythonInterrupt, relayPyStdout, deletePythonRun, dropPythonLibraries, pythonReaped, filesAttached, filesSecretForms, filesSpliced, filesQuota, filesLost, pythonStarted, pythonDone } from "./sw/sw-python";
 import { focusLineFor } from "./sw/sw-focus";
-import { chatFileHashFor, chatHashFor, openChatPage } from "./sw/sw-open-chat";
+import { chatFileHashFor, chatFileOf, chatHashFor, dropChatFile, holdChatFile, openChatPage } from "./sw/sw-open-chat";
 import { eventSession, pageMayWrite, withoutPageWhy, WORKER_ONLY_KINDS, type WorkerClaim } from "./event-admission";   // what a page may add to a session the worker speaks for
 import { withoutStepEdits } from "./session/step-edits";   // a page's dump carries no step's `edits`
 import { fetchUrlFor, pageFetchCaller } from "./sw/sw-fetch-url";
@@ -316,6 +316,7 @@ if (typeof chrome !== "undefined" && chrome.tabs?.onRemoved) {
         // not marked interrupted and the list says it is held with no tab.
         const noTab = detachTabRuns(tabId);
         for (const hash of noTab) void refreshTaskRow(hash);
+        dropChatFile(tabId);
         tabPageUrl.delete(tabId); forgetHandOverTab(tabId); forgetArrivalTab(tabId); activeRuns.delete(tabId); navBarrier.forget(tabId); readoptPageInfo.delete(tabId); replayedTo.delete(tabId); forgetTab(tabId); fetchConsent.delete(tabId); credFetchGrants.delete(tabId); runReplayBuffer.delete(tabId); releaseSessionValues(pageValueSession(tabId)); releaseDebugger(tabId); sessionPageGone(tabId, { closed: true, noTab }); void forgetPageBuiltTab(tabId); });
 }
 // THE THIRD THING A TAB CAN DO, besides navigate and close: come back under a new id. A discard the browser
@@ -1328,12 +1329,26 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         // iframe in a page tab, so `sender.tab` is set), and not in HANDLE_MAP, so a page cannot reach it. The URL is
         // `chat.html` and the hash of an address a link resolves (`chatHashFor`), never one the sender sends.
         // A payload with a `file` opens at that file of a listed session (`chatFileHashFor`); it never falls back to the bare page.
-        const file = message.payload?.file;
-        const hash = !isExtensionSender(sender) ? null
-            : file === undefined ? chatHashFor(message.payload?.address)
-            : chatFileHashFor(file, (h) => sessionServer.index.get(h) != null);
+        if (!isExtensionSender(sender)) { sendResponse({ error: "refused" }); return true; }
+        const failed = (e: unknown): void => sendResponse({ error: (e as Error)?.message || String(e) });
+        const { address, file } = message.payload ?? {};
+        if (file !== undefined) {
+            // Nothing of `sender.tab` is read: the click may come from a tab privacy mode covers (docs/spec/LINKS.md).
+            const target = address === undefined ? chatFileOf(file) : null;
+            if (!target) { sendResponse({ error: "refused" }); return true; }
+            // A worker just started has not read its list yet, and would refuse a listed session.
+            void sessionsLoaded.then(async () => {
+                const at = chatFileHashFor(target, (h) => sessionServer.index.get(h) != null, localRuntimeId());
+                if (at == null) { sendResponse({ error: "refused" }); return; }
+                const tabId = await openChatPage(at);
+                if (tabId != null) holdChatFile(tabId, target);
+                sendResponse({ data: true });
+            }).catch(failed);
+            return true;   // async
+        }
+        const hash = chatHashFor(address);
         if (hash == null) { sendResponse({ error: "refused" }); return true; }
-        openChatPage(hash).then(() => sendResponse({ data: true }), (e) => sendResponse({ error: (e as Error)?.message || String(e) }));
+        openChatPage(hash).then(() => sendResponse({ data: true }), failed);
         return true;   // async
     }
     if (message.type === "OPEN_EXTENSIONS_PAGE") {

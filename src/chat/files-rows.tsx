@@ -42,7 +42,7 @@ export function RowNotes({ entry, parentReadonly = false }: { entry: FileListEnt
     // `realName` is what the row shows; the masked `name` is what the model sees it as.
     return (
         <span class="fp-notes">
-            {entry.hidden ? <span class="fp-note fp-hidden" role="img" aria-label="Hidden" {...cursorTipOn("Hidden from the model")}><IconEyeOff /></span> : null}
+            {entry.hidden ? <span class="fp-note fp-hidden" role="img" aria-label="Hidden" {...cursorTipOn(GO_TO_SENTENCE.hidden)}><IconEyeOff /></span> : null}
             {sees != null ? <span class="fp-note fp-sees" role="img" aria-label={`The model sees this as ${sees}`} {...cursorTipPlain(`The model sees this as ${sees}`)}><IconEye /></span> : null}
             {entry.readonly && !parentReadonly ? <span class="fp-note fp-ro" role="img" aria-label="Read-only" {...cursorTipOn("Read-only")}><IconLock /></span> : null}
         </span>
@@ -69,6 +69,13 @@ export function rowOf(d: DirState, e: FileListEntry, open: boolean, parentReadon
     }
     return { entry: e, parentReadonly, stored };
 }
+
+/** What the panel says where a "go to" opens no preview: a hidden file's mark on its row, a missing file, a name two entries share. */
+export const GO_TO_SENTENCE = {
+    hidden: "Hidden from the model",
+    missing: (name: string): string => `No file named ${name} is listed here.`,
+    shared: (name: string): string => `Two files share the name ${name}; open the folder to choose.`,
+} as const;
 
 /** Whether a row opens the file overlay: a file the listing does not mark hidden, whose shown name no other entry of its folder shares. */
 export const canPreview = (e: FileListEntry, shared: boolean): boolean => e.kind === "file" && !e.hidden && !shared;
