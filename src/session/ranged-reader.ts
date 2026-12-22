@@ -103,6 +103,12 @@ export interface RangedReaderBaseDeps {
 /** What one write's splice did (SECRET_HANDLES.md, rulings 100 and 101), for the run log. */
 export interface SpliceRecord { session: string; path: string; restored: Record<string, number>; literal: number; refused?: "changed" }
 
+/** The channel of one person's delete, rename or move: a channel on `files`, and the delete of a whole tree. */
+export type PersonChannel = FilesChannel & {
+    /** Remove what is at `path` under `agent/`, hidden files included, all of it or none; how much went, and what it was. */
+    removeTree(path: string): Promise<{ files: number; folders: number; hidden: number; kind: "file" | "dir" }>;
+};
+
 /**
  * The ranged reader: one per offscreen document, handing out a channel per front end connection. Every descriptor and
  * transaction belongs to the channel that made it and the session it was made under; the channel's end closes them.
@@ -186,8 +192,18 @@ export class RangedReader {
         return this.channel(vol, opts.formsOnce === true);
     }
 
+    /**
+     * A channel on the session's files for the PERSON's own delete, rename or move (files-manage-serve.ts), one request
+     * and disposed. The one channel with `removeTree`; code never holds one.
+     */
+    openPersonChannel(): PersonChannel {
+        let remove: PersonChannel["removeTree"] | undefined;
+        const ch = this.channel(this.volumes.files, true, (r) => { remove = r; });
+        return Object.assign(ch, { removeTree: remove! });
+    }
+
     /** {@link openChannel}'s channel, over a resolved volume. */
-    private channel(vol: Volume, formsOnce: boolean): FilesChannel {
+    private channel(vol: Volume, formsOnce: boolean, person?: (removeTree: PersonChannel["removeTree"]) => void): FilesChannel {
         const reader = this;
         let session: string | null = null;
         let disposed = false;
@@ -247,7 +263,7 @@ export class RangedReader {
                 if (!names.includes(seg)) {
                     forms ??= await formsNow(s);
                     const hits = names.filter((n) => maskName(n, forms!) === seg);
-                    if (hits.length > 1) throw fsError("EACCES", syscall, p, `EACCES: ${quotedPath(p)} is ambiguous, ${hits.length} files`);
+                    if (hits.length > 1) throw { ...fsError("EACCES", syscall, p, `EACCES: ${quotedPath(p)} is ambiguous, ${hits.length} files`), why: "shared" } satisfies FsError;
                     if (hits.length === 1) name = hits[0];
                 }
                 at = at ? `${at}/${name}` : name;
@@ -306,7 +322,8 @@ export class RangedReader {
                     continue;
                 }
                 // A rename restores only onto a file whose bytes it can put back; any other rename moves the node.
-                const src = i.op === "rename" && i.from !== i.to ? await storedFile(s, i.from) : null;
+                // One that may not replace goes to the store as it is: a put there would skip the store's EEXIST.
+                const src = i.op === "rename" && i.from !== i.to && !i.noReplace ? await storedFile(s, i.from) : null;
                 const done = src && i.op === "rename" && (await agent!.node(s, i.to))?.kind === "file" ? await splice(i.to, src.bytes) : null;
                 if (done?.restored && i.op === "rename") {
                     records.push(done.record);
@@ -317,7 +334,7 @@ export class RangedReader {
         };
         const statOf = async (s: string, p: string, n: VNode): Promise<FileStat> =>
             ({ kind: n.kind, size: n.size, mtimeMs: n.mtimeMs, birthtimeMs: n.birthtimeMs, hidden: await isHidden(s, p), readonly: n.readonly });
-        const hiddenRefusal = (syscall: string, p: string): FsError => fsError("EACCES", syscall, p, `EACCES: ${quotedPath(p)} is hidden`);
+        const hiddenRefusal = (syscall: string, p: string): FsError => ({ ...fsError("EACCES", syscall, p, `EACCES: ${quotedPath(p)} is hidden`), why: "hidden" });
         /**
          * Whether a rename of the stored folder `from` to `to` (relative to `agent/`) moves a hidden file: the store
          * moves the whole subtree, so each stored descendant is asked at the path it leaves and the one it lands on.
@@ -334,7 +351,7 @@ export class RangedReader {
             }
             return false;
         };
-        const movedHiddenRefusal = (syscall: string, p: string): FsError => fsError("EACCES", syscall, p, `EACCES: ${quotedPath(p)} holds a hidden file`);
+        const movedHiddenRefusal = (syscall: string, p: string): FsError => ({ ...fsError("EACCES", syscall, p, `EACCES: ${quotedPath(p)} holds a hidden file`), why: "hidden" });
         /**
          * The store's EACCES as the reader's own refusal: a path a call wrote is named as written and hidden; a node under
          * a folder a rename moves is named by that rename's source, as holding a hidden file.
@@ -369,7 +386,7 @@ export class RangedReader {
                 // list still reserves (rule 8; ruling 131).
                 const segs = given.split("/").slice(1);
                 const puts = (await formsNow(s)).map((f) => f.put).filter((x): x is string => !!x);
-                if (segs.some((g) => holdsShownMarker(g) || puts.some((q) => g.includes(q)))) throw fsError("EACCES", syscall, given, `EACCES: ${quotedPath(given)} is reserved: it holds a marker a masked name is shown with`);
+                if (segs.some((g) => holdsShownMarker(g) || puts.some((q) => g.includes(q)))) throw { ...fsError("EACCES", syscall, given, `EACCES: ${quotedPath(given)} is reserved: it holds a marker a masked name is shown with`), why: "reserved" } satisfies FsError;
             }
             if (await isHidden(s, p)) throw hiddenRefusal(syscall, given);
             return { path: p, given, node };
@@ -443,6 +460,40 @@ export class RangedReader {
             set.add(w);
             return w;
         };
+
+        /**
+         * The person's delete: a file, or a folder with everything under it, hidden files included, in one transaction of
+         * the store. The tree is listed first; a commit that finds it changed since lands nothing, and is listed again once.
+         */
+        person?.((path) => call("rm", async (s) => {
+            const given = canonical(path, "rm");
+            if (!agent || !given.startsWith("agent/")) throw fsError("EROFS", "rm", given, "read-only file system");
+            const once = async () => {
+                const { path: p, node } = await lookup(s, given, "rm");
+                if (!node) throw fsError("ENOENT", "rm", given);
+                const gone = { files: 0, folders: 0, hidden: 0, kind: node.kind };
+                const ops: AgentOp[] = [];
+                const take = async (q: string, kind: "file" | "dir"): Promise<void> => {
+                    if (kind === "dir") for (const c of await agent.children(s, q)) await take(c.path, c.kind);
+                    else if (await isHidden(s, `agent/${q}`)) gone.hidden++;
+                    gone[kind === "dir" ? "folders" : "files"]++;
+                    ops.push({ op: kind === "dir" ? "rmdir" : "unlink", path: q });
+                };
+                await take(rel(p), node.kind);
+                const seen = await reader.deps.hiddenAt!(s).catch(() => () => true);
+                live("rm");
+                if (session !== s) throw fsError("EBADF", "rm", undefined, "no session");
+                await agent.commit(s, ops, { hidden: (q) => seen(`agent/${q}`), removeHidden: true });
+                return gone;
+            };
+            const raced = (e: unknown) => e instanceof AgentFilesError;
+            try {
+                const gone = await once().catch((e) => { if (raced(e)) return once(); throw e; });
+                const left = await agent.usage(s).catch(() => null);
+                if (left !== null) reader.stored.set(s, left);
+                return gone;
+            } catch (e) { throw raced(e) ? fsError("EAGAIN", "rm", given) : e; }
+        }));
 
         return {
             get home() { return session === null || disposed ? undefined : FILES_HOME; },
@@ -607,10 +658,10 @@ export class RangedReader {
                 w.sealed = true;
                 wfds.delete(wfd as number);
             }),
-            rename: (from, to, txn) => change("rename", txn, async (s) => {
+            rename: (from, to, txn, opts) => change("rename", txn, async (s) => {
                 const a = await writable(s, from, "rename"), b = await writable(s, to, "rename");
                 if (a.node?.kind === "dir" && a.path !== b.path && await movesHidden(s, rel(a.path), rel(b.path))) throw movedHiddenRefusal("rename", a.given);
-                return named({ op: "rename", from: rel(a.path), to: rel(b.path) }, a, b);
+                return named({ op: "rename", from: rel(a.path), to: rel(b.path), ...(opts?.noReplace ? { noReplace: true as const } : {}) }, a, b);
             }),
             unlink: (path, txn) => change("unlink", txn, async (s) => { const a = await writable(s, path, "unlink"); return named({ op: "unlink", path: rel(a.path) }, a); }),
             mkdir: (path, txn) => change("mkdir", txn, async (s) => {

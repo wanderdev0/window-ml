@@ -45,6 +45,9 @@ export interface FsError {
     /** The path as the caller spelled it, when the call named one. */
     path?: string;
     message: string;
+    /** Which rule an EACCES is: a hidden file, a name two entries share, or a reserved name. For code beside the reader;
+     *  no wire carries it. */
+    why?: "hidden" | "shared" | "reserved";
 }
 
 /** The error codes the reader answers with; each maps one to one onto an errno in the Python mount. */
@@ -148,7 +151,8 @@ export interface FilesChannel {
     truncate(wfd: number, length: number): Promise<void>;
     /** Seal the file inside its txn; it lands only with `commitTx`. */
     closeWrite(wfd: number): Promise<void>;
-    rename(from: string, to: string, txn: Txn): Promise<void>;
+    /** `noReplace`: the commit is EEXIST when anything is at `to`. The person's rename only; no wire passes it. */
+    rename(from: string, to: string, txn: Txn, opts?: { noReplace?: boolean }): Promise<void>;
     /**
      * Copy the file at `from` (in `agent/` or `attached/`) to `to` in `txn`, `x` refusing an existing one: the source's
      * stored bytes land as they are and never reach the caller, so a copy of a file holding a secret's value holds the
