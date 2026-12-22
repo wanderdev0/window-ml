@@ -24,6 +24,7 @@ import { extensionPairing } from "./pairing/extension-pairing";
 import { SESSIONS_PORT } from "./session/session-server";
 import { installServices } from "./sidebar/services";
 import { askReloadCrashed } from "./sidebar/services-ext";
+import { requestFileGoTo } from "./sidebar/transcript/file-goto";
 import { applyCodePrefs, initThemeStyle } from "./sidebar/prefs";
 import { installMermaid } from "./mermaid/mermaid-client";
 import { installTooltipLayer } from "./sidebar/tooltip-layer";
@@ -171,6 +172,7 @@ const extras: ChatExtras = {
 // One port for the page's life, reconnected by `LocalHost` itself: an MV3 worker is evicted when idle, which drops
 // every port, and the host re-requests the index and resumes each subscription from its last delivered position.
 const host = new LocalHost(() => chrome.runtime.connect({ name: SESSIONS_PORT }));
+host.onOpenFile = requestFileGoTo;   // opened at a file from the DevTools panel or the sidebar: the files panel takes it, as from a click here
 const store = new ChatStore(host);
 host.runtimes((list) => {
     localRuntimes.clear();

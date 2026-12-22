@@ -26,7 +26,7 @@ import { fileGoTo, takeFileGoTo } from "../sidebar/transcript/file-goto";
 import type { ChatStore } from "./chat-store";
 import type { PlatformPrefs } from "./platform";
 import { FileRowMenu, FileShowConfirm, fileAction } from "./files-menu";
-import { rowLabel, rowOf, IconFolder, truncated, RowNotes, join, storedOf, canPreview } from "./files-rows";
+import { rowLabel, rowOf, IconFolder, truncated, RowNotes, join, storedOf, canPreview, GO_TO_SENTENCE } from "./files-rows";
 import { startHistory, visit, replaceAt, goBack, goForward } from "./files-history";
 import { PathBar, noSuchFolder, parsePath } from "./files-path";
 import { filePreviewOpen, noteListing, openFilePreview } from "./file-preview";
@@ -515,7 +515,7 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
                 setTarget(req.path);
                 if (previewOn() && canPreview(same[0]!, false)) openFilePreview(sessionKey, req.path, rowLabel(same[0]!));
             }
-            else setNote(same.length ? `Two files share the name ${name}; open the folder to choose.` : `No file named ${name} is listed here.`);
+            else setNote(same.length ? GO_TO_SENTENCE.shared(name) : GO_TO_SENTENCE.missing(name));
         });
     }), [hash, tree]);
     const nav: FilesNav = {

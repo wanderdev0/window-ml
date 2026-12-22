@@ -38,6 +38,9 @@ interface Pending {
 /** A `SessionHost` over this extension's background worker. */
 export class LocalHost implements SessionHost {
     readonly self: Principal = { id: "local", kind: "local", name: "This browser" };
+    /** Called with the file this page was opened at (the worker's `file` frame, docs/spec/LINKS.md). Null drops the frame:
+     *  only the extension's chat page sets it, so the sidebar's own host over the same port ignores one. */
+    onOpenFile: ((hash: string, path: string) => void) | null = null;
     private port: PortLike | null = null;
     private state: HostStatus = { state: "connecting" };
     private runtime: RuntimeInfo | null = null;
@@ -150,6 +153,9 @@ export class LocalHost implements SessionHost {
                 p.resolve(msg.result);
                 return;
             }
+            case "file":
+                if (typeof msg.hash === "string" && msg.hash && typeof msg.path === "string" && msg.path) this.onOpenFile?.(msg.hash, msg.path);
+                return;
         }
     }
 
