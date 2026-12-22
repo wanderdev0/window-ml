@@ -22,7 +22,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { putCardLines, putSubject, type PutFacts } from "../../shell/sh-put";
 import { serverCardLines } from "../../tools/server-ask";
 import { PAGE_ASK_KIND, pageCardLines } from "../../page-ask";
-import { PageAskFacts } from "./page-ask-card";
+import { PageAskFacts, pageAskGuard } from "./page-ask-card";
 
 /** What each kind of ask is, said as the card's question. A kind this build does not know is asked about plainly. */
 const ASK_TITLE: Readonly<Record<string, string>> = {
@@ -227,7 +227,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                             // which the worker reads as the step's own gate.
                             : a.external || !hash || seq == null || typeof a.id !== "string" || !ASK_ID.test(a.id)
                                 ? <span class="appr-dead">Waiting for the run's external approver.</span>
-                                : <ApprovalRow grants={false} arrival={arrival} decide={(ok, _persist, feedback) => {
+                                : <ApprovalRow grants={false} arrival={arrival} guard={a.kind === PAGE_ASK_KIND ? pageAskGuard(a.id) : undefined} decide={(ok, _persist, feedback) => {
                                     decidedSteps.add(key);
                                     rev.value++;
                                     sendApproval(hash, seq, ok, false, feedback, a.id);

@@ -40,6 +40,7 @@ import { CITABLE_TOOLS } from "../tools/tool-params";
 import { WORKER_BUILTINS } from "../tools/tool-registry";
 import { tableLiterals } from "../python/table-literals";
 import { shownCounts, type RedactionCut } from "../secret-registry";
+import { CRASH_SUMMARY } from "./crash-summary";
 
 export type Approval = "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled";
 /** What the loop knows about a tool besides running it: its name, whether it asks first, and where it runs. */
@@ -559,8 +560,6 @@ function makeStreamFan(on: boolean | undefined, emit: (out: string, marks: [numb
 /** What the model reads for a call of the step that met a page crash, when the call was not sent: the turn ends after
  *  that step (MOVE_RUN.md, "A crash ends the turn"). Model-read: no run of two spaces. */
 export const CRASH_UNSENT_RESULT = "Not run: this turn ended because the page in this run's tab crashed.";
-/** The summary of a turn a page crash ended, what the person reads where the answer would be. */
-export const CRASH_SUMMARY = "The page in this run's tab crashed, so the turn ended.";
 /** What the model reads for a call the run was stopped before or at the gate of: it never ran. */
 const CANCELLED_RESULT = "The user cancelled the run. Stop here and wait for their next instructions — do not retry this call.";
 /** A call Stop landed on while it RAN, which the loop no longer waits for. Its host may not be able to stop it (an
