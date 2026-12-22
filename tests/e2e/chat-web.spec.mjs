@@ -4680,6 +4680,11 @@ test("files panel, desktop: closed until opened, a folder lists on opening, and 
     await page.getByRole("tab", { name: "Files" }).hover();
     await page.getByRole("button", { name: "Close Files" }).click();
     await expect(page.locator(".fp")).toHaveCount(0);
+    // The menu's row is a toggle: a pick opens the panel, and a second pick closes it.
+    await openFilesPanel(page);
+    await expect(page.locator(".fp")).toBeVisible();
+    await openFilesPanel(page);
+    await expect(page.locator(".fp"), "the Files row closes an open panel").toHaveCount(0);
     expect(errors).toEqual([]);
     await page.close();
 });

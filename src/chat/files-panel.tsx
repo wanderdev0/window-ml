@@ -7,7 +7,7 @@
 //
 // Listing is lazy: a directory is asked for (`files.list`, one page) when the person opens it, and dropped when they
 // close it, so a closed directory holds nothing and reopening it asks again. Whether the panel is open is remembered
-// per device and never moved by an attach: the header button's label and tip count it instead. The panel is a Dock panel (dock.tsx,
+// per device and never moved by an attach: the session menu's Files row counts it instead. The panel is a Dock panel (dock.tsx,
 // id "files"): the tab bar, the close and the resize are the dock's, the toggle between views goes into the bar at its right end, and
 // the list and the grid
 // show one folder (`cwd`) of the same open directories the tree shows, and a path bar (files-path.tsx) goes to a folder
