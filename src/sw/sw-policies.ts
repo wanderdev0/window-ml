@@ -20,6 +20,7 @@ import { validList, CONSUMERS, GLOBAL_POLICIES_KEY, POLICY_LABEL_MAX } from "./p
 import { REVEALS_CAUSE, revealsText } from "../shell/sh-call";
 import { fetchKey, hostHasTrailingDot, policyHost } from "../fetch-canon";
 import { policyRefusal } from "../policy-refusal";
+import { liftPolicy } from "../readonly-exec/policy-lift";
 
 /** Which kind of call a policy is about; a policy is only ever evaluated over calls of its own consumer. `sh` is
  *  `ml.sh` (docs/spec/SHELL.md), whose facts its own consumer builds. `setting` is `change_setting`
@@ -372,13 +373,17 @@ export const BUILTIN_POLICY = Object.freeze({
     source: "(c) => c.effects ⊆ B(placement) ∪ { read(fs(p)) : p in a root, not secret }   // free(), src/effects.ts",
 });
 
-/** Everything the policy page lists: the global policies, each session's, the built-in default, and why any broke. */
-export function policyView(): { global: StoredPolicy[]; runs: { hash: string; policies: StoredPolicy[] }[]; builtin: typeof BUILTIN_POLICY; broken: Record<string, string> } {
+/** Everything the policy page lists: the global policies, each session's, the built-in default, why any broke, and the
+ *  ids of the proposed "sh" rules whose source this version cannot lift: what they admit cannot be derived, so the page
+ *  says so beside the code. They are still judged, by that source. */
+export function policyView(): { global: StoredPolicy[]; runs: { hash: string; policies: StoredPolicy[] }[]; builtin: typeof BUILTIN_POLICY; broken: Record<string, string>; notDerived: string[] } {
+    const underived = (p: StoredPolicy): boolean => p.consumer === "sh" && p.origin === "proposed" && !("tree" in liftPolicy(p.source, "sh"));
     return {
         global: globalPolicies(),
         runs: [...byRun].filter(([, l]) => l.length).map(([hash, l]) => ({ hash, policies: l.map((p) => ({ ...p })) })),
         builtin: BUILTIN_POLICY,
         broken: Object.fromEntries(brokenWhy),
+        notDerived: [globals, ...byRun.values()].flat().filter(underived).map((p) => p.id),
     };
 }
 

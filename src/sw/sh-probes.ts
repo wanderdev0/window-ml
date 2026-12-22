@@ -23,8 +23,8 @@ import { randomLabel } from "./random-label";
  */
 export const SH_PROBE_CAP = 2048;
 
-/** What a probe varies: the program, one flag or subcommand, a path, where and how the call runs, or an `ml.sh.put`. */
-export type ShProbeKind = "program" | "flag" | "path" | "context" | "put";
+/** What a probe varies: the program, one flag or subcommand, a path, where and how the call runs, or an `ml.sh.put`; `call` is one the run made. */
+export type ShProbeKind = "program" | "flag" | "path" | "context" | "put" | "call";
 
 /** One flag or primary a probe carries, and the subcommands it was written under. */
 type ProbeFlag = { program: string; under: string[]; flag: string; spec: FlagSpec | PrimarySpec };
@@ -410,3 +410,13 @@ export function judgeProbes(tree: PolicyTree, source: string, effect: PolicyEffe
     }
     return undefined;
 }
+
+/**
+ * Whether a call the run made is one the tree admits and the derivation says it cannot: the probes' first question,
+ * asked of real calls.
+ * @param tree the lifted rule
+ * @param breadth what was derived of it
+ * @param calls the facts of the run's judged calls
+ */
+export const recordedDisagree = (tree: PolicyTree, breadth: Breadth, calls: readonly TreeFacts[]): boolean =>
+    calls.some((facts) => admits(tree, facts) && deniedByBreadth(breadth, facts));

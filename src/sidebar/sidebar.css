@@ -3664,7 +3664,7 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 8px); right: .7em; }
 
 /* A caption above a rendered block saying it is not literally what the caller wrote — `exec` uses it for
    expanded pointer macros. Quiet: it explains the render, it is not part of it. */
-.rp-note { font-size: .85em; color: var(--fg-dim); margin: 0 0 4px; font-style: italic; }
+.rp-note { font-size: .85em; color: var(--fg-dim); margin: 0 0 4px; font-style: italic; white-space: pre-line; overflow-wrap: anywhere; }
 /* A several-rule policy proposal (`rules` on a code descriptor): one section per rule, its effect first, so an allow and a
    deny proposed together are told apart without reading the `// Rule i of n` comment lines. */
 /* One rule of a several-rule proposal: a divider above every section but the first. */

@@ -1,11 +1,11 @@
 // sh-proposal.ts — what propose_policy does with an "sh" rule: lift it, pin its program, derive what it admits, or refuse it in a fixed sentence (#2512).
 
 import { liftPolicy, type PolicyTree } from "../readonly-exec/policy-lift";
-import { renderPredicate } from "../readonly-exec/policy-tree";
-import { deriveBreadth, programPin, type ShBreadth } from "../shell/sh-breadth";
+import { renderPredicate, type TreeFacts } from "../readonly-exec/policy-tree";
+import { BREADTH_ATOM_CAP, BREADTH_REACH_CAP, deriveBreadth, programPin, type ShBreadth } from "../shell/sh-breadth";
 import { SHIPPED_MANIFESTS } from "../shell/sh-call";
 import type { PolicyEffect } from "../readonly-exec";
-import { judgeProbes, type ShProbeKind } from "./sh-probes";
+import { judgeProbes, recordedDisagree, type ShProbeKind } from "./sh-probes";
 
 /** The shapes an "sh" rule may take, as the refusal for one that did not lift lists them. */
 const SH_SHAPES = 'An "sh" rule is put to them only when it is one arrow `(c) => …`, after `const` literals only, built from `&&`, `||` and `!` over: `c.argv[k] === "x"`, `["x","y"].includes(c.argv[k])`, `c.argv[k].startsWith("--x=")`, `c.argv.length === n`, `c.program.path`, `c.cwd.path`, `c.cwd.inRoot`, `c.repoConfigRunsCode === false`, `c.placement`, `c.mode`, and `c.paths.every(p => p.inRoot && !p.secret)` or `.some(…)`. It must name the program: `c.argv[0] === "git"`.';
@@ -61,6 +61,8 @@ export const SH_LIFT_REASONS = [
     "the source is not a function (c) => …",
     "uses takes one name",
     "a shape the rule language does not have",
+    // Not the lifter's: a tree past BREADTH_REACH_CAP, whose breadth is not derived.
+    `an argument position or count past ${BREADTH_REACH_CAP}`,
 ] as const;
 
 /** One of {@link SH_LIFT_REASONS}. */
@@ -135,6 +137,14 @@ export function probeShRule(r: ShRule, effect: PolicyEffect): { error: string; l
 }
 
 /**
+ * Test what was derived of a rule on the calls its run made, before its card counts them.
+ * @returns nothing when they agree; else refusal 2, and what the run log records of it, with no call's facts
+ */
+export function probeRecordedCalls(r: Pick<ShRule, "tree" | "breadth">, calls: readonly TreeFacts[]): { error: string; log: ShRefusalLog } | undefined {
+    return recordedDisagree(r.tree, r.breadth, calls) ? { error: SH_REFUSAL_BREADTH, log: { kind: "derive-disagree", detail: { probe: "call", atoms: r.breadth.atoms } } } : undefined;
+}
+
+/**
  * Check an "sh" rule's source: lift it, measure it against the caps, pin its program, write it back, and test what was
  * derived of it on its probes. Every
  * refusal is one of the fixed sentences; the source the person approves is the one written from the tree, never the
@@ -149,7 +159,8 @@ export function checkShRule(when: string, effect: PolicyEffect = "allow"): ShRul
     const tree = l.tree;
     let breadth: ShBreadth;
     try { breadth = deriveBreadth(tree, SHIPPED_MANIFESTS); } catch { return { error: SH_REFUSAL_BREADTH }; }
-    if (breadth.overCap) return { error: SH_REFUSAL_BREADTH, log: { kind: "over-cap", detail: { atoms: breadth.atoms } } };
+    // Over the caps with few enough atoms, it is the reach: a reason of its own, since a narrower rule is not the way out.
+    if (breadth.overCap) return { error: breadth.atoms > BREADTH_ATOM_CAP ? SH_REFUSAL_BREADTH : SH_REFUSAL_LIFT(`an argument position or count past ${BREADTH_REACH_CAP}`), log: { kind: "over-cap", detail: { atoms: breadth.atoms } } };
     if (!programPin(tree)) return { error: SH_REFUSAL_PIN };
     // A tree no source of the fragment writes (a constant the dialect cannot spell) is one the person cannot read exactly.
     let source: string;

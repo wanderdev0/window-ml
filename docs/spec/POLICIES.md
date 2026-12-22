@@ -505,8 +505,9 @@ agreement test may hold a tree evaluator and a cell generator under `tests/`, im
 ORACLE in that test is the ORIGINAL source run through the real policy realm, never the test evaluator, so a tree the
 test accepts is one that agrees with the code a person could read (ruled 2026-10-21, lane 11's question; the evaluator
 moves to `src/` only with the tree itself, after the number). What the note fixed is ruled as it
-stands: the TREE is what is stored, the sentence and the predicate are both rendered from it and never parsed back, the
-judge runs the rendered predicate through the one evaluator as it runs every policy, and a model is never asked to emit
+stands, except what is stored: the PREDICATE rendered from the tree is what is stored, in the `source` every policy has,
+so the store's format does not change and the judge runs it through the one evaluator as it runs every policy. Lifting it
+gives back the tree, and the sentence is rendered from the tree and never parsed back. A model is never asked to emit
 tree JSON (it writes JS, and the lifter lifts what fits; what does not lift stays code with a MEASURED breadth). A
 prefix is over a field's SEGMENTS (path components, host labels from the right, a URL's scheme, host, port and path
 components), never characters, with one exception: an argv element is opaque text, so `StartsWith` over an argv element
@@ -514,12 +515,39 @@ stays, bounded to that field, because the flags a manifest names (`--output=x`) 
 breadth block is DERIVED or MEASURED and never mixed; a derived card still runs the probes, as a test of the derivation,
 and a probe the tree admits that the derivation said it cannot admit is a defect in the analyser: the card falls back to
 MEASURED, the disagreement is logged, and the fix lands with that probe as a test. The atom cap (24) is a stated guess
-until a number says otherwise; above it the card says MEASURED. The empty list is said on the card ("true when there are
+until a number says otherwise; above it the card says MEASURED. An `sh` proposal never falls back: see "An `sh` proposal"
+below. The empty list is said on the card ("true when there are
 none"). An optional fact is never absent in the facts a policy sees, so the tree has no presence test ([`SHELL.md`](SHELL.md),
 "An optional fact is sent as `null`"). Finally the note found that this spec's own git example admitted `git diff` in a
 repository whose config runs a program, which the built-in default refuses: the example now requires
 `c.repoConfigRunsCode === false`, and the rule it instances is that an example in a spec is never wider than the built-in
 default on a fact the default names.
+
+**An `sh` proposal** (#2512). `propose_policy` takes consumer `sh` only in a run that has `ml.sh`, for that run only, with
+any of the three effects. The rule is put to the person when all of these hold, and is otherwise refused in one of three
+fixed sentences that carry no text of the rule:
+
+1. It LIFTS. The refusal gives one reason from a closed list. The reason is chosen by comparing the lifter's words with
+   fixed ones, and a comparison that uses `includes` or `endsWith` can match text the rule itself supplied, so a rule can
+   be given a listed reason that is not its own; it can never be given text that is not on the list.
+2. It PINS its program to literals, so no `ml.sh.put` is ever admitted by one.
+3. It can be DESCRIBED exactly: at most 24 atoms, no argument position or count past 24, no constant with a character
+   that cannot be written visibly (a control or format character, or a line separator), and no disagreement between its
+   derived breadth and its PROBES.
+
+The probes are synthetic calls; nothing runs. They are built from the tree's own constants, not from the calls the run
+made, so how many a rule gets does not depend on the run: every flag, option and subcommand of each program's manifest,
+one probe each, plus other programs, paths, working folders, placements and puts, at most 2,048. Each is judged by the
+tree's evaluator and by the policy realm on the predicate. A probe the realm cannot read counts as no opinion. `awk` and
+`sed` have no shipped manifest, so they get no flag probes and the card says no manifest describes them. The calls the
+run made are then asked the derivation's half of the same question.
+
+The card leads with what the rule does and its DERIVED breadth, one line per dimension, always the same lines in the same
+order; then how many of the run's judged calls it matches (a count, never a call), what else it covers, the model's name
+for the rule, the sentence, and the predicate as code. The model's `when` text is not on the card. Everything that came
+from the rule is drawn as plain text, and no warning is dropped for length. The breadth may overstate what the rule
+admits and never understates it. For an `allow` that errs toward caution; for a `deny` or an `ask` it means the rule may
+stop fewer calls than the lines read, and the sentence and the predicate are exact.
 
 **How a measured breadth is probed** (lane 2's red team, 2026-10-15, and the ruling on it). The worker runs the proposal
 over this run's own calls and over PROBE URLs on hosts the run never used, and the card leads with both counts. The red
@@ -1079,8 +1107,7 @@ are by Shane, in the coordinator's session, on 2026-12-20; nothing is built yet.
   Otherwise the call asks, as before. A deny or an ask policy decides as it does for any call.
 - **The gate is origin-blind.** A policy the person accepted is the person's, whoever drafted it. `person`, `card` and
   `proposed` allows answer alike. Today none of the latter two can carry such an allow, though:
-  - `propose_policy` refuses consumer `sh` outright, and #2512 (the widening, an open issue) refuses an `sh` proposal
-    its lifter cannot lift. That lift grammar has no `credential` and no `api` atom.
+  - `propose_policy` refuses an `sh` proposal its lifter cannot lift (#2512). That lift grammar has no `credential` and no `api` atom.
   - The `ml.sh` ask card saves no policy, and its "Always allow" for a program that reveals other processes writes
     `shellRevealsAllow`, not a policy.
   - The only card that writes an `origin: card` policy is the fetch card's, which is consumer `fetch`.

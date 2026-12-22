@@ -7,6 +7,7 @@
 // page context and runs the tools. It never supplies the task, the model, the prompt, the toolset or the approval
 // flags.
 
+import { openShCalls } from "./sh-calls";
 import { pageUrlShown } from "./page-url-shown";
 import type { ElementContext } from "../contract";
 import type { StartRunPayload } from "../contract/contract-messages";
@@ -118,6 +119,7 @@ export async function startUserRun(tabId: number, req: UserRunRequest, opts: { k
 /** {@link startUserRun} once the run has its id: attach the files, assemble, adopt, host. */
 async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url: string, ml: ReturnType<typeof workerMl>, runId: string, req: UserRunRequest, files: SentFile[] | undefined, opts: { keep?: boolean; approvalRouting?: "both"; answer?: true; sender?: Omit<PromptOrigin, "surface"> }): Promise<{ hash: string }> {
     const shelf = sessionTokens(runId).files;
+    openShCalls(runId);
     // What the person sends is scrubbed by registered value where it becomes the turn (ruling 39): the task as framed, its
     // files at rest, a long paste's pointer and the page context. Read first, so a store that cannot be read refuses the
     // run before anything is held (ruling 44).

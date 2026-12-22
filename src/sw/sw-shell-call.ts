@@ -20,6 +20,7 @@ import { detachedCapMs, detachTask, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, wakeLead, w
 import { toolToken } from "../util";
 import { defineState } from "../state-registry";
 import { binaryKind } from "./body-read";
+import { noteShCall } from "./sh-calls";
 import { judgeCall, askWhyOf, askedByPolicy, revealsAskWhy, BROKEN_POLICY_CAUSE } from "./sw-policies";
 import { getConfig } from "./sw-llm";
 import { parseShPut, putFacts, putRefusalText, putTooLargeText, type PutFacts } from "../shell/sh-put";
@@ -507,6 +508,7 @@ const denyText = (by: unknown): string => `the policy "${(by as { label?: string
  * @param f the call's facts
  */
 export async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: string; policy?: string; waitedMs?: number; askId?: string } | { refused: string }> {
+    noteShCall(ctx.runId, asPolicyFacts(f));
     const j = judgeCall(ctx.runId, "sh", asPolicyFacts(f), f.placement);
     if (j.decision === "deny") return { refused: `ml.sh: ${denyText(j.by)}` };
     if (j.decision === "allow") {
@@ -852,6 +854,7 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
  */
 export async function decidePut(ctx: ShCallContext, f: PutFacts): Promise<{ by: string; policy?: string; askId?: string } | { refused: string }> {
     const c = f as unknown as Record<string, unknown> & { effects: EffectsData };
+    noteShCall(ctx.runId, c);
     const j = judgeCall(ctx.runId, "sh", c, f.placement);
     if (j.decision === "deny") return { refused: `ml.sh.put: ${denyText(j.by)}; nothing was written` };
     if (j.decision === "allow" && !f.put.exists) {

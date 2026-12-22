@@ -37,7 +37,7 @@ const wkPropose = (effect, when, label) => ({ name: "propose_policy", args: { co
 const wkExec = (...calls) => ({ name: "exec", args: { js: `(async () => { const out = []; ${calls.map((c) => `try { out.push(await ${c}); } catch (e) { out.push({ threw: e.message }); }`).join(" ")} return JSON.stringify(out); })()` } });
 const wkSh = (...argv) => `ml.sh.run(${JSON.stringify(argv)})`;
 /** The list a `wkExec` answered, as the model read it. */
-const wkOut = (result) => { const v = /^value: (.*)$/m.exec(result ?? "")?.[1]; assert.ok(v, `the exec answered a value: ${String(result).slice(0, 300)}`); return JSON.parse(v); };
+const wkOut = (result) => { const v = /^(?:value: )?(\[.*\])$/m.exec(result ?? "")?.[1]; assert.ok(v, `the exec answered a value: ${String(result).slice(0, 300)}`); return JSON.parse(v); };
 
 /** The argv of every program the host was told to START, joined: what reached the shell. */
 const wkStarted = (host) => host.calls.filter((c) => c.call === "start").map((s) => host.calls.find((c) => c.call === "spawn" && c.id === s.args.id)?.args.argv.join(" "));
@@ -272,7 +272,7 @@ test("for every reason the lifter returns, refusal 1 carries no identifier, stri
     const REWORDED = { "a call the fragment does not have": "a call the rule language does not have", "has of an operation or kind outside the algebra": "has of an operation or kind the rule language does not know" };
     for (const w of fixed) assert.equal(SHP.liftWhy(w), REWORDED[w] ?? w, `a fixed reason is listed: ${w}`);
     for (const r of SHP.SH_LIFT_REASONS) assert.ok(!/fragment|algebra/.test(r), `listed: ${r}`);
-    assert.equal(SHP.SH_LIFT_REASONS.length, 45);
+    assert.equal(SHP.SH_LIFT_REASONS.length, 46);
     // Every reason it builds from the source is mapped to a listed one whatever it quotes: each site's text with a token.
     const built = [...lifter.matchAll(/\bno\(`((?:[^`\\]|\\.)*)`\)/g)].map((m) => m[1]);
     assert.ok(built.length >= 12, `control: the lifter's built reasons were read (${built.length})`);
@@ -308,13 +308,14 @@ test("a tree past the atom cap is refused with refusal 2, byte-identical whateve
     // At the cap, it is not refused for its size.
     assert.ok("proposal" in PP.checkProposal({ ...SH_RULE, when: over("git", BREADTH_ATOM_CAP, "x") }, SHELL));
 });
-test("a rule naming an argument position or count past the reach cap is refused with refusal 2 at once, however large the number", () => {
+test("a rule naming an argument position or count past the reach cap is refused at once with its own listed reason, however large the number", () => {
     const at = (n) => [`(c) => c.argv[0] === "gh" && c.argv.length === ${n}`, `(c) => c.argv[0] === "gh" && c.argv[${n}] === "SECRET_X"`];
     for (const when of at(BREADTH_REACH_CAP)) assert.ok("proposal" in PP.checkProposal({ ...SH_RULE, when }, SHELL), `control, at the cap: ${when}`);
     // Smallest first: a derivation that walks every position fails here before it reaches the numbers it would hang on.
     for (const n of [BREADTH_REACH_CAP + 1, 1024, 1e9, Number.MAX_SAFE_INTEGER]) for (const when of at(n)) {
         const r = PP.checkProposal({ ...SH_RULE, when }, SHELL);
-        assert.equal(r.error, SHP.SH_REFUSAL_BREADTH, when);
+        assert.equal(r.error, SHP.SH_REFUSAL_LIFT("an argument position or count past 24"), when);
+        assert.ok(SHP.SH_LIFT_REASONS.includes("an argument position or count past 24"), "a listed reason");
         assert.deepEqual(r.log, { kind: "over-cap", detail: { atoms: 2 } });
     }
 });
@@ -699,6 +700,31 @@ test("a dimension whose list is cut says \"and N more\", and no warning item is 
     for (const p of progs) assert.ok(n.includes("`" + p + "`: no manifest describes this program"), p);
 });
 
+test("an ask's card speaks to the person reading it", () => {
+    assert.equal(cardOf('(c) => c.argv[0] === "git"', { effect: "ask" }).split("\n")[0], "Proposed by the model for this run: ask before an ml.sh call this rule matches.");
+});
+
+test("a rule that names program.path shows the whole path in its sentence, however long it or the rest of the rule is", () => {
+    const path = `/opt/${"d".repeat(6000)}/bin/git`, last = (when) => cardOf(when).split("\n").at(-1);
+    assert.equal(last(`(c) => c.program.path === "${path}"`), `program.path is "${path}"`);
+    const after = last(`(c) => c.argv[1] === "${"x".repeat(6000)}" && c.program.path === "/usr/bin/git"`);
+    assert.ok(after.endsWith('program.path is "/usr/bin/git"'), "a long part before it does not push it past a cut");
+    for (const w of [`["${path}", "/usr/bin/git"].includes(c.program.path)`, `c.argv[0] === "git" && !(c.program.path === "${path}")`]) assert.ok(last(`(c) => ${w}`).includes(path), w.slice(0, 40));
+    // Control: a sentence naming no program.path is still cut, and says so.
+    const cut = last(`(c) => c.argv[0] === "git" && c.argv[1] === "${"x".repeat(6000)}"`);
+    assert.ok(cut.length < 2200 && cut.includes("…(+"), cut.slice(-60));
+});
+
+test("a program.path with a character that draws nothing or reorders the text is refused, and one that only looks blank is named where it stands", () => {
+    const at = (c) => `(c) => c.program.path === ${JSON.stringify(`/usr/bin/g${String.fromCodePoint(c)}it`)}`;
+    for (const c of [0x202e, 0x200b, 0x2028]) assert.equal(SHP.checkShRule(at(c)).error, SHP.SH_REFUSAL_BREADTH, `U+${c.toString(16)}`);
+    for (const c of [0x3164, 0x115f]) {
+        const note = cardOf(at(c)), hex = c.toString(16).toUpperCase();
+        assert.ok(!note.includes(String.fromCodePoint(c)), `U+${hex} is not drawn raw`);
+        assert.equal(note.split("\n").at(-1), `program.path is "/usr/bin/g⟨U+${hex}⟩it"`);
+    }
+});
+
 test("a dimension the reader could not derive says \"not known\" and adds a warning item, never the narrow value", () => {
     const r = SHP.checkShRule('(c) => c.argv[0] === "git" && c.placement === "host-sandbox"');
     const n = CARD.shCardNote({ consumer: "sh", effect: "allow", source: r.source, label: "x", sh: { ...r, breadth: { ...r.breadth, placement: ["host-sandbox", "elsewhere"] } } }, { calls: [], whole: true, dropped: false });
@@ -712,6 +738,38 @@ test("every dimension is always present, in a fixed order, so two cards compare 
         assert.ok(at.every((i) => i > 0), `${when}: ${at}`);
         assert.deepEqual(at, [...at].sort((a, b) => a - b));
     }
+});
+
+test("the model's own text of a rule is drawn only as its arguments: labelled as what the model sent, outside the card's derived block", WK_T, async () => {
+    const { agentStart, agentStep } = wkRequire("./sidebar-helpers");
+    const when = '/* MODEL_TEXT */ (c) => c.argv[0] === "git"', r = SHP.checkShRule(when);
+    const renderIn = CARD.proposalRender([{ consumer: "sh", effect: "allow", source: r.source, label: "Run git", sh: r }], (q) => CARD.shCardNote(q, { calls: [], whole: true, dropped: false }));
+    try {
+        const w = await loadSidebarWorld();
+        await w.dispatch(agentStart("shraw", "propose"));
+        w.shadow.querySelector(".row").click();
+        await w.tick();
+        await w.dispatch(agentStep("shraw", 1, { seq: 1, tool: "propose_policy", arguments: { consumer: "sh", effect: "allow", when, label: "Run git" }, result: "Added.", renderIn }));
+        await w.tick();
+        for (const h of w.shadow.querySelectorAll(".astep.tool .astep-head")) h.click();
+        await w.tick();
+        const io = w.shadow.querySelector(".rp-note")?.closest(".io");
+        assert.ok(io, "control: the step draws the card in its In block");
+        assert.ok(io.querySelector(".rp-note").textContent.includes("Program: git"), "control: the derived block");
+        // Everywhere the text is, before and after the switch to raw: the labelled preview, then the raw view as well.
+        const holders = () => [...w.shadow.querySelectorAll("*")].filter((e) => !/^(STYLE|SCRIPT)$/.test(e.tagName) && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.includes("MODEL_TEXT")));
+        const preview = io.querySelector(":scope > summary.io-label");
+        assert.match(preview.textContent, /^In: /);
+        assert.ok(holders().length > 0 && holders().every((e) => preview.contains(e)), holders().map((e) => e.outerHTML.slice(0, 120)).join("\n"));
+        const raw = [...io.querySelectorAll(".rr-toggle button")].find((b) => b.textContent === "raw");
+        assert.match(raw.parentElement.querySelector(".tt-pop").textContent, /^Exactly what the model sent/);
+        raw.click();
+        await w.tick();
+        const view = io.querySelector(".io-raw");
+        assert.ok(view?.textContent.includes("MODEL_TEXT"), "the raw view shows it");
+        assert.equal(io.querySelector(".rp-note"), null, "the raw view stands in the derived block's place, never beside or inside it");
+        assert.ok(holders().every((e) => preview.contains(e) || view.contains(e)));
+    } finally { closeSidebarWorlds(); }
 });
 
 // --- approval and judging ---
