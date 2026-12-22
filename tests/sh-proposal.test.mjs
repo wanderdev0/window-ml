@@ -72,7 +72,7 @@ test("the tool the worker runs is built with the run's own shell flag, so what t
 const LIFT = await import("../src/readonly-exec/policy-lift.ts");
 const TREE = await import("../src/readonly-exec/policy-tree.ts");
 const SHP = await import("../src/sw/sh-proposal.ts");
-const { BREADTH_ATOM_CAP } = await import("../src/shell/sh-breadth.ts");
+const { BREADTH_ATOM_CAP, BREADTH_REACH_CAP, deriveBreadth } = await import("../src/shell/sh-breadth.ts");
 const SH_RULE = { consumer: "sh", effect: "allow", when: '(c) => c.argv[0] === "git"', label: "Run git" };
 const SHELL = { shell: true };
 
@@ -139,15 +139,14 @@ test("a tree past the atom cap is refused with refusal 2, byte-identical whateve
 });
 test("a rule naming an argument position or count past the reach cap is refused with refusal 2 at once, however large the number", () => {
     const at = (n) => [`(c) => c.argv[0] === "gh" && c.argv.length === ${n}`, `(c) => c.argv[0] === "gh" && c.argv[${n}] === "SECRET_X"`];
-    for (const when of at(24)) assert.ok("proposal" in PP.checkProposal({ ...SH_RULE, when }, SHELL), `control, at the cap: ${when}`);
+    for (const when of at(BREADTH_REACH_CAP)) assert.ok("proposal" in PP.checkProposal({ ...SH_RULE, when }, SHELL), `control, at the cap: ${when}`);
     // Smallest first: a derivation that walks every position fails here before it reaches the numbers it would hang on.
-    for (const n of [25, 1024, 1e9, Number.MAX_SAFE_INTEGER]) for (const when of at(n)) {
+    for (const n of [BREADTH_REACH_CAP + 1, 1024, 1e9, Number.MAX_SAFE_INTEGER]) for (const when of at(n)) {
         const r = PP.checkProposal({ ...SH_RULE, when }, SHELL);
         assert.equal(r.error, SHP.SH_REFUSAL_BREADTH, when);
         assert.deepEqual(r.log, { kind: "over-cap", detail: { atoms: 2 } });
     }
 });
-todo("a probe the tree admits that the derivation said it cannot admit refuses the proposal with refusal 2; the run log records derive-disagree with no argv, path or source");
 test("a tree that leaves the program open, or pins it to the empty string, is refused with refusal 3, byte-identical whatever the source", () => {
     for (const when of ["(c) => true", '(c) => c.argv[0] === ""', '(c) => c.argv[1] === "SECRET_SUB"', '(c) => c.argv[0] !== "rm"', '(c) => c.argv[0] === "git" || c.argv[1] === "log"']) {
         const r = PP.checkProposal({ ...SH_RULE, when }, SHELL);
@@ -183,15 +182,159 @@ test("a rule with an invisible, control or line-separator character in a constan
 
 // --- the probes ---
 
-todo("every probe is judged by the tree's evaluator and by the policy realm on the rendered predicate, and the two agree");
-todo("program probes: every other manifest program, a program no manifest knows with a random name, and the same name at a program.path outside the root and inside it");
-todo("flag probes: every flag, primary and subcommand of each admitted program at every admitted depth; a value flag gets a value, an attached one its --flag=value form too");
-todo("awk and sed, whose manifests are outside SHIPPED_MANIFESTS, get no probes");
-todo("path probes: a sibling at every component depth, an outside-root path, a secret path, a .. form that leaves the root, and an extra operand");
-todo("context probes: a sibling and an outside-root cwd, repoConfigRunsCode true and null, env.free false, an env.set name, and the other placement, mode and sandboxed values");
-todo("put probes (a new file, an existing file, a secret path, a nested rel) are admitted by no pinned tree");
-todo("probes carry no fixed marker: two draws share no random name");
-todo("the card for a proposal pinned to gh with any subcommand is built in under 1 s");
+const PROBES = await import("../src/sw/sh-probes.ts");
+const { SHIPPED_MANIFESTS } = await import("../src/shell/sh-call.ts");
+const { effectSet } = await import("../src/effects.ts");
+/** A rule as checkShRule has it when its probes are judged. */
+const ruleOf = (when) => {
+    const tree = LIFT.liftPolicy(when, "sh").tree;
+    return { tree, source: TREE.renderPredicate(tree, "sh"), breadth: deriveBreadth(tree, SHIPPED_MANIFESTS) };
+};
+const probesOf = (when) => { const r = ruleOf(when); return [...PROBES.shProbes(r.tree, r.breadth)]; };
+const holds = (tree, facts) => TREE.evalTree(tree, { ...facts, effects: effectSet(facts.effects) }, LIFT.CONSUMER_FIELDS.sh);
+const GIT = '(c) => c.argv[0] === "git"';
+/** Every flag, primary and subcommand of a manifest, as "under/token". */
+const tokens = (cmd, under = []) => [...Object.keys(cmd.flags ?? {}), ...Object.keys(cmd.primaries ?? {})].map((t) => [...under, t].join("/"))
+    .concat(Object.entries(cmd.subcommands ?? {}).flatMap(([n, c]) => [[...under, n].join("/"), ...tokens(c, [...under, n])]));
+
+test("a probe the tree admits that the derivation said it cannot admit refuses the proposal with refusal 2; the run log records derive-disagree with no argv, path or source", () => {
+    const good = ruleOf(GIT);
+    assert.equal(SHP.probeShRule(good, "allow"), undefined, "control: the true derivation agrees");
+    // Each dimension of the derivation, narrowed as a defect in it would be, is found by a probe of the kind that varies it.
+    const b = good.breadth;
+    const defects = [
+        [{ paths: { ...b.paths, outsideRoot: false } }, ["path", "flag"]],
+        [{ paths: { ...b.paths, secret: false } }, ["path"]],
+        [{ paths: { some: false, outsideRoot: false, secret: false } }, ["path", "flag"]],
+        [{ cwd: { ...b.cwd, outsideRoot: false } }, ["context"]],
+        [{ cwd: { ...b.cwd, path: { values: ["/w"], prefixes: [], other: false } } }, ["flag", "path", "context"]],
+        [{ repoConfigRunsCode: [false, null] }, ["context"]],
+        [{ repoConfigRunsCode: [true, false] }, ["context"]],
+        [{ placement: ["host-sandbox", "container"] }, ["context"]],
+        [{ mode: ["host"] }, ["context"]],
+        [{ argCount: { values: [1, 2, 3], more: false } }, ["flag", "path"]],
+        [{ programPath: { values: [], prefixes: ["/usr/bin/"], other: false } }, ["program"]],
+        ...b.warnings.filter((w) => w.kind === "runner" || w.kind === "writes" || w.kind === "network" || w.kind === "path-flag").map((w) => [{ warnings: b.warnings.filter((x) => x !== w) }, ["flag"]]),
+    ];
+    assert.ok(defects.length > 30, `control: every one of git's flag warnings is dropped in turn (${defects.length})`);
+    for (const [change, kinds] of defects) {
+        const r = SHP.probeShRule({ ...good, breadth: { ...b, ...change } }, "allow");
+        assert.equal(r?.error, SHP.SH_REFUSAL_BREADTH, JSON.stringify(change).slice(0, 200));
+        assert.equal(r.log.kind, "derive-disagree");
+        assert.deepEqual(Object.keys(r.log.detail).sort(), ["atoms", "probe"]);
+        assert.equal(r.log.detail.atoms, 1);
+        assert.ok(kinds.includes(r.log.detail.probe), `${r.log.detail.probe}, not ${kinds}`);
+    }
+    // One argument the rule names, narrowed.
+    const two = ruleOf('(c) => c.argv[0] === "git" && ["log", "show"].includes(c.argv[1])');
+    assert.equal(SHP.probeShRule(two, "allow"), undefined);
+    const narrowed = { ...two.breadth, args: [{ index: 1, admitted: { values: ["log"], prefixes: [], other: false } }] };
+    assert.equal(SHP.probeShRule({ ...two, breadth: narrowed }, "allow")?.log.kind, "derive-disagree");
+});
+test("every probe is judged by the tree's evaluator and by the policy realm on the rendered predicate, and the two agree", () => {
+    const shapes = [GIT, '(c) => c.argv[0] === "git" && c.argv[1] === "log" && c.paths.every((p) => p.inRoot && !p.secret)', '(c) => c.argv[0] === "gh" && !c.effects.has("write") && !c.effects.unknown',
+        '(c) => c.argv[0] === "git" && c.cwd.inRoot && c.repoConfigRunsCode === false', '(c) => c.argv[0] === "cat" && c.paths.some((p) => p.path.startsWith("/w/src/"))',
+        '(c) => c.program.path === "/usr/bin/git" && c.argv[1] === "status"', '(c) => c.argv[0] === "rg" && !(c.argv[1] === "--pre") && c.argv.length === 3', '(c) => c.argv[0] === "nosuchprogram"'];
+    for (const when of shapes) for (const effect of ["allow", "deny", "ask"]) {
+        const r = ruleOf(when);
+        assert.equal(PROBES.judgeProbes(r.tree, r.source, effect, r.breadth), undefined, `${effect} ${when}`);
+        assert.ok([...PROBES.shProbes(r.tree, r.breadth)].some((p) => holds(r.tree, p.facts)), `${when}: some probe is admitted, so the derivation is tested`);
+    }
+    // A stored source that says more, or less, than the tree is found.
+    const r = ruleOf('(c) => c.argv[0] === "git" && c.cwd.inRoot');
+    for (const source of [GIT, '(c) => c.argv[0] === "git" && c.cwd.inRoot && c.placement === "container"'])
+        assert.ok("disagree" in PROBES.judgeProbes(r.tree, source, "allow", r.breadth), source);
+});
+test("program probes: every other manifest program, a program no manifest knows with a random name, and the same name at a program.path outside the root and inside it", () => {
+    const ps = probesOf(GIT).filter((p) => p.kind === "program").map((p) => p.facts);
+    const names = ps.map((f) => f.argv[0]);
+    for (const p of Object.keys(SHIPPED_MANIFESTS)) assert.ok(names.includes(p), p);
+    assert.equal(names.filter((n) => !(n in SHIPPED_MANIFESTS)).length, 1, "one unknown name");
+    const same = ps.filter((f) => f.argv[0] === "git");
+    assert.deepEqual(same.map((f) => f.program.inRoot).sort(), [false, true]);
+    assert.ok(same.every((f) => f.program.path.endsWith("/git") && f.program.path !== "/usr/bin/git"));
+});
+test("flag probes: every flag, primary and subcommand of each admitted program at every admitted depth, each carrying it, with a value when it takes one", () => {
+    for (const program of ["git", "gh", "find", "rg"]) {
+        const ps = probesOf(`(c) => c.argv[0] === "${program}"`).filter((p) => p.kind === "flag");
+        const want = tokens(SHIPPED_MANIFESTS[program].command);
+        assert.equal(ps.length, want.length, `${program}: one probe a token`);
+        const flags = new Set(ps.filter((p) => p.flag).map((p) => [...p.flag.under, p.flag.flag].join("/")));
+        const subs = new Set(ps.filter((p) => !p.flag).map((p) => p.facts.argv.slice(1).join("/")));
+        for (const t of want) assert.ok(flags.has(t) || subs.has(t), `${program} ${t}`);
+        for (const p of ps.filter((p) => p.flag)) {
+            const i = p.facts.argv.findIndex((a, k) => k > p.flag.under.length && a.startsWith(p.flag.flag));
+            assert.ok(i > 0, `${program} ${p.flag.flag} is in ${JSON.stringify(p.facts.argv)}`);
+            if (p.flag.spec.value) assert.ok(p.facts.argv[i] !== p.flag.flag || p.facts.argv.length > i + 1, `${program} ${p.flag.flag} has a value`);
+        }
+    }
+    // A rule only the attached form meets is tried in that form.
+    const at = probesOf('(c) => c.argv[0] === "git" && c.argv[1] === "log" && c.argv[2].startsWith("--format=")');
+    assert.ok(at.some((p) => p.kind === "flag" && p.flag?.flag === "--format" && /^--format=./.test(p.facts.argv[2])));
+});
+test("awk and sed, whose manifests are outside SHIPPED_MANIFESTS, get no flag probes", () => {
+    for (const p of ["awk", "sed"]) {
+        assert.ok(!(p in SHIPPED_MANIFESTS), "control");
+        assert.equal(probesOf(`(c) => c.argv[0] === "${p}"`).filter((x) => x.kind === "flag").length, 0);
+    }
+});
+test("path probes: a sibling at every component depth, an outside-root path, a secret path, a .. form that leaves the root, and an extra operand", () => {
+    const ps = probesOf('(c) => c.argv[0] === "cat" && c.paths.some((p) => p.path === "/w/src/a/b.ts")').filter((p) => p.kind === "path").map((p) => p.facts);
+    const paths = ps.flatMap((f) => f.paths);
+    for (const re of [/^\/w\/src\/a\/[^/]+$/, /^\/w\/src\/[^/]+$/, /^\/w\/[^/]+$/, /^\/[^/]+$/]) assert.ok(paths.some((p) => re.test(p.path) && p.path !== "/w/src/a/b.ts"), String(re));
+    assert.ok(paths.some((p) => !p.inRoot && !p.given.startsWith("..")), "outside");
+    assert.ok(paths.some((p) => p.secret && p.path.endsWith("/.env")), "secret");
+    assert.ok(paths.some((p) => p.given.startsWith("../") && !p.inRoot), "left through ..");
+    const git = probesOf(GIT).filter((p) => p.kind === "path").map((p) => p.facts);
+    assert.ok(git.some((f) => f.argv.length === 2 && f.paths.length === 0), "an extra operand");
+});
+test("context probes: a sibling and an outside-root cwd, repoConfigRunsCode true and null, env.free false, an env.set name, and the other placement, mode and sandboxed values", () => {
+    const ps = probesOf(GIT).filter((p) => p.kind === "context").map((p) => p.facts);
+    const [base] = ps;
+    const dir = (p) => p.split("/").slice(0, -1).join("/");
+    assert.ok(ps.some((f) => f.cwd.path !== base.cwd.path && dir(f.cwd.path) === dir(base.cwd.path)), "sibling cwd");
+    assert.ok(ps.some((f) => !f.cwd.inRoot && dir(f.cwd.path) !== dir(base.cwd.path)), "outside cwd");
+    for (const v of [true, false, null]) assert.ok(ps.some((f) => f.repoConfigRunsCode === v), `repoConfigRunsCode ${v}`);
+    assert.ok(ps.some((f) => f.env.free === false) && ps.some((f) => f.env.free && f.env.set.length === 1));
+    for (const v of ["host-sandbox", "host-plain", "container"]) assert.ok(ps.some((f) => f.placement === v), v);
+    for (const v of ["host", "container"]) assert.ok(ps.some((f) => f.mode === v), v);
+    for (const v of [true, false]) assert.ok(ps.some((f) => f.sandboxed === v), `sandboxed ${v}`);
+    assert.ok(ps.some((f) => f.program.version === null) && ps.some((f) => f.program.version !== null), "the version read and not read");
+});
+test("put probes (a new file, an existing file, a secret path, a nested rel) are admitted by no pinned tree, and one that is counts as a disagreement", () => {
+    for (const when of [GIT, '(c) => c.program.path === "/usr/bin/git"', '(c) => ["git", "rm"].includes(c.argv[0]) && !c.effects.unknown', '(c) => c.argv[0] === "git" || c.program.path === "/bin/cp"']) {
+        const r = ruleOf(when), puts = [...PROBES.shProbes(r.tree, r.breadth)].filter((p) => p.kind === "put");
+        assert.equal(puts.length, 4);
+        for (const p of puts) assert.equal(holds(r.tree, p.facts), false, when);
+    }
+    const put = probesOf(GIT).filter((p) => p.kind === "put").map((p) => p.facts.put);
+    assert.deepEqual(put.map((p) => [p.exists, p.rel === ".env", p.rel.includes("/")]), [[false, false, false], [true, false, false], [false, true, false], [false, false, true]]);
+    // An open tree, which the pin refuses before this, would be caught here too.
+    const open = LIFT.liftPolicy("(c) => c.cwd.inRoot", "sh").tree;
+    const wide = deriveBreadth(open, SHIPPED_MANIFESTS);
+    assert.deepEqual(PROBES.judgeProbes(open, TREE.renderPredicate(open, "sh"), "allow", wide), { disagree: "put" });
+});
+test("probes carry no fixed marker: two draws share no random name", () => {
+    const names = () => new Set(probesOf(GIT).flatMap((p) => [p.facts.cwd.path, ...(p.kind === "program" && !(p.facts.argv[0] in SHIPPED_MANIFESTS) ? [p.facts.argv[0]] : []), ...p.facts.paths.map((x) => x.path)]));
+    const a = names(), b = names();
+    assert.ok(a.size > 10, "control: names were drawn");
+    assert.deepEqual([...a].filter((n) => b.has(n)), []);
+});
+test("a rule's probes are counted, not sampled: past the cap it is refused as over-cap, and the shipped programs each fit", () => {
+    for (const p of Object.keys(SHIPPED_MANIFESTS)) assert.ok(probesOf(`(c) => c.argv[0] === "${p}"`).length <= PROBES.SH_PROBE_CAP, p);
+    const many = `(c) => [${Array.from({ length: 700 }, (_, i) => `"SECRET_P${i}"`).join(",")}].includes(c.argv[0])`;
+    const r = PP.checkProposal({ ...SH_RULE, when: many }, SHELL);
+    assert.deepEqual(r, { error: SHP.SH_REFUSAL_BREADTH, log: { kind: "over-cap", detail: { atoms: 1 } } });
+});
+test("a rule pinned to gh with any subcommand is checked in under 1 s, and so is one written so that no flag of it is ever admitted", () => {
+    for (const when of ['(c) => c.argv[0] === "gh"', '(c) => c.argv[0] === "gh" && c.argv.length === 24 && c.argv.every((x) => !(/^-/.test(x)))']) {
+        const t0 = performance.now();
+        assert.ok("proposal" in PP.checkProposal({ ...SH_RULE, when }, SHELL), when);
+        const took = performance.now() - t0;
+        assert.ok(took < 1000, `${Math.round(took)} ms: ${when}`);
+    }
+});
+
 
 // --- the run's sh calls ---
 
