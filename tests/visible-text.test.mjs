@@ -1,0 +1,250 @@
+// visible-text.test.mjs — argument keys and values on an approval surface show control and direction characters visibly (src/agent/security.ts, src/sidebar/visible-text.tsx): the args tree, the one-line previews, the page card's arguments, a site's quoted words, and the warning. Every row reads the drawn text.
+import { test, before, after } from "node:test";
+import assert from "node:assert";
+import { JSDOM } from "jsdom";
+import { createRequire } from "node:module";
+const require_ = createRequire(import.meta.url);
+
+let h, render, sec, doc, win, D, ApprovalBody, PageAskFacts, SiteQuote, SiteWaitPrompt, JsonNode, site;
+
+before(async () => {
+    const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true });
+    globalThis.window = dom.window;
+    globalThis.document = dom.window.document;
+    globalThis.Node = dom.window.Node;
+    globalThis.NodeFilter = dom.window.NodeFilter;
+    globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+    doc = dom.window.document;
+    win = dom.window;
+    ({ h, render } = require_("preact"));
+    sec = await import("../src/agent/security.ts");
+    site = await import("../src/site-requests.ts");
+    D = await import("../src/sidebar/transcript/agent-detail.tsx");
+    ({ JsonNode } = await import("../src/sidebar/transcript/json-tree.tsx"));
+    ({ ApprovalBody } = await import("../src/sidebar/card/card-approval.tsx"));
+    ({ PageAskFacts } = await import("../src/sidebar/transcript/page-ask-card.tsx"));
+    ({ SiteQuote, SiteWaitPrompt } = await import("../src/sidebar/card/card-start.tsx"));
+});
+after(() => { render(null, doc.getElementById("root")); });
+
+/** Draws one node and gives the root to `body`. */
+function drawn(node, body) {
+    const root = doc.getElementById("root");
+    try { render(null, root); render(node, root); return body(root); } finally { render(null, root); }
+}
+const hex = (c) => c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
+const mark = (c) => `⟨U+${hex(c)}⟩`;
+/** The class by its range edges, then one of each kind the helper had before: format, zero-width, tag, default-ignorable, private use. */
+const EDGES = ["\u0000", "\u0008", "\u000b", "\u000d", "\u001f", "\u007f", "\u0080", "\u009f", "\u2028", "\u2029"];
+const KINDS = ["\u202e", "\u2066", "\u200b", "\ufeff", "\u00ad", "\ufe0f", "\u3164", "\ue000", "\u{e0041}"];
+const CLASS = [...EDGES, ...KINDS];
+/** Just outside each edge: drawn as they are. */
+const OUTSIDE = [" ", "~", "\u00a0", "\u2027", "\u2030", "é", "文", "🙂"];
+/** A character inside JSON text: what JSON.stringify writes for one it escapes, else `\\uXXXX` for each UTF-16 unit. */
+const inJson = (c) => { const j = JSON.stringify(c).slice(1, -1); return j === c ? c.split("").map((u) => `\\u${u.charCodeAt(0).toString(16).padStart(4, "0")}`).join("") : j; };
+const rawIn = (text) => CLASS.filter((c) => text.includes(c)).map(hex);
+
+// --- the helper: the class, and its one-line form ---
+
+test("visibleControls marks every character of the class, by its edges, and nothing beside them", () => {
+    for (const c of CLASS) assert.equal(sec.visibleControls(`a${c}b`), `a${mark(c)}b`, hex(c));
+    for (const c of OUTSIDE) assert.equal(sec.visibleControls(`a${c}b`), `a${c}b`, hex(c));
+    assert.equal(sec.visibleControls("a\n\tb"), "a\n\tb", "a line feed and a tab stay on a surface of several lines");
+});
+
+test("visibleControlsLine marks the line feed and the tab too", () => {
+    for (const c of ["\n", "\t", ...CLASS]) assert.equal(sec.visibleControlsLine(`a${c}b`), `a${mark(c)}b`, hex(c));
+    for (const c of OUTSIDE) assert.equal(sec.visibleControlsLine(`a${c}b`), `a${c}b`, hex(c));
+});
+
+test("inside JSON the class is written as escapes, which parse to the same value; the two forms cover the same characters", () => {
+    for (const c of CLASS) {
+        const text = sec.visibleEscapes(JSON.stringify({ [`x${c}y`]: `p${c}q` }));
+        assert.ok(text.includes(`x${inJson(c)}y`), hex(c));
+        assert.deepEqual(JSON.parse(text), { [`x${c}y`]: `p${c}q` }, hex(c));
+    }
+    const differ = [];
+    for (let n = 0; n <= 0x10ffff; n++) {
+        if (n >= 0xd800 && n <= 0xdfff) continue;
+        const c = String.fromCodePoint(n);
+        if ((sec.visibleControls(c) !== c) !== (sec.visibleEscapes(c) !== c)) differ.push(hex(c));
+    }
+    assert.deepEqual(differ, []);
+});
+
+// --- the args tree, at every depth ---
+
+const TREE_PLACES = [
+    ["a top-level key", (s) => ({ [s]: 1 })],
+    ["a top-level string value", (s) => ({ k: s })],
+    ["a nested key", (s) => ({ a: { b: { [s]: 1 } } })],
+    ["a nested string value", (s) => ({ a: { b: { c: s } } })],
+    ["a key in a list element", (s) => ({ list: [{ [s]: 1 }] })],
+    ["a string in a list", (s) => ({ list: [[s]] })],
+];
+for (const [place, build] of TREE_PLACES) {
+    test(`the args tree shows the class in ${place}`, () => {
+        for (const c of ["\n", "\t", ...CLASS]) drawn(h(D.RawArgs, { args: build(`x${c}y`) }), (root) => {
+            const tree = root.querySelector(".jt-args").textContent;
+            assert.ok(tree.includes(`x${inJson(c)}y`), `${hex(c)} in ${JSON.stringify(tree)}`);
+            assert.deepEqual(rawIn(tree), [], hex(c));
+        });
+    });
+}
+
+test("a key the schema describes, and one it does not name, show the class", () => {
+    const schema = { properties: { "x\u202ey": { description: "a field" } } };
+    drawn(h(D.RawArgs, { args: { "x\u202ey": 1, "p\u200bq": 2 }, schema }), (root) => {
+        assert.match(root.querySelector(".jt-key-doc .jt-key-name").textContent, /^x\\u202ey$/);
+        assert.match(root.querySelector(".jt-key-unknown .jt-key-text").textContent, /^"p\\u200bq"$/);
+    });
+});
+
+test("two keys that differ only in a character of the class draw as two different keys", () => {
+    drawn(h(D.RawArgs, { args: { ab: 1, "a\u200bb": 2, "a\u202eb": 3 } }), (root) => {
+        const keys = [...root.querySelectorAll(".jt-key-text")].map((k) => k.textContent);
+        assert.deepEqual(keys, ['"ab"', '"a\\u200bb"', '"a\\u202eb"']);
+    });
+});
+
+test("a marker is its own element, and the same text typed in an argument is not", () => {
+    drawn(h(D.RawArgs, { args: { real: "a\u202eb", typed: "a\\u202eb" } }), (root) => {
+        const [real, typed] = root.querySelectorAll(".jt-val");
+        assert.deepEqual([...real.querySelectorAll(".ctl-mark")].map((m) => m.textContent), ["\\u202e"]);
+        assert.ok(typed.textContent.startsWith('"a\\\\u202eb"'), "a typed backslash is doubled");
+        assert.equal(typed.querySelector(".ctl-mark"), null);
+    });
+});
+
+test("a collapsed object's preview shows the class in the keys it names", () => {
+    drawn(h(JsonNode, { v: { "x\u202ey\nz\u2028": 1 }, defaultOpen: false, visible: true }), (root) => {
+        const p = root.querySelector(".jt-preview").textContent;
+        assert.equal(p, "{ x\\u202ey\\nz\\u2028 }");
+    });
+});
+
+test("a tree that is not a call's arguments keeps its text as it was", () => {
+    drawn(h(JsonNode, { v: { k: "a\u200bb" }, defaultOpen: true }), (root) => {
+        assert.ok(root.textContent.includes("a\u200bb"));
+        assert.equal(root.querySelector(".ctl-mark"), null);
+    });
+});
+
+test("arguments that are not an object show the class in the text view", () => {
+    drawn(h(D.RawArgs, { args: "x\u202ey\u0085z\r\nnext" }), (root) => {
+        const text = root.querySelector(".jt-args").textContent;
+        assert.ok(text.includes("x⟨U+202E⟩y⟨U+0085⟩z⟨U+000D⟩\nnext"), JSON.stringify(text));
+        assert.deepEqual(rawIn(text), []);
+    });
+});
+
+// --- the one-line previews ---
+
+const step = (args, over = {}) => ({ step: 1, seq: 1, tool: "send_note", pending: true, awaitingApproval: true, arguments: args, ...over });
+
+test("the In cell's one-line preview shows the class, the characters a whitespace collapse would take included", () => {
+    for (const c of ["\ufeff", "\u2028", "\u2029", ...CLASS]) for (const args of [{ [`x${c}y`]: 1 }, { k: `x${c}y` }, { l: [{ [`x${c}y`]: 1 }] }])
+        drawn(h(D.ToolStep, { st: step(args), hash: "aaaa1111" }), (root) => {
+            const text = root.querySelector(".io-preview").textContent;
+            assert.ok(text.includes(`x${inJson(c)}y`), `${hex(c)} in ${JSON.stringify(text)}`);
+            assert.deepEqual(rawIn(text), [], hex(c));
+        });
+});
+
+test("the off-mode card's inline JSON shows the class in keys and values", () => {
+    for (const c of CLASS) for (const args of [{ [`x${c}y`]: 1 }, { k: `x${c}y` }, { l: [{ [`x${c}y`]: 1 }] }])
+        drawn(h(ApprovalBody, { st: step(args), hash: "aaaa1111", goal: "" }), (root) => {
+            const text = root.querySelector(".action-body").textContent;
+            assert.ok(text.includes(`x${inJson(c)}y`), `${hex(c)} in ${JSON.stringify(text)}`);
+            assert.deepEqual(rawIn(text), [], hex(c));
+        });
+});
+
+// --- the sentence of an approval ---
+
+test("the approval sentence shows the class in every part of it, and its link keeps the exact address", () => {
+    for (const c of CLASS) {
+        const x = `x${c}y`, shown = `x${mark(c)}y`;
+        const act = (over, args = {}, tool = "click") => step(args, { tool, renderIn: { type: "action", verb: "Click", kind: "button", target: "Buy", ...over } });
+        for (const [st, where] of [
+            [act({ target: x }), "target"], [act({ kind: x }), "kind"], [act({ note: x }), "note"], [act({ verb: "Type", input: x }, { text: x }, "type"), "input"],
+            [act({ asYou: x }), "asYou"], [act({ verb: "fetch", target: `https://a.example/${x}` }, {}, "fetch_url"), "link"],
+        ]) drawn(h(ApprovalBody, { st, hash: "aaaa1111", goal: "" }), (root) => {
+            const line = root.querySelector(".action-sentence");
+            assert.ok(line.textContent.includes(shown), `${where}, ${hex(c)} in ${JSON.stringify(line.textContent)}`);
+            assert.deepEqual(rawIn(line.textContent), [], `${where}, ${hex(c)}`);
+            assert.ok(line.querySelector(".ctl-mark"), where);
+            if (where === "link") assert.equal(line.querySelector("a").getAttribute("href"), `https://a.example/${x}`);
+        });
+        drawn(h(ApprovalBody, { st: act({ crossOrigin: x, offMachine: x }), hash: "aaaa1111", goal: "" }), (root) => {
+            const hosts = [...root.querySelectorAll(".xorigin-host")].map((e) => e.textContent);
+            assert.deepEqual(hosts, [shown, shown], hex(c));
+        });
+    }
+});
+
+test("typed text in the sentence shows its line feeds and tabs, and a typed marker is not an element", () => {
+    drawn(h(ApprovalBody, { st: step({ text: "a\n\tb ⟨U+202E⟩" }, { tool: "type" }), hash: "aaaa1111", goal: "" }), (root) => {
+        const b = root.querySelector(".action-target");
+        assert.equal(b.textContent, "a⟨U+000A⟩⟨U+0009⟩b ⟨U+202E⟩");
+        assert.equal(b.querySelectorAll(".ctl-mark").length, 2);
+    });
+});
+
+// --- the page card's arguments ---
+
+const pageAsk = (args) => ({ id: "a0123456789abcdef01234567", kind: "page", state: "pending", raisedAt: 0, facts: { origin: "https://shop.example", tool: "add_item", builtinName: false, args, secrets: [] } });
+
+test("the page card's arguments show the class in keys and values, at every depth", () => {
+    for (const [place, build] of TREE_PLACES) for (const c of CLASS)
+        drawn(h(PageAskFacts, { a: pageAsk(build(`x${c}y`)) }), (root) => {
+            const text = root.querySelector(".page-ask-args code").textContent;
+            assert.ok(text.includes(`x${inJson(c)}y`), `${place}, ${hex(c)} in ${JSON.stringify(text)}`);
+            assert.deepEqual(rawIn(text), [], `${place}, ${hex(c)}`);
+        });
+});
+
+test("the page card's cut arguments show the class in the cut view and in the whole", () => {
+    drawn(h(PageAskFacts, { a: pageAsk({ first: "x\u202ey", long: "z".repeat(7000), last: "p\u200bq" }) }), (root) => {
+        const [cut, whole] = [...root.querySelectorAll(".page-ask-args code")].map((e) => e.textContent);
+        assert.ok(cut.includes("x\\u202ey"));
+        assert.ok(whole.includes("x\\u202ey") && whole.includes("p\\u200bq"));
+        assert.deepEqual([rawIn(cut), rawIn(whole)], [[], []]);
+    });
+});
+
+test("the page card's string arguments keep their lines, and a typed marker is not an element", () => {
+    drawn(h(PageAskFacts, { a: pageAsk("one\u202e\r\n\ttwo ⟨U+202E⟩ <b>") }), (root) => {
+        const code = root.querySelector(".page-ask-args code");
+        assert.ok(code.textContent.includes("one⟨U+202E⟩⟨U+000D⟩") && code.textContent.includes("\ttwo ⟨U+202E⟩ <b>"), JSON.stringify(code.textContent));
+        assert.deepEqual([...code.querySelectorAll(".ctl-mark")].map((m) => m.textContent), ["⟨U+202E⟩", "⟨U+000D⟩"]);
+    });
+});
+
+// --- a site's quoted words ---
+
+test("a site's quote and its waiting prompt show the class and keep their lines", () => {
+    for (const c of CLASS) {
+        drawn(h(SiteQuote, { label: "The task", text: `a${c}b\n\tc` }), (root) => assert.equal(root.querySelector(".start-quote").textContent, `a${mark(c)}b\n\tc`, hex(c)));
+        drawn(h(SiteWaitPrompt, { s: { siteWait: { prompt: `a${c}b\n\tc`, site: "https://forum.example", ts: 0 } } }), (root) => assert.equal(root.querySelector(".start-quote").textContent, `a${mark(c)}b\n\tc`, hex(c)));
+    }
+});
+
+test("a site's reason for asking is held with the class shown", () => {
+    const reasonOf = (reason) => site.askAccess({ v: site.REQUESTS_SCHEMA, entries: [] }, { always: [], session: [], denied: [], agents: {}, selfApprove: [] }, { reason },
+        { origin: "https://a.example", domain: "a.example", gesture: true, sitesMayAsk: true, openedByAgent: false, now: 1_000_000 }).created.reason;
+    for (const c of CLASS) assert.equal(reasonOf(`a${c}b`), `a${mark(c)}b`, hex(c));
+});
+
+// --- the warning reads keys and nested values ---
+
+test("the warning covers the class in keys and values at every depth, and counts each once", () => {
+    for (const [place, build] of TREE_PLACES) for (const c of CLASS)
+        assert.match(sec.suspiciousArgsWarning(build(`x${c}y`)), /^⚠ WARNING: 1 hidden\/suspicious character/, `${place}, ${hex(c)}`);
+    assert.match(sec.suspiciousArgsWarning({ "a\u202e": { "b\u200b": ["\u0085"] } }), /WARNING: 3 .*RIGHT-TO-LEFT OVERRIDE, ZERO WIDTH SPACE, CONTROL CHARACTER/);
+});
+
+test("clean arguments, and arguments that hold themselves, draw no warning", () => {
+    const loop = { a: 1 }; loop.self = loop;
+    for (const args of [null, undefined, {}, { k: "plain\n\ttext é 文" , n: [1, true, null] }, loop]) assert.equal(sec.suspiciousArgsWarning(args), "");
+});
