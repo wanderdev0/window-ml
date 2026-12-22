@@ -180,7 +180,14 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
         }, set() { return false; } });
     }, set() { return false; } }) : undefined;
     const __view = __B.members.includes("view") && __chanAsk ? Object.freeze({
-        compile(template, data) { return __chanAsk({ op: "view", call: "compile", args: [template, __handleOf(data)] }); },
+        // The name is read off its own data field once, as a handle's token is, so a getter never runs; only text crosses, and
+        // whole: a cut here would hide a registered value from the worker's scrub of the name as written.
+        compile(template, data, opts) {
+            const d = opts !== null && typeof opts === "object" ? Object.getOwnPropertyDescriptor(opts, "name") : undefined;
+            const n = d && ("value" in d ? d.value : false);
+            const name = n === undefined || n === null ? [] : [typeof n === "string" ? n : typeof n === "number" ? String(n) : false];
+            return __chanAsk({ op: "view", call: "compile", args: [template, __handleOf(data), ...name] });
+        },
     }) : undefined;
     const __t0 = {
         dereference(ref, opts) {

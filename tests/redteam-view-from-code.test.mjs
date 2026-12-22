@@ -293,21 +293,31 @@ test("HALTING: views and pipes share the pointer reads' budget; a flood of one s
 
 test("RED TEAM: a template over 64 KiB, a handle over 256 and every other shape are refused before the compile is called; the caps themselves pass", async () => {
     const seen = [];
-    const serve = serverWith(async (t, h) => { seen.push([t, h]); return { ok: {} }; });
+    const serve = serverWith(async (t, h, n) => { seen.push([t, h, n]); return { ok: {} }; });
     const big = "x".repeat(ISO_VIEW_TEMPLATE_MAX + 1);
     const longHandle = "y".repeat(ISO_VIEW_HANDLE_MAX + 1);
     assert.deepEqual(await serve({ op: "view", call: "compile", args: [big, "@tool:a1b2c3d"] }), { error: ISO_REFUSED.viewSize });
     assert.deepEqual(await serve({ op: "view", call: "compile", args: [TPL, longHandle] }), { error: ISO_REFUSED.viewHandle });
     assert.deepEqual(await serve({ op: "view", call: "compile", args: [TPL, 7] }), { error: ISO_REFUSED.viewHandle });
-    for (const [call, args] of [["run", [TPL, "@tool:a1b2c3d"]], ["compile", [TPL]], ["compile", [7, "@tool:a1b2c3d"]], ["compile", [TPL, "@tool:a1b2c3d", "x"]], [null, [TPL, "@tool:a1b2c3d"]]])
-        assert.deepEqual(await serve({ op: "view", call, args }), { error: ISO_REFUSED.malformed }, JSON.stringify([call, args]));
+    // The optional third argument is the name as written: a string or false. Anything else, a fourth argument, or a
+    // name longer than the channel's cap is refused before the compile is called.
+    for (const [call, args] of [
+        ["run", [TPL, "@tool:a1b2c3d"]], ["compile", [TPL]], ["compile", [7, "@tool:a1b2c3d"]], [null, [TPL, "@tool:a1b2c3d"]],
+        ["compile", [TPL, "@tool:a1b2c3d", 7]], ["compile", [TPL, "@tool:a1b2c3d", null]], ["compile", [TPL, "@tool:a1b2c3d", {}]],
+        ["compile", [TPL, "@tool:a1b2c3d", ["x"]]], ["compile", [TPL, "@tool:a1b2c3d", "x", "y"]],
+        ["compile", [TPL, "@tool:a1b2c3d", big]],
+    ]) assert.deepEqual(await serve({ op: "view", call, args }), { error: ISO_REFUSED.malformed }, JSON.stringify([call, args]));
     for (const req of [null, {}, { op: "view" }, { op: "view", call: "compile", args: "x" }])
         assert.deepEqual(await serve(req), { error: ISO_REFUSED.malformed }, JSON.stringify(req));
     assert.deepEqual(await serve({ op: "view", call: "compile", args: ["x".repeat(ISO_VIEW_TEMPLATE_MAX), "z".repeat(ISO_VIEW_HANDLE_MAX)] }), { ok: {} });
     assert.deepEqual(await serve({ op: "view", call: "compile", args: [TPL, "@tool:a1b2c3d"], extra: 1 }), { ok: {} }, "an extra field on a well-formed request does not change what is read");
-    assert.equal(seen.length, 2, `only the two well-formed requests should have reached the compile: ${JSON.stringify(seen.map(([t]) => t.length))}`);
+    assert.deepEqual(await serve({ op: "view", call: "compile", args: [TPL, "@tool:a1b2c3d", "x"] }), { ok: {} }, "a name string is passed through");
+    assert.deepEqual(await serve({ op: "view", call: "compile", args: [TPL, "@tool:a1b2c3d", false] }), { ok: {} }, "false is passed through");
+    assert.deepEqual(await serve({ op: "view", call: "compile", args: [TPL, "@tool:a1b2c3d", "n".repeat(ISO_VIEW_TEMPLATE_MAX)] }), { ok: {} }, "a name at the channel's cap is passed through whole");
+    assert.equal(seen.length, 5, `only the five well-formed requests should have reached the compile: ${JSON.stringify(seen.map(([t]) => t.length))}`);
     assert.equal(seen[0][0].length, ISO_VIEW_TEMPLATE_MAX);
     assert.equal(seen[0][1].length, ISO_VIEW_HANDLE_MAX);
+    assert.deepEqual(seen.map(([, , n]) => n), [undefined, undefined, "x", false, "n".repeat(ISO_VIEW_TEMPLATE_MAX)], "the name reaches the compile as written, and a request without one passes two arguments");
 });
 
 test("RED TEAM: without deps.view the op is refused with its own sentence and a compile that throws answers its message, not a stack", async () => {

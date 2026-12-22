@@ -14,7 +14,8 @@
 
 /** One piece of a split answer: literal markdown, or a resolved-later token reference. `embed` = image form
  *  (`![…]`, expand in place); else the link form (`[…]`, a clickable jump to the output). */
-import { TOKEN_HEX_SRC, TOOL_NAME_SRC, isTokenShape, isTokenValid } from "./token-id";
+import { TOKEN_HEX_SRC, TOOL_NAME_SRC, isTokenShape } from "./token-id";
+import { isViewRef, VIEW_REF_SRC } from "../view/view-name";
 
 export type AnswerSegment =
     | { kind: "prose"; text: string }
@@ -33,13 +34,14 @@ export type AnswerSegment =
 // The BARE view form `![caption](@view:<id>)` (group 7) names a compiled view alone: the surface finds the view's record
 // in this run and draws it over the output the record names (a segment with `bare`, and no `id` of its own). Only as
 // an embed, with a well-formed id and nothing after it; the link form, a pipe or a slot stays prose.
-const tokenLinkRe = (): RegExp => new RegExp(`(!?)\\[([^\\]]*)\\]\\((?:@tool:(${TOKEN_HEX_SRC}|${TOOL_NAME_SRC})(?::(in|out))?(?:\\s*\\|\\s*(?:view:(${TOKEN_HEX_SRC})|([a-z][a-z0-9]*)))?|@view:(${TOKEN_HEX_SRC}))\\)`, "g");
+// In both forms the view may be written by its NAME instead (view-name.ts); what has an id's form is an id.
+const tokenLinkRe = (): RegExp => new RegExp(`(!?)\\[([^\\]]*)\\]\\((?:@tool:(${TOKEN_HEX_SRC}|${TOOL_NAME_SRC})(?::(in|out))?(?:\\s*\\|\\s*(?:view:(${VIEW_REF_SRC})|([a-z][a-z0-9]*)))?|@view:(${VIEW_REF_SRC}))\\)`, "g");
 const isHex6 = (s: string): boolean => isTokenShape(s);
 /** Whether a match wrote `| view:` in a form that is not a view embed, and so is no token at all. */
 const badViewForm = (m: RegExpMatchArray): boolean =>
-    m[5] !== undefined && (m[1] !== "!" || m[4] === "in" || !isHex6(m[3]) || !isTokenValid(m[5]));
+    m[5] !== undefined && (m[1] !== "!" || m[4] === "in" || !isHex6(m[3]) || !isViewRef(m[5]));
 /** Whether a match is the bare view form written as one: an embed with a well-formed view id. */
-const bareView = (m: RegExpMatchArray): boolean => m[7] !== undefined && m[1] === "!" && isTokenValid(m[7]) && !nestedLabel(m);
+const bareView = (m: RegExpMatchArray): boolean => m[7] !== undefined && m[1] === "!" && isViewRef(m[7]) && !nestedLabel(m);
 /** Whether a match began at an OUTER bracket, so its "label" holds another embed's opening (`![see ![x](@view:<id>)](a.png)`):
  *  a view embed inside an image's alt text or a link's text is mentioned there, not placed, and stays prose. */
 const nestedLabel = (m: RegExpMatchArray): boolean => m[2].includes("[");
