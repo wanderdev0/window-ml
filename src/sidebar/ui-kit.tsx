@@ -525,7 +525,7 @@ export function CopyModel({ model }: { model: string }) {
 }
 
 // Grey one-line preview for a collapsed In/Out: minified args, or newline-collapsed output.
-export const inlineJson = (v: unknown): string => truncate(pretty(v).replace(/\s+/g, " "), 64);
+export const inlineJson = (v: unknown): string => truncate(pretty(v).replace(/[ \n\t]+/g, " "), 64);
 /** Flatten text to ONE line for a collapsed preview — newlines collapsed, truncated. */
 export const inlineText = (s: string): string => truncate(s.replace(/\s+/g, " ").trim(), 72);
 

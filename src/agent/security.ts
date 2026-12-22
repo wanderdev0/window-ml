@@ -39,33 +39,99 @@ export const suspiciousChars = (str: string): { index: number; code: string; nam
     return out;
 };
 
+/** Characters that draw nothing or change how the text around them reads: format controls (bidi, zero-width, tag
+ *  characters), every default-ignorable code point (soft hyphen, variation selectors, Hangul fillers), private use. */
+export const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Co}]/gu;
+
+/** The characters an approval surface shows as a marker: every one of {@link INVISIBLE}, the control characters but the line
+ *  feed and the tab (C0, DEL, C1), and the line and paragraph separators. The ONE class both written forms and the warning
+ *  read. `INVISIBLE` stays its own: it decides what a path, a tool id or a package card strips. */
+const MARKED = `[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]|${INVISIBLE.source}`;
+const MARKED_TEXT = new RegExp(MARKED, "gu");
+const MARKED_LINE = new RegExp(`[\\n\\t]|${MARKED}`, "gu");
+
+/** How a marked character is written: `⟨U+202E⟩` in prose and code, or `\u202e` inside JSON text, where a typed backslash is
+ *  doubled, so the escape is unambiguous and the text still parses to the same value. */
+export type MarkForm = "prose" | "json";
+
 /**
- * Generate a warning banner for the approval prompt when any string arg hides suspicious chars.
+ * The marker for one character.
+ * @param char one code point
+ * @param form the written form
+ */
+export function controlMark(char: string, form: MarkForm = "prose"): string {
+    if (form === "prose") return `⟨U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}⟩`;
+    const quoted = JSON.stringify(char).slice(1, -1);
+    return quoted !== char ? quoted : char.split("").map((u) => `\\u${u.charCodeAt(0).toString(16).padStart(4, "0")}`).join("");
+}
+
+/**
+ * Text cut into what is drawn as it is and the markers, so a surface with elements can give each marker its own.
+ * Astral code points (the tag characters a model reads as text) are matched whole.
+ * @param text the exact text
+ * @param form the written form
+ * @param line the surface is one line: a line feed and a tab are marked too
+ */
+export function markedParts(text: string, form: MarkForm = "prose", line = false): { text: string; mark?: true }[] {
+    const out: { text: string; mark?: true }[] = [];
+    let at = 0;
+    for (const m of text.matchAll(line ? MARKED_LINE : MARKED_TEXT)) {
+        if (m.index > at) out.push({ text: text.slice(at, m.index) });
+        out.push({ text: controlMark(m[0], form), mark: true });
+        at = m.index + m[0].length;
+    }
+    if (at < text.length) out.push({ text: text.slice(at) });
+    return out;
+}
+
+const joined = (text: string, form: MarkForm, line: boolean): string => markedParts(text, form, line).map((p) => p.text).join("");
+
+/**
+ * Text with every control, direction and invisible character written as `⟨U+202E⟩`, so it reads as it is (3.2). For a
+ * surface of several lines: the line feed and the tab stay.
+ * @param text the text
+ * @returns the same text, with those characters shown
+ */
+export const visibleControls = (text: string): string => joined(text, "prose", false);
+
+/** {@link visibleControls} for a surface of one line: the line feed and the tab are shown too. */
+export const visibleControlsLine = (text: string): string => joined(text, "prose", true);
+
+/** {@link visibleControls} for JSON text: the same characters, each as the escape JSON has for it. */
+export const visibleEscapes = (text: string): string => joined(text, "json", false);
+
+/** Every string a value holds, keys included, at every depth. A value that holds itself is read once. */
+function stringsIn(v: unknown): string[] {
+    const out: string[] = [], seen = new Set<object>(), todo: unknown[] = [v];
+    while (todo.length) {
+        const x = todo.pop();
+        if (typeof x === "string") out.push(x);
+        else if (x && typeof x === "object" && !seen.has(x)) {
+            seen.add(x);
+            // Pushed backwards, so they are read in the order they are written.
+            for (const [k, m] of Object.entries(x).reverse()) { todo.push(m); if (!Array.isArray(x)) todo.push(k); }
+        }
+    }
+    return out;
+}
+
+/** What the warning calls a marked character. */
+function markedName(c: string): string {
+    const n = c.codePointAt(0) ?? 0;
+    return SUSPICIOUS_CHARS[n] ?? (n === 0x2028 ? "LINE SEPARATOR" : n === 0x2029 ? "PARAGRAPH SEPARATOR" : n <= 0x9F ? "CONTROL CHARACTER" : "INVISIBLE CHARACTER");
+}
+
+/**
+ * Generate a warning banner for the approval prompt when any key or string of the args, at any depth, holds a character an
+ * approval surface marks ({@link visibleControls}).
  *
  * @param {Object} args The arguments object to check.
  * @returns {string} Warning banner if suspicious chars found, empty string otherwise.
  */
 export const suspiciousArgsWarning = (args: unknown): string => {
-    const findings: { index: number; code: string; name: string }[] = [];
-    for (const v of Object.values(args || {})) {
-        if (typeof v === "string") findings.push(...suspiciousChars(v));
-    }
-    if (!findings.length) return "";
-    const names = [...new Set(findings.map(f => f.name))].slice(0, 4).join(", ");
-    return `⚠ WARNING: ${findings.length} hidden/suspicious character(s) — ${names} ` +
+    const found = stringsIn(args).flatMap((s) => s.match(MARKED_TEXT) ?? []);
+    if (!found.length) return "";
+    const names = [...new Set(found.map(markedName))].slice(0, 4).join(", ");
+    return `⚠ WARNING: ${found.length} hidden/suspicious character(s) — ${names} ` +
         `— possible prompt-injection. Inspect carefully before allowing.\n\n`;
 };
-
-/** Characters that draw nothing or change how the text around them reads: format controls (bidi, zero-width, tag
- *  characters), every default-ignorable code point (soft hyphen, variation selectors, Hangul fillers), private use. */
-export const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Co}]/gu;
-
-/**
- * A site's text with every invisible or bidi character made visible as `⟨U+202E⟩`, so a quote reads as it is (3.2).
- * Astral code points (the tag characters a model reads as text) are matched whole.
- * @param text the site's text
- * @returns the same text, with those characters shown
- */
-export function visibleControls(text: string): string {
-    return text.replace(INVISIBLE, (c) => `⟨U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}⟩`);
-}

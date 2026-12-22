@@ -49,7 +49,11 @@ test("start card: the site's task stays inside the labelled quote as text: no ma
     assert.equal(doc.querySelector(".start-ask .start-dim").textContent, "Started by this page, not by you.");
     const quote = doc.querySelector(".start-quote");
     assert.equal(quote.previousElementSibling.textContent, "The task, in the site's own words");
-    assert.equal(quote.querySelector("*"), null, "the quote holds an element");
+    // The only elements are the markers of the characters shown, each plain text with no attribute but its class.
+    for (const el of quote.querySelectorAll("*")) {
+        assert.deepEqual([el.tagName, el.getAttributeNames(), el.className, el.children.length], ["SPAN", ["class"], "ctl-mark", 0], "the quote holds another element");
+        assert.match(el.textContent, /^⟨U\+[0-9A-F]{4,6}⟩$/);
+    }
     assert.ok(quote.textContent.includes("<img src=x onerror"), "the markup is shown as text");
     assert.ok(quote.textContent.includes("⟨U+202E⟩"), "the bidi override is shown");
     assert.ok(!quote.textContent.includes("‮"));
