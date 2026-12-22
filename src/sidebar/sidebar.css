@@ -38,6 +38,9 @@
     --j-key: #986801; --j-str: #50a14f; --j-lit: #0184bb; --j-base: #383a42;   /* atom-one-light, matches the code block */
 }
 * { box-sizing: border-box; }
+/* The panel's code face for every code element. The browser's own sheet gives code/pre/kbd/samp `monospace`, which
+   is another face and beats what they would inherit. `:where` has no specificity, so any rule naming a font wins. */
+:where(code, pre, kbd, samp) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 html, body { height: 100%; margin: 0; }
 /* Hard backstop: the sidebar page itself can never scroll horizontally, whatever
    a tool result throws at it (a wide child scrolls inside its own box instead). */
