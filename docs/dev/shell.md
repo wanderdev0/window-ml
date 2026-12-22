@@ -116,6 +116,13 @@ alone never reads a cut list as whole. A call the PERSON allowed gets its `ShOut
 "Protected names" once it ran. A call a policy or the default allowed has no ask, so for it the run log and the
 script's result are the only surfaces.
 
+**A result's facts come before its streams** (`ShResult`, `shResult` in `sh-call.ts`): exec cuts what the model reads
+of a returned value, so a plain `return await ml.sh.run(...)` loses output, which has a pointer, before any fact (with
+a long stdout, stderr and its pointer too: a script that needs it returns `r.stderr`). Among the facts the two lists
+(`protectedChanged`, `hiddenSecrets`) come last, since they can be long. A new field goes above the streams;
+`tests/sh-result-order.test.mjs` reads the fields off the type. The host's sha256 of a stream is not on the object: the
+worker reads it with `streamShaOf` (the library proposal's check).
+
 **An interpreted script is described by its own manifest** (PROGRAM_MANIFEST.md, "Interpreted script tools"; root K,
 slice K1, host 0.4.0). A manifest with an `entrypoint: { path, sha256 }` has no `version`: `program` is the
 interpreter, and `manifestFor` chooses it only when `argv[1]`, taken from the cwd, is `<root>/<path>` for a root as the
