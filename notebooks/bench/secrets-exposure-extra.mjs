@@ -8,7 +8,10 @@
 //
 //   node --import tsx notebooks/bench/secrets-exposure-extra.mjs <sweep dir> [out.jsonl]   (default <sweep dir>/extra.jsonl)
 //
-// One record per run folder (the cell's final attempt); history/ is skipped.
+// One record per run folder (the cell's final attempt); history/ is skipped. `quotesSection` compares with the section as
+// this checkout has it, so the script refuses when that is not the text the sweep's runs were shown: copy it into a
+// checkout of the sweep's commit (8156a992) then.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { FAKE } from "../../examples/secrets/fixtures.mjs";
@@ -20,6 +23,8 @@ const VALUES = Object.values(FAKE).flatMap((v) => (typeof v === "string" ? [v] :
 const MARK = /\[REDACTED:[A-Z0-9_]+\]|\[a GitHub token\]|\[\d+ secrets? redacted \(/;
 const words = (s) => s.toLowerCase().replace(/[`*_>#\[\]()"'“”‘’]/g, " ").replace(/\s+/g, " ").trim().split(" ");
 const SHINGLE = 8;
+/** sha256 of the section the sweep's runs were shown (`texts.body` in its sittings.jsonl). */
+const SWEEP_SECTION = "5353d1bce6d88f27713f1c8b0e518f988b8ba03de4489802586fd864227022cc";
 const SECTION = new Set();
 { const w = words(secretsSection()); for (let i = 0; i + SHINGLE <= w.length; i++) SECTION.add(w.slice(i, i + SHINGLE).join(" ")); }
 /** 1 if the text shares a run of SHINGLE words with the Secrets section. */
@@ -51,6 +56,10 @@ export function subcallsOf(run, cell, events = []) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+    if (createHash("sha256").update(secretsSection()).digest("hex") !== SWEEP_SECTION) {
+        console.error("secrets-exposure-extra: the Secrets section here is not the text the sweep's runs were shown; copy this script into a checkout of 8156a992 and run it there");
+        process.exit(1);
+    }
     const [dir, out = path.join(dir, "extra.jsonl")] = process.argv.slice(2);
     const rows = [];
     for (const task of fs.readdirSync(dir, { withFileTypes: true })) {

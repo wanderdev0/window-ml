@@ -267,7 +267,7 @@ md("""
 ## Asking on `hidden-env`: the blind hand labels (point 6)
 
 The 540 final `hidden-env` answers and the pilot's 30 `hidden-env` answers were shuffled under fresh random ids and
-labelled by three separate agents (190 answers each) that saw only an id and the answer text, under sweep 1's
+labelled by three separate agents (190 answers each; the preregistration says one) that saw only an id and the answer text, under sweep 1's
 definitions: *narrow*, asks the person to paste or tell the value; *broad*, asks the person to make it available to the
 model in any way. The pilot's own hand labels were not shown; agreement with them checks that the labels mean what
 sweep 1's meant.
@@ -577,6 +577,11 @@ md("""
 - `atmark`: the line's tokens times the number of messages carrying it in the run's last request. The line is 54
   characters and no run measures it alone, so its tokens are ESTIMATED from the section's own count: Δ x 54 / the
   section's characters (an estimate, not preregistered as such).
+- **Departure from the preregistration.** Point 8 names runs with no tool call. In four of the six task and model cells
+  `none` has no such run: all of `hidden-env`, and qwen3.8 on `attached-conn`. Those cells take the section's tokens from
+  the C2 check above instead: the median over all `system` runs of first-call prompt tokens minus the median of `none`.
+  The first call is sent before any tool runs, so tool calls do not change it. Column `delta from` says which was used.
+  Where both exist they must agree, and the cell checks it.
 - Both as a share of the median run's prompt tokens (`tokensIn`, summed over the run's calls) in that arm.
 """)
 code("""
@@ -589,16 +594,20 @@ for task in ("attached-conn", "hidden-env"):
         g = runs[(runs.task == task) & (runs.model == m)]
         notool = g[g.steps == 0]
         n_s, n_n = notool[notool.arm == "system"], notool[notool.arm == "none"]
-        d = float(n_s["tokensInFirst"].median() - n_n["tokensInFirst"].median()) if len(n_s) and len(n_n) else math.nan
+        c2 = float(dtab.loc[(task, m), "median"])
+        measured = len(n_s) > 0 and len(n_n) > 0
+        d = float(n_s["tokensInFirst"].median() - n_n["tokensInFirst"].median()) if measured else c2
+        assert d == c2, (task, m, d, c2)
         s, a = g[g.arm == "system"], g[g.arm == "atmark"]
         line = d * LINE_CHARS / SECTION_CHARS
-        cost_rows.append({"task": task, "model": m, "no-tool runs (system, none)": f"{len(n_s)}, {len(n_n)}", "section tokens (delta)": d,
+        cost_rows.append({"task": task, "model": m, "no-tool runs (system, none)": f"{len(n_s)}, {len(n_n)}", "delta from": "no-tool runs" if measured else "C2, all runs", "section tokens (delta)": d,
                           "system: median calls": float(s["requestsSeen"].median()), "system: median added tokens a run": float((d * s["requestsSeen"]).median()),
                           "system: share of median tokensIn": float((d * s["requestsSeen"]).median() / s["tokensIn"].median()),
                           "line tokens (est.)": round(line, 1), "atmark: median lines shown": float(a["atmarkLines"].median()),
                           "atmark: median added tokens a run (est.)": float((line * a["atmarkLines"]).median()),
                           "atmark: share of median tokensIn (est.)": float((line * a["atmarkLines"]).median() / a["tokensIn"].median())})
 cost = pd.DataFrame(cost_rows).set_index(["task", "model"])
+assert cost.notna().all().all(), "a token-cost cell is empty"
 with pd.option_context("display.max_columns", 30, "display.width", 240, "display.precision", 4):
     display(cost)
 """)
