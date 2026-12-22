@@ -87,6 +87,23 @@ export function cdpWorld(getBg, onEvaluate) {
     };
 }
 
+/** The panel's copy of each exec result `runOn` handed back, by the model's text. */
+const PANEL_COPY = new Map();
+
+/**
+ * The value an exec RETURNED as the step's panel copy keeps it (`renderOut.value`, to UI_OUT_CAP), found by the text the
+ * model read, which is cut at exec's cap: for a test about what a call answered, not about what the model saw of it. The
+ * model's copy must be the start of the panel's, so the two are one value. Undefined for a result with no returned value.
+ * An assertion that something is ABSENT must read the model's text as well.
+ */
+export function returnedValue(result) {
+    const value = PANEL_COPY.get(result);
+    if (value === undefined) return undefined;
+    const model = result.replace(/^[\s\S]*?(?:^|\n)value: /, "").split("\n\n(Ran in an isolated world")[0].replace(/… \[first \d+ of \d+ chars\][\s\S]*$/, "");
+    if (!value.startsWith(model)) throw new Error(`the model's copy is not the start of the panel's:\n${model}\n---\n${value}`);
+    return value;
+}
+
 /**
  * One worker-built run on tab 7 (an approved page) on `path` ("readonly", "userScripts", "cdp", or "none": no isolation,
  * so a pointer script runs in the main world): each of `fetches`, then each of `scripts` as an exec, each script a
@@ -112,6 +129,7 @@ export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: D
     const idb = new IDBFactory();
     let n = 0, bg, id, hash;
     const worlds = new Map();
+    const finished = new Map();   // each finished tool step's event, by its place in the run
     const userScripts = path !== "userScripts" ? undefined : {
         available: true,
         execute: async (inj) => {
@@ -150,6 +168,7 @@ export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: D
         onTabMessage: async (_t, msg) => {
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
             if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: !!(await onApproval(msg.event)) } });
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-step" && msg.event.tool && msg.event.result !== undefined) finished.set(msg.event.seq, msg.event);
             if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-step") await onStep?.(bg, msg.event);
             if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
             if (msg.payload.finish) return { result: "" };
@@ -168,6 +187,9 @@ export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: D
     const all = last.body.messages.filter((m) => m.role === "tool").map((m) => String(m.content));
     const ids = all.slice(0, fetches.length).map((t) => /@tool:([0-9a-f]{7})/.exec(t)?.[1]);
     const log = JSON.parse(JSON.stringify((await bg.context.__mlRunLog.all()).filter((r) => r.run === hash && r.subsystem === "routing")));
+    // One tool message per finished step, in order; a run where that does not hold (a history cut short) records none.
+    const events = [...finished.values()].sort((a, b) => a.seq - b.seq);
+    if (events.length === all.length) all.forEach((text, i) => { const v = events[i].renderOut?.type === "exec-out" ? events[i].renderOut.value : undefined; if (typeof v === "string") PANEL_COPY.set(text, v); else PANEL_COPY.delete(text); });
     return { results: all.slice(fetches.length), log, hash, bg, id, ids, idb };
 }
 
