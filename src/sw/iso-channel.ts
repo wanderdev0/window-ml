@@ -15,6 +15,7 @@ import type { TableLike } from "../contract/contract-fetch";
 import { pipeStages } from "../pointers/token-pipe";
 import { FS_READ_OPS, FS_WRITE_OPS, type FsOp } from "../ml/ml-fs";
 import { checkReadPlan, type StoredReadPlan } from "../table/table-plan";
+import { PAGE_BUNDLE } from "./page-tool-text";
 
 /** How many requests one isolated exec may send. Past it every request is refused without any work. */
 export const ISO_ASK_MAX = 256;
@@ -196,7 +197,7 @@ export function isoServer(runId: string, reads: readonly PreRead[], deps: IsoDep
             // answered as any request the worker does not answer, so no sentence names a member this exec cannot call.
             if (!deps.dyn) return { error: ISO_REFUSED.malformed };
             // The listing, `ml.dynamicTools("<bundle>"[, "<name>"])`: the worker says which bundle has one.
-            if (Array.isArray(a) && (a.length === 1 || a.length === 2)) {
+            if (Array.isArray(a) && ((a.length === 1 && typeof a[0] === "string") || (a.length === 2 && a[0] === PAGE_BUNDLE))) {
                 try { return await deps.dyn(a.length === 1 ? [a[0] as string] : [a[0] as string, a[1]]); } catch (e) { return { error: (e as Error)?.message || String(e) }; }
             }
             // Exactly a bundle id, a function name and one plain object of arguments.

@@ -8,7 +8,7 @@
 import { WireError } from "./ml-wire-serve";
 import type { DynamicCallCtx } from "./sw-ml-dynamic";
 import type { PageTools } from "./page-tools-read";
-import { PAGE_BUNDLE, PAGE_LISTING_BYTES, PAGE_REFUSAL, pageHelpCut, pageListedName, pageListingHeader, pageToolLabel, pageToolNotShown, pageToolsNotListed, shownUnprinted, type PageToolsDropCause } from "./page-tool-text";
+import { PAGE_BUNDLE, PAGE_LISTING_BYTES, PAGE_REFUSAL, pageHelpCut, pageListedName, pageListingHeader, pagePromptLine, pageToolLabel, pageToolNotShown, pageToolsNotListed, shownUnprinted, type PageToolsDropCause } from "./page-tool-text";
 import { pageAskFacts, PAGE_ASK_KIND } from "./page-ask";
 import { pageToolDescriptor } from "./page-descriptor";
 import { pageToolFacts, pageToolPolicy } from "./sw-policies";
@@ -50,6 +50,17 @@ const hosts = new Map<string, PageToolHost>();   // state: plumbing — the turn
 export function hostPageTools(runId: string, host: PageToolHost): () => void {
     hosts.set(runId, host);
     return () => { if (hosts.get(runId) === host) hosts.delete(runId); };
+}
+
+/**
+ * A run's system prompt for one turn: the assembled one, then the line naming the tools its page offered. Composed at
+ * each turn from what the run holds, never stored in the prompt: a run that lost the tools starts its next turn without it.
+ * @param p the run
+ * @returns the prompt
+ */
+export function promptWithPageTools(p: { systemPrompt: string; tools: readonly { name: string }[]; pageTools?: PageTools }): string {
+    const calls = p.tools.some((t) => t.name === "exec" || t.name === "python_exec");
+    return p.pageTools && calls ? `${p.systemPrompt}\n\n${pagePromptLine(p.pageTools.origin, p.pageTools.tools.map((t) => String(t.name)))}` : p.systemPrompt;
 }
 
 /** A refusal: an error whose whole message is one sentence the model reads. */

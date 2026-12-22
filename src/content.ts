@@ -61,7 +61,7 @@ function holdOffer(tools: unknown): { result: { offered: number } } | { error: s
     const why = offerToolsError(tools);
     if (why) { offeredTools = []; offerId = ""; return { error: why }; }
     offeredTools = (tools as Record<string, unknown>[]).map((t) => Object.fromEntries(OFFER_HELD.filter((k) => t[k] !== undefined).map((k) => [k, t[k]])));
-    offerId = offeredTools.length ? crypto.randomUUID() : "";
+    offerId = offeredTools.length ? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}` : "";
     return { result: { offered: offeredTools.length } };
 }
 

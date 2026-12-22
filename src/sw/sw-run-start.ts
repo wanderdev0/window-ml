@@ -54,7 +54,7 @@ import { isNoTab, NO_TAB_NAV_CLAUSE, noTabExecClause } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
 import { shownUrl } from "./sw-privacy";
 import { placementRefusal } from "./sw-privacy";
-import { readPageTools } from "./page-tools-read";
+import { readPageTools, storedPageTools } from "./page-tools-read";
 import { PlacementRefused } from "../privacy-placement";
 
 /** Whether a run the worker builds offers `python_install`. On since the install step (docs/plan/repl/PACKAGES_INSTALL.md,
@@ -196,7 +196,7 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
         startedBy: "person",
         // The switch as this run was assembled with it: the live setting can end the member, never add it (sw-runs.ts).
         ...(functionSurface ? { functionSurface: true } : {}),
-        ...(pageTools ? { pageTools } : {}),
+        ...(pageTools ? { pageTools, pageToolsShown: await storedPageTools(pageTools) } : {}),
     };
     if (opts.keep) keepSession(runId);
     // The run's result reaches every surface through its own lifecycle events (`builtBy: "worker"`), so nobody

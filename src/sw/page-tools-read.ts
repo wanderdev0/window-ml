@@ -10,6 +10,8 @@ import { topFrame } from "./top-frame";
 import { pageApproved } from "./sw-isolated-exec";
 import { tabCovered, urlCovered } from "./sw-privacy";
 import { recordRunLog } from "./sw-run-log";
+import { forStored } from "./sw-scrub";
+import type { DebugPageTools } from "../contract";
 
 /** The tools a page offered a run, and the origin of the document that offered them. */
 export interface PageTools {
@@ -45,8 +47,20 @@ export async function readPageTools(runId: string, tabId: number): Promise<PageT
     const tools = answer?.tools;
     const why = offerToolsError(tools);
     if (why) { recordRunLog(runId, { subsystem: "page-tools", kind: "offer-dropped", reason: "bad-offer", detail: { check: why } }); return null; }
-    const list = tools as Record<string, unknown>[];
+    // A JSON copy of the worker's own: the descriptor a policy pins a tool by (page-descriptor.ts) is given for plain data only.
+    const list = JSON.parse(JSON.stringify(tools)) as Record<string, unknown>[];
     if (!list.length) return null;
     recordRunLog(runId, { subsystem: "page-tools", kind: "offered", detail: { count: list.length, origin } });
     return { origin, ...(typeof answer?.offerId === "string" ? { offerId: answer.offerId } : {}), tools: list.map((t) => Object.fromEntries(HELD.filter((k) => t[k] !== undefined).map((k) => [k, t[k]]))) };
+}
+
+/**
+ * The offer as a session stores it and its start event carries it: through the stored scrub, so a registered value is its
+ * marker. Named field by field: the offer's id is not among them.
+ * @param offer what the run was given
+ * @returns the origin and the tools
+ */
+export async function storedPageTools(offer: PageTools): Promise<DebugPageTools> {
+    // Tool by tool, so a parameter schema gets the scrub's whole depth.
+    return { origin: await forStored(offer.origin), tools: await Promise.all(offer.tools.map((t) => forStored(t))) as unknown as DebugPageTools["tools"] };
 }

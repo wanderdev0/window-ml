@@ -95,8 +95,9 @@ const DYN_LABEL_CUT = 64;
  */
 export async function dynamicToolCall(ctx: DynamicCallCtx, a: readonly unknown[]): Promise<string> {
     const [bundle, fn] = a;
-    // One or two arguments is the listing, `ml.dynamicTools("@page")` or `("@page", "<name>")`: only the page's tools have one.
-    if (a.length === 1 || a.length === 2) {
+    // The listing, `ml.dynamicTools("@page")` or `("@page", "<name>")`: only the page's tools have one. A server bundle and a
+    // function with nothing after them is that function's call with no arguments.
+    if (a.length === 1 || (a.length === 2 && bundle === PAGE_BUNDLE)) {
         if (bundle !== PAGE_BUNDLE) throw new WireError("BadRequest", PAGE_LISTING_ONLY);
         if (fn !== undefined && fn !== null && typeof fn !== "string") throw new WireError("BadRequest", "ml.dynamicTools: a listing takes a tool's name as a string");
         return pageToolListing(ctx, typeof fn === "string" ? fn : undefined);

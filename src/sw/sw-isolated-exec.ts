@@ -31,6 +31,7 @@ import type { IsoAnswer } from "./iso-channel";
 import { coveredNow, PRIVACY_REFUSAL, privacyRefusal, tabCovered } from "./sw-privacy";
 import { execSourceUrl } from "./sw-exec-task";
 import { EXEC_FS_WRITES } from "./sw-current-mounts";
+import { PAGE_BUNDLE } from "./page-tool-text";
 
 /** What the worker binds in the isolated world: the pointer reads the script names, `ml.current` (or why not), and
  *  whether `ml.sh` is there (the script names it and the worker bound it to the step; its calls ride the channel). */
@@ -170,7 +171,8 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
     // Called itself, \`ml.dynamicTools("@page"[, "<name>"])\`, it asks the worker for the listing.
     const __dynAsk = (args) => __chanAsk({ op: "dyn", args }).catch((e) => { if (e && e.code === ${JSON.stringify(ISO_DYN_OFF)}) __no("dynamicTools", true); throw e; });
     const __dyn = __B.members.includes("dynamicTools") && __chanAsk ? new Proxy(Object.freeze(Object.setPrototypeOf(() => {}, null)), { apply(_t, _this, a) {
-        return __dynAsk(a.length > 1 && a[1] !== undefined ? [a[0], a[1]] : [a[0]]);
+        // Only "@page" has a listing: any other bundle goes alone, so the worker says so and calls nothing.
+        return __dynAsk(a.length > 1 && a[1] !== undefined && a[0] === ${JSON.stringify(PAGE_BUNDLE)} ? [a[0], a[1]] : [String(a[0])]);
     }, get(_t, b) {
         if (typeof b === "symbol" || b === "then" || b === "toJSON") return undefined;
         return new Proxy(Object.freeze(Object.create(null)), { get(_u, f) {

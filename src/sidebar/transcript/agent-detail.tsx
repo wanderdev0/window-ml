@@ -869,6 +869,14 @@ export function AgentOptionsBlock({ s }: { s: Session }) {
                             <Code text={c.system} lang="markdown" />
                         </Disclosure>
                     </div>
+                    {s.pageTools
+                        // The page's own words: an inert tree, never markdown or HTML.
+                        ? <div class="sys-block offered-tools">
+                            <Disclosure label={`Offered tools: ${s.pageTools.tools.length} from ${s.pageTools.origin}`}>
+                                <JsonNode v={s.pageTools.tools} inert />
+                            </Disclosure>
+                        </div>
+                        : null}
                     {hasToolDefs
                         ? <div class="sys-block">
                             <Disclosure label="tool definitions" note={`${c.tools.length}`}>

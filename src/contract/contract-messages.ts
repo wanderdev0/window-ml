@@ -277,6 +277,9 @@ export interface StartRunPayload {
      *  of each, checked by `offerToolsError`. A page's START_RUN cannot set it (`PAGE_STRIPPED_KEYS`). Absent: none offered,
      *  or a run stored before this field existed. */
     pageTools?: import("../sw/page-tools-read").PageTools;
+    /** `pageTools` as the session shows it (registered values replaced, no offer id), written beside it at assembly and carried
+     *  by the start event. A page's START_RUN cannot set it (`PAGE_STRIPPED_KEYS`). */
+    pageToolsShown?: import("./contract-debug").DebugPageTools;
     /** Set in place of `pageTools` when the run lost them: why, and the origin that had offered them. Never cleared: a run takes one offer. */
     pageToolsDropped?: { cause: import("../sw/page-tool-text").PageToolsDropCause; origin: string };
 }
