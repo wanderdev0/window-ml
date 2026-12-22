@@ -138,10 +138,22 @@ test("a collapsed node shows how many entries it hides, and drops the count when
         click(toggle(card));
         await until(() => treeOf(card), "the tree");
         const counts = () => [...card.querySelectorAll(".page-ask-args .jt-hidden")].map((el) => el.textContent);
-        assert.deepEqual(counts(), [S.entriesHidden(1), S.entriesHidden(2), S.entriesHidden(3)]);
+        // A list's preview already says its size, so the count is said once: by the preview for a list, after it for an object.
+        const previews = [...card.querySelectorAll(".page-ask-args .jt-preview")].map((el) => el.textContent);
+        assert.deepEqual(previews, ["{ a }", "[ 2 items ]", "{ a, b, c }"]);
+        assert.deepEqual(counts(), [S.entriesHidden(1), S.entriesHidden(3)]);
         click(card.querySelector(".page-ask-args .jt-branch.jt-clickable ~ .jt-node .jt-branch.jt-clickable") ?? card.querySelectorAll(".page-ask-args .jt-branch.jt-clickable")[1]);
-        await until(() => counts().length === 2, "one node opened");
-        assert.deepEqual(counts(), [S.entriesHidden(2), S.entriesHidden(3)]);
+        await until(() => counts().length === 1, "one node opened");
+        assert.deepEqual(counts(), [S.entriesHidden(3)]);
+    });
+});
+
+test("the tree sits in the frame the text view's code block has", async () => {
+    await withCard({ one: 1 }, async (card) => {
+        assert.ok(card.querySelector(".page-ask-args > .page-ask-json .code .hljs"), "the text's frame");
+        click(toggle(card));
+        await until(() => treeOf(card), "the tree");
+        assert.ok(card.querySelector(".page-ask-args > .page-ask-json .code .hljs .jt-node"), "the tree's frame");
     });
 });
 
