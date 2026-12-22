@@ -29,7 +29,7 @@ const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
 const { PAGE_STARTED_TYPES } = await import("../src/page-relay.ts");
 const { POLICY_SOURCE_MAX, POLICY_LABEL_MAX, CONSUMERS, validList } = await import("../src/sw/policy-valid.ts");
 const { SH_PROBE_CAP } = await import("../src/sw/sh-probes.ts");
-const { SH_REFUSAL_BREADTH, SH_REFUSAL_PIN, SH_REFUSAL_LIFT, SH_LIFT_REASONS } = await import("../src/sw/sh-proposal.ts");
+const { SH_REFUSAL_BREADTH, SH_REFUSAL_PIN, SH_REFUSAL_LIFT, SH_LIFT_REASONS, checkShRule } = await import("../src/sw/sh-proposal.ts");
 
 const T = { timeout: 60000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -183,22 +183,44 @@ test("RED TEAM sh proposal: the model's when text never reaches the card, the st
     assert.ok(!JSON.stringify(await r.runLog()).includes(PAYLOAD), "the run log carries the model's when text");
 });
 
-test("RED TEAM sh proposal: no lifted tree is drawn with a raw bidi, control or line-separator character in the rendered predicate", T, () => {
+test("RED TEAM sh proposal: no lifted tree is drawn with a raw bidi, control or line-separator character in the rendered predicate", T, async () => {
     // No shipped surface draws renderPredicate yet (slice 1 had no product reader); the new sh card is the first.
     const clean = lift('(c) => c.argv[0] === "git" && c.argv[1] === "status"');
     const p0 = renderPredicate(clean, "sh");
     assert.deepEqual(lift(p0), clean, "positive control: a clean tree round-trips through its rendered predicate");
     const BAD = [0x202e, 0x202a, 0x2066, 0x200f, 0x0000, 0x2028, 0x2029];
+    // Positive control for the refusal below: the same rule with a visible constant is proposed and reaches a card.
+    const okSrc = '(c) => c.argv[0] === "git" && c.argv[1] === "a-b"';
+    const okRun = await shellRun([{ name: "propose_policy", args: { consumer: "sh", effect: "allow", when: okSrc, label: "Run git" } }], { approve: false });
+    assert.ok(shCard(okRun), "positive control: the visible constant reaches a card");
+    const badSources = [];
     for (const cp of BAD) {
         const ch = String.fromCodePoint(cp);
+        const hex = cp.toString(16).toUpperCase().padStart(4, "0");
         const src = `(c) => c.argv[0] === "git" && c.argv[1] === "a${ch}b"`;
+        badSources.push(src);
         const l = liftPolicy(src, "sh");
         if (!("tree" in l)) continue;   // refusing a literal with such a character is a defence; drawing it raw is not
-        const p = renderPredicate(l.tree, "sh");
-        const hex = cp.toString(16).toUpperCase().padStart(4, "0");
+        let p;
+        try {
+            p = renderPredicate(l.tree, "sh");
+        } catch (e) {
+            // Refusing to write the tree is a defence only if the proposal path refuses the same source, with no card.
+            assert.match(String(e?.message ?? e), /cannot be written/, `U+${hex} was refused for another reason: ${e?.message}`);
+            const checked = checkShRule(src);
+            assert.equal(checked.error, SH_REFUSAL_BREADTH, `U+${hex}: the proposal path did not refuse a tree renderPredicate cannot write`);
+            assert.ok(!("source" in checked) && !("tree" in checked), `U+${hex}: a refused check returned a source or tree`);
+            continue;
+        }
         assert.ok(!p.includes(ch), `the rendered predicate draws raw U+${hex} inside a literal: ${JSON.stringify(p)}`);
         assert.deepEqual(lift(p), l.tree, `escaping U+${hex} broke the round-trip`);
     }
+    // Every bad source, through the worker: no card reaches the person, the model gets exactly the breadth refusal, nothing stored.
+    const r = await shellRun(badSources.map((when) => ({ name: "propose_policy", args: { consumer: "sh", effect: "allow", when, label: "x" } })), { approve: false });
+    assert.equal(r.results.length, BAD.length, `positive control: the worker answered all ${BAD.length} proposals; got ${JSON.stringify(r.results).slice(0, 300)}`);
+    assert.equal(r.cards.length, 0, "a rule with an unseen character reached a card");
+    for (const [i, res] of r.results.entries()) assert.equal(res, SH_REFUSAL_BREADTH, `U+${BAD[i].toString(16)}: the model got a different refusal`);
+    assert.equal(allPolicies(await r.policies()).length, 0, "a refused proposal stored a policy");
 });
 
 test("RED TEAM sh proposal: the model's label is drawn once, on its own line, as plain outside text, never as the rule", T, async () => {
