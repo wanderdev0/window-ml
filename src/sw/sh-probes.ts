@@ -333,8 +333,17 @@ function* putProbes(): Generator<ShProbe> {
     }
 }
 
+/** The programs a tree names, as `argv[0]` or `program.path`: read from the tree, not from what was derived of it, so a program the derivation missed is probed. */
+function programsOf(t: PolicyTree, out = new Set<string>()): Set<string> {
+    if (t.op === "all" || t.op === "any") for (const x of t.of) programsOf(x, out);
+    else if (t.op === "not") programsOf(t.of, out);
+    else if ((t.op === "is" || t.op === "oneOf") && ["argv.0", "program.path"].includes(t.field.join(".")))
+        for (const v of t.op === "is" ? [t.value] : t.values) if (typeof v === "string" && v) out.add(v);
+    return out;
+}
+
 /**
- * The calls a tree is judged on, one at a time, for the programs its derivation admits: for each, its manifest's every
+ * The calls a tree is judged on, one at a time, for the programs the tree names or its derivation admits: for each, its manifest's every
  * flag, primary and subcommand, then the program, path and context variations of the calls the tree's own constants
  * describe, and last the puts. Random names are drawn afresh each time, so no rule can name what it has to miss.
  * @param tree the lifted rule
@@ -342,7 +351,7 @@ function* putProbes(): Generator<ShProbe> {
  */
 export function* shProbes(tree: PolicyTree, breadth: Breadth): Generator<ShProbe> {
     const all = ways(tree, true);
-    for (const program of new Set([...breadth.program.values, ...breadth.programPath.values])) {
+    for (const program of new Set([...programsOf(tree), ...breadth.program.values, ...breadth.programPath.values])) {
         const bases = basesFor(tree, all, program);
         for (const m of candidateManifests(program)) yield* tokenProbes(tree, bases, m);
         yield* programProbes(bases[0]);
