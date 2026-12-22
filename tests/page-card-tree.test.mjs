@@ -148,13 +148,49 @@ test("a collapsed node shows how many entries it hides, and drops the count when
     });
 });
 
-test("a collapsed object's preview writes out the control and format characters of the keys it names", async () => {
-    await withCard({ outer: { "a\u202Eb\u200Bc\u0007d\u2028e": 1 } }, async (card) => {
+// Every place the tree draws a key's name, each with a key that holds the characters.
+const HIDDEN_KEY = "a\u202Eb\u200Bc\u0007d\u2028e";
+const branches = (card) => [...card.querySelectorAll(".page-ask-args .jt-branch")];
+const branchOf = (card, name) => branches(card).find((b) => b.querySelector(".jt-key")?.textContent.includes(name));
+const lastKey = (card) => [...card.querySelectorAll(".page-ask-args .jt-key")].at(-1);
+const openOf = async (row) => { click(row); await until(() => row.querySelector(".tri.open"), "the open node"); };
+const KEY_PLACES = [
+    ["a top-level key", { [HIDDEN_KEY]: 1 }, async (card) => lastKey(card)],
+    ["the preview of a collapsed object, naming a nested key", { outer: { [HIDDEN_KEY]: 1 } }, async (card) => branchOf(card, "outer").querySelector(".jt-preview")],
+    ["the preview of the collapsed root", { [HIDDEN_KEY]: 1 }, async (card) => {
+        click(branches(card)[0]);
+        return until(() => branches(card)[0].querySelector(".jt-preview"), "the root's preview");
+    }],
+    ["a nested key of an open object", { outer: { [HIDDEN_KEY]: 1 } }, async (card) => { await openOf(branchOf(card, "outer")); return lastKey(card); }],
+    ["the preview of a collapsed object in a list", { list: [{ [HIDDEN_KEY]: 1 }] }, async (card) => {
+        await openOf(branchOf(card, "list"));
+        return branches(card).at(-1).querySelector(".jt-preview");
+    }],
+    ["a key of an open object in a list", { list: [{ [HIDDEN_KEY]: 1 }] }, async (card) => {
+        await openOf(branchOf(card, "list"));
+        await openOf(branches(card).at(-1));
+        return lastKey(card);
+    }],
+];
+const RAW = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+for (const [place, args, find] of KEY_PLACES) {
+    test(`${place} writes out the control and format characters the key holds`, async () => {
+        await withCard(args, async (card) => {
+            click(toggle(card));
+            await until(() => treeOf(card), "the tree");
+            const text = (await find(card)).textContent;
+            for (const esc of ["\\u202E", "\\u200B", "\\u0007", "\\u2028"]) assert.ok(text.toUpperCase().includes(esc.toUpperCase()), `${esc} in ${JSON.stringify(text)}`);
+            assert.ok(!RAW.test(treeOf(card).textContent), "none of them raw anywhere in the tree");
+        });
+    });
+}
+
+test("the preview of a collapsed list says its size and names no key of its elements", async () => {
+    await withCard({ list: [{ [HIDDEN_KEY]: 1 }] }, async (card) => {
         click(toggle(card));
         await until(() => treeOf(card), "the tree");
-        const preview = card.querySelector(".page-ask-args .jt-preview").textContent;
-        for (const esc of ["\\u202E", "\\u200B", "\\u0007", "\\u2028"]) assert.ok(preview.toUpperCase().includes(esc.toUpperCase()), `${esc} in ${JSON.stringify(preview)}`);
-        assert.ok(!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(preview), "none of them raw");
+        assert.equal(branchOf(card, "list").querySelector(".jt-preview").textContent, "[ 1 item ]");
+        assert.ok(!RAW.test(treeOf(card).textContent), "none of them raw anywhere in the tree");
     });
 });
 

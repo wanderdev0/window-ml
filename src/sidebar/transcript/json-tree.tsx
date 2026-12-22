@@ -220,7 +220,7 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, schema, desc, unknown, 
         <div class={`jt-row jt-branch${collapsible ? " jt-clickable" : ""}`} style={pad} role={collapsible ? "button" : undefined} onClick={collapsible ? () => setOpen(o => !o) : undefined} onContextMenu={menu}>
             {collapsible ? <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span> : null}
             {label ?? (k != null ? <JtKey name={k} desc={desc} unknown={unknown} inert={inert} /> : null)}
-            {open ? <span class="jt-brace">{arr ? "[" : "{"}</span> : <span class="jt-preview">{jtPreview(v as object, from != null)}</span>}
+            {open ? <span class="jt-brace">{arr ? "[" : "{"}</span> : <span class="jt-preview">{inert ? visibleEscapes(jtPreview(v as object, from != null)) : jtPreview(v as object, from != null)}</span>}
             {open ? null : sep}
             {/* A list's preview already says its size. */}
             {!open && inert && !arr ? <span class="jt-hidden">{entriesHidden(entries.length)}</span> : null}
