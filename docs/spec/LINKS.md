@@ -238,7 +238,7 @@ to the new one); the upgrade: an older build shows a `/tab` link as its label.
 
 ## Opening the chat page at a file (a click, not an address)
 
-**Proposed 2026-12-22** (Shane: a Cmd-click on a file from DevTools or the overlay sidebar opens the chat page at the
+**Built 2026-12-22** (Shane: a Cmd-click on a file from DevTools or the overlay sidebar opens the chat page at the
 file). The DevTools panel and the overlay sidebar have no files panel, so the gesture on an edits row's file name
 opens the chat page at that session, with its files panel at that file. On the chat page the same gesture opens the
 panel in place, as before.
