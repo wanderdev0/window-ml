@@ -149,7 +149,7 @@ function linkTip(url: string): string {
  * alone and an undrawn one stays code. `links: false` leaves every link as the text it was written as (a code line's
  * gloss, whose writer read a tool's output: ruling 163); the default draws them.
  */
-export function markdown(src: string, opts: { math?: boolean; diagrams?: "light" | "dark"; addr?: (address: string) => string | null; msg?: (n: number) => boolean; links?: boolean } = {}): string {
+export function markdown(src: string, opts: { math?: boolean; diagrams?: "light" | "dark"; addr?: (address: string) => string | null; msg?: (n: number) => boolean; file?: (target: string) => { path: string; tip: string } | null; links?: boolean } = {}): string {
     const codeBlocks: string[] = [];
     // Pull fenced code from the RAW source first (highlighted, not double-escaped),
     // stashed behind an ASCII placeholder restored at the end.
