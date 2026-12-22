@@ -1,6 +1,7 @@
 // stored-session-shape.ts — the chat record a page's SAVE_SESSION may store: its own fields, each checked, nothing else.
 
 import type { NeutralMessage, StoredSession, ToolCall } from "../contract";
+import { samplingIssue } from "../contract/contract-chat";
 
 /** The roles a stored message may have (contract-chat.ts `Role`). */
 const ROLES: ReadonlySet<string> = new Set(["system", "user", "assistant", "tool"]);
@@ -79,6 +80,7 @@ export function storedSessionOf(hash: string, session: unknown): { session: Stor
         schema: (v) => (plain(v) ? v : null),
         toolIds: (v) => (Array.isArray(v) && v.every((t) => typeof t === "string") ? v : null),
         maxTokens: num,
+        sampling: (v) => (plain(v) && samplingIssue(v) === null ? v : null),
         save: (v) => (typeof v === "boolean" ? v : true),
     };
     for (const [k, check] of Object.entries(option)) if (session[k] !== undefined) out[k] = check(session[k]);

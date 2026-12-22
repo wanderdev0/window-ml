@@ -43,7 +43,7 @@ test("RED TEAM: an untrusted order in the store's view still answers the read, w
     assert.equal(by(deny.id).wins, true, "by strictness: the deny is not beaten");
     assert.equal(by(ask.id).wins, false);
     assert.equal(by(allow.id).wins, false);
-    assert.deepEqual([...by(V.DEFAULT_ROW_ID).overriddenBy].sort(), [deny.id, ask.id].sort(), "the default is beaten by the deny and the ask, never by the allow");
+    assert.deepEqual([...by(V.DEFAULT_ROW_ID).overriddenBy].sort(), [deny.id, ask.id, allow.id].sort(), "the default is what runs when no stored policy matches, so every matching stored policy beats it, the allow included");
 
     // Every removal widens: the throwing classifier's own row, and every other row because the view held an order it
     // could not trust — the other consumer's allow included, since the doubt is the view's, not the consumer's.

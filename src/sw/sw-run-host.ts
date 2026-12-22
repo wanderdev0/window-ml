@@ -38,13 +38,13 @@ import { type MlConfig, modelFilterAllows, defaultExecWorld } from "../contract/
 import { workerPageContext } from "../agent/site-instructions";
 import { asOurBuiltins, builtinTexts, ourToolTexts, toolsRemovedLine } from "./builtin-texts";
 import { type RequestHint, hintSession, HASH_RE } from "../contract/contract-run";
-import { externalSheetIds, clipOut, isCurrentPage } from "../dom/dom";
+import { externalSheetIds, clipOut, clipValue, isCurrentPage } from "../dom/dom";
 import { sealedDescribe } from "../tools/tools";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
 import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission, releaseDebugger, releaseDebuggerAfter } from "./sw-cdp";
 import { grantsFor, dropCallGrants, serverToolKey, pendingApprovals, grantCredFetch, grantOnceFetch, consentFetch, fetchConsent, resolveApproval } from "./sw-consent";
-import { settingBeforeCard, settingCard, settingFacts, settingMeasureDeps, holdSettingChange, releaseSettingChange, noteSettingDeclined, watchSetting, settingEntries, settingChangedElsewhere, type SettingChange } from "./sw-change-setting";
-import { ASK_POLICY_CAUSE, BROKEN_POLICY_CAUSE, navOnlyWhy, startLeftWhy, judgeCall, fetchFacts, navigateFacts, actFacts, noteAct, dropActs, actsOf, rememberFetchUrls, withPolicies, addRunPolicy, askWhyOf, askedByPolicy, withoutAsked, takeArchiveNotice } from "./sw-policies";
+import { settingBeforeCard, settingCard, settingMeasureDeps, holdSettingChange, releaseSettingChange, noteSettingDeclined, watchSetting, settingEntries, settingChangedElsewhere, type SettingChange } from "./sw-change-setting";
+import { settingFacts, ASK_POLICY_CAUSE, BROKEN_POLICY_CAUSE, navOnlyWhy, startLeftWhy, judgeCall, fetchFacts, navigateFacts, actFacts, noteAct, dropActs, actsOf, rememberFetchUrls, withPolicies, addRunPolicy, askWhyOf, askedByPolicy, withoutAsked, takeArchiveNotice } from "./sw-policies";
 import { checkProposals, recordedFetches, measureBreadth, breadthNote, measureActBreadth, actBreadthNote, measureSettingBreadth, measureSettingRows, settingBreadthNote, recordedSettingKeys, type PolicyProposal, type SettingBreadth } from "./policy-proposal";
 import { approveManifest, checkManifestProposal, draftCardNote, type CheckedManifest } from "./sw-manifest-proposal";
 import { approveFilesRule, checkFilesRuleProposal, filesRuleCardFor } from "./sw-files-proposal";
@@ -63,7 +63,7 @@ import { filesLostDrained, filesLostHeld, filesLostKept, openFilesLost } from ".
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execExpectMs, leaseExec, withExecLease } from "./sw-exec-task";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
 import { routeExec, execNames, namesDynamicTools, surveyMayEnterPage, withoutWorld, worldCardNote, type ExecRoute } from "./exec-routing";
-import { outputCapPrecheck } from "../contract/contract-pointers";
+import { outputCapPrecheck, resolveOutputCap } from "../contract/contract-pointers";
 import { pageWorldRefusal, withExecWorld } from "../tools/tool-details";
 import { answerFor, answerShapeFor, applyAnswerOps, resetAnswer, setAnswerSelector } from "./worker-answer";
 import { finalizeAnswer, type AnswerShapeItem } from "../pointers/answer-set";
@@ -120,10 +120,6 @@ import { inTabOrder, WORKER_RUN_REFUSED } from "./page-session-map";
 import { tabNow, topFrame } from "./top-frame";
 import { fetchKey } from "../fetch-canon";
 import { cellCodeOf } from "../ask-site";
-
-// The model-facing cap cdpEval clips its console to (exec's default per-slot cap) — the UI keeps far more, so
-// `seen` marks where the model's copy stopped, exactly like the main-world exec path.
-const CDP_EXEC_CAP = 500;
 
 /** How long a page's START_RUN or RESUME_RUN waits for the worker to restore its runs before it is refused. */
 export const RESTORE_WAIT_MS = 10_000;
@@ -301,10 +297,9 @@ function wholeDerefFor(runId: string): IsoDeps["deref"] {
 
 /**
  * The values a run holds, for a view compile (sw-view-compile.ts): its own pointers by exact id, the stored values under
- * its claim, and its session's registered-secret forms.
+ * its claim, and its session's registered-secret forms. A text past `UI_OUT_CAP` is refused, for the tool and for a cell.
  * @param {string} runId The run.
- * @param {boolean} [forTool] For `compile_view`: a tool's name is a handle for its latest output, and a text past
- *   `UI_OUT_CAP` is refused.
+ * @param {boolean} [forTool] For `compile_view`: a tool's name is a handle for its latest output.
  * @returns {HeldValues} What `compileView` reads through.
  */
 function runHeldValues(runId: string, forTool?: boolean): HeldValues {
@@ -820,6 +815,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             recordRunLog(runId, { subsystem: "policy", kind: j.brokenAsk ? BROKEN_POLICY_CAUSE : j.decision, reason: j.by.label, detail: { policy: j.by.id, scope: j.by.scope, tool: name, url, element: element.name ?? "" } });
             return { decision: j.decision, label: j.by.label };
         }
+        // What lets an unmatched act run is named in the act default row's words (`DEFAULT_ROWS`, sw-policies.ts): add one, name it there.
         if (!j.decision && url && await senderSelfApproves({ url }).catch(() => false)) return { decision: "allow" as const, label: "this site is on the self-approval list" };
         return undefined;
     };
@@ -1435,7 +1431,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             config: {
                 system: p.systemPrompt, customSystem: false,
                 tools: configTools(),
-                maxSteps: p.maxSteps, think: p.think, env: true, vision: null, systemAppend: null, unattended: p.unattended, silent: p.silent,
+                maxSteps: p.maxSteps, think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), env: true, vision: null, systemAppend: null, unattended: p.unattended, silent: p.silent,
                 stream: p.stream,
             },
         };
@@ -1719,7 +1715,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         };
         // The discarded writes parked while no turn ran (sw-files-lost.ts) are queued beside the parked task results.
         Promise.all([hydrateTasks(runId).catch(() => { /* an unreadable table starts empty */ }), openFilesLost(runId).catch(() => { /* none parked */ })]).then(() => { openTaskTable(); return runBackgroundAgent(
-            { task: turnTask, systemPrompt: p.systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, tokenStore: sessionTokens(runId), labelMatch: p.labelMatch, resumeMessages, images: p.images,
+            { task: turnTask, systemPrompt: p.systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, tokenStore: sessionTokens(runId), labelMatch: p.labelMatch, resumeMessages, images: p.images,
               // A resumed turn follows a PERSON (a follow-up, Continue, Retry) — except a run resurrected after the
               // worker was evicted, where nobody was waited on.
               ...(resumeMessages && !resurrected ? { after: "human" as const } : {}) },
@@ -1774,7 +1770,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                 // rather than appearing whole when the model stops.
                                 ...(acc.calls?.length ? { calls: acc.calls } : {}) });
                         };
-                        const r = await streamAgentTurn({ messages, tools: toolDefs, model: modelNow(), think: p.think, hint },
+                        const r = await streamAgentTurn({ messages, tools: toolDefs, model: modelNow(), think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), hint },
                             (acc) => {
                                 // Kept even when this delta is throttled away, so the next one out — or the final
                                 // flush — carries the newest count rather than the last one that happened to fan.
@@ -1792,7 +1788,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         flush({ reasoning: r.reasoning || "", content: r.content || "", ...(calls ? { calls } : {}) });
                         return { content: r.content, tool_calls: r.tool_calls, reasoning: r.reasoning, usage: r.usage };
                     }
-                    const r = await fetchLLM({ messages, tools: toolDefs, model: modelNow(), think: p.think, raw: true, hint }, abortCtl.signal) as { content: string | null; tool_calls: ToolCall[]; reasoning: string | null; usage: TokenUsage | null };
+                    const r = await fetchLLM({ messages, tools: toolDefs, model: modelNow(), think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), raw: true, hint }, abortCtl.signal) as { content: string | null; tool_calls: ToolCall[]; reasoning: string | null; usage: TokenUsage | null };
                     return { content: r.content, tool_calls: r.tool_calls, reasoning: r.reasoning, usage: r.usage };
                 },
                 // Every result crosses into the model's context here, without the config's secrets; the text as the tool
@@ -1940,6 +1936,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // Each clip of the console cuts off any value it would split; the step's hook masks the model's text, `forStored` the render.
                             const cut = await cutSnapshot();
                             const out = await runIsolatedExec({
+                                maxChars: (args as { maxChars?: unknown }).maxChars,
                                 ...(cut ? { cut } : {}),
                                 tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, documentId: docNow, sh: !!sh, fs: !!fsCall, view: !!view, dynamicTools: !!dyn,
                                 // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh, ml.fs and ml.view.
@@ -2266,7 +2263,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // navigate, and the approved code must not run, with a user gesture, on whatever document is next.
                             const cdpDoc = execDoc ?? sentTo;
                             if (!cdpDoc) return { result: `${env.result || ""}\n\nThe exec was not run through the debugger: could not tell which page the tab holds now. Run it again.`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const r = await cdpEval(tabId, cdpDoc, approvedSource, onStream);
+                            const r = await cdpEval(tabId, cdpDoc, approvedSource, onStream, (args as { maxChars?: unknown }).maxChars);
                             if ("ok" in r) {
                                 // Rebuild the Out cell from the CDP run's own console/value. `env.renderOut` is
                                 // the page's CSP-BLOCKED render (an exec-out carrying that error), so forwarding
@@ -2276,11 +2273,15 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                 const stdout = r.dropped ? `${kept}\n${ceilingNote(r.dropped)}` : kept;   // past the ceiling, its last line says so
                                 // The panel's clips cut where they split no secret, as the console's clip in `cdpEval` did.
                                 const cut = (await cutSnapshot()) ?? undefined;
-                                const seen = kept.length > CDP_EXEC_CAP && cut ? cut(kept, CDP_EXEC_CAP, "head") : Math.min(kept.length, CDP_EXEC_CAP);
+                                // The cap `cdpEval` cut the model's copy at, so the panel marks where that copy ended.
+                                const { cap } = resolveOutputCap("exec", (args as { maxChars?: unknown }).maxChars);
+                                const seen = kept.length > cap && cut ? cut(kept, cap, "head") : Math.min(kept.length, cap);
+                                const v = clipValue(r.value, cap, UI_OUT_CAP, cut);
                                 // The main-world fallback never detaches either: an estimate it was given is said to be ignored.
                                 const ignored = byWorker() && execExpectMs((args as { expect_ms?: unknown }).expect_ms) !== null ? `\n\n${EXEC_EXPECT_IGNORED_NOTE}` : "";
                                 return { result: r.text + ignored, renderIn: env.renderIn, ...(r.redactions ? { redactions: r.redactions } : {}), ...(r.scrubbed ? { scrubbed: r.scrubbed } : {}),
-                                    renderOut: { type: "exec-out", stdout: clipHeadTail(stdout, UI_OUT_CAP, panelHead(CDP_EXEC_CAP), cut), ...(stdout.length > UI_OUT_CAP ? { capture: clipOut(stdout, UI_OUT_CAP, cut) } : {}), seen, value: r.value } };
+                                    // No console, no `stdout`: an empty one would stand before `value` as the copy the pointer keeps (`fullerOutCopy`).
+                                    renderOut: { type: "exec-out", ...(stdout ? { stdout: clipHeadTail(stdout, UI_OUT_CAP, panelHead(cap), cut), seen } : {}), ...(stdout.length > UI_OUT_CAP ? { capture: clipOut(stdout, UI_OUT_CAP, cut) } : {}), value: v.ui, ...(v.seen != null ? { valueSeen: v.seen } : {}) } };
                             }
                             // An error the page's world shaped (the script threw in it) carries the page-world heading like a result does.
                             const failure = `${env.result || ""}\n\n${r.error}`;
