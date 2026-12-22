@@ -1046,7 +1046,9 @@ or `![caption](@tool:<id> | view:<name>)`.
   from it, and a record found by name passes the same id check as one found by id. A cell can compute a name from page
   text, so it is drawn as text only, and a name the secret scrub would change, written or cleaned, is not kept: no form
   of it is in the compile's answer, the record or an export, outside the call's own arguments (a stated limit of the
-  scrub for every tool), and the view is unrecorded, as for such a template.
+  scrub for every tool), and the view is unrecorded, as for such a template. The answer then
+  says `no name was kept, embed it by its id` (the function's `note`, the tool's line), with no reason, and says the same
+  when the scrub is missing or cannot read the secrets.
 
 ### Compile versus fallback
 

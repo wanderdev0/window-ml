@@ -16,6 +16,9 @@ export const VIEW_NAME_IS_ID = "a view's name cannot have the form of an id (7 h
 /** The refusal for a name that holds none of a name's characters. */
 export const VIEW_NAME_EMPTY = "a view's name uses a-z, 0-9, _ and -; this one has none of them";
 
+/** What a compile answers when a name was given and is not kept: no reason, and no part of the name. */
+export const VIEW_NAME_NOT_KEPT = "no name was kept, embed it by its id";
+
 /** The spelling of a view reference in an answer, id or name, before {@link isViewRef} checks it. */
 export const VIEW_REF_SRC = "[A-Za-z0-9_-]{1,200}";
 

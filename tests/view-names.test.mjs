@@ -11,7 +11,7 @@ const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, Event: dom.window.Event });
 const { h, render } = createRequire(import.meta.url)("preact");
 const { runOn } = await import("./isolated-harness.mjs");
-const { cleanViewName, viewNameOf, isViewRef, VIEW_NAME_MAX, VIEW_NAME_IS_ID, VIEW_NAME_EMPTY } = await import("../src/view/view-name.ts");
+const { cleanViewName, viewNameOf, isViewRef, VIEW_NAME_MAX, VIEW_NAME_IS_ID, VIEW_NAME_EMPTY, VIEW_NAME_NOT_KEPT } = await import("../src/view/view-name.ts");
 const { viewId } = await import("../src/view/view-id.ts");
 const { findViewRecord, viewNotInSession } = await import("../src/view/view-embed.ts");
 const { splitAnswer, answerWithoutShown } = await import("../src/pointers/answer-tokens.ts");
@@ -19,6 +19,8 @@ const { isTokenValid } = await import("../src/pointers/token-id.ts");
 const { toolToken } = await import("../src/util.ts");
 const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
 const { serializeSession } = await import("../src/sidebar/export/export.ts");
+const { compileView, compileAnswerText } = await import("../src/sw/sw-view-compile.ts");
+const { ISO_REFUSED, ISO_VIEW_TEMPLATE_MAX } = await import("../src/sw/iso-channel.ts");
 const { compileViewTool } = await import("../src/tools/compile-view-tool.ts");
 const { TOOL_DETAILS } = await import("../src/tools/tool-details.ts");
 const { ShowWork } = await import("../src/sidebar/card/card-showwork.tsx");
@@ -133,6 +135,7 @@ const HELD = [
     ["its case", "Orchid-Lantern-4471", "Orchid-Lantern-4471"],
     ["a dropped character", "orchid.meridian.4471", "orchid.meridian.4471"],
     ["the cut", `quartz-${"lantern-meridian-".repeat(4)}4471`, `quartz-${"lantern-meridian-".repeat(4)}4471`],
+    ["past what the cleaning reads", "orchid-lantern-meridian-4471", `${" ".repeat(4078)}orchid-lantern-meridian-4471`],
     ["registered as cleaned", "velvet-harbor-4471", "Velvet Harbor 4471"],
 ];
 for (const [path, how] of [["tool", "userScripts"], ["function", "userScripts"], ["function", "cdp"]]) {
@@ -146,14 +149,37 @@ for (const [path, how] of [["tool", "userScripts"], ["function", "userScripts"],
         for (const [i, [why, , written]] of HELD.entries()) {
             const clean = cleanViewName(written);
             assert.match(results[i], path === "tool" ? /^compiled @view:/ : /"compiled":true/, `${why}: the view still compiles`);
-            if (path === "tool") assert.doesNotMatch(results[i], /^name /m, why); else assert.equal(JSON.parse(results[i]).named, false, why);
+            if (path === "tool") { assert.doesNotMatch(results[i], /^name /m, why); assert.equal(results[i].split("\n")[1], VIEW_NAME_NOT_KEPT, why); }
+            else { assert.equal(JSON.parse(results[i]).named, false, why); assert.equal(JSON.parse(results[i]).all.note, VIEW_NAME_NOT_KEPT, why); }
             assert.ok(!results[i].includes(clean), `${why}: the answer`);
             assert.equal(steps[i].views, undefined, `${why}: the record`);
             for (const e of exports) assert.ok(!e.includes(clean), `${why}: an export`);
         }
         assert.equal(steps[HELD.length].views[0].name, "plain", "positive control: a name with no registered value is kept");
+        assert.ok(!results[HELD.length].includes(VIEW_NAME_NOT_KEPT), "and its answer has no such line");
     });
 }
+
+test("a cell's name crosses to the worker whole, and one past the channel's bound is refused, not cut", T, async () => {
+    const js = (n) => (tpl, id) => `try { const r = await ml.view.compile(${JSON.stringify(tpl)}, "@tool:${id}", { name: "hotels" + " ".repeat(${n}) }); return JSON.stringify({ name: r.name }); } catch (e) { return JSON.stringify({ error: String(e.message || e) }); }`;
+    const { results, steps } = await compiles("function", "userScripts", [[TPL_A, "", js(ISO_VIEW_TEMPLATE_MAX - 6)], [TPL_A, "", js(ISO_VIEW_TEMPLATE_MAX - 5)]]);
+    assert.deepEqual(JSON.parse(results[0]), { name: "hotels" });
+    assert.ok(JSON.parse(results[1]).error.includes(ISO_REFUSED.malformed), results[1]);
+    assert.equal(steps[1].views, undefined);
+});
+
+test("with no scrub, or one that cannot read the secrets, no name is kept and the answer is the same fixed line", async () => {
+    const value = { id: OUT, kind: "json", tool: "fetch_url", out: JSON.stringify({ a: "ALPHA" }) };
+    const held = { pointer: () => value, readStored: async () => { throw new Error("nothing stored"); }, forms: async () => [] };
+    const at = (scrub) => compileView(TPL_A, `@tool:${OUT}`, { runHash: RUN, seq: 1, n: 0 }, { ...held, ...(scrub ? { scrub } : {}) }, "hotels");
+    assert.equal((await at(async () => ({ changed: false }))).name, "hotels", "positive control");
+    for (const r of [await at(), await at(async () => ({ changed: true, failed: true }))]) {
+        assert.ok(r.view, JSON.stringify(r));
+        assert.equal("name" in r, false);
+        assert.equal(r.note, "no name was kept, embed it by its id");
+        assert.equal(compileAnswerText(r).split("\n")[1], r.note);
+    }
+});
 
 // --- the grammar: a name where an id may stand ---
 

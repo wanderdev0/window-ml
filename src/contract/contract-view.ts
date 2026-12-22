@@ -12,6 +12,8 @@ export interface ViewCompiled {
     handle: string;
     /** The name the compile was given, cleaned: the spelling an embed writes, `![caption](@view:<name>)`. Absent without one. */
     name?: string;
+    /** Set when a name was given and is not kept: the fixed line saying to embed the view by its id. */
+    note?: string;
     /** The shape the template reads, with the value's own kind at each leaf: `{ region: string, items: { sku: string }[] }`. */
     requires: string;
     /** The outline of what is drawn: components, `lit` for the template's own text, each slot as its chain, a count per iteration. */

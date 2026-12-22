@@ -206,6 +206,8 @@ export function isoServer(runId: string, reads: readonly PreRead[], deps: IsoDep
             if (c !== "compile" || !Array.isArray(a) || (a.length !== 2 && a.length !== 3) || typeof a[0] !== "string" || (a.length === 3 && typeof a[2] !== "string" && a[2] !== false)) return { error: ISO_REFUSED.malformed };
             if (a[0].length > ISO_VIEW_TEMPLATE_MAX) return { error: ISO_REFUSED.viewSize };
             if (typeof a[1] !== "string" || a[1].length > ISO_VIEW_HANDLE_MAX) return { error: ISO_REFUSED.viewHandle };
+            // Refused, never cut: the name is scrubbed as it was written.
+            if (typeof a[2] === "string" && a[2].length > ISO_VIEW_TEMPLATE_MAX) return { error: ISO_REFUSED.malformed };
             try { return await (a.length === 3 ? deps.view(a[0], a[1], a[2] as string | false) : deps.view(a[0], a[1])); } catch (e) { return { error: (e as Error)?.message || String(e) }; }
         }
         return { error: ISO_REFUSED.malformed };

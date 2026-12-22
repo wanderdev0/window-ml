@@ -20,7 +20,7 @@ import { VIEW_MAX_CHARS, VIEW_MAX_ERRORS, type ViewError } from "../view/view-no
 import type { ViewCompileResult, ViewCompiled, ViewNotCompiled, ViewRecord } from "../contract/contract-view";
 import { fakeValue, FakedKeysClash, type FakedForm } from "../secret-fake";
 import { type ViewMint, viewId } from "../view/view-id";
-import { viewNameOf } from "../view/view-name";
+import { VIEW_NAME_NOT_KEPT, viewNameOf } from "../view/view-name";
 /** Re-exported where PR 4 and its red-team rows import it from; the id itself is pure and lives in view-id.ts. */
 export { viewId, type ViewMint };
 
@@ -139,7 +139,7 @@ export async function compileView(template: string, written: string, mint: ViewM
     const l2 = checkAgainst(l1, r.value);
     if (l2.errors.length || l2.requires === undefined || l2.draws === undefined) return notCompiled(l2.errors);
     const name = await keptName(named, nm.name, held);
-    return { view: viewId(mint, template, handle), handle, ...(name ? { name } : {}), requires: l2.requires, draws: l2.draws };
+    return { view: viewId(mint, template, handle), handle, ...(name ? { name } : nm.name ? { note: VIEW_NAME_NOT_KEPT } : {}), requires: l2.requires, draws: l2.draws };
 }
 
 function notCompiled(errors: ViewError[]): ViewNotCompiled {
@@ -152,10 +152,10 @@ function notCompiled(errors: ViewError[]): ViewNotCompiled {
 /**
  * The answer as text, for the tool form: the compiled record's three lines, or the error lines.
  * @param {ViewCompileResult} r What compiling answered.
- * @returns {string} `compiled @view:<id> for @tool:<id>`, for a named view how to embed it by name, `requires …`, `draws …`; or `not compiled, N errors` and the lines.
+ * @returns {string} `compiled @view:<id> for @tool:<id>`, for a named view how to embed it by name or that no name was kept, `requires …`, `draws …`; or `not compiled, N errors` and the lines.
  */
 export function compileAnswerText(r: ViewCompileResult): string {
-    if ("view" in r) return `compiled ${r.view} for ${r.handle}\n${r.name ? `name ${r.name}, embed it with ![caption](@view:${r.name})\n` : ""}requires ${r.requires}\ndraws ${r.draws}`;
+    if ("view" in r) return `compiled ${r.view} for ${r.handle}\n${r.name ? `name ${r.name}, embed it with ![caption](@view:${r.name})\n` : r.note ? `${r.note}\n` : ""}requires ${r.requires}\ndraws ${r.draws}`;
     const total = r.errors.length + r.more;
     return [`not compiled, ${total} error${total === 1 ? "" : "s"}`, ...r.errors.map(errorLine), ...(r.more ? [`+${r.more} more`] : [])].join("\n");
 }
