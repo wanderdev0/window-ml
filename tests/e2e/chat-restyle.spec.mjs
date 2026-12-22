@@ -1,5 +1,5 @@
 // THE CLASSES THAT REPLACED THE CHAT PAGE'S ROOT `:has()` RULES, AND THE PULSE THAT STOPS AT THE DOT'S PATH. The page's
-// root and main pane carry classes the components set (`start-field`, `has-corner`, `has-corner-files`, `has-waiting`)
+// root and main pane carry classes the components set (`start-field`, `has-corner`, `has-waiting`)
 // where `:has()` rules used to re-match the whole page on every insert; each class must agree with the DOM it stands
 // for, in every state it styles. A pending step animates one inherited `--busy-fade` that the rail and the dot read,
 // and every child off the dot's path holds its own value, so the per-frame restyle stops there
@@ -42,9 +42,9 @@ const classesAndDom = (page) => page.evaluate(() => {
     const corner = main?.querySelector(":scope > .chat-more-corner");
     return {
         class: { field: root.classList.contains("start-field"), corner: !!main?.classList.contains("has-corner"),
-            files: !!main?.classList.contains("has-corner-files"), waiting: !!main?.classList.contains("has-waiting") },
+            waiting: !!main?.classList.contains("has-waiting") },
         dom: { field: !!document.querySelector(".chat-start-field"), corner: !!corner,
-            files: !!corner?.querySelector(".chat-files-btn"), waiting: !!main?.querySelector(":scope > .chat-waiting") },
+            waiting: !!main?.querySelector(":scope > .chat-waiting") },
     };
 });
 /** The classes agree with the DOM, and the DOM is in the state this step is about (so the state was really covered). */
@@ -62,40 +62,40 @@ async function gateAway(page) {
 
 test("restyle classes: start-field is on the root exactly while the dot field is mounted, and gone after it unmounts", async () => {
     const { page, errors } = await open(DESKTOP);
-    await expectState(page, { field: true, corner: false, files: false, waiting: false }, "the calm start page draws the field");
+    await expectState(page, { field: true, corner: false, waiting: false }, "the calm start page draws the field");
     await page.evaluate((h) => { location.hash = h; }, session(CHAT));
     await page.locator(".chat-transcript").waitFor();
-    await expectState(page, { field: false, corner: true, files: true, waiting: false }, "a session: the field unmounted, the corner with its files button");
+    await expectState(page, { field: false, corner: true, waiting: false }, "a session: the field unmounted, the corner");
     await page.evaluate(() => { location.hash = ""; });
-    await expectState(page, { field: true, corner: false, files: false, waiting: false }, "back at the start page: mounted again");
+    await expectState(page, { field: true, corner: false, waiting: false }, "back at the start page: mounted again");
     expect(errors).toEqual([]);
     await page.close();
 });
 
-test("restyle classes: has-corner, has-corner-files and has-waiting agree with the corner, its files button and the bar", async () => {
-    {   // the bar and the corner with the files button
+test("restyle classes: has-corner and has-waiting agree with the corner and the bar", async () => {
+    {   // the bar and the corner
         const { page, errors } = await open(DESKTOP, session(WAITING));
         await page.locator(".chat-transcript").waitFor();
-        await expectState(page, { field: false, corner: true, files: true, waiting: false }, "the gate in view: no bar");
+        await expectState(page, { field: false, corner: true, waiting: false }, "the gate in view: no bar");
         await gateAway(page);
-        await expectState(page, { field: false, corner: true, files: true, waiting: true }, "the gate scrolled away: the bar beside the corner");
+        await expectState(page, { field: false, corner: true, waiting: true }, "the gate scrolled away: the bar beside the corner");
         expect(errors).toEqual([]);
         await page.close();
     }
-    {   // a runtime that lists no files: the corner holds only the menu
+    {   // a runtime that lists no files: the same classes
         const { page, errors } = await open(DESKTOP);
         await page.evaluate(() => { globalThis.__chatFake.filesListed = false; });
         await page.evaluate((h) => { location.hash = h; }, session(WAITING));
         await page.locator(".chat-transcript").waitFor();
         await gateAway(page);
-        await expectState(page, { field: false, corner: true, files: false, waiting: true }, "no files button");
+        await expectState(page, { field: false, corner: true, waiting: true }, "no files listed");
         expect(errors).toEqual([]);
         await page.close();
     }
     {   // the panel's view: a header band, no corner, the bar always up while a gate waits
         const { page, errors } = await open(DESKTOP, session(WAITING), { prefs: { "view.calm": false } });
         await page.locator(".chat-transcript").waitFor();
-        await expectState(page, { field: false, corner: false, files: false, waiting: true }, "panel view");
+        await expectState(page, { field: false, corner: false, waiting: true }, "panel view");
         expect(errors).toEqual([]);
         await page.close();
     }
@@ -103,7 +103,7 @@ test("restyle classes: has-corner, has-corner-files and has-waiting agree with t
         const { page, errors } = await open(PHONE, session(WAITING));
         await page.locator(".chat-transcript").waitFor();
         await gateAway(page);
-        await expectState(page, { field: false, corner: false, files: false, waiting: true }, "phone");
+        await expectState(page, { field: false, corner: false, waiting: true }, "phone");
         expect(errors).toEqual([]);
         await page.close();
     }
