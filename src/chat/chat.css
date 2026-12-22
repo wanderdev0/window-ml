@@ -2653,10 +2653,12 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-body [data-sel] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .fp-body [data-sel]:hover { background: var(--panel-2); }
 .fp-body [data-sel]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* A selected row's tint is on the whole row (a list's name cell is a flex box, shorter than its row), and hovering keeps it. */
 .fp-level li[aria-selected="true"] > .fp-row, .fp-level li[aria-selected="true"] > .fp-row-wrap,
-.fp-lrow[aria-selected="true"] > td, .fp-tilewrap[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
-.fp-level li[aria-selected="true"] > [data-sel]:hover, .fp-level li[aria-selected="true"] > .fp-row-wrap > [data-sel]:hover,
-.fp-lrow[aria-selected="true"]:hover, .fp-tilewrap[aria-selected="true"] [data-sel]:hover { background: transparent; }
+.fp-lrow[aria-selected="true"], .fp-tilewrap[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.fp-body li[aria-selected="true"] > [data-sel]:hover, .fp-body li[aria-selected="true"] > .fp-row-wrap > [data-sel]:hover,
+.fp-body .fp-tilewrap[aria-selected="true"] [data-sel]:hover { background: transparent; }
+.fp-body .fp-lrow[aria-selected="true"]:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .fp-level li[aria-selected="true"] > .fp-row, .fp-level li[aria-selected="true"] > .fp-row-wrap { border-radius: 6px; }
 .fp-tilewrap { border-radius: 8px; }
 .fp-path { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 4px 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); cursor: text; min-width: 0; }

@@ -4902,6 +4902,20 @@ test("files panel selection: click, double click, Cmd and Shift click and the ke
         await expect(bar).toHaveCount(0);
         await expect(page.locator(".fp"), `${view}: the panel stays`).toBeVisible();
         expect(await places(), `${view}: nor when it went`).toEqual(before);
+        if (view === "List view") {
+            // The menu of several rows, opened at the panel's right edge, stays inside the window.
+            await at("b.txt").click();
+            await at("c.txt").click({ modifiers: [mod] });
+            await at("c.txt").locator(".fp-lkind").click({ button: "right" });
+            const menu = page.locator(".fp-menu");
+            await expect(menu).toContainText("Hide 2 items from the model");
+            await expect.poll(async () => { const b = await menu.boundingBox(); return b.x + b.width <= page.viewportSize().width; }).toBe(true);
+            await page.keyboard.press("Escape");
+            await expect(menu).toHaveCount(0);
+            await expect(bar, "the press that closed the menu kept the selection").toHaveText("2 selected");
+            await page.keyboard.press("Escape");
+            await expect(bar).toHaveCount(0);
+        }
         if (view === "Grid view") {
             // Down goes to the tile under, not the next one along.
             const tops = await page.locator(".fp-tile").evaluateAll((ts) => ts.map((t) => t.getBoundingClientRect().top));

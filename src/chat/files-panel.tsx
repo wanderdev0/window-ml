@@ -352,7 +352,7 @@ export interface FilesNav { canBack: boolean; canForward: boolean; onBack: () =>
 
 /** The panel's body for one mode: the path bar, then the tree, or the list or grid of `cwd`. It holds which rows are selected. */
 function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, editing, thumbs, target, note, onPreview, scope = "", initial }: {
-    /** what the selection belongs to besides the folder: the session. A change of either starts with nothing selected. */
+    /** what the selection belongs to: the session. Another one starts with nothing selected. */
     scope?: string;
     /** rows selected at first, by key (the gallery's) */
     initial?: readonly string[];
@@ -363,8 +363,9 @@ function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, co
     onToggle: (path: string, stored: string | null) => void; onMore: (path: string) => void; menuFor?: RowMenuFor; editing?: string;
 }) {
     const body = useRef<HTMLDivElement>(null);
-    // The tree is one listing whatever folder the path bar is in; the list and the grid are the folder's.
-    const sel = useFilesSelection(body, `${scope}\u0000${mode === "tree" ? "tree" : `in ${cwd}`}`, mode === "grid", initial);
+    // Changing folder in the list or the grid clears the selection because its rows leave the screen; another session's rows can
+    // have the same paths, so that one is the `scope`.
+    const sel = useFilesSelection(body, scope, mode === "grid", initial);
     const view = { d: dirs.get(cwd), path: cwd, onOpen: onOpen ?? (() => undefined), onMore, menuFor, thumbs, target, onPreview, selected: sel.selected };
     const seen = useRef<string | undefined>(undefined);   // state: plumbing (the target already scrolled to and focused)
     // A "go to" row is brought into view and focused once, when it is first drawn, in whichever view shows it.
@@ -418,7 +419,7 @@ function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, co
  * @gallery grid selection {"mode": "grid", "cwd": "agent", "selected": ["agent/plots", "agent/out.json"], "dirs": {"": {"entries": [{"name": "agent", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}]}, "agent": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "run.py", "kind": "file", "size": 900, "mtimeMs": 1795100060000, "hidden": false, "readonly": false}]}}}
  */
 export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, thumbs, target, note, onPreview, scope, selected }: {
-    /** what the selection belongs to besides the folder (the session): another one starts with nothing selected */
+    /** what the selection belongs to (the session): another one starts with nothing selected */
     scope?: string;
     /** rows selected at first, each by its shown path (the gallery's) */
     selected?: readonly string[];

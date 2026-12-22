@@ -47,7 +47,7 @@ export interface FilesSelection {
  * menu. Arrows move, Shift extends, Enter opens, Escape clears.
  *
  * @param body the element that holds the rows
- * @param scope what the selection belongs to: a change of it starts with nothing selected
+ * @param scope what the selection belongs to (the session): a change of it starts with nothing selected
  * @param grid whether the rows are laid out in two directions
  * @param initial keys selected at first
  */
@@ -130,7 +130,7 @@ export function useFilesSelection(body: { current: HTMLDivElement | null }, scop
 
     const onKeyDown = (e: KeyboardEvent) => {
         const t = e.target as HTMLElement;
-        if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || own(t) && e.key !== "Escape" || t.tagName === "INPUT") return;
+        if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || own(t) && e.key !== "Escape") return;
         touch.current = false;
         if (e.key === "Escape") {
             if (!latest.current.sel.keys.size || document.querySelector(OVER_THE_PANEL)) return;

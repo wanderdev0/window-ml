@@ -6,7 +6,7 @@
 // rule written from a shown name would hold nothing. The runtime decides that gate from the sender; this one only keeps
 // the menu from offering what would not work.
 import { signal } from "@preact/signals";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { FileListEntry, SessionKey } from "../session/session-host";
 import { parseSessionKey } from "../session/session-host";
 import { IconEye, IconEyeOff, IconMore } from "../sidebar/icons";
@@ -102,6 +102,8 @@ export function SelectionMenu({ at, count, onHide, onClose }: { at: { x: number;
     const menu = useRef<HTMLDivElement>(null);
     useMenuClose(true, onClose, [menu]);
     const pos = menuAt(at.x, at.y);
+    // Its line is longer than a row menu's, so the window's right edge is kept by its own drawn width.
+    useLayoutEffect(() => { const el = menu.current; if (el) el.style.left = `${Math.max(8, Math.min(at.x, window.innerWidth - el.offsetWidth - 8))}px`; });
     return (
         <div ref={menu} class="chat-menu fp-menu" role="menu" style={`top:${pos.top}px;left:${pos.left}px`}>
             {onHide ? <MenuItem icon={<IconEyeOff />} label={`Hide ${count} items from the model`} onPick={() => { onClose(); onHide(); }} />

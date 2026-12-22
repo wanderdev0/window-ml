@@ -1,6 +1,9 @@
 # Spec: the person's file actions in the files panel
 
-**Status: proposed, not built (2026-12-20).** Nothing here is built, and no code starts until Shane says build. This is
+**Status: SELECTION and the click model are built (2026-12-22); the actions are not (proposed 2026-12-20).** Built:
+selecting rows, a double click to open, the count and clear button in the path bar's row, the right-click menu (Hide
+for several rows at once when every one offers it) and the arrow, Enter and Escape keys (`files-selection.ts`,
+`files-pointer.tsx`). Rename, Move, Download, Delete, their commands, F2, the Delete key and dropping rows are not. This is
 the slice that [`FILE_ATTACHMENTS.md`](FILE_ATTACHMENTS.md) names in "The person deletes or moves a file" and "The files
 panel and a storage page": delete, rename, move and download from the files panel, on the `/files/` shelf. The panel
 itself, its listing (`files.list`) and its one menu item today (Hide or Show, `policy.files`) are that spec's, as built.
@@ -40,19 +43,25 @@ the listed keys with focus in the panel, and a drop of the panel's own rows.
 The reference is a web file manager such as Google Drive (Shane, 2026-12-20): the panel is a file list on a web page,
 on a phone too.
 
-- **One click selects a row; a double click opens it** (a folder: into it, or open in the tree; a file: the preview
-  overlay once it exists, #2599; until then a double click or Enter on a file selects it and does nothing more, and a
-  tap on a file selects it). On touch, one tap opens a folder and a long press selects.
+- **One click selects a row; a double click opens it** (a folder: into it, or open in the tree, where its disclosure
+  arrow still opens with one click; a file: the preview overlay, where the file can be previewed). On touch, one tap
+  opens a folder, or a file that can be previewed (a file that cannot is selected), and a long press adds the row to the
+  selection or takes it out.
 - **Cmd-click (Ctrl-click) adds or removes one row; Shift-click selects the range** from the last row clicked, in the
   order drawn. Selection is within one panel's listing; changing folder in the list or grid clears it.
-- **The selection bar.** While anything is selected, the path bar's row shows `<n> selected` and the actions that
+- **The selection bar.** While anything is selected, the path bar's row shows `<n> selected`, a clear button (built)
+  and, once the actions are built, the actions that
   apply to every selected row (Delete…, Move to…, and Download only while one row is selected), and a clear button. An
   action not offered on one selected row is not offered for the selection. Download of several rows is not in this
-  slice: one save prompt per file is a prompt storm, and an archive of them is its own design.
+  slice: one save prompt per file is a prompt storm, and an archive of them is its own design. The bar never moves the
+  rows below it.
 - **Right-click opens the row menu**, the same menu as ⋮, for the selection when the row is in it, else for that row
-  alone after selecting it.
+  alone after selecting it. For several rows it offers Hide when every one of them offers Hide, one `policy.files` a
+  row; otherwise it says that no option applies to all of them. A long press does not open it: ⋮ is always drawn on touch.
 - **Keys, only while focus is in the panel:** arrows move, Shift+arrow extends, Enter opens, F2 renames, Delete (and
-  Backspace on a Mac keyboard) asks to delete. No one-letter shortcuts: the composer is beside the panel.
+  Backspace on a Mac keyboard) asks to delete. Escape clears the selection, and that press does nothing else. In the
+  grid the four arrows go by where the tiles are; in the tree and the list Up and Down step. No one-letter shortcuts:
+  the composer is beside the panel.
 - **Dropping selected rows on a folder or on a part of the path bar moves them there**, with the same rules and
   refusals as Move to…. A move starts only from a drag that began on a row of the same panel; a drop of anything else
   (a link, text, a file from the desktop, a transcript element, a row from another session's panel) sends no command.

@@ -1004,6 +1004,19 @@ test("changing folder in the list or the grid clears the selection", async () =>
     }
 });
 
+test("another session starts with nothing selected, though its files have the same names", async () => {
+    const { FilesPanelView } = await import("../src/chat/files-panel.tsx");
+    await setup(TREE);
+    const dirs = { "": { entries: [{ name: "a.txt", kind: "file", size: 1, mtimeMs: 1795100000000, hidden: false, readonly: false }] } };
+    const draw = async (scope) => { render(h(FilesPanelView, { scope, dirs }), root); await frame(); };
+    await draw("r:one");
+    await click(rowOf("a.txt"));
+    await draw("r:one");
+    assert.equal(barText(), "1 selected", "positive control: a redraw keeps it");
+    await draw("r:two");
+    assert.equal(barText(), null);
+});
+
 test("a refresh that drops a selected name drops it from the selection", async () => {
     await listing("list");
     await click(lrow("a.txt"));
