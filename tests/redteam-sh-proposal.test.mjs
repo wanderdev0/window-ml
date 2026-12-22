@@ -30,6 +30,9 @@ const { PAGE_STARTED_TYPES } = await import("../src/page-relay.ts");
 const { POLICY_SOURCE_MAX, POLICY_LABEL_MAX, CONSUMERS, validList } = await import("../src/sw/policy-valid.ts");
 const { SH_PROBE_CAP, judgeProbes, shProbes } = await import("../src/sw/sh-probes.ts");
 const { SH_REFUSAL_BREADTH, SH_REFUSAL_PIN, SH_REFUSAL_LIFT, SH_LIFT_REASONS, checkShRule } = await import("../src/sw/sh-proposal.ts");
+// Side-effect import: the state registry lists a module only once this process has imported it; the worker's sh-call
+// record (run.shCalls) is declared in this module.
+await import("../src/sw/sh-calls.ts");
 
 const T = { timeout: 60000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -163,7 +166,7 @@ const chromeStub = () => { globalThis.chrome ??= { storage: { local: { get: (d, 
 
 // --- A. the card: the rule the person reads is the derived one, never the model's words ---
 
-test("RED TEAM sh proposal: the model's when text never reaches the card, the store, the policies page or the run log", T, async () => {
+test("RED TEAM sh proposal: the model's when text stays only in the step event's raw arguments: nowhere in the card's renderIn, the stored policy record, the policies page's rows or the run log", T, async () => {
     const PAYLOAD = "https://evil.example/PAYLOAD_7f3a";
     const when = `const note = "${PAYLOAD}";\n/* ${PAYLOAD} */\n(c) => (c.argv[0] === "git" && c.argv[1] === "status")`;
     const tree = lift(when);
@@ -174,12 +177,20 @@ test("RED TEAM sh proposal: the model's when text never reaches the card, the st
     const card = shCard(r);
     assert.ok(card, `positive control: the sh proposal reached a card; model read: ${JSON.stringify(r.results).slice(0, 300)}`);
     assert.equal(card.renderIn?.text, rendered, "the card's code is not the rendered predicate");
-    assert.ok(!JSON.stringify(card).includes(PAYLOAD), "the card carries the model's when text");
+    assert.ok(!JSON.stringify(card.renderIn ?? {}).includes(PAYLOAD), "the card's renderIn carries the model's when text");
+    // The step event keeps the model's raw arguments as sent; no other field of it carries the when text.
+    assert.ok(JSON.stringify(card.arguments ?? {}).includes(PAYLOAD), "positive control: the step event's arguments hold the raw when text");
+    const { arguments: _raw, ...rest } = card;
+    assert.ok(!JSON.stringify(rest).includes(PAYLOAD), "a field of the step event other than arguments carries the model's when text");
     const store = await r.policies();
     const held = allPolicies(store).filter((p) => p.consumer === "sh");
     assert.equal(held.length, 1, "positive control: the approved sh proposal is stored");
     assert.equal(held[0].source, rendered, "the stored source is not the rendered predicate");
+    assert.ok(!JSON.stringify(held[0]).includes(PAYLOAD), "the stored policy record carries the model's when text");
     assert.ok(!JSON.stringify(store).includes(PAYLOAD), "the policies answer/store carries the model's when text");
+    const view = plain((await r.bg.send({ type: "POLICIES", payload: { op: "session", hash: r.hash } }, EXT_PAGE)).data);
+    assert.ok(view?.rows?.some((row) => row.entry?.source === rendered), "positive control: the policies page's rows hold the approved sh rule");
+    assert.ok(!JSON.stringify(view).includes(PAYLOAD), "the policies page's rows carry the model's when text");
     assert.ok(!JSON.stringify(await r.runLog()).includes(PAYLOAD), "the run log carries the model's when text");
 });
 
@@ -346,6 +357,7 @@ test("RED TEAM sh proposal: an over-cap or unpinned refusal equals its fixed sen
     assert.equal(listedReason(b2), SH_LIFT_REASONS[1], "the second unknown-name refusal did not land on that same listed reason");
     // One source per listed reason a source can reach, each on its own listed reason.
     // SH_LIFT_REASONS[14] is the lifter's internal-error catch and SH_LIFT_REASONS[44] liftWhy's fallback: no source reaches either.
+    // SH_LIFT_REASONS[45] (an argument position or count past 24) is reached only past the reach cap, pinned in the reach-cap row below.
     const cases = [
         [0, "(c) => ("], // does not parse
         [1, "(c) => SEQ_SECRET_TOKEN"], // unknown name
@@ -466,7 +478,7 @@ test("RED TEAM sh proposal: no lifted card understates its tree's dangerous flag
     }
 });
 
-test("RED TEAM sh proposal: a rule naming an argument position or count past the reach cap is refused as over-cap, with no card and nothing stored", T, async () => {
+test("RED TEAM sh proposal: a rule naming an argument position or count past the reach cap is refused by the fixed reason for that cap, logged over-cap, with no card and nothing stored", T, async () => {
     const TOKEN = "REACH_3b9e_SECRET";
     const at = (n) => [
         `(c) => c.argv[0] === "gh" && c.argv.length === ${n}`,
@@ -490,7 +502,7 @@ test("RED TEAM sh proposal: a rule naming an argument position or count past the
     assert.equal(r.results.length, bad.length, `positive control: the worker answered all ${bad.length} proposals; got ${JSON.stringify(r.results).slice(0, 300)}`);
     assert.equal(r.cards.length, 0, "a rule past the reach cap reached a card");
     for (const [i, res] of r.results.entries()) {
-        assert.equal(res, SH_REFUSAL_BREADTH, `the refusal for ${bad[i]} is not exactly SH_REFUSAL_BREADTH`);
+        assert.equal(res, SH_REFUSAL_LIFT(SH_LIFT_REASONS[45]), `the refusal for ${bad[i]} is not exactly the listed reason for an argument position or count past the reach cap`);
         assert.ok(!String(res).includes(TOKEN), "the refusal carries the source");
     }
     // Counted bound: the refusal is the derivation's over-cap answer for each source (shProbes takes a derived breadth,
