@@ -276,7 +276,7 @@ export interface StartRunPayload {
      *  once, at assembly, with the function surface on (page-tools-read.ts), the one place it is written; the five fields
      *  of each, checked by `offerToolsError`. A page's START_RUN cannot set it (`PAGE_STRIPPED_KEYS`). Absent: none offered,
      *  or a run stored before this field existed. */
-    pageTools?: { origin: string; tools: Record<string, unknown>[] };
+    pageTools?: import("../sw/page-tools-read").PageTools;
 }
 
 /** The serializable state a fresh document needs to rebuild a background-hosted run's BUILTIN toolset after
@@ -403,6 +403,8 @@ export interface PageToolEnvelope {
     /** the page holds no run by this id: it never re-adopted it, or the run ended there (delegate-send.ts reads it after a
      *  navigation's re-adopt did not come) */
     noRun?: true;
+    /** the content script's word on a call to an offered tool: the offer the run read is no longer the one held, and nothing was posted */
+    offerStale?: true;
     /** the turn's curated answer (the `answer` tool's set, finalized), sent only for a `finish` (sw-run-host.ts) */
     answer?: string;
     /** real nodes stay page-side; the background only learns how many */

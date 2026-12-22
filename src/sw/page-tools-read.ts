@@ -38,7 +38,7 @@ export async function readPageTools(runId: string, tabId: number): Promise<PageT
     let origin: string;
     try { origin = new URL(frame.url).origin; } catch { return null; }
     if (!(await pageApproved(frame.url)) || (await covered(tabId, frame.url))) return null;
-    let answer: { tools?: unknown } | undefined;
+    let answer: { tools?: unknown; offerId?: unknown } | undefined;
     try { answer = await chrome.tabs.sendMessage(tabId, { type: "PAGE_TOOLS_READ" }, { documentId: frame.documentId }); } catch { return null; }
     // Covered while the page answered: nothing is taken and nothing recorded.
     if (await covered(tabId, frame.url)) return null;
@@ -48,5 +48,5 @@ export async function readPageTools(runId: string, tabId: number): Promise<PageT
     const list = tools as Record<string, unknown>[];
     if (!list.length) return null;
     recordRunLog(runId, { subsystem: "page-tools", kind: "offered", detail: { count: list.length, origin } });
-    return { origin, tools: list.map((t) => Object.fromEntries(HELD.filter((k) => t[k] !== undefined).map((k) => [k, t[k]]))) };
+    return { origin, ...(typeof answer?.offerId === "string" ? { offerId: answer.offerId } : {}), tools: list.map((t) => Object.fromEntries(HELD.filter((k) => t[k] !== undefined).map((k) => [k, t[k]]))) };
 }
