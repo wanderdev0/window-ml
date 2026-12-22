@@ -47,8 +47,14 @@ export const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Co}]/gu;
  *  feed and the tab (C0, DEL, C1), the line and paragraph separators, and half of a surrogate pair on its own. The ONE class both written forms and the warning
  *  read. `INVISIBLE` stays its own: it decides what a path, a tool id or a package card strips. */
 const MARKED = `[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029\\p{Cs}]|${INVISIBLE.source}`;
-const MARKED_TEXT = new RegExp(MARKED, "gu");
-const MARKED_LINE = new RegExp(`[\\n\\t]|${MARKED}`, "gu");
+/** Either a whole emoji sequence on Unicode's fixed list, longest first, which is drawn as it is (a joiner or a selector inside it
+ *  is part of the picture), or, as group 1, one marked character. The list is the engine's Unicode version, so a sequence newer
+ *  than the engine is marked; an engine without the list (no `v` flag) marks the characters inside every sequence. */
+const markedOr = (chars: string): RegExp => {
+    try { return new RegExp(`\\p{RGI_Emoji}|(${chars})`, "gv"); } catch { return new RegExp(`(${chars})`, "gu"); }
+};
+const MARKED_TEXT = markedOr(MARKED);
+const MARKED_LINE = markedOr(`[\\n\\t]|${MARKED}`);
 
 /** How a marked character is written: `⟨U+202E⟩` in prose and code, or `\u202e` inside JSON text, where a typed backslash is
  *  doubled, so the escape is unambiguous and the text still parses to the same value. */
@@ -76,6 +82,7 @@ export function markedParts(text: string, form: MarkForm = "prose", line = false
     const out: { text: string; mark?: true }[] = [];
     let at = 0;
     for (const m of text.matchAll(line ? MARKED_LINE : MARKED_TEXT)) {
+        if (m[1] === undefined) continue;   // a listed emoji sequence
         if (m.index > at) out.push({ text: text.slice(at, m.index) });
         out.push({ text: controlMark(m[0], form), mark: true });
         at = m.index + m[0].length;
@@ -123,14 +130,13 @@ function markedName(c: string): string {
 
 /**
  * Generate a warning banner for the approval prompt when any key or string of the args, at any depth, holds a character an
- * approval surface marks ({@link visibleControls}). Not the two selectors that pick an emoji's text or picture form: they are
- * marked where they are drawn, but nearly every emoji carries one, and a warning on each would be read by nobody.
+ * approval surface marks ({@link visibleControls}): it counts exactly what is drawn as a marker.
  *
  * @param {Object} args The arguments object to check.
  * @returns {string} Warning banner if suspicious chars found, empty string otherwise.
  */
 export const suspiciousArgsWarning = (args: unknown): string => {
-    const found = stringsIn(args).flatMap((s) => s.match(MARKED_TEXT) ?? []).filter((c) => c !== "\uFE0E" && c !== "\uFE0F");
+    const found = stringsIn(args).flatMap((s) => [...s.matchAll(MARKED_TEXT)].flatMap((m) => m[1] ?? []));
     if (!found.length) return "";
     const names = [...new Set(found.map(markedName))].slice(0, 4).join(", ");
     return `⚠ WARNING: ${found.length} hidden/suspicious character(s) — ${names} ` +
