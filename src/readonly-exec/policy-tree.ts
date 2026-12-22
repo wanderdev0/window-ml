@@ -108,12 +108,18 @@ export function treeVerdict(tree: PolicyTree, c: TreeFacts, root: FieldType, eff
 /** Refuse to write a tree no source of the fragment lifts to. */
 const unwritable = (why: string): never => { throw new Error(`a tree that cannot be written as a source: ${why}`); };
 
+/** What {@link renderPredicate} throws for a constant with a character that is not visible: the one refusal the rule's author can repair, so a caller tells it apart. It quotes nothing. */
+export class UnseenConstant extends Error {
+    constructor() { super("a tree that cannot be written as a source: a constant with a character that is not visible"); }
+}
+
 /** A character drawn as nothing, as a line break or as a change of text order, other than the three the dialect can escape. */
 const UNSEEN = /(?![\n\r\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 /** Refuse a constant holding an {@link UNSEEN} character: the dialect has no `\u`, so it could only be written raw, where a reader cannot see it. */
 function seen(s: string): string {
-    return UNSEEN.test(s) ? unwritable("a constant with a character that is not visible") : s;
+    if (UNSEEN.test(s)) throw new UnseenConstant();
+    return s;
 }
 
 /** A string in the dialect's own escapes, which read `\n`, `\t`, `\r` and `\<c>` as `<c>`, and nothing else; refused if {@link seen} refuses it. */

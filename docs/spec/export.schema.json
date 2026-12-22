@@ -1365,6 +1365,10 @@
                     ],
                     "additionalProperties": true
                   }
+                },
+                "notSent": {
+                  "type": "boolean",
+                  "const": true
                 }
               },
               "required": [
@@ -2129,6 +2133,10 @@
                     ],
                     "additionalProperties": true
                   }
+                },
+                "notSent": {
+                  "type": "boolean",
+                  "const": true
                 }
               },
               "required": [

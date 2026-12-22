@@ -534,6 +534,8 @@ fixed sentences that carry no text of the rule:
 3. It can be DESCRIBED exactly: at most 24 atoms, no argument position or count past 24, no constant with a character
    that cannot be written visibly (a control or format character, or a line separator), and no disagreement between its
    derived breadth and its PROBES.
+   A position past 24 and a hidden character are refused in the first sentence, each with a listed reason of its own,
+   because the model can repair both.
 
 The probes are synthetic calls; nothing runs. They are built from the tree's own constants, not from the calls the run
 made, so how many a rule gets does not depend on the run: every flag, option and subcommand of each program's manifest,
@@ -544,7 +546,8 @@ run made are then asked the derivation's half of the same question.
 
 The card leads with what the rule does and its DERIVED breadth, one line per dimension, always the same lines in the same
 order; then how many of the run's judged calls it matches (a count, never a call), what else it covers, the model's name
-for the rule, the sentence, and the predicate as code. The model's `when` text is not on the card. Everything that came
+for the rule, the sentence, and the predicate as code. The model's `when` text is not on the card; the
+step's raw view shows it, under a line saying it is what the model sent and not the rule being approved. Everything that came
 from the rule is drawn as plain text, and no warning is dropped for length. The breadth may overstate what the rule
 admits and never understates it. For an `allow` that errs toward caution; for a `deny` or an `ask` it means the rule may
 stop fewer calls than the lines read, and the sentence and the predicate are exact.

@@ -1,7 +1,7 @@
 // sh-proposal.ts — what propose_policy does with an "sh" rule: lift it, pin its program, derive what it admits, or refuse it in a fixed sentence (#2512).
 
 import { liftPolicy, type PolicyTree } from "../readonly-exec/policy-lift";
-import { renderPredicate, type TreeFacts } from "../readonly-exec/policy-tree";
+import { renderPredicate, UnseenConstant, type TreeFacts } from "../readonly-exec/policy-tree";
 import { BREADTH_ATOM_CAP, BREADTH_REACH_CAP, deriveBreadth, programPin, type ShBreadth } from "../shell/sh-breadth";
 import { SHIPPED_MANIFESTS } from "../shell/sh-call";
 import type { PolicyEffect } from "../readonly-exec";
@@ -63,6 +63,8 @@ export const SH_LIFT_REASONS = [
     "a shape the rule language does not have",
     // Not the lifter's: a tree past BREADTH_REACH_CAP, whose breadth is not derived.
     `an argument position or count past ${BREADTH_REACH_CAP}`,
+    // Not the lifter's: a constant renderPredicate will not write, since the person could not see what it holds.
+    "a constant with an invisible, control or text-direction character; write it without that character",
 ] as const;
 
 /** One of {@link SH_LIFT_REASONS}. */
@@ -162,9 +164,12 @@ export function checkShRule(when: string, effect: PolicyEffect = "allow"): ShRul
     // Over the caps with few enough atoms, it is the reach: a reason of its own, since a narrower rule is not the way out.
     if (breadth.overCap) return { error: breadth.atoms > BREADTH_ATOM_CAP ? SH_REFUSAL_BREADTH : SH_REFUSAL_LIFT(`an argument position or count past ${BREADTH_REACH_CAP}`), log: { kind: "over-cap", detail: { atoms: breadth.atoms } } };
     if (!programPin(tree)) return { error: SH_REFUSAL_PIN };
-    // A tree no source of the fragment writes (a constant the dialect cannot spell) is one the person cannot read exactly.
+    // A tree no source of the fragment writes is one the person cannot read exactly. A hidden character has a reason of
+    // its own: the model can take it out, and "narrower" would not tell it to.
     let source: string;
-    try { source = renderPredicate(tree, "sh"); } catch { return { error: SH_REFUSAL_BREADTH }; }
+    try { source = renderPredicate(tree, "sh"); } catch (e) {
+        return { error: e instanceof UnseenConstant ? SH_REFUSAL_LIFT("a constant with an invisible, control or text-direction character; write it without that character") : SH_REFUSAL_BREADTH };
+    }
     const rule: ShRule = { tree, source, breadth };
     return probeShRule(rule, effect) ?? rule;
 }

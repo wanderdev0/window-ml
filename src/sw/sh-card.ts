@@ -166,8 +166,9 @@ export function shCardNote(p: PolicyProposal, record: ShCallRecord): string {
  */
 export function proposalRender(proposals: readonly PolicyProposal[], noteOf: (p: PolicyProposal, i: number) => string): RenderDescriptor {
     const notes = proposals.map(noteOf), n = proposals.length;
-    if (n === 1) return { type: "code", text: proposals[0].source, lang: "javascript", format: true, note: notes[0] };
+    const sent = proposals.some((q) => q.consumer === "sh") ? { notSent: true as const } : {};
+    if (n === 1) return { type: "code", text: proposals[0].source, lang: "javascript", format: true, note: notes[0], ...sent };
     return { type: "code", text: proposals.map((q, i) => `// Rule ${i + 1} of ${n}: ${q.effect}\n${q.source}`).join("\n\n"), lang: "javascript",
         note: notes.map((t, i) => `Rule ${i + 1} of ${n}. ${t}`).join("\n\n"),
-        rules: proposals.map((q, i) => ({ effect: q.effect, source: q.source, note: notes[i] })) };
+        rules: proposals.map((q, i) => ({ effect: q.effect, source: q.source, note: notes[i] })), ...sent };
 }

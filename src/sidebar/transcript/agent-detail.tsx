@@ -79,6 +79,9 @@ import { afterOwnAnimations } from "../after-animations";
 const slotOf = (label: string): "in" | "out" | undefined =>
     label === "In" ? "in" : label === "Out" ? "out" : undefined;
 
+/** Above the raw view of a proposed rule, which stands where the rule itself was drawn. */
+const NOT_THE_RULE = "What the model sent. This is not the rule you are approving.";
+
 /** ONE HALF OF A STEP — the In (what the model sent) or the Out (what it got back), each with a
  *  rendered⇄raw toggle. The raw view is the model-facing text VERBATIM and is never optional: that is
  *  the raw-view rule, and this is where it is enforced. Both views carry the slot's `data-cite` anchor,
@@ -112,7 +115,8 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
                                carries the DEFAULT anchor for the slot. A rendered view may declare a finer
                                one (python-in's code, python-out's value) and wins by being the visible
                                match; when it declares none, this is still the right half of the step. */
-                            : <div class="io-raw" data-cite={slotOf(label)}>{cell(raw)}</div>}
+                            : <>{render?.type === "code" && render.notSent ? <div class="io-sent">{NOT_THE_RULE}</div> : null}
+                                <div class="io-raw" data-cite={slotOf(label)}>{cell(raw)}</div></>}
                     </>
                     /* THE SAME CONTAINER either way. A block with no rendered view to toggle to drew its raw
                        content in a bare div, so the one case where raw is ALL there is — most tools — was the
