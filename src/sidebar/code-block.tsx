@@ -2,9 +2,9 @@
 // beautifying JS first (exec source), numbered, marked and annotated. Apart from ui-kit so a page with no panel (the
 // bench's) draws the same block; ui-kit's `Code` passes in the panel's line-number setting and cursor tooltip.
 
-import { visibleHtml } from "./visible-text";
+import { ApprovalSurface, visibleHtml } from "./visible-text";
 import type { MarkForm } from "../agent/security";
-import { useMemo, useEffect, useLayoutEffect, useRef } from "preact/hooks";
+import { useContext, useMemo, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { lineMapBetween } from "../line-map";
@@ -181,7 +181,7 @@ export interface CodeProps { text: string; lang?: string; format?: boolean; mark
     /** draw only lines `first`.. of `text` (1-based), line `first + i` cut to the columns `cuts[i]` = `[s, e)` of its raw text with an ellipsis at each end that was cut. The WHOLE text is highlighted, so the kept tokens are coloured as in the whole text; the gutter keeps the text's own numbers, and `pause`, `markLine` and `lineIds` name lines of the whole text, `pause` columns being the DRAWN row's (an ellipsis is one). Display only. */
     slice?: { first: number; cuts: { s: number; e: number }[] };
     /** what makes an address or `@tool:` pointer in the code clickable; absent, none is (a page with no panel) */ links?: CodeLinks;
-    /** show control, direction and invisible characters, in this form (visible-text.tsx): for text a person approves */ visible?: MarkForm }
+    /** show control, direction and invisible characters, in this form (visible-text.tsx): for text a person approves; absent, an `ApprovalSurface` round the block decides */ visible?: MarkForm }
 
 /** A CODE BLOCK — syntax-highlighted, optionally line-numbered, and the one place a line can be MARKED
  *  (a failure), ANNOTATED (a margin note from `explain`), or pointed at from elsewhere (`lineIds` makes
@@ -190,7 +190,9 @@ export interface CodeProps { text: string; lang?: string; format?: boolean; mark
  *
  *  Everything the panel's setting and tooltip decide comes in as props (`lineNumbers`, `markTip`), so a page with no
  *  panel draws the same block; `Code` is the panel's, with both filled in. */
-export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTitle, notes, pause: pauseIn, onMap, slice, links, lineNumbers = false, markTip, visible }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
+export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTitle, notes, pause: pauseIn, onMap, slice, links, lineNumbers = false, markTip, visible: visibleIn }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
+    const surface = useContext(ApprovalSurface);
+    const visible: MarkForm | undefined = visibleIn ?? (surface ? (lang === "json" ? "json" : "prose") : undefined);
     const src = displaySource(text, lang, format, marks);
     const pause = pauseIn ? (Array.isArray(pauseIn) ? pauseIn : [pauseIn]) : [];
     const lit = hotAsk.value;
@@ -265,7 +267,7 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
                    its prompt carries 600 characters of the step's output, which a page can write. So it is
                    Markdown for its formulas, with links and images off: a link is the one actionable thing a
                    hostile output could put beside the code. */
-                notes?.get(i + 1 + off) ? <span class="lnote" key={`n${i}`}><span class="lnote-mark" aria-hidden="true">↳</span><span class="lnote-txt" dangerouslySetInnerHTML={{ __html: mdInline(notes.get(i + 1 + off)!, undefined, { links: false }) }} /></span> : null,
+                notes?.get(i + 1 + off) ? <span class="lnote" key={`n${i}`}><span class="lnote-mark" aria-hidden="true">↳</span><span class="lnote-txt" dangerouslySetInnerHTML={{ __html: ((n: string) => (visible ? visibleHtml(n) : n))(mdInline(notes.get(i + 1 + off)!, undefined, { links: false })) }} /></span> : null,
             ])}
         </code></pre>
     );

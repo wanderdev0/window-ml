@@ -10,7 +10,7 @@ import { clipHeadTail, panelHead, ceilingNote } from "./output-clip";
 import { OUTPUT_CAP, resolveOutputCap } from "../contract/contract-pointers";
 import { NotInDialect, Denied, describeSwaps, type PrintSwap } from "../readonly-exec";
 import { clipOut, clipValue, elPath, type RawCut } from "../dom/dom";
-import { suspiciousArgsWarning } from "./security";
+import { suspiciousArgsWarning, visibleControls, visibleControlsLine, visibleEscapes } from "./security";
 import type { RedactionCut } from "../secret-registry";
 
 // In an approval prompt the DATA SOURCE (which sheet/table/image/url this call touches) is what
@@ -26,14 +26,14 @@ const argRank = (k: string): number => {
 /**
  * Render a tool's arguments for an approval prompt.
  * String values shown raw (real newlines — so an exec `js` blob is readable, not escaped JSON),
- * others as compact JSON.
+ * others as compact JSON. Control, direction and invisible characters are shown.
  *
  * @param {Object} args The arguments to render.
  * @returns {string} The rendered arguments string.
  */
 export const renderArgs = (args: unknown): string => Object.entries(args || {})
     .sort((a, b) => argRank(a[0]) - argRank(b[0]))
-    .map(([k, v]) => `${k}:\n${typeof v === "string" ? v : JSON.stringify(v)}`)
+    .map(([k, v]) => `${visibleControlsLine(k)}:\n${typeof v === "string" ? visibleControls(v) : visibleEscapes(String(JSON.stringify(v)))}`)
     .join("\n\n");
 
 /**
@@ -61,7 +61,7 @@ export const logStep = (ev: { step: number; thought?: string; tool?: string; arg
 export const defaultApprove = ({ tool, arguments: args }: ApprovalRequest): boolean => {
     if (typeof window.confirm !== "function") return false;
     return window.confirm(
-        `${suspiciousArgsWarning(args)}window.ml agent wants to run "${tool}":\n\n${renderArgs(args)}\n\nAllow this?`
+        `${suspiciousArgsWarning(args)}window.ml agent wants to run "${visibleControlsLine(tool)}":\n\n${renderArgs(args)}\n\nAllow this?`
     );
 };
 

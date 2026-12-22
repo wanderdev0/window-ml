@@ -10,6 +10,7 @@ import { signal } from "@preact/signals";
 import type { AnswerMedia, PkgRow } from "../contract/contract-render";
 import type { Status, AgentStep } from "./store";
 import { codeLineNumbers, sessionMap } from "./store";
+import { SurfaceText } from "./visible-text";
 import { resolveTokenStep } from "../pointers/answer-tokens";
 import { scrollToStepSeq } from "./transcript/step-scroll";
 import type { CodeLinks } from "./code-links";
@@ -549,8 +550,8 @@ export function SheetChip({ id, label }: { id: string; label?: string }) {
     const name = label || fetched || "Google Sheet";
     return (
         <a class="tt sheet-chip" href={`https://docs.google.com/spreadsheets/d/${id}/edit`} target="_blank" rel="noopener" onClick={e => e.stopPropagation()}>
-            <IconSheet /><span class="sheet-chip-name">{name}</span>
-            <span class="tt-pop wrap left" role="tooltip">Google Sheet · {id}</span>
+            <IconSheet /><span class="sheet-chip-name"><SurfaceText text={name} line /></span>
+            <span class="tt-pop wrap left" role="tooltip">Google Sheet · <SurfaceText text={id} line /></span>
         </a>
     );
 }

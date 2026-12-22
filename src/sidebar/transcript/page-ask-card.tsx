@@ -10,6 +10,8 @@ import { services } from "../services";
 import { surface, codeLineNumbers } from "../store";
 import { CodeBlock } from "../code-block";
 import { JsonNode } from "./json-tree";
+import { VisibleText } from "../visible-text";
+import { visibleControls } from "../../agent/security";
 import { argsTreeValue, pageCardLines, PAGE_ARGS_VIEW, type PageCardLine, type PageCardPart } from "../../page-ask";
 import type { StepAsk } from "../../contract";
 
@@ -73,7 +75,7 @@ function ArgsRow({ a, l }: { a: StepAsk; l: PageCardLine }) {
 }
 
 /** One row's parts: our words as they are, the page's as a text node in <code>. */
-const Parts = ({ parts }: { parts: PageCardPart[] }) => <>{parts.map((p, i) => (p.page ? <code key={i} class="page-ask-page">{p.text}</code> : <span key={i}>{p.text}</span>))}</>;
+const Parts = ({ parts }: { parts: PageCardPart[] }) => <>{parts.map((p, i) => (p.page ? <code key={i} class="page-ask-page"><VisibleText text={p.text} line /></code> : <span key={i}>{p.text}</span>))}</>;
 
 /**
  * Whether this surface can open the add form with a rule filled in. Not the HUD card, whose only way to a panel view is an
@@ -101,7 +103,7 @@ export function PageAskFacts({ a }: { a: StepAsk }) {
                 if (l.key === "link") return canMakePolicy()
                     ? <div key={i}><button type="button" class="test-btn page-ask-link" onClick={() => services().openAddress?.(l.route!)}>{l.parts[0].text}</button></div>
                     : null;
-                if (l.key === "why") return <div key={i} class="appr-note" {...(l.tip ? cursorTipPlain(l.tip) : {})}><IconWarn /><span>{l.parts[0].text}</span></div>;
+                if (l.key === "why") return <div key={i} class="appr-note" {...(l.tip ? cursorTipPlain(visibleControls(l.tip)) : {})}><IconWarn /><span><VisibleText text={l.parts[0].text} line /></span></div>;
                 return <div key={i} class={`page-ask-row page-ask-${l.key}`}><Parts parts={l.parts} /></div>;
             })}
         </div>

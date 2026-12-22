@@ -126,6 +126,8 @@
     /* The site's reason, quoted: its own words, set apart so they never read as ours. */
     .site-says { margin: 4px 0 0; padding-left: 8px; border-left: 2px solid var(--border); color: var(--fg-dim);
         font-style: italic; overflow-wrap: anywhere; }
+    /* A hidden character of the site's words, written out (the panel's .ctl-mark). */
+    .ctl-mark { color: var(--warn, var(--err)); outline: 1px solid currentColor; outline-offset: -1px; border-radius: 3px; padding: 0 2px; unicode-bidi: isolate; }
     .req-check { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-weight: normal; }
     .req-buttons { flex-wrap: wrap; margin-top: 6px; }
     .req-age { margin-top: 4px; font-size: 11px; }
