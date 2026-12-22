@@ -2643,6 +2643,22 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-mode.on { background: var(--panel-2); color: var(--fg); }
 /* The path bar: breadcrumbs that scroll sideways rather than wrap, and an edit control at the end. */
 .fp-pathwrap { position: relative; flex: 0 0 auto; padding: 6px 8px 0; }
+.fp-pathrow { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fp-pathrow > .fp-path { flex: 1 1 auto; }
+/* How many rows are selected, in the path bar's row: never taller than the path box, so the rows below stay where they are. */
+.fp-selbar { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; height: 30px; padding: 0 2px 0 10px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 18%, transparent); font-size: .88em; white-space: nowrap; }
+.fp-selclear { width: 26px; height: 26px; padding: 0; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; color: var(--fg); }
+.fp-selclear svg { width: 13px; height: 13px; }
+/* A row is selected by a click: no text selection on a double or Shift click, no callout on a long press. */
+.fp-body [data-sel] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.fp-body [data-sel]:hover { background: var(--panel-2); }
+.fp-body [data-sel]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fp-level li[aria-selected="true"] > .fp-row, .fp-level li[aria-selected="true"] > .fp-row-wrap,
+.fp-lrow[aria-selected="true"] > td, .fp-tilewrap[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.fp-level li[aria-selected="true"] > [data-sel]:hover, .fp-level li[aria-selected="true"] > .fp-row-wrap > [data-sel]:hover,
+.fp-lrow[aria-selected="true"]:hover, .fp-tilewrap[aria-selected="true"] [data-sel]:hover { background: transparent; }
+.fp-level li[aria-selected="true"] > .fp-row, .fp-level li[aria-selected="true"] > .fp-row-wrap { border-radius: 6px; }
+.fp-tilewrap { border-radius: 8px; }
 .fp-path { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 4px 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); cursor: text; min-width: 0; }
 .fp-path.editing { padding: 0; border-color: var(--fg-dim); }
 .fp-crumbs { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
@@ -2695,8 +2711,6 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-more:hover { color: var(--fg); }
 /* A row's hide and show menu: the `⋮` beside the row, shown with the pointer or the focus (always on a touch screen), and
    its sheet placed fixed from the button's rect, as the session row's is, because the panel scrolls and clips. */
-.fp-row.fp-file[tabindex="0"] { cursor: pointer; }
-.fp-row.fp-file[tabindex="0"]:hover, .fp-row.fp-file[tabindex="0"]:focus-visible { background: var(--panel-2); outline: none; }
 .fp-row-wrap { display: flex; align-items: center; min-width: 0; }
 .fp-row-wrap > .fp-row { flex: 1 1 auto; }
 /* The list: one folder as a table, the header sorting by its column. */
@@ -2708,8 +2722,7 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-sort-mark { font-size: .7em; margin-left: 4px; }
 .fp-lrow > td { padding: 3px 6px; vertical-align: middle; }
 .fp-lrow.fp-dir:not(.fp-shared) { cursor: pointer; }
-.fp-lrow.fp-file[tabindex="0"] { cursor: pointer; }
-.fp-lrow.fp-dir:not(.fp-shared):hover, .fp-lrow.fp-file[tabindex="0"]:hover, .fp-lrow:focus-visible { background: var(--panel-2); outline: none; }
+.fp-lrow.fp-file { cursor: pointer; }
 .fp-lname { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 14em; }
 .fp-lrow > .fp-size, .fp-lrow > .fp-time, .fp-lkind { white-space: nowrap; }
 .fp-lkind { color: var(--fg-faint); font-size: .86em; }
@@ -2728,7 +2741,8 @@ button.fp-tile.fp-file { cursor: pointer; }
 /* The runtime's thumbnail, in the icon's box once the page has decoded it. */
 .fp-thumb { width: 100%; height: 100%; object-fit: contain; border-radius: 4px; }
 .fp-lrow:hover .fp-more-btn, .fp-lrow:focus-within .fp-more-btn { opacity: 1; }
-.fp-tilewrap > .fp-more-btn { position: absolute; top: 2px; right: 2px; }
+.fp-tilecell { display: contents; }
+.fp-tilecell > .fp-more-btn { position: absolute; top: 2px; right: 2px; }
 .fp-tilewrap:hover .fp-more-btn, .fp-tilewrap:focus-within .fp-more-btn { opacity: 1; }
 .fp-more-btn { width: 24px; height: 24px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; opacity: 0; transition: opacity .15s ease; }
 .fp-more-btn svg { width: 14px; height: 14px; }
