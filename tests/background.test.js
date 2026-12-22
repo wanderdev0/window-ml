@@ -5603,7 +5603,7 @@ test("sampling: an unknown key, a wrong type or an out-of-range value is refused
         [{ topK: -1 }, /sampling\.topK must be an integer >= 0/], [{ topP: 1.5 }, /sampling\.topP must be a number in \[0, 1\]/],
         [{ minP: -0.1 }, /sampling\.minP must be a number in \[0, 1\]/], [{ seed: 1.5 }, /sampling\.seed must be an integer/],
         [{ seed: "1" }, /sampling\.seed must be an integer \(got string\)/], [{ repeatPenalty: 0 }, /sampling\.repeatPenalty must be a number > 0/],
-        [{ temperature: NaN }, /sampling\.temperature must be/], [{ topP: Infinity }, /sampling\.topP must be/], [{ minP: {} }, /sampling\.minP must be/],
+        [{ temperature: NaN }, /sampling\.temperature must be/], [{ temperature: Infinity }, /sampling\.temperature must be/], [{ repeatPenalty: Infinity }, /sampling\.repeatPenalty must be/], [{ topP: Infinity }, /sampling\.topP must be/], [{ minP: {} }, /sampling\.minP must be/],
         [{ repeatPenalty: null }, /sampling\.repeatPenalty must be/], [{ top_p: 0.5 }, /sampling\.top_p is not a sampling setting/],
         [{ temperature: 0.5, topP: 2 }, /sampling\.topP/], ["greedy", /sampling must be an object/], [5, /sampling must be an object/], [[1], /sampling must be an object/],
         [true, /sampling must be an object/],
@@ -5686,6 +5686,47 @@ test("sampling: a saved chat keeps a valid sampling, stores a bad one as null, a
     }
     assert.ok(!("sampling" in await saveAndRead("aaaa0002", {})));
 });
+
+for (const stream of [true, false]) {
+    test(`sampling: a worker-hosted run (stream: ${stream}) sends it on every step's model request and records it in the run's config; absent sends none`, async () => {
+        const drive = async (sampling) => {
+            const bodies = [];
+            const delta = (d, finish) => `data: ${JSON.stringify({ choices: [{ delta: d, ...(finish ? { finish_reason: finish } : {}) }] })}\n`;
+            const ping = [{ index: 0, id: "c1", type: "function", function: { name: "ping", arguments: "{}" } }];
+            const bg = loadBackground({
+                config: baseConfig(),
+                onTabMessage: (_tabId, msg) => (msg?.type === "RUN_TOOL_IN_PAGE" ? { result: "pong" } : undefined),
+                onFetch: (call) => {
+                    bodies.push(call.body);
+                    const first = bodies.length === 1;
+                    if (stream) return streamResponse([first ? delta({ tool_calls: ping }, "tool_calls") : delta({ content: "done" }), "data: [DONE]\n"]);
+                    return jsonResponse({ choices: [{ message: first ? { content: "", tool_calls: ping } : { content: "done" } }] });
+                },
+            });
+            const panel = bg.connect("ml-devtools");
+            panel.send({ type: "ml-devtools-init", tabId: 7 });
+            const res = await bg.send({ type: "START_RUN", payload: {
+                runId: "samp1", task: "x", systemPrompt: "s",
+                tools: [{ name: "ping", description: "", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] }],
+                model: "m", think: null, maxSteps: 3, autoApprovePython: false, autoApproveReadonly: false, surface: "off", stream,   // off: the worker announces the run itself
+                ...(sampling ? { sampling } : {}),
+            } }, { tab: { id: 7 } });
+            assert.equal(res.data?.summary, "done", JSON.stringify(res));
+            assert.equal(bodies.length, 2, "two steps, two model requests");
+            for (const b of bodies) assert.equal(!!b.stream, stream, "the request took the path under test");
+            return { bodies, config: panel.messages.map((m) => m.__mlDebug).find((e) => e?.kind === "agent").config };
+        };
+        const sampling = { temperature: 0, topK: 20, seed: 7 };
+        const set = await drive(sampling);
+        for (const b of set.bodies) {
+            assert.deepEqual([b.params?.temperature, b.params?.top_k, b.params?.seed], [0, 20, 7], JSON.stringify(b.params));
+        }
+        assert.deepEqual(set.config.sampling, sampling, "the run's start event records it");
+        const none = await drive(null);
+        for (const b of none.bodies) for (const k of ["temperature", "top_k", "seed"]) assert.ok(!(k in (b.params ?? {})), k);
+        assert.ok(!("sampling" in none.config));
+    });
+}
 
 // --- an image entry that is not a data URL never reaches the wire ---
 
