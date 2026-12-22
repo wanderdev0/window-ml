@@ -127,11 +127,13 @@ const withScroller = async (geom, fn) => {
 };
 const scrollTops = (host) => [...host.querySelectorAll("." + SC)].map((el) => el.scrollTop);
 const LONG = { scrollHeight: 5000, clientHeight: 200 };
+/** Run `fn` and flush every effect it queued before returning. A fixed wait races Preact's own effect timer (35 ms) on a loaded machine. */
+const flushed = (fn) => require_("preact/test-utils").act(fn);
 const draw = async (vnode) => {
     const host = doc.getElementById("root");
-    render(null, host);
-    render(vnode, host);
-    for (let i = 0; i < 4; i++) await tick();   // a view that loads its data in an effect mounts the cell a round later
+    await flushed(() => { render(null, host); });
+    await flushed(() => { render(vnode, host); });
+    for (let i = 0; i < 4; i++) await flushed(tick);   // a view that loads its data in an effect mounts the cell a round later
     return host;
 };
 const cellOf = (props) => h(OutputCell, props, h("pre", null, "line"));
@@ -154,8 +156,7 @@ test("OutputCell rendered: a complete cell that mounts short, then grows, follow
         const host = await draw(cellOf({}));
         assert.deepEqual(scrollTops(host), [0], "short: nothing to scroll, but armed");
         geom.scrollHeight = 5000; geom.clientHeight = 200;
-        render(h(OutputCell, {}, h("pre", null, "line", h("b", null, "more"))), host);
-        await tick();
+        await flushed(() => { render(h(OutputCell, {}, h("pre", null, "line", h("b", null, "more"))), host); });
         assert.deepEqual(scrollTops(host), [5000], "a later effect is not a first draw");
     });
 });
@@ -198,8 +199,7 @@ test("tail callers: a background job's own records open at their newest entry", 
     await withScroller({ ...LONG }, async () => {
         try {
             const host = await draw(h(BackgroundWork, { events }));
-            host.querySelector(".disc-head").click();
-            await tick();
+            await flushed(() => { host.querySelector(".disc-head").click(); });
             expectTail(host);
         } finally { unmount(); }
     });
