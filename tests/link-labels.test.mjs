@@ -42,6 +42,17 @@ test("a code span in a label is put back, never drawn as its placeholder", () =>
     assert.ok(draw("[see `foo`](https://example.com/a)", { links: false }).includes("[see <code>foo</code>](https://example.com/a)"));
 });
 
+test("a code span in a label is not read as emphasis; the words around it are", () => {
+    for (const to of [FORMS.web, FORMS.address])
+        assert.deepEqual(labels(draw(`[\`*a*\` *b*](${to})`)), ["<code>*a*</code> <em>b</em>"], to);
+});
+
+test("text that looks like a placeholder and names none is drawn as written", () => {
+    for (const [form, to] of each) assert.deepEqual(labels(draw(`[x @@IS9@@](${to})`)), ["x @@IS9@@"], form);
+    assert.equal(draw("[x @@IS9@@](https://example.com/a)", { links: false }), "<p>[x @@IS9@@](https://example.com/a)</p>");
+    assert.equal(draw("x @@IS9@@ y"), "<p>x @@IS9@@ y</p>");
+});
+
 test("a link or button written inside a label is that label's text, never an element inside the link", () => {
     for (const [, outer] of each) for (const [, inner] of each) {
         const html = draw(`[see [up](${inner}) now](${outer})`);

@@ -210,9 +210,11 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
         // is HTML-escaped upstream, so the stashed HTML is safe.)
         const spans: string[] = [];
         const stash = (html: string): string => { spans.push(html); return `@@IS${spans.length - 1}@@`; };
+        // The span a placeholder names; one that names none is text somebody wrote, and stays as written.
+        const span = (m: string, i: string): string => spans[+i] ?? m;
         // A label's own stashed spans, put back before the label is stashed itself: a code span as code, a link or button
         // as its text, so no element of ours ever sits inside another.
-        const putBack = (s: string): string => s.replace(/@@IS(\d+)@@/g, (_, i: string) => spans[+i].startsWith("<code>") ? spans[+i] : spans[+i].replace(/<[^>]*>/g, ""));
+        const putBack = (s: string): string => s.replace(/@@IS(\d+)@@/g, (m, i: string) => { const h = span(m, i); return h.startsWith("<code>") ? h : h.replace(/<[^>]*>/g, ""); });
         const staged = t
             .replace(/`([^`]+)`/g, (_, c: string) => stash(`<code>${c}</code>`))
             // `opts.msg` is given only for the model's own reply in its own session's transcript (LINKS.md, "Slice 3"): the
@@ -222,7 +224,7 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
             // inside the label is part of the label's TEXT, never an element inside the button.
             .replace(MSG_LINK, (m: string, txt: string, n: string) => {
                 if (!opts.msg || quoted) return m;
-                const label = emph(txt.replace(/@@IS(\d+)@@/g, (_, i: string) => spans[+i]).replace(/<[^>]*>/g, ""));
+                const label = emph(txt.replace(/@@IS(\d+)@@/g, span).replace(/<[^>]*>/g, ""));
                 if (!opts.msg(+n)) return stash(label);
                 return stash(`<button type="button" class="md-link md-msg" data-msg="${n}">${label}</button>`);
             })
@@ -233,7 +235,7 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
             })
             .replace(WEB_LINK, (m: string, txt: string, url: string) => opts.links === false ? stash(putBack(m))
                 : stash(`<a class="md-link tt" href="${url}" target="_blank" rel="noopener" data-tip="${linkTip(url)}">${putBack(emph(txt))}</a>`));
-        return emph(staged).replace(/@@IS(\d+)@@/g, (_, i: string) => spans[+i]);
+        return emph(staged).replace(/@@IS(\d+)@@/g, span);
     };
     // GFM table helpers. Cells are already-escaped `text` (never raw source), so
     // inline() on a cell is as safe as anywhere else. Leading/trailing pipes optional.
