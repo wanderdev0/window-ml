@@ -341,12 +341,20 @@ test("the proposal carries the rendered predicate as its source, never the model
     assert.equal(q.consumer, "sh");
     assert.equal(q.label, "Run git");
 });
-test("a rule with an invisible, control or line-separator character in a constant is refused with refusal 2, never put to the person", () => {
+/** The refusal for a constant with a character that is not visible. */
+const HIDDEN = SHP.SH_REFUSAL_LIFT(SHP.SH_LIFT_REASONS[46]);
+test("a rule with an invisible, control or line-separator character in a constant is refused with a reason of its own that says how to repair the rule, never put to the person", () => {
     for (const cp of [0x0000, 0x200f, 0x2028, 0x2029, 0x202a, 0x202e, 0x2066]) {
         const when = `(c) => c.argv[0] === "git" && c.argv[1] === "a${String.fromCodePoint(cp)}b"`;
         assert.ok(LIFT.liftPolicy(when, "sh").tree, `control: U+${cp.toString(16)} lifts`);
-        assert.deepEqual(PP.checkProposal({ ...SH_RULE, when }, SHELL), { error: SHP.SH_REFUSAL_BREADTH }, `U+${cp.toString(16)}`);
+        assert.deepEqual(PP.checkProposal({ ...SH_RULE, when }, SHELL), { error: HIDDEN }, `U+${cp.toString(16)}`);
+        // In a list and in a prefix too: every constant is written by the same check.
+        for (const c of [`["a", "a${String.fromCodePoint(cp)}b"].includes(c.argv[1])`, `c.argv[1].startsWith("--x${String.fromCodePoint(cp)}=")`])
+            assert.equal(SHP.checkShRule(`(c) => c.argv[0] === "git" && ${c}`).error, HIDDEN, `U+${cp.toString(16)}: ${c.slice(0, 12)}`);
     }
+    // It names the class of character and quotes nothing of the rule.
+    assert.match(HIDDEN, /an invisible, control or text-direction character/);
+    assert.equal(SHP.SH_LIFT_REASONS.indexOf(SHP.SH_LIFT_REASONS.find((x) => HIDDEN === SHP.SH_REFUSAL_LIFT(x))), 46);
     // The three the dialect can escape are written, visibly.
     const { proposal } = PP.checkProposal({ ...SH_RULE, when: '(c) => c.argv[0] === "git" && c.argv[1] === "a\\n\\r\\tb"' }, SHELL);
     assert.ok(proposal.source.includes('"a\\n\\r\\tb"'), proposal.source);
@@ -717,7 +725,7 @@ test("a rule that names program.path shows the whole path in its sentence, howev
 
 test("a program.path with a character that draws nothing or reorders the text is refused, and one that only looks blank is named where it stands", () => {
     const at = (c) => `(c) => c.program.path === ${JSON.stringify(`/usr/bin/g${String.fromCodePoint(c)}it`)}`;
-    for (const c of [0x202e, 0x200b, 0x2028]) assert.equal(SHP.checkShRule(at(c)).error, SHP.SH_REFUSAL_BREADTH, `U+${c.toString(16)}`);
+    for (const c of [0x202e, 0x200b, 0x2028]) assert.equal(SHP.checkShRule(at(c)).error, HIDDEN, `U+${c.toString(16)}`);
     for (const c of [0x3164, 0x115f]) {
         const note = cardOf(at(c)), hex = c.toString(16).toUpperCase();
         assert.ok(!note.includes(String.fromCodePoint(c)), `U+${hex} is not drawn raw`);
@@ -761,14 +769,30 @@ test("the model's own text of a rule is drawn only as its arguments: labelled as
         const preview = io.querySelector(":scope > summary.io-label");
         assert.match(preview.textContent, /^In: /);
         assert.ok(holders().length > 0 && holders().every((e) => preview.contains(e)), holders().map((e) => e.outerHTML.slice(0, 120)).join("\n"));
+        const SENT = "What the model sent. This is not the rule you are approving.";
+        assert.ok(!io.textContent.includes(SENT), "the derived view does not carry the raw view's line");
         const raw = [...io.querySelectorAll(".rr-toggle button")].find((b) => b.textContent === "raw");
         assert.match(raw.parentElement.querySelector(".tt-pop").textContent, /^Exactly what the model sent/);
         raw.click();
         await w.tick();
         const view = io.querySelector(".io-raw");
         assert.ok(view?.textContent.includes("MODEL_TEXT"), "the raw view shows it");
+        assert.equal(view.previousElementSibling?.textContent, SENT, "the line stands directly above the raw view, visible without a hover");
         assert.equal(io.querySelector(".rp-note"), null, "the raw view stands in the derived block's place, never beside or inside it");
         assert.ok(holders().every((e) => preview.contains(e) || view.contains(e)));
+        [...io.querySelectorAll(".rr-toggle button")].find((b) => b.textContent === "rendered").click();
+        await w.tick();
+        assert.ok(io.querySelector(".rp-note") && !io.textContent.includes(SENT), "and it goes with the raw view");
+        // Another tool's step has no such line over its raw view.
+        await w.dispatch(agentStep("shraw", 2, { seq: 2, tool: "exec", arguments: { code: "1" }, result: "1", renderIn: { type: "code", text: "1", lang: "javascript" } }));
+        await w.tick();
+        const other = [...w.shadow.querySelectorAll(".astep.tool")].at(-1);
+        other.querySelector(".astep-head").click();
+        await w.tick();
+        const rawOther = [...other.querySelectorAll(".io .rr-toggle button")].find((b) => b.textContent === "raw");
+        rawOther.click();
+        await w.tick();
+        assert.ok(other.querySelector(".io-raw") && !other.textContent.includes(SENT), "control: another tool's raw view is drawn without the line");
     } finally { closeSidebarWorlds(); }
 });
 
