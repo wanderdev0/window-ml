@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: "0 6 * * *"   # nightly — for the non-blocking real-model sanity job below
+    - cron: "0 6 * * *"   # nightly — for mobile-ios; e2e-real-model is on demand only while paused (see below)
   workflow_dispatch:
 
 # One run per branch. Several sessions work this repo at once and each push used to queue a full
@@ -1088,8 +1088,8 @@ jobs:
           publish || publish
 
   # iOS needs a macOS runner, which is an order of magnitude dearer per minute, and the thing it catches is a
-  # packaging break rather than a behaviour one. So it runs nightly and on demand rather than on every PR, the same
-  # bargain the real-model job makes: the cost is a break found within a day instead of within a push.
+  # packaging break rather than a behaviour one. So it runs nightly and on demand rather than on every PR: the
+  # cost is a break found within a day instead of within a push.
   mobile-ios:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: macos-latest
@@ -1117,16 +1117,19 @@ jobs:
         working-directory: mobile/ios
 
   # Non-blocking sanity check against a REAL, free, OpenAI-shaped model (default: Groq). NOT a gate — a real
-  # model is non-deterministic + rate-limited, so it runs only on demand / nightly and never fails the
+  # model is non-deterministic + rate-limited, so it runs only on demand and never fails the
   # pipeline (continue-on-error). Enabled by the repo SECRET `GROQ_API_KEY_FREE` (a free Groq API key);
   # override endpoint/model with repo VARIABLES `E2E_REAL_BACKEND` / `E2E_REAL_MODEL` for any other
   # OpenAI-compatible provider. Without the secret the job self-skips. (GitHub Models was the natural fit but
   # is being retired — verified: its API now 410s a "retirement brownout".)
+  # PAUSED from the nightly schedule on 2026-12-21: Groq answered HTTP 400 `tool_use_failed` (a tool call to
+  # `search`, which is not in request.tools), and the @real-ok sanity test failed on the 12-17, 12-18 and
+  # 12-21 schedules. Add `|| github.event_name == 'schedule'` to the `if:` to put it back on the nightly run.
   e2e-real-model:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     continue-on-error: true
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    if: github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
