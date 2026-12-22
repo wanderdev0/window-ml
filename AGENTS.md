@@ -269,7 +269,7 @@ self-tools and every demo: `docs/dev/e2e-harness.md`.
 - **RULE — a wait loop breaks on something visible while a step is COLLAPSED**, or it runs to its cap and passes
   anyway: wait for the RUN to finish (`fake.calls()` reached the script's length, no `.astep.tool.pending`).
 - **A spec sharing state across its tests** pins `test.describe.configure({ mode: "default" })`.
-- **`@real-ok`** marks the only tests the nightly real-model job runs; only one that guards its fake usage.
+- **`@real-ok`** marks the only tests the real-model job runs (on demand, `workflow_dispatch`); only one that guards its fake usage.
 - **RULE — a demo says what it is doing, on screen: `narrate(page, "…")`**, at every beat, and `narrateDone(page)` before holding.
 - **RULE — a demo about what happens INSIDE a run calls `openRunInSidebar(page)`.**
 

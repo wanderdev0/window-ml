@@ -9,6 +9,7 @@ import { truncate } from "../format";
 import { IconWarn } from "../icons";
 import { Code, SheetChip, highlightApprove, highlightPos, clearHighlight, inlineJson, stepKey } from "../ui-kit";
 import { RenderPanel } from "../transcript/render-panel";
+import { VisibleText } from "../visible-text";
 import { IntentSentence, intentFor, codeOf, ensureCodeSummary, ensureActionSummary, codeSummaries } from "../transcript/summaries";
 import { HostAccessNote, JsBridgeNote, OutputRaiseNote, externalSheetGrant } from "../transcript/agent-detail";
 
@@ -54,12 +55,12 @@ export function ApprovalBody({ st, hash, goal }: { st: AgentStep; hash: string; 
                             embedded third-party content that uses your session there. Chrome's debug banner only
                             appears AFTER you approve, so warn here, visually, BEFORE. (Same-origin frames / shadow
                             roots don't warn — not a security boundary.) */}
-                        {intent.crossOrigin ? <div class="action-xorigin"><IconWarn /><span><b>Privileged click into an embedded cross-origin frame</b> — <b class="xorigin-host">{intent.crossOrigin}</b>. It uses a real debugger click and your session on that site.</span></div> : null}
+                        {intent.crossOrigin ? <div class="action-xorigin"><IconWarn /><span><b>Privileged click into an embedded cross-origin frame</b> — <b class="xorigin-host"><VisibleText text={intent.crossOrigin} line /></b>. It uses a real debugger click and your session on that site.</span></div> : null}
                         {/* A REMOTE call. The risk is not "this might change your page" but "this sends your
                             data somewhere", which has no read-only version to auto-approve — so it gets its
                             own warning rather than borrowing the frame-click one, whose words describe a
                             debugger click that is not happening here. */}
-                        {intent.offMachine ? <div class="action-xorigin"><IconWarn /><span><b>These arguments leave this machine</b> — they are sent to <b class="xorigin-host">{intent.offMachine}</b> on the configured server, which runs the tool and can act on them.</span></div> : null}
+                        {intent.offMachine ? <div class="action-xorigin"><IconWarn /><span><b>These arguments leave this machine</b> — they are sent to <b class="xorigin-host"><VisibleText text={intent.offMachine} line /></b> on the configured server, which runs the tool and can act on them.</span></div> : null}
                       </div>
                     : <div class="action-card">
                         {/* Utility-model gloss (if any) ABOVE the render — but it must NOT replace a
@@ -67,7 +68,7 @@ export function ApprovalBody({ st, hash, goal }: { st: AgentStep; hash: string; 
                             showing WHAT it's approving. Summary + render stack, like the code case does. */}
                         {summary ? <div class="action-summary ml-reveal">{summary}</div> : null}
                         {st.renderIn ? <RenderPanel d={st.renderIn} />
-                            : (summary ? null : <div class="action-body dim">Run <b>{st.tool}</b>{st.arguments && Object.keys(st.arguments).length ? <> with {inlineJson(st.arguments)}</> : null}</div>)}
+                            : (summary ? null : <div class="action-body dim">Run <b>{st.tool}</b>{st.arguments && Object.keys(st.arguments).length ? <> with <VisibleText text={inlineJson(st.arguments)} form="json" line /></> : null}</div>)}
                       </div>}
             {sheets.length
                 ? <div class="action-sheets"><IconWarn /><span>Grants this run access to {sheets.map((id, i) => <SheetChip key={i} id={id} />)} for the session.</span></div>

@@ -51,10 +51,12 @@ const REFUSED = [
 
 for (const [who, sender] of REFUSED) {
     test(`ARCHIVE_OP from ${who} starts no archive worker, posts nothing and gets no answer`, T, () => {
-        const before = archivePosts();
+        // Counted per row: a worker an earlier row wrongly started must not fail this one too.
+        const workersBefore = archiveWorkers().length;
+        const postsBefore = archivePosts();
         const { kept, answers } = deliver(OP, sender);
-        assert.equal(archiveWorkers().length, 0, "a refused message must not START the archive worker");
-        assert.equal(archivePosts(), before);
+        assert.equal(archiveWorkers().length, workersBefore, "a refused message must not START the archive worker");
+        assert.equal(archivePosts(), postsBefore, "nor post to one already running");
         assert.equal(kept, false, "no listener keeps the channel open for it");
         assert.deepEqual(answers, [], "no answer and no error: the sender cannot tell a refusal from no listener");
     });

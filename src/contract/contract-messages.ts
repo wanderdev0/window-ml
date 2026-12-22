@@ -481,6 +481,10 @@ export interface PageToolEnvelope {
     textChars?: number;
     /** The stored whole was kept as JSON (ToolResult.textKind). Same trust as `textValue`. */
     textKind?: "json";
+    /** The JSON text a view embed draws against (ToolResult.viewCopy). Same trust as `textValue`. */
+    viewCopy?: string;
+    /** The whole's length past the panel's copy (ToolResult.viewCopyChars). Same trust as `textValue`. */
+    viewCopyChars?: number;
     /** Where a scrub inside the tool cut (ToolResult.redactions). Same trust as `textValue`. */
     redactions?: import("../secret-registry").RedactionCut[];
     /** What a mask inside the tool took before its pipe (ToolResult.scrubbed). Same trust as `textValue`. */

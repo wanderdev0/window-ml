@@ -702,3 +702,49 @@ test("G: session.resume of a SAVED session with extra fields (nav, judge) is the
     assert.deepEqual(plainRefused.res, refusedAnswer);
     assert.deepEqual(await shape(pendingOnly(OTHER_DOC), extra), plainRefused);
 });
+
+// --- H: a navigate's live move whose landed page a policy ASKS about, under a switch that covers the run ---
+
+test("H: covered after the navigate queued its move, the tab LANDED on a page a policy asks about: the move is dropped with the no-adopt note, the person is never asked about the landed page, nothing is placed or adopted, the run still has no tab", T, async () => {
+    // The arrival judge would hold the run on the landed page until the person answers its ask, so no adopt is sent for
+    // `adoptOnTab` to judge: the move's own check of the run (`runCovered`, applyLiveMove) is what stops the person being
+    // asked about a page for a run the switch covers, and the run being placed there. Row 22 is the deny shape of this.
+    const ask = { id: "p-ask-other", scope: "global", consumer: "fetch", effect: "ask", source: "(c) => c.host === \"other.example\"", label: "Check with me on other.example", origin: "person", created: 1760000000000 };
+    let armed = false;
+    const r = await noTabAtVault({ cover: null, policies: [allow("news.example"), ask], onTabsGet: async (id, answer, w) => {
+        if (id !== 4243) return;
+        answer.url = OTHER_DOC; answer.title = "other.example";
+        if (armed) { armed = false; w.bg.setLocal({ privacyMode: pendingOnly(VAULT) }); await flush(); }
+    } });
+    r.w.reset();
+    armed = true;
+    // An ungated tool after the navigate, so a held run would meet the arrival's ask (tests/redteam-no-tab-nav.test.mjs).
+    r.w.script.push(nav(NEWS), { name: "scroll", args: {} });
+    r.port.send({ type: "cmd", id: 40, command: { type: "session.send", session: ofSession(r.hash), text: "open the news" } });
+    assert.ok(await until(() => r.port.messages.some((m) => m.type === "result" && m.id === 40)), "the send is answered");
+    const events = () => r.port.messages.filter((m) => m.type === "stream" && m.message?.type === "event").map((m) => m.message.event);
+    const asked = [];
+    // An arrival ask, were one raised, is answered so the turn still ends and the assertions below say what went wrong.
+    for (let i = 0; i < 6000; i++) {
+        for (const e of events()) for (const a of e?.asks ?? []) {
+            if (a.kind !== "arrival" || asked.some((x) => x.id === a.id)) continue;
+            asked.push(a);
+            r.port.send({ type: "cmd", id: 600 + asked.length, command: { type: "approval.answer", session: ofSession(r.hash), seq: e.seq, ask: a.id, decision: "approve" } });
+        }
+        if (!r.w.state().controllers.includes(r.hash) && i > 5) break;
+        await tick();
+    }
+    assert.ok(r.w.ended(r.hash), "the turn ends");
+    await flush(10);
+    assert.equal(r.w.bg.tabsCreated.length, 1, "control: the navigate ran (the switch was off at its check)");
+    assert.equal(armed, false, "control: the switch turned while the tab loaded");
+    assert.deepEqual(asked, [], "the person was not asked about the landed page for a run the switch covers");
+    assert.equal(r.w.sentTo(4243, "ADOPT_RUN_NOW").length, 0, "the opened tab was never adopted");
+    assert.equal(r.w.pageCallsTo(4243).length, 0, "no call of the run's reached the opened tab");
+    const system = (r.w.modelCalls().at(-1).body.messages ?? []).filter((m) => m.role === "system").map((m) => String(m.content));
+    assert.ok(system.includes(navNote("no-adopt")), `the model read the no-adopt note: ${JSON.stringify(system)}`);
+    assert.equal(r.row().background?.noTab, true, "the run still has no tab");
+    const log = (await r.w.bg.context.__mlRunLog.all()).filter((e) => e.run === r.hash && e.subsystem === "tab");
+    assert.ok(!log.some((e) => e.kind === "moved"), `no move was recorded: ${JSON.stringify(log.map((e) => e.kind))}`);
+    assert.ok(log.some((e) => e.kind === "move-dropped" && e.reason === "no-adopt"), "the drop is logged");
+});

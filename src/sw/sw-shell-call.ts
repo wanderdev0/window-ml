@@ -14,9 +14,9 @@ import type { EffectsData } from "../effects";
 import type { ShCallSpan, ShUnasked } from "../contract";
 import type { TokenStore } from "../pointers/token-pipe";
 import { bytesOf, HostError, hostTakesEnvelope, READ_CHUNK, type HostClient, type HostPutFacts, type HostEnvelope, type HostFacts, type HostStream } from "../shell/host-protocol";
-import { credentialFor, envelopeFor, isShipped, factsFlavour, flavourReplan, envelopeMismatch, envelopeText, manifestFor, manifestsFor, parseShRun, planSpawn, protectedChangesText, shFacts, shOut, shOutcome, shResult, wireCodeOf, REVEALS_CAUSE, revealsAllowOf, revealsListed, ShRefused, SH_HEAD_BYTES, SH_HOST_TIMEOUT_MS, SH_LEASE_MS, type ShFacts, type ShOut, type ShResult, type ShRunRequest, utf8CutTail } from "../shell/sh-call";
+import { credentialFor, envelopeFor, isShipped, factsFlavour, flavourReplan, envelopeMismatch, envelopeText, manifestFor, manifestsFor, parseShRun, planSpawn, protectedChangesText, shFacts, shOut, shOutcome, shResult, wireCodeOf, REVEALS_CAUSE, revealsAllowOf, revealsListed, ShRefused, SH_HEAD_BYTES, SH_HOST_TIMEOUT_MS, SH_LEASE_MS, type ShFacts, type ShOut, type ShPlan, type ShResult, type ShRunRequest, utf8CutTail } from "../shell/sh-call";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
-import { detachedCapMs, detachTask, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, wakeLead, wakesOnFinish, type TailAnswer, type TaskOutcome } from "./sw-tasks";
+import { detachedCapMs, detachTask, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, taskCallEnded, taskEndedRefusal, wakeLead, wakesOnFinish, type TailAnswer, type TaskOutcome } from "./sw-tasks";
 import { toolToken } from "../util";
 import { defineState } from "../state-registry";
 import { binaryKind } from "./body-read";
@@ -70,6 +70,33 @@ export type ShAnswer = { ok: unknown }
     | { error: string; code: "Refused" | "Denied" | "BadRequest" | "TooLarge" | "SecretHandle" | "Failed" }
     /** The call outran its lease and runs on as task `task`: the script's await throws, and the result arrives later. */
     | { error: string; code: "Detached"; task: string };
+
+/** Where a call that ran could have changed files, as the host resolved it: what decides whether a files panel lists again. */
+export interface ShCallEnd {
+    /** The directories the call acted in: its cwd and, for a git call, its repository (`git -C <dir>` acts there). */
+    dirs: string[];
+    /** The paths it was given to write (`role: "write"`), or the file a put landed. */
+    writes: string[];
+}
+
+let onCallEnd: ((runId: string, end: ShCallEnd) => void) | null = null;   // state: plumbing — the files panel's change hint, bound once at worker start
+/** Bind what the end of a started `ml.sh` call, or a committed `ml.sh.put`, tells the files panel (sw-sessions.ts). */
+export function setOnCallEnd(f: ((runId: string, end: ShCallEnd) => void) | null): void { onCallEnd = f; }
+
+/** Tell the files panel a call ended. A failure there is never the call's. */
+function tellCallEnd(runId: string, end: ShCallEnd): void {
+    try { onCallEnd?.(runId, end); } catch { /* a hint: the next listing shows the change */ }
+}
+
+/** Where a call could have written, from the host's facts and the roles the plan gave its path arguments. */
+function callEndOf(plan: ShPlan, facts: HostFacts): ShCallEnd {
+    const written = new Set((plan.spawn.pathArgs ?? []).filter((p) => p.role === "write").map((p) => p.arg));
+    return {
+        dirs: [facts.cwd.path, ...(facts.repo ? [facts.repo.root] : [])],
+        // A write to a symlink's name changes the link's own folder, while `path` is its target's.
+        writes: facts.paths.filter((p) => written.has(p.arg)).flatMap((p) => [p.path, ...(p.link ? [p.link] : [])]),
+    };
+}
 
 /** How many outputs the host keeps for one run before the oldest is released (its pointer then holds its head only). */
 export const SH_HELD_PER_RUN = 32;
@@ -167,6 +194,8 @@ export const RAN_PER_RUN = 64, RAN_RUNS_MAX = 32;
 const versions = new Map<string, string | null>();   // state: declared below as "shell.versions"
 /** Where the scrub cut in a stream's text as the script got it (`scrubbedHead`), for a detached call's outcome (`taskOutcomeOf`). */
 const streamCuts = new WeakMap<ShOut, RedactionCut[]>();   // state: plumbing — beside the stream object, gone with it
+/** The host's sha256 of a stream it kept, for the worker's own reads (`streamShaOf`): never on the object the script gets. */
+const streamSha = new WeakMap<ShOut, string>();   // state: plumbing — beside the stream object, gone with it
 const watched = new WeakSet<HostClient>();   // state: plumbing — the clients whose closing already forgets what they held
 
 defineState({
@@ -427,6 +456,8 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                 const again = judgeCall(ctx.runId, "sh", asPolicyFacts(f), f.placement);
                 if (again.decision === "deny") { await discard(); return refuse("Denied", `ml.sh: ${denyText(again.by)}`); }
                 if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh: the run was cancelled"); }
+                // Its task ended or was cancelled while the call was judged: nothing starts.
+                if (taskOver(ctx)) { await discard(); return refuse("Denied", taskEndedRefusal("ml.sh")); }
                 // Listening BEFORE the start: a cancel that lands while the host is starting it still reaches it (finding C).
                 const onAbort = () => { void h.client.cancel(id).catch(() => { /* not started yet, or already done */ }); };
                 ctx.signal.addEventListener("abort", onAbort);
@@ -440,6 +471,7 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                 // An undescribed call's operands, read around it: what a draft that later calls it a reader is checked
                 // against, since its evidence run under `write: none` cannot see a write the program swallows.
                 const before = f.described ? undefined : await readOperands(h, ctx.runId, facts);
+                let ran = false;
                 try {
                     try { await h.client.start(id, asked); }
                     catch (e) {
@@ -456,17 +488,22 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                             detail: { seq: ctx.seq, path: was?.path ?? "", approved: was?.sha256 ?? "unreadable", now: now?.sha256 ?? "unreadable" } });
                         return refuse("Denied", `ml.sh: ${was?.path ?? "the script"} changed between approval and start (sha256 ${was?.sha256 ?? "unreadable"} approved, now ${now?.sha256 ?? "unreadable"}): not run`);
                     }
+                    ran = true;
                     noteRan(ctx.runId, facts);
                     if (ctx.signal.aborted) onAbort();
                     started(h, id, () => ctx.signal.removeEventListener("abort", onAbort));
                     done = await h.client.waitDone(id);
                     if (before) noteOperands(ctx.runId, id, before, await readOperands(h, ctx.runId, facts));
-                } finally { ctx.signal.removeEventListener("abort", onAbort); }
+                } finally {
+                    ctx.signal.removeEventListener("abort", onAbort);
+                    // However it ended (killed, or the host gone mid-call): what it wrote before then is on disk.
+                    if (ran) tellCallEnd(ctx.runId, callEndOf(plan, facts));
+                }
                 break;
             }
             const stdout = await keep(ctx, h, done.stdout, f);
             const stderr = await keep(ctx, h, done.stderr, f);
-            const result: ShResult = { ...shResult(done, f, plan.description, { stdout, stderr }, asked), approvedBy: verdict.by, ...(verdict.waitedMs !== undefined ? { waitedMs: verdict.waitedMs } : {}) };
+            const result: ShResult = shResult(done, f, plan.description, { stdout, stderr }, asked, verdict);
             recordRunLog(ctx.runId, { ...(result.ok ? {} : { level: "warn" as const }), subsystem: "shell", kind: "run", reason: verdict.by === "person" ? "person" : verdict.by === "builtin" ? "builtin" : "policy",
                 ms: done.durationMs, detail: { seq: ctx.seq, program: f.argv[0] ?? "", code: done.code ?? -1, placement: f.placement,
                     ...(result.killed ? { killed: result.killed } : {}), ...(result.peakFootprint !== undefined ? { peakFootprint: result.peakFootprint } : {}),
@@ -549,6 +586,14 @@ export async function revealsAllowList(): Promise<readonly string[]> {
 }
 
 /**
+ * Whether the call is a task's whose end came while the call was judged: then nothing of it starts or is written.
+ * @param ctx the call
+ */
+function taskOver(ctx: Pick<ShCallContext, "runId" | "task">): boolean {
+    return ctx.task !== undefined && taskCallEnded(ctx.runId, ctx.task.id);
+}
+
+/**
  * The version the program reports, for a manifest written against a version range (the coordinator's ruling): an
  * ordinary call of the manifest's own version args, effects empty, judged like any other; free only under the OS
  * sandbox, so on the plain host it is never raised (and the version stays unread). Refused outright for a program
@@ -561,7 +606,7 @@ export async function revealsAllowList(): Promise<readonly string[]> {
  *  (ruling 31), so it starts only once the program is listed
  * @returns the version, null when it was not read, or null too for a manifest that reads none
  */
-export async function versionOf(ctx: Pick<ShCallContext, "runId" | "seq" | "signal">, h: ShellHost, facts: HostFacts, manifests?: readonly ProgramManifest[], revealsAllow: readonly string[] = []): Promise<string | null> {
+export async function versionOf(ctx: Pick<ShCallContext, "runId" | "seq" | "signal" | "task">, h: ShellHost, facts: HostFacts, manifests?: readonly ProgramManifest[], revealsAllow: readonly string[] = []): Promise<string | null> {
     const m = manifestFor(facts.argv, undefined, manifests);
     // A flavoured manifest reads its gnu probe, and only when nothing cheaper told the flavour (an in-root program, a
     // file of another name, the macOS system program: flavourOf); any other manifest reads its version range's.
@@ -576,8 +621,8 @@ export async function versionOf(ctx: Pick<ShCallContext, "runId" | "seq" | "sign
     if (facts.placement !== "host-sandbox") { log("not-sandboxed"); return null; }
     if (!fp) { log("no-fingerprint"); return null; }
     if (versions.has(fp)) return versions.get(fp) ?? null;
-    // Nothing starts after a cancel, the probe included (finding B).
-    if (ctx.signal.aborted) return null;
+    // Nothing starts after a cancel, the probe included (finding B), nor for a task that ended.
+    if (ctx.signal.aborted || taskOver(ctx)) return null;
     const probe = await spawnBound(h, ctx.runId, { argv: [facts.program.path, ...spec.args], cwd: facts.cwd.path, mode: "host", timeoutMs: PROBE_TIMEOUT_MS, owner: ownerOf(ctx) });
     const drop = () => h.client.discard(probe.id).catch(() => { /* gone */ });
     // The same file the call resolved, under the same enforcer: otherwise its answer is not this program's.
@@ -590,7 +635,7 @@ export async function versionOf(ctx: Pick<ShCallContext, "runId" | "seq" | "sign
     const j = judgeCall(ctx.runId, "sh", asPolicyFacts(judged), "host-sandbox");
     // Only an allow starts it: a store not loaded yet, an `ask` policy or no answer would need a card, which a probe never raises.
     if (j.decision !== "allow") { await drop(); log(j.decision === "deny" ? "denied" : "would-ask"); return null; }
-    if (ctx.signal.aborted) { await drop(); return null; }
+    if (ctx.signal.aborted || taskOver(ctx)) { await drop(); return null; }
     let version: string | null = null;
     try {
         // The probe's envelope derives from what was judged, as every start's does: a probe never runs under the floor
@@ -626,6 +671,7 @@ async function keep(ctx: ShCallContext, h: ShellHost, s: HostStream, f: ShFacts)
     // Its own seed, so it never collides with the loop's per-step ids.
     const id = toolToken(`${ctx.runId}:sh:${crypto.randomUUID()}`, ctx.seq);
     const out = await scrubbedHead(shOut(s, `@tool:${id}`, head), head, s.size, (c) => noteInnerCuts(ctx, c));
+    streamSha.set(out, s.sha256);
     ctx.tokens.note({ id, tool: "ml.sh", kind: "text", out: out.text, in: JSON.stringify(f.argv), t: Date.now(), step: ctx.local.step, seq: ctx.local.seq });
     if (head.length >= s.size) { await h.client.release(s.ptr).catch(() => { /* gone */ }); return out; }
     held.set(id, { runId: ctx.runId, ptr: s.ptr, size: s.size, client: h.client });
@@ -635,6 +681,13 @@ async function keep(ctx: ShCallContext, h: ShellHost, s: HostStream, f: ShFacts)
     for (const [old] of mine.slice(0, Math.max(0, mine.length - SH_HELD_PER_RUN))) releaseOne(old);
     return out;
 }
+
+/**
+ * The host's sha256 of a stream of a call the worker itself made, from the object `shRun` answered.
+ * @param o the stream
+ * @returns the hash, or null for a stream the host could not keep
+ */
+export function streamShaOf(o: ShOut): string | null { return streamSha.get(o) ?? null; }
 
 /**
  * A stream's head as it crosses into the script: the config's and the registered secrets taken out (`forModel`), and,
@@ -822,14 +875,17 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
             try {
                 for (let at = 0; at < bytes.length; at += READ_CHUNK) {
                     if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh.put: the run was cancelled; nothing was written"); }
+                    if (taskOver(ctx)) { await discard(); return refuse("Denied", `${taskEndedRefusal("ml.sh.put")}; nothing was written`); }
                     await h.client.write(facts.id, at, { $bytes: bytesToB64(bytes.subarray(at, at + READ_CHUNK)) });
                 }
                 if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh.put: the run was cancelled; nothing was written"); }
+                if (taskOver(ctx)) { await discard(); return refuse("Denied", `${taskEndedRefusal("ml.sh.put")}; nothing was written`); }
             } catch (e) { await discard(); return failure(e); }
             let done;
             // A commit consumes the put whatever its outcome: nothing to discard after it.
             try { done = await h.client.commit(facts.id, facts.exists && v.by === "person"); }
             catch (e) { return e instanceof HostError ? refuse("Refused", putRefusalText(e.code, e.message, facts.rel)) : failure(e); }
+            tellCallEnd(ctx.runId, { dirs: [], writes: [facts.path] });
             const replaced = facts.exists;
             recordRunLog(ctx.runId, { subsystem: "shell", kind: "put", reason: v.by === "person" ? "person" : v.by === "builtin" ? "builtin" : "policy",
                 ms: Date.now() - startedMs, detail: { seq: ctx.seq, path: done.rel, size: done.size, ...(replaced ? { replaced: true } : {}) } });

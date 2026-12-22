@@ -18,9 +18,10 @@ import type { RenderDescriptor } from "../contract";
 import { currentForExec, type CurrentSnapshot, type ExecCurrent } from "../agent/current-context";
 import { splitStages } from "../pointers/text-pipe";
 import { execCodeIn, expandPointers } from "../pointers/pointer-macro";
-import { OUTPUT_CEILING, clipHeadTail, panelHead, ceilingNote, CONSOLE_FORWARDS } from "../agent/output-clip";
+import { OUTPUT_CEILING, clipHeadTail, panelHead, ceilingNote, clampedNote, CONSOLE_FORWARDS } from "../agent/output-clip";
 import { UI_OUT_CAP } from "../contract/contract-chat";
-import { clipOut, type RawCut } from "../dom/dom";
+import { resolveOutputCap } from "../contract/contract-pointers";
+import { clipOut, clipValue, type RawCut } from "../dom/dom";
 import { grantableOrigin } from "../site-access";
 import { pageGlobalHint, type ExecReason, type Isolation } from "./exec-routing";
 import { ensureDebuggerAttached, touchDebugger, holdDebugger, hasDebuggerPermission, stillOn } from "./sw-cdp";
@@ -431,9 +432,6 @@ const WHY: Record<ExecReason, string> = {
     plain: "",
 };
 
-/** The output cap a CDP or isolated exec's console gets in the model's result: exec's default per-slot cap. */
-const ISO_EXEC_CAP = 500;
-
 /**
  * Run an approved exec of a worker-built run in an isolated world, and shape what it returns as the page's exec does.
  * @param o the call: its tab, the document its route was decided for (it runs there or nowhere), its run, the approved source, the mechanism and why, the pointer reads it names, and
@@ -462,6 +460,9 @@ export async function runIsolatedExec(o: {
     /** Where the scrub after the call (the step's hook, `forStored` for the render) would cut each clip of the console
      *  (sw-scrub.ts `cutSnapshot`): absent, the clips cut at their caps. */
     cut?: RawCut;
+    /** The call's `maxChars`: the model's copy of the console and of the value is each cut to the cap it resolves to
+     *  (`resolveOutputCap`), as a page-world exec's is. Absent, the default. */
+    maxChars?: unknown;
 }): Promise<{ result: string; renderIn: RenderDescriptor; renderOut?: RenderDescriptor }> {
     const renderIn = execCodeIn(o.js);
     // Privacy mode (PRIVACY_MODE.md, gate 4): refused before anything is read for the world or sent to the tab.
@@ -490,11 +491,14 @@ export async function runIsolatedExec(o: {
     // A page global's miss, where the call could have run in the page's world: the one line that says how.
     const hint = "error" in r ? pageGlobalHint({ where: "isolated", reason: o.reason }, r.error) : "";
     if ("error" in r) return { result: `Error: ${r.error}${hint ? `\n${hint}` : ""}\n\n${note}`, renderIn, renderOut: { type: "exec-out", error: r.error } };
+    const { cap, clamped } = resolveOutputCap("exec", o.maxChars);
     const kept = r.logs.join("\n");
+    const v = clipValue(r.value, cap, UI_OUT_CAP, o.cut);
     const stdout = r.dropped ? `${kept}\n${ceilingNote(r.dropped)}` : kept;
-    const text = r.logs.length ? `console:\n${clipOut(kept, ISO_EXEC_CAP, o.cut)}${r.dropped ? `\n${ceilingNote(r.dropped)}` : ""}\n\nvalue: ${r.value}` : r.value;
+    const text = r.logs.length ? `console:\n${clipOut(kept, cap, o.cut)}${r.dropped ? `\n${ceilingNote(r.dropped)}` : ""}\n\nvalue: ${v.model}` : v.model;
     return {
-        result: `${text}\n\n${note}`, renderIn,
-        renderOut: { type: "exec-out", stdout: clipHeadTail(stdout, UI_OUT_CAP, panelHead(ISO_EXEC_CAP), o.cut), ...(stdout.length > UI_OUT_CAP ? { capture: clipOut(stdout, UI_OUT_CAP, o.cut) } : {}), seen: kept.length > ISO_EXEC_CAP && o.cut ? o.cut(kept, ISO_EXEC_CAP, "head") : Math.min(kept.length, ISO_EXEC_CAP), value: r.value },
+        result: `${text}${clamped ? `\n\n${clampedNote(cap)}` : ""}\n\n${note}`, renderIn,
+        // No console, no `stdout`: an empty one would stand before `value` as the copy the pointer keeps (`fullerOutCopy`).
+        renderOut: { type: "exec-out", ...(stdout ? { stdout: clipHeadTail(stdout, UI_OUT_CAP, panelHead(cap), o.cut), seen: kept.length > cap && o.cut ? o.cut(kept, cap, "head") : Math.min(kept.length, cap) } : {}), ...(stdout.length > UI_OUT_CAP ? { capture: clipOut(stdout, UI_OUT_CAP, o.cut) } : {}), value: v.ui, ...(v.seen != null ? { valueSeen: v.seen } : {}) },
     };
 }

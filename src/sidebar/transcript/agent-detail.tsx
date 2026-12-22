@@ -50,6 +50,7 @@ import { deepestUserLine } from "../../python/py-format";
 import { StartAskCard, SiteWaitPrompt } from "../card/card-start";
 import { hostOf } from "../../agent-start";
 import { JsonNode, type JsonSchemaNode } from "./json-tree";
+import { VisibleText } from "../visible-text";
 import { LiveCall } from "./live-call";
 import { HeldLive, HeldStep, foldPauseOwed, noteFold } from "./live-hold";
 import { liveCallView } from "./live-call-view";
@@ -86,7 +87,7 @@ const NOT_THE_RULE = "What the model sent. This is not the rule you are approvin
  *  rendered⇄raw toggle. The raw view is the model-facing text VERBATIM and is never optional: that is
  *  the raw-view rule, and this is where it is enforced. Both views carry the slot's `data-cite` anchor,
  *  so a citation lands on the half it named. */
-export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { label: string; tip?: string; preview: string; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
+export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
     const [showRaw, setShowRaw] = useRawView();   // rendered by default when a descriptor targets this block
     // The capped, scrollable, FINDABLE cell wraps the RAW view of either slot — which is the view you go to
     // in order to search for a token, and the one with no structure of its own to cap it. It is also where an
@@ -98,7 +99,7 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
     // the raw JSON, the console and every traceback wrapping anyway — the setting quietly meaning less than
     // it said. (A RENDERED view is not wrapped here at all: its renderer puts its own sections in cells.)
     const cell = (body: ComponentChildren) => (
-        <OutputCell text corner={rawText ? <CopyBtn text={rawText} tip="copy raw" /> : undefined}>{body}</OutputCell>);
+        <OutputCell text tail={live} corner={rawText ? <CopyBtn text={rawText} tip="copy raw" /> : undefined}>{body}</OutputCell>);
     return (
         <details class="io" open>
             <summary class="io-label" {...(tip ? cursorTipPlain(tip) : {})}>{label}: <span class="io-preview">{preview}</span></summary>
@@ -635,7 +636,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {st.reused?.length ? <ReusedBlock reused={st.reused} /> : null}
                     {args || inRender
                         ? <IoBlock label="In" tip="The arguments the model passed to this tool call."
-                            preview={inlineJson(args || {})} render={inRender}
+                            preview={<VisibleText text={inlineJson(args || {})} form="json" line />} render={inRender}
                             /* WHERE IT BROKE, from the Out's traceback, marked on the In's code. The step is
                                the only place that holds both halves — the two RenderDescriptors are rendered
                                in separate blocks and neither can see the other. */
@@ -787,7 +788,7 @@ export function RawArgs({ args, schema }: { args: unknown; schema?: JsonSchemaNo
     try { json = pretty(args ?? {}); } catch { ok = false; }   // circular / non-serialisable → use the fallback
     const tree = ok && !!args && typeof args === "object";
     return <div class="jt-args">
-        {tree ? <JsonNode v={args} schema={schema} allOpen defaultOpen /> : <Code text={ok ? json : String(args)} lang="json" />}
+        {tree ? <JsonNode v={args} schema={schema} allOpen defaultOpen visible /> : <Code text={ok ? json : String(args)} lang="json" visible={typeof args === "string" || !ok ? "prose" : "json"} />}
     </div>;
 }
 
@@ -1118,7 +1119,7 @@ export function AgentRunView({ s }: { s: Session }) {
             // has since moved past, and a live run has nothing to resume.
             ? <ReplyBubble key={key} content="" status="err" model={s.model} profile={sessionProfile(s)} ts={a.ts} error={a.error} label="run failed"
                 retry={a.ts === lastAnswerTs && s.status !== "pending" ? { hash: s.hash } : undefined} />
-            : <ReplyBubble key={key} content={a.text} status={a.status} model={s.model} profile={sessionProfile(s)} ts={a.ts} tokenRun={s} tokenScope={a.ts === lastAnswerTs ? undefined : scopeFor(i)} latest={a.ts === lastAnswerTs}
+            : <ReplyBubble key={key} content={a.text} status={a.status} model={s.model} profile={sessionProfile(s)} ts={a.ts} tokenRun={s} tokenScope={a.ts === lastAnswerTs ? undefined : scopeFor(i)} latest={a.ts === lastAnswerTs} msg={{ key: s.hash, self: `a${a.ts}` }}
                 label={a.cancelled ? "cancelled" : a.hitCap ? "stopped at its step cap" : undefined} capped={a.hitCap || a.cancelled}
                 // Only the LATEST answer, and only a step-cap stop (not a cancel/error), offers Continue — resuming
                 // an old buried answer would be confusing, and a live run has nothing to resume.
@@ -1240,8 +1241,8 @@ export function LiveStream({ ls, s, rest, leaving }: { ls: NonNullable<Session["
                     {(ls.calls || []).map((c) => <LiveCall key={c.index} call={c} leaving={leaving?.has(c.index)} queued={rest} />)}
                   </div>
                 : null}
-            {ls.content ? <ReplyBubble content={ls.content} status="ok" model={s.model} profile={sessionProfile(s)} ts={ls.step /* unused while streaming */} streaming /> : null}
-            {answerText && !ls.content ? <div class="live-answer"><ReplyBubble content={answerText} status="ok" model={s.model} profile={sessionProfile(s)} ts={ls.step} streaming /></div> : null}
+            {ls.content ? <ReplyBubble content={ls.content} status="ok" model={s.model} profile={sessionProfile(s)} ts={ls.step /* unused while streaming */} msg={{ key: s.hash, self: null }} streaming /> : null}
+            {answerText && !ls.content ? <div class="live-answer"><ReplyBubble content={answerText} status="ok" model={s.model} profile={sessionProfile(s)} ts={ls.step} msg={{ key: s.hash, self: null }} streaming /></div> : null}
         </>
     );
 }

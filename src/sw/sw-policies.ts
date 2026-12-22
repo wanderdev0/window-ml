@@ -815,7 +815,9 @@ export function pageToolFacts(origin: string, tool: string, descriptor: string |
 }
 
 /** What a page-tool call is decided as: refused with the sentence the model reads, allowed, or asked (with the policy that asks, when one does). */
-export type PageToolDecision = { decision: "deny"; label: string; text: string } | { decision: "allow"; label: string } | { decision: "ask"; label?: string };
+export type PageToolDecision = { decision: "deny"; label: string; text: string } | { decision: "allow"; label: string }
+    /** `askWhy` is why it asks, from {@link askWhyOf}, when a policy that asks, a broken one or a lapsed one is the reason; absent when no policy matched. Text only: it never changes the decision. */
+    | { decision: "ask"; label?: string; askWhy?: AskWhy };
 
 /**
  * Decide a call to a page-offered tool from the saved policies, before anything asks the person. Only a stored policy
@@ -833,7 +835,8 @@ export function pageToolPolicy(runId: string | undefined, facts: PageToolFacts |
     // An allow never answers facts that are not whole: the policy was written over a descriptor and arguments this call has not given it.
     const whole = "descriptor" in held && "args" in held;
     if (j.decision === "allow" && by) return whole ? { decision: "allow", label: by.label } : { decision: "ask" };
-    return by ? { decision: "ask", label: by.label } : { decision: "ask" };
+    const askWhy = askWhyOf(j);
+    return { decision: "ask", ...(by ? { label: by.label } : {}), ...(askWhy ? { askWhy } : {}) };
 }
 
 /** One click or type this run resolved (made or refused), as the worker resolved it: what an `act` proposal's breadth is measured over. */

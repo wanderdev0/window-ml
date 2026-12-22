@@ -991,7 +991,8 @@ test("a call that cannot detach (lease:false) keeps its timeoutMs: the cap is fo
     sync.detachedTaskMaxMin = 1;
     try {
         const p = shRun(ctxFor("run-cap-nolease", { lease: false }), [["ls"], { timeoutMs: 600_000 }]);
-        await until(() => spawnTimeouts(host).length > 0);
+        // The host sends `done` on `start`, after the spawn is recorded: release it only once it is held.
+        await until(() => host.calls.some((c) => c.call === "start"));
         assert.equal(spawnTimeouts(host)[0], 600_000);
         host.finish();
         await p;

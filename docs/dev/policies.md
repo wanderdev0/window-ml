@@ -27,6 +27,7 @@ default: [`../spec/EFFECTS.md`](../spec/EFFECTS.md). The language a policy is wr
 | Its gate: precheck, card, the add in the resolve (`offersProposals`) | `src/sw/sw-run-host.ts` |
 | The `act` consumer (a click or a type): `actFacts`, the recorded acts a proposal's breadth is measured over (`noteAct`), `actElement` (the page's resolution of the element) | `src/sw/sw-policies.ts`, `src/tools/builtin-tools.ts` |
 | Its gate: `actPolicy` asks the page for the element, judges, and the self-approval list is the builtin `allow`; `autoApprove` is async for this | `src/sw/sw-run-host.ts`, `src/agent/agent-host.ts`, `src/agent/agent-loop.ts` |
+| The `page` consumer's card (a call to a tool a page offered; unwired until the routes slice): the builder from the run's stored origin, the rows both the sidebar and the phone draw, the phone's cut-down copy, and the source "Make a policy from this" writes | `src/sw/page-ask.ts`, `src/page-ask.ts`, `src/page-rule-source.ts`, `src/sidebar/transcript/page-ask-card.tsx` |
 | The acceptance test: four rules, two origins, the demo site's server-side log | `tests/e2e/policy-worked-example.spec.mjs`, `tests/e2e/fixtures/demo-site/server.mjs` |
 | Every policy source written anywhere, for measuring a grammar or a lifter over ("The policy corpus" below) | `tests/fixtures/policy-corpus.json` |
 | The lifter: a source that fits the tree's fragment, as a tree ("The lifter" below) | `src/readonly-exec/policy-lift.ts` |

@@ -188,6 +188,7 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
             await store.loadEarlier(session as SessionKey);
             return { more: !!store.earlier.value.get(session as SessionKey)?.more };
         },
+        earlierMore: (session) => !!store.earlier.peek().get(session as SessionKey)?.more,
         bench: false,
         // The values live in the runtime's own browser, which this page does not share.
         storedTable: null,

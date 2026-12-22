@@ -290,9 +290,9 @@ worker drives with `autoApprovePython` on:
    is invisible to the ownership check**, which sees only the interpreter's own store sites (an item assignment, an
    in-place operator, a listed mutator read off an unowned value). So a module function or ufunc taking `out` is in
    `DIALECT_OUT_ARGS`, re-registered with a check that refuses `out` bound to anything but None. A C method with an
-   argument that can write is not listed at all (`UNLISTED` in make-corpus-count.py, `ndarray.round`): a checker on a
-   C method does not survive a `*` or `**` call, which reaches the gate as the bound builtin rather than the descriptor
-   its tables key on. `tests/python-dialect-out-args.test.mjs` enumerates both.
+   argument that can write is not listed at all (`UNLISTED` in make-corpus-count.py): `ndarray.any`, `max`, `sum` and
+   `mean` are out of the listed kinds, as `round` is, because a checker on a C method does not survive a `*` or `**`
+   call, which reaches the gate as the bound builtin rather than the descriptor its tables key on. These calls ask. `tests/python-dialect-out-args.test.mjs` enumerates both.
    **The fork's `load_manifests` admits reading each standard-library name but registers no call**, so `decimal.Decimal`,
    `io.StringIO` or `csv.reader` was refused inside although `manifest-stdlib.json` lists it. `_ml_stdlib` registers
    each listed callable from its row (lifted; fresh when the row returns fresh), its kind's listed methods, and a listed
@@ -662,17 +662,16 @@ so a person's own `__repr__` runs once per drawn element and numpy and pandas su
 globals dict (nothing bound in the namespace, `_` untouched), and only for the bench's own persistent namespace: a run's cell reports
 `{ name, type }` and `offscreen.ts` keeps exactly that in `runNsVars`, so no value reaches the state inspector or the model. A `__repr__`
 that raises, or that outlasts `PY_VAR_REPR_MS` (`PY_VAR_REPR_TOTAL_MS` for the listing), shows `PY_VAR_REPR_FAILED`. The bound is
-`sys.monitoring` on calls and loop jumps. Past the deadline it raises ONCE, then raises nothing for `PY_VAR_REPR_GRACE_MS` (10 ms, counted
+`sys.monitoring` on calls and loop jumps. Past the deadline it raises ONCE, then raises nothing for `PY_VAR_REPR_GRACE_MS` (counted
 against the listing's total), then raises on every event, so a `__repr__` that swallows the exception in a loop ends too. The grace is for
-the person's cleanup that runs OUTSIDE the frame the stop cut: an `except` or `finally` in a caller, and a generator's `finally` run when the
-abandoned generator is closed (a pandas `option_context` puts the option back that way). Before the grace the bound raised inside that
-cleanup too, and the option stayed changed for the next cell. Such cleanups measure in microseconds in the worker; the 10 ms is headroom for
-a pause. A value whose deadline fired is the placeholder even if its `__repr__` returned in the grace. Two limits remain. A cleanup slower
-than the grace can still be cut. And until the core carries the upstream fix for CPython gh-152375 (in 3.14.7; the core is 3.14.2), a stop
-raised at a loop jump SKIPS EVERY HANDLER IN THAT LOOP'S OWN FRAME (its `except`, its `with` exits, its `finally`): a `with lock:` around
-the loop is never released, so a later bench cell that acquires the lock, or a later listing that draws the object again, blocks forever; a
-`threading.Semaphore` is left with its internal lock held the same way, and `redirect_stdout` is not undone. The rows are `todo` in
-`tests/python-bench-values.test.mjs`, flipped by the pin bump that brings the change. The tool id (3, else 4; 4 is the cancel's spend, `lockdown.ts`) is taken and freed in a `finally`, and with neither free every value is the placeholder. THE LIMIT THAT REMAINS: a single call into C is not interruptible (a `__repr__` of the person's or a library's that builds one
+the person's cleanup: an `except`, a `with` exit or a `finally` in the frame the stop cut or in a caller, and a generator's `finally` run
+when the abandoned generator is closed (a pandas `option_context` puts the option back that way). Before the grace the bound raised inside
+that cleanup too, and the option stayed changed for the next cell. A cleanup in the frame whose loop the stop cut runs because the core
+carries the upstream fix for CPython gh-152375 (in 3.14.7; the restricted fork has it since `c582a1f3`): without it a stop raised at a loop
+jump skipped every handler in that loop's own frame. The rows that were red without it are in `tests/python-bench-values.test.mjs`. A value
+whose deadline fired is the placeholder even if its `__repr__` returned in the grace. THE STATE IT CAN LEAVE: after a `__repr__` whose
+deadline fired, state can stay changed for the next cell and the next listing when (a) its cleanup ran longer than `PY_VAR_REPR_GRACE_MS`,
+(b) it changed state with no cleanup, or (c) it holds a lock. Nothing is saved and put back around the listing. The tool id (3, else 4; 4 is the cancel's spend, `lockdown.ts`) is taken and freed in a `finally`, and with neither free every value is the placeholder. THE LIMIT THAT REMAINS: a single call into C is not interruptible (a `__repr__` of the person's or a library's that builds one
 enormous string inside one C call, or `repr()` of a set grown to millions and emptied, which scans its table), and the walk calls the
 person's `__iter__`/`__len__`/`__getitem__` on a subclass that keeps a builtin container's repr. The panel draws it as a text node.
 An `ml` answer's value is whatever the cell holds (the fake for a registered secret, `SECRET_HANDLES.md`) and a secret handle's repr is

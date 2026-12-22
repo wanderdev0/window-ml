@@ -992,18 +992,28 @@ is a grammar change; the alternative forms are open ([Open](#open)).
 - Added through the `answer` tool (its `text` field takes an output token today), the shape check runs inside that
   call and its echo tells the model of a mismatch while it can still repair it. In final prose, the check runs when
   the answer is drawn; the person sees the fallback, and the run log records the reason.
-- The embed checks and draws against the copy the compile read: the fuller capture the step's pointer keeps from its
-  Out render (`capture`, else `stdout`, else an exec's returned `value`, kept up to `UI_OUT_CAP` and scrubbed as the
+- The embed checks and draws against the copy the compile read. Where the step's result is not that text, the worker
+  writes the step's view copy (`viewCopy`): a `fetch_url` JSON body as the value store kept it, without the "Fetched"
+  line, the "JSON schema:" line and the pipe footer of the model's copy; a piped `dereference`'s reduction, without
+  its header. Each is kept up to `UI_OUT_CAP` and scrubbed as the Out render is. Only the loop writes it: off its own
+  `dereference`, or beside a JSON whole the run host passes for a tool the worker ran itself, and a page's events lose
+  it (`withoutPageCuts`). A fetched JSON body past `UI_OUT_CAP` has no view copy; the step keeps its length
+  (`viewCopyChars`), and an embed of a view over it draws the output as itself with the line "this output is
+  <n> characters, too large to draw here, so view `@view:<id>` is shown as plain output". Neither `compile_view` nor
+  `ml.view.compile` compiles such a value (below), so only a record from before that refusal draws the line.
+  Otherwise the embed reads the fuller capture the step's
+  pointer keeps from its Out render (`capture`, else `stdout`, else an exec's returned `value`, kept up to `UI_OUT_CAP` and scrubbed as the
   cell's copy is; `fullerOutCopy`) where it is longer than the result, never the model's cut. An output longer than
   the model's 500 characters therefore compiles and draws, and compile and draw cannot read different copies. Both
   read it without the notes the worker writes to the model alone (`withoutModelNotes`), so a result of JSON and such a
-  note binds and draws as the JSON. A step without that copy (a tool that keeps none, a session saved before it) falls
-  back to its result as before; past the model's cut that is the output drawn as itself, with the line that its saved
+  note binds and draws as the JSON. A step with neither copy (a tool that keeps none, a session saved before either)
+  falls back to its result as before; past the model's cut that is the output drawn as itself, with the line that its saved
   copy is not one whole JSON value.
 - Until the table binding lands (slice 3), a view binds an output of at most 12000 characters (`UI_OUT_CAP`), the
-  copy the embed draws against. `compile_view` refuses a longer one with `@tool:<id> is longer than a view draws
-  (12000 chars); compile a view over a smaller output`, the figure taken from the constant. `ml.view.compile` does not
-  refuse it yet: its red-team rows compile larger values to reach the walk's caps.
+  copy the embed draws against. `compile_view` and `ml.view.compile` both refuse a longer one with
+  `@tool:<id> is longer than a view draws (12000 chars); compile a view over a smaller output`, the figure taken from
+  the constant. An exec's returned value is kept up to the same constant whichever world it ran in, so a longer one is
+  refused as well.
 - The bare form `![caption](@view:<view-id>)` names the view alone. It is found as the `| view:` form's id is, from a
   record of this run only, and drawn over the output the record names, as if the embed had cited it. An id no step of
   this run minted (unknown, forged, another run's, another session's) draws the not-in-session line; a record whose

@@ -12,7 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { IconBack, IconCheck, IconChevron } from "../sidebar/icons";
 import { useDismiss } from "../sidebar/use-dismiss";
-import { useNarrow } from "./narrow";
+import { useLayout } from "./narrow";
 
 /** One row. A toggle (`on` given) says its state with a tick rather than by changing its words. `detail` is a quiet
  *  word at the right — WHICH thing the row acts on, where the label alone would not say. It is the slot the theme
@@ -83,7 +83,8 @@ const FLY_GAP = 4, FLY_EDGE = 8;
  */
 export function MenuGroup({ icon, label, detail, children }: { icon: ComponentChildren; label: string; detail?: string;
     children: (open: boolean) => ComponentChildren }) {
-    const narrow = useNarrow();
+    // The slide-over replaces the flyout on a touch screen only: a narrow window with a mouse keeps the flyout beside the sheet.
+    const narrow = useLayout() === "phone";
     const isOpen = flyoutOpen.value === label;
     const row = useRef<HTMLButtonElement>(null);
     const host = useRef<HTMLDivElement | null>(null);

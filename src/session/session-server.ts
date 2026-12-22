@@ -34,7 +34,10 @@ export type SessionsServerMessage =
     | { type: "runtime"; runtime: RuntimeInfo }
     | { type: "index"; update: SessionIndexUpdate }
     | { type: "stream"; sub: number; message: SessionStreamMessage }
-    | { type: "result"; id: number; result: CommandResult<CommandType> };
+    | { type: "result"; id: number; result: CommandResult<CommandType> }
+    /** the file this page was opened at (`OPEN_CHAT_PAGE`'s `file`): sent once, unasked, and only to the chat page in the
+     *  tab the worker opened or focused for it (`sendHeldFile`, sw-open-chat.ts). */
+    | { type: "file"; hash: string; path: string };
 
 /** Runs one command. Throwing is reported as `failed`. */
 export type CommandHandler = (command: Command) => Promise<CommandResult<CommandType>>;
@@ -92,8 +95,18 @@ export class SessionServer {
             /** a row as it may leave: every index update and snapshot crosses it (the worker's by-value scrub,
              *  sw-scrub.ts `forRow`); absent → as the index holds it */
             row?: (row: SessionSummary) => SessionSummary;
+            /** a session's last subscriber on any connected page ended (an `unsub` or a closed port): what a runtime
+             *  holds only while someone looks, such as its panel mounts (files-mounts.ts), is released */
+            unwatched?: (hash: string) => void;
         },
     ) {}
+
+    /** Tell `unwatched` about each of `hashes` no connected page is subscribed to any more. */
+    private released(hashes: Iterable<string>): void {
+        if (!this.opts.unwatched) return;
+        const still = new Set(this.subscribed());
+        for (const h of new Set(hashes)) if (!still.has(h)) { try { this.opts.unwatched(h); } catch { /* the runtime's own problem */ } }
+    }
 
     /** A row as a page or a sink is sent it. */
     private shown(row: SessionSummary): SessionSummary {
@@ -130,7 +143,7 @@ export class SessionServer {
     attach(port: PortLike): void {
         const client: Client = { port, index: false, subs: new Map() };
         this.clients.add(client);
-        port.onDisconnect.addListener(() => this.clients.delete(client));
+        port.onDisconnect.addListener(() => { this.clients.delete(client); this.released([...client.subs.values()].map((x) => x.hash)); });
         port.onMessage.addListener((msg: SessionsClientMessage) => this.onMessage(client, msg));
         this.post(client, { type: "runtime", runtime: this.opts.runtime() });
     }
@@ -160,9 +173,12 @@ export class SessionServer {
                 if (since) this.filesResumed(client, msg.sub, msg.hash);
                 return;
             }
-            case "unsub":
+            case "unsub": {
+                const held = client.subs.get(msg.sub);
                 client.subs.delete(msg.sub);
+                if (held) this.released([held.hash]);
                 return;
+            }
             case "cmd":
                 if (typeof msg.id !== "number") return;
                 void this.run(msg.command).then((result) => this.post(client, { type: "result", id: msg.id, result }));

@@ -236,6 +236,101 @@ anything but text; an address with a tab id in it (`s/<key>/tab/123`) parsing to
 asks for the session's tab, not a remembered id (the session rebound to another tab between render and click switches
 to the new one); the upgrade: an older build shows a `/tab` link as its label.
 
+## Opening the chat page at a file (a click, not an address)
+
+**Built 2026-12-22** (Shane: a Cmd-click on a file from DevTools or the overlay sidebar opens the chat page at the
+file). The DevTools panel and the overlay sidebar have no files panel, so the gesture on an edits row's file name
+opens the chat page at that session, with its files panel at that file. On the chat page the same gesture opens the
+panel in place, as before.
+
+**It is not an address.** The grammar above gains nothing: `s/<runtime:hash>/file/<path>` in a reply stays a plain
+label, and typed by hand it opens the session only. A model cannot write a link that opens a file; only a person's
+click on a row does.
+
+**The path is never in a URL.** The worker opens or focuses the chat page at `#/s/<runtime:hash>` and holds
+`{ hash, path }` in memory, keyed by the tab it opened. It sends one `file` frame on that tab's `ml-sessions` port:
+at once if the port is attached (a chat page already open at that session gets it with its address unchanged),
+otherwise when it attaches. The target is dropped once sent, or when the tab closes. If the worker is evicted before
+that, the page opens at the session with no file and no error.
+
+- **Who asks**: `OPEN_CHAT_PAGE` with `file: { hash, path }`, from an extension page only; it is not in `HANDLE_MAP`.
+  The worker refuses a malformed `file`, a hash its session index does not hold, and `file` together with `address`.
+  A refusal opens nothing, not even the bare chat page. One case is refused for now: a chat a page built is listed
+  under its origin's own key, and the sidebar in that tab knows it by the page's name for it, which is not a session
+  this browser lists. The click then does nothing.
+- **Who sends the frame**: only the worker, only to the chat page's own port in the tab it opened. Another tab, the
+  sidebar and the DevTools panel get none, and their ports do not use the target up. No hub and no web-build host
+  sends the frame. The client takes it only where the chat page's extension entry asked for it, and ignores it
+  anywhere else, or when it is malformed.
+- **What the frame does**: what the same click does on the chat page. The path is plain data, looked up in the
+  session's own file list: the file's row is marked and its preview opens. Nothing is downloaded, and nothing is
+  returned to a page, a run or a model.
+- **Where no preview opens**, the panel says why, in the words `GO_TO_SENTENCE` holds (`src/chat/files-rows.tsx`). The
+  person sees hidden names in their own panel, so a hidden file and a missing one differ:
+  - hidden from the model: its row is marked, with the hidden mark, whose tip is `Hidden from the model`; nothing of
+    the file is read;
+  - not there: `No file named <name> is listed here.`;
+  - a name two entries of the folder share: `Two files share the name <name>; open the folder to choose.`
+- **A click from a tab privacy mode covers is not refused** (the coordinator's ruling, 2026-12-22, Shane may
+  override). The worker reads nothing of the sender's tab for it: no URL, title or tab id reaches the opened address
+  or a stored record.
+
+## Slice 3: a link to an earlier answer in the same session
+
+**Status: proposed and accepted 2026-12-21 (the coordinator, from Shane's request in the calm-chat-motion session);
+built in the PR that adds this section.** Not part of the `window-ml:` grammar: it names no view, and it means nothing
+outside the transcript it is written in.
+
+**The form.** `[label](msg:-N)`, where N is a whole number from 1 to 999 written without a leading zero, the target
+matching `^msg:-([1-9][0-9]{0,2})$` whole. Anything else (`msg:-0`, `msg:-01`, `msg:-1000`, `msg:1`, `msg:-1x`, a
+session hash in front of the count) is not the form and stays the text it was written as. The message keeps the text
+exactly as the model wrote it: nothing is minted, stored or rewritten.
+
+**What N counts.** `msg:-N` is the Nth FINAL MESSAGE before the linking message's own position in its own session's
+log. A final message is a chat reply, or the answer that ends an agent turn (an entry of the run's answers). A turn
+that ended with no final message (failed, cancelled, stopped at its step cap, ended by a page crash) contributes
+nothing, and neither does a steer. Positions are the
+session's history positions (SESSION_CONTRACT.md, "session.backfill"), one numbering in the live store, the archive
+and a hub's backfill, so a session counts the same events wherever it is read.
+
+**A drawn link's target never changes.** The count runs back from the linking message's own position, which later
+events do not move, so a reply that is still streaming and a reply read a year later name the same answer. While a
+reply streams, the form is text until its closing `)` arrives.
+
+**Where it is drawn.** Only in an assistant's free message (a chat reply or an agent's answer) inside the transcript
+body of that message's own session: the renderer is given the option only there, as it is given the `window-ml:` one
+(threat 4 above). Prose beside an agent's steps keeps the form as text, as it does a `window-ml:` link. In a `>` quote inside that message, in inline code, and everywhere else a message's
+text is drawn (a user message, a page's text, a tool's arguments or output, a session list's preview, a title, a
+notification, the task feed, the event lane, a tooltip), it stays the text it was written as. The label is drawn as
+text: no link, `window-ml:` button or image inside it.
+
+**When the target is missing.** A count that reaches the start of the session's log (position 0, which in a fork is
+the fork's own first event: a fork's log does not hold its parent's answers) before N final messages draws as text.
+The one exception is history not loaded yet: when the count reaches the oldest loaded event and the transcript can
+still page back (a long session drawn from its end, an archived or relayed one), the link is drawn and resolved on
+click, and it may end in the "gone" notice when paging back finds no such answer.
+
+**What a click does.** It scrolls the transcript to the answer, through `reveal`, and nothing else. It loads only what
+the transcript's own paging would load, never leaves the session, and under privacy mode shows nothing the transcript
+hides. `msg:` reaches no URL handling: no click, middle-click or modifier-click on it navigates or opens anything, on
+any surface, with or without the option.
+
+**Exports** (Markdown and JSON) keep `[label](msg:-N)` byte for byte.
+
+**How the model learns it.** `MSG_LINKS_CLAUSE` (`src/agent/prompts.ts`), its own sentence after the settings-link
+one, in every agent run's default prompt (not gated on `agent_api_docs`: it names no keys), on unless a bench build
+defines `__ML_MSG_LINKS_SENTENCE__` as `"off"`. The wording is the coordinator's (PROMPT_BUDGET.md lists its cost).
+
+**Known limits, in plain words.**
+
+- After a compaction, or in a fork, the model may count answers it remembers that this log does not hold. The link
+  then draws as text, or lands on a different answer than the one it meant.
+- Chat models are not told the form in this slice: a chat has no system prompt of ours. A chat reply that writes the
+  form anyway is drawn the same way.
+- An older reply that happens to contain the form is drawn as a link by a build with this slice.
+- While a run streams, its prose and its answer share one bubble, so a form in mid-run prose can draw as a link and
+  become text when the step settles. A click on it in that window only scrolls.
+
 ## Tests
 
 - `parseRoute` over every address in the table, each round-tripping through `formatRoute`; the alias `backup`; an

@@ -557,7 +557,7 @@ The files a session holds, in one place, in the CALM view.
   then it is movable, resizable and tabbable like any other: the tab bar is its header and its close, and the layout
   (where it sits, the edge's size, a split) is remembered per device. Later calm panels (pinned messages, a canvas) are
   Dock panels too. A panel has a category, `kind: "user" | "dev"` (absent is `dev`), that decides only where its opener
-  lives (a user panel opens from the session, as Files does from its header button), whether the calm view offers that
+  lives (a user panel opens from the session, as Files does from its `⋮` menu), whether the calm view offers that
   opener (a user panel always; a dev panel as it does today) and the order of tabs in a shared group (user panels
   before dev ones, applied where a panel joins a group, never by re-sorting a stored layout). Moving, resizing and
   remembering do not read it.
@@ -575,7 +575,7 @@ The files a session holds, in one place, in the CALM view.
   the list and the grid it sets the folder. It only NAVIGATES: no row action is reachable by typing, a hidden folder
   completes with its mark and nothing of what is inside is read, and nothing outside the session's files completes or
   opens (a leading `/`, `~`, `\`, an empty segment, `.` and `..` are refused with the same message and send no listing).
-- **Getting rid of it.** Closed until opened, from a header button carrying the session's file count. It never opens
+- **Getting rid of it.** Closed until opened, from the Files row of the session's `⋮` menu, which carries the file count. It never opens
   itself: attaching a file moves the count, not the panel. Whether it is open is remembered per device (UI state,
   marked as such in the state registry), and a close button sits in its header.
 - **Narrow screens.** The Dock draws every open panel as ONE full-screen region over the whole page, with their tabs
@@ -1297,8 +1297,9 @@ RULED 2026-11-17 (Shane's idea, the details the coordinator's calls, in the coor
 
 #### The browser over a folder on disk (item 8's slice)
 
-PROPOSED (2026-12-21; the plan ruled by the coordinator the same day, its Q1 to Q8 and seven limits). NOT BUILT. It
-specs item 8's two halves, the listing and the change hint, plus thumbnails and previews of a file in such a folder.
+PROPOSED (2026-12-21; the plan ruled by the coordinator the same day, its Q1 to Q8 and seven limits). BUILT the same
+day, the change hint the day after ("As built", at the end of this section). It specs item 8's two halves, the listing
+and the change hint, plus thumbnails and previews of a file in such a folder.
 It adds no host call and changes no host protocol: every call below is in window-ml-host's PROTOCOL.md, "Mounts". The
 panel is the chat page's (#2599); this section is what the runtime asks the host for and what it answers the panel.
 
@@ -1315,9 +1316,11 @@ to the hiding rules (`src/background.ts:1897`). It is never sent at the end of a
   every session shows the same roots, which is what Q1's "the roots the session holds" means.
 - **The roots listing.** `files.list` of `files` at `path: ""` answers, beside `count`, `mounts: [{ token, name }]`,
   one per root, while a host is connected and has a root. The field is absent otherwise, and an older client ignores
-  it. `name` is the root's last path segment. Where two roots share one, each is named by its last two segments
-  (`work/proj`). A hub client gets the same `token` and `name`, and never the full path. Listing the roots mounts
-  nothing.
+  it. `name` is the root's last path segment only. Roots that share one get a number suffix in settings order
+  (`work`, `work (2)`), so no parent segment reaches any client (ruled 2026-12-21). A hub client gets the same `token`
+  and `name`, and never the full path. Listing the roots mounts nothing.
+- **Only a person's command gets `mounts`** (ruled 2026-12-21). A run, `ml.fs`, a tool or a page message reaching
+  `files.list` of `files` at `path: ""` gets the shelf's answer, with no `mounts` field.
 - **The mount.** The runtime makes it, under the session's own stamp, on the first `files.list` naming a root's token.
   It uses `mode: "ro"`, with no `uploads` and no `create`. A client never sends a path to mount.
 - **A panel mount writes nothing into the folder**: no marker, no `info/exclude` line, no record and no temp file.
@@ -1362,10 +1365,17 @@ to the hiding rules (`src/background.ts:1897`). It is never sent at the end of a
 
 **The change hint** (limit 3):
 
-- At the end of an `ml.sh` call in a session that has listed a mount, the runtime sends that session one
-  `files-changed`, with no `dirs`: every open directory is listed again.
-- It is sent when any root the session has listed holds the call's cwd, or holds a path operand with `role: "write"`
-  (`pathArgs`, `src/shell/sh-call.ts`). It is sent once per call, whatever it changed.
+- At the end of an `ml.sh` call or a committed `ml.sh.put` in a session that has listed a mount, the runtime sends that
+  session one `files-changed`, with no `dirs`: every open directory is listed again.
+- It goes only to the session the call ran in. A session that never listed the root gets nothing, and neither does
+  another session that listed the same root: it sees the change at its next listing.
+- It is sent when any root the session has listed holds the call's cwd, the repository a git call acts in, a path
+  operand with `role: "write"` (`pathArgs`, `src/shell/sh-call.ts`), or the file the put landed. It is sent at most once
+  per session in 250 ms, after the window ends, whatever the calls changed.
+- Only a call that started sends it. One refused, never approved, or cancelled before its start sends nothing; one that
+  ran and failed, or was cancelled while running, sends it, since what it wrote before then is on disk.
+- The event is its type and its session on every route, a hub subscriber's included: no path, root token or program
+  name.
 - Why no `dirs`: they are shown paths of `files` only. A mount-qualified form is a session-contract change, left for
   a later slice. "No dirs" already means every open one, so an older client reads it correctly.
 - The named cost of item 8 stands. A change made outside an `ml.sh` call, or while no client is connected, is seen
@@ -1421,10 +1431,11 @@ runtime's, and a run's `ml.sh` call never sees it.
 requires runs before the code PR merges. Each row below is written as a test that fails first:
 
 1. A forged token, and another session's token, are refused as a path outside the mount, and the host is not called.
-2. A token used again after `MountReplaced`, `UnknownMount` or a host reconnect is unknown.
+2. A token used again after `MountReplaced`, `UnknownMount`, a host reconnect or a worker restart is unknown.
 3. A cursor forged, edited, or reused across tokens, sessions or paths is `invalid`.
 4. `..`, `//`, `.`, an empty segment and a leading `/` in `path` are refused before the host is called.
-5. A symlink swapped in between `stat` and `fetch` yields no bytes: `IsSymlink` or `ChangedSinceJudged`.
+5. A symlink present at `stat` time, and one swapped in between `stat` and `fetch`, yield no bytes: `IsSymlink` or
+   `ChangedSinceJudged`.
 6. A hidden path asked for directly, by thumbnail or preview, reads no bytes. So does a path hidden by a rule added
    between the listing and the request.
 7. A `secret` path asked for directly reads no bytes.
@@ -1434,11 +1445,47 @@ requires runs before the code PR merges. Each row below is written as a test tha
 11. A run, `ml.fs`, a tool or a page message reaching any of the three commands with a mount token is refused.
 12. More than 64 thumbnail requests for one page, or more than four in flight, never makes more host reads than the
     bound.
-13. Listing and thumbnailing a root leaves the folder's entries and bytes unchanged: no marker, no exclude line and no
-    temp file appear.
+13. Listing, thumbnailing and previewing a root leave the folder's entries and bytes unchanged: no marker, no exclude
+    line and no temp file appear.
 14. A client opening many sessions and roots never brings the host connection to `Busy`: past `PANEL_MOUNTS_MAX`,
     the least recently listed panel mount is released first.
-15. A roots listing carries each root's `name` and `token` only. A hub client never gets a root's full path.
+15. A roots listing carries each root's `name` and `token` only. A hub client never gets a root's full path. A host
+    reached over the hub is never asked, and the roots listing then carries no `mounts`.
+
+**As built** (2026-12-21, `src/session/files-mounts.ts`, wired in `src/sw/sw-files-mounts.ts`). Where it differs from
+the text above, this is what the code does:
+
+- **A gone token is `invalid`, the first time too.** A token whose connection closed, or whose mount the host answered
+  `UnknownMount` or `MountReplaced` for, is dropped and answers `invalid` with "no such folder: list the roots again".
+  Q3's `unsupported` "not connected" is answered only by the roots listing, which then carries no `mounts`. A
+  connection that closes during a read answers `unavailable` with "the folder's host is not connected". Row 2 holds
+  either way, and a token lookup never asks whether a host is connected.
+- **A mount that is not a string**, or any mount other than `files` from a sender that is not a person, is `invalid`
+  as an unknown token, before the mounts layer sees it.
+- **Preview.** `files.preview` takes `max`, clamped to `FILE_PREVIEW_MAX` (256 KiB). On a mount it is judged as a
+  thumbnail is, with the host's 64 MiB `fetch` cap in place of `THUMB_SOURCE_MAX`. A file over that cap answers
+  `invalid` with the preview's too-large sentence, after the `stat` and before a byte is read. Inside it, at most
+  `max` bytes are read; `stopped` says the file is longer. An incomplete trailing UTF-8 sequence is dropped, a binary
+  file gets no text, and the text is masked as the model's would be (`forModel`). A mask that fails answers
+  `unavailable`. A hub sender gets `unsupported`, before the session or the mount is looked up. Without a `mount`,
+  `files.preview` reads the shelf (#2648's half, through the model's reader); `mount: "files"` answers `unsupported`
+  (the shelf is read without `mount`), and any other mount is a root's token or `invalid`.
+- **Row 9 extended.** The bound is judged on the host's `stat` size before any `fetch`, for a thumbnail and a preview,
+  and a thumbnail's bytes are judged again (header, pixel bound) after the head is read.
+- **Release.** The session server calls `unwatched(hash)` when no client subscribes to a session any more (a port
+  disconnect or an `unsub`), and the session's panel mounts are released then.
+- **The shelf half never reads a folder through the host.** A path in `files` with no `mount` is the shelf's, and no
+  code path turns it into a host `mount`, `stat`, `list` or `fetch`.
+- **The change hint, as built.** `sw-shell-call.ts` reports the end of every call that started, however it ended: done,
+  killed, or the host gone mid-call; a detached call at its real end. `PanelMounts.touches` compares it with the roots
+  the session listed, and the session server sends `files-changed` with no `dirs`. It counts the call's cwd, the
+  repository a git call acts in (`git -C <dir>`, whose argument is a read), each `role: "write"` path, and the file an
+  `ml.sh.put` landed. A root counts from its listing until the panel is released, also after the mount cap let its
+  host mount go. A hint waits 250 ms and covers every call of the session that ends meanwhile, so a
+  script of many calls does not list the open folders once per call.
+- **Named cost of the hint.** A program with no manifest that writes by an absolute path outside its cwd sends no hint:
+  its arguments have no roles. The change is seen at the next listing. A worker restart forgets every listed root, and a
+  worker evicted while a hint waits out its 250 ms loses that hint: the change shows at the next listing.
 
 #### A `python_install` candidate worker
 
@@ -1675,7 +1722,7 @@ at cell start against the file at cell end.
 - The extension's chat page draws the row through the transcript's shared step view; a session read through a hub
   has none (the wire strips `edits`).
 
-#### Opening a changed file from its edits row (proposed 2026-12-20, Shane; slice 1 BUILT 2026-12-21, #2643)
+#### Opening a changed file from its edits row (proposed 2026-12-20, Shane; slices 1 and 2 BUILT 2026-12-21)
 
 A file name in a step's "edited N files" row ("A cell's edits as diffs", above; the `StepEditsRow` component) opens
 that file in the files panel ("The files panel", above) and shows a read-only preview of the file as it is now. The
@@ -1686,8 +1733,9 @@ click opens a VIEW only: it reads, it never writes, and it starts no download, n
 - Slice 1 (#2643) opens the files panel at a path through a one-shot signal, `fileGoTo` (file-goto.ts), set by the
   edits row's gesture and taken by the `FilesPanel` of the same session, which answers it with its own `go(path)` on
   the file's folder and marks the file's row. No message, command or address carries it: it lives in the page.
-- No command reads a file's bytes for the panel (files-views.tsx's header says so; grid thumbnails wait on the same
-  command, "The files panel", above). A preview is a new runtime command and a new component, not a reuse.
+- Slice 2 adds the one command that reads a file's bytes for the panel, `files.preview` ("The preview, as built",
+  below), and the overlay that draws its answer. Grid thumbnails are their own command (`files.thumbnail`,
+  FILE_THUMBNAILS.md).
 - The files panel lives only in the chat page's Dock (`dock.tsx`, panel id `files`). The DevTools panel's transcript
   draws `StepEditsRow` too and has no files panel.
 
@@ -1698,7 +1746,7 @@ outside text) gains one line saying what the gesture does. Double-click is not u
 
 **What it does, by surface.**
 
-- The chat page: opens the files panel if closed (as its header button does: the panel still never opens by itself),
+- The chat page: opens the files panel if closed (as the session menu's Files row does: the panel still never opens by itself),
   moves it to the file's folder and selects the file's row, then shows the preview beside or under the row. The panel's
   location is lifted out of `FilesPanel`'s local state into a one-shot "go to" signal the panel consumes and answers
   with its existing `go`, so there is one reveal, not two.
@@ -1754,13 +1802,48 @@ message or by a forged sender; a hidden file's bytes are never read by a preview
 the preview's text meets the secret mask; `max` past the runtime's bound reads the bound; the hub path refuses; the
 gesture on a name in a step that a page sent (no `edits`, stripped at admission) has nothing to open.
 
-**Slices.** (1) the "go to" signal and the gesture, with no preview (the panel at the file's row; BUILT, #2643);
-(2) the preview command and component, with its red-team rows; (3) Download, after its plan is read; (4) Open in
-Finder, after its red-team pass.
+**The preview, as built** (slice 2, 2026-12-21; the coordinator's rulings on the plan).
 
-**Open question: the DevTools panel and the overlay sidebar.** (a) The gesture opens the chat page's view of the same
-session at that file, in a new extension tab. (b) It does nothing beyond the tip, which names where the file can be
-opened. Either way the fixed points under "What it does, by surface" hold.
+- The bound is `FILE_PREVIEW_MAX`, 256 KiB (session-host.ts), shared with the files host: the runtime reads at most
+  `min(max, FILE_PREVIEW_MAX)` bytes of the file's start, whatever `max` the caller sent. `max` is absent or a safe
+  integer of at least 1; anything else is `invalid`.
+- The answer is `{size, text?, read, stopped}`: `size` from the read's own stat, `read` the bytes taken from the
+  store (never more than the bound), `stopped` when `read` is less than `size`.
+- The tail rule: a read that stopped drops an incomplete UTF-8 sequence at its end before anything else looks at it.
+  The binary rule then runs on what is left (`isBinary`, cell-edits.ts: a NUL byte or invalid UTF-8): a binary file's
+  answer has no `text`, and the overlay shows its kind and size only.
+- Without `mount` every path is a store path under `/files/`, so a root-like path is `not-found`. With `mount` the
+  answer is `unsupported` ("this runtime shows no previews") until a mount's preview is built.
+- A hub client is refused `unsupported` ("previews are shown only on the device that holds the files") before any
+  lookup, whatever it asks.
+- Every refusal's message is exactly one of the fixed sentences in files-preview.ts (`PREVIEW_SENTENCE`, byte-identical
+  to the files host's copy). A reader's message that starts with a sentence and a space keeps that sentence; any other
+  message becomes its kind's own sentence, so no path, stored name or size the reader wrote reaches the client. The
+  match is by prefix because the server's refusals carry no error code (codes are mapped in `readerRefusal`).
+- The text reaches no log, storage, cache or IndexedDB, in the runtime or in the page; the overlay holds it in
+  memory while it is open and drops it on close.
+- The runtime lists `filePreview` in its capabilities; the panel offers the preview only then.
+
+**The overlay** (Shane, 2026-12-21): the preview is drawn as a full-page overlay in the style of a file viewer, the
+chat page's image lightbox generalised into one shell: the file's name at the left of its top bar, the rendered/raw
+toggle and Close at the right, Esc or a click on the backdrop closes it. Its body is the renderer's `whole text` view
+when one declares the file's type and parses it, else the text as numbered lines, else "Not a text file" and the
+size; a stopped read adds one line, "Showing the first <read> of <size>", from the reader's figures. A click or Enter
+on a shelf file's row or tile opens it, and so does the edits row's gesture once the panel has gone to the file. When
+the file's folder is listed again while the overlay is open and the file is no longer listed, or is hidden, the
+overlay drops the text and says which.
+
+- "Changed since this cell" is not drawn: the go-to signal carries no `after` size, so that figure is absent rather
+  than guessed. It returns when the signal carries the entry's size.
+
+**Slices.** (1) the "go to" signal and the gesture, with no preview (the panel at the file's row; BUILT, #2643);
+(2) the preview command and the overlay, with their red-team rows (BUILT); (3) Download, after its plan is read;
+(4) Open in Finder, after its red-team pass; (5) the DevTools panel's and the overlay sidebar's gesture, below.
+
+**The DevTools panel and the overlay sidebar** (Shane chose (a), 2026-12-21). The gesture opens the chat page's view
+of the same session at that file, in a new extension tab; the other option was a tip naming where the file can be
+opened. Built in its own change after slice 2, with its own red-team rows, under the fixed points in "What it does, by
+surface".
 
 **To measure first** (the Pyodide lane, through the coordinator): route A's Stop latency during a blocked read, the
 cost of one round trip, an `os.walk` and an `import` over a mounted real workspace, opening a file of several GB
@@ -1912,11 +1995,13 @@ does not cover.
 
 **The `whole text` bound, and what is drawn past it.**
 
-- The text a renderer is given is at most `PREVIEW_MAX_BYTES`, the preview command's bound (proposed 1 MiB, the diff's
-  per-side text cap; the runtime's value, never the caller's). The renderer is never given more and never asks.
-- A file at or under the bound is given whole, uncut. A larger one is given its start, cut at the last line break at
-  or before the bound, with `cut` set; when the start holds no line break, no renderer is called and the preview draws
-  the start as text, cut at a character boundary, with its "stopped at" line.
+- The text a renderer is given is at most `FILE_PREVIEW_MAX` (256 KiB), the preview command's bound (the runtime's
+  value, never the caller's). The renderer is never given more and never asks.
+- A file at or under the bound is given whole, uncut. A larger one is given its start, cut at a character boundary
+  (the tail rule, "The preview, as built", above), with `cut` set. A renderer that takes a cut text drops the cut's
+  last line when it does not end at a line break; CSV and TSV return nothing when that line holds an odd count of
+  quotes (the cut fell inside a quoted field). When the start holds no line break, the renderer has no record and
+  returns nothing, and the preview draws the start as text with its "stopped at" line.
 - A renderer declares whether it takes a cut text. One that does not draws the line view of a cut text. CSV and TSV
   take it: a record is one line, so a cut at a line break drops whole records only, and line 1 (the header) is always
   inside the cut. The grid draws the records it was given and no count of the file's records; the preview's "stopped

@@ -352,6 +352,19 @@ of them (`tests/fetch-lease.test.mjs`).
   rendered tab, the `ask` reader's model call), so the cancel has one text, and it claims only the stop it made.
 - The late result is fetch_url's own text through its own formatter: nothing new for the model to read there.
 
+## A link to an earlier answer: `MSG_LINKS_CLAUSE` (2026-12-21)
+
+The model may link one of its own earlier answers in the session as `[label](msg:-N)` (LINKS.md, "Slice 3"). One
+sentence, its own constant after `LINKS_CLAUSE` so each can be measured alone, on unless a bench build defines
+`__ML_MSG_LINKS_SENTENCE__` as `"off"`. Not measured on a backend: the figure is characters and an estimate of tokens at
+four characters each. No run of two spaces (`tests/token-pipe.test.mjs`).
+
+| Where | Who pays | Characters | ~Tokens |
+| --- | --- | --- | --- |
+| `MSG_LINKS_CLAUSE` | every call of an agent run with the default prompt; not a site's own `system`, not a chat | 132 | 33 |
+
+- No bench run gated it (the bench is paused). The links-prompt bench is the model to copy for measuring it.
+
 ## `task` reaches every run with `python_exec` (2026-11-12)
 
 A `python_exec` cell of a worker-hosted run now detaches past its lease (ASYNC_CALLS.md mode 1), so `task` is offered

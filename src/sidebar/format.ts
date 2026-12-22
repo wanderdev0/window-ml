@@ -44,7 +44,7 @@ export const fullStamp = (ts?: number): string =>
     new Date(ts || Date.now()).toLocaleString(undefined,
         { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 /** Cut to n characters with an ellipsis. */
-export const truncate = (s: string, n: number): string => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+export const truncate = (s: string, n: number): string => (s.length > n ? s.slice(0, n - 1).replace(/[\ud800-\udbff]$/, "") + "…" : s);
 // One-line preview for a collapsed assistant reply: first non-empty line,
 // truncated. `more` marks that content is hidden (so we show a trailing …).
 export function collapsedPreview(s: string): { text: string; more: boolean } {
@@ -149,7 +149,7 @@ function linkTip(url: string): string {
  * alone and an undrawn one stays code. `links: false` leaves every link as the text it was written as (a code line's
  * gloss, whose writer read a tool's output: ruling 163); the default draws them.
  */
-export function markdown(src: string, opts: { math?: boolean; diagrams?: "light" | "dark"; addr?: (address: string) => string | null; links?: boolean } = {}): string {
+export function markdown(src: string, opts: { math?: boolean; diagrams?: "light" | "dark"; addr?: (address: string) => string | null; msg?: (n: number) => boolean; links?: boolean } = {}): string {
     const codeBlocks: string[] = [];
     // Pull fenced code from the RAW source first (highlighted, not double-escaped),
     // stashed behind an ASCII placeholder restored at the end.
@@ -205,6 +205,17 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
         const stash = (html: string): string => { spans.push(html); return `@@IS${spans.length - 1}@@`; };
         const staged = t
             .replace(/`([^`]+)`/g, (_, c: string) => stash(`<code>${c}</code>`))
+            // `opts.msg` is given only for the model's own reply in its own session's transcript (LINKS.md, "Slice 3"): the
+            // form is `msg:-N`, N from 1 to 999, whole. A button that msg-links.ts scrolls on, never an `<a>`, so no URL
+            // handling can reach it; `msg` says whether N resolves, and false leaves the label. It runs BEFORE the link
+            // passes and its label may hold one level of brackets, so a link, a `window-ml:` link or an image written
+            // inside the label is part of the label's TEXT, never an element inside the button.
+            .replace(/(?<!!)\[((?:[^\[\]]|\[[^\]]*\])+)\]\(msg:-([1-9][0-9]{0,2})\)/g, (m: string, txt: string, n: string) => {
+                if (!opts.msg || quoted) return m;
+                const label = emph(txt.replace(/@@IS(\d+)@@/g, (_, i: string) => spans[+i]).replace(/<[^>]*>/g, ""));
+                if (!opts.msg(+n)) return stash(label);
+                return stash(`<button type="button" class="md-link md-msg" data-msg="${n}">${label}</button>`);
+            })
             .replace(/(?<!!)\[([^\]]+)\]\(window-ml:([A-Za-z0-9_/-]+)\)/g, (m: string, txt: string, address: string) => {
                 const tip = opts.addr && !quoted ? opts.addr(address) : null;
                 if (tip === null) return opts.addr && !quoted ? emph(txt) : m;
