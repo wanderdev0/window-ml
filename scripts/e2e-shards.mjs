@@ -11,6 +11,7 @@
 // `test.describe.configure({ mode: "default" })` still runs serially on that shard.
 //
 //   node scripts/e2e-shards.mjs list 1/4                    # the repo-relative spec files in shard 1 of 4
+//   node scripts/e2e-shards.mjs check                       # every spec on disk is in exactly one shard (CI runs it)
 //   node scripts/e2e-shards.mjs times e2e-report.json       # Playwright's JSON report -> the timing artifact (JSONL)
 //   node scripts/e2e-shards.mjs build e2e-times-*.jsonl     # rewrite tests/e2e-shard-weights.json from artifacts
 //
@@ -114,6 +115,25 @@ export function partition(files, total, weights = loadWeights()) {
 }
 
 /**
+ * Check the shard lists against the spec files on disk: a spec file in no shard would never run, one in two
+ * shards would run twice, and a list naming a file that is not there would fail Playwright.
+ *
+ * @param {string[]} onDisk spec files present under tests/e2e
+ * @param {string[][]} bins the shard lists (`partition`)
+ * @returns {{missing: string[], duplicate: string[], absent: string[]}}
+ */
+export function coverage(onDisk, bins) {
+    const seen = new Map();
+    for (const b of bins) for (const f of b) seen.set(f, (seen.get(f) ?? 0) + 1);
+    const disk = new Set(onDisk.map(specKey));
+    return {
+        missing: [...disk].filter((f) => !seen.has(f)).sort(),
+        duplicate: [...seen].filter(([, n]) => n > 1).map(([f]) => f).sort(),
+        absent: [...seen.keys()].filter((f) => !disk.has(f)).sort(),
+    };
+}
+
+/**
  * The timing artifact from Playwright's JSON report (`--reporter=json`): one line per spec file that ran,
  * `{"file","ms"}`, repo-relative — no other field. `ms` is the sum of every attempted result's duration, so a
  * test that was retried counts both attempts.
@@ -193,6 +213,17 @@ if (invokedDirectly) {
     if (cmd === "list") {
         const { index, total } = parseShard(rest[0]);
         for (const f of partition(specFiles(), total, loadWeights())[index - 1]) console.log(f);
+    } else if (cmd === "check") {
+        const disk = specFiles();
+        const bins = partition(disk, SHARD_COUNT, loadWeights());
+        const bad = coverage(disk, bins);
+        if (bad.missing.length || bad.duplicate.length || bad.absent.length) {
+            if (bad.missing.length) console.error(`spec file(s) in no shard: ${bad.missing.join(", ")}`);
+            if (bad.duplicate.length) console.error(`spec file(s) in more than one shard: ${bad.duplicate.join(", ")}`);
+            if (bad.absent.length) console.error(`listed spec file(s) not on disk: ${bad.absent.join(", ")}`);
+            process.exit(1);
+        }
+        console.log(`e2e-shards: ${disk.length} spec file(s) in ${SHARD_COUNT} shards (${bins.map((b) => b.length).join("/")})`);
     } else if (cmd === "times") {
         if (!rest[0]) { console.error("e2e-shards.mjs times needs a Playwright JSON report path."); process.exit(1); }
         process.stdout.write(times(readFileSync(rest[0], "utf8")));
@@ -203,7 +234,7 @@ if (invokedDirectly) {
         writeFileSync(WEIGHTS_PATH, JSON.stringify(out, null, 2) + "\n");
         console.log(`e2e-shards: ${Object.keys(out.files).length} spec(s) written to ${path.relative(ROOT, WEIGHTS_PATH)}`);
     } else {
-        console.error("usage: node scripts/e2e-shards.mjs list i/n | times <report.json> | build <times.jsonl...>");
+        console.error("usage: node scripts/e2e-shards.mjs list i/n | check | times <report.json> | build <times.jsonl...>");
         process.exit(1);
     }
 }

@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-    DEFAULT_MS, SHARD_COUNT, WEIGHT_MIN_MS, WEIGHTS_PATH, buildWeights, fileSums, loadWeights, partition, specFiles, specKey, times, weightOf,
+    DEFAULT_MS, SHARD_COUNT, WEIGHT_MIN_MS, WEIGHTS_PATH, buildWeights, coverage, fileSums, loadWeights, partition, specFiles, specKey, times, weightOf,
 } from "../scripts/e2e-shards.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -109,6 +109,27 @@ test("partition accepts bare spec names and normalizes paths to tests/e2e/ keys"
     assert.deepEqual(partition(["small.spec.mjs", "tests/e2e/big.spec.mjs"], 2, w), [["tests/e2e/big.spec.mjs"], ["tests/e2e/small.spec.mjs"]]);
 });
 
+test("coverage names a spec on disk that is in no shard's list, one in two shards, and one listed but missing", () => {
+    const disk = ["tests/e2e/a.spec.mjs", "tests/e2e/b.spec.mjs", "tests/e2e/new.spec.mjs"];
+    const bins = [["tests/e2e/a.spec.mjs", "tests/e2e/gone.spec.mjs"], ["tests/e2e/b.spec.mjs", "tests/e2e/b.spec.mjs"]];
+    assert.deepEqual(coverage(disk, bins), {
+        missing: ["tests/e2e/new.spec.mjs"],
+        duplicate: ["tests/e2e/b.spec.mjs"],
+        absent: ["tests/e2e/gone.spec.mjs"],
+    });
+    const w = loadWeights();
+    const real = partition(SPECS, SHARD_COUNT, w);
+    assert.deepEqual(coverage(SPECS, real), { missing: [], duplicate: [], absent: [] }, "the real split covers the real spec files");
+    const withNew = [...SPECS, "tests/e2e/zz-new.spec.mjs"];
+    assert.deepEqual(coverage(withNew, partition(withNew, SHARD_COUNT, w)), { missing: [], duplicate: [], absent: [] }, "a new spec is covered too");
+    assert.deepEqual(coverage(withNew, real).missing, ["tests/e2e/zz-new.spec.mjs"], "the old lists do not cover a spec added since");
+});
+
+test("`e2e-shards.mjs check` passes on the real tree and reports every spec's shard count", () => {
+    const ok = execFileSync(process.execPath, [path.join(ROOT, "scripts", "e2e-shards.mjs"), "check"], { cwd: ROOT, encoding: "utf8" });
+    assert.match(ok, new RegExp(`e2e-shards: ${SPECS.length} spec file\\(s\\) in ${SHARD_COUNT} shards`));
+});
+
 // --- the weights file and the timing artifacts ---
 
 test("weights: repo-relative tests/e2e/ spec paths mapping to positive ms, nothing else in the file", () => {
@@ -190,6 +211,9 @@ test("e2e-shard runs SHARD_COUNT shards, each handed its file list from e2e-shar
     assert.match(job, new RegExp(`shard: \\[${Array.from({ length: SHARD_COUNT }, (_, i) => i + 1).join(", ")}\\]`), "the matrix matches SHARD_COUNT");
     assert.match(job, new RegExp(`name: e2e \\(\\$\\{\\{ matrix\\.shard \\}\\}/${SHARD_COUNT}\\)`), "the job name matches SHARD_COUNT");
     assert.match(job, /fail-fast: false/);
+    const check = stepBlock(job, "Every spec file is in exactly one shard");
+    assert.match(check, /run: node scripts\/e2e-shards\.mjs check\s*$/m, "the job runs check before Playwright");
+    assert.ok(job.indexOf("- name: Every spec file is in exactly one shard") < job.indexOf("- name: Run E2E"), "the check runs before the tests");
     const run = stepBlock(job, "Run E2E");
     assert.match(run, /\$\{\{ matrix\.shard \}\}\/4\)/, "the step asks e2e-shards.mjs for this shard");
     assert.match(run, /node scripts\/e2e-shards\.mjs list \$\{\{ matrix\.shard \}\}\/4/, "the list command is the source of the files");

@@ -676,9 +676,11 @@ report in `e2e-report.json`): longest-processing-time first over per-spec weight
 (p90 of CI ms per spec; an unlisted spec takes `default`), so every shard carries about the same worker-minutes and
 a spec runs whole on one shard. Each shard uploads `e2e-times-<k>.jsonl` (`{file, ms}` per spec, read from the
 JSON report) and `node scripts/e2e-shards.mjs build <e2e-times-*.jsonl>` rewrites the weights from a main run's
-artifacts (`times <report.json>` converts a report by hand). Playwright's own `--shard=k/4` splits by test count:
-it left the four 9 to 39 worker-minutes apart and the slowest set the wall time. The required check `e2e` passes
-only when all four shards' result is `success`.
+artifacts (`times <report.json>` converts a report by hand). Before Playwright runs, each shard job runs
+`node scripts/e2e-shards.mjs check`: a spec file on disk that is in no shard's list fails the job, so a new spec
+can never be silently unrun (nor run twice, nor a listed file be missing). Playwright's own `--shard=k/4` splits by
+test count: it left the four 9 to 39 worker-minutes apart and the slowest set the wall time. The required check
+`e2e` passes only when all four shards' result is `success`.
 
 **A PR THAT CONFLICTS WITH ITS BASE HAS NO CHECKS AT ALL**, which is worse than red ones: a `pull_request` run is
 built against the MERGE COMMIT, so while there is none there is no run, and every push to that branch looks untested

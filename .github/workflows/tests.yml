@@ -726,6 +726,10 @@ jobs:
       # `test:e2e` runs `pretest:e2e` (npm run build) first, so it exercises the built dist/. The harness is
       # headless now (full Chromium in --headless=new); xvfb stays as a safety net for anything that asks
       # for a window (the narrated demos, E2E_HEADFUL=1) so such a run fails on its assertion, not on DISPLAY.
+      # A spec file on disk that is in no shard's list would simply never run; `check` fails the job on that, on a
+      # spec in more than one shard, and on a listed file missing from disk.
+      - name: Every spec file is in exactly one shard
+        run: node scripts/e2e-shards.mjs check
       - name: Run E2E
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: e2e-report.json
