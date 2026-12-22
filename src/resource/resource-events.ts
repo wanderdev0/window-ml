@@ -91,8 +91,11 @@ export function loadedFrom(rows: readonly unknown[]): LoadedModel[] {
             // WHAT the VRAM holds, carried RAW and parsed once downstream (`residencyOf` → `memorySplit`),
             // so the sum invariant is checked in one place rather than by each consumer that reads it.
             ...(m.memory ? { memory: m.memory } : {}),
-            // What spilled to host memory, by kind. ABSENT means nothing spilled, which on this field is the good news.
+            // What the model holds in host memory, by kind: the spill only on an old server, everything on the
+            // host on a new one. `host_memory`, raw and parsed once downstream (`hostMemoryFrom`), is the same bytes
+            // by how the kernel can reclaim them, and its presence is what says which meaning `memory_host` has.
             ...(m.memory_host ? { memoryHost: m.memory_host } : {}),
+            ...(m.host_memory ? { hostMemory: m.host_memory } : {}),
             ...(typeof m.weights_on_disk === "number" ? { weightsOnDisk: m.weights_on_disk } : {}),
             // WHICH LAYERS WENT WHERE, raw and parsed once downstream like `memory`. Opt-in on the server
             // (`OLLAMA_LAYER_PLACEMENT=1`) and absent by default, so this is another "missing means not

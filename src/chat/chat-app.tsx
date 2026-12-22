@@ -6,7 +6,7 @@
 // Rendered by capability and grant, never by "it is local": a runtime this device may only watch gets no composer, an
 // offline one says when it was last seen, and one speaking an unknown contract version is listed but not opened.
 import { signal } from "@preact/signals";
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RuntimeInfo, SessionId, SessionKey, SessionSummary } from "../session/session-host";
 import { parseSessionKey } from "../session/session-host";
 import { DetailView } from "../sidebar/transcript/session-detail";
@@ -15,8 +15,9 @@ import { hiddenFor, onWindowDrained } from "../sidebar/transcript/transcript-win
 import { Composer } from "../sidebar/transcript/composer";
 import { RUN_LOG_ABOUT } from "../log/run-log";
 import { useDismissAt } from "../sidebar/use-dismiss";
-import { IconBack, IconBench, IconBrain, IconCopy, IconCamera, IconClose, IconExport, IconLog, IconMore, IconRows, IconSave, IconVram } from "../sidebar/icons";
-import { ContextMenu, CursorTipLayer } from "../sidebar/ui-kit";
+import { IconBack, IconBench, IconBrain, IconCopy, IconCamera, IconClose, IconExport, IconFile, IconLog, IconMore, IconRows, IconSave, IconVram } from "../sidebar/icons";
+import { ContextMenu, CursorTipLayer, cursorTipOn } from "../sidebar/ui-kit";
+import { SessionsDrawer } from "./sessions-drawer";
 import { Hash } from "../sidebar/copy-hash";
 import { benchOpen, openBench, rev, sessionMap, view } from "../sidebar/store";
 import { truncate } from "../sidebar/format";
@@ -25,7 +26,7 @@ import type { ChatStore } from "./chat-store";
 import { mayCommand, resumableHere } from "./grants";
 import { noTabText, mayBringHere } from "./no-tab";
 import { ResumeSession, startableOn, type StartKind } from "./new-session";
-import { START_GRACE_MS, StartPage, useHeldTrue } from "./start-page";
+import { START_GRACE_MS, StartPage, startFieldShown, useHeldTrue } from "./start-page";
 import { AttentionButton, AttentionPage, useAttention, useOwnCert } from "./attention-page";
 import { attentionCount } from "./attention";
 import { setAppBadge } from "./app-badge";
@@ -37,19 +38,26 @@ import { MenuItem } from "./menu";
 import { SessionModelPicker } from "./model-picker";
 import { ChatSeesImages } from "./sees-images";
 import { DeleteConfirm, RenameDialog, SessionActions, usePeek } from "./row-menu";
-import { SessionSummaryDialog } from "./session-summary";
+import { GroupDialog } from "./session-groups-ui";
+import { SessionSummaryDialog, SessionTasksPill, showsTasksPill, summaryFor, summaryTab } from "./session-summary";
+import { TasksPage, tasksPreset } from "./task-list";
 import { GearMenu, Rail, mainView, openSession } from "./nav";
 import { SearchPage } from "./search-page";
 import { SettingsPage, settingsAnchor, settingsPlace, settingsTab } from "./settings-page";
-import { formatRoute, parseRoute } from "./route";
+import { addressWrite, parseRoute } from "./route";
 import { DockFrame, type DockPanel } from "./dock";
 import type { ChatExtras } from "./extras";
 import { clientUi, lightboxSrc, type ClientPlatform } from "./platform";
-import { PageChip, PagePick } from "./page-chip";
-import { FilesButton, FilesPanel, filesOpen, loadFilesOpen } from "./files-panel";
+import { tabFocus } from "./page-chip";
+import { sessionWhere } from "./session-where";
+import { fileGoTo, fileGoToHere } from "../sidebar/transcript/file-goto";
+import { filesButtonShown, filesLabel, FilesPanel, filesOpen, loadFilesOpen, setFilesOpen } from "./files-panel";
 import { SessionList } from "./session-list";
-import { useNarrow } from "./narrow";
+import { OverlayShell } from "./overlay-shell";
+import { FilePreviewOverlay } from "./file-preview";
+import { useLayout, type Layout } from "./narrow";
 import { keepsFollow, pinGlide } from "./pin-glide";
+import { SessionWaiting } from "./session-waiting";
 
 /** How long after a gesture a scroll still counts as the reader's own. Covers a phone's momentum coasting. */
 const USER_SCROLL_MS = 1200;
@@ -89,6 +97,11 @@ function useHashRoute(): void {
             settingsAnchor.value = r.anchor ?? null;
             settingsPlace.value = r.panelTab || r.setting ? { panelTab: r.panelTab, section: r.section, setting: r.setting } : null;
             if (mainView.value !== (main ?? null)) mainView.value = main ?? null;
+            tasksPreset.value = main === "tasks" ? r.status ?? null : null;
+            // THE SUMMARY PAGE AND ITS TAB are part of the address (`s/<key>/summary/<tab>`): an address that names them
+            // opens it, and one that names the session alone closes the summary it had open (a back gesture).
+            if (key && r.summary) { summaryTab.value = r.summary; summaryFor.value = key; }
+            else if (key && summaryFor.value === key) { summaryFor.value = null; summaryTab.value = "summary"; }
         };
         read();
         addEventListener("hashchange", read);
@@ -98,40 +111,33 @@ function useHashRoute(): void {
     const key = v.name === "detail" ? v.hash : null;
     const main = mainView.value;
     const tab = settingsTab.value;
+    const summary = key && summaryFor.value === key ? summaryTab.value : undefined;
+    const preset = main === "tasks" ? tasksPreset.value ?? undefined : undefined;
     // The FIRST run is skipped: it sees the render before `read` above applied the address, so it would write the list's
     // address over the one the page was opened at, then push that one back once the state caught up. That wiped the hash
     // on every load and left a spurious history entry, which a quick back or a hash change then raced.
     const first = useRef(true);
     useEffect(() => {
         if (first.current) { first.current = false; return; }
-        // THE ADDRESS MOVED ON since this state was read from it: back, then a link, faster than a render. Writing now
-        // would put the older state's address over the newer one (a quick back then `#/search` landed on the list),
-        // and the `hashchange` already queued would then read the overwritten address. The reader applies the new one.
-        if (location.hash !== seenHash) return;
-        const want = formatRoute({ session: key ?? undefined, main: main ?? undefined, tab: main === "settings" ? tab : undefined });
-        if (location.hash === want || (!want && !location.hash)) return;
-        const here = parseRoute(location.hash);
-        // A step you go back from is pushed; rewriting the SAME place (an old `#s=` link, another settings tab) is not.
-        const same = formatRoute(here) === want || ((here.main === "settings" || !!here.setting) && main === "settings");
-        if (!want) { history.replaceState(null, "", location.pathname + location.search); pushedEntry = false; }
-        else if (same) history.replaceState(null, "", want);
-        else { history.pushState(null, "", want); pushedEntry = true; }
+        // What to write is decided by `addressWrite` (route.ts), including leaving an address that moved on since it
+        // was read to the reader (tests/chat-core.test.mjs pins every case).
+        const w = addressWrite(location.hash, seenHash, { session: key ?? undefined, summary, main: main ?? undefined, tab: main === "settings" ? tab : undefined, status: preset });
+        if (!w) return;
+        if (w.how === "clear") { history.replaceState(null, "", location.pathname + location.search); pushedEntry = false; }
+        else if (w.how === "replace") history.replaceState(null, "", w.hash);
+        else { history.pushState(null, "", w.hash); pushedEntry = true; }
         seenHash = location.hash;
-    }, [key, main, tab]);
+    }, [key, main, tab, summary, preset]);
 }
 
-/** What a session's composer draws beside send: a chat's "This model sees images" toggle (sees-images.tsx), an agent
- *  run's page on a runtime that runs one with no tab (`PagePick`, opening the attach form through `onPick`), and the
- *  model picker where the page puts it below. */
-function composerTools(store: ChatStore, rt: RuntimeInfo | undefined, summary: SessionSummary | undefined, sessionKey: SessionKey, modelBelow: boolean, onPick: () => void) {
+/** What a session's composer draws beside send: a chat's "This model sees images" toggle (sees-images.tsx) and the
+ *  model picker where the page puts it below. The page pick is not here: it is in the header (`sessionWhere`). */
+function composerTools(store: ChatStore, rt: RuntimeInfo | undefined, summary: SessionSummary | undefined, sessionKey: SessionKey, modelBelow: boolean) {
     if (!rt || !summary) return undefined;
     const eye = summary.kind === "chat" ? <ChatSeesImages store={store} rt={rt} model={summary.model ?? null} /> : null;
-    const busy = summary.status === "running" || summary.status === "waiting";
-    const page = summary.kind === "agent" && rt.capabilities.detachedResume
-        ? <PagePick page={summary.page} busy={busy} onPick={mayCommand(rt, "session.resume", { key: sessionKey, summary }, store.host.self) ? onPick : undefined} />
-        : null;
     const picker = modelBelow && summary.model ? <ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} quiet /> : null;
-    return eye || page || picker ? <>{eye}{page}{picker}</> : undefined;
+    const tasks = showsTasksPill(summary) ? <SessionTasksPill s={summary} /> : null;
+    return tasks || eye || picker ? <>{tasks}{eye}{picker}</> : undefined;
 }
 
 /** Sessions whose runtime answered `unsupported` to a switch: their loop runs in a page, whose script owns the model. */
@@ -197,6 +203,9 @@ function SessionMenu({ store, s, rt, title, sessionKey, partial, floating }: {
     const open = () => { const r = btn.current!.getBoundingClientRect(); setAt({ top: r.bottom + 6, right: Math.max(8, innerWidth - r.right) }); };
     const act = (f: () => void) => () => { setAt(null); f(); };
     const { at: shown, closing } = useDismissAt(at);
+    // The files panel's door: a row, where it was a header button. Offered exactly where the button was (the runtime has given the session a file count).
+    const files = sessionKey && filesButtonShown(store, sessionKey)
+        ? { detail: filesLabel(store.filesCount.value.get(sessionKey)!).text, toggle: () => setFilesOpen(!filesOpen.value) } : undefined;
     return (
         <>
             <button ref={btn} class={`hbtn chat-head-more${floating ? " chat-more-float" : ""}`} aria-label="Session options" aria-haspopup="menu" aria-expanded={!!at}
@@ -207,20 +216,12 @@ function SessionMenu({ store, s, rt, title, sessionKey, partial, floating }: {
                     {/* CALM VIEW IS NOT HERE. It is how the whole page reads, not something done to this session, and
                         it already lives in the gear's menu — where it was duplicated behind a condition on the window's
                         width, so whether the item existed depended on how wide the window was. */}
-                    {s && rt ? <SessionActions store={store} s={s} rt={rt} title={title || "Session"} onPicked={() => setAt(null)}
+                    {s && rt ? <SessionActions store={store} s={s} rt={rt} title={title || "Session"} withGroups onPicked={() => setAt(null)} files={files}
                         onExport={sessionKey ? () => (exportingChat.value = { key: sessionKey, title: title || "Session", partial, store }) : undefined} /> : null}
                 </div>
             ) : null}
         </>
     );
-}
-
-/** The page chip's click: ask the RUNTIME to bring the run's tab (and its window) forward with `tab.focus`, so the chip
- *  works the same over a hub as on this browser. Undefined where there is no open tab or this client may not ask. */
-function tabFocus(store: ChatStore, rt: RuntimeInfo | undefined, summary: SessionSummary | undefined): (() => void) | undefined {
-    const tabId = summary?.page?.tabId;
-    if (!rt || tabId == null || !rt.capabilities.tabs || !mayCommand(rt, "tab.focus")) return undefined;
-    return () => { void store.send({ type: "tab.focus", runtime: rt.id, tabId }); };
 }
 
 /**
@@ -286,8 +287,13 @@ function EarlierEdge({ store, sessionKey, scroller, rtName, truncated }: {
  * transcript: the phone app's shell draws the header, the waiting bar and the composer itself (src/chat/native-embed.tsx,
  * docs/spec/NATIVE_SHELL.md), and the title leads the transcript as it does on a wide calm page.
  */
-export function SessionPane({ store, sessionKey, narrow, extras, native, onGate }: { store: ChatStore; sessionKey: SessionKey; narrow: boolean; extras?: ChatExtras; native?: boolean; onGate?: (away: boolean) => void }) {
+export function SessionPane({ store, sessionKey, layout, extras, native, onGate, sessions }: { store: ChatStore; sessionKey: SessionKey; layout: Layout; extras?: ChatExtras; native?: boolean; onGate?: (away: boolean) => void;
+    /** a compact window's way to its session list: the arrow opens the list over the chat instead of navigating (sessions-drawer.tsx) */
+    sessions?: { open: boolean; toggle: () => void } }) {
     const r = rev.value;   // subscribe: the transcript changes by rev, and this pane must re-render with it
+    // ONE PANE AT A TIME (compact and phone) is the pane's own logic; the PHONE's chrome (the model leading the header) is the layout's.
+    const narrow = layout !== "wide";
+    const phone = layout === "phone";
     const id = parseSessionKey(sessionKey);
     const summary = store.index.value.get(sessionKey);
     const rt = id ? store.runtimes.value.find((x) => x.id === id.runtime) : undefined;
@@ -309,6 +315,8 @@ export function SessionPane({ store, sessionKey, narrow, extras, native, onGate 
     // used to paint the first events, then the rest in further passes, with the scroll position jumping from the top
     // to the end underneath them.
     const ready = !!s && store.loaded.value.has(sessionKey);
+    // Nothing heard from the runtime yet: the page says so, rather than "Loading…" for as long as it takes.
+    const wait = store.waiting.value.get(sessionKey);
     // Everything mounted in that first paint is history, however recent its stamp says it is (history-paint.ts).
     // Flipped in a LAYOUT effect, not a rAF: the flag has to be false before anything else can mount, or a live
     // step that lands in the same frame as the history draw is read as history and never animates in. The first
@@ -445,6 +453,9 @@ export function SessionPane({ store, sessionKey, narrow, extras, native, onGate 
     const [attaching, setAttaching] = useState(false);
     useEffect(() => { setResuming(false); setAttaching(false); }, [sessionKey]);
     const title = summary?.title || s?.title || summary?.task || s?.task || "Session";
+    // WHERE IT RUNS, for the header's sub-line and the transcript's first line: the device only when there are several, and the page pick.
+    // The phone app draws the page chip and its sheet natively: the embed gets no pick (a second "Pick a tab" control there is dead).
+    const where = sessionWhere(store, rt, id, summary, sessionKey, native ? undefined : () => setAttaching(true));
     const waiting = (summary?.pendingApprovals ?? 0) > 0 && !!rt && mayCommand(rt, "approval.answer", { key: sessionKey, summary }, store.host.self);
     const jumpToApproval = () => (scroller.current?.querySelector(".astep-approve") as HTMLElement | null)?.scrollIntoView({ block: "center", behavior: "smooth" });
     // The bar at the top exists for a gate several screens down a long run. When the gate is ON SCREEN it says,
@@ -496,38 +507,40 @@ export function SessionPane({ store, sessionKey, narrow, extras, native, onGate 
     // ON A WIDE PAGE THE MODEL SITS IN THE COMPOSER, beside send: it is what the NEXT message goes to, so it belongs
     // where that message is written, and a pill in a header read as a stray control. A phone keeps it in its bar
     // (there is no room in a 390px box), and so does a session with no composer, where it is only information.
-    // The files panel: closed until opened, and only for a session whose runtime has said it lists files. The phone's own
-    // app draws none yet (`native`).
-    const filesShown = !native && filesOpen.value && store.filesCount.value.has(sessionKey);
     const modelBelow = !narrow && !native && !!summary?.model && !!rt && canDrive && !canResume;
+    // WHAT SHARES THE TOP-RIGHT CORNER, as classes on this element rather than `:has()` rules on it: a `:has` anchored
+    // here is re-matched on every insert under it and restyles the whole transcript (docs/dev/chat-page.md, Traps).
+    const corner = bare && !native;
+    const waitingBar = !native && waiting && (gateAway || !calm.value);
     return (
-        <main class={`chat-main${filesShown ? " files-open" : ""}`} data-rev={r} data-session={sessionKey}>
+        <main class={`chat-main${corner ? " has-corner" : ""}${waitingBar ? " has-waiting" : ""}`} data-rev={r} data-session={sessionKey}>
             {/* WIDE CALM HAS NO HEADER BAND to hang this off, and that is deliberate — but the session's own options
                 still need a door, or the calm view (the default) is the one with no way to export what is in it. A
                 single ⋮ in the corner is the least the page can put back and still answer "and this session?". */}
-            {bare && !native
-                ? <div class="chat-more-corner"><FilesButton store={store} sessionKey={sessionKey} /><SessionMenu store={store} s={summary} rt={rt} title={title} sessionKey={sessionKey} partial={partial} floating /></div>
+            {corner
+                ? <div class="chat-more-corner"><SessionMenu store={store} s={summary} rt={rt} title={title} sessionKey={sessionKey} partial={partial} floating /></div>
                 : null}
             {bare
                 ? null
                 : <div class="head chat-head">
-                    {narrow ? <button class="hbtn chat-sheet-back" aria-label="Back to sessions" onClick={() => (pushedEntry ? history.back() : (view.value = { name: "list" }))}><IconBack /></button> : null}
+                    {/* ONE PANE AT A TIME has an arrow. On a PHONE the list is the previous screen, so it goes back to it. In a COMPACT
+                        window it does not navigate: `history.back()` returns to whatever page came before the session (Settings, when
+                        the session was opened from there), so the arrow opens the list over the chat instead, with no history entry. */}
+                    {narrow ? (layout === "compact" && sessions
+                        ? <button class="hbtn chat-sheet-back" data-show-sessions aria-label="Show sessions" aria-haspopup="dialog" aria-expanded={sessions.open} {...cursorTipOn("Show sessions")} onClick={sessions.toggle}><IconBack /></button>
+                        : <button class="hbtn chat-sheet-back" aria-label="Back to sessions" onClick={() => (pushedEntry ? history.back() : (view.value = { name: "list" }))}><IconBack /></button>) : null}
                     {/* A PHONE leads with the MODEL: the title is on the row you tapped to get here, and a 390px bar
                         spent on it again says nothing new, where the model is what the next reply comes from. The
                         title is still one tap away, at the top of the ⋮ menu. */}
                     <span class="chat-head-title">
-                        {narrow && summary?.model && rt ? <ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} /> : <b>{truncate(title, 120)}</b>}
-                        <span class="chat-head-sub">
-                            {rt?.name ?? id?.runtime}
-                            {summary?.page ? <> · <PageChip page={summary.page} onShow={tabFocus(store, rt, summary)} /></> : null}
-                        </span>
+                        {phone && summary?.model && rt ? <ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} /> : <b>{truncate(title, 120)}</b>}
+                        {where ? <span class="chat-head-sub">{where}</span> : null}
                     </span>
                     <span class="sp" />
-                    {!narrow && !modelBelow && summary?.model && rt ? <ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} /> : null}
-                    {narrow ? <><FilesButton store={store} sessionKey={sessionKey} /><SessionMenu store={store} s={summary} rt={rt} title={summary?.model ? title : undefined} sessionKey={sessionKey} partial={partial} /></>
+                    {!phone && !modelBelow && summary?.model && rt ? <ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} /> : null}
+                    {narrow ? <><SessionMenu store={store} s={summary} rt={rt} title={summary?.model ? title : undefined} sessionKey={sessionKey} partial={partial} /></>
                         : <>
                             <DeviceViews extras={extras} rt={rt} />
-                            <FilesButton store={store} sessionKey={sessionKey} />
                             <ViewToggle />
                             {id ? <Hash hash={id.hash} /> : null}
                             {/* IN-CHAT options, beside (not inside) the page-wide ones: looking at this session's
@@ -536,16 +549,17 @@ export function SessionPane({ store, sessionKey, narrow, extras, native, onGate 
                             <SessionMenu store={store} s={summary} rt={rt} title={title} sessionKey={sessionKey} partial={partial} />
                         </>}
                 </div>}
-            {!native && waiting && (gateAway || !calm.value) ? <button class="chat-waiting" onClick={jumpToApproval}>Waiting on your approval<span class="chat-waiting-go">Review ›</span></button> : null}
+            {waitingBar ? <button class="chat-waiting" onClick={jumpToApproval}>Waiting on your approval<span class="chat-waiting-go">Review ›</span></button> : null}
             <div class="view chat-transcript fade-edges" ref={scroller} onScroll={onScroll}
                 onWheel={markScroll} onTouchMove={markScroll} onPointerDown={markTap} onKeyDown={markTap}>
                 <div ref={content}>
-                    {bare ? <Lede title={title} rt={rt} summary={summary} id={id} store={store} sessionKey={sessionKey} native={native || modelBelow} /> : null}
+                    {bare ? <Lede title={title} where={where} rt={rt} summary={summary} id={id} store={store} sessionKey={sessionKey} native={native || modelBelow} /> : null}
                     <EarlierEdge store={store} sessionKey={sessionKey} scroller={scroller} rtName={rt?.name} truncated={truncated} />
                     {s && ready ? <HistoryPaint.Provider value={firstPaint}><DetailView hash={sessionKey} /></HistoryPaint.Provider>
-                        : s ? <div class="empty">Loading…</div>
+                        : s ? <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />
                         : !summary && !rt ? <div class="empty">Session not found.</div>
-                            : <div class="empty">Loading…</div>}
+                        : store.empty.value.has(sessionKey) ? <div class="empty">This session's start was not recorded, so there is nothing to show.</div>
+                            : <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />}
                 </div>
             </div>
             {/* A run whose page is gone cannot be sent to, so the composer is replaced by the one thing that WOULD
@@ -570,13 +584,14 @@ export function SessionPane({ store, sessionKey, narrow, extras, native, onGate 
                     : <button class="chat-resume" onClick={() => setResuming(true)}>
                         <span class="chat-resume-what">The tab this run worked in has closed.</span><span class="chat-resume-go">Resume on a page</span>
                     </button>
-            ) : attaching && detached && id && rt ? <ResumeSession store={store} rt={rt} session={{ runtime: id.runtime, hash: id.hash }} extras={extras} attach
-                onResumed={() => setAttaching(false)} onCancel={() => setAttaching(false)} />
-            : s && canDrive && !(noTab && canResume) ? <Composer s={s} multiline keys={{ learned: knowsKeys(keyUse.value), used: noteKeyUse }}
-                tools={composerTools(store, rt, summary, sessionKey, modelBelow, () => setAttaching(true))} />
+            ) : s && canDrive && !(noTab && canResume) ? <Composer s={s} multiline keys={{ learned: knowsKeys(keyUse.value), used: noteKeyUse }}
+                tools={composerTools(store, rt, summary, sessionKey, modelBelow)} />
                 : s && rt && !(noTab && canDrive) ? <div class="chat-readonly">{!rt.online ? `${rt.name} is offline. You can read this session, and send to it once it is back.` : `This device may watch sessions on ${rt.name}, not drive them.`}</div>
                     : null}
-            {filesShown ? <FilesPanel store={store} sessionKey={sessionKey} narrow={narrow} /> : null}
+            {/* The attach form is a dialog OVER the composer, beside it rather than in its place: in its place, opening
+                the page chip unmounted the composer, and the bar under the backdrop vanished. */}
+            {!native && !(!noTab && canResume) && attaching && (detached || !!rt?.capabilities.detachTab) && id && rt ? <ResumeSession store={store} rt={rt} session={{ runtime: id.runtime, hash: id.hash }} extras={extras} attach fromTab={summary?.page?.tabId != null && !!rt.capabilities.detachTab}
+                onResumed={() => setAttaching(false)} onCancel={() => setAttaching(false)} /> : null}
         </main>
     );
 }
@@ -618,12 +633,11 @@ function DeviceViews({ extras, rt }: { extras?: ChatExtras; rt?: RuntimeInfo }) 
  * read. Here it is the transcript's first line, so it is there when you land on the session and gone the moment
  * you scroll, which is exactly how long it is worth the room.
  */
-function Lede({ title, rt, summary, id, store, sessionKey, native }: {
-    title: string; rt?: RuntimeInfo; summary?: SessionSummary; id: SessionId | null; store: ChatStore; sessionKey: SessionKey;
+function Lede({ title, where, rt, summary, id, store, sessionKey, native }: {
+    title: string; where: preact.ComponentChildren; rt?: RuntimeInfo; summary?: SessionSummary; id: SessionId | null; store: ChatStore; sessionKey: SessionKey;
     /** the model is shown elsewhere: the phone app's header, or a wide page's composer */
     native?: boolean;
 }) {
-    const show = tabFocus(store, rt, summary);
     const peek = usePeek(store, id, rt, sessionKey, summary);
     return (
         <div class="chat-lede">
@@ -633,11 +647,10 @@ function Lede({ title, rt, summary, id, store, sessionKey, native }: {
                 joins the line that already says where the session runs and what page it is on, in the same quiet text
                 the composer's picker uses: still openable, no longer announcing itself. */}
             <span class="chat-lede-sub">
-                {rt?.name ?? id?.runtime}
-                {summary?.page ? <> · <PageChip page={summary.page} onShow={show} /></> : null}
+                {where}
                 <PagePeek peek={peek} />
                 {!native && summary?.model && rt
-                    ? <><span class="chat-lede-sep" aria-hidden="true">·</span><ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} quiet /></>
+                    ? <>{where ? <span class="chat-lede-sep" aria-hidden="true">·</span> : null}<ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} quiet /></>
                     : null}
             </span>
         </div>
@@ -703,15 +716,10 @@ async function imageBlob(src: string): Promise<Blob | null> {
  * gives a file named after nothing. Saving goes through the platform, because what a save IS differs by device:
  * a download on a desktop, the share sheet on a phone.
  */
-function Lightbox({ platform }: { platform: ClientPlatform }) {
+export function Lightbox({ platform }: { platform: ClientPlatform }) {
     const src = lightboxSrc.value;
-    useEffect(() => {
-        if (!src) return;
-        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") lightboxSrc.value = null; };
-        addEventListener("keydown", onKey);
-        return () => removeEventListener("keydown", onKey);
-    }, [src]);
     if (!src) return null;
+    const close = () => { lightboxSrc.value = null; };
     const save = async (): Promise<void> => {
         const blob = await imageBlob(src);
         if (!blob) return;
@@ -719,17 +727,16 @@ function Lightbox({ platform }: { platform: ClientPlatform }) {
         platform.saveFile(`window-ml-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.${ext}`, blob);
     };
     return (
-        <div class="chat-lightbox" role="dialog" aria-label="Image" onClick={() => (lightboxSrc.value = null)}>
-            <div class="chat-lightbox-bar" onClick={(e) => e.stopPropagation()}>
-                <button class="tt hbtn" aria-label="Save this image" onClick={() => void save()}>
-                    <IconSave /><span class="tt-pop left" role="tooltip">Save this image</span>
-                </button>
-                <button class="tt hbtn" aria-label="Close" onClick={() => (lightboxSrc.value = null)}>
-                    <IconClose /><span class="tt-pop left" role="tooltip">Close (Esc)</span>
-                </button>
-            </div>
+        <OverlayShell label="Image" onClose={close} controls={<>
+            <button class="tt hbtn" aria-label="Save this image" onClick={() => void save()}>
+                <IconSave /><span class="tt-pop left" role="tooltip">Save this image</span>
+            </button>
+            <button class="tt hbtn" aria-label="Close" onClick={close}>
+                <IconClose /><span class="tt-pop left" role="tooltip">Close (Esc)</span>
+            </button>
+        </>}>
             <img src={src} alt="" />
-        </div>
+        </OverlayShell>
     );
 }
 
@@ -737,7 +744,8 @@ function Lightbox({ platform }: { platform: ClientPlatform }) {
 export function ChatApp({ store, platform, extras }: { store: ChatStore; platform: ClientPlatform; extras?: ChatExtras }) {
     store.ui = clientUi(platform);
     loadFilesOpen(platform.prefs);
-    const narrow = useNarrow();
+    const layout = useLayout(platform.kind === "native");
+    const narrow = layout !== "wide";
     useHashRoute();
     const v = view.value;
     const key = v.name === "detail" ? v.hash : null;
@@ -782,6 +790,14 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
         tip: <>What {logRt!.name}'s machinery did under the run you are reading<span class="tt-note">{RUN_LOG_ABOUT}</span></> });
     if (runState) panels.push({ id: "state", title: "Run state", icon: <IconRows />, body: runState, close: () => setStateOpen(false),
         tip: <>What the run you are reading holds right now on {stateRt!.name}<span class="tt-note">Its pointers, approvals, grants and context, as the worker has them. Hover a name for what it is, who sees it and what loses it.</span></> });
+    // The files panel: closed until opened, and only for the open session when its runtime has said it lists files. It is a dock
+    // panel like the rest, on the right edge until it is moved. The phone's own app draws none yet (it embeds `SessionPane`).
+    const filesKey = key && !mainView.value && !starting && filesOpen.value && store.filesCount.value.has(key) ? key : null;
+    if (filesKey) panels.push({ id: "files", title: "Files", icon: <IconFile />, body: <FilesPanel key={filesKey} store={store} sessionKey={filesKey} />, close: () => setFilesOpen(false), kind: "user",
+        tip: "The files this session holds: attached, made by the agent, and mounted" });
+    // An edits row's "go to" (file-goto.ts): this page answers it, and opening the panel for it is the person's own gesture.
+    useEffect(() => { fileGoToHere.value = true; return () => { fileGoToHere.value = false; }; }, []);
+    useEffect(() => fileGoTo.subscribe(() => { const a = fileGoTo.peek(); if (a && key && a.hash === parseSessionKey(key)?.hash) setFilesOpen(true); }), [key]);
     // The runtime whose settings this device may edit: one that reports `localSettings` and this device can draw.
     // Not gated on `online`: these read and write this browser's own storage, which needs no worker, and the browser
     // stops an idle worker every half minute, which took the Extension tab away with it.
@@ -790,6 +806,13 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
     useEffect(() => { if (key) store.open(key); else store.close(); }, [key]);
     useEffect(() => { if (key) { setStarting(null); mainView.value = null; } }, [key]);   // opening a session puts the form and the search page away
     // The compose button opens the start page: it closes whatever is open, because the start page IS the empty page.
+    // A COMPACT window's session list is a drawer over the open session, closed whatever `listOpen` says, and never written to it:
+    // widening the window shows the person's saved choice again.
+    const [drawer, setDrawer] = useState(false);
+    const drawerHome = layout === "compact" && !!key && !starting && !main;
+    useEffect(() => setDrawer(false), [key, main, starting, layout]);
+    const closeDrawer = useCallback(() => setDrawer(false), []);
+    const toggleDrawer = useCallback(() => setDrawer((o) => !o), []);
     const start = (k: StartKind, runtime?: string) => { mainView.value = null; setStarting({ kind: k, ...(runtime ? { runtime } : {}) }); if (key) view.value = { name: "list" }; };
     // Held through a worker restart (START_GRACE_MS): the page does not trade the start page for "Pick a session" and
     // back each time the browser stops an idle worker.
@@ -811,15 +834,17 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
     const browserSettings = settingsRt ? extras?.settings?.(settingsRt.id) : null;
     const housekeeping = settingsRt ? extras?.housekeeping?.(settingsRt.id) : null;
     return (
-        <div class={`chat${narrow ? " narrow" : ""}${calm.value ? " calm" : ""}${!narrow && !listOpen.value ? " list-hidden" : ""}`}
+        <div class={`chat${narrow ? " narrow" : ""}${layout === "phone" ? " phone" : layout === "compact" ? " compact" : ""}${calm.value ? " calm" : ""}${!narrow && !listOpen.value ? " list-hidden" : ""}${startFieldShown.value ? " start-field" : ""}`}
             style={{ "--code-fs": `${codeSize.value}px`, "--panel-fs": `${panelSize.value}px` }}>
             <ContextMenu />
             <CursorTipLayer />
             {!narrow && !listOpen.value ? <Rail store={store} onStart={start} gear={gear} /> : null}
             {(!narrow || (!key && !starting && !main)) ? <SessionList store={store} activeKey={key} narrow={narrow} onStart={start} gear={gear} gearWide={gearWide} /> : null}
+            {drawerHome ? <SessionsDrawer open={drawer} onClose={closeDrawer}><SessionList store={store} activeKey={key} narrow={narrow} onStart={start} gear={gear} gearWide={gearWide} /></SessionsDrawer> : null}
             <DockFrame panels={panels} narrow={narrow}>
             {main === "search" && (!narrow || !key) ? <SearchPage store={store} narrow={narrow} />
                 : main === "attention" ? <AttentionPage items={att.items} extras={extras} />
+                : main === "tasks" ? <TasksPage store={store} />
                 : main === "settings" ? <SettingsPage browser={browserSettings} housekeeping={housekeeping} pairing={platform.pairing} store={store} />
                 : (starting || (!key && !narrow)) && canStart ? (
                     <main class="chat-main chat-home">
@@ -835,7 +860,7 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
                             onStarted={(k) => { setStarting(null); openSession(k); }} />
                     </main>
                 )
-                    : key ? <SessionPane store={store} sessionKey={key} narrow={narrow} />
+                    : key ? <SessionPane store={store} sessionKey={key} layout={layout} sessions={drawerHome ? { open: drawer, toggle: toggleDrawer } : undefined} />
                         : !narrow ? (
                             <main class="chat-main">
                                 {/* The same shape as an open session: nothing across the top on a calm page, the
@@ -853,8 +878,10 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
             </DockFrame>
             <Notices store={store} />
             <Lightbox platform={platform} />
+            <FilePreviewOverlay store={store} />
             <DeleteConfirm store={store} />
             <RenameDialog store={store} />
+            <GroupDialog />
             <SessionSummaryDialog store={store} extras={extras} />
             <ExportChat />
         </div>

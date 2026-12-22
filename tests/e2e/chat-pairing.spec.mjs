@@ -4,7 +4,7 @@
 // and confirms. Then the worker connects on its own, and leaving undoes it.
 //
 // Needs the pinned `wmlhub` binary (tests/fixtures/hub-harness.mjs); skipped with the reason when there is none.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { createRequire } from "node:module";
 import { launchExtension } from "./harness.mjs";
 import { HAVE_HUB, NO_HUB, startHub } from "../fixtures/hub-harness.mjs";

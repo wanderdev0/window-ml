@@ -30,7 +30,7 @@ that URL opens. The person has already done the navigating: the run should follo
   a tab of another runtime (another browser, through the hub) is out of scope until this one exists.
 - **Started only by the person**, from one of two surfaces they own:
   - **The HUD on the destination page** (the off-mode card and its composer, `hud-card.tsx`): "bring a session here",
-    listing this browser's paused and finished sessions (shape (a) below): all of them, this tab's site's first
+    listing this browser's stopped and finished sessions (shape (a) below): all of them, this tab's site's first
     (Shane, 2026-11-12).
   - **The chat page**: a session's "move to tab…", picking from the runtime's open tabs (`tab-tree.ts`).
 
@@ -45,7 +45,7 @@ EVERY turn, deletes the run's inbox, lets go of its tasks (`closeTurnTasks`: a d
 for the next turn, `ASYNC_CALLS.md` rule 4b) and ends the turn's Python state (`endPythonTurn`; the run's own namespace
 stays, it lives per run). So:
 
-- **(a) A move BETWEEN TURNS. Ships first.** The run is paused or finished; its in-memory `bgRuns` entry's tab is re-homed, and
+- **(a) A move BETWEEN TURNS. Ships first.** The run is stopped or finished; its in-memory `bgRuns` entry's tab is re-homed, and
   its next turn is hosted on the new tab from the start. It is cheap, and it covers both headline cases. It covers the
   crash case once the turn has ended: on a crashed tab a page tool fails at once (`PageUnreachable`, "crashed") and the
   run goes on, so the turn ends when the model stops calling page tools or the person stops the run, and the person
@@ -131,8 +131,19 @@ the bookkeeping below. A resume of a held run on the tab it is already on stays 
    There is no tracking entry to move: `untrackRun` removed the run at `settle`. The per-tab grants stay where they are.
 2. **The model is told** in the next turn's messages, since a settled run has no inbox: a SYSTEM message, once, before
    the turn's first step, as the archive's notice is (`takeArchiveNotice`), so it never reads as the person's words:
-   `[the person moved this run from tab "<old title>" (<old url>) to tab "<title>" (<url>); the previous page's state
-   is not carried]`. Without it the model acts on a page it thinks it is still on.
+   `[the person moved this run from the tab at <old url> to the tab at <url>; the previous page's state is not
+   carried]`. Without it the model acts on a page it thinks it is still on. Each tab is named by its URL only, never its
+   title: a title is the page's own words, and inside a note in the worker's words a page could write text the model
+   reads as ours, or close the bracket and open its own (a defect until 2026-12-01). The URL is the browser's, its `[`,
+   `]`, `(` and `)` percent-encoded so it ends neither the note nor a `(…)` the note puts it in, cut to 300 characters
+   with the cut said ("…(N more characters)", never inside an escape; `noteUrl`, `no-tab.ts`), since a query string is
+   the page's words too. "Never its title" is about the note: after a move the destination's title still reaches the
+   model in the turn's page context, as `Title: …` cut to 80 characters (`workerPageContext`, `site-instructions.ts`),
+   on its own line labelled as the page's, as on any turn on a tab. A stated limit, not a repair (Shane, 2026-12-01): a note's URL is the
+   browser's, whole up to the cap, so a code in a query or a token in a fragment reaches the model
+   (`tests/redteam-signin-chain.test.mjs`, the two STATED LIMIT rows). The same holds for every note that names a tab: a navigate's from no
+   tab and the no-tab resume line (TABLESS_RUN.md). The person's surfaces carry no title either: the leave note on the old tab
+   names no site, and the resume divider carries URLs only and is never sent to the model.
 3. **The destination need not be approved for `window.ml`.** A run the person starts works on any page; the
    worker-hosted path the hand-over already uses (`nav-handover.ts`) covers a site that may not use it, with the
    isolated-world routing `exec` already has (`exec-routing.ts`).
@@ -165,6 +176,54 @@ the tab through `rekeyRunInbox`: the inbox, so the person's answer to a gate (SE
 (INJECT_MESSAGE) from the restored tab reach the run (`background.ts` checks both against it), and the turn's tab cell,
 so its next page call, its events and its settle go to the restored tab. `tests/move-run.test.mjs` pins all of it.
 
+## A crash ends the turn
+
+Decided (Shane, 2026-12-19) on the crash pilot ([`crash-arms.ipynb`](../../notebooks/move-run/crash-arms/crash-arms.ipynb)):
+with one more sentence in the crash error telling the model to stop and tell the person (arm B), gemma4:31b still
+clearly failed act-form, as it did with today's error (arm A), so no wording of the error is relied on. The worker ends
+the turn at the first crash error and offers the person the move. This holds for a run whose loop the worker hosts; a
+loop the page hosts ends with its page, and is unchanged.
+
+- **The first crash error** is the first `PageUnreachable` of state `crashed` (`page-reachable.ts`) a turn's page call
+  meets, from whichever of its three places raises it: the refusal before a send (`refuseIfCrashed`), a send whose
+  channel went with a tab that reads unloaded (`delegateSend`), and the watch over a call in flight
+  (`watchWhileWaiting`). The turn ends however the tool surfaces that error, a tool that catches it and answers with
+  its own failure included (the worker's vision host answers `fail(e.message)`, `worker-vision-host.ts`); the build
+  plan lists every catch site. A crash of the Python or JavaScript sandbox is not one: no page is lost, and it keeps
+  its own handling.
+- **What the model is told.** The call that met the crash is answered with the crash error as today
+  (`reachabilityNote`), and that is the last thing the turn adds to the model's history: the loop asks the model for no
+  further step. The next turn adds nothing about the crash. If the person moved the run, the move's note (step 2 above)
+  is the only new line; if they reloaded the tab, the page context of that turn is the reloaded page's.
+- **A call already in flight.** Calls of the same step that were already sent settle as they would have: a page call on
+  the crashed tab meets the crash error itself, at once, and a call that never reaches the page (a fetch, a Python
+  cell) runs to its end and its answer is kept. A call of that step not yet sent is not sent; it is answered with one
+  fixed sentence saying the turn ended because the page crashed. The build PR names the row that pins that sentence.
+- **What the person sees.** The turn ends with the crash said and two actions: reload the tab, and move the run to
+  another tab (the move above, from the same picker). Reloading does not start a turn; the run waits for the person's
+  next message, on the reloaded tab or wherever they moved it. The crashed tab shows the browser's own crash page, and
+  its in-page sidebar goes with it and draws nothing: it is a content-script shell in that tab's document
+  (`src/sidebar/shell.ts`, lines 1-3). Decided (coordinator, 2026-12-19), where the offer is drawn:
+  - **the chat page**, always;
+  - **the DevTools panel or the side panel**, when one already shows the session. The DevTools panel is an extension
+    page fed by the worker on a port keyed on the inspected tab (`src/sidebar/panel.ts`, lines 1-3); whether it stays
+    attached to a crashed tab is not measured, and the build plan measures it before code. The side panel
+    (`src/sidebar/sidepanel.ts`) is an extension document outside the page, enabled today only for a tab whose page may
+    not show our card (SITE_PRESENCE.md, step 4). Measured (#2495): the panel stays attached to a crashed tab; the
+    line is drawn only when the crash names the surface's own tab;
+  - **after a reload, the tab's in-page card**: it shows the ended turn, with the crash said and the move still
+    offered;
+  - **the phone and any other remote device**: the crash is said, with the move action, since the move is a command
+    a remote device already reaches (`session.resume` in scope `drive`, `session-host.ts` line 815; with a tab target
+    it reaches `adoptSession`, `session-commands.ts` lines 667-671, which moves a held run through `moveRun`,
+    `sw-sessions.ts` line 518). The reload action is not drawn there: no command reloads a tab from a remote device,
+    and bringing one there is a separate plan, with a red-team pass;
+  - **no notification.**
+- **A next turn on a tab still crashed.** If the person sends a message without reloading or moving, the turn's first
+  page call meets the crash error, and the turn ends again the same way, with the same offer.
+- **A run with no tab** has no page to crash and is unchanged. A detached task of a run whose page crashed is the
+  build plan's to state before code.
+
 ## Security
 
 - **A page can never start a move.** Not a page that wants a run's context pulled onto itself, and not one that wants a
@@ -176,6 +235,14 @@ so its next page call, its events and its settle go to the restored tab. `tests/
   Those two are what make this hold. The red-team row is e3's: a page's message that names a run and a tab moves
   nothing and is answered with nothing. It lands in the feature PR as e3's own commit on the move-run branch,
   touching only e3's file, before that PR merges (AGENTS.md: the change lands with its red-team tests passing).
+- **Only the person's own surfaces reload a crashed tab.** `RELOAD_CRASHED { session }` reloads only the tab the
+  session row's `crashed` field names (`sw-crash-reload.ts`). That field is the worker's own record, written at the
+  settle of the turn the crash ended; a tab named in the message is ignored. The worker serves the message only when
+  `sender.id` is this extension's and the exact pathname of `sender.url` is either `/chat.html`, as the top document
+  (frame 0) of one of our own tabs, or `/sidebar.html` with no tab, which is where the DevTools panel and the side
+  panel frame it. Every other sender is refused, the in-page overlay's `sidebar.html` included. The type is not listed
+  in `HANDLE_MAP` and is not a hub command. The overlay cannot reload, and needs no way to: it is a shell in the
+  crashed tab's own document, so it is gone before the offer exists.
 - **The per-tab grants stay behind** (step 1), and the old origin is not carried as the run's start (step 4).
 - **Moving a run to a page discloses the run to nothing.** The destination page learns no more than it does when a run
   the person started there runs on it: the presence rules (`docs/dev/site-access.md`, "Presence") hold unchanged.
@@ -183,8 +250,8 @@ so its next page call, its events and its settle go to the restored tab. `tests/
 
 ## Open
 
-- Whether a crash ends the turn, or offers a move (the hook: the crashed branch in `delegate-send.ts` and
-  `page-reachable.ts`'s watch). To be decided on how models behave against the failing tool.
+- ~~Whether a crash ends the turn, or offers a move~~ **Decided** (2026-12-19): both, the turn ends and the move is
+  offered ([A crash ends the turn](#a-crash-ends-the-turn)); built (#2501 the turn's end, #2534 the offer).
 - A move between runtimes (another browser through the hub), after this exists.
 - ~~A move from NO tab~~ **Built** (2026-11-25; [`TABLESS_RUN.md`](TABLESS_RUN.md), §As built, part 3): from the sentinel
   `NO_TAB` a move, between turns or between steps, skips the source tab's three steps (the leave note to its card and

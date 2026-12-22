@@ -8,7 +8,7 @@
 // account of it rides beside as a claim. The ANNOTATION is generated, and is safe only because it can never
 // touch the source: the notes go in the margin, so the line map (and every traceback resolving through it)
 // is unaffected no matter what the model says.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, openRunInSidebar } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 

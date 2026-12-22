@@ -5,22 +5,43 @@
 //
 // Pure over its dependencies (`CommandDeps`), which sw-sessions.ts and background.ts fill in with the real ones, so
 // every command's decisions are tested in Node without a browser (tests/session-commands.test.mjs).
+import { MOUNT_SENTENCE, type PanelMounts } from "./files-mounts";
 import type { NeutralMessage } from "../contract/contract-chat";
 import { MAX_CONTINUE_STEPS } from "../agent/step-budget";
 import { AGENT_START_PAGE } from "../contract/contract-config";
-import type { MlDebugEvent } from "../contract/contract-debug";
+import type { MlDebugEvent, SessionResumedPython } from "../contract/contract-debug";
 import { imagesRefusal, type PromptOrigin, type SentFile } from "../contract/contract-run";
 import { FilesRefused, checkFilesField, type FileTarget } from "../attached-files";
 import { TurnUnreadable } from "../secret-registry";
-import { bytesToB64 } from "../pdf/pdf-wire";
+import { PlacementRefused } from "../privacy-placement";
+import { bytesToB64 } from "../contract/bytes-b64";
 import { clientUiOf } from "../agent/current-client";
 import type { SessionHistory } from "./session-store";
-import type { Command, CommandError, CommandFrom, CommandResult, CommandType, FilesListing, ListedSession, ModelChoice, SessionId, SessionSummary, StorageReport, TabGroupInfo, TabInfo } from "./session-host";
+import type { Command, CommandError, CommandFrom, CommandResult, CommandType, FilesListing, FilesMountRoot, ListedSession, ModelChoice, SessionId, SessionSummary, StorageReport, TabGroupInfo, TabInfo } from "./session-host";
 import type { SessionIndex } from "./session-index";
 import { capTitle } from "./session-title";
+import { fitEvent, hubEventBudget, jsonBytes } from "./fit-event";
+import { withoutStepEdits } from "./step-edits";
+import { withHubPageAsks } from "../page-ask";
 import { approvalKey } from "../approval-key";
 import { ImagesRefused, VISION_UNKNOWN_REFUSAL } from "../image-gate";
+import { holdsShownMarker } from "../secret-scrub";
+import { imageHeader } from "./image-header";
+import { inMount, isFilePath } from "./mount-path";
+import { thumbRefusal, THUMB_SENTENCE, type FilesThumbAnswer } from "./files-thumb-serve";
+import { isPreviewMax, previewRefusal, type FilesPreviewAnswer } from "./files-preview-serve";
+import { PREVIEW_SENTENCE } from "./files-preview";
+import { handedOn } from "./send-dedupe";
+import { PAGE_KEY_PREFIX } from "./page-session-key";
+import { FILE_PREVIEW_MAX } from "./session-host";
 
+/** Whether a command is a person's own (ruling B): this browser's pages or a hub device, never a run, `ml.fs`, a tool or
+ *  a page. Only a person's command reaches a folder on disk. */
+const personOf = (from: CommandFrom | undefined): boolean => from?.via === "this browser" || from?.via === "hub";
+
+
+/** What `session.unarchive` answers when a live session already holds the archived one's id: nothing was moved. */
+export const UNARCHIVE_ID_LIVE = "a live session already has this session's id, so the archived one was left in the archive, unchanged";
 
 /** What a page said it did with a relayed session action. `no-answer`: it did not reply in time. */
 export type PageOutcome = "steer" | "turn" | "cancelled" | "continued" | "busy" | "none" | "no-answer";
@@ -84,7 +105,7 @@ export interface CommandDeps {
     /** archived sessions, a page at a time; absent when this runtime keeps no archive */
     listArchived?(o: { before?: number; limit?: number; query?: string }): Promise<{ summary: SessionSummary; snippet?: string }[]>;
     /** bring an archived session back into the live store; false when the archive does not hold it */
-    unarchive?(hash: string): Promise<boolean>;
+    unarchive?(hash: string): Promise<boolean | "live">;
     /** one tab, or null when it is gone */
     getTab(tabId: number): Promise<TabInfo | null>;
     /** relay a session action to the page in a tab and wait for what it did; rejects when nothing listens there */
@@ -142,6 +163,16 @@ export interface CommandDeps {
     /** one page of one directory of a session's `/files/`, under its shown names, read in the offscreen document
      *  (files-list-serve.ts); the command's own failure with its sentence, or the page */
     listFiles?(hash: string, path: string, opts: { cursor?: string; limit?: number; detail?: boolean }): Promise<{ ok: FilesListing } | { fail: "invalid" | "not-found"; message: string }>;
+    /** a small picture of one image file of a session's `/files/`, drawn in the offscreen document
+     *  (files-thumb-serve.ts); the command's own failure with its fixed sentence, or the picture */
+    thumbnailFile?(hash: string, path: string): Promise<FilesThumbAnswer>;
+    /** the read-only panel mounts over the `ml.sh` roots (files-mounts.ts): a `files.list`, `files.thumbnail` or
+     *  `files.preview` naming a root's token goes here, and a person's roots listing gets its `mounts` from it */
+    panelMounts?: PanelMounts;
+    /** the start of one file of a session's `/files/`, at most `max` bytes (already clamped to `FILE_PREVIEW_MAX`), read
+     *  in the offscreen document through the model's reader (files-preview-serve.ts); the preview, or the command's own
+     *  failure with its fixed sentence */
+    previewFile?(hash: string, path: string, max: number): Promise<FilesPreviewAnswer>;
     /** name a session (a capped, non-empty title), or with null return it to a generated title */
     renameSession(hash: string, title: string | null): void;
     /** every event this runtime still holds for a session, oldest first; empty when it holds none */
@@ -161,12 +192,32 @@ export interface CommandDeps {
      * Hand a saved run back to this worker with NO tab (`AgentTarget` `detached`, TABLESS_RUN.md step 4): held as a closed
      * tab leaves a run, its next message a turn with no page. `"held"` when the worker holds it so now, or already did;
      * `"on-tab"` when it holds it on an open tab. Absent where the runtime offers none (`capabilities.detachedResume`).
-     * `fromUrl`: the page it was last on, which the model's note names (the payload's `pageUrl` when absent).
+     * `fromUrl`: the page it was last on, which the model's note names (the payload's `pageUrl` when absent). `python`:
+     * what {@link CommandDeps.pythonState} answered for the run, asked once for the note and the divider alike.
      */
-    resumeDetached?(hash: string, history: SessionHistory, fromUrl?: string): Promise<"held" | "on-tab" | "none">;
+    resumeDetached?(hash: string, history: SessionHistory, fromUrl?: string, python?: SessionResumedPython): Promise<"held" | "on-tab" | "none">;
+    /**
+     * A run live on a tab when the browser restarted, held by this worker with no tab since (TABLESS_RUN.md, "A run live when
+     * the browser restarted"): its snapshot as a history, for a resume with no tab when the store holds none (it stopped
+     * before its first step completed). Undefined for any other session.
+     */
+    restartHeld?(hash: string): SessionHistory | undefined;
+    /**
+     * What a resumed run's Python namespace kept, for its divider (`DebugSessionResumed.python`): asked of the offscreen
+     * document and the session's drop record, names through the scrub. Undefined when the run does not offer
+     * `python_exec`. Absent where the runtime has no Python.
+     */
+    pythonState?(hash: string, history: SessionHistory): Promise<SessionResumedPython | undefined>;
+    /**
+     * Detach a run this worker holds on an open tab, the tab left open (`AgentTarget` `detached` with `fromTab`,
+     * TABLESS_RUN.md "As built, part 5"): `"detached"` once it has no tab (or had none), `"not-held"` when the worker
+     * holds no such run (a saved session: resumed with no tab as `resumeDetached` does), or why it was refused. Between
+     * turns only. Absent where the runtime offers none (`capabilities.detachTab`).
+     */
+    detachFromTab?(hash: string): Promise<"detached" | "not-held" | { refused: string }>;
     /** note in the session's own transcript that it has been picked up on another page, or with none (`url` and `tabId`
      *  absent) */
-    noteResumed(hash: string, tabId: number | undefined, note: { id: string; url?: string; fromUrl?: string; afterMs: number; dropped: string[]; kept?: string[] }): void;
+    noteResumed(hash: string, tabId: number | undefined, note: { id: string; url?: string; fromUrl?: string; afterMs: number; dropped: string[]; kept?: string[]; python?: SessionResumedPython }): void;
     /** start a run on a tab, assembled in the worker (`startUserRun`), never by the page it acts on; resolves with how it started */
     /** `error`: why nothing started, in words the person can act on */
     startAgent(tabId: number, opts: { task: string; images?: string[]; files?: SentFile[]; model?: string; maxSteps?: number; vision?: true; stream?: true; asIs?: string[] }, origin?: PromptOrigin): Promise<{ outcome: PageOutcome | "started"; hash?: string; error?: string }>;
@@ -268,6 +319,8 @@ export const RESUME_DROPS = [
  *  size decision wearing a count: forty events of a DOM run is nothing and forty screenshots is tens of megabytes,
  *  which is why a client pages rather than asking for a session. */
 const BACKFILL_PAGE = 40;
+/** Room a hub backfill page keeps for its own keys (session, epoch, from, more, truncated) around its events. */
+const BACKFILL_PAGE_ROOM = 1024;
 
 /** A system prompt set at `chat.start`. */
 const CHAT_SYSTEM_MAX = 20_000;
@@ -308,8 +361,12 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
      * person was told the tab this session ran on is closed, about a session that never had a tab. The index knows
      * what it is, and `sendChat` rehydrates from storage, so the KIND is what decides and memory is only the fast
      * path.
+     *
+     * A page's own session (a `PAGE_KEY_PREFIX` key) is never one: its record is the page's, so the worker neither
+     * answers its next message nor sets its model, whatever its row says about a page.
      */
     const pagelessChat = (hash: string): boolean => {
+        if (hash.startsWith(PAGE_KEY_PREFIX)) return false;
         if (deps.hostsChat(hash)) return true;
         const summary = deps.index.get(hash);
         return !!summary && summary.kind === "chat" && !summary.page;
@@ -353,16 +410,19 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         if (t.error) return t.error;
         try {
             const outcome = await deps.toPage(t.tabId, action, { hash, ...body }, origin);
-            if (outcome === "no-answer") return fail("unavailable", "the page this session runs on did not answer; it may still be loading");
+            if (outcome === "no-answer") return handedOn(fail("unavailable", "the page this session runs on did not answer; it may still be loading"));
             return outcome;
         } catch (e) {
             // A worker-built run's turn refused its images before anything was sent (vision not known, no reader).
             if (e instanceof ImagesRefused) return fail("unsupported", e.message);
             // Its files were refused (a PDF to a run a page built, one that would not read): said, never "unavailable".
             if (e instanceof FilesRefused) return fail("invalid", e.message);
+            // Privacy mode covers its tab (gate 9): the person's own switch is the reason, named, never "not reachable".
+            if (e instanceof PlacementRefused) return fail("forbidden", e.message);
             // The secrets it is scrubbed against could not be read (ruling 44): held, with the reason.
             if (e instanceof TurnUnreadable) return fail("unavailable", e.message);
-            return fail("unavailable", "the page this session ran on is not reachable (reloaded, or the extension cannot run there)");
+            // Anything else threw while it was being handed on: it may have arrived (send-dedupe.ts `handedOn`).
+            return handedOn(fail("unavailable", "the page this session ran on is not reachable (reloaded, or the extension cannot run there)"));
         }
     };
 
@@ -372,22 +432,26 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
      * @param summary its row as it was before the resume, for the page it left and how long it sat
      * @param tabId the tab it is on now; absent for a resume with no tab
      * @param url the page it is on now; absent for a resume with no tab
+     * @param python what its Python namespace kept (`deps.pythonState`); absent when the run has none
      */
-    const noteResume = (hash: string, summary: SessionSummary, tabId?: number, url?: string): void => {
+    const noteResume = (hash: string, summary: SessionSummary, tabId?: number, url?: string, python?: SessionResumedPython): void => {
         const at = deps.now();
         const kept = deps.runPolicyLabels?.(hash) ?? [];
         // An archive took its run policies (POLICIES.md, "Scopes"): said here, never silent.
         const lost = deps.archivedPolicyLoss?.(hash);
+        const fromUrl = (deps.shownRow ? deps.shownRow(summary) : summary).page?.url;
         const dropped: string[] = [...RESUME_DROPS, ...(lost ? [`its run policies, removed when the session was archived (${new Date(lost.at).toISOString()}): ${lost.labels.join("; ")}`] : [])];
         deps.noteResumed(hash, tabId, {
             // ONE resume, not one session: the index de-duplicates a note by its id, because two surfaces can
             // report the same resume, and a session resumed twice would otherwise show one divider for both.
             id: `${hash}-r${at}`,
             ...(url ? { url } : {}),
-            ...(summary.page?.url ? { fromUrl: summary.page.url } : {}),
+            // The page as the row is sent, so a resume never names one privacy mode is holding back.
+            ...(fromUrl ? { fromUrl } : {}),
             afterMs: Math.max(0, at - summary.lastTs),
             dropped,
             ...(kept.length ? { kept } : {}),
+            ...(python ? { python } : {}),
         });
     };
 
@@ -400,7 +464,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
          * last Tuesday. Answering it here anyway is what keeps the two paths honest: a local client can exercise
          * the same command a phone will.
          */
-        "session.backfill": async (c) => {
+        "session.backfill": async (c, from) => {
             const s = session(c);
             if (s.error) return s.error;
             if (!deps.storedEvents) return fail("unsupported", "this browser keeps no history to page through");
@@ -422,18 +486,41 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // A position past the end is not an error: a client that asked before the runtime had written its
             // newest events would otherwise be refused for being early rather than given the page it asked for.
             const end = c.before == null ? base + all.length : Math.min(Math.max(c.before, base), base + all.length);
-            const from = Math.max(base, end - limit);
+            const epoch = deps.index.epochOf(s.id.hash);
+            let first = Math.max(base, end - limit);
+            let events = all.slice(first - base, end - base);
+            // A step's `edits` (the person's diff rows) never cross to a hub, on either branch below; a local reader keeps them.
+            if (from?.via === "hub") events = events.map((e) => withHubPageAsks(withoutStepEdits(e)));
+            // OVER A HUB, the page is cut by BYTES as well: a page of screenshots is tens of megabytes, and an answer
+            // over the hub's limit would be refused whole. Each event is fitted to the live stream's budget, so its
+            // copy here is the one the live stream sent; then whole events are packed, newest first, until the next
+            // would not fit. A page always carries at least one, so the cursor always moves down.
+            const page = from?.via === "hub" && typeof from.resultBytes === "number" && from.resultBytes > 0 ? from.resultBytes : null;
+            if (page !== null) {
+                const perEvent = Math.min(from?.hubPayloadBytes ? hubEventBudget(from.hubPayloadBytes) : Infinity, page - BACKFILL_PAGE_ROOM);
+                let used = jsonBytes(ok({ session: s.id, epoch, events: [], from: end, more: true, truncated: false })) + 32;
+                const kept: typeof events = [];
+                const start = first;
+                for (let i = events.length - 1; i >= 0; i--) {
+                    const fitted = fitEvent(events[i], perEvent);
+                    const bytes = fitted ? jsonBytes(fitted) + (kept.length ? 1 : 0) : 0;
+                    if (kept.length && used + bytes > page) break;
+                    if (fitted) { kept.unshift(fitted); used += bytes; }
+                    first = start + i;   // an event that cannot be fitted at all is passed over, never a wall
+                }
+                events = kept;
+            }
             return ok({
                 session: s.id,
-                epoch: deps.index.epochOf(s.id.hash),
-                events: all.slice(from - base, end - base),
-                from,
+                epoch,
+                events,
+                from: first,
                 // `more` says another page exists BELOW this one. `truncated` says one does not and never will,
                 // which is a different sentence and the one a reader has to be told: this page reaches the bottom of
                 // what is held and the session began before it. Only an unkept session can be in that position, and
                 // only once its ring has been trimmed; the store holds a kept one from 0, so `base` is 0 there.
-                more: from > base,
-                truncated: from === base && base > 0,
+                more: first > base,
+                truncated: first === base && base > 0,
             });
         },
 
@@ -467,9 +554,12 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const id = c.session;
             if (!id || typeof id.hash !== "string" || !(deps.ownsRuntime ?? ((r) => r === deps.runtime))(id.runtime)) return fail("not-found", "no such session on this runtime");
             const session = { runtime: deps.runtime, hash: id.hash };
-            if (deps.index.get(id.hash)) return ok({ session });   // already live
+            // Already live, and not in the archive: brought back before. Live AND archived is two sessions under one id,
+            // and the archived one is left whole where it is (sw-sessions.ts unarchiveSession), with the person told.
+            if (deps.index.get(id.hash)) return deps.unarchive && (await deps.unarchive(id.hash)) === "live" ? fail("conflict", UNARCHIVE_ID_LIVE) : ok({ session });
             if (!deps.unarchive) return fail("unsupported", "this runtime keeps no archive");
-            return (await deps.unarchive(id.hash)) ? ok({ session }) : fail("not-found", "no such session in the archive");
+            const r = await deps.unarchive(id.hash);
+            return r === true ? ok({ session }) : r === "live" ? fail("conflict", UNARCHIVE_ID_LIVE) : fail("not-found", "no such session in the archive");
         },
 
         // An unreachable backend is an empty list, not a failure: the picker then offers the default, which is what
@@ -535,7 +625,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if (r.error?.includes(VISION_UNKNOWN_REFUSAL)) return fail("unsupported", VISION_UNKNOWN_REFUSAL);
             if (r.error) return fail("failed", r.error);
             if (r.outcome === "none") return fail("failed", "the page did not start a run");
-            return fail("unavailable", "the page did not answer; it may still be loading, or the extension cannot run there");
+            // Asked and not answered: the run may have started, so a repeat under its key is answered, not run.
+            return handedOn(fail("unavailable", "the page did not answer; it may still be loading, or the extension cannot run there"));
         },
 
         /**
@@ -559,8 +650,19 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // it a tab would not make it more resumable, it would give it a page it does not use.
             if (pagelessChat(s.id.hash)) return fail("unsupported", "a chat with no page resumes on its next message; it needs no tab");
             if (summary.status === "running" || summary.status === "waiting") return fail("conflict", "that session is still going; it does not need resuming");
+            // DETACH (TABLESS_RUN.md, "As built, part 5"): only the page chip's "No tab" row sets `fromTab`, so a plain detached
+            // resume from a stale row never pulls a run off the tab it is on (that still answers `conflict`, below).
+            const target = c.target as { kind?: unknown; fromTab?: unknown } | undefined;
+            if (target?.kind === "detached" && target.fromTab === true && deps.detachFromTab) {
+                const d = await deps.detachFromTab(s.id.hash);
+                if (d === "detached") return ok({ session: s.id });
+                if (d !== "not-held") return fail("conflict", d.refused);
+            }
             if (!summary.saved) return fail("not-found", "that session was not saved, so there is nothing to continue from");
-            const history = await deps.history(s.id.hash);
+            const stored = await deps.history(s.id.hash);
+            // A run the restart left held with no tab continues from its snapshot when the store kept nothing to continue from.
+            const restartHeld = (c.target as { kind?: unknown } | undefined)?.kind === "detached" ? deps.restartHeld?.(s.id.hash) : undefined;
+            const history = stored?.kind === "agent" && stored.payload ? stored : restartHeld ?? stored;
             if (!history) return fail("not-found", "this browser kept no history for that session");
             if (history.kind !== "agent") return fail("unsupported", "only a run resumes onto a page");
             if (!history.payload) return fail("not-found", "that session was saved before this browser kept enough to continue a run");
@@ -579,10 +681,11 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
                 if (!deps.resumeDetached) return fail("unsupported", "this runtime cannot resume a session with no tab");
                 // The page it was last on is the row's, as the divider says (`noteResume`): the payload's `pageUrl` is the
                 // page it STARTED on, and a resume of a saved session onto a tab does not move it.
-                const held = await deps.resumeDetached(s.id.hash, resumed, summary.page?.url);
+                const python = await deps.pythonState?.(s.id.hash, resumed).catch(() => undefined);
+                const held = await deps.resumeDetached(s.id.hash, resumed, summary.page?.url, python);
                 if (held === "on-tab") return fail("conflict", "that session is on a tab; bring it to another tab instead");
                 if (held !== "held") return fail("failed", "this browser could not hold that session with no tab");
-                noteResume(s.id.hash, summary);
+                noteResume(s.id.hash, summary, undefined, undefined, python);
                 if (c.maxSteps != null) {
                     const carried = await viaPage(s.id.hash, "continue", { maxSteps: c.maxSteps });
                     if (typeof carried !== "string") return carried;
@@ -595,7 +698,12 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
 
             let outcome: PageOutcome | "adopted";
             try { outcome = await deps.adoptSession(t.tabId, s.id.hash, resumed); }
-            catch { return fail("unavailable", "that page is not reachable; the extension may not run there"); }
+            catch (e) {
+                // Privacy mode refused the adopt (gate 1, judged by the run or its destination): the person's own switch
+                // is the reason, as for a covered tab, never "not reachable".
+                if (e instanceof PlacementRefused) return fail("forbidden", e.message);
+                return fail("unavailable", "that page is not reachable; the extension may not run there");
+            }
             if (outcome !== "adopted") {
                 if (outcome === "no-answer") return fail("unavailable", "that page did not answer; it may still be loading");
                 if (outcome === "busy") return fail("conflict", "the session is running: wait for its turn to end, or stop it, then resume it");
@@ -603,7 +711,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             }
             // Only once the page holds it: a note about a resume that did not happen would be a lie in the place a
             // reader trusts (the divider and the exports; the model does not read the note).
-            noteResume(s.id.hash, summary, t.tabId, t.url);
+            noteResume(s.id.hash, summary, t.tabId, t.url, await deps.pythonState?.(s.id.hash, resumed).catch(() => undefined));
             // AND CARRY IT ON, when a budget said to. The page holds the run again by here, so this is the ordinary
             // continue — the same call the button makes, made for you. A refusal after the adopt is reported as
             // itself: the run IS back on a page, which is half of what was asked for and not worth undoing, and a
@@ -740,7 +848,10 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         "session.continue": async (c) => {
             const s = session(c);
             if (s.error) return s.error;
-            if (deps.index.get(s.id.hash)!.status !== "capped") return fail("conflict", "only a run that stopped at its step limit can be continued");
+            // A FAILED run continues too: that is its Retry, asking the call that failed again from the last finished step
+            // (the history its turn reached is stored, sw-run-host.ts). Anything else has nothing to continue.
+            const status = deps.index.get(s.id.hash)!.status;
+            if (status !== "capped" && status !== "error") return fail("conflict", "only a run that stopped at its step limit or failed can be continued");
             // A budget is optional, and a bad one is refused rather than rounded: a caller that meant 50 and sent
             // "50" should hear about it, not silently get the run's old cap back.
             if (c.maxSteps != null && (!Number.isInteger(c.maxSteps) || c.maxSteps < 1 || c.maxSteps > MAX_CONTINUE_STEPS))
@@ -844,7 +955,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
 
         // What a person at the machine is LOOKING AT, so `drive` rather than `view`. Only a tab `tabs.list` would
         // have shown: a client can only have guessed any other id, and `forbidden` would confirm the tab exists.
-        "policy.files": async (c) => {
+        "policy.files": async (c, from) => {
             const s = session(c);
             if (s.error) return s.error;
             if (!deps.addFilesRule || !deps.removeFilesRule) return fail("unsupported", "this runtime keeps no hiding rules");
@@ -852,6 +963,10 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
                 if (c.effect !== "hide" && c.effect !== "show") return fail("invalid", "effect is hide or show");
                 if (c.scope !== "session" && c.scope !== "global") return fail("invalid", "scope is session or global");
                 if (typeof c.source !== "string") return fail("invalid", "source is a path or a glob");
+                // A shown name's marker matches no stored file (`[REDACTED:X]` is a character class), so another device's
+                // add would answer as if it worked; the sender decides, never a field of the command. The text names
+                // neither the source nor the marker (SESSION_CONTRACT.md, `policy.files`; ruling 131).
+                if (from.via !== "this browser" && holdsShownMarker(c.source)) return fail("invalid", "a source holding a masked name's marker is refused from another device: it would match no file");
                 const r = deps.addFilesRule(s.id.hash, { effect: c.effect, source: c.source, scope: c.scope });
                 return "refused" in r ? fail("invalid", r.refused) : ok(r);
             }
@@ -867,19 +982,98 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         "files.list": async (c, from) => {
             const s = session(c);
             if (s.error) return s.error;
-            if (!deps.listFiles) return fail("unsupported", "this runtime lists no files");
-            if (c.mount !== undefined && c.mount !== "files") return fail("unsupported", "the only mount listed is files");
-            if (typeof c.path !== "string") return fail("invalid", "path is a directory under /files/, \"\" for the root");
+            const onMount = c.mount !== undefined && c.mount !== "files";
+            // A mount token is a person's (ruling B): anything else naming one is refused before the mounts layer sees it.
+            if (onMount && (!personOf(from) || typeof c.mount !== "string")) return fail("invalid", MOUNT_SENTENCE.unknown);
+            if (!onMount && !deps.listFiles) return fail("unsupported", "this runtime lists no files");
+            if (onMount && !deps.panelMounts) return fail("invalid", MOUNT_SENTENCE.unknown);
+            if (typeof c.path !== "string" || (onMount && !inMount(c.path))) return fail("invalid", "path is a directory under /files/, \"\" for the root");
             if (c.cursor !== undefined && typeof c.cursor !== "string") return fail("invalid", "the cursor is one this runtime gave");
             if (c.limit !== undefined && (typeof c.limit !== "number" || !Number.isInteger(c.limit) || c.limit < 1 || c.limit > 500)) return fail("invalid", "limit is a whole number from 1 to 500");
             let r;
             // The stored names and the deciding rules go to this browser's own pages only, never to a hub device: the
             // sender decides, never a field of the command (SESSION_CONTRACT.md, `files.list`).
             const detail = from.via === "this browser";
-            try { r = await deps.listFiles(s.id.hash, c.path, { ...(c.cursor !== undefined ? { cursor: c.cursor } : {}), ...(c.limit !== undefined ? { limit: c.limit } : {}), ...(detail ? { detail } : {}) }); }
+            const opts = { ...(c.cursor !== undefined ? { cursor: c.cursor } : {}), ...(c.limit !== undefined ? { limit: c.limit } : {}), ...(detail ? { detail } : {}) };
+            if (onMount) {
+                try { r = await deps.panelMounts!.list(s.id.hash, c.mount as string, c.path, opts); }
+                catch { return fail("unavailable", MOUNT_SENTENCE.unavailable); }
+                if (!r || typeof r !== "object") return fail("unavailable", MOUNT_SENTENCE.unavailable);
+                return "ok" in r ? ok(r.ok) : fail(r.fail, r.message);
+            }
+            try { r = await deps.listFiles!(s.id.hash, c.path, opts); }
             catch { return fail("unavailable", "the session's files could not be read"); }
             if (!r || typeof r !== "object") return fail("unavailable", "the session's files could not be read");
-            return "ok" in r ? ok(r.ok) : fail(r.fail, r.message);
+            if (!("ok" in r)) return fail(r.fail, r.message);
+            // The roots of the person's folders on disk, at the root of `files`, to a person's command only (ruling B).
+            if (c.path === "" && c.cursor === undefined && personOf(from) && deps.panelMounts) {
+                let mounts: FilesMountRoot[] | undefined;
+                try { mounts = await deps.panelMounts.roots(s.id.hash); } catch { mounts = undefined; }
+                if (Array.isArray(mounts) && mounts.length) return ok({ ...r.ok, mounts: mounts.map((m) => ({ token: m.token, name: m.name })) });
+            }
+            return ok(r.ok);
+        },
+
+        "files.thumbnail": async (c, from) => {
+            const s = session(c);
+            if (s.error) return s.error;
+            if (c.mount !== undefined && c.mount !== "files") {
+                if (!personOf(from) || !deps.panelMounts || typeof c.mount !== "string") return fail("invalid", MOUNT_SENTENCE.unknown);
+                // A mount's bytes are drawn only for the device that holds the folder.
+                if (from.via !== "this browser") return fail("unsupported", PREVIEW_SENTENCE.hub);
+                if (!isFilePath(c.path)) return fail("invalid", THUMB_SENTENCE.path);
+                let m;
+                try { m = await deps.panelMounts.thumbnail(s.id.hash, c.mount, c.path); }
+                catch { return fail("unavailable", THUMB_SENTENCE.unavailable); }
+                if (!m || typeof m !== "object") return fail("unavailable", THUMB_SENTENCE.unavailable);
+                return "ok" in m ? ok(m.ok) : fail(m.fail, m.message);
+            }
+            if (!deps.thumbnailFile) return fail("unsupported", THUMB_SENTENCE.noRuntime);
+            if (!isFilePath(c.path)) return fail("invalid", THUMB_SENTENCE.path);
+            // PRIVACY MODE does not cover a thumbnail, and there is no gate (ruled 2026-12-14, FILE_THUMBNAILS.md): it is
+            // the person viewing their own session's files, with no run and no tab, as `files.list` is.
+            let r: FilesThumbAnswer;
+            try { r = await deps.thumbnailFile(s.id.hash, c.path); }
+            catch { return fail("unavailable", THUMB_SENTENCE.unavailable); }
+            if (!r || typeof r !== "object") return fail("unavailable", THUMB_SENTENCE.unavailable);
+            if ("ok" in r) return ok(r.ok);
+            // Only a sentence this command may carry reaches a client, whatever the server said.
+            const refused = thumbRefusal(r.fail, r.message);
+            return fail(refused.fail, refused.message);
+        },
+
+        "files.preview": async (c, from) => {
+            // A hub device is never shown a file's bytes: the sender decides, never a field of the command, and it is
+            // refused before anything is looked up or read (FILE_ATTACHMENTS.md, "The preview").
+            if (from.via !== "this browser") return fail("unsupported", PREVIEW_SENTENCE.hub);
+            const s = session(c);
+            if (s.error) return s.error;
+            if (c.mount !== undefined) {
+                // A root's file, by the token a person's roots listing gave (files-mounts.ts); `files` is the shelf by
+                // name only, which this command reads without `mount`.
+                if (c.mount === "files") return fail("unsupported", PREVIEW_SENTENCE.noRuntime);
+                if (!personOf(from) || !deps.panelMounts || typeof c.mount !== "string") return fail("invalid", MOUNT_SENTENCE.unknown);
+                if (!isFilePath(c.path)) return fail("invalid", PREVIEW_SENTENCE.path);
+                if (!isPreviewMax(c.max)) return fail("invalid", PREVIEW_SENTENCE.max);
+                let m;
+                try { m = await deps.panelMounts.preview(s.id.hash, c.mount, c.path, Math.min(c.max ?? FILE_PREVIEW_MAX, FILE_PREVIEW_MAX)); }
+                catch { return fail("unavailable", PREVIEW_SENTENCE.unavailable); }
+                if (!m || typeof m !== "object") return fail("unavailable", PREVIEW_SENTENCE.unavailable);
+                return "ok" in m ? ok(m.ok) : fail(m.fail, m.message);
+            }
+            if (!deps.previewFile) return fail("unsupported", PREVIEW_SENTENCE.noRuntime);
+            if (!isFilePath(c.path)) return fail("invalid", PREVIEW_SENTENCE.path);
+            if (!isPreviewMax(c.max)) return fail("invalid", PREVIEW_SENTENCE.max);
+            // PRIVACY MODE does not cover a preview, and there is no gate (ruled 2026-12-21): it is the person viewing their
+            // own session's files, with no run and no tab, as `files.list` and `files.thumbnail` are.
+            let r: FilesPreviewAnswer;
+            try { r = await deps.previewFile(s.id.hash, c.path, Math.min(c.max ?? FILE_PREVIEW_MAX, FILE_PREVIEW_MAX)); }
+            catch { return fail("unavailable", PREVIEW_SENTENCE.unavailable); }
+            if (!r || typeof r !== "object") return fail("unavailable", PREVIEW_SENTENCE.unavailable);
+            if ("ok" in r) return ok(r.ok);
+            // Only a sentence this command may carry reaches a client, whatever the server said.
+            const refused = previewRefusal(r.fail, r.message);
+            return fail(refused.fail, refused.message);
         },
 
         "tab.focus": async (c) => {
@@ -975,7 +1169,7 @@ export function dataUrlBytes(dataUrl: string): number {
     return Math.floor((b64.length * 3) / 4) - pad;
 }
 
-/** A PNG's or JPEG's pixel size, read from its header bytes; null for anything else. */
+/** A PNG's or JPEG's pixel size, read from its header bytes (`imageHeader`, image-header.ts); null for anything else. */
 export function imageSize(dataUrl: string): { width: number; height: number } | null {
     const m = /^data:image\/(png|jpeg);base64,/.exec(dataUrl);
     if (!m) return null;
@@ -984,22 +1178,6 @@ export function imageSize(dataUrl: string): { width: number; height: number } | 
         const bin = atob(dataUrl.slice(m[0].length, m[0].length + 256 * 1024));   // a JPEG's frame header can sit behind large EXIF blocks
         bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
     } catch { return null; }
-    const u16 = (i: number): number => (bytes[i] << 8) | bytes[i + 1];
-    if (m[1] === "png") {
-        if (bytes.length < 24 || bytes[0] !== 0x89 || bytes[1] !== 0x50) return null;
-        const u32 = (i: number): number => ((bytes[i] << 24) >>> 0) + (bytes[i + 1] << 16) + (bytes[i + 2] << 8) + bytes[i + 3];
-        return { width: u32(16), height: u32(20) };
-    }
-    if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
-    let i = 2;
-    while (i + 9 < bytes.length) {
-        if (bytes[i] !== 0xff) return null;
-        const marker = bytes[i + 1];
-        // SOF0–SOF15 carry the frame size, except DHT (C4), JPG (C8) and DAC (CC).
-        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-            return { height: u16(i + 5), width: u16(i + 7) };
-        }
-        i += 2 + u16(i + 2);
-    }
-    return null;
+    const h = imageHeader(bytes);
+    return h && h.format === m[1] ? { width: h.width, height: h.height } : null;
 }

@@ -4,7 +4,7 @@
 //
 // The page is driven through its own UI, and the fake host is read back through `window.__chatFake`: what command
 // did the approve button send, and did the transcript change because the runtime said so.
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";
@@ -26,11 +26,19 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => { await browser?.close(); server?.close(); });
 
+/** Open the session's ⋮ menu and return its Files row (the files panel's door; it was a header button). */
+async function openFilesMenu(page) {
+    await page.getByRole("button", { name: "Session options" }).click();
+    return page.getByRole("menuitem", { name: /^Files/ });
+}
+/** Open the files panel the way a person does: ⋮, then Files. */
+async function openFilesPanel(page) { await (await openFilesMenu(page)).click(); }
 /** A fresh page at a viewport, failing the test on any page error. `prefs` seeds this device's stored view
  *  preferences before the first paint (the web adapter keeps them in localStorage under `wml-chat:`), which is
  *  how a test says which READING RULES it is about rather than inheriting whatever the defaults happen to be. */
-async function open(viewport, hash = "", prefs = null) {
-    const page = await browser.newPage({ viewport });
+async function open(viewport, hash = "", prefs = null, touch = false) {
+    // `touch`: the PRIMARY input is a finger (coarse, no hover), which is what makes a narrow window a phone and not a compact one (src/chat/narrow.ts).
+    const page = touch ? await (await browser.newContext({ viewport, hasTouch: true, isMobile: true })).newPage() : await browser.newPage({ viewport });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     if (prefs) await page.addInitScript((p) => {
@@ -79,8 +87,9 @@ test("phone: nothing says its piece only on hover @mobile", async () => {
     // anything the page only says on hover is still sayable with no pointer at all. A web-only affordance is a
     // defect here rather than a difference, because this page IS the phone app's transcript (mobile/AGENTS.md).
     const { page, errors } = await open(PHONE);
+    // The list's rows draw no tips since the robot and the page host left them (2026-12-16), so the list may scan zero:
+    // the scan inside the session below is the one that shows the scanner finds tips at all.
     const onList = await pointerOnlyInfo(page);
-    expect(onList.scanned, "the list draws tips at all, so a clean result means something").toBeGreaterThan(0);
     expect(newPointerOnly(onList.unreachable), "a new hover-only explanation on the phone's list").toEqual([]);
 
     // And inside a session, where the approval card, the steps and the page chip are drawn.
@@ -95,7 +104,7 @@ test("phone: nothing says its piece only on hover @mobile", async () => {
 });
 
 test("phone: the list first, a session on its own, approve through the runtime, and back @mobile", async () => {
-    const { page, errors } = await open(PHONE);
+    const { page, errors } = await open(PHONE, "", null, true);
     // One pane: the list, grouped by runtime, with the open approval badged.
     await expect(page.locator(".chat-main")).toHaveCount(0);
     await expect(page.locator(".chat-rt", { hasText: "Lab box" }).locator(".chat-chip")).toHaveText("view only");
@@ -826,12 +835,13 @@ test("desktop: a run says which tab it is driving, and peeks at it", async () =>
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
     // The header names the page, not only the machine and the model.
     await expect(page.locator(".chat-lede-sub .chat-page")).toHaveText("flights.example");
-    // In the LIST, on a row in its own runtime group. WAITING is not one: it sits in "Needs you", where a row names
-    // the machine instead, because out of its group that is the thing it has lost.
-    await expect(row(page, CAPPED).locator(".chat-page")).toHaveText("flights.example");
+    // NOT in the list (Shane, 2026-12-16): a row carries no page host and no robot; its hover card names the tab. A row
+    // out of its runtime group ("Needs you") still names the machine, because out of its group that is what it lost.
+    for (const k of [CAPPED, WAITING, CHAT, POINTERS]) {
+        await expect(row(page, k).locator(".chat-page")).toHaveCount(0);
+        await expect(row(page, k).locator(".agent-badge")).toHaveCount(0);
+    }
     await expect(row(page, WAITING).locator(".chat-row-rt")).toHaveText("Work laptop");
-    // A plain chat is on no page at all, and says nothing rather than something empty.
-    await expect(row(page, CHAT).locator(".chat-page")).toHaveCount(0);
     // The chip asks the RUNTIME to bring the tab forward, so it works the same over a hub.
     await page.locator(".chat-lede-sub .chat-page").click();
     await expect.poll(() => commands(page)).toContainEqual({ type: "tab.focus", runtime: "laptop", tabId: 41 });
@@ -853,10 +863,10 @@ test("desktop: a run says which tab it is driving, and peeks at it", async () =>
     await page.close();
 });
 
-test("desktop: a run whose tab has closed still says which page it was on", async () => {
+test("desktop: a run whose tab has closed draws no page in its sub-line, not the old host", async () => {
     const { page } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
     await beforeDetachedResume(page);
-    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveText("flights.example");
+    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveCount(0);
     // No tab to capture, so nothing offers to look at one.
     await expect(page.locator(".chat-peek")).toHaveCount(0);
     await expect(page.locator(".chat-resume")).toBeVisible();
@@ -880,7 +890,13 @@ test("desktop: a run whose page has gone offers a resume instead of a composer, 
     // resuming takes no turn.
     await expect(page.locator(".chat-dialog .tp-pill-tab")).toContainText("The front page");
     await expect(page.locator('[data-field="text"]')).toHaveCount(0);
-    // What it will lose is said BEFORE it happens, not reported in the transcript after.
+    // What it will lose is one press away BEFORE it happens, not drawn by default: the info control opens it.
+    await expect(page.locator('[data-field="lost"]')).toBeHidden();
+    const info = page.locator(".chat-dialog-title .appr-info");
+    await expect(info).toHaveAttribute("aria-expanded", "false");
+    await info.click();
+    await expect(info, "the control says it is open, for a screen reader as well as the eye").toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator('[data-field="lost"]')).toBeVisible();
     await expect(page.locator('[data-field="lost"]')).toContainText("approval grants");
 
     await page.locator(".chat-dialog .tp-pill-tab").click();
@@ -1578,13 +1594,14 @@ test("one session, one menu: the list's dots and the chat's offer the same thing
         .evaluateAll((els) => els.map((e) => e.firstChild?.textContent?.trim()));
 
     await page.locator(".chat-row-more").first().click();
-    expect(await labels(".chat-row-menu")).toEqual(["Summary", "Pin to the top", "Rename…", "Look at the page", "Copy session id", "Delete…"]);
+    expect(await labels(".chat-row-menu")).toEqual(["Summary", "Pin to the top", "Add to group…", "Rename…", "Look at the page", "Copy session id", "Delete…"]);
     await page.keyboard.press("Escape");
 
     // The open session's menu: the same list, plus the one thing that can only be done where a transcript is held.
     await row(page, WAITING).click();
     await page.locator(".chat-head-more").first().click();
-    expect(await labels(".chat-head-menu")).toEqual(["Summary", "Pin to the top", "Rename…", "Look at the page", "Export chat…", "Copy session id", "Delete…"]);
+    // (Files is the open session's alone: the runtime has given it a file count, and the panel is a page-level thing.)
+    expect(await labels(".chat-head-menu")).toEqual(["Summary", "Files", "Pin to the top", "Add to group…", "Rename…", "Look at the page", "Export chat…", "Copy session id", "Delete…"]);
     // CALM VIEW IS NOT AMONG THEM. It is how the page reads, not something done to this session, and it lives in the
     // gear with the other page-wide choices — it used to be here too, behind a condition on the window's width.
     await expect(page.locator(".chat-head-menu")).not.toContainText("Calm view");
@@ -1601,11 +1618,11 @@ test("Summary opens the session's summary page from a row's menu and from the op
     await page.getByRole("menuitem", { name: "Summary" }).click();
     const dialog = page.getByRole("dialog", { name: "Cheapest AMS → LIS fare" });
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator(".sum-hash")).toHaveText(WAITING.split(":")[1]);
+    await expect(dialog.locator(".sum-hash-id")).toHaveText(WAITING.split(":")[1]);
     await expect(lineOf("state")).toHaveText("waiting on you");
     await expect(lineOf("asks")).toHaveText("1 pending");
     await expect(lineOf("model")).toHaveText("qwen3:32b");
-    await expect(lineOf("page")).toContainText("flights.example");
+    await expect(lineOf("tab")).toContainText("flights.example");
     // The tabs not built yet each say what they will hold, in one line.
     await dialog.getByRole("tab", { name: "Files" }).click();
     await expect(dialog.locator(".sum-empty")).toHaveText(/files/i);
@@ -1624,9 +1641,116 @@ test("Summary opens the session's summary page from a row's menu and from the op
     await expect(sheet).toBeVisible();
     await sheet.getByRole("button", { name: "Close" }).click();
     await expect(sheet).toHaveCount(0);
-    expect(p.url(), "an overlay, not a route: the session stays open where it was").toBe(at);
+    // The page has an address now (`s/<key>/summary`, SESSION_SUMMARY.md): closing it puts the session's back, and the
+    // transcript under it never moved.
+    await expect.poll(() => p.url(), { message: "closing the summary returns the address to the session's" }).toBe(at);
+    await expect(p.locator(".chat-transcript")).toBeVisible();
     expect([...errors, ...phone.errors]).toEqual([]);
     await p.close();
+});
+
+/**
+ * Hover `trigger`, wait for the cursor tip, and return what is drawn at the tip's centre: true when it is the tip.
+ * The tip has `pointer-events: none`, which `elementFromPoint` skips, so it is switched on for the one probe.
+ */
+async function tipIsOnTop(page, trigger) {
+    await trigger.hover();
+    const tip = page.locator(".cursor-tip").last();
+    await expect(tip).toBeVisible();
+    return tip.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        el.style.pointerEvents = "auto";
+        const hit = el.ownerDocument.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        el.style.pointerEvents = "";
+        return !!hit && el.contains(hit);
+    });
+}
+
+test("a cursor tip paints over the dialog and the popover it was hovered in", async () => {
+    // The tip was under the modal: `.chat .cursor-tip { z-index: 70 }` outranked the tip's own layer and sat below the
+    // backdrop's 80, so the "Pick a tab" (i) opened its tip behind the card.
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
+    await page.locator(".chat-lede-sub .chat-pagepick-go").click();
+    const dialog = page.getByRole("dialog", { name: "Pick a tab" });
+    await expect(dialog).toBeVisible();
+    expect(await tipIsOnTop(page, dialog.getByRole("button", { name: "What carries over" })), "the (i) tip over the dialog").toBe(true);
+    // The tab picker's list is a popover inside the dialog; a row's host has the full address as its tip.
+    await dialog.locator(".tp-pill-tab").click();
+    const host = page.locator(".tp-list .tp-host").first();
+    await expect(host).toBeVisible();
+    expect(await tipIsOnTop(page, host), "a tab row's address tip over the picker's list").toBe(true);
+    await page.keyboard.press("Escape");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the session summary fits the window and scrolls inside it, on a phone and on a desktop", async () => {
+    // It was the generic `wide` card (520px) with no height bound: the resources tab ran off a phone's screen and
+    // could not be scrolled to its Close.
+    for (const [vp, minWidth] of [[PHONE, PHONE.width - 32], [DESKTOP, 700]]) {
+        const { page, errors } = await open(vp, `#s=${encodeURIComponent(WAITING)}`);
+        await page.locator(".chat-head-more").first().click();
+        await page.getByRole("menuitem", { name: "Summary" }).click();
+        const dialog = page.getByRole("dialog", { name: "Cheapest AMS → LIS fare" });
+        await expect(dialog).toBeVisible();
+        await dialog.getByRole("tab", { name: "Resources" }).click();
+        const box = await dialog.evaluate((el) => {
+            const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+            return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, overflowY: cs.overflowY, transform: cs.transform };
+        });
+        // The card is `overflow: hidden`; the scroller is the page inside it (sidebar.css, `.chat-dialog > .sum-page`).
+        const page_ = dialog.locator(".sum-page");
+        const scroller = await page_.evaluate((el) => getComputedStyle(el).overflowY);
+        const label = `${vp.width}x${vp.height}`;
+        expect(box.top, `${label}: the card's top is on screen`).toBeGreaterThanOrEqual(0);
+        expect(box.bottom, `${label}: the card's foot is on screen`).toBeLessThanOrEqual(vp.height);
+        expect(box.left, `${label}: the card's left edge is on screen`).toBeGreaterThanOrEqual(0);
+        expect(box.right, `${label}: the card's right edge is on screen`).toBeLessThanOrEqual(vp.width);
+        expect(box.width, `${label}: the card is not squashed to the generic dialog's width`).toBeGreaterThanOrEqual(minWidth);
+        expect(box.overflowY, `${label}: the card itself does not scroll, so its scrollbar cannot sit on its rounded edge`).toBe("hidden");
+        expect(scroller, `${label}: the page inside the card scrolls when it is taller than the window`).toBe("auto");
+        // A transform makes the card the containing block of the pickers' fixed popovers (sidebar.css, `.chat-dialog`).
+        expect(box.transform, `${label}: no transform on the card`).toBe("none");
+        // Squeeze the window under the card's content: its Close is still reachable by scrolling the page inside the card.
+        await page.setViewportSize({ width: vp.width, height: 240 });
+        // The card must actually overflow at this height, or the scroll below proves nothing.
+        const overflows = await page_.evaluate((el) => el.scrollHeight > el.clientHeight);
+        expect(overflows, `${label} squeezed to 240px: the page's content is taller than its box, so it scrolls`).toBe(true);
+        const close = dialog.getByRole("button", { name: "Close" });
+        await close.scrollIntoViewIfNeeded();
+        await expect(close).toBeInViewport();
+        const fits = await dialog.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight);
+        expect(fits, `${label} squeezed to 240px: the card stays inside the window`).toBe(true);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+// --- the session summary's usage chart: the hover overlay lies on the plot at the measured width ---
+
+test("the usage chart's hover overlay lies on its plot at a desktop's width", async () => {
+    // The chart is drawn 1:1 at its measured width and the overlay is placed in percent of THAT width. Placed in the default
+    // 320-unit width (`VB_W`) it would cover only the left part of a 700px+ plot; jsdom has no ResizeObserver, so only a
+    // browser can tell. The gridlines span exactly the plot's left..right.
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CHAT)}`);
+    await page.locator(".chat-head-more").first().click();
+    await page.getByRole("menuitem", { name: "Summary" }).click();
+    const dialog = page.getByRole("dialog").last();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("tab", { name: "Resources" }).click();
+    const plot = dialog.locator(".sum-chart .sum-plot");
+    await expect(plot).toBeVisible();
+    // Wait for the ResizeObserver to widen the figure past the 320 default.
+    await expect.poll(() => dialog.locator(".sum-chart svg").evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(500);
+    const r = await dialog.locator(".sum-chart").evaluate((el) => {
+        const g = [...el.querySelectorAll("line.sum-grid")].map((l) => l.getBoundingClientRect());
+        const o = el.querySelector(".sum-plot").getBoundingClientRect();
+        return { gl: Math.min(...g.map((x) => x.left)), gr: Math.max(...g.map((x) => x.right)), ol: o.left, or: o.right };
+    });
+    expect(Math.abs(r.ol - r.gl), "the overlay's left edge is on the plot's left edge").toBeLessThanOrEqual(2);
+    expect(Math.abs(r.or - r.gr), "the overlay's right edge is on the plot's right edge").toBeLessThanOrEqual(2);
+    expect(errors).toEqual([]);
+    await page.close();
 });
 
 test("a thing that cannot be done stays on the menu and says why, in words, not a tooltip", async () => {
@@ -1769,6 +1893,131 @@ test("the start row fits one line at the start box's full width, however long th
     await expect(page.getByRole("button", { name: /^Where it runs/ })).toContainText("Verify TLS");
     const tops = await page.locator(".chat-start-row > *").evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).position !== "fixed").map((e) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2)));
     expect(Math.max(...tops) - Math.min(...tops), `row items' centres: ${tops.join(", ")}`).toBeLessThanOrEqual(4);
+    await page.close();
+});
+
+// --- a picker's scrollbar never moves its text, and takes no room beside the rows ---
+//
+// A list long enough to scroll draws a scrollbar, and filtering it short takes the scrollbar away. The bar lives in the
+// popup's right-hand padding (`.tp-list`), so the rows are the popup's inner width with a bar or without one: nothing
+// shifts, the rows above the list end where its rows end, and no empty strip sits beside the rows. Every picker that
+// uses `.tp-list` is measured: Model and Where it runs (rows above the list, filtered short), Kind and Device (short
+// lists that must keep their width).
+
+/** A page in a browser that draws CLASSIC scrollbars: headless Chromium hides them (`--hide-scrollbars`), and a hidden
+ *  scrollbar takes no room, so it cannot show a shift. The list's bar is a styled `::-webkit-scrollbar`, which is never
+ *  an overlay bar, so it has width on macOS too; `scrolls` asserts that before anything is compared. */
+async function openWithScrollbars(viewport) {
+    const own = await chromium.launch({ channel: "chromium", ignoreDefaultArgs: ["--hide-scrollbars"], args: ["--disable-features=OverlayScrollbar"] });
+    const page = await own.newPage({ viewport });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(server.url);
+    await page.locator(".chat").waitFor();
+    const close = page.close.bind(page);
+    page.close = async () => { await close(); await own.close(); };
+    return { page, errors };
+}
+
+/** Make the start page ask its runtime for models and tabs again, by moving to the other device and back. */
+async function askAgain(page) {
+    const devicePill = page.getByRole("button", { name: /^Device:/ });
+    await devicePill.click();
+    await page.getByRole("listbox", { name: "Device" }).getByRole("option", { name: /^Desk PC/ }).click();
+    await devicePill.click();
+    await page.getByRole("listbox", { name: "Device" }).getByRole("option", { name: /^Work laptop/ }).click();
+    await expect(page.getByRole("button", { name: /^Where it runs/ })).toBeVisible();
+}
+
+/** The popup's geometry: its box, the right edge of its CONTENT (inside its padding), the list's bar width, and the
+ *  right edge of every row inside the list and of every row above it. */
+function measurePop(pop) {
+    return pop.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const list = el.querySelector(".tp-list");
+        const rowRight = (row) => (row.closest(".tp-rowwrap") ?? row).getBoundingClientRect().right;
+        const inList = [...list.querySelectorAll(".tp-row")].filter((x) => x.getBoundingClientRect().height > 0);
+        const above = [...el.querySelectorAll(".tp-row")].filter((x) => !list.contains(x));
+        return {
+            left: r.left, width: r.width, contentRight: r.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth),
+            bar: list.offsetWidth - list.clientWidth, over: list.scrollHeight > list.clientHeight,
+            listRights: inList.map(rowRight), aboveRights: above.map(rowRight),
+            texts: Object.fromEntries([...el.querySelectorAll(".tp-title")].map((t) => [t.textContent, t.getBoundingClientRect().left])),
+        };
+    });
+}
+
+/** Every row, in the list or above it, ends at the popup's content edge: no strip reserved beside the rows. */
+function expectFlush(m, state) {
+    expect(m.listRights.length, `${state}: the list has rows`).toBeGreaterThan(0);
+    for (const right of [...m.listRights, ...m.aboveRights]) {
+        expect(Math.abs(right - m.contentRight), `${state}: a row ends at ${right}, the popup's content at ${m.contentRight}`).toBeLessThanOrEqual(0.5);
+    }
+}
+
+/** Open a picker with a LONG list, measure, filter it short, measure again: the bar is real, then gone, and nothing moved. */
+async function gutterProbe(page, { pill, listName, filterName, query, rowText }) {
+    await pill.click();
+    const pop = page.getByRole("listbox", { name: listName });
+    await expect(pop).toBeVisible();
+    await page.waitForTimeout(400);
+    const long = await measurePop(pop);
+    // The precondition: a bar that takes no room cannot show a shift, so a 0 here is a failure, never a pass.
+    expect(long.bar, "the long list draws a scrollbar that takes room").toBeGreaterThan(0);
+    expect(long.over, "the long list scrolls").toBe(true);
+    expect(long.aboveRights.length, "there is a row above the list").toBeGreaterThan(0);
+    await pop.getByRole("searchbox", { name: filterName }).fill(query);
+    await page.waitForTimeout(400);
+    const short = await measurePop(pop);
+    expect(short.over, "the filtered list does not scroll").toBe(false);
+    expectFlush(long, "long");
+    expectFlush(short, "short");
+    expect(Math.abs(short.left - long.left), `popup left ${long.left} -> ${short.left}`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(short.width - long.width), `popup width ${long.width} -> ${short.width}`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(short.texts[rowText] - long.texts[rowText]), `row text left ${long.texts[rowText]} -> ${short.texts[rowText]}`).toBeLessThanOrEqual(0.5);
+}
+
+test("the model picker's rows stay put when filtering takes its scrollbar away, and fill the popup's width", async () => {
+    const { page, errors } = await openWithScrollbars(DESKTOP);
+    await page.evaluate(() => {
+        const f = globalThis.__chatFake;
+        for (let i = 0; i < 40; i++) f.models.push({ id: `bulk-model-${String(i).padStart(2, "0")}:7b`, where: "local" });
+        f.models.push({ id: "qwen-short:1b", where: "local" });
+    });
+    await askAgain(page);
+    await gutterProbe(page, { pill: page.getByRole("button", { name: /^Model:/ }), listName: "Model", filterName: "Filter models", query: "qwen", rowText: "qwen-short:1b" });
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the tab picker's rows stay put when filtering takes its scrollbar away, and fill the popup's width", async () => {
+    const { page, errors } = await openWithScrollbars(DESKTOP);
+    await page.evaluate(() => {
+        const f = globalThis.__chatFake;
+        for (let i = 0; i < 40; i++) f.tabs.push({ tabId: 100 + i, url: `https://bulk.example/${i}`, title: `Bulk tab ${i}`, active: false, windowId: 1, index: 10 + i, groupId: 5 });
+        f.tabs.push({ tabId: 200, url: "https://zeta.example/", title: "Zeta short tab", active: false, windowId: 1, index: 60 });
+    });
+    await askAgain(page);
+    await gutterProbe(page, { pill: page.getByRole("button", { name: /^Where it runs/ }), listName: "Where it runs", filterName: "Filter tabs", query: "Zeta", rowText: "Zeta short tab" });
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the kind and device pickers' short lists keep the popup's full width", async () => {
+    const { page, errors } = await openWithScrollbars(DESKTOP);
+    for (const [pill, name] of [[/^Kind:/, "Kind"], [/^Device:/, "Device"]]) {
+        await page.getByRole("button", { name: pill }).click();
+        const pop = page.getByRole("listbox", { name });
+        await expect(pop).toBeVisible();
+        await page.waitForTimeout(300);
+        const m = await measurePop(pop);
+        expect(m.over, `${name}: the list does not scroll`).toBe(false);
+        expectFlush(m, name);
+        await page.keyboard.press("Escape");
+        await expect(pop).toBeHidden();
+    }
+    expect(errors).toEqual([]);
     await page.close();
 });
 
@@ -2140,19 +2389,16 @@ test("addresses: a link opens a view and its tab, the address follows what is on
     await page.goBack();
     await expect(page.getByRole("tablist", { name: "Settings" })).toHaveCount(0);
 
-    // BACK, THEN A LINK, faster than a render: the address the link set must stand. The writer used to mirror the
-    // state back's `hashchange` had just read over the newer address, so `#/search` came up as the list (CI's slower
-    // runners lost this every time). A throttled CPU widens the gap between the render and its effect the same way.
+    // BACK, THEN A LINK, at once: the link set in back's own `hashchange` (after the router has read back) must open its
+    // view and keep its address. The writer once mirrored the state back had just read over the newer address, so
+    // `#/search` came up as the list. That needs the render's effect to land between the link and the router reading
+    // it, an order a browser forms only by load, so this row cannot force it: the writer's guard is pinned by
+    // tests/chat-core.test.mjs ("address writer: an address that moved on since it was read is never written over").
     await page.locator(".chat-list-foot .chat-gear-btn").click();
     await page.getByRole("menuitem", { name: "Settings" }).click();
     await expect(page).toHaveURL(/#\/settings\//);
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 20 });
-    // The link lands as soon as back has (in back's own `hashchange`, after the router's reader has run), before
-    // the render that reading scheduled has reached its effect.
     await page.evaluate(() => { addEventListener("hashchange", () => { queueMicrotask(() => { location.hash = "#/search"; }); }, { once: true }); history.back(); });
     await expect(page.getByRole("main", { name: /Search/ })).toBeVisible();
-    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     await expect(page).toHaveURL(/#\/search$/);
 
     // The other views have addresses too, and a reload keeps the one you are on.
@@ -2333,6 +2579,27 @@ test("phone (touch): tapping a step's dot opens its tip, and the tap still opens
             // the timeline rather than inferred from a tap that landed somewhere else.
             const tick = setInterval(() => log("box"), 50);
             setTimeout(() => clearInterval(tick), 3000);
+        });
+        // TAP AFTER THE PAGE HAS ARRIVED. The approval card rises from nothing (`chat-ask-in`, --calm-reflow-ms, 420 ms,
+        // chat.css) and the transcript follows each frame of it with its glide, so a tap dispatched during that rise is
+        // aimed at a dot that keeps moving — and Playwright computes the point, then dispatches. Three CI runs caught
+        // exactly that: dot box [26,335,10,10], tap at [31,340], dot at [26,319..325,10,10] when the pointerdown arrived,
+        // `scrollTop` 7..10 mid-glide, hit `button.astep-head` under the finger (no tip for a control), and in one of
+        // them the up landed somewhere else again so the step never opened. Measured natively, the unwaited tap lands at
+        // 190-272 ms with `chat-ask-in` still running. So wait for the state the tap means: every FINITE animation done
+        // (the same idiom `popupCutoffs` uses below) and the transcript at its bottom, unchanged since the last frame,
+        // which is the follow with nothing left to do. Not a longer timeout: a page that never stops animating fails
+        // here instead of flipping a coin at the tap.
+        await page.waitForFunction(() => {
+            const moving = document.getAnimations().some((a) => a.effect?.getComputedTiming().iterations !== Infinity
+                && (a.playState === "running" || a.playState === "pending"));
+            if (moving) return false;
+            const t = document.querySelector(".chat-transcript");
+            if (!t) return false;
+            const snap = `${t.scrollHeight}/${t.clientHeight}/${t.scrollTop}`;
+            const was = window.__ttRest;
+            window.__ttRest = snap;
+            return was === snap && t.scrollHeight - t.clientHeight - t.scrollTop <= 1;
         });
         await step.locator(".astep-head .dot").first().tap();
         const tip = page.locator(".tt-layer");
@@ -3046,22 +3313,15 @@ test("the session list reads as the phone's: status first, one line, and what ne
     const meta = row.locator(".chat-row-meta");
     const x = async (sel) => (await meta.locator(sel).boundingBox()).x;
 
-    // WHERE IT STANDS, then WHAT IT IS, then WHERE IT LIVES.
-    expect(await x(".chat-appr-badge")).toBeLessThan(await x(".agent-badge"));
-    expect(await x(".agent-badge")).toBeLessThan(await x(".chat-page, .chat-row-rt"));
+    // WHERE IT STANDS, then WHERE IT LIVES. What it is (the robot) and its page host left the row (Shane, 2026-12-16);
+    // the hover card says both.
+    expect(await x(".chat-appr-badge")).toBeLessThan(await x(".chat-row-rt"));
+    await expect(meta.locator(".agent-badge, .chat-page")).toHaveCount(0);
 
     // One line, whatever is on it — a status that drops to a second row is in a different place on every row.
     for (const h of await page.locator(".chat-list .chat-row-meta").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))) {
         expect(h).toBeLessThan(20);
     }
-
-    // The agent marker is the line's own size, and it carries the glyph the phone has always drawn.
-    const sizes = await meta.evaluate((m) => {
-        const px = (s) => parseFloat(getComputedStyle(m.querySelector(s)).fontSize);
-        return { agent: px(".agent-badge"), host: px(".chat-page, .chat-row-rt") };
-    });
-    expect(sizes.agent).toBeCloseTo(sizes.host, 1);
-    await expect(meta.locator(".agent-badge svg")).toHaveCount(1);
 
     // And what is waiting on you is the first group, however many machines there are — and it LEAVES its own group
     // while it is up there: the same row twice within one screen reads as a bug.
@@ -3702,6 +3962,18 @@ test("the send hint, once typed past, keeps its line's height and gives up its w
     await page.close();
 });
 
+test("compact (mouse): the send hint stays, since keyboard hints are phone chrome a compact window keeps; a touch phone hides it", async () => {
+    const compact = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`);
+    await expect(compact.page.locator(".composer-foot .chint")).toBeVisible();
+    expect(compact.errors).toEqual([]);
+    await compact.page.close();
+    const phone = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, null, true);
+    await expect(phone.page.locator(".composer .cinput")).toBeVisible();
+    await expect(phone.page.locator(".composer-foot .chint")).toBeHidden();
+    expect(phone.errors).toEqual([]);
+    await phone.page.close();
+});
+
 // --- the fold rail: the line down an open call or an embedded output closes it, as an open group's does ---
 
 test("an open call's rail says what it does and closes it, through the same eased close", async () => {
@@ -3898,6 +4170,143 @@ test("a capped session's list dot goes once it has been open here and stays gone
     await page.close();
 });
 
+// --- the row's hover card and the summary page say which tab a session is on now ---
+
+test("desktop: a row's hover card names the kind, the tab it is on now by title and site, and the machine when there are several", async () => {
+    const { page, errors } = await open(DESKTOP);
+    await expect.poll(() => page.locator(".chat-list .chat-row").first().evaluate((e) => e.getAnimations().length), { timeout: 5000 }).toBe(0);
+    const field = (k) => page.locator(`.hc-card .sum-line[data-field="${k}"] dd`);
+    // POINTERS: an agent run on tab 41, still on the page it was recorded on, so the card has its title.
+    await row(page, POINTERS).locator(".row-title .hc").hover();
+    await expect(page.locator(".hc-card")).toBeVisible();
+    await expect(field("kind")).toHaveText("Agent run");
+    await expect(field("tab")).toHaveText("Flights AMS → LIS — flights.example");
+    // The demo lists several runtimes, so the machine is named.
+    await expect(field("runtime")).toHaveText("Work laptop");
+    await page.mouse.move(900, 600);
+    await expect(page.locator(".hc-card")).toHaveCount(0);
+    // CAPPED: its tab closed (a page with no tab id), so it is on none.
+    await row(page, CAPPED).locator(".row-title .hc").hover();
+    await expect(field("tab")).toHaveText("No tab");
+    await page.mouse.move(900, 600);
+    // CHAT: a plain chat was never on a tab, and the card says nothing about one.
+    await row(page, CHAT).locator(".row-title .hc").hover();
+    await expect(field("kind")).toHaveText("Chat");
+    await expect(field("tab")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: the summary page closes with an X at the top right, copies its id, and its Tab line brings that tab to the front", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await page.locator(".chat-head-more").first().click();
+    await page.getByRole("menuitem", { name: "Summary" }).click();
+    const sheet = page.getByRole("dialog", { name: "Cheapest AMS → LIS fare" });
+    await expect(sheet).toBeVisible();
+    // No Close button at the foot: the way out is the X beside the title, at the top right of the card.
+    await expect(sheet.locator(".chat-dialog-actions")).toHaveCount(0);
+    const x = sheet.getByRole("button", { name: "Close" });
+    const [xb, tb, card] = [await x.boundingBox(), await sheet.locator(".sum-title").boundingBox(), await sheet.boundingBox()];
+    expect(xb.x, "the X is right of the title").toBeGreaterThan(tb.x + tb.width - 1);
+    expect(card.x + card.width - (xb.x + xb.width), "and near the card's right edge").toBeLessThan(40);
+    expect(xb.y - card.y, "and at its top").toBeLessThan(40);
+    // The id has its copy button beside it.
+    await expect(sheet.locator(".sum-hash")).toContainText("3f9a0c21");
+    // The copy button copies the hash alone: not the title, not `runtime:hash`.
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    const hash = (await sheet.locator(".sum-hash-id").textContent()).trim();
+    expect(hash).toBe(WAITING.split(":")[1]);
+    await sheet.locator(".sum-hash").getByRole("button", { name: "Copy the session id" }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(hash);
+    // The Tab line names the tab it is on now, by title and whole address, and is the way to it.
+    await expect(sheet.locator('.sum-line[data-field="page"]')).toHaveCount(0);
+    const tab = sheet.locator('.sum-line[data-field="tab"] .sum-go');
+    await expect(tab).toHaveText("Flights AMS → LIS — https://flights.example/search?from=AMS&to=LIS");
+    // The Tab line is the page's ONLY way-to-somewhere: no other line is a `.sum-go` button.
+    await expect(sheet.locator(".sum-go")).toHaveCount(1);
+    await tab.click();
+    await expect.poll(() => commands(page)).toContainEqual({ type: "tab.focus", runtime: "laptop", tabId: 41 });
+    await x.click();
+    await expect(sheet).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a session whose tab privacy mode covers (a tab id, no address, no title) says 'address not known' on the card and the Summary page, and names no title or site", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`);
+    await page.evaluate((key) => globalThis.__chatFake.updateSummary(key, { page: { url: "", tabId: 41 }, currentPage: undefined }), POINTERS);
+    await page.locator(".chat-list .chat-row").first().waitFor();
+    await row(page, POINTERS).locator(".row-title .hc").hover();
+    await expect(page.locator(".hc-card .sum-line[data-field=\"tab\"] dd")).toHaveText("address not known");
+    await page.mouse.move(900, 600);
+    await page.locator(".chat-head-more").first().click();
+    await page.getByRole("menuitem", { name: "Summary" }).click();
+    const sheet = page.getByRole("dialog", { name: "Fares, cited" });
+    await expect(sheet.locator('.sum-line[data-field="tab"] dd')).toHaveText("address not known");
+    await expect(sheet).not.toContainText("flights.example");
+    await expect(sheet).not.toContainText("Flights AMS");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a session on no tab has a Tab line that says so and is not a button", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
+    await page.locator(".chat-head-more").first().click();
+    await page.getByRole("menuitem", { name: "Summary" }).click();
+    const sheet = page.getByRole("dialog", { name: "Plot the fare prices" });
+    await expect(sheet.locator('.sum-line[data-field="tab"] dd')).toHaveText("No tab");
+    await expect(sheet.locator('.sum-line[data-field="tab"] button')).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- a row's hover card opens at the pointer, not offset by the row's entrance animation ---
+
+/**
+ * Hovers a row title once its animated element (the `.chat-row`, or a revealed row's `.chat-row-wrap`) has no
+ * animation left, and asserts the hover card opens just below the pointer and inside the window.
+ */
+async function expectCardAtPointer(page, title, animated) {
+    // A bounded wait on the condition, not a sleep: while the entrance animation runs the transform is set and the card
+    // would be misplaced for a reason other than the fill. Reaching the cap fails the row.
+    await expect.poll(() => title.evaluate((e, sel) => e.closest(sel).getAnimations().length, animated), { timeout: 5000 }).toBe(0);
+    await title.scrollIntoViewIfNeeded();
+    const box = await title.boundingBox();
+    const at = { x: box.x + 20, y: box.y + box.height / 2 };
+    await page.mouse.move(at.x - 3, at.y);
+    await page.mouse.move(at.x, at.y);
+    const card = page.locator(".hc-card");
+    await expect(card).toBeVisible();
+    const r = await card.boundingBox();
+    expect(r.y, "the card starts just below the pointer").toBeGreaterThanOrEqual(at.y);
+    expect(r.y, "and not rows further down").toBeLessThan(at.y + 60);
+    expect(r.x).toBeGreaterThanOrEqual(0);
+    expect(r.x + r.width).toBeLessThanOrEqual(DESKTOP.width);
+    expect(r.y + r.height).toBeLessThanOrEqual(DESKTOP.height);
+}
+
+test("desktop: a session row's hover card opens just below the pointer, inside the window, once the list has settled", async () => {
+    const { page, errors } = await open(DESKTOP);
+    // The entrance animation (chat-row-in) has ended; a fill that held its last keyframe left every row a containing block
+    // for `position: fixed`, so the card was placed relative to the row and drawn rows below the pointer.
+    await expectCardAtPointer(page, page.locator(".chat-list .chat-row .row-title .hc").nth(2), ".chat-row");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a row revealed by 'N older' opens its hover card just below the pointer too", async () => {
+    const { page, errors } = await open(DESKTOP);
+    // The revealed row's own entrance (chat-older-in, on `.chat-row-wrap.revealed`) is the second fill that held a
+    // transform; the first row above never reaches it.
+    const laptop = page.locator(".chat-list .chat-group").filter({ has: page.locator(".chat-rt", { hasText: "Work laptop" }) });
+    await laptop.getByRole("button", { name: /^48 older$/ }).click();
+    const revealed = laptop.locator(".chat-row-wrap.revealed");
+    await expect(revealed).toHaveCount(10);
+    await expectCardAtPointer(page, revealed.first().locator(".row-title .hc"), ".chat-row-wrap");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- an idle page animates nothing forever ---
 
 test("a busy session's list dot pulses when it appears, then rests at full colour; nothing on the idle page animates forever", async () => {
@@ -3959,33 +4368,56 @@ test("a row marks its background tasks in both views, and draws nothing for a lo
     }
 });
 
-test("a run with no tab shows a banner, keeps the composer, and the page chip beside send opens the attach form", async () => {
+test("a run with no tab shows a banner, keeps the composer, and the page pick in the header opens the attach form", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
     // The demo runtime resumes with no tab (`detachedResume`), so a run whose tab closed keeps its composer, not the bar.
     await expect(page.locator(".chat-resume")).toHaveCount(0);
-    await expect(page.locator(".composer .chat-pagepick-go")).toHaveText("page: none ▾");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
 
     await setBackground(page, CAPPED, { running: 1, waiting: 0, noTab: true });
     await expect(page.locator(".chat-notab")).toContainText("This run has no tab. 1 running in background. A result is read at its next turn.");
     await expect(page.locator(".chat-notab")).toContainText("A message sent here starts its next turn, with no page.");
     // The banner says; the chip acts. "Bring it here" is gone.
     await expect(page.locator(".chat-notab button")).toHaveCount(0);
-    await page.locator(".composer .chat-pagepick-go").click();
+    await page.locator(".chat-lede-sub .chat-pagepick-go").click();
     await expect(page.locator(".chat-dialog h2")).toHaveText("Pick a tab");
     await expect(page.locator(".chat-dialog .tp-pill-tab")).toBeVisible();
+    // Over the composer, not in its place: the bar stays under the backdrop.
+    await expect(page.locator(".composer")).toBeVisible();
     expect(errors).toEqual([]);
     await page.close();
 });
 
-test("a run whose tab closed, on the demo runtime (detachedResume), still says which page it was on and offers the composer and its chip, not the bar", async () => {
+test("the attach form offers the tab picked last time when it opens again, and so does the start page", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
+    const pill = page.locator(".chat-dialog .tp-pill-tab");
+    await page.locator(".chat-lede-sub .chat-pagepick-go").click();
+    await expect(pill).toContainText("The front page");
+    await pill.click();
+    await page.locator(".tp-pop .tp-title", { hasText: "Your cart" }).click();
+    await expect(pill).toContainText("Your cart");
+    await page.locator(".chat-dialog-actions .btn", { hasText: "Cancel" }).click();
+    await expect(page.locator(".chat-dialog")).toHaveCount(0);
+
+    await page.reload();
+    await page.locator(".chat-lede-sub .chat-pagepick-go").click();
+    await expect(pill, "the pick outlives the dialog and a reload").toContainText("Your cart");
+    await page.locator(".chat-dialog-actions .btn", { hasText: "Cancel" }).click();
+    await page.goto(page.url().replace(/#.*$/, "#/"));
+    await expect(page.getByRole("button", { name: /^Where it runs/ }), "one memory per runtime, shared with the start page").toContainText("Your cart");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a run whose tab closed, on the demo runtime (detachedResume), draws no old host and offers the composer and its chip, not the bar", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CAPPED)}`);
     // The twin of the closed-tab rows pinned to `beforeDetachedResume`: what the default runtime draws on the same state.
-    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveText("flights.example");
+    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveCount(0);
     await expect(page.locator(".chat-peek")).toHaveCount(0);
     await expect(page.locator(".chat-resume")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Resume on a page" })).toHaveCount(0);
     await expect(page.locator(".composer")).toBeVisible();
-    await expect(page.locator(".composer .chat-pagepick-go")).toHaveText("page: none ▾");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
     // One way forward, not two (the pinned row's rule): a send resumes it with no tab, so Continue is not offered.
     await expect(page.locator(".continue-wrap")).toHaveCount(0);
     expect(errors).toEqual([]);
@@ -4026,19 +4458,53 @@ test("the first send to a run whose tab closed resumes it with no tab; a refused
     await expect.poll(sent).toEqual(["session.resume", "session.resume", "session.send"]);
     await expect(box).toHaveValue("");
     await expect(page.locator(".chat-notab")).toContainText("This run has no tab.");
-    await expect(page.locator(".composer .chat-pagepick-go")).toHaveText("page: none ▾");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
     expect(errors).toEqual([]);
     await page.close();
 });
 
 test("the page chip waits for a running turn to end, and reads the tab's title on a run with a tab", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
-    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "running" }), CAPPED);
-    await expect(page.locator(".composer .chat-pagepick-wait")).toHaveText("page: none · picking a tab waits for the turn to end");
-    await expect(page.locator(".composer .chat-pagepick-go")).toHaveCount(0);
+    // A run with no page at all: nothing to show as a read-only chip, so the header says picking waits. (With a page, a busy run shows the chip.)
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "running", page: undefined }), CAPPED);
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-wait")).toHaveText("page: none · picking a tab waits for the turn to end");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveCount(0);
     await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search", tabId: 9 } }), CAPPED);
-    await expect(page.locator(".composer .chat-pagepick")).toHaveText("Fare search");
-    await expect(page.locator(".composer button.chat-pagepick")).toHaveCount(0);
+    // The demo runtime says `detachTab`, so a run with a tab opens the picker, whose "No tab" row detaches it.
+    await expect(page.locator(".chat-lede-sub .chat-pagepick")).toHaveText("Fare search ▾");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a running run that has its page shows the read-only chip and no pick, and a click on the chip brings the tab forward and opens no picker", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "running", page: { url: "https://fares.example/search", title: "Fare search", tabId: 41 } }), CAPPED);
+    const chip = page.locator(".chat-lede-sub .chat-page");
+    await expect(chip).toBeVisible();
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveCount(0);
+    await expect(page.locator(".chat-pagepick-go")).toHaveCount(0);
+    await chip.click();
+    // The click is handled (it asked the runtime to bring the tab forward), and no tab can be picked while the turn runs.
+    await expect.poll(() => commands(page)).toContainEqual({ type: "tab.focus", runtime: "laptop", tabId: 41 });
+    await expect(page.getByRole("heading", { name: "Pick a tab" })).toHaveCount(0);
+    await expect(page.locator(".chat-dialog")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the attach form on a run with a tab says what a detach keeps once No tab is chosen, and what a move keeps before", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search", tabId: 9 } }), CAPPED);
+    await page.locator(".chat-lede-sub .chat-pagepick").click();
+    await expect(page.locator(".chat-dialog h2")).toHaveText("Pick a tab");
+    const info = page.locator(".chat-dialog-title .appr-info"), lost = page.locator('[data-field="lost"]');
+    await info.click();
+    await expect(lost, "a move to another tab: the resume text").toContainText("approval grants");
+    await page.locator(".chat-dialog .tp-pill-tab").click();
+    await page.getByRole("option", { name: /^No tab/ }).click();
+    // Leaving the tab is not moving to another: the tab keeps its page and its approvals, and the run takes its own things.
+    await expect(lost).toContainText("The tab it leaves keeps its page and the approvals given in it");
+    await expect(lost).not.toContainText("on the page you pick");
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -4050,6 +4516,122 @@ test("a device without the grant to resume gets no page picker and no Bring it h
     await expect(page.locator(".chat-notab")).toHaveText("This run has no tab.");
     await expect(page.locator(".chat-pagepick-go")).toHaveCount(0);
     await expect(page.locator(".chat-notab button")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the header's one device and its page pick ---
+
+const knowOnly = (page, ids) => page.evaluate((keep) => { for (const id of ["laptop", "lab-box", "desk-pc", "old-mac"]) if (!keep.includes(id)) globalThis.__chatFake.removeRuntime(id); }, ids);
+const whereOf = (page) => page.locator(".chat-lede-sub, .chat-head-sub").first();
+
+test("the device's name is in the sub-line only when two runtimes are known, and an offline second one keeps it", async () => {
+    for (const [name, viewport, sub] of [["wide: the transcript's first line", DESKTOP, ".chat-lede-sub"], ["compact: the header", SPLIT, ".chat-head-sub"]]) {
+        // CAPPED has a page, so the sub-line exists at one runtime too (the page is what it says then).
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CAPPED)}`);
+        await expect(page.locator(sub), `${name}: four runtimes`).toContainText("Work laptop");
+        await knowOnly(page, ["laptop"]);
+        await expect(page.locator(sub), `${name}: one runtime hides the name`).not.toContainText("Work laptop");
+        await expect(page.locator(sub + " .chat-pagepick"), "and keeps the page pick (the tab closed: no old host)").toHaveText("page: none ▾");
+        await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", { online: true }));
+        expect(errors).toEqual([]);
+        await page.close();
+        // Two known: shown; the second going offline keeps it.
+        const two = await open(viewport, `#/s/${encodeURIComponent(CAPPED)}`);
+        await knowOnly(two.page, ["laptop", "desk-pc"]);
+        await expect(two.page.locator(sub), `${name}: two runtimes show it`).toContainText("Work laptop");
+        await two.page.evaluate(() => globalThis.__chatFake.setRuntime("desk-pc", { online: false }));
+        await expect(two.page.locator(sub), `${name}: the second going offline keeps it`).toContainText("Work laptop");
+        await two.page.evaluate(() => globalThis.__chatFake.setRuntime("desk-pc", { online: true }));
+        await expect(two.page.locator(sub)).toContainText("Work laptop");
+        expect(two.errors).toEqual([]);
+        await two.page.close();
+    }
+});
+
+test("with one runtime and no page the sub-line is not drawn at all, at compact and at wide", async () => {
+    for (const [viewport, sub] of [[SPLIT, ".chat-head-sub"], [DESKTOP, ".chat-lede-sub"]]) {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`);
+        await knowOnly(page, ["laptop"]);
+        // A chat has no page. The head draws no empty line; the transcript's first line keeps only the model, with no leading dot.
+        if (sub === ".chat-head-sub") await expect(page.locator(sub)).toHaveCount(0);
+        else expect((await page.locator(".chat-lede-sub").innerText()).trim().startsWith("·")).toBe(false);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("the composer draws no page pick in any state; the header draws it, and a busy run with no tab says picking waits", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CAPPED)}`);
+    const composerPick = page.locator(".composer .chat-pagepick");
+    // Idle, no tab: the pick is in the header.
+    await expect(page.locator(".composer")).toBeVisible();
+    await expect(composerPick).toHaveCount(0);
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
+    // Busy, no tab: the header says picking waits, with no chip of the old page and no pick.
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "running" }), CAPPED);
+    await expect(page.locator(".chat-lede-sub .chat-page")).toHaveCount(0);
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-wait")).toHaveText("page: none · picking a tab waits for the turn to end");
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveCount(0);
+    await expect(composerPick).toHaveCount(0);
+    // On a tab, between turns: still none in the composer, a pick in the header.
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search", tabId: 9 } }), CAPPED);
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("Fare search ▾");
+    await expect(composerPick).toHaveCount(0);
+    // This device may not resume: no pick anywhere, the chip stays.
+    await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", { grants: [{ scope: "view" }] }));
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveCount(0);
+    await expect(composerPick).toHaveCount(0);
+    await expect(page.locator(".chat-lede-sub .chat-page")).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+for (const [name, viewport, touch] of [["compact 460px", { width: 460, height: 900 }, false], ["phone 390px", PHONE, true]]) {
+    test(`${name}, two runtimes and the pick showing: no dot of the sub-line is left at the end of a line`, async () => {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CAPPED)}`, null, touch);
+        // A tab with a long title: with the one page element, "device · page: none ▾" fits one line, so the title is what makes the line wrap.
+        await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search results for the cheapest flights from Lisbon to Reykjavik", tabId: 9 } }), CAPPED);
+        await expect(page.locator(".chat-head-sub .chat-pagepick-go")).toContainText("Fare search results");
+        // MEASURED: everything after each dot, up to the end of its part, lies on the dot's own line, so no wrap falls between a dot
+        // and the text it leads. (The part's own top would not do: a part split across lines starts on the dot's line too.)
+        const rows = await page.evaluate(() => [...document.querySelectorAll(".chat-head-sub .chat-where-sep")].map((sep) => {
+            const range = document.createRange();
+            range.setStartAfter(sep);
+            range.setEndAfter(sep.parentElement.lastChild);
+            return { sepTop: Math.round(sep.getBoundingClientRect().top), textTops: [...new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)))] };
+        }));
+        expect(rows.length, "device and pick: one dot").toBe(1);
+        // Within half a line (a button's box sits a couple of pixels above its text); a wrap moves the text a whole line (~18px).
+        for (const r of rows) { for (const t of r.textTops) expect(Math.abs(t - r.sepTop), JSON.stringify(rows)).toBeLessThan(8); }
+        // And the line does wrap at this width, so the row means something: the parts are not all on one line.
+        const tops = await page.evaluate(() => [...new Set([...document.querySelectorAll(".chat-head-sub .chat-where-part")].map((p) => Math.round(p.getBoundingClientRect().top)))]);
+        expect(tops.length, "the sub-line wrapped").toBeGreaterThan(1);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("compact 460px: the sub-line shows exactly one page element, the pick with no old host for a run whose tab closed, and the pick with the title for a live tab", async () => {
+    const { page, errors } = await open({ width: 460, height: 900 }, `#/s/${encodeURIComponent(CAPPED)}`);
+    const one = page.locator(".chat-head-sub .chat-page, .chat-head-sub .chat-pagepick");
+    // CAPPED's tab closed: its summary still holds the url, with no tabId.
+    await expect(one).toHaveCount(1);
+    await expect(one).toHaveText("page: none ▾");
+    expect(await page.locator(".chat-head-sub").innerText()).not.toContain("flights.example");
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search", tabId: 9 } }), CAPPED);
+    await expect(one).toHaveCount(1);
+    await expect(one).toHaveText("Fare search ▾");
+    expect(await page.locator(".chat-head-sub").innerText()).not.toContain("fares.example");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("compact: the header's page pick opens the attach form, and the composer holds none", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CAPPED)}`);
+    await expect(page.locator(".composer .chat-pagepick")).toHaveCount(0);
+    await page.locator(".chat-head-sub .chat-pagepick-go").click();
+    await expect(page.locator(".chat-dialog h2")).toHaveText("Pick a tab");
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -4076,35 +4658,242 @@ test("a run that still has its tab keeps the composer and shows no banner", asyn
 
 test("files panel, desktop: closed until opened, a folder lists on opening, and the open state survives a reload", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
-    const button = page.locator(".chat-files-btn");
-    await expect(button).toBeVisible();
-    await expect(button).toHaveAttribute("aria-label", /^\d+ files$/);
+    await expect(page.locator(".chat-files-btn"), "no standalone Files button in the header").toHaveCount(0);
+    await expect(await openFilesMenu(page)).toHaveAccessibleName(/^Files — \d+ files$/);
     await expect(page.locator(".fp")).toHaveCount(0);
-    await button.click();
+    await page.getByRole("menuitem", { name: /^Files/ }).click();
     await expect(page.locator(".fp")).toBeVisible();
     await page.locator(".fp-row", { hasText: "attached" }).first().click();
-    await page.locator(".fp-row", { hasText: "3fa91c2" }).click();
-    await expect(page.locator(".fp-row", { hasText: "report.pdf" })).toBeVisible();
-    await page.locator(".fp-row", { hasText: "c41d7a0" }).click();
+    // Each handle folder holds one file, so it is drawn as that file with its handle after the name (`only`), and opening attached/ lists nothing more.
+    await expect(page.locator(".fp-row", { hasText: "report.pdf" }).first().locator(".fp-handle")).toHaveText("3fa91c2");
     await expect(page.locator(".fp-row", { hasText: "keys.env" }).locator(".fp-hidden")).toBeVisible();
-    await page.locator(".fp-row", { hasText: "9b20e11" }).click();
+    await expect(page.locator(".fp-row", { hasText: "keys.env" }).locator(".fp-handle")).toHaveText("c41d7a0");
     await expect(page.locator(".fp-row", { hasText: "quarterly report.txt" }).locator(".fp-sees")).toBeVisible();
     await expect(page.locator(".fp-ro"), "only attached/ itself differs from the writable root; nothing under it says so again").toHaveCount(1);
     await expect(page.locator(".fp-row", { hasText: "attached" }).first().locator(".fp-ro")).toHaveCount(1);
     const listed = (await page.evaluate(() => globalThis.__chatFake.commands)).filter((c) => c.type === "files.list" && c.limit !== 1).map((c) => c.path);
-    expect(listed).toEqual(["", "attached", "attached/3fa91c2", "attached/c41d7a0", "attached/9b20e11"]);
+    expect(listed).toEqual(["", "attached"]);
     await page.reload();
     await page.locator(".chat").waitFor();
     await expect(page.locator(".fp")).toBeVisible();
-    await page.locator(".fp-close").click();
+    // The dock's tab bar is the panel's header now: its close is the tab's own ✕, which arrives with the pointer.
+    await page.getByRole("tab", { name: "Files" }).hover();
+    await page.getByRole("button", { name: "Close Files" }).click();
     await expect(page.locator(".fp")).toHaveCount(0);
+    // The menu's row is a toggle: a pick opens the panel, and a second pick closes it.
+    await openFilesPanel(page);
+    await expect(page.locator(".fp")).toBeVisible();
+    await openFilesPanel(page);
+    await expect(page.locator(".fp"), "the Files row closes an open panel").toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the Files row is in the session's ⋮ menu exactly when the runtime lists files, in every header, and there is no Files button", async () => {
+    const SPLIT_W = { width: 460, height: 900 };
+    // the corner ⋮ of the wide calm page, the wide header band (calm off) and the compact window's header
+    for (const [label, viewport, prefs] of [["wide calm corner", DESKTOP, null], ["wide header", DESKTOP, { "view.calm": false }], ["compact header", SPLIT_W, null]]) {
+        for (const listed of [true, false]) {
+            const { page, errors } = await open(viewport, "", prefs);
+            await page.evaluate((l) => { globalThis.__chatFake.filesListed = l; }, listed);
+            await page.evaluate((h) => { location.hash = h; }, `#/s/${encodeURIComponent(CHAT)}`);
+            await page.locator(".chat-transcript").waitFor();
+            const row = await openFilesMenu(page);
+            await expect(row, `${label}, files ${listed ? "listed" : "not listed"}`).toHaveCount(listed ? 1 : 0);
+            await expect(page.locator(".chat-files-btn"), `${label}: no standalone button`).toHaveCount(0);
+            await expect(page.locator(".chat-head, .chat-more-corner").getByRole("button", { name: /files/i }), `${label}: nothing in the header is named Files`).toHaveCount(0);
+            if (listed) {
+                await expect(page.locator(".fp")).toHaveCount(0);
+                await row.click();
+                await expect(page.locator(".fp"), `${label}: the row opens the panel`).toBeVisible();
+                await expect(page.getByRole("menu", { name: "Session options" })).toHaveCount(0);
+            }
+            expect(errors).toEqual([]);
+            await page.close();
+        }
+    }
+});
+
+test("the session header is short: a desktop window's header is at most 50px, and a phone's bar keeps its height", async () => {
+    for (const [label, viewport, prefs, touch] of [["wide header", DESKTOP, { "view.calm": false }, false], ["compact header", { width: 460, height: 900 }, null, false]]) {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`, prefs, touch);
+        await page.locator(".chat-head").waitFor();
+        const h = await page.locator(".chat-head").evaluate((el) => el.getBoundingClientRect().height);
+        expect(h, `${label}: header is ${h}px tall (was ~61px with 10px above and below the title block)`).toBeLessThanOrEqual(50);
+        // never below what a 36px icon button needs
+        expect(h, `${label}: ${h}px`).toBeGreaterThanOrEqual(40);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, null, true);
+    await page.locator(".chat-head").waitFor();
+    const h = await page.locator(".chat-head").evaluate((el) => el.getBoundingClientRect().height);
+    expect(h, `phone: the bar is ${h}px (out of scope for the trim)`).toBeGreaterThanOrEqual(70);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the session header's two lines of text start at the same left edge: phone, compact and wide", async () => {
+    for (const [label, viewport, prefs, touch] of [["phone", PHONE, null, true], ["compact", { width: 460, height: 900 }, null, false], ["wide", DESKTOP, { "view.calm": false }, false]]) {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`, prefs, touch);
+        await page.locator(".chat-head .chat-head-sub").waitFor();
+        // the TEXT's left edge, not its box's: the phone's first line is a button with padding of its own
+        const [first, second] = await page.locator(".chat-head .chat-head-title").evaluate((el) => {
+            const left = (root) => {
+                const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, (n) => n.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP);
+                const range = document.createRange();
+                range.selectNodeContents(walk.nextNode());
+                return range.getBoundingClientRect().left;
+            };
+            return [left(el), left(el.querySelector(".chat-head-sub"))];
+        });
+        expect(Math.abs(first - second), `${label}: the first line starts at ${first}px, the line under it at ${second}px`).toBeLessThan(0.5);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("the time under a short message of yours is one line, below the bubble and inside the page: desktop and phone", async () => {
+    for (const [label, viewport, touch] of [["desktop", DESKTOP, false], ["compact", { width: 460, height: 900 }, false], ["phone", PHONE, true]]) {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`, null, touch);
+        await page.evaluate((key) => {
+            const f = globalThis.__chatFake, q = f.held.get(key).log[0].event;
+            f.emit(key, { ...q, id: "short-1", ts: Date.now(), session: { ...q.session, turn: 1 }, request: { ...q.request, messages: [{ role: "user", content: "Ok?" }] } });
+        }, CHAT);
+        const bubble = page.locator(".msg.user", { hasText: "Ok?" });
+        await bubble.locator(".mrow .time").waitFor();
+        const m = await bubble.evaluate((el) => {
+            const range = document.createRange();
+            range.selectNodeContents(el.querySelector(".mrow .time"));
+            const t = range.getBoundingClientRect(), lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+            return { lines: lines.size, timeTop: t.top, timeLeft: t.left, bubbleBottom: el.getBoundingClientRect().bottom };
+        });
+        expect(m.lines, `${label}: ${JSON.stringify(m)}`).toBe(1);
+        expect(m.timeTop, `${label}: the time starts under the bubble`).toBeGreaterThanOrEqual(m.bubbleBottom);
+        expect(m.timeLeft, `${label}: the time is inside the page`).toBeGreaterThanOrEqual(0);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("files panel, grid: every tile's icon box is the same height and every name the same distance from its tile's top, whatever its thumbnail state", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    const f = (name, n, o = {}) => ({ name, size: 20000 + n * 777, mtimeMs: 1795100000000 + n * 1000, ...o });
+    // One folder holding a tile in each state: drawn (png, jpeg, webp), never asked (svg, txt, csv), refused, failed,
+    // masked, hidden, and a folder.
+    const children = [
+        f("plot.png", 0), f("photo.jpg", 1), f("icon.webp", 2), f("logo.svg", 3), f("notes.txt", 4), f("data.csv", 5),
+        f("secret.png", 6, { thumb: "refuse" }), f("broken.png", 7, { thumb: "error" }), f("[REDACTED:key].png", 8),
+        f("hidden.png", 9, { hidden: true }), { name: "plots", children: [] },
+    ];
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, [{ name: "agent", children }]]);
+    await openFilesPanel(page);
+    await page.getByRole("radio", { name: "Grid view" }).click();
+    await page.locator(".fp-tile", { hasText: "agent" }).first().click();
+    await expect(page.locator('.fp-tile[data-thumb="drawn"]')).toHaveCount(3);
+    const asked = async () => (await page.evaluate(() => globalThis.__chatFake.commands)).filter((c) => c.type === "files.thumbnail").length;
+    await expect.poll(asked).toBe(5);
+    const tiles = await page.locator(".fp-tile").evaluateAll((ts) => ts.map((t) => {
+        const r = t.getBoundingClientRect(), box = t.querySelector(".fp-tile-icon").getBoundingClientRect(), name = t.querySelector(".fp-name");
+        return { name: name.textContent, thumb: t.dataset.thumb, box: Math.round(box.height), nameTop: Math.round(name.getBoundingClientRect().top - r.top) };
+    }));
+    expect(tiles.map((t) => t.name).sort()).toEqual([...children.map((c) => c.name)].sort());
+    for (const t of tiles) expect(t, `${t.name} (${t.thumb})`).toMatchObject({ box: tiles[0].box, nameTop: tiles[0].nameTop });
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the files panel's views and path bar: a tree, a list or a grid of one folder, and a bar that only navigates ---
+
+test("files panel views: the list sorts with folders first and says so in aria-sort, the grid draws kind icons, and the view survives a reload", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    await openFilesPanel(page);
+    await expect(page.getByRole("radio", { name: "Tree view" })).toHaveAttribute("aria-checked", "true");
+    await page.getByRole("radio", { name: "List view" }).click();
+    await expect(page.locator(".fp-list")).toBeVisible();
+    const name = page.locator(".fp-th-name");
+    await expect(name).toHaveAttribute("aria-sort", "ascending");
+    await page.locator(".fp-lrow", { hasText: "agent" }).first().click();
+    await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
+    await page.locator(".fp-sort", { hasText: "Size" }).click();
+    await expect(page.locator(".fp-th-size")).toHaveAttribute("aria-sort", "ascending");
+    await page.locator(".fp-sort", { hasText: "Size" }).click();
+    await expect(page.locator(".fp-th-size")).toHaveAttribute("aria-sort", "descending");
+    await expect(page.locator(".fp-lrow").first().locator(".fp-name")).toHaveText(/./);
+    await page.getByRole("radio", { name: "Grid view" }).click();
+    await expect(page.locator(".fp-tile .fp-kind-icon").first()).toBeVisible();
+    await expect(page.locator(".fp-tile", { hasText: "out.json" }).locator(".fp-kind-code")).toHaveCount(1);
+    await page.getByRole("button", { name: "Up to the parent folder" }).click();
+    await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("Files");
+    await page.reload();
+    await page.locator(".chat").waitFor();
+    await expect(page.getByRole("radio", { name: "Grid view" })).toHaveAttribute("aria-checked", "true");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel path bar: completes by prefix from the keyboard, says in words that a path does not exist, Escape cancels, and the tree expands to the path", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    await openFilesPanel(page);
+    const input = page.getByRole("combobox", { name: "Path" });
+    await page.locator(".fp-path").click({ position: { x: 150, y: 5 } });
+    await expect(input).toBeFocused();
+    await input.fill("AT");
+    await expect(page.getByRole("option", { name: /attached/ })).toBeVisible();
+    await input.press("Tab");
+    await expect(input).toHaveValue("attached/");
+    await input.fill("nope");
+    await input.press("Enter");
+    await expect(page.getByRole("alert").filter({ hasText: "No such folder: nope" })).toBeVisible();
+    await input.press("Escape");
+    await expect(input).toHaveCount(0);
+    await page.locator(".fp-path-edit").click();
+    await page.getByRole("combobox", { name: "Path" }).fill("../x");
+    await page.getByRole("combobox", { name: "Path" }).press("Enter");
+    await expect(page.getByRole("alert").filter({ hasText: "No such folder" })).toBeVisible();
+    await page.getByRole("combobox", { name: "Path" }).fill("agent");
+    await page.getByRole("combobox", { name: "Path" }).press("Enter");
+    await expect(page.locator(".fp-row", { hasText: "agent" }).first()).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the dock remembers where each panel was put, and its size ---
+
+test("files panel is a dock panel: moved to the left edge and resized, it is there at that width after a reload and after closing and reopening it", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    await openFilesPanel(page);
+    await expect(page.locator(".chat-dock-right .fp")).toBeVisible();
+    await page.getByRole("button", { name: "Files options" }).click();
+    await page.getByRole("menuitemradio", { name: "Dock to the left" }).click();
+    const left = page.locator(".chat-dock-left");
+    await expect(left.locator(".fp")).toBeVisible();
+    const w0 = (await left.boundingBox()).width;
+    const edge = await left.locator(".dock-edge").boundingBox();
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(edge.x + edge.width / 2 + 60, edge.y + 200, { steps: 4 });
+    await page.mouse.up();
+    const w1 = (await left.boundingBox()).width;
+    expect(Math.round(w1 - w0)).toBe(60);
+    await page.reload();
+    await page.locator(".chat").waitFor();
+    await expect(page.locator(".chat-dock-left .fp")).toBeVisible();
+    expect(Math.abs((await page.locator(".chat-dock-left").boundingBox()).width - w1)).toBeLessThanOrEqual(1);
+    await page.getByRole("tab", { name: "Files" }).hover();
+    await page.getByRole("button", { name: "Close Files" }).click();
+    await expect(page.locator(".fp")).toHaveCount(0);
+    await openFilesPanel(page);
+    await expect(page.locator(".chat-dock-left .fp")).toBeVisible();
+    expect(Math.abs((await page.locator(".chat-dock-left").boundingBox()).width - w1)).toBeLessThanOrEqual(1);
     expect(errors).toEqual([]);
     await page.close();
 });
 
 test("files panel menu: Hide marks the row at once, Show asks first and then clears it, and a default-hidden file is shown by a show rule", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
-    await page.locator(".chat-files-btn").click();
+    await openFilesPanel(page);
     await page.locator(".fp-row", { hasText: "agent" }).first().click();
     const out = page.locator(".fp-row-wrap", { hasText: "out.json" });
     await out.hover();
@@ -4121,7 +4910,6 @@ test("files panel menu: Hide marks the row at once, Show asks first and then cle
     await expect(page.locator(".chat-dialog")).toHaveCount(0);
     await expect(out.locator(".fp-hidden")).toHaveCount(0);
     await page.locator(".fp-row", { hasText: "attached" }).first().click();
-    await page.locator(".fp-row", { hasText: "c41d7a0" }).click();
     const keys = page.locator(".fp-row-wrap", { hasText: "keys.env" });
     await keys.hover();
     await keys.locator(".fp-more-btn").click();
@@ -4139,13 +4927,1769 @@ test("files panel menu: Hide marks the row at once, Show asks first and then cle
     await page.close();
 });
 
-test("files panel, phone width: the header holds the button and does not overflow, and the panel opens over the chat", async () => {
+test("files panel, phone width: the header holds no Files button, does not overflow, and the panel opens over the chat from the menu", async () => {
     const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`);
-    await expect(page.locator(".chat-files-btn")).toBeVisible();
+    await expect(page.locator(".chat-files-btn")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-    await page.locator(".chat-files-btn").click();
-    await expect(page.locator(".fp.narrow")).toBeVisible();
+    await openFilesPanel(page);
+    // A dock panel at phone width is the dock's one full-screen region, with its tab and the tab's ✕.
+    await expect(page.locator(".chat-dock.full .fp")).toBeVisible();
+    await expect(page.locator(".chat-dock.full").getByRole("tab", { name: "Files" })).toBeVisible();
+    await expect(page.locator(".chat-dock.full .dock-tab-x")).toHaveAccessibleName("Close Files");
+    await expect(page.locator(".chat-dock.full .dock-tab-x")).toHaveRole("button");
+    await expect(page.locator(".chat-dock.full .dock-tab-x")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- narrow width (a desktop browser's split view, ~460px): header buttons are round, a full-screen panel closes with a button, a submenu does not move the page ---
+
+const SPLIT = { width: 460, height: 900 };
+test("files panel at full screen: the ⋮ is a Close button, reachable by Tab and Enter, and widening the window brings the ⋮ menu back", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`);
+    await openFilesPanel(page);
+    const dock = page.locator(".chat-dock.full");
+    await expect(dock.locator(".fp")).toBeVisible();
+    const close = dock.locator(".dock-menu").getByRole("button", { name: "Close Files", exact: true });
+    await expect(close).toBeVisible();
+    await expect(close).not.toHaveAttribute("title");
+    await expect(dock.getByRole("button", { name: "Files options" })).toHaveCount(0);
+    // Tab from the panel's own tab reaches it, and Enter on it closes the panel.
+    await dock.getByRole("tab", { name: "Files" }).focus();
+    let reached = false;
+    for (let i = 0; i < 30 && !reached; i++) {
+        await page.keyboard.press("Tab");
+        reached = await page.evaluate(() => document.activeElement?.closest(".dock-menu") != null && document.activeElement?.getAttribute("aria-label") === "Close Files");
+    }
+    expect(reached, "Tab never reached the panel's Close").toBe(true);
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".fp")).toHaveCount(0);
+    // A click closes it too, and out of full screen the ⋮ is back.
+    await openFilesPanel(page);
+    await expect(close).toBeVisible();
+    await close.click();
+    await expect(page.locator(".fp")).toHaveCount(0);
+    await openFilesPanel(page);
+    await expect(dock.locator(".fp")).toBeVisible();
+    await page.setViewportSize(DESKTOP);
+    await expect(page.locator(".chat-dock.full")).toHaveCount(0);
+    await expect(page.locator(".dock-menu").getByRole("button", { name: "Close Files", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Files options" })).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel at desktop width: the ⋮ menu opens fully inside the window", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    await openFilesPanel(page);
+    await page.getByRole("button", { name: "Files options" }).click();
+    const menu = page.getByRole("menu", { name: "Files options" });
+    await expect(menu).toBeVisible();
+    const r = await menu.evaluate((el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: innerWidth, h: innerHeight }; });
+    expect(r.l, JSON.stringify(r)).toBeGreaterThanOrEqual(0);
+    expect(r.t, JSON.stringify(r)).toBeGreaterThanOrEqual(0);
+    expect(r.r, JSON.stringify(r)).toBeLessThanOrEqual(r.w);
+    expect(r.b, JSON.stringify(r)).toBeLessThanOrEqual(r.h);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the full-screen sessions list: opening a gear submenu leaves the page where it was", async () => {
+    // A touch screen at a split view's width: the sheet menus are the phone's, so this is the slide-over's test.
+    const { page, errors } = await open(SPLIT, "", null, true);
+    await page.locator(".chat-list").waitFor();
+    // What the page looks like: the list and its head and first row where they are, and nothing in the document scrolled.
+    const layout = () => page.evaluate(() => {
+        const box = (sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r && [r.x, r.y, r.width, r.height].map(Math.round); };
+        const scrolled = [...document.querySelectorAll("*")].filter((e) => e.scrollTop || e.scrollLeft).map((e) => `${e.tagName}.${e.className}`);
+        return { list: box(".chat-list"), head: box(".chat-list .head"), row: box(".chat-list .chat-row"), scrolled,
+            doc: [document.scrollingElement.scrollTop, document.scrollingElement.scrollLeft, window.scrollX, window.scrollY] };
+    });
+    // The rows glide in when the list first draws: measure when no animation is left running.
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished)));
+    const before = await layout();
+    expect(before.scrolled).toEqual([]);
+    await page.locator(".chat-gear-btn").first().click();
+    await expect(page.locator(".chat-gear-menu")).toBeVisible();
+    await page.getByRole("menuitem", { name: /^Theme for this page/ }).click();
+    const sub = page.getByRole("group", { name: "Theme for this page" });
+    await expect(sub).toBeVisible();
+    await expect(sub.locator(".chat-menu-sub").first()).toBeFocused();
+    const after = await layout();
+    expect(after).toEqual(before);
+    const r = await sub.evaluate((el) => { const b = el.closest(".chat-menu").getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: innerWidth, h: innerHeight }; });
+    expect(r.l).toBeGreaterThanOrEqual(0); expect(r.t).toBeGreaterThanOrEqual(0);
+    expect(r.r).toBeLessThanOrEqual(r.w); expect(r.b).toBeLessThanOrEqual(r.h);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the three layouts: a narrow window with a mouse is COMPACT (desktop header, popover menus), with a finger it is the PHONE ---
+
+test("compact (460px, mouse): the header keeps the desktop order and a gear submenu is a popover inside the window", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`);
+    await expect(page.locator(".chat")).toHaveClass(/\bcompact\b/);
+    await expect(page.locator(".chat")).not.toHaveClass(/\bphone\b/);
+    // The header reads title, then the sub-line, then the model at the RIGHT: the model is not the title slot.
+    const head = await page.evaluate(() => {
+        const box = (sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r && { l: r.left, r: r.right }; };
+        return { title: box(".chat-head-title > b"), model: box(".chat-head-model"), inTitle: !!document.querySelector(".chat-head-title .chat-head-model") };
+    });
+    expect(head.inTitle).toBe(false);
+    expect(head.title, "the title is drawn").toBeTruthy();
+    expect(head.model.l, JSON.stringify(head)).toBeGreaterThanOrEqual(head.title.r);
+    // A submenu opens BESIDE the gear's sheet as a second menu (role menu), not as a page that replaces it.
+    await page.locator(".chat-sheet-back").click();
+    await page.locator(".chat-gear-btn").first().click();
+    await page.getByRole("menuitem", { name: /^Theme for this page/ }).click();
+    const fly = page.getByRole("menu", { name: "Theme for this page" });
+    await expect(fly).toBeVisible();
+    await expect(page.getByRole("group", { name: "Theme for this page" })).toHaveCount(0);
+    const r = await fly.evaluate((el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: innerWidth, h: innerHeight }; });
+    expect(r.l, JSON.stringify(r)).toBeGreaterThanOrEqual(0); expect(r.t, JSON.stringify(r)).toBeGreaterThanOrEqual(0);
+    expect(r.r, JSON.stringify(r)).toBeLessThanOrEqual(r.w); expect(r.b, JSON.stringify(r)).toBeLessThanOrEqual(r.h);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("phone (390px, touch): the model leads the header and a gear submenu slides over the sheet, as before @mobile", async () => {
+    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, null, true);
+    await expect(page.locator(".chat")).toHaveClass(/\bphone\b/);
+    await expect(page.locator(".chat")).not.toHaveClass(/\bcompact\b/);
+    await expect(page.locator(".chat-head-title .chat-head-model")).toBeVisible();
+    await expect(page.locator(".chat-head-title > b")).toHaveCount(0);
+    await page.getByRole("button", { name: "Back to sessions" }).click();
+    await page.locator(".chat-gear-btn").first().click();
+    await page.getByRole("menuitem", { name: /^Theme for this page/ }).click();
+    await expect(page.getByRole("group", { name: "Theme for this page" })).toBeVisible();
+    await expect(page.getByRole("menu", { name: "Theme for this page" })).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the layout follows a live change of the window and of the primary pointer, with no reload", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    const cls = () => page.locator(".chat").getAttribute("class");
+    await expect(page.locator(".chat")).not.toHaveClass(/\b(narrow|compact|phone)\b/);
+    await page.evaluate(() => { window.__same = document.querySelector(".chat"); });
+    await page.setViewportSize(SPLIT);
+    await expect(page.locator(".chat")).toHaveClass(/\bcompact\b/);
+    // The primary input turns to touch (a tablet docked or undocked): the same page becomes the phone's.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setEmitTouchEventsForMouse", { enabled: true, configuration: "mobile" });
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await expect(page.locator(".chat")).toHaveClass(/\bphone\b/);
+    await expect(page.locator(".chat")).not.toHaveClass(/\bcompact\b/);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await cdp.send("Emulation.setEmitTouchEventsForMouse", { enabled: false });
+    await expect(page.locator(".chat")).toHaveClass(/\bcompact\b/);
+    await page.setViewportSize(DESKTOP);
+    await expect.poll(cls).not.toMatch(/\b(narrow|compact|phone)\b/);
+    expect(await page.evaluate(() => window.__same === document.querySelector(".chat")), "the page did not reload or remount").toBe(true);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- compact: the back arrow opens the session list over the chat; it never navigates ---
+
+const drawerOf = (page) => page.getByRole("dialog", { name: "Sessions" });
+const arrowOf = (page) => page.locator(".chat-head .chat-sheet-back");
+
+test("compact: a session opened from Settings has an arrow that shows the sessions over it, and never lands on Settings", async () => {
+    // THE CAUSE: opening a session from Settings -> Runtimes -> Storage pushes `#/s/<key>` ON TOP of `#/settings/runtimes`, and the
+    // arrow called `history.back()` whenever the page itself had pushed that entry, which returns to the page BEFORE the session.
+    const { page, errors } = await open(SPLIT, "#/settings/runtimes");
+    await page.getByRole("button", { name: /^Open KV cache size at 32k/ }).click();
+    await expect(page).toHaveURL(/#\/s\/laptop%3A7b21d4e8$/);
+    const entries = await page.evaluate(() => history.length);
+    await arrowOf(page).click();
+    await expect(drawerOf(page)).toBeVisible();
+    await expect(page).toHaveURL(/#\/s\/laptop%3A7b21d4e8$/);
+    await expect(page.locator(".chat-sheet-title")).toHaveCount(0);
+    expect(await page.evaluate(() => history.length), "the arrow added no history entry").toBe(entries);
+    // The scrim closes it, and the session is still the page.
+    await page.mouse.click(SPLIT.width - 6, 300);
+    await expect(drawerOf(page)).toHaveCount(0);
+    await expect(page.locator(".chat-main")).toHaveAttribute("data-session", CHAT);
+    expect(await page.evaluate(() => location.hash)).toBe(`#/s/${encodeURIComponent(CHAT)}`);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("compact: the arrow is 'Show sessions', opens a drawer of min(320px, 85vw) with focus inside, and Escape returns focus to the arrow", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`);
+    const arrow = arrowOf(page);
+    await expect(arrow).toHaveAccessibleName("Show sessions");
+    await expect(arrow).toHaveAttribute("aria-expanded", "false");
+    const hash = await page.evaluate(() => location.hash), entries = await page.evaluate(() => history.length);
+    await arrow.click();
+    const drawer = drawerOf(page);
+    await expect(drawer).toBeVisible();
+    await expect(arrow).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => drawer.evaluate((el) => Math.round(el.getBoundingClientRect().width)), "the slide has finished").toBe(320);
+    // It slides in from the left over the chat; a scrim covers the rest of the window.
+    await expect.poll(() => drawer.evaluate((el) => Math.round(el.getBoundingClientRect().left)), "the slide has finished").toBe(0);
+    const geo = await page.evaluate(() => {
+        const d = document.querySelector(".chat-drawer").getBoundingClientRect(), sc = document.querySelector(".chat-scrim").getBoundingClientRect();
+        return { left: d.left, top: d.top, bottom: d.bottom, h: innerHeight, scrimW: sc.width, scrimH: sc.height, w: innerWidth };
+    });
+    expect(geo.left).toBe(0); expect(geo.top).toBe(0); expect(geo.bottom).toBe(geo.h);
+    expect(geo.scrimW).toBe(geo.w); expect(geo.scrimH).toBe(geo.h);
+    expect(await drawer.evaluate((el) => el.contains(document.activeElement)), "focus moved into the list").toBe(true);
+    // Tab stays in the list.
+    for (let i = 0; i < 40; i++) await page.keyboard.press("Tab");
+    expect(await drawer.evaluate((el) => el.contains(document.activeElement)), "Tab cycled inside the drawer").toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveCount(0);
+    await expect(arrow).toBeFocused();
+    expect(await page.evaluate(() => location.hash)).toBe(hash);
+    expect(await page.evaluate(() => history.length)).toBe(entries);
+    // The arrow again closes it: it is covered by the drawer, so the click is dispatched to it directly.
+    await arrow.click();
+    await expect(drawer).toBeVisible();
+    await arrow.dispatchEvent("click");
+    await expect(drawer).toHaveCount(0);
+    // A narrower window: 85vw wins over 320.
+    await page.setViewportSize({ width: 340, height: 700 });
+    await arrow.click();
+    await expect.poll(() => drawer.evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(Math.round(340 * 0.85));
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("compact: picking a session in the drawer opens it and closes the drawer, with no new history of the arrow's own", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`);
+    await arrowOf(page).click();
+    await expect(drawerOf(page)).toBeVisible();
+    await drawerOf(page).locator(`.chat-row[data-session="${WAITING}"]`).last().click();
+    await expect(drawerOf(page)).toHaveCount(0);
+    await expect(page.locator(".chat-main")).toHaveAttribute("data-session", WAITING);
+    await expect(page).toHaveURL(/#\/s\/laptop%3A3f9a0c21$/);
+    // The row of the session already open also closes it.
+    await arrowOf(page).click();
+    await drawerOf(page).locator(`.chat-row[data-session="${WAITING}"]`).last().click();
+    await expect(drawerOf(page)).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("compact, UPGRADE: a list the old code saved as hidden stays a closed drawer, opening it writes nothing, and widening shows the saved choice", async () => {
+    const { page, errors } = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`, { "view.list": false });
+    const saved = () => page.evaluate(() => localStorage.getItem("wml-chat:view.list"));
+    expect(await saved()).toBe("false");
+    await expect(drawerOf(page)).toHaveCount(0);
+    await arrowOf(page).click();
+    await expect(drawerOf(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawerOf(page)).toHaveCount(0);
+    expect(await saved(), "opening and closing the drawer never writes the list's saved state").toBe("false");
+    await page.setViewportSize(DESKTOP);
+    await expect(page.locator(".chat")).toHaveClass(/list-hidden/);
+    await expect(page.locator(".chat-rail")).toBeVisible();
+    // And a list saved as OPEN is a closed drawer too, then the list beside the chat when wide.
+    const other = await open(SPLIT, `#/s/${encodeURIComponent(CHAT)}`, { "view.list": true });
+    await expect(drawerOf(other.page)).toHaveCount(0);
+    await other.page.setViewportSize(DESKTOP);
+    await expect(other.page.locator(".chat")).not.toHaveClass(/list-hidden/);
+    await expect(other.page.locator(".chat-list")).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close(); await other.page.close();
+});
+
+test("compact, reduced motion: the drawer is in place at once, and nothing animates", async () => {
+    const ctx = await browser.newContext({ viewport: SPLIT, reducedMotion: "reduce" });
+    const page = await ctx.newPage();
+    await page.goto(server.url + `#/s/${encodeURIComponent(CHAT)}`);
+    await page.locator(".chat").waitFor();
+    await arrowOf(page).click();
+    const drawer = drawerOf(page);
+    await expect(drawer).toBeVisible();
+    const state = await drawer.evaluate((el) => ({ left: el.getBoundingClientRect().left, running: el.getAnimations({ subtree: false }).length, scrim: document.querySelector(".chat-scrim").getAnimations().length }));
+    expect(state).toEqual({ left: 0, running: 0, scrim: 0 });
+    await page.keyboard.press("Escape");
+    // Unmounted within two animation frames, the layer node and not only the dialog: the CSS already hides a closing
+    // layer under reduced motion, so the dialog's role goes at once even when the component keeps the layer mounted for
+    // the slide's DRAWER_MS (sessions-drawer.tsx). Counted in frames, not milliseconds, so a slow runner cannot redden it.
+    const stillThere = await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(!!document.querySelector(".chat-drawer-layer"))))));
+    expect(stillThere).toBe(false);
+    await expect(drawer).toHaveCount(0);
+    await ctx.close();
+});
+
+test("phone (touch): the arrow is still 'Back to sessions' and there is no drawer @mobile", async () => {
+    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, null, true);
+    await expect(page.getByRole("button", { name: "Back to sessions" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Show sessions" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Back to sessions" }).click();
+    await expect(page.locator(".chat-list")).toBeVisible();
+    await expect(drawerOf(page)).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- drafts: what was typed survives the renderer crashing ---
+
+test("what was typed, and a send still unanswered, come back after the tab's renderer crashes", async () => {
+    // A reload is the polite version; a renderer crash runs no unload handler and no pending write after it. One
+    // context for both pages, so the second sees the first one's storage, as a reopened tab does.
+    const ctx = await browser.newContext({ viewport: DESKTOP });
+    const at = server.url + `#s=${encodeURIComponent(CHAT)}`;
+    const crashed = async (page) => {
+        const cdp = await ctx.newCDPSession(page);
+        const gone = page.waitForEvent("crash");
+        cdp.send("Page.crash").catch(() => { /* the session dies with the renderer */ });
+        await gone;
+    };
+    const reopen = async () => {
+        const page = await ctx.newPage();
+        await page.goto(at);
+        await page.locator(".chat").waitFor();
+        return page;
+    };
+
+    // Typed, never sent.
+    const first = await reopen();
+    await first.locator(".composer .cinput").fill("half a thought before the crash");
+    await crashed(first);
+    const second = await reopen();
+    await expect(second.locator(".composer .cinput")).toHaveValue("half a thought before the crash");
+
+    // Sent, with the runtime never answering: the box empties at once, and the held text is what comes back.
+    await second.evaluate(() => { globalThis.__chatFake.handlers["session.send"] = () => new Promise(() => {}); });
+    await second.locator(".composer .cinput").fill("a message whose send never got an answer");
+    await second.locator(".composer .cinput").press("Enter");
+    await expect(second.locator(".composer .cinput")).toHaveValue("");
+    await crashed(second);
+    const third = await reopen();
+    await expect(third.locator(".composer .cinput")).toHaveValue("a message whose send never got an answer");
+    await ctx.close();
+});
+
+// --- session groups: made from a row's menu, filled and ordered by dragging, folded, left by dragging out ---
+
+/** Groups seeded into this device's stored view state (`view.sessionGroups`), as `groupsToStore` writes them. */
+const seeded = (...groups) => ({ "view.sessionGroups": { v: 1, groups: groups.map((g) => ({ name: "", color: "blue", folded: false, ...g })) } });
+const groupKeys = (page, id) => page.locator(`.tp-grp[data-group="${id}"] .chat-row`).evaluateAll((els) => els.map((e) => e.dataset.session));
+const storedGroups = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("wml-chat:view.sessionGroups") ?? "null")?.groups ?? []);
+/** A mouse drag of one element's middle to a point, in steps, released there. */
+async function dragTo(page, from, x, y) {
+    const b = await from.boundingBox();
+    await page.mouse.move(b.x + 40, b.y + b.height / 2);
+    await page.mouse.down();
+    const x0 = b.x + 40, y0 = b.y + b.height / 2;
+    for (let i = 1; i <= 10; i++) await page.mouse.move(x0 + (x - x0) * i / 10, y0 + (y - y0) * i / 10);
+}
+
+test("desktop: a group is made from a row's menu, joined and left by dragging, reordered inside, folded, and kept across a reload", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const rowOf = (key) => page.locator(`.chat-row[data-session="${key}"]`).last();
+    const menuOf = (key) => page.locator(`.chat-row-wrap:has(.chat-row[data-session="${key}"]) .chat-row-more`).last();
+
+    // NEW GROUP from the menu: the session leaves its runtime's section and a header carrying the name appears.
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await page.getByRole("menuitem", { name: "New group…" }).click();
+    await page.getByLabel("Group name").fill("Reading");
+    await page.getByRole("radio", { name: "green" }).click();
+    await page.getByRole("button", { name: "Create" }).click();
+    const head = page.locator(".tp-group", { hasText: "Reading" });
+    await expect(head).toBeVisible();
+    await expect(head).toHaveAttribute("aria-expanded", "true");
+    const id = await page.locator(".tp-grp[data-group]").first().getAttribute("data-group");
+    await expect.poll(() => groupKeys(page, id)).toEqual([CHAT]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(0);
+
+    // DRAG A ROW ONTO THE GROUP, above its first row: it joins there, and leaves its runtime's section.
+    await page.waitForTimeout(300);   // the rows are still gliding into the new group
+    const target = await rowOf(CHAT).boundingBox();
+    await dragTo(page, rowOf(POINTERS), target.x + 60, target.y + 4);
+    await expect(page.locator(`.tp-grp[data-group="${id}"]`)).toHaveClass(/drop-over/);
+    await page.mouse.up();
+    await expect.poll(() => groupKeys(page, id)).toEqual([POINTERS, CHAT]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${POINTERS}"]`)).toHaveCount(0);
+    expect((await storedGroups(page))[0].keys).toEqual([POINTERS, CHAT]);
+
+    // DRAG WITHIN THE GROUP reorders it, as in Pinned.
+    await page.waitForTimeout(250);
+    const low = await rowOf(CHAT).boundingBox();
+    await dragTo(page, rowOf(POINTERS), low.x + 60, low.y + low.height - 2);
+    await page.mouse.up();
+    await expect.poll(() => groupKeys(page, id)).toEqual([CHAT, POINTERS]);
+
+    // COLLAPSE and expand: the rows are shut away (inert) and the stored state follows.
+    await head.click();
+    await expect(head).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator(`.tp-grp[data-group="${id}"] .tp-grp-body`)).toHaveAttribute("inert", "");
+    expect((await storedGroups(page))[0].folded).toBe(true);
+    await head.click();
+    await expect(head).toHaveAttribute("aria-expanded", "true");
+
+    // A reload keeps the group, its order and its colour.
+    await page.reload();
+    await expect.poll(() => groupKeys(page, id)).toEqual([CHAT, POINTERS]);
+    await expect(page.locator(`.tp-grp[data-group="${id}"]`)).toHaveCSS("--gc", "#81c995");
+
+    // DRAG OUT: onto the runtime's section, the session leaves the group and goes back to it.
+    await page.waitForTimeout(250);
+    const home = await page.locator(`.chat-group[data-rt="laptop"] .chat-row`).first().boundingBox();
+    await dragTo(page, rowOf(POINTERS), home.x + 60, home.y + home.height / 2);
+    await page.mouse.up();
+    await expect.poll(() => groupKeys(page, id)).toEqual([CHAT]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${POINTERS}"]`)).toHaveCount(1);
+
+    // The last member leaving removes the group (Alt+ArrowDown on the last row of a group: out).
+    await rowOf(CHAT).focus();
+    await page.keyboard.press("Alt+ArrowDown");
+    await expect(page.locator(".tp-grp[data-group]")).toHaveCount(0);
+    await expect.poll(() => storedGroups(page)).toEqual([]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a group's menu renames, recolours and ungroups it, and ungrouping keeps its sessions", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", color: "blue", keys: [CHAT, POINTERS] }));
+    const grp = page.locator('.tp-grp[data-group="gA"]');
+    await expect(grp.locator(".tp-group-title")).toHaveText("Fares");
+    // The colour marker is a rounded SQUARE, not a circle: a circle reads as a row's status dot.
+    const radius = (loc) => loc.evaluate((e) => { const c = getComputedStyle(e), w = parseFloat(c.width); return { r: parseFloat(c.borderTopLeftRadius), w, raw: c.borderTopLeftRadius }; });
+    const marker = await radius(grp.locator(".tp-group-dot")), status = await radius(page.locator(".chat-row .dot").first());
+    expect(marker.r).toBeGreaterThan(0);
+    expect(marker.r).toBeLessThan(marker.w / 2);
+    expect(status.r).toBeGreaterThanOrEqual(status.w / 2);
+    expect(marker.raw).not.toBe(status.raw);
+    await grp.getByRole("button", { name: /Options for group/ }).click();
+    await page.getByRole("menuitem", { name: "Rename…" }).click();
+    await page.getByLabel("Group name").fill("Prices");
+    await page.getByRole("button", { name: "Rename" }).click();
+    await expect(grp.locator(".tp-group-title")).toHaveText("Prices");
+    await grp.getByRole("button", { name: /Options for group/ }).click();
+    await page.getByRole("menuitem", { name: "Colour…" }).click();
+    await page.getByRole("menuitemradio", { name: "Red" }).click();
+    expect((await storedGroups(page))[0]).toMatchObject({ name: "Prices", color: "red" });
+    await grp.getByRole("button", { name: /Options for group/ }).click();
+    await page.getByRole("menuitem", { name: "Ungroup" }).click();
+    await expect(page.locator(".tp-grp[data-group]")).toHaveCount(0);
+    for (const k of [CHAT, POINTERS]) await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${k}"]`)).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: the row menu joins and leaves a group with no drag, and a pinned member shows once, in Pinned", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", keys: [CHAT] }));
+    const menuOf = (key) => page.locator(`.chat-row-wrap:has(.chat-row[data-session="${key}"]) .chat-row-more`).last();
+    await menuOf(POINTERS).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Fares" }).click();
+    await expect.poll(() => groupKeys(page, "gA")).toEqual([CHAT, POINTERS]);
+    // Pinned wins: pinning a member moves its row to Pinned and out of the group's drawing, and the group still holds it.
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Pin to the top" }).click();
+    await expect(page.locator(`.chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    await expect(page.locator(`.chat-pinned .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    await expect.poll(() => groupKeys(page, "gA")).toEqual([POINTERS]);
+    expect((await storedGroups(page))[0].keys).toEqual([CHAT, POINTERS]);
+    await menuOf(POINTERS).click();
+    await page.getByRole("menuitem", { name: "Remove from group" }).click();
+    await expect(page.locator(".tp-grp[data-group]")).toHaveCount(0);   // CHAT is pinned: nothing is left to draw
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a FOLDED group says on its header that something inside is running", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gB", name: "Boxes", folded: true, keys: [WATCHED, CHAT] }));
+    const head = page.locator('.tp-grp[data-group="gB"] .tp-group');
+    await expect(head).toHaveAttribute("aria-expanded", "false");
+    await expect(head.locator(".sg-attn")).toHaveCount(1);
+    await expect(head).toHaveAttribute("aria-label", /1 running/);
+    await head.click();
+    await expect(head.locator(".sg-attn")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- session groups: bounds, ghosts, search, and the keys at the refused edges ---
+
+test("desktop: a grouped session found by search is drawn ungrouped, once, and opens; the list still shows it in its group", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", keys: [CHAT] }));
+    await page.locator(".chat-list").getByRole("button", { name: "Search sessions" }).click();
+    const search = page.locator(".chat-search");
+    await search.locator("input").fill("KV cache");
+    const hit = search.locator(`.chat-search-row[data-session="${CHAT}"]`);
+    await expect(hit).toHaveCount(1);
+    await expect(search.locator(".tp-grp, .tp-group")).toHaveCount(0);
+    await hit.click();
+    await expect(page).toHaveURL(new RegExp(encodeURIComponent(CHAT)));
+    await expect(page.locator(`.tp-grp[data-group="gA"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: 30 groups that draw nothing fill the bound; New group says so, and Manage groups removes a ghost", async () => {
+    const ghosts = Array.from({ length: 30 }, (_, i) => ({ id: `ghost${i}`, name: `Ghost ${i}`, keys: [`gone:${i}`] }));
+    const { page, errors } = await open(DESKTOP, "", seeded(...ghosts));
+    await expect(page.locator(".tp-grp[data-group]")).toHaveCount(0);   // nothing to see on the list
+    const menuOf = (key) => page.locator(`.chat-row-wrap:has(.chat-row[data-session="${key}"]) .chat-row-more`).last();
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await expect(page.getByRole("menuitemcheckbox", { name: /Ghost 0/ })).toContainText("not in the list");
+    await page.getByRole("menuitem", { name: "New group…" }).click();
+    await expect(page.locator(".chat-notice.error")).toContainText("at most 30 groups");
+    await expect(page.getByLabel("Group name")).toHaveCount(0);
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await page.getByRole("menuitem", { name: "Manage groups…" }).click();
+    await page.getByRole("menuitem", { name: /Remove Ghost 7/ }).click();
+    expect((await storedGroups(page)).length).toBe(29);
+    await page.keyboard.press("Escape");
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await page.getByRole("menuitem", { name: "New group…" }).click();
+    await expect(page.getByLabel("Group name")).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: Alt+ArrowUp from the first group row, with Pinned above, leaves the group and never pins; other refused edges do nothing", async () => {
+    const { page, errors } = await open(DESKTOP, "", { ...seeded({ id: "gA", name: "Fares", keys: [CHAT, POINTERS] }), "view.pinned": [CAPPED] });
+    const rowOf = (key) => page.locator(`.chat-row[data-session="${key}"]`).last();
+    const pinnedKeys = () => page.locator(".chat-pinned .chat-row").evaluateAll((els) => els.map((e) => e.dataset.session));
+    await expect.poll(pinnedKeys).toEqual([CAPPED]);
+    await rowOf(CHAT).focus();
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect.poll(() => groupKeys(page, "gA")).toEqual([POINTERS]);
+    expect(await pinnedKeys()).toEqual([CAPPED]);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("wml-chat:view.pinned") ?? "[]"))).toEqual([CAPPED]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    // A runtime's first row with Pinned above it and no group: nothing moves, nothing is pinned.
+    await page.close();
+    const two = await open(DESKTOP, "", { "view.pinned": [CAPPED] });
+    const first = two.page.locator(`.chat-group[data-rt="laptop"] .chat-row`).first();
+    const key = await first.getAttribute("data-session");
+    await first.focus();
+    await two.page.keyboard.press("Alt+ArrowUp");
+    expect(await two.page.locator(`.chat-group[data-rt="laptop"] .chat-row`).first().getAttribute("data-session")).toBe(key);
+    expect(await two.page.evaluate(() => JSON.parse(localStorage.getItem("wml-chat:view.pinned") ?? "[]"))).toEqual([CAPPED]);
+    expect(two.errors).toEqual([]);
+    await two.page.close();
+    expect(errors).toEqual([]);
+});
+
+// --- session groups: a gap opens under a carried row, rows glide when a section changes, the header's context menu ---
+
+/** A row wrapper's vertical offset from its place, as the page draws it now (a transform in flight counts). */
+const offsetOf = (page, key) => page.locator(`.chat-row[data-session="${key}"]`).last().evaluate((e) => new DOMMatrix(getComputedStyle(e.closest(".chat-row-wrap")).transform).m42);
+const settled = (page) => page.locator(".chat-list-scroll [style*=transform]").count();
+
+for (const reduced of [false, true]) {
+    test(`desktop: a row carried over another group opens a gap there${reduced ? " at once (reduced motion)" : ""}, and leaves no transform after the drop`, async () => {
+        const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", keys: [CHAT, CAPPED, CAPPED_HERE] }));
+        if (reduced) await page.emulateMedia({ reducedMotion: "reduce" });
+        const rowOf = (key) => page.locator(`.chat-row[data-session="${key}"]`).last();
+        const h = await page.locator(`.chat-row-wrap:has(.chat-row[data-session="${POINTERS}"])`).last().evaluate((e) => e.offsetHeight);
+        const mid = await rowOf(CAPPED).boundingBox();
+        // Over the top half of the second row: the gap opens between the first and the second.
+        await dragTo(page, rowOf(POINTERS), mid.x + 60, mid.y + 4);
+        await expect(page.locator('.tp-grp[data-group="gA"]')).toHaveClass(/drop-over/);
+        await expect.poll(() => offsetOf(page, CAPPED)).toBeGreaterThan(h - 4);
+        expect(Math.abs(await offsetOf(page, CAPPED) - h)).toBeLessThan(4);
+        expect(Math.abs(await offsetOf(page, CAPPED_HERE) - h)).toBeLessThan(4);
+        expect(await offsetOf(page, CHAT)).toBe(0);
+        if (reduced) {
+            // No sliding: nothing in the list is animating or transitioning.
+            expect(await page.evaluate(() => document.querySelector(".chat-list-scroll").getAnimations({ subtree: true }).filter((a) => a.transitionProperty === "transform" || (!("animationName" in a) && !("transitionProperty" in a))).length)).toBe(0);
+            expect(await page.locator(".chat-list-scroll [style*=transform]").first().evaluate((e) => getComputedStyle(e).transitionDuration)).toMatch(/^0s/);
+        }
+        await page.mouse.up();
+        await expect.poll(() => groupKeys(page, "gA")).toEqual([CHAT, POINTERS, CAPPED, CAPPED_HERE]);
+        await expect.poll(() => settled(page)).toBe(0);
+        // Over Pinned: nothing moves at all.
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("desktop: a row carried over Pinned moves nothing and the drop is refused", async () => {
+    const { page, errors } = await open(DESKTOP, "", { ...seeded({ id: "gA", name: "Fares", keys: [CHAT, POINTERS] }), "view.pinned": [CAPPED] });
+    const pin = await page.locator(`.chat-pinned .chat-row[data-session="${CAPPED}"]`).boundingBox();
+    const row = page.locator(`.chat-row[data-session="${CHAT}"]`).last();
+    await dragTo(page, row, pin.x + 60, pin.y + pin.height / 2);
+    await expect.poll(() => offsetOf(page, POINTERS)).toBe(0);
+    await page.mouse.up();
+    await expect.poll(() => groupKeys(page, "gA")).toEqual([CHAT, POINTERS]);
+    await expect.poll(() => settled(page)).toBe(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+for (const reduced of [false, true]) {
+    test(`desktop: ungrouping glides the former members to their runtime${reduced ? "; with reduced motion nothing animates" : ""}`, async () => {
+        const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", keys: [CHAT, POINTERS] }));
+        if (reduced) await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.evaluate((key) => {
+            window.__saw = { row: false, ghost: false };
+            const t0 = performance.now();
+            const tick = () => {
+                const el = document.querySelector(`.chat-group[data-rt="laptop"] .chat-row[data-session="${key}"]`)?.closest(".chat-row-wrap");
+                if (el && el.getAnimations().length) window.__saw.row = true;
+                if (document.querySelector(".chat-list-scroll > .tp-group-wrap[aria-hidden]")) window.__saw.ghost = true;
+                if (performance.now() - t0 < 900) requestAnimationFrame(tick);
+            };
+            tick();
+        }, CHAT);
+        const grp = page.locator('.tp-grp[data-group="gA"]');
+        await grp.getByRole("button", { name: /Options for group/ }).click();
+        await page.getByRole("menuitem", { name: "Ungroup" }).click();
+        await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+        await page.waitForTimeout(900);
+        const saw = await page.evaluate(() => window.__saw);
+        expect(saw).toEqual({ row: !reduced, ghost: !reduced });
+        await expect.poll(() => page.evaluate(() => document.querySelector(".chat-list-scroll").getAnimations({ subtree: true }).filter((a) => a.transitionProperty === "transform" || (!("animationName" in a) && !("transitionProperty" in a))).length)).toBe(0);
+        await expect(page.locator(".chat-list-scroll > .tp-group-wrap")).toHaveCount(0);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("desktop: right-clicking a group's header opens its menu at the pointer, and so does Shift+F10; picking a colour changes it", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", color: "blue", keys: [CHAT, POINTERS] }));
+    const head = page.locator('.tp-grp[data-group="gA"] .tp-group');
+    await head.click({ button: "right", position: { x: 60, y: 10 } });
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitem", { name: "Rename…" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Ungroup" })).toBeVisible();
+    await page.getByRole("menuitem", { name: "Colour…" }).click();
+    await page.getByRole("menuitemradio", { name: "Pink" }).click();
+    expect((await storedGroups(page))[0].color).toBe("pink");
+    await expect(head).toHaveAttribute("aria-expanded", "true");   // a right-click does not fold it
+    await head.focus();
+    await page.keyboard.press("Shift+F10");
+    await expect(page.getByRole("menuitem", { name: "Rename…" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- WHERE A python_exec CELL PAUSED (AskSite): marks only while the ask really waits ---
+// The arrow, the tinted row and the box are for an ask the runtime still holds. The card beside the code says "This run ended
+// before anyone answered" when it does not, and the code must not claim the opposite.
+const PAUSE_CODE = "import asyncio\nfor i in range(3):\n    r = await ml.sh.run([\"ls\", \"-la\"])\n    print(r)";
+async function pausedCell(page, key) {
+    await page.evaluate(([k, code]) => {
+        const hash = k.split(":")[1], now = Date.now();
+        globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-pause`, ts: now, save: true, session: { hash, turn: 0 }, step: 90, seq: 900, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+            renderIn: { type: "python-in", mode: "script", code },
+            asks: [{ id: "a0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now, site: { line: 3, col: 14, endLine: 3, endCol: 38 },
+                facts: { argv: ["ls", "-la"], program: { path: "/bin/ls", inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" } }] });
+    }, [key, PAUSE_CODE]);
+}
+test("pause marks: drawn while the run is live and the ask waits", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await pausedCell(page, WAITING);
+    await expect(page.locator(".cline-paused")).toHaveCount(1);
+    await expect(page.locator(".cline-pause-arrow")).toHaveCount(1);
+    await expect(page.locator(".site-box").first()).toBeVisible();
+    await expect(page.locator(".appr-dead")).toHaveCount(0);
+    await page.close();
+    expect(errors).toEqual([]);
+});
+/** A second ask of the same cell, waiting beside the first (`asyncio.gather` of two calls), on the chat page. */
+const TWO_CODE = "import asyncio\na = ml.sh.run(['one'])\nb = ml.sh.run(['two'])\nawait asyncio.gather(a, b)";
+async function pausedTwo(page, key) {
+    await page.evaluate(([k, code]) => {
+        const hash = k.split(":")[1], now = Date.now();
+        const facts = (argv) => ({ argv, program: { path: "/bin/" + argv[0], inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" });
+        globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-pause2`, ts: now, save: true, session: { hash, turn: 0 }, step: 92, seq: 902, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+            renderIn: { type: "python-in", mode: "script", code },
+            asks: [{ id: "a0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now, site: { line: 2, col: 4, endLine: 2, endCol: 22 }, facts: facts(["one"]) },
+                { id: "a1123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now + 1, site: { line: 3, col: 4, endLine: 3, endCol: 22 }, facts: facts(["two"]) }] });
+    }, [key, TWO_CODE]);
+}
+test("pause marks: two waiting asks of one cell are both boxed, numbered like their cards, and a card's hover marks its own box", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await pausedTwo(page, WAITING);
+    await expect(page.locator(".cline-paused")).toHaveCount(2);
+    await expect(page.locator(".cline-pause-arrow")).toHaveCount(2);
+    await expect(page.locator(".r-py-in .site-box-first")).toHaveCount(2);   // a box is several adjacent pieces; one of them starts it
+    await expect(page.locator(".r-py-in .pause-badge")).toHaveText(["1", "2"]);
+    await expect(page.locator(".astep-approve.ask .pause-badge")).toHaveText(["1", "2"]);
+    await page.locator(".astep-approve.ask").nth(1).hover();
+    const second = `[data-ask$=":a1123456789abcdef01234567"]`;
+    await expect(page.locator(`.site-box.is-hot${second}`)).toHaveCount(await page.locator(`.site-box${second}`).count());
+    await expect(page.locator(`.site-box.is-hot${second}`).first()).toBeVisible();
+    await expect(page.locator(".site-box.is-hot:not(" + second + ")")).toHaveCount(0);
+    await page.close();
+    expect(errors).toEqual([]);
+});
+// --- two steps waiting at once (concurrent rounds), on the chat page ---
+test("pause marks: two steps of a run waiting at once each draw their own marks, numbered per step, and a card lights only its own step's box", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await pausedTwo(page, WAITING);
+    await page.evaluate(([k]) => {
+        const hash = k.split(":")[1], now = Date.now(), code = "x = 0\ny = 0\nr = await ml.sh.run(['three'])";
+        const facts = { argv: ["three"], program: { path: "/bin/three", inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" };
+        // the SAME ask id as the first step's first ask: the wire counter restarts per cell, so equal ids are expected
+        globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-pause3`, ts: now, save: true, session: { hash, turn: 0 }, step: 93, seq: 903, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+            renderIn: { type: "python-in", mode: "script", code },
+            asks: [{ id: "a0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now + 2, site: { line: 3, col: 14, endLine: 3, endCol: 38 }, facts }] });
+    }, [WAITING]);
+    await expect(page.locator(".r-py-in")).toHaveCount(2);
+    const blocks = page.locator(".r-py-in");
+    await expect(blocks.nth(0).locator(".pause-badge")).toHaveText(["1", "2"]);
+    await expect(blocks.nth(1).locator(".pause-badge")).toHaveCount(0);
+    await expect(blocks.nth(1).locator(".site-box-first")).toHaveCount(1);
+    await expect(page.locator(".astep-approve.ask .pause-badge")).toHaveText(["1", "2"]);
+    await page.locator(".astep-approve.ask").nth(2).hover();
+    await expect(blocks.nth(1).locator(".site-box.is-hot").first()).toBeVisible();
+    await expect(blocks.nth(0).locator(".site-box.is-hot")).toHaveCount(0);
+    await page.close();
+    expect(errors).toEqual([]);
+});
+test("pause marks: a run that ended with two asks pending draws no box, arrow or badge for either", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await pausedTwo(page, WAITING);
+    await expect(page.locator(".site-box-first")).toHaveCount(2);
+    await page.evaluate(([k]) => globalThis.__chatFake.updateSummary(k, { status: "interrupted", pendingApprovals: 0 }), [WAITING]);
+    await expect(page.locator(".appr-dead").last()).toHaveText(/nothing left to approve/);
+    for (const sel of [".cline-paused", ".cline-pause-arrow", ".site-box", ".pause-badge"]) await expect(page.locator(sel)).toHaveCount(0);
+    await page.close();
+    expect(errors).toEqual([]);
+});
+for (const [why, status] of [["ended", "interrupted"], ["stopped", "cancelled"]]) {
+    test(`pause marks: an ask left pending on a run that ${why} draws nothing, as the card says nothing is left to approve`, async () => {
+        const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+        await pausedCell(page, WAITING);
+        await expect(page.locator(".cline-paused")).toHaveCount(1);
+        await page.evaluate(([k, st]) => globalThis.__chatFake.updateSummary(k, { status: st, pendingApprovals: 0 }), [WAITING, status]);
+        await expect(page.locator(".appr-dead").last()).toHaveText(/nothing left to approve/);
+        await expect(page.locator(".cline-paused")).toHaveCount(0);
+        await expect(page.locator(".cline-pause-arrow")).toHaveCount(0);
+        await expect(page.locator(".site-box")).toHaveCount(0);
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+}
+
+test("pause marks, upgrade: an ask stored with no site, or with a field this build does not know, shows its card and draws no marks on the chat page", async () => {
+    for (const extra of [{}, { futureField: { nested: [1] } }, { site: "not a site" }]) {
+        const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+        await page.evaluate(([k, code, extra]) => {
+            const hash = k.split(":")[1], now = Date.now();
+            globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-old`, ts: now, save: true, session: { hash, turn: 0 }, step: 91, seq: 901, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+                renderIn: { type: "python-in", mode: "script", code },
+                asks: [{ id: "b0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now, ...extra,
+                    facts: { argv: ["ls"], program: { path: "/bin/ls", inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" } }] });
+        }, [WAITING, PAUSE_CODE, extra]);
+        await expect(page.locator(".astep-approve.ask")).toContainText("ls");
+        await expect(page.locator(".cline-paused")).toHaveCount(0);
+        await expect(page.locator(".site-box")).toHaveCount(0);
+        await page.close();
+        expect(errors).toEqual([]);
+    }
+});
+
+// --- the draft mark: a session holding unsent text says so on its list row (docs/spec/DRAFTS.md, G1) ---
+
+test("phone: a session holding unsent text is marked on its list row, and the mark goes when the box is cleared @mobile", async () => {
+    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, null, true);
+    const box = page.locator(".composer .cinput");
+    const mark = row(page, CHAT).getByRole("img", { name: "Unsent draft" });
+    await box.fill("not sent yet");
+    await page.locator(".chat-sheet-back").click();
+    await expect(mark).toBeVisible();
+    // Only that row: no other session holds a draft.
+    await expect(page.locator(".chat-row-draft")).toHaveCount(1);
+    await page.reload();
+    await expect(mark).toBeVisible();
+    await row(page, CHAT).click();
+    await box.fill("");
+    await page.locator(".chat-sheet-back").click();
+    await expect(page.locator(".chat-row-draft")).toHaveCount(0);
+    // The start page's box is the New button's draft.
+    const start = page.getByRole("button", { name: /^New session/ });
+    await expect(start).toHaveAccessibleName("New session");
+    await page.evaluate(() => localStorage.setItem("wml-draft:start", JSON.stringify("a task for later")));
+    await page.reload();
+    await expect(start).toHaveAccessibleName("New session, unsent draft");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("UPGRADE: a draft and a held send a delete left behind before this change mark nothing: no row, no group count, no New dot @mobile", async () => {
+    // As the old code left it: the session was deleted, its `wml-draft:` key stayed, and a folded group still lists it.
+    const page = await browser.newPage({ viewport: PHONE });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript((chat) => {
+        localStorage.setItem("wml-draft:laptop:00000000", JSON.stringify("typed into a session deleted before the marker existed"));
+        localStorage.setItem("wml-sending:laptop:00000000", JSON.stringify([{ id: "deadpage:1", text: "a send whose page died, in a session deleted since" }]));
+        localStorage.setItem("wml-chat:view.sessionGroups", JSON.stringify({ v: 1, groups: [{ id: "g1", name: "Fares", color: "green", folded: true, keys: [chat, "laptop:00000000"] }] }));
+    }, CHAT);
+    await page.goto(server.url);
+    await page.locator(".chat").waitFor();
+    await expect(page.locator("[aria-label^='Fares']").first()).toHaveAttribute("aria-label", "Fares, 1 session");
+    await expect(page.locator(".chat-row-draft")).toHaveCount(0);
+    await expect(page.locator(".sg-attn")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^New session/ })).toHaveAccessibleName("New session");
+    // Left in storage, not swept: the list cannot tell a deleted session from one on a runtime not listed yet.
+    expect(await page.evaluate(() => [localStorage.getItem("wml-draft:laptop:00000000"), localStorage.getItem("wml-sending:laptop:00000000")].every((v) => v != null))).toBe(true);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a folded group holding a session with a draft says so in its name and draws no mark on its header", async () => {
+    // Shane, 2026-12-19: the header's own badge row is busy enough; the count lives in the name a screen reader reads.
+    const page = await browser.newPage({ viewport: DESKTOP });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript(() => {
+        localStorage.setItem("wml-draft:laptop:beef1234", JSON.stringify("also check the return leg"));
+        localStorage.setItem("wml-chat:view.sessionGroups", JSON.stringify({ v: 1, groups: [{ id: "g1", name: "Fares", color: "green", folded: true, keys: ["laptop:beef1234"] }] }));
+    });
+    await page.goto(server.url);
+    await page.locator(".chat").waitFor();
+    await expect(page.locator("[aria-label^='Fares']").first()).toHaveAttribute("aria-label", /, 1 draft$/);
+    await expect(page.locator(".sg-attn")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the row menu's placement: it opens on the side it fits, and inside the window when it fits on neither ---
+
+test("desktop: a row's menu opens down with room below, up near the window's foot, and on the roomier side, inside the window, where it fits on neither", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const wraps = page.locator(".chat-row-wrap:has(.chat-row-more)");
+    const menu = page.locator(".chat-row-menu");
+    /** Open `wrap`'s menu, measure it at rest against its button, close it. */
+    const place = async (wrap) => {
+        const more = wrap.locator(".chat-row-more");
+        await wrap.hover();
+        await more.click();
+        await expect(menu).toBeVisible();
+        const cut = await popupCutoffs(page);   // also waits for the pop animation to land
+        const m = await menu.boundingBox(), b = await more.boundingBox();
+        const up = await menu.evaluate((e) => e.classList.contains("up"));
+        await page.keyboard.press("Escape");
+        await expect(menu).toBeHidden();
+        return { up, m, b, cut };
+    };
+    /** The visible row whose ⋮ is nearest `y`, with its button's box. */
+    const nearest = async (y, pred = () => true) => {
+        let best = null;
+        for (let i = 0; i < await wraps.count(); i++) {
+            const b = await wraps.nth(i).locator(".chat-row-more").boundingBox();
+            if (!b || b.y < 0 || b.y + b.height > page.viewportSize().height || !pred(b)) continue;
+            const d = Math.abs(b.y + b.height / 2 - y);
+            if (!best || d < best.d) best = { wrap: wraps.nth(i), b, d };
+        }
+        return best;
+    };
+
+    // Room below: the first row's menu drops from its button.
+    const first = await place(wraps.first());
+    expect(first.up, "the first row opens down").toBe(false);
+    expect(first.m.y).toBeGreaterThanOrEqual(first.b.y + first.b.height - 1);
+    expect(first.cut).toEqual([]);
+    const h = first.m.height;
+
+    // Near the window's foot: the measured menu does not fit below but fits above, so it opens up (`.chat-row-menu.up`).
+    const low = await nearest(Infinity, (b) => b.y > h + 24);
+    expect(low, `a row with ${Math.round(h)}px of room above it`).not.toBeNull();
+    await page.setViewportSize({ width: DESKTOP.width, height: Math.round(low.b.y + low.b.height + h / 2) });
+    const near = await place(low.wrap);
+    expect(near.b.y + near.b.height + 8 + h, "the case is driven: no room below").toBeGreaterThan(page.viewportSize().height);
+    expect(near.up, "near the foot it opens up").toBe(true);
+    expect(near.m.y + near.m.height).toBeLessThanOrEqual(near.b.y + 1);
+    expect(near.cut).toEqual([]);
+
+    // A window too short for it on either side: it opens on the side with more room, and stays inside the window.
+    await page.setViewportSize({ width: DESKTOP.width, height: 300 });
+    const mid = await nearest(150);
+    expect(mid, "a row in the middle of a 300px window").not.toBeNull();
+    const above = mid.b.y - 8, below = 300 - (mid.b.y + mid.b.height) - 8;
+    const tall = Math.min(h, 0.7 * 300);
+    expect(tall > above && tall > below, `the case is driven: ${Math.round(tall)}px fits neither ${Math.round(above)}px above nor ${Math.round(below)}px below`).toBe(true);
+    const tight = await place(mid.wrap);
+    expect(tight.up, "the side with more room").toBe(above > below);
+    expect(tight.cut, "inside the window").toEqual([]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- a detached task's ask on the chat page: Approve and Deny, no "Deny the rest" ---
+
+// The deck draws "Deny the rest" only where the host carries `rest` to the worker (`services().answersRest`). The chat page's
+// host does not (`approval.answer` has no `rest` field yet), so a rest button there would send a plain deny under that label.
+test("a detached task's ask on the chat page draws Approve and Deny and no Deny-the-rest, and Deny sends no rest", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    await page.evaluate((k) => {
+        const hash = k.split(":").pop();
+        const base = (n, extra) => ({ id: `${hash}-d${n}`, ts: Date.now() + n, save: true, session: { hash, turn: 1 }, ...extra });
+        const now = Date.now();
+        globalThis.__chatFake.emit(k, base(1, { kind: "agent-step", step: 3, seq: 7, localStep: 2, tool: "python_exec", arguments: { code: "await ml.sh.run(['git', 'status'])" }, result: "detached: running as task t1", approval: "sandbox" }));
+        globalThis.__chatFake.emit(k, base(2, { kind: "agent-result", summary: "started it", steps: 3, hitCap: false }));
+        globalThis.__chatFake.emit(k, base(3, { kind: "agent-task-ask", ask: {
+            id: "a000000000000000000000001", kind: "sh", facts: {
+                argv: ["git", "--no-pager", "status"], program: { path: "/usr/bin/git", inRoot: false }, cwd: { path: "/w/proj", inRoot: true },
+                env: { set: [], free: true }, secrets: [], paths: [], repo: { root: "/w/proj", reasons: [] }, repoConfigRunsCode: false,
+                effects: "unknown", described: false, why: ["the program's version was not reported"], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox",
+            }, state: "pending", raisedAt: now,
+            task: { id: "t1", step: 3, localStep: 2, seq: 7, detachedAt: now - 60_000 }, expiresAt: now + 300_000,
+        } }));
+    }, WAITING);
+    const card = page.locator(".task-ask-deck .task-ask-card");
+    await expect(card).toHaveCount(1);
+    await expect(card.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Deny", exact: true })).toBeVisible();
+    await expect(page.locator(".task-ask-rest"), "the chat page's host does not carry rest").toHaveCount(0);
+
+    // The deck holds its answers briefly after a card arrives, against a thumb already on the way.
+    await expect(card.getByRole("button", { name: "Deny", exact: true })).not.toHaveAttribute("aria-disabled", "true");
+    await card.getByRole("button", { name: "Deny", exact: true }).click();
+    await expect.poll(async () => (await commands(page)).filter((c) => c.type === "approval.answer").length).toBe(1);
+    const sent = (await commands(page)).find((c) => c.type === "approval.answer");
+    expect(sent.decision).toBe("deny");
+    expect(sent.seq).toBe(7);
+    expect("rest" in sent, "no rest key on the wire").toBe(false);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+// The deck's count and arrows exist only at two or more cards, drawn in each card's top-right corner out of its flow
+// (CardDeck's DeckHead, ui-kit.tsx, drawn INSIDE each card; sidebar.css `.task-ask-deck-head`): the second card's arrival moves nothing under the pointer.
+
+/** Raise detached task ask number `n` (1-based) on the session: the first also emits the step and result it hangs from. */
+async function raiseDeckAsk(page, n, taskId = `t${n}`, cell = {}) {
+    await page.evaluate(([k, n, taskId, cell]) => {
+        const hash = k.split(":").pop();
+        const base = (m, extra) => ({ id: `${hash}-d${m}`, ts: Date.now() + m, save: true, session: { hash, turn: 1 }, ...extra });
+        const now = Date.now();
+        if (n === 1) {
+            globalThis.__chatFake.emit(k, base(1, { kind: "agent-step", step: 3, seq: 7, localStep: 2, tool: "python_exec", arguments: { code: cell.code ?? "await ml.sh.run(['git', 'status'])" }, result: "detached: running as task t1", approval: "sandbox" }));
+            globalThis.__chatFake.emit(k, base(2, { kind: "agent-result", summary: "started it", steps: 3, hitCap: false }));
+        }
+        globalThis.__chatFake.emit(k, base(10 + n, { kind: "agent-task-ask", ask: {
+            id: `a00000000000000000000000${n}`, kind: "sh", facts: {
+                argv: ["git", "--no-pager", "status"], program: { path: "/usr/bin/git", inRoot: false }, cwd: { path: "/w/proj", inRoot: true },
+                env: { set: [], free: true }, secrets: [], paths: [], repo: { root: "/w/proj", reasons: [] }, repoConfigRunsCode: false,
+                effects: "unknown", described: false, why: ["the program's version was not reported"], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox",
+            }, state: "pending", raisedAt: now + n,
+            task: { id: taskId, step: 3, localStep: 2, seq: 6 + n, detachedAt: now - 60_000 }, expiresAt: now + 300_000,
+            ...(cell.site ? { site: cell.site } : {}),
+        } }));
+    }, [WAITING, n, taskId, cell]);
+}
+/** The shown card's top edge and its Approve button's box, the two things that must not move when the count appears. */
+async function deckGeometry(page) {
+    const card = page.locator(".task-ask-deck .task-ask-card");
+    const ok = await card.locator(".appr-btn.yes").boundingBox();
+    const top = (await card.boundingBox()).y;
+    return { top, ok };
+}
+
+const MOVE_NEXT = `document.querySelector(".task-ask-deck-next").click()`, MOVE_PREV = `document.querySelector(".task-ask-deck-prev").click()`;   // the stack section below has these as NEXT_IN_PAGE and PREV_IN_PAGE, declared after this point
+
+for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
+    test(`a detached task's second ask at ${name} draws the count without moving the card's top edge or the Approve button`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await raiseDeckAsk(page, 1);
+        const card = page.locator(".task-ask-deck .task-ask-card");
+        await expect(card).toHaveCount(1);
+        await expect(card.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+        await card.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(500);
+        const one = await deckGeometry(page);
+        await raiseDeckAsk(page, 2);
+        await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+        await page.waitForTimeout(500);
+        const two = await deckGeometry(page);
+        expect(Math.abs(two.top - one.top), "the card's top edge").toBeLessThanOrEqual(1);
+        for (const k of ["x", "y", "width", "height"]) expect(Math.abs(two.ok[k] - one.ok[k]), `Approve's ${k}`).toBeLessThanOrEqual(1);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+}
+
+test("at 320px the header text and the subline do not overlap the count and its arrows", async () => {
+    const { page, errors } = await open({ width: 320, height: 700 }, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    await raiseDeckAsk(page, 1);
+    await raiseDeckAsk(page, 2);
+    await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+    await page.waitForTimeout(500);
+    const boxes = await page.evaluate(() => {
+        const r = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
+        const head = document.querySelector(".task-ask-card > .appr-ask");
+        // The header's TEXT, not its padded box: a range over its contents.
+        const rg = document.createRange(); rg.selectNodeContents(head);
+        const lines = [...rg.getClientRects()].map((b) => ({ l: b.left, t: b.top, r: b.right, b: b.bottom }));
+        const sub = document.querySelector(".task-ask-card .task-ask-sub");
+        const srg = document.createRange(); srg.selectNodeContents(sub);
+        const subLines = [...srg.getClientRects()].map((b) => ({ l: b.left, t: b.top, r: b.right, b: b.bottom }));
+        return { subText: sub.textContent, lines: lines.concat(subLines), nav: r(document.querySelector(".task-ask-deck-head")), count: r(document.querySelector(".task-ask-deck-count")) };
+    });
+    // The subline names the step and the time, not the task id (the id never reaches the card), so the subline is the longest text beside the nav.
+    expect(boxes.subText, "the subline was drawn").toContain("Detached from step 2 at");
+    expect(boxes.lines.length, "the header has text boxes").toBeGreaterThan(0);
+    for (const n of [boxes.count, boxes.nav]) for (const t of boxes.lines) {
+        const overlap = t.l < n.r && n.l < t.r && t.t < n.b && n.t < t.b;
+        expect(overlap, `header text ${JSON.stringify(t)} vs ${JSON.stringify(n)}`).toBe(false);
+    }
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("a detached task's deck at two cards has Tab-reachable arrows and a named count, and at one card neither is in the DOM", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    await raiseDeckAsk(page, 1);
+    await expect(page.locator(".task-ask-deck .task-ask-card")).toHaveCount(1);
+    await expect(page.locator(".task-ask-deck-prev, .task-ask-deck-next, .task-ask-deck-count"), "m = 1: no arrows, no count").toHaveCount(0);
+    await raiseDeckAsk(page, 2);
+    const count = page.locator(".task-ask-card .task-ask-deck-count");   // the card's own: the outgoing copy after the move carries one too
+    await expect(count).toHaveText("1 of 2");
+    expect(await count.getAttribute("aria-hidden"), "the count is not hidden from assistive technology").toBeNull();
+    expect((await count.textContent()).trim(), "its name is its text").toBe("1 of 2");
+    const next = page.getByRole("button", { name: "Next call waiting" });
+    const prev = page.getByRole("button", { name: "Previous call waiting" });
+    await expect(prev).toBeDisabled();
+    await expect(next).toBeEnabled();
+    for (const b of [prev, next]) expect(await b.getAttribute("tabindex"), "a real tab stop").not.toBe("-1");
+    // The head is the card's first child, before its buttons in the DOM: from the deck region, one Tab skips the disabled previous arrow and lands on next; no fallback.
+    await page.locator(".task-ask-deck").focus();
+    await page.keyboard.press("Tab");
+    const reached = await next.evaluate((el) => el === document.activeElement);
+    expect(reached, "the next arrow takes focus").toBe(true);
+    await page.keyboard.press("Enter");
+    await expect(count).toHaveText("2 of 2");
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("a detached task's deck arrows are at least 28px targets with a 16px chevron, at phone and desktop width", async () => {
+    for (const size of [DESKTOP, PHONE]) {
+        const { page, errors } = await open(size, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await raiseDeckAsk(page, 1);
+        await raiseDeckAsk(page, 2);
+        await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+        for (const sel of [".task-ask-deck-prev", ".task-ask-deck-next"]) {
+            const btn = await page.locator(sel).boundingBox();
+            const svg = await page.locator(`${sel} svg`).boundingBox();
+            expect(btn.width, `${sel} width at ${size.width}`).toBeGreaterThanOrEqual(28);
+            expect(btn.height, `${sel} height at ${size.width}`).toBeGreaterThanOrEqual(28);
+            expect(svg.width, `${sel} chevron width at ${size.width}`).toBeGreaterThanOrEqual(16);
+        }
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    }
+});
+
+test("a detached task's deck head is centred on the title's first line, calm and full view, at phone and desktop width", async () => {
+    for (const calm of [true, false]) for (const size of [DESKTOP, PHONE]) {
+        const where = `${calm ? "calm" : "full"} view at ${size.width}`;
+        const { page, errors } = await open(size, `#s=${encodeURIComponent(WAITING)}`, { ...ORDINARY_FOLD, "view.calm": calm });
+        await raiseDeckAsk(page, 1);
+        await raiseDeckAsk(page, 2);
+        await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+        await page.waitForTimeout(400); // the card's entry animation moves it
+        const { head, line } = await page.evaluate(() => {
+            const h = document.querySelector(".task-ask-deck-head").getBoundingClientRect();
+            const t = document.querySelector(".task-ask-card > .appr-ask");
+            const top = t.getBoundingClientRect().top, lh = parseFloat(getComputedStyle(t).lineHeight);
+            return { head: (h.top + h.bottom) / 2, line: top + lh / 2 };
+        });
+        expect(Math.abs(head - line), `head centre ${head} vs the title's first line centre ${line}, ${where}`).toBeLessThanOrEqual(1);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    }
+});
+
+// --- a detached task's deck moves in and out smoothly in the calm view (docs/dev/chat-page.md, "The task-ask deck's motion") ---
+// Arrival opens the card from nothing over the calm view's one beat; the last answer lets the deck fold away on the same curve
+// before it unmounts; changing the shown card slides the old one off (the next section) and never collapses the deck; reduced motion draws none of it.
+
+/** Answer the shown card with Deny from inside the page, so a test can look at the very next frames without a round trip. */
+const DENY_IN_PAGE = `[...document.querySelectorAll(".task-ask-card button")].find((b) => b.textContent.trim() === "Deny").click()`;
+/** End ask number `n` the way the worker does when its cell finishes: the same ask, no longer pending. */
+async function endDeckAsk(page, n, key = WAITING) {
+    await page.evaluate(([k, n]) => {
+        const hash = k.split(":").pop();
+        const now = Date.now();
+        globalThis.__chatFake.emit(k, { id: `${hash}-e${n}`, ts: now, save: true, session: { hash, turn: 1 }, kind: "agent-task-ask", ask: {
+            id: `a00000000000000000000000${n}`, kind: "sh", facts: { argv: ["git", "--no-pager", "status"] }, state: "ended", taskEnd: "finished", raisedAt: now,
+            task: { id: `t${n}`, step: 3, localStep: 2, seq: 6 + n, detachedAt: now - 60_000 }, expiresAt: now + 300_000 } });
+    }, [key, n]);
+}
+/** Record the deck, once per drawn frame, until `window.__deckStop` is set: its box and class, the card's opacity and animations, the Approve button, the head, the foot rows, and the content above (the last message). */
+async function recordDeck(page) {
+    await page.evaluate(() => {
+        const rows = (window.__deckRows = []);
+        const tick = () => {
+            const deck = document.querySelector(".task-ask-deck"), card = document.querySelector(".task-ask-card"), sc = document.querySelector(".chat-transcript");
+            const msgs = document.querySelectorAll(".chat-transcript .msg"), last = msgs[msgs.length - 1];
+            const yes = card?.querySelector(".appr-btn.yes"), head = document.querySelector(".task-ask-deck-head"), foot = document.querySelector(".task-ask-deck-foot > div");
+            rows.push({
+                t: performance.now(), decks: document.querySelectorAll(".task-ask-deck").length, leaving: !!deck?.classList.contains("leaving"),
+                deckH: deck ? deck.getBoundingClientRect().height : 0, cardH: card ? card.getBoundingClientRect().height : 0,
+                cardOpacity: card ? Number(getComputedStyle(card).opacity) : null, cardAnims: card ? card.getAnimations().length : 0,
+                deckAnims: deck ? deck.getAnimations({ subtree: true }).filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime)).length : 0,
+                yesY: yes ? yes.getBoundingClientRect().y : null, headOpacity: head ? Number(getComputedStyle(head).opacity) : null,
+                footH: foot ? foot.getBoundingClientRect().height : null, footAnims: foot ? foot.getAnimations().length : 0,
+                scrollH: sc ? sc.scrollHeight : 0, lastMsgTop: last ? last.getBoundingClientRect().top : null,
+            });
+            if (!window.__deckStop) requestAnimationFrame(tick);
+        };
+        window.__deckStop = false;
+        requestAnimationFrame(tick);
+    });
+}
+const stopDeck = (page) => page.evaluate(() => { window.__deckStop = true; return window.__deckRows; });
+/** One ask's deck, drawn and still: its entry animation over and its answers released from the hold. */
+async function stillDeck(page) {
+    const card = page.locator(".task-ask-deck .task-ask-card");
+    await expect(card).toHaveCount(1);
+    await expect.poll(() => card.evaluate((el) => el.getAnimations().length), "the entry animation ends").toBe(0);
+    await expect(card.getByRole("button", { name: "Deny", exact: true })).not.toHaveAttribute("aria-disabled", "true");
+    return card;
+}
+
+for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
+    test(`a detached task's first ask at ${name} opens from nothing over the calm beat, not in one frame`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await recordDeck(page);
+        await raiseDeckAsk(page, 1);
+        // The beat itself, read while it runs: the calm view's flow time, inside the range that reads as a move and not as a wait.
+        const dur = await page.locator(".task-ask-deck .task-ask-card").evaluate((el) => el.getAnimations().map((a) => a.effect.getTiming().duration));
+        expect(dur.length, "the card runs an entry animation").toBeGreaterThan(0);
+        for (const d of dur) { expect(d, "duration").toBeGreaterThanOrEqual(180); expect(d, "duration").toBeLessThanOrEqual(300); }
+        await stillDeck(page);
+        const rows = (await stopDeck(page)).filter((r) => r.decks > 0);
+        const full = rows[rows.length - 1].deckH;
+        expect(full, "the deck was drawn").toBeGreaterThan(100);
+        expect(rows[0].deckH, "its first frame is a sliver of its height").toBeLessThan(full * 0.4);
+        expect(rows[0].cardOpacity, "its first frame is faded").toBeLessThan(0.5);
+        expect(rows.filter((r) => r.deckH > full * 0.05 && r.deckH < full * 0.95).length, "a frame part-way between: it opened over frames, not in one (how many depends on the runner's frame rate)").toBeGreaterThanOrEqual(1);
+        for (let i = 1; i < rows.length; i++) expect(rows[i].deckH, `height never shrinks while opening (frame ${i})`).toBeGreaterThanOrEqual(rows[i - 1].deckH - 0.5);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's second ask at ${name} fades the count in and leaves the shown card's animation and place alone`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await raiseDeckAsk(page, 1);
+        const card = await stillDeck(page);
+        await card.evaluate((el) => { el.dataset.same = "yes"; });
+        const before = await deckGeometry(page);
+        await recordDeck(page);
+        await raiseDeckAsk(page, 2);
+        await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+        await expect.poll(() => page.evaluate(() => window.__deckRows.at(-1)?.headOpacity), "the head's fade ends").toBe(1);
+        const rows = (await stopDeck(page)).filter((r) => r.decks > 0);
+        expect(await card.getAttribute("data-same"), "the card is the same element, not redrawn").toBe("yes");
+        expect(rows.every((r) => r.cardAnims === 0), "the shown card never restarts an animation").toBe(true);
+        const head = rows.filter((r) => r.headOpacity !== null);
+        expect(head[0].headOpacity, "the head's first frame is faded").toBeLessThan(1);
+        const after = await deckGeometry(page);
+        expect(Math.abs(after.top - before.top), "the card's top edge").toBeLessThanOrEqual(1);
+        expect(rows.every((r) => Math.abs(r.cardH - rows[0].cardH) <= 1), "the card's height never changes").toBe(true);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's last answer at ${name} folds the deck away over frames, and the content above settles smoothly`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await raiseDeckAsk(page, 1);
+        await stillDeck(page);
+        await page.locator(".task-ask-deck").scrollIntoViewIfNeeded();
+        // Deterministic half: answer, find the deck still mounted two frames later, and seek its animation to eleven points, a tenth of the beat apart.
+        const seek = await page.evaluate(async (deny) => {
+            const msgs = document.querySelectorAll(".chat-transcript .msg");
+            const above = () => msgs[msgs.length - 1].getBoundingClientRect().top;
+            const base = { above: above(), deckH: document.querySelector(".task-ask-deck").getBoundingClientRect().height };
+            eval(deny);
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const deck = document.querySelector(".task-ask-deck");
+            if (!deck) return { base, gone: true };
+            const anims = deck.getAnimations().filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime));
+            const total = Math.max(0, ...anims.map((a) => a.effect.getComputedTiming().endTime));
+            for (const a of anims) a.pause();
+            const points = [];
+            for (const f of [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]) {
+                for (const a of anims) a.currentTime = f * total;
+                points.push({ f, above: above(), deckH: deck.getBoundingClientRect().height });
+            }
+            for (const a of anims) a.play();
+            return { base, gone: false, total, animCount: anims.length, points, leaving: deck.classList.contains("leaving") };
+        }, DENY_IN_PAGE);
+        expect(seek.gone, "the deck is still mounted two frames after the last answer").toBe(false);
+        expect(seek.animCount, "the deck runs an exit animation").toBeGreaterThan(0);
+        expect(seek.total, "its length").toBeGreaterThanOrEqual(180);
+        expect(seek.total, "its length").toBeLessThanOrEqual(300);
+        expect(seek.leaving, "marked as leaving").toBe(true);
+        const [p0, ...rest] = seek.points;
+        expect(Math.abs(p0.deckH - seek.base.deckH), "it starts as tall as it was").toBeLessThanOrEqual(2);
+        expect(Math.abs(p0.above - seek.base.above), "and the content above starts where it was").toBeLessThanOrEqual(2);
+        const travel = seek.points.at(-1).above - p0.above;
+        expect(travel, "the content above ends further down: the deck's height went").toBeGreaterThan(seek.base.deckH * 0.5);
+        let prev = p0;
+        for (const p of rest) {
+            expect(p.above, `the content above never goes back up (f=${p.f})`).toBeGreaterThanOrEqual(prev.above - 0.5);
+            expect(p.deckH, `the deck only shrinks (f=${p.f})`).toBeLessThanOrEqual(prev.deckH + 0.5);
+            expect(p.above - prev.above, `no step of the fold is a jump (f=${p.f})`).toBeLessThanOrEqual(travel * 0.3);
+            prev = p;
+        }
+        // Real-time half: the deck leaves by itself, and nothing sits where it was.
+        await expect(page.locator(".task-ask-deck")).toHaveCount(0, { timeout: 3000 });
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's answer to the shown card at ${name} swaps the card in place without collapsing the deck or moving the buttons`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await raiseDeckAsk(page, 1);
+        await raiseDeckAsk(page, 2);
+        await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+        const card = await stillDeck(page);
+        await page.waitForTimeout(450);   // the deck's hold on its answers
+        await card.scrollIntoViewIfNeeded();
+        const before = await deckGeometry(page);
+        const full = await page.locator(".task-ask-deck").evaluate((el) => el.getBoundingClientRect().height);
+        await recordDeck(page);
+        await card.getByRole("button", { name: "Deny", exact: true }).click();
+        await expect(page.locator(".task-ask-card")).not.toHaveAttribute("data-ask-id", "a00000000000000000000000" + "1");
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        const rows = (await stopDeck(page)).filter((r) => r.decks > 0);
+        expect(Math.min(...rows.map((r) => r.deckH)), "the deck never collapses while the next card arrives").toBeGreaterThan(full * 0.9);
+        expect(Math.max(...rows.map((r) => Math.abs(r.scrollH - rows[0].scrollH))), "nothing below or above is pushed").toBeLessThanOrEqual(full * 0.1);
+        const ys = rows.map((r) => r.yesY).filter((y) => y !== null);
+        expect(Math.max(...ys) - Math.min(...ys), "Approve does not move").toBeLessThanOrEqual(2);
+        const after = await deckGeometry(page);
+        expect(Math.abs(after.top - before.top), "the card's top edge").toBeLessThanOrEqual(1);
+        // It is in place from the first frame: no fade, no entry animation (the outgoing card moves, see the stack rows below).
+        expect(rows.every((r) => r.cardAnims === 0 && r.cardOpacity === 1), "the swapped-in card never animates").toBe(true);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    // The outgoing copy is `inert`, so it catches no click: a second press landing while it slides reaches the INCOMING
+    // card's Approve underneath. The deck's hold (DECK_INPUT_HOLD_MS) is what must make that press answer nothing.
+    test(`a detached task's second press at ${name} landing on the incoming card's Approve while the outgoing card slides over it answers nothing`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await raiseDeckAsk(page, 1);
+        await raiseDeckAsk(page, 2);
+        await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+        const card = await stillDeck(page);
+        await page.waitForTimeout(450);   // the deck's hold on its answers
+        await card.scrollIntoViewIfNeeded();
+        const { ok } = await deckGeometry(page);
+        await page.evaluate(() => {
+            window.__pressGhost = [];
+            document.addEventListener("pointerdown", () => window.__pressGhost.push(document.querySelectorAll(".task-ask-ghost").length), { capture: true });
+        });
+        await card.getByRole("button", { name: "Deny", exact: true }).click();
+        await page.mouse.click(ok.x + ok.width / 2, ok.y + ok.height / 2);
+        const presses = await page.evaluate(() => window.__pressGhost);
+        expect(presses.length, "two presses").toBe(2);
+        expect(presses[1], "the second press landed while the outgoing card was mounted").toBe(1);
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        await page.waitForTimeout(500);
+        const answers = (await commands(page)).filter((c) => c.type === "approval.answer");
+        expect(answers.map((c) => [c.seq, c.decision]), "only the first card's Deny was sent").toEqual([[7, "deny"]]);
+        await expect(page.locator(".task-ask-deck .task-ask-card")).toHaveAttribute("data-ask-id", "a00000000000000000000000" + "2");
+        await expect(page.locator(".task-ask-deck .task-ask-card").getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    // After an answer the deck's hold refuses a press on the incoming card; after the person's own move (› or ‹) there is no hold, so the overlay's life
+    // is what must refuse a POINTER press at the Approve position (the copy is inert, so the press lands on the incoming card's button).
+    for (const [dir, nextSel, setup] of [["next", MOVE_NEXT, async () => {}], ["previous", MOVE_PREV, async (page) => { await page.evaluate(MOVE_NEXT); await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 }); await page.waitForTimeout(100); }]]) {
+        test(`a detached task's pointer press at ${name} on the incoming card's Approve while the outgoing card slides after ${dir} answers nothing, and a click after it does`, async () => {
+            const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+            await stackedDeck(page, 2);
+            await setup(page);
+            const incoming = dir === "next" ? 2 : 1;
+            const pressed = await page.evaluate(async (move) => {
+                eval(move);
+                await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+                const ghosts = document.querySelectorAll(".task-ask-ghost").length;
+                const yes = document.querySelector(".task-ask-deck .task-ask-card .appr-btn.yes");
+                const r = yes.getBoundingClientRect();
+                const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+                at.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+                at.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+                return { ghosts, onApprove: at === yes || yes.contains(at) };
+            }, nextSel);
+            expect(pressed.ghosts, "the outgoing card is mounted at the press").toBe(1);
+            expect(pressed.onApprove, "the press lands on the incoming card's Approve").toBe(true);
+            await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+            await page.waitForTimeout(300);
+            expect((await commands(page)).filter((c) => c.type === "approval.answer"), "nothing was answered by that press").toEqual([]);
+            await expect(page.locator(".task-ask-deck .task-ask-card")).toHaveAttribute("data-ask-id", "a00000000000000000000000" + incoming);
+            await page.locator(".task-ask-deck .task-ask-card").getByRole("button", { name: "Approve", exact: true }).click();
+            await expect.poll(async () => (await commands(page)).filter((c) => c.type === "approval.answer").map((c) => [c.seq, c.decision])).toEqual([[6 + incoming, "approve"]]);
+            expect(errors, "no page errors").toEqual([]);
+            await page.close();
+        });
+    }
+
+    test(`a detached task's keyboard press at ${name} on the incoming card's Approve while the outgoing card slides is accepted: it targets the focused card, not a position`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 2);
+        const ghosts = await page.evaluate(async (move) => {
+            eval(move);
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const n = document.querySelectorAll(".task-ask-ghost").length;
+            const yes = document.querySelector(".task-ask-deck .task-ask-card .appr-btn.yes");
+            yes.focus();
+            yes.click();   // Enter on a focused button is a click with detail 0
+            return n;
+        }, MOVE_NEXT);
+        expect(ghosts, "the outgoing card is mounted at the press").toBe(1);
+        await expect.poll(async () => (await commands(page)).filter((c) => c.type === "approval.answer").map((c) => [c.seq, c.decision])).toEqual([[8, "approve"]]);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's card that stops waiting at ${name} while another waits draws its foot line by opening it, not in one frame`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await raiseDeckAsk(page, 1);
+        await raiseDeckAsk(page, 2);
+        await stillDeck(page);
+        await recordDeck(page);
+        await endDeckAsk(page, 2);
+        await expect(page.locator(".task-ask-deck-foot > div")).toHaveCount(1);
+        await expect.poll(() => page.evaluate(() => window.__deckRows.some((r) => r.footAnims > 0) && window.__deckRows.at(-1).footAnims === 0), "the foot line's opening ran and ended").toBe(true);
+        const rows = (await stopDeck(page)).filter((r) => r.footH !== null);
+        const full = rows[rows.length - 1].footH;
+        expect(full, "a foot line was drawn").toBeGreaterThan(10);
+        expect(rows[0].footH, "its first frame is a sliver").toBeLessThan(full * 0.4);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+}
+
+test("a detached task's deck under reduced motion draws no animation, in or out", async () => {
+    const { page, errors } = await open(PHONE, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await recordDeck(page);
+    await raiseDeckAsk(page, 1);
+    const card = page.locator(".task-ask-deck .task-ask-card");
+    await expect(card).toHaveCount(1);
+    await expect(card.getByRole("button", { name: "Deny", exact: true })).not.toHaveAttribute("aria-disabled", "true");
+    await raiseDeckAsk(page, 2);
+    await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+    await page.waitForTimeout(450);
+    await card.getByRole("button", { name: "Deny", exact: true }).click();
+    await expect(page.locator(".task-ask-card")).not.toHaveAttribute("data-ask-id", "a00000000000000000000000" + "1");
+    await page.waitForTimeout(450);
+    await page.locator(".task-ask-card").getByRole("button", { name: "Deny", exact: true }).click();
+    await expect(page.locator(".task-ask-deck")).toHaveCount(0, { timeout: 1000 });
+    const rows = await stopDeck(page);
+    expect(rows.filter((r) => r.deckAnims > 0).length, "frames with a finite animation inside the deck").toBe(0);
+    expect(rows.filter((r) => r.cardOpacity !== null && r.cardOpacity < 1).length, "frames with a faded card").toBe(0);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("a detached task's deck whose exit animation stalls is taken away anyway (afterOwnAnimations' stall check), so no ghost card stays", async () => {
+    const { page, errors } = await open(PHONE, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    await page.addStyleTag({ content: ".chat.calm .task-ask-deck.leaving { animation-play-state: paused !important; }" });
+    await raiseDeckAsk(page, 1);
+    await stillDeck(page);
+    const t0 = Date.now();
+    await page.evaluate(DENY_IN_PAGE);
+    await expect(page.locator(".task-ask-deck")).toHaveCount(0, { timeout: 4000 });
+    expect(Date.now() - t0, "it waited for the animation, then the stall check let go").toBeGreaterThanOrEqual(900);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+test("a detached task's waiting card is not folded away inside the next session when the person switches to one with no asks", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    // B has a task ask too, but a settled one: its detail draws a TaskAskDeck that waits on nothing, in the place A's drew its card.
+    // B is opened first so the store holds it, then the person goes back to A.
+    await page.evaluate((k) => { location.hash = `#s=${encodeURIComponent(k)}`; }, POINTERS);
+    await expect(page).toHaveURL(new RegExp(encodeURIComponent(POINTERS)));
+    await endDeckAsk(page, 3, POINTERS);
+    await page.evaluate((k) => { location.hash = `#s=${encodeURIComponent(k)}`; }, WAITING);
+    await expect(page).toHaveURL(new RegExp(encodeURIComponent(WAITING)));
+    await raiseDeckAsk(page, 1);
+    await stillDeck(page);
+    await recordDeck(page);
+    await page.waitForTimeout(100);   // a few frames of A's deck on the record
+    // The detail view is not remounted by a switch, so the deck's last frame of A is still in its ref.
+    await page.evaluate((k) => { location.hash = `#s=${encodeURIComponent(k)}`; }, POINTERS);
+    await expect(page).toHaveURL(new RegExp(encodeURIComponent(POINTERS)));
+    await expect(page.locator(".chat-transcript .msg").first()).toBeVisible();
+    await page.waitForTimeout(900);   // longer than the exit would take
+    expect(await page.evaluate(() => window.__deckRows.length), "frames were recorded").toBeGreaterThan(10);
+    const rows = await stopDeck(page);
+    expect(rows.some((r) => r.decks > 0 && !r.leaving), "A's deck was drawn before the switch").toBe(true);
+    // A's deck is swapped out with its session; folding it away inside B (a frame with the deck marked leaving) is the defect.
+    expect(rows.filter((r) => r.leaving).length, "frames with a leaving deck after the switch to the other session").toBe(0);
+    expect(rows.at(-1).decks, "nothing of A's deck is left in B").toBe(0);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+// --- a detached task's deck replaces a card the way a stack does: the outgoing card slides away over the incoming one, already in place (docs/dev/chat-page.md, "The task-ask deck's motion") ---
+// The shown card is replaced (answered with another waiting, or moved off with the arrows): the OUTGOING card stays on as an overlay,
+// slides sideways and fades over about 200 ms, and is removed when its own animation ends; the incoming card is in place from the first
+// frame (no fade, no slide), its Approve button never moves, and the deck's height eases between the two cards' heights. Read by
+// SEEKING the animations to eleven points, never by counting drawn frames.
+
+/** The deck's pre-state for a replacement: asks 1..n waiting, the first shown, the entry animation over and the hold over. */
+async function stackedDeck(page, n, cells = {}) {
+    await raiseDeckAsk(page, 1, "t1", cells[1] ?? {});
+    for (let i = 2; i <= n; i++) await raiseDeckAsk(page, i, `t${i}`, cells[i] ?? {});
+    await expect(page.locator(".task-ask-deck-count")).toHaveText(`1 of ${n}`);
+    const card = await stillDeck(page);
+    await page.waitForTimeout(450);   // the deck's hold on its answers
+    await card.scrollIntoViewIfNeeded();
+}
+/** Run `action` (source text, evaluated in the page), find the outgoing card's overlay two frames later, and seek every finite animation in the deck to eleven points. */
+function seekReplacement(page, action) {
+    return page.evaluate(async (action) => {
+        const num = (v) => Number(v);
+        const rect = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
+        eval(action);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const deck = document.querySelector(".task-ask-deck");
+        const ghosts = deck ? [...deck.querySelectorAll(".task-ask-ghost")] : [];
+        if (ghosts.length !== 1) return { ghosts: ghosts.length };
+        const ghost = ghosts[0];
+        const anims = deck.getAnimations({ subtree: true }).filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime));
+        const total = Math.max(0, ...anims.map((a) => a.effect.getComputedTiming().endTime));
+        const own = ghost.getAnimations().map((a) => a.effect.getComputedTiming().endTime);
+        for (const a of anims) a.pause();
+        const points = [];
+        for (const f of [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]) {
+            for (const a of anims) a.currentTime = f * total;
+            const card = deck.querySelector(".task-ask-card");
+            const gc = ghost.querySelector(".task-ask-deck-count"), cc = card?.querySelector(".task-ask-deck-count"), gr = ghost.getBoundingClientRect();
+            points.push({ ghostCount: gc?.textContent ?? null, ghostCountDx: gc ? gc.getBoundingClientRect().x - gr.x : null, ghostCountDy: gc ? gc.getBoundingClientRect().y - gr.y : null, cardCount: cc?.textContent ?? null,
+                cardHeadZ: cc ? getComputedStyle(cc.closest(".task-ask-deck-head")).zIndex : null,   // the copy is inert, so a hit test cannot see it: the incoming head must not outrank it (the copy is later in the DOM)
+                f, x: new DOMMatrix(getComputedStyle(ghost).transform).m41, opacity: num(getComputedStyle(ghost).opacity), bg: getComputedStyle(ghost).backgroundColor, shadow: getComputedStyle(ghost).boxShadow, deckH: deck.getBoundingClientRect().height,
+                yes: rect(card?.querySelector(".appr-btn.yes")), cardTop: rect(card)?.y, cardOpacity: card ? num(getComputedStyle(card).opacity) : null,
+            });
+        }
+        const card = deck.querySelector(".task-ask-card");
+        const info = {
+            ghosts: 1, total, own, points, floating: deck.querySelectorAll(":scope > .task-ask-deck-head").length, allCounts: deck.querySelectorAll(".task-ask-deck-count").length,
+            ghostCounts: ghost.querySelectorAll(".task-ask-deck-count").length,
+            ghostButtons: [...ghost.querySelectorAll(".task-ask-deck-prev, .task-ask-deck-next")].map((b) => ({ inert: !!b.closest("[inert]"), hidden: b.closest("[aria-hidden=true]") !== null })), ghostW: ghost.getBoundingClientRect().width, inert: ghost.inert, ariaHidden: ghost.getAttribute("aria-hidden"),
+            cardAnims: card ? card.getAnimations().length : -1,
+        };
+        for (const a of anims) a.play();
+        return info;
+    }, action);
+}
+const monotone = (xs, dir, slack, what) => { for (let i = 1; i < xs.length; i++) expect(dir * (xs[i] - xs[i - 1]), `${what} moves one way only (point ${i})`).toBeGreaterThanOrEqual(-slack); };
+const NEXT_IN_PAGE = `document.querySelector(".task-ask-deck-next").click()`;
+const PREV_IN_PAGE = `document.querySelector(".task-ask-deck-prev").click()`;
+
+for (const [name, viewport] of [["desktop", DESKTOP], ["phone width", PHONE]]) {
+    test(`a detached task's answered card at ${name} slides out to the left and fades over the next card, then is removed`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 2);
+        const s = await seekReplacement(page, DENY_IN_PAGE);
+        expect(s.ghosts, "one outgoing card is mounted as an overlay two frames after the answer").toBe(1);
+        expect(s.inert, "inert").toBe(true);
+        expect(s.ariaHidden, "hidden from assistive technology").toBe("true");
+        expect(s.total, "its length").toBeGreaterThanOrEqual(150);
+        expect(s.total, "its length").toBeLessThanOrEqual(260);
+        expect(s.own.length, "the overlay runs its own animation").toBeGreaterThan(0);
+        expect(Math.abs(s.points[0].x), "it starts where the card was").toBeLessThanOrEqual(1);
+        expect(s.points[0].opacity, "fully visible at first").toBeGreaterThan(0.95);
+        expect(s.points.at(-1).x, "it ends well out to the left").toBeLessThan(-s.ghostW * 0.5);
+        expect(s.points.at(-1).opacity, "and faded").toBeLessThan(0.1);
+        monotone(s.points.map((p) => p.x), -1, 0.5, "its x");
+        monotone(s.points.map((p) => p.opacity), -1, 0.01, "its opacity");
+        expect(s.points[Math.floor(s.points.length / 2)].x, "it is part-way at the middle").toBeLessThan(-2);
+        expect(s.cardAnims, "the incoming card runs no animation: it is already in place").toBe(0);
+        expect(s.points.every((p) => p.cardOpacity === 1), "the incoming card is never faded").toBe(true);
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        await expect(page.locator(".task-ask-deck .task-ask-card")).toHaveCount(1);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's outgoing card at ${name} is opaque over the incoming one for most of its travel, and fades only near the end`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 2);
+        const s = await seekReplacement(page, DENY_IN_PAGE);
+        expect(s.ghosts, "an overlay was drawn").toBe(1);
+        const alpha = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return 0; const v = m[1].split(/[ ,/]+/).filter(Boolean); return v.length > 3 ? Number(v[3]) : 1; };
+        for (const p of s.points.filter((q) => q.f <= 0.5)) {
+            expect(alpha(p.bg), `its background is opaque (f=${p.f}, ${p.bg})`).toBe(1);
+            expect(p.opacity, `it is not see-through while it covers the next card (f=${p.f})`).toBe(1);
+            expect(p.shadow, `it has an edge of its own (f=${p.f})`).not.toBe("none");
+        }
+        expect(s.points.at(-1).opacity, "it is gone by the end").toBeLessThan(0.05);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's counter at ${name} is part of each card: the outgoing copy slides away carrying the count it showed, the incoming card shows its own, and none floats above the deck`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 3);
+        const s = await seekReplacement(page, DENY_IN_PAGE);
+        expect(s.ghosts, "an overlay was drawn").toBe(1);
+        expect(s.floating, "no counter is a direct child of the deck").toBe(0);
+        expect(s.allCounts, "one counter on the outgoing card, one on the incoming").toBe(2);
+        expect(s.ghostCounts, "the outgoing copy carries a counter").toBe(1);
+        for (const p of s.points.filter((q) => q.f >= 0.2 && q.f <= 0.8)) {
+            expect(p.ghostCount, `the outgoing card still says what it said (f=${p.f})`).toBe("1 of 3");
+            expect(p.cardCount, `the incoming card says its own count (f=${p.f})`).toBe("1 of 2");
+            expect(p.cardHeadZ, `the incoming counter has no z-index of its own, so the copy slides over it (f=${p.f})`).toBe("auto");
+        }
+        expect(s.ghostButtons.length, "the copy's arrows").toBe(2);
+        expect(s.ghostButtons.every((b) => b.inert && b.hidden), "the copy's arrows are inert and hidden").toBe(true);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's outgoing counter at ${name} moves with the outgoing card`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 3);
+        const s = await seekReplacement(page, DENY_IN_PAGE);
+        expect(s.ghosts, "an overlay was drawn").toBe(1);
+        const mid = s.points.filter((q) => q.f >= 0.2 && q.f <= 0.8);
+        for (const p of mid) {
+            expect(p.ghostCountDx, `the counter has a place in the copy (f=${p.f})`).not.toBeNull();
+            expect(Math.abs(p.ghostCountDx - mid[0].ghostCountDx), `its offset from the copy's left edge is constant (f=${p.f})`).toBeLessThanOrEqual(1);
+            expect(Math.abs(p.ghostCountDy - mid[0].ghostCountDy), `and from its top (f=${p.f})`).toBeLessThanOrEqual(1);
+        }
+        expect(mid.at(-1).x, "the copy has moved").toBeLessThan(mid[0].x - 5);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's answer at ${name} that leaves one card leaves no counter anywhere`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 2);
+        const s = await seekReplacement(page, DENY_IN_PAGE);
+        expect(s.ghosts, "an overlay was drawn").toBe(1);
+        expect(s.ghostCounts, "the outgoing copy kept its count").toBe(1);
+        expect(s.allCounts, "and the incoming card has none").toBe(1);
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        await expect(page.locator(".task-ask-deck-head, .task-ask-deck-count, .task-ask-deck-prev, .task-ask-deck-next")).toHaveCount(0);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's incoming card at ${name} keeps its Approve button in place before, during and after the outgoing overlay`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 2);
+        const s = await seekReplacement(page, DENY_IN_PAGE);
+        expect(s.ghosts, "an overlay was drawn").toBe(1);
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        await expect.poll(() => page.locator(".task-ask-card").evaluate((el) => el.getAnimations().length)).toBe(0);
+        const after = await page.locator(".task-ask-card .appr-btn.yes").boundingBox();
+        for (const p of s.points) {
+            expect(Math.abs(p.yes.x - after.x), `Approve x at f=${p.f}`).toBeLessThanOrEqual(1);
+            expect(Math.abs(p.yes.y - after.y), `Approve y at f=${p.f}`).toBeLessThanOrEqual(1);
+            expect(Math.abs(p.yes.w - after.width), `Approve width at f=${p.f}`).toBeLessThanOrEqual(1);
+            expect(Math.abs(p.yes.h - after.height), `Approve height at f=${p.f}`).toBeLessThanOrEqual(1);
+        }
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's arrows at ${name}: next slides the outgoing card to the left, previous slides it to the right`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 2);
+        const fwd = await seekReplacement(page, NEXT_IN_PAGE);
+        expect(fwd.ghosts, "next draws an outgoing overlay").toBe(1);
+        expect(fwd.points.at(-1).x, "next: out to the left").toBeLessThan(-fwd.ghostW * 0.5);
+        monotone(fwd.points.map((p) => p.x), -1, 0.5, "next: its x");
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        await expect(page.locator(".task-ask-deck-count")).toHaveText("2 of 2");
+        const back = await seekReplacement(page, PREV_IN_PAGE);
+        expect(back.ghosts, "previous draws an outgoing overlay").toBe(1);
+        expect(back.points.at(-1).x, "previous: out to the right").toBeGreaterThan(back.ghostW * 0.5);
+        monotone(back.points.map((p) => p.x), 1, 0.5, "previous: its x");
+        monotone(back.points.map((p) => p.opacity), -1, 0.01, "previous: its opacity");
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's deck at ${name} eases its height between two cards of different height, with no single jump`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        const call = "ml.sh.run(['git', 'status'])";
+        const code = ["import os", "a = 1", "b = 2", `r = await ${call}`, "c = 3", "d = 4", "print(r)"].join("\n");
+        // Ask 1 has no site (no excerpt: short); ask 2 draws the cell's excerpt (tall).
+        await stackedDeck(page, 2, { 1: { code }, 2: { site: { line: 4, col: 10, endLine: 4, endCol: 10 + call.length } } });
+        await expect(page.locator(".task-ask-excerpt")).toHaveCount(0);
+        const short = await page.locator(".task-ask-deck").evaluate((el) => el.getBoundingClientRect().height);
+        const up = await seekReplacement(page, NEXT_IN_PAGE);
+        expect(up.ghosts, "an overlay was drawn").toBe(1);
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        const tall = await page.locator(".task-ask-deck").evaluate((el) => el.getBoundingClientRect().height);
+        expect(tall - short, "the second card is taller").toBeGreaterThan(40);
+        const heights = up.points.map((p) => p.deckH);
+        expect(Math.abs(heights[0] - short), "it starts at the first card's height").toBeLessThanOrEqual(2);
+        expect(Math.abs(heights.at(-1) - tall), "and ends at the second's").toBeLessThanOrEqual(2);
+        monotone(heights, 1, 0.5, "the deck's height growing");
+        for (let i = 1; i < heights.length; i++) expect(heights[i] - heights[i - 1], `no step of the growth is a jump (point ${i})`).toBeLessThanOrEqual((tall - short) * 0.3);
+        await expect.poll(() => page.locator(".task-ask-card").evaluate((el) => el.getAnimations().length)).toBe(0);
+        await page.waitForTimeout(100);
+        const down = await seekReplacement(page, PREV_IN_PAGE);
+        expect(down.ghosts, "an overlay was drawn going back").toBe(1);
+        const dh = down.points.map((p) => p.deckH);
+        expect(Math.abs(dh[0] - tall), "back: it starts at the taller card's height").toBeLessThanOrEqual(2);
+        expect(Math.abs(dh.at(-1) - short), "back: and ends at the shorter's").toBeLessThanOrEqual(2);
+        monotone(dh, -1, 0.5, "the deck's height shrinking");
+        for (let i = 1; i < dh.length; i++) expect(dh[i - 1] - dh[i], `no step of the shrink is a jump (point ${i})`).toBeLessThanOrEqual((tall - short) * 0.3);
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+
+    test(`a detached task's deck at ${name} keeps at most one outgoing card when swapped twice in quick succession`, async () => {
+        const { page, errors } = await open(viewport, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+        await stackedDeck(page, 3);
+        const seen = await page.evaluate(async ([next]) => {
+            const counts = [];
+            const count = () => document.querySelectorAll(".task-ask-ghost").length;
+            eval(next);
+            await new Promise((r) => requestAnimationFrame(r));
+            counts.push(count());
+            eval(next);   // the second swap lands while the first slide is still running
+            for (let i = 0; i < 40; i++) { await new Promise((r) => requestAnimationFrame(r)); counts.push(count()); }
+            return { counts, count: document.querySelector(".task-ask-deck-count")?.textContent };
+        }, [NEXT_IN_PAGE]);
+        expect(seen.count, "both moves happened").toBe("3 of 3");
+        expect(Math.max(...seen.counts), "an outgoing card was drawn").toBe(1);
+        await expect(page.locator(".task-ask-ghost")).toHaveCount(0, { timeout: 3000 });
+        expect(errors, "no page errors").toEqual([]);
+        await page.close();
+    });
+}
+
+test("a detached task's deck under reduced motion swaps cards at once: no overlay and no running animation, for an answer and for the arrows", async () => {
+    const { page, errors } = await open(PHONE, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await stackedDeck(page, 3);
+    await page.evaluate(() => {
+        const rows = (window.__swapRows = []);
+        window.__swapStop = false;
+        const tick = () => {
+            const deck = document.querySelector(".task-ask-deck");
+            rows.push({ ghosts: document.querySelectorAll(".task-ask-ghost").length, anims: deck ? deck.getAnimations({ subtree: true }).filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime)).length : 0 });
+            if (!window.__swapStop) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+    });
+    await page.evaluate(NEXT_IN_PAGE);
+    await expect(page.locator(".task-ask-deck-count")).toHaveText("2 of 3");
+    await page.evaluate(PREV_IN_PAGE);
+    await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 3");
+    await page.waitForTimeout(450);
+    await page.evaluate(DENY_IN_PAGE);
+    await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+    await page.waitForTimeout(450);
+    const rows = await page.evaluate(() => { window.__swapStop = true; return window.__swapRows; });
+    expect(rows.length, "frames were recorded").toBeGreaterThan(10);
+    expect(rows.filter((r) => r.ghosts > 0).length, "frames with an outgoing overlay").toBe(0);
+    expect(rows.filter((r) => r.anims > 0).length, "frames with a finite animation inside the deck").toBe(0);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});
+
+// --- a python_exec step's "edited N files" row on the chat page (FILE_ATTACHMENTS.md, "A cell's edits as diffs") ---
+// The chat page renders the transcript through the panel's own step view (DetailView → ToolStep → StepEditsRow), so a step
+// carrying `edits` draws the row here as in the sidebar. The fake host hands the store what a LOCAL reader gets, `edits`
+// kept (step-edits-hub.test.mjs, its CONTROL row); a hub's wire strips the field, live and in a backfill (the same file's
+// rows), so a step read through a hub arrives without it and draws no row.
+
+/** A python_exec step on the pointers session, as stored: `edits` given, or none (what a hub's wire delivers). */
+async function emitEditsStep(page, seq, edits) {
+    await page.evaluate(([k, seq, edits]) => {
+        const hash = k.split(":")[1], code = "df.to_csv('/files/agent/fares.csv')";
+        globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-edits${seq}`, ts: Date.now(), save: true, session: { hash, turn: 2 }, step: seq, seq, tool: "python_exec", approval: "sandbox", toolMs: 900,
+            arguments: { code }, result: "[files: edited '/files/agent/fares.csv' (+2 -1)]", renderIn: { type: "python-in", mode: "script", code },
+            ...(edits ? { edits } : {}) });
+    }, [POINTERS, seq, edits]);
+}
+const EDITS = { files: [{ path: "agent/fares.csv", change: "edited", before: 61, after: 75, rows: [
+    { kind: "same", text: "airline,price", a: 1, b: 1 }, { kind: "del", text: "TP,118", a: 2 }, { kind: "add", text: "TP,112", b: 2 }, { kind: "add", text: "HV,96", b: 3 }] }] };
+
+for (const calm of [true, false]) {
+    const view = calm ? "calm view" : "full view";
+    test(`edits row, ${view}: a step carrying \`edits\` draws "edited 1 file", which opens to the file's diff`, async () => {
+        const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`, { ...ORDINARY_FOLD, "view.calm": calm });
+        await emitEditsStep(page, 701, EDITS);
+        const step = page.locator('[data-astep-seq="701"]');
+        await step.locator(".astep-head").click();
+        const row = step.locator(".stedits");
+        await expect(row.locator(".stedits-head")).toHaveText("edited 1 file");
+        await row.locator(".stedits-head").click();
+        await expect(row.locator(".stedits-path")).toHaveText(["agent/fares.csv"]);
+        // A CSV draws as its grid of records first (csv-renderer.tsx); the calm view hides the switch, the full view's
+        // raw half is the line rows.
+        await expect(row.locator(".r-df-table tbody tr").nth(1).locator("td")).toHaveText(["+2", "TP", "112"]);
+        const toggle = row.locator(".rr-toggle");
+        if (calm) await expect(toggle).toBeHidden();
+        else {
+            await toggle.getByRole("button", { name: "raw", exact: true }).click();
+            await expect(row.locator(".r-df-table")).toHaveCount(0);
+            await expect(row).toContainText("TP,112");
+        }
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+    test(`edits row, ${view}: a step as a hub delivers it (no \`edits\`) draws no row, and its [files:] line still shows`, async () => {
+        const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`, { ...ORDINARY_FOLD, "view.calm": calm });
+        await emitEditsStep(page, 702, null);
+        const step = page.locator('[data-astep-seq="702"]');
+        await step.locator(".astep-head").click();
+        await expect(step).toContainText("[files: edited '/files/agent/fares.csv' (+2 -1)]");
+        await expect(step.locator(".stedits")).toHaveCount(0);
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+}
+
+// --- an edits row's file name opens the files panel at that file (FILE_ATTACHMENTS.md, "Opening a changed file from its edits row") ---
+
+test("edits row: Cmd or Ctrl-click on a file name opens the files panel at the file's folder with its row marked; a plain click does not", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD);
+    await emitEditsStep(page, 703, { files: [{ path: "agent/out.json", change: "edited", before: 600, after: 700, stat: "binary" }] });
+    const step = page.locator('[data-astep-seq="703"]');
+    await step.locator(".astep-head").click();
+    await step.locator(".stedits-head").click();
+    const name = step.locator(".stedits-path");
+    await name.click();
+    await expect(page.locator(".fp")).toHaveCount(0);
+    await name.click({ modifiers: ["ControlOrMeta"] });
+    await expect(page.locator(".fp-row.fp-target .fp-name")).toHaveText("out.json");
+    await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
+    await expect(page.locator(".fp-row", { hasText: "out.json" })).toBeFocused();
+    await page.close();
+    expect(errors).toEqual([]);
+});
+
+// --- a detached task's ask on the chat page draws the cell's code around the call ---
+
+test("a detached task's ask that carries a site draws the excerpt with the call marked, and the toggle shows and hides the whole cell", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    const call = "ml.sh.run(['git', 'status'])";
+    const code = ["import os", "a = 1", "b = 2", `r = await ${call}`, "c = 3", "d = 4", "print(r)"].join("\n");
+    await raiseDeckAsk(page, 1, "t1", { code, site: { line: 4, col: 10, endLine: 4, endCol: 10 + call.length } });
+    const excerpt = page.locator(".task-ask-deck .task-ask-card .task-ask-excerpt");
+    await expect(excerpt).toHaveCount(1);
+    await expect.poll(() => excerpt.locator(".site-box").evaluateAll((els) => els.map((e) => e.textContent).join(""))).toBe(call);
+    await expect(excerpt.locator(".cline")).toHaveCount(5);
+    await expect(excerpt.getByText("import os")).toHaveCount(0);
+    const toggle = page.locator(".task-ask-card").getByRole("button", { name: "Show the whole cell", exact: true });
+    await toggle.click();
+    await expect(excerpt.locator(".cline")).toHaveCount(7);
+    await expect(excerpt.getByText("import os")).toHaveCount(1);
+    await expect.poll(() => excerpt.locator(".site-box").evaluateAll((els) => els.map((e) => e.textContent).join(""))).toBe(call);
+    await page.locator(".task-ask-card").getByRole("button", { name: "Hide the whole cell", exact: true }).click();
+    await expect(excerpt.locator(".cline")).toHaveCount(5);
+    expect(errors, "no page errors").toEqual([]);
     await page.close();
 });

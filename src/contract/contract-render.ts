@@ -42,10 +42,6 @@ export const READER_MAX_TOKENS = 2048;
  *  projected back to the viewport for a clickable @pt/@box (see util.ts projectShotPoint/Box). */
 export interface ShotBox { left: number; top: number; dpr: number; }
 
-/** What a pointer READ returns across the run boundary: the value, plus an optional advisory the caller must
- *  surface on a SIDE channel. The two exist separately because `ml.dereference` inside `exec` returns a value
- *  the script then operates on — JSON.parse it, split it, pipe it — so appending a note to `value` would
- *  corrupt the data. The tool path appends the advisory to its result text; the exec path console.warn()s it. */
 /** What the value at a pointer actually IS. The loop knows — it holds the step's `RenderDescriptor` — so the
  *  pointer carries its type rather than flattening everything to text the reader must re-sniff. */
 export type TokenKind = "text" | "json" | "table" | "image" | "code";
@@ -74,11 +70,6 @@ export interface CodeRevision {
     claim?: string;
 }
 
-/** A tool's return: a string, or an envelope also carrying live DOM nodes
- *  (`elements`, debug-only) and/or a screenshot (`image`, inline vision). A tool
- *  that computes its own visualization (e.g. `locate`'s badged Set-of-Marks
- *  image) returns a `render` descriptor directly — shown in the sidebar but, unlike
- *  `image`, NOT injected into the model's history (it's a debug artifact). */
 /** Per-run near-area vision memory shared by the auto-wired `look` + `locate`. Records the viewport
  *  points whose marked crop the DRIVER has already been shown (a `look({@pt})` or a `locate` auto-inject),
  *  so `locate`'s snap-feedback doesn't re-inject a near-identical crop the model already has in context
@@ -134,7 +125,13 @@ export interface LocateSubstep {
     rawImage?: string;
 }
 
-/** @unstable INTERNAL, and reachable from the published JSON export — a new variant/member may
+/** A serializable description of how to render a tool step in the debug sidebar.
+ *  Data, never code — it crosses the window bus and the sidebar owns the actual
+ *  UI (safe: only known `type`s render; unknown/absent → the default In:/Out:
+ *  view). A tool's `render` produces one page-side; built-ins auto-derive
+ *  image/elements from the envelope.
+ *
+ *  @unstable INTERNAL, and reachable from the published JSON export — a new variant/member may
  *  appear in any release, so the generated `docs/spec/export.schema.json` marks it open rather
  *  than pinning it. Adding to it is NOT a breaking export change. */
 export type RenderDescriptor = (
@@ -222,8 +219,33 @@ export type RenderDescriptor = (
     // values in full, the guarded reason, the model's `why`, and where the change applies. Built by the worker from the
     // checked change; only `why` is the model's text, and a renderer escapes it with the values (`shownText`).
     | { type: "setting"; key: string; name: string; tip?: string; reason?: string; class: "guarded" | "ordinary"; from: unknown; to: unknown; why?: string; synced: boolean; host?: string }
+    | FilesRuleCard
     | { type: "action"; verb: string; kind?: string; target?: string; selector?: string; input?: string; note?: string; crossOrigin?: string; offMachine?: string; asYou?: string; ask?: string; answeredBy?: string; tokens?: number; askBody?: string; askBodyLang?: string; askBodyTruncated?: boolean; pipe?: string; attempts?: FetchAttempt[]; resolvedBy?: FetchAttempt["strategy"] }
 );
+// The slot a descriptor fills is decided by which hook produced it (a tool's `render()`
+// method / run()-returned `renderIn` → the In slot; a run()-returned `render` / an
+// auto-derived image/elements → the Out slot) — not by a field on the descriptor.
+
+/** propose_files_rule's card (sw/files-rule-proposal.ts), as the worker builds it and every surface draws it: the rule, the
+ *  model's reason (scrubbed and cut, so a renderer escapes it), for a show the files it matches now, and whether the card
+ *  offers "Always". The worker stores only the rule this card showed. */
+export interface FilesRuleCard {
+    type: "files-rule";
+    effect: "hide" | "show";
+    title: string;
+    /** `The model says: "<reason>"`, the reason cut and scrubbed. */
+    reason: string;
+    /** The rule verbatim, `<effect> <pattern>`, drawn in a code block. */
+    rule: string;
+    /** Sentences drawn before the paths (the override case). */
+    before: string[];
+    /** The paths a show matches now, relative to their root; absent for a hide. */
+    paths?: string[];
+    /** Sentences drawn after the paths. */
+    after: string[];
+    /** Whether the card offers "Always" (a global rule); false over a global hide, or with the global layer full. */
+    always: boolean;
+}
 
 /** Input to a tool's `render`: the run's stringified result + the raw envelope
  *  extras (live nodes/image), plus the call args. Runs page-side. */
@@ -274,3 +296,14 @@ export interface PkgRow {
 export type PkgCard =
     | { ok: true; files: PkgRow[]; loaded: string[]; totalBytes: number }
     | { ok: false; reason: VerdictReason; at: string };
+
+/**
+ * The fuller copy of a python or exec Out render that an `@tool:` pointer keeps beside the model's clipped result:
+ * `capture`, else `stdout`, else an exec's returned `value`. The one precedence the pointer's store and a view embed's
+ * draw both read, so a view compiled over a pointer is checked against the same text when it is drawn.
+ * @param r the step's Out render
+ * @returns the fuller copy, or undefined when the render has none
+ */
+export function fullerOutCopy(r: RenderDescriptor | undefined): string | undefined {
+    return (r?.type === "python-out" || r?.type === "exec-out") ? (r.capture ?? r.stdout ?? (r.type === "exec-out" ? r.value : undefined)) : undefined;
+}

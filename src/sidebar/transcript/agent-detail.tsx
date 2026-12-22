@@ -3,6 +3,7 @@
 // approval / grant / host-access chrome, the JSON-tree tool-def viewer, the agent-options block, nav
 // dividers, and the run container (AgentRunView / LiveStream / PendingNote). Extracted from app.tsx; it
 // sits above ./reply (uses ReplyBubble) and the ui-kit / answer-render / render-panel / debug-reducer layers.
+import { pythonResumeParts } from "../../python/ns-reset";
 import { ArrivingMsg, PROMPT_RAW_TIPS, RawToggle, SentAsIs, SentContext, SentImages, UserActions, UserText } from "./user-text";
 import type { ComponentChildren } from "preact";
 import { services } from "../services";
@@ -15,6 +16,7 @@ import { resolveOutputCap } from "../../contract/contract-pointers";
 import { jsBridgeLine } from "../../python/bridge-names";
 import { runStats, fmtTokPerSec, runStatsProvenance } from "../../contract/contract-chat";
 import { externalSheetIds } from "../../dom/dom";
+import { NoticeSayLine } from "./notice-line";
 import { TaskResultLine } from "./task-line";
 import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools } from "../store";
 import type { Session, AgentStep, Status } from "../store";
@@ -27,15 +29,19 @@ import { currentTurnSteps, liveShownByTranscript, orbStatus } from "./orb-status
 import { fmtDur } from "../timestamps";
 import {
     FieldBusy, Code, CopyBtn, SheetChip, Stamp, Dot, InlineFold,
-    decideGate, decidedSteps, stepKey, grantHostPattern, inlineJson, inlineText, cursorTipOn, PointerChip, TipText,
+    decideGate, decidedSteps, stepKey, grantHostPattern, inlineJson, inlineText, cursorTipOn, cursorTipPlain, PointerChip, TipText,
 } from "../ui-kit";
 import { Disclosure } from "../disclosure";
-import { Hash } from "../copy-hash";
+import { Hash, useCopy } from "../copy-hash";
 import { FeedbackBlock, ReusedBlock } from "./answer-render";
 import { foldStreaks, StepStreak, InStreak } from "./step-streak";
 import { isSettling, isYoung, noteSteps, noteStreamed } from "./step-settle";
 import { FoldRail } from "./fold-rail";
-import { AskList } from "./ask-card";
+import type { PauseSite } from "../code-block";
+import { AskList, pausedSites } from "./ask-card";
+import { TaskAskStepLines } from "./task-ask-card";
+import { TaskAskDeck } from "./task-ask-deck";
+import { CrashedTurnEnd } from "./crash-note";
 import { ShCalls } from "./sh-calls";
 import { CALL_TITLE } from "../../tools/tool-params";
 import { justArrived, liveHandoff } from "./just-arrived";
@@ -48,7 +54,9 @@ import { LiveCall } from "./live-call";
 import { HeldLive, HeldStep, foldPauseOwed, noteFold } from "./live-hold";
 import { liveCallView } from "./live-call-view";
 import { isRefusedPkgCard } from "../card/pkg-card-view";
+import { filesRuleAnswers } from "../card/files-rule-card-view";
 export { JsonNode, JtKey, jtPreview, type JsonSchemaNode } from "./json-tree";
+import { StepEditsRow } from "./step-edits-row";
 import { RenderPanel, OutputCell, SeenSplit, PlainOutput, StrippedInside, RanFor, RunningFor, inLineMap, type CodeCtx } from "./render-panel";
 import { ReplyBubble } from "./reply";
 import { noteLiveAnswer } from "./streaming-md";
@@ -57,8 +65,11 @@ import { groupTurns } from "../debug-reducer";
 import { EarlierInThread, tail } from "./transcript-window";
 import type { AgentTurnGroup } from "../debug-reducer";
 import { ApprovalRow } from "./approval-row";
+import { gateOnComputer, ownGateWaiting } from "../step-needs-person";
+import { GATE_ON_COMPUTER, OMITTED_NOTE } from "../../session/fit-event";
 import { useRawView } from "../raw-view";
 import { useHeightEase } from "../ease-height";
+import { afterOwnAnimations } from "../after-animations";
 
 // A Jupyter-style In:/Out: block: a gutter label + content, collapsible on its
 // own (a grey inline preview shows when collapsed). If a descriptor targets THIS
@@ -72,7 +83,7 @@ const slotOf = (label: string): "in" | "out" | undefined =>
  *  rendered⇄raw toggle. The raw view is the model-facing text VERBATIM and is never optional: that is
  *  the raw-view rule, and this is where it is enforced. Both views carry the slot's `data-cite` anchor,
  *  so a citation lands on the half it named. */
-export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed }: { label: string; tip?: string; preview: string; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean }) {
+export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { label: string; tip?: string; preview: string; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
     const [showRaw, setShowRaw] = useRawView();   // rendered by default when a descriptor targets this block
     // The capped, scrollable, FINDABLE cell wraps the RAW view of either slot — which is the view you go to
     // in order to search for a token, and the one with no structure of its own to cap it. It is also where an
@@ -84,10 +95,10 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
     // the raw JSON, the console and every traceback wrapping anyway — the setting quietly meaning less than
     // it said. (A RENDERED view is not wrapped here at all: its renderer puts its own sections in cells.)
     const cell = (body: ComponentChildren) => (
-        <OutputCell text corner={rawText ? <CopyBtn text={rawText} tip="copy raw" /> : undefined}>{body}</OutputCell>);
+        <OutputCell text tail={live} corner={rawText ? <CopyBtn text={rawText} tip="copy raw" /> : undefined}>{body}</OutputCell>);
     return (
         <details class="io" open>
-            <summary class="io-label" {...(tip ? cursorTipOn(tip) : {})}>{label}: <span class="io-preview">{preview}</span></summary>
+            <summary class="io-label" {...(tip ? cursorTipPlain(tip) : {})}>{label}: <span class="io-preview">{preview}</span></summary>
             <div class="io-body">
                 {/* The toggle is also rendered (DISABLED) while output is still streaming: the descriptor only
                     arrives when the step settles, and letting the row appear then pushed everything down — the
@@ -96,7 +107,7 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
                     ? <>
                         <RawToggle raw={showRaw} onRaw={setShowRaw} disabled={!render}
                             tips={render ? { rendered: "A debug visualisation for you — not shown to the model.", raw: "Exactly what the model sent/received. All it knows." } : { rendered: "Available once this step finishes.", raw: "Available once this step finishes." }} />
-                        {render && !showRaw ? <RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} />
+                        {render && !showRaw ? <RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} />
                             /* RAW is shared by every tool and has no renderer-specific structure, so it
                                carries the DEFAULT anchor for the slot. A rendered view may declare a finer
                                one (python-in's code, python-out's value) and wins by being the visible
@@ -119,6 +130,19 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
     );
 }
 
+
+/** WHAT THE RESUME DID TO A CALL THE RUN WAS STOPPED ON: the mark under its result, which is the line the resume gave the model in the tool's place, not anything the tool returned. The call may or may not have taken effect.
+ * @gallery cut call {}
+ * @group card */
+export function ResumeResultMark() {
+    return <div class="appr-note resume-result"><IconWarn /><span>No result: the run stopped while this call ran, and the resume told the model so. It may or may not have taken effect.</span></div>;
+}
+/** THE CALLS OF A CUT REPLY THAT NEVER STARTED, by tool name, one line. The names come from the model, so they are drawn as text and nothing else.
+ * @gallery never started {"names":["fetch_url","<img src=x onerror=1>**bold**"]}
+ * @group card */
+export function NeverStartedLine({ names }: { names: string[] }) {
+    return <div class="appr-note never-started"><IconWarn /><span>Never started: {names.join(", ")} — not sent to the model after the resume.</span></div>;
+}
 
 /** The `step 3/20` counter on a step header. */
 export const StepPill = ({ step, max }: { step: number; max?: number }) =>
@@ -308,7 +332,7 @@ export const KEEP_HINT = (typeof navigator !== "undefined" && /Mac/i.test(naviga
 export function AskWhyLine({ why }: { why: import("../../contract").AskWhy }) {
     // A broken policy: the card says which and offers to open it for editing. It never offers "remember" (askedByPolicy).
     const edit = why.cause === "broken-policy" && why.policyId ? why.policyId : undefined;
-    return <div class="appr-note appr-askwhy" {...cursorTipOn(why.detail)}><IconWarn /><span>{why.line}</span>
+    return <div class="appr-note appr-askwhy" {...cursorTipPlain(why.detail)}><IconWarn /><span>{why.line}</span>
         {edit ? <button class="test-btn appr-askwhy-edit" onClick={() => services().openAddress?.({ tab: "permissions", section: "policies", policy: edit })} {...cursorTipOn("Open this policy in Settings, Permissions, Policies, ready to edit")}>Edit policy</button> : null}
     </div>;
 }
@@ -333,33 +357,16 @@ export function GrantCard({ grants }: { grants: PersistGrant[] }) {
 /** A step's pointer, click-to-copy. Copies the full `@tool:<id>` rather than the bare hex: that is the form
  *  that resolves everywhere — in the composer, in `ml.dereference`, in a `@tool:` macro inside `exec` — and
  *  making someone add the prefix by hand is how you get a fault instead of a read. */
-function TokenChip({ token }: { token: string }) {
-    const [done, setDone] = useState(false);
+export function TokenChip({ token }: { token: string }) {
+    const { copied: done, copy } = useCopy();
     const ref = `@tool:${token}`;
-    const copy = () => {
-        // `navigator.clipboard` needs a secure context and can reject; the textarea fallback is what makes
-        // this work in an extension iframe where it sometimes does not.
-        const ok = () => { setDone(true); setTimeout(() => setDone(false), 1200); };
-        try {
-            navigator.clipboard?.writeText(ref).then(ok, () => fallback());
-            if (!navigator.clipboard) fallback();
-        } catch { fallback(); }
-        function fallback() {
-            try {
-                const ta = document.createElement("textarea");
-                ta.value = ref; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
-                document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
-                ok();
-            } catch { /* nothing else to try; the text is on screen to read */ }
-        }
-    };
     return (
         <div class="astep-token">
             {/* The trailing GLYPH is a glyph, not a word. A hover-only label changes the chip's width, and
                 the chip is right-aligned, so the pointer text jumped sideways every time the cursor
                 arrived. Two icons of the same box mean the affordance is always visible and the
                 confirmation costs no layout either. */}
-            <PointerChip label={ref} onClick={copy}
+            <PointerChip label={ref} onClick={() => copy(ref)}
                 trailing={<span class="tok-chip-icon">{done ? <IconCheck /> : <IconCopy />}</span>}
                 tip={<>This step's output kept as a pointer. Copy it and paste it into the composer to ask about this exact output, or read it in `exec` as {ref}.</>} />
         </div>
@@ -374,7 +381,9 @@ const SETTLE_DWELL_MS = 900;
  *  descriptors meet, so it is also what passes the failing line and the reflow map from the Out to the
  *  In: neither renderer can see the other.
  *
- *  `slot` is the call's index in its turn, used only to stagger a batch that lands together. */
+ *  `slot` is the call's index in its turn, used only to stagger a batch that lands together.
+ * @gallery two asks waiting on one cell {"st":{"step":3,"seq":3,"tool":"python_exec","pending":true,"awaitingApproval":false,"approval":"user","arguments":{"code":"import asyncio\na = ml.sh.run(['git', 'status'])\nb = ml.sh.run(['git', 'log'])\nawait asyncio.gather(a, b)"},"renderIn":{"type":"python-in","mode":"script","code":"import asyncio\na = ml.sh.run(['git', 'status'])\nb = ml.sh.run(['git', 'log'])\nawait asyncio.gather(a, b)"},"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"},"site":{"line":2,"col":4,"endLine":2,"endCol":31}},{"id":"a1123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","log"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"},"site":{"line":3,"col":4,"endLine":3,"endCol":28}}]},"hash":"r1"}
+ */
 export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slot?: number }) {
     const [expanded, setExpanded] = useState(false);
     const [decided, setDecided] = useState(false);   // hide the controls the instant we click (before the DONE lands)
@@ -431,7 +440,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // Design A: a background-hosted call blocked on the human gate. Render approve/deny here — the
     // decision is made in this (extension-origin) iframe, unforgeable by the page. Needs the run hash +
     // the step seq to correlate; without them (a page-loop run) fall back to the plain pending view.
-    const awaiting = !!(st.awaitingApproval && st.pending && !decided && hash && st.seq != null);
+    const awaiting = !!(ownGateWaiting(st) && !decided && hash && st.seq != null);
     // What the call WANTS, deterministically, from the tool's own render — null for a tool that offers none.
     const intent = (awaiting || fading) ? intentFor(st) : null;
     // A pending approval AUTO-UNFURLS the In so you review the call before deciding (no extra click).
@@ -529,8 +538,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
         // conjure the card back.
         // A CODE STEP STAYS OPEN while it runs: the program it starts (an `ml.sh` inside the cell) asks next, and a card
         // over a collapsed row does not say which code wants it. It folds when the step settles (`closeOnSettle`).
-        if (focusMode.value && codeOf(st) && st.pending) { closeOnSettle.current = true; setExpanded(true); setFading(true); setTimeout(() => setFading(false), 220); }
-        else if (focusMode.value) { noteFold(400); setFading(true); close(() => { setFading(false); setExpanded(false); }); }
+        if (focusMode.value && codeOf(st) && st.pending) { closeOnSettle.current = true; setExpanded(true); setFading(true); }
+        else if (focusMode.value) { noteFold(400); setFading(true); close(() => setExpanded(false)); }
         else setExpanded(true);
         if (hash && st.seq != null) decidedSteps.add(stepKey(hash, st.seq));
         void decideGate(st, hash!, st.seq!, ok, persist, feedback);   // fetch_url: grant its host in-gesture, then post
@@ -538,6 +547,9 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     };
     // When a step starts awaiting approval, scroll it into view so a gate mid-run isn't missed.
     const approveRef = useRef<HTMLDivElement>(null);
+    // The CARD LEAVES WHEN ITS OWN FOLD HAS RUN, not on a clock (`afterOwnAnimations`): a 220 ms timer under a 400 ms fold took it
+    // away half-folded on a loaded machine, the cell jumping by what was left of it. With nothing animating it leaves at once.
+    useEffect(() => fading ? afterOwnAnimations(approveRef.current, () => setFading(false)) : undefined, [fading]);
     // Reveal a new approval prompt ONLY when the user has scrolled up to read — if they're parked at
     // the bottom, App's stick-to-bottom pins to the true bottom (this scrollIntoView would fight it:
     // block:"nearest" lands shy of the bottom AND its scroll event flips `atBottom` false, defeating
@@ -604,14 +616,17 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                 {saidTitle ? <span class="astep-said">“{saidTitle}”</span> : null}
                 {st.approval ? <ApprovalBadge approval={st.approval} /> : null}
                 {st.elements ? <span class="tt el-count">{st.elements} el<span class="tt-pop wrap" role="tooltip">DOM nodes returned (reach them in the console via onStep).</span></span> : null}
-                {issues ? <span class="arg-warn" {...cursorTipOn(issues.join("; "))}><IconWarn />{issues.length}</span> : null}
-                {!open ? <span class="astep-preview">{cut ? <span class="dim">{awaiting ? "never ran" : "never finished"}</span> : awaiting || askWaiting ? <span class="dim">needs approval</span> : inFlight ? (st.streamOutput ? <span class="astep-livepreview">{collapsedPreview(st.streamOutput).text}</span> : <span class="dim">running…<RunningFor since={st.ts} /></span>) : collapsedPreview(st.result || "").text}</span> : null}
+                {issues ? <span class="arg-warn" {...cursorTipPlain(issues.join("; "))}><IconWarn />{issues.length}</span> : null}
+                {!open ? <span class="astep-preview">{cut ? <span class="dim">{awaiting ? "never ran" : "never finished"}</span> : awaiting || askWaiting ? <span class="dim">needs approval</span> : gateOnComputer(st) ? <span class="dim">{GATE_ON_COMPUTER}</span> : inFlight ? (st.streamOutput ? <span class="astep-livepreview">{collapsedPreview(st.streamOutput).text}</span> : <span class="dim">running…<RunningFor since={st.ts} /></span>) : collapsedPreview(st.result || "").text}</span> : null}
             </button>
             {open
                 ? <div class={`astep-body${closing ? " closing" : ""}${railed ? " railed" : ""}`} ref={bodyRef}>
                     {/* The reading view's fold rail, as an open group has: the line that says where this call ends
                         closes it. A gate held open wears it still: nothing closes it yet. */}
                     {railed ? <FoldRail onFold={forcedOpen ? () => {} : toggle} tip="Collapse this call" cls={forcedOpen ? "fold-rail-still" : undefined} /> : null}
+                    {/* A hub left part of this step out so it fit one message (fit-event.ts): say so, and for a gate sent as the
+                        stub, say where it is answered instead of drawing buttons for a call whose arguments are not here. */}
+                    {gateOnComputer(st) ? <div class="dim">{GATE_ON_COMPUTER}</div> : st.omitted ? <div class="dim">{OMITTED_NOTE}</div> : null}
                     {issues ? <div class="tt tt-row arg-issues"><IconWarn /><span>arg schema: {issues.join("; ")}</span><span class="tt-pop wrap left" role="tooltip">The args don't match this tool's parameter schema.</span></div> : null}
                     {st.reused?.length ? <ReusedBlock reused={st.reused} /> : null}
                     {args || inRender
@@ -625,6 +640,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                                the utility model to annotate ITSELF. Only the step holds both halves. */
                             ctx={hash && st.seq != null ? { hash, seq: st.seq, result: st.result } : undefined}
                             failed={stepFailed}
+                            /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`): drawn on python_exec's code. */
+                            pause={pausedSites(st, hash ?? undefined, live)}
                             raw={<RawArgs args={args || {}} schema={paramSchema} />} rawText={rawArgsText(args || {})} />
                         : null}
                     {/* THE PROGRAMS THIS STEP STARTED (`ml.sh`), between the code that started them and what it printed: it is the order
@@ -644,7 +661,10 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                                 : <span class="dim">running…</span>)
                             : (st.modelResult ?? st.result) ? <PlainOutput text={st.modelResult ?? st.result ?? ""} cuts={st.redactions} /> : <span class="dim">(no output)</span>}
                         rawText={inFlight ? undefined : (st.modelResult ?? st.result ?? "") || undefined} />
+                    {st.resumeResult ? <ResumeResultMark /> : null}
+                    {st.neverStarted?.length ? <NeverStartedLine names={st.neverStarted} /> : null}
                     {inFlight ? null : <StrippedInside counts={st.strippedInside} />}
+                    {inFlight ? null : <StepEditsRow edits={st.edits} hash={hash} viewKey={hash && st.seq != null ? stepKey(hash, st.seq) : undefined} />}
                     {st.feedback ? <FeedbackBlock fb={st.feedback} /> : null}
                     {/* The step's POINTER, when the run minted one — a first-class handle the model reads its
                         own outputs back through and can cite in an answer, which until now existed only in
@@ -688,13 +708,15 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         there and silently did nothing, which is worse than being told no. What was ASKED is still
                         worth reading, so only the row is replaced. */}
                     {live
-                        ? <ApprovalRow grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.renderIn)} />
+                        ? <ApprovalRow grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.renderIn)} filesRule={filesRuleAnswers(st.renderIn)} />
                         : <span class="appr-dead">This run ended before anyone answered, so there is nothing left to approve.</span>}
                 </div>
                 : null}
             {/* NESTED ASKS: calls made while this step ran that need the person (an ml.sh from an approved exec). Below
                 the step, open or not, like the step's own gate: a card for each waiting; the answered ones are the footer below them. */}
             <AskList st={st} hash={hash ?? undefined} live={live} />
+            {/* A DETACHED CELL'S ASKS once they no longer wait: their lines on the step that started the cell (task-ask-card.tsx). */}
+            {hash ? <TaskAskStepLines asks={(sessionMap.get(hash)?.taskAsks ?? []).filter((a) => a.task.step === st.step)} live={services().stillLive(hash)} /> : null}
         </div>
     );
 }
@@ -740,10 +762,11 @@ export function AgentTurn({ turn, max, hash }: { turn: AgentTurnGroup; max?: num
     const [fresh] = useState(() => !inStreak && !history && liveHandoff() == null && justArrived(turn.tools[turn.tools.length - 1]?.ts));
     return (
         <div class={`aturn${fresh ? " fresh" : ""}`}>
-            {turn.half === "tools" ? null : <div class="aturn-head"><StepPill step={turn.localStep} max={max} /></div>}
+            {turn.half === "tools" || (turn.neverStarted?.length && !turn.tools.length && !turn.thought && !turn.reasoning) ? null : <div class="aturn-head"><StepPill step={turn.localStep} max={max} /></div>}
             {turn.reasoning ? <ThoughtBlock thought={turn.reasoning} tokens={turn.reasoningTokens} /> : null}
             {turn.thought ? <TurnProse text={turn.thought} ts={turn.thoughtTs} /> : null}
             {turn.tools.map((st, i) => <HeldStep key={`${st.tool}-${i}`} st={st} slot={i} young={isYoung(hash ?? "", st)}><ToolStep st={st} hash={hash} slot={i} /></HeldStep>)}
+            {turn.neverStarted?.length ? <NeverStartedLine names={turn.neverStarted} /> : null}
         </div>
     );
 }
@@ -884,7 +907,7 @@ export function SteerSeen({ seen }: { seen: boolean }) {
  *  @gallery you {"text": "Build it and run the tests.", "ts": 0}
  *  @gallery site {"text": "Summarise this page.", "ts": 0, "site": "https://news.example"}
  *  @gallery task {"text": "[task t1a2b3c done after 47 s: ml.sh exit 0, ok; stdout @tool:3f9a2c1 (2418 B): \"Compiling…\"; stderr empty]", "ts": 0, "task": "t1a2b3c"} */
-export function UserBubble({ text, ts, images, steer, display, site, task, pin }: { text: string; ts: number; images?: string[]; steer?: { seen?: boolean }; display?: PromptDisplay; site?: string; task?: string; pin?: string }) {
+export function UserBubble({ text, ts, images, steer, display, site, task, pin, omitted }: { text: string; ts: number; images?: string[]; steer?: { seen?: boolean }; display?: PromptDisplay; site?: string; task?: string; pin?: string; /** what a hub left out of this message (fit-event.ts) */ omitted?: string[] | "all" }) {
     const [raw, setRaw] = useState(false);
     const shown = display && !raw ? display.typed : text;
     return (
@@ -895,6 +918,7 @@ export function UserBubble({ text, ts, images, steer, display, site, task, pin }
                 {shown ? <UserText text={shown} marks={!raw} cuts={display && !raw ? display.cuts : undefined} /> : null}
             </div>
             <SentImages images={images} />
+            {omitted ? <div class="dim">{OMITTED_NOTE}</div> : null}
             {display && !raw ? <SentContext context={display.context} /> : null}
             <SentAsIs names={display?.asIs} />
         </ArrivingMsg>
@@ -920,7 +944,7 @@ export function NavDivider({ url }: { url: string }) {
         <div class="nav-divider" title={url}>
             <span class="nav-rule" aria-hidden="true" />
             <span class="nav-label">
-                <svg class="nav-ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 12h13M13 6l6 6-6 6" /></svg>
+                <svg class="nav-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 12h13M13 6l6 6-6 6" /></svg>
                 navigated to <b class="nav-url">{prettyUrl(url)}</b> · session resumed
             </span>
             <span class="nav-rule" aria-hidden="true" />
@@ -956,8 +980,8 @@ export function CapDivider({ stoppedAt, granted, text }: {
     return (
         <div class="nav-divider cap-divider">
             <span class="nav-rule" aria-hidden="true" />
-            <span class="nav-label" {...cursorTipOn(text ? `It said: ${text}` : "The run stopped at its step cap here, and was continued.")}>
-                <svg class="nav-ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M5 5v14M10 12h9m-4-4 4 4-4 4" /></svg>
+            <span class="nav-label" {...cursorTipPlain(text ? `It said: ${text}` : "The run stopped at its step cap here, and was continued.")}>
+                <svg class="nav-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M5 5v14M10 12h9m-4-4 4 4-4 4" /></svg>
                 stopped at <b class="nav-url">{stoppedAt} steps</b>
                 {granted != null ? <> · continued with <b class="nav-url">{granted}</b></> : <> · continued</>}
             </span>
@@ -973,9 +997,16 @@ export function CapDivider({ stoppedAt, granted, text }: {
  * having STOPPED and been continued somewhere else, possibly days later, and the difference matters to a reader:
  * everything above it describes a page that is no longer there, and the model was told so too. What did not
  * survive is in the tip rather than the line, because it is a list and the line is a seam.
+ * @group sidebar/transcript
+ * @gallery kept {"r":{"id":"a-r1","ts":1800000000000,"afterMs":5400000,"dropped":["the page's state object"],"python":{"kept":{"count":12}}}}
+ * @gallery reset {"r":{"id":"a-r2","ts":1800000000000,"fromUrl":"https://shop.example.com/pricing","afterMs":93600000,"dropped":["the page's state object"],"python":{"reset":{"at":1799990000000,"reason":"tab-closed","names":["df","prices","model","totals"],"total":12}}}}
+ * @gallery gone {"r":{"id":"a-r3","ts":1800000000000,"url":"https://docs.example.net/changelog","afterMs":600000,"dropped":["the page's state object"],"python":{"gone":true}}}
  */
 export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number] }) {
+    // What the run's Python kept, under the seam (TABLESS_RUN.md, "As built, part 6"): text nodes only, a name is the cell's own text.
+    const py = r.python ? pythonResumeParts(r.python) : null;
     return (
+        <>
         <div class="nav-divider resume-divider">
             <span class="nav-rule" aria-hidden="true" />
             <span
@@ -989,11 +1020,13 @@ export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number
                     </span>,
                 )}
             >
-                <svg class="nav-ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4" /></svg>
+                <svg class="nav-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4" /></svg>
                 {r.url ? <>resumed on <b class="nav-url">{prettyUrl(r.url)}</b></> : "resumed with no tab"} · after {fmtDur(r.afterMs)}
             </span>
             <span class="nav-rule" aria-hidden="true" />
         </div>
+        {py ? <div class="resume-python">{py.lead}{py.at !== undefined ? <Stamp ts={py.at} /> : null}{py.tail}</div> : null}
+        </>
     );
 }
 
@@ -1035,12 +1068,13 @@ export function RunStatsBar({ s }: { s: Session }) {
 /** A whole agent run, as a transcript: the task, each turn's thinking and tool steps, and the answer.
  *  A multi-turn session reads as a chat log, with the follow-ups interleaved where they arrived.
  *  @gallery grouped, thinking before the answer {"s":{"hash":"abc12345","model":"model","tag":"session","createdTs":1,"lastTs":2,"status":"done","kind":"agent","task":"Write an exec so I see how it renders","config":{"system":"s","model":"model","think":true,"schema":false,"toolIds":[],"maxTokens":1,"save":false},"turns":[],"steps":[{"step":1,"seq":1,"reasoning":"The timeline needs its comments read, so survey the page first and look at what the markup gives.","usage":{"reasoningTokens":136}},{"step":1,"seq":1,"tool":"exec","args":{"code":"document.title"},"result":"ok","ts":1,"status":"ok"},{"step":2,"seq":2,"reasoning":"That selector matched nothing, so anchor on the id prefix instead.","usage":{"reasoningTokens":51}},{"step":2,"seq":2,"tool":"exec","args":{"code":"document.title"},"result":"ok","ts":1,"status":"ok"},{"step":3,"seq":3,"reasoning":"Both calls agree now; say what the second revised and why, then show the code.","usage":{"reasoningTokens":66}}],"answers":[{"text":"Here is a read-only survey of the page.","ts":2,"atStep":3,"status":"done"}]}}
+ *  @gallery cut call and calls that never started {"s":{"hash":"abc12345","model":"model","tag":"session","createdTs":1,"lastTs":2,"status":"done","kind":"agent","task":"Open the pricing page","config":{"system":"s","model":"model","think":false,"schema":false,"toolIds":[],"maxTokens":1,"save":false},"turns":[],"steps":[{"step":1,"seq":1,"tool":"exec","arguments":{"code":"document.title"},"result":"The run was stopped while this call ran, so there is no result. It may or may not have taken effect.","resumeResult":true,"neverStarted":["fetch_url"],"ts":1},{"step":2,"neverStarted":["exec","read_page"],"ts":2}],"answers":[{"text":"Stopped.","ts":3,"atStep":2,"status":"done"}]}}
  *  @gallery grouped, no final answer {"s":{"hash":"abc12345","model":"model","tag":"session","createdTs":1,"lastTs":2,"status":"done","kind":"agent","task":"Write an exec so I see how it renders","config":{"system":"s","model":"model","think":true,"schema":false,"toolIds":[],"maxTokens":1,"save":false},"turns":[],"steps":[{"step":1,"seq":1,"reasoning":"The timeline needs its comments read, so survey the page first and look at what the markup gives.","usage":{"reasoningTokens":136}},{"step":1,"seq":1,"tool":"exec","args":{"code":"document.title"},"result":"ok","ts":1,"status":"ok"},{"step":2,"seq":2,"reasoning":"That selector matched nothing, so anchor on the id prefix instead.","usage":{"reasoningTokens":51}},{"step":2,"seq":2,"tool":"exec","args":{"code":"document.title"},"result":"ok","ts":1,"status":"ok"},{"step":3,"seq":3,"reasoning":"Both calls agree now; say what the second revised and why, then show the code.","usage":{"reasoningTokens":66}}],"answers":[{"text":"Stopped at the step cap.","ts":2,"atStep":3,"status":"done","hitCap":true}]}}
  */
 export function AgentRunView({ s }: { s: Session }) {
     // Skip an empty step group — one carrying only a usage sample (final-answer token counts), no
     // thought/reasoning/tool. KEEP a reasoning-only turn (the final-answer turn shows its thinking here).
-    const groups = groupTurns(s.steps || []).filter(t => t.thought || t.reasoning || t.tools.length);
+    const groups = groupTurns(s.steps || []).filter(t => t.thought || t.reasoning || t.tools.length || t.neverStarted?.length);
     // The whole session is a CHAT LOG: user messages (task + follow-ups + says) and answers interleaved
     // with the turn step-groups, ordered by step position. `atStep + fraction` slots an answer just after
     // its turn's steps, and a following user message just after that.
@@ -1080,7 +1114,7 @@ export function AgentRunView({ s }: { s: Session }) {
             // has since moved past, and a live run has nothing to resume.
             ? <ReplyBubble key={key} content="" status="err" model={s.model} profile={sessionProfile(s)} ts={a.ts} error={a.error} label="run failed"
                 retry={a.ts === lastAnswerTs && s.status !== "pending" ? { hash: s.hash } : undefined} />
-            : <ReplyBubble key={key} content={a.text} status={a.status} model={s.model} profile={sessionProfile(s)} ts={a.ts} tokenRun={s} tokenScope={a.ts === lastAnswerTs ? undefined : scopeFor(i)} latest={a.ts === lastAnswerTs}
+            : <ReplyBubble key={key} content={a.text} status={a.status} model={s.model} profile={sessionProfile(s)} ts={a.ts} tokenRun={s} tokenScope={a.ts === lastAnswerTs ? undefined : scopeFor(i)} latest={a.ts === lastAnswerTs} msg={{ key: s.hash, self: `a${a.ts}` }}
                 label={a.cancelled ? "cancelled" : a.hitCap ? "stopped at its step cap" : undefined} capped={a.hitCap || a.cancelled}
                 // Only the LATEST answer, and only a step-cap stop (not a cancel/error), offers Continue — resuming
                 // an old buried answer would be confusing, and a live run has nothing to resume.
@@ -1139,9 +1173,12 @@ export function AgentRunView({ s }: { s: Session }) {
         // The newest answer waits out the pause after a collapse, like the stream it came from (live-hold.tsx): a model that finishes inside the fold would draw it over the motion.
         ...(s.answers || []).map((a, i) => ({ pos: a.atStep + 0.5, ts: a.ts, el: answer(a, `a${i}`, i), held: i === (s.answers?.length ?? 0) - 1 && foldWait > 0 })).filter((it) => !it.held),
         // A task's result is drawn twice and CSS shows one: the calm line, or the dev view's labelled bubble (task-line.tsx).
-        ...(s.says || []).map((sy, i) => ({ pos: sy.atStep + 0.5, ts: sy.ts, el: sy.task
+        // A line the worker said to the model is the worker's: a quiet note that shows the exact text (notice-line.tsx).
+        ...(s.says || []).map((sy, i) => ({ pos: sy.atStep + 0.5, ts: sy.ts, el: sy.notice !== undefined
+            ? <NoticeSayLine key={`s${i}`} source={sy.notice} text={sy.text} />
+            : sy.task
             ? <div key={`s${i}`} class="task-say"><TaskResultLine task={sy.task} text={sy.text} end={sy.taskEnd} /><div class="task-dev"><UserBubble pin={`s${i}`} text={sy.text} ts={sy.ts} task={sy.task} /></div></div>
-            : <UserBubble key={`s${i}`} pin={`s${i}`} text={sy.text} ts={sy.ts} images={sy.images} steer={sy.id ? { seen: sy.seen } : undefined} display={sy.display} site={sy.site} /> })),
+            : <UserBubble key={`s${i}`} pin={`s${i}`} text={sy.text} ts={sy.ts} images={sy.images} steer={sy.id ? { seen: sy.seen } : undefined} display={sy.display} site={sy.site} omitted={sy.omitted} /> })),
         // The worker's quiet lines (a start a page this run opened asked for, Q17).
         ...(s.notes || []).map((n, i) => ({ pos: n.atStep + 0.5, ts: n.ts, el: <div key={`n${i}`} class="arun-note">{n.text}</div> })),
     ].sort((a, b) => a.pos - b.pos || a.ts - b.ts);
@@ -1156,8 +1193,10 @@ export function AgentRunView({ s }: { s: Session }) {
             <AgentOptionsBlock s={s} />
             <EarlierInThread sessionKey={s.hash} hidden={hidden} />
             {drawn.map(it => it.el)}
-            {runLive ? <HeldLive ls={s.liveStream} landed={(step) => callsLanded(s, step)} render={(ls, rest, leaving) => <LiveStream ls={ls} s={s} rest={rest} leaving={leaving} />} /> : null}
+            {runLive ? <HeldLive ls={s.liveStream} final={s.liveLast} landed={(step) => callsLanded(s, step)} render={(ls, rest, leaving) => <LiveStream ls={ls} s={s} rest={rest} leaving={leaving} />} /> : null}
             <StartAskCard s={s} />
+            {/* A DETACHED CELL'S WAITING ASKS, one deck below everything the run has done: it is asking now, whatever step it came from. */}
+            {s.taskAsks?.length ? <TaskAskDeck asks={s.taskAsks} hash={s.hash} live={runLive} /> : null}
             <SiteWaitPrompt s={s} />
             {/* THE RUN SAYS HOW IT ENDED, or the transcript simply stops. A run that died without a terminal event
                 leaves nothing after its last step, so the page went on claiming it was running — and when the
@@ -1166,6 +1205,7 @@ export function AgentRunView({ s }: { s: Session }) {
             {s.status === "pending" && !runLive
                 ? <div class="arun-cut">This run was interrupted. It never reported how it ended, so what is above is everything it got through.</div>
                 : null}
+            <CrashedTurnEnd s={s} />
             <PendingSlot on={s.status === "pending" && runLive} s={s} />
         </>
     );
@@ -1196,8 +1236,8 @@ export function LiveStream({ ls, s, rest, leaving }: { ls: NonNullable<Session["
                     {(ls.calls || []).map((c) => <LiveCall key={c.index} call={c} leaving={leaving?.has(c.index)} queued={rest} />)}
                   </div>
                 : null}
-            {ls.content ? <ReplyBubble content={ls.content} status="ok" model={s.model} profile={sessionProfile(s)} ts={ls.step /* unused while streaming */} streaming /> : null}
-            {answerText && !ls.content ? <div class="live-answer"><ReplyBubble content={answerText} status="ok" model={s.model} profile={sessionProfile(s)} ts={ls.step} streaming /></div> : null}
+            {ls.content ? <ReplyBubble content={ls.content} status="ok" model={s.model} profile={sessionProfile(s)} ts={ls.step /* unused while streaming */} msg={{ key: s.hash, self: null }} streaming /> : null}
+            {answerText && !ls.content ? <div class="live-answer"><ReplyBubble content={answerText} status="ok" model={s.model} profile={sessionProfile(s)} ts={ls.step} msg={{ key: s.hash, self: null }} streaming /></div> : null}
         </>
     );
 }

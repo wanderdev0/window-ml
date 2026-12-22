@@ -49,7 +49,8 @@ import { clipHeadTail, panelHead, boundedLines, ceilingNote, pageWorldResult, CO
 import { answerCall, type AnswerArgs, type AnswerSelection } from "../pointers/answer-set";
 
 import { apiDocsTool, pageDocsSource } from "./api-docs-tool";
-import { EXEC_SHORT, pageWorldRefusal } from "./tool-details";
+import { EXEC_SHORT, EXEC_PREFER_TOOL, EXEC_SURVEY_NOTE, pageWorldRefusal } from "./tool-details";
+import { SURVEY_HINTS, offerOf, spaced } from "./survey-hints";
 
 /**
  * Wrap a pre-resolved pointer read as the SAME value the asynchronous `ml.dereference` returns.
@@ -107,6 +108,29 @@ export function withComposeNote<T extends { name: string; description: string }>
     const host = toolset.some((t) => t.name === "interactives") ? "interactives" : "findByText";
     return toolset.map((t) => (t.name === host ? { ...t, description: t.description + COMPOSE_NOTE } : t));
 }
+
+/**
+ * A run's toolset with `exec` told to survey the page itself, for a run not offered the page-survey tools
+ * (`functionSurface`): {@link EXEC_SURVEY_NOTE} replaces {@link EXEC_PREFER_TOOL}, and carries the compose hint the
+ * dropped `interactives` would have.
+ * @param toolset the run's tools, the survey tools already filtered out
+ * @returns the toolset, exec's description changed
+ */
+export function withCodeSurvey<T extends { name: string; description: string }>(toolset: T[]): T[] {
+    return toolset.map((t) => {
+        const swaps = t.name === "exec" ? [[EXEC_PREFER_TOOL, EXEC_SURVEY_NOTE] as const] : CODE_SURVEY_REWORDS[t.name] ?? [];
+        let description = t.description;
+        for (const [from, to] of swaps) description = description.replace(from, to);
+        return description === t.description ? t : { ...t, description };
+    });
+}
+
+/** The words of another tool's description that name a page-survey tool, and what a run surveying in code reads
+ *  instead (`withCodeSurvey`). Each `from` occurs once in its tool's description (tests/function-surface.test.mjs). */
+export const CODE_SURVEY_REWORDS: Readonly<Record<string, readonly (readonly [string, string])[]>> = Object.freeze({
+    scroll: [["re-run look/countMatches/findByText to see", "re-run look or survey again in exec to see"]],
+    click: [["Orient with scroll/look/findByText FIRST", "Orient with scroll/look or an exec survey FIRST"]],
+});
 
 // Appended to a page-SCANNING tool's output: the CLOSED shadow roots a selector scan couldn't enter, so the
 // model knows a target it can't find may be sealed inside one. The workaround is conditional on `locate`
@@ -742,7 +766,7 @@ export const makeDomTools = (defineTool: (tool?: Partial<MlTool>) => MlTool, ver
                     by: { type: "integer", description: "Scroll by this many pixels instead (negative = up)." }
                 }
             },
-            run: async ({ to, selector, by }: { to?: "bottom" | "top" | "element"; selector?: string; by?: number } = {}): Promise<string> => {
+            run: async ({ to, selector, by }: { to?: "bottom" | "top" | "element"; selector?: string; by?: number } = {}, ctx?: ToolContext): Promise<string> => {
                 const doc = document.scrollingElement || document.documentElement || document.body;
                 let note: string;
                 if (typeof by === "number") {
@@ -771,7 +795,7 @@ export const makeDomTools = (defineTool: (tool?: Partial<MlTool>) => MlTool, ver
                 const max = Math.max(0, Math.round(((doc && doc.scrollHeight) || 0) - (window.innerHeight || 0)));
                 const atBottom = max === 0 || y >= max - 2;
                 return `${note}. Position y=${y}/${max}${atBottom ? " (at bottom)" : ""}. ` +
-                    "Re-run look/countMatches/findByText to see any newly loaded content.";
+                    SURVEY_HINTS.resee("any newly loaded content", offerOf(ctx), ["look", "countMatches", "findByText"]);
             }
         }),
         T({
@@ -812,12 +836,12 @@ export const makeDomTools = (defineTool: (tool?: Partial<MlTool>) => MlTool, ver
                         const timer = setTimeout(() => finish(false), cap);
                     });
                     return withVerify(appeared
-                        ? `"${selector}" appeared after ${Date.now() - start}ms.${verify ? "" : " Re-run look/findByText to see the updated page."}`
+                        ? `"${selector}" appeared after ${Date.now() - start}ms.${verify ? "" : spaced(SURVEY_HINTS.resee("the updated page", offerOf(ctx)))}`
                         : `Timed out after ${cap}ms waiting for "${selector}" — it did not appear.`);
                 }
                 const dur = Math.min(typeof ms === "number" && ms > 0 ? ms : 500, 30000);
                 await new Promise(r => setTimeout(r, dur));
-                return withVerify(`Waited ${dur}ms.${verify ? "" : " Re-run look/findByText to see any updates."}`);
+                return withVerify(`Waited ${dur}ms.${verify ? "" : spaced(SURVEY_HINTS.resee("any updates", offerOf(ctx)))}`);
             }
         }),
         Object.assign(T({

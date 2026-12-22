@@ -41,6 +41,7 @@ import type { PersistGrant, ReusedGrant, ShCallSpan } from "./contract/contract-
 import type { RenderDescriptor, ToolFeedback } from "./contract/contract-render";
 import type { SubcallUsage, DebugAgentConfig, DebugSessionConfig, StepAsk, AskWhy } from "./contract/contract-debug";
 import type { CellFacts } from "./agent/cell-facts";
+import type { StepEdits } from "./session/step-edits";
 import type { PromptDisplay } from "./contract/contract-run";
 
 /** Bumped only on a BREAKING change. Adding an optional field is not breaking. */
@@ -187,6 +188,11 @@ export interface ExportSession {
      *  was, which is the ordinary case. A differ should read these before concluding two runs diverged:
      *  everything before a resume describes a page that was no longer there, and the model was told so. */
     resumes?: ExportResume[];
+    /** A detached task's asks: one per ask id, the latest, in first-arrival order, each as a step's nested ask is written
+     *  ({@link ExportedAsk}), with `task` naming its task and the step it was detached from. On the session, never on a
+     *  step. A waiting one (`state` "pending") has its facts withheld; whether it can still be answered is the reader's
+     *  to decide, from `expiresAt` and whether the run is live, and an export is read with no live run. */
+    taskAsks?: ExportedAsk[];
 }
 
 /** One resume: where the session went, where it had been, how long it sat, and what did not come with it. */
@@ -203,6 +209,9 @@ export interface ExportResume {
     dropped: string[];
     /** The run's policies the session carried across the resume, by label. Absent when it carried none. */
     kept?: string[];
+    /** What the run's Python namespace kept, as the divider says it ("Python: kept 12 names", "Python: started fresh at
+     *  <ISO>, because …"). Absent when the run has no Python, or the resume was recorded before this was. */
+    python?: string;
 }
 
 export interface ExportPage {
@@ -256,12 +265,15 @@ export interface ExportTotals {
      */
     wallMs: number;
     /** Per-model breakdown, so a sweep can attribute cost when a run used several
-     *  (a driver plus a utility reader, say). */
+     *  (a driver plus a utility reader, say). It counts the run's own calls AND its delegated sub-calls, each under
+     *  the model it went to, so its rows sum to tokensIn + tokensOut + subcallTokens; a sub-call recorded with no
+     *  model, or whose record does not add up, is under "(unknown)". The run's own calls alone are tokensIn and tokensOut. */
     byModel: ExportModelUsage[];
 }
 
 export interface ExportModelUsage {
     model: string;
+    /** Calls to this model: the run's own and its sub-calls together, when the driver's model also served a sub-call. */
     calls: number;
     tokensIn: number;
     tokensOut: number;
@@ -289,6 +301,9 @@ export interface ExportMessage {
     /** User role only: this message is a detached call's result (its task id, docs/spec/ASYNC_CALLS.md), which the run
      *  inbox carried to the model. No person typed it. */
     task?: string;
+    /** User role only: this message is a line the worker said to the model (`agent-notice-say`), and which: "files" for
+     *  files the run was writing that were discarded unsaved; a reader may meet a source it does not know. No person typed it. */
+    notice?: string;
     /** Assistant only: the model that actually produced this, after server-side
      *  resolution. May differ from {@link ExportSession.model}. */
     model?: string;
@@ -307,6 +322,9 @@ export interface ExportMessage {
 }
 
 /* ------------------------------- steps ------------------------------- */
+
+/** One nested ask as an export records it: a {@link StepAsk} without its `site`, which only the sidebar's step card and the chat page draw. */
+export interface ExportedAsk extends Omit<StepAsk, "site"> {}
 
 /**
  * One agent step: either a thought, or a tool call with its arguments and result.
@@ -375,6 +393,21 @@ export interface ExportStep {
      *  `result`, so it can name a secret `result` does not show. Absent when none was, and in exports of steps stored
      *  before it was recorded (2026-11-29). */
     strippedInside?: Record<string, number>;
+    /** The person's rows of what a python_exec cell changed under `/files/agent/`, as the step stored them: each file's
+     *  masked path (relative to `/files/`), its change, its sizes in bytes, and either its diff rows or why it shows sizes
+     *  only (`stat`: the close's reason, `long` past the step's byte or row bound, `many` past the files that keep rows),
+     *  and `more`, how many further files the cell changed. Paths and rows are masked as `/files` shows them, and a file
+     *  hidden later keeps the rows it was stored with. The model never read these: it read the `[files:]` line at the end of
+     *  {@link ExportStep.modelResult} (or `result`). Absent when the cell changed nothing, and in exports of steps stored
+     *  before it was recorded (2026-12-19). A CSV or TSV file with rows may also carry `head`, its masked first line (at
+     *  most 4 KiB), when the rows do not hold line 1 (absent in steps stored before 2026-12-21). */
+    edits?: StepEdits;
+    /** The views this step compiled (`compile_view`, or `ml.view.compile` in its cell), as the worker's run host recorded
+     *  them: the view id, the template and the handle as compiled, and the call's place within the step (0 for
+     *  `compile_view`). Only for a template the secret scrub leaves unchanged. A `| view:` embed draws the view only when
+     *  `view` is the id minted from the run's hash, the step's seq, `n`, the template and the handle. Absent when the step
+     *  compiled none, and in exports of steps stored before it was recorded (2026-12-19). */
+    views?: { view: string; template: string; handle: string; n: number }[];
     /** Output the tool streamed as it worked, when it streamed. */
     streamOutput?: string;
     /** `[offsetInStreamOutput, epochMs]` per line, stamped by whatever produced the
@@ -393,9 +426,13 @@ export interface ExportStep {
     /** Why the call asked when a policy that used to allow it was gone; `detail` is the sentence the model read. */
     askWhy?: AskWhy;
     reused?: ReusedGrant[];
+    /** True when this step's `result` was written by the RESUME, not the tool: the run was stopped (a worker eviction, a restart) while the call ran, and `result` is the line the model was given instead. The call may or may not have taken effect. Absent on every other step. */
+    resumeResult?: true;
+    /** Tool names of calls from the same model reply that never started and were left out of what the model was sent after the resume. On the `resumeResult` step, or on a step of its own with no `seq` and no `tool`. Absent when none. */
+    neverStarted?: string[];
     /** Nested asks: calls made from inside this step while it ran that needed the person, each with the facts it was
      *  judged on, how it was answered and when (docs/spec/ML_WIRE.md, "Per-call asking"). */
-    asks?: StepAsk[];
+    asks?: ExportedAsk[];
     /** The `ml.sh` calls this step made, in the order they finished: what the host measured of each, and for a call no
      *  one was asked about, what allowed it, the argv the host got and what it reported (`unasked`). */
     shCalls?: ShCallSpan[];

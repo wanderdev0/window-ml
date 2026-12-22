@@ -4,6 +4,7 @@
 // window.ml keeps thin delegating method wrappers. Not in the default read-only
 // domTools; opt in via extraTools, gated by the approval flow.
 
+import { SURVEY_HINTS, OFFERS_ALL, offerOf, spaced, type HasTool } from "./survey-hints";
 import type { MlApi, JsonSchema } from "../contract";
 import { LOOK_DOC_PAGES_MAX } from "../pointers/file-pointer";
 import type { MlTool, ToolResult, ToolContext } from "../contract/contract-agent";
@@ -13,6 +14,7 @@ import { DEFAULT_GROUNDING_RANGE } from "../contract/contract-render";
 import { truncate, errText, elLine, queryAll, selectorError, isElement, viewportRect, firstHopSealed, clickSelector } from "../dom/dom";
 import { accessibleName } from "../dom/a11y";
 import { formatLegend, foldDelimiters, type Box as LegendBox } from "../dom/legend";
+import { markerCut } from "../secret-registry";
 
 import { citeParam } from "./tool-params";
 import { LOCATE } from "./tool-details";
@@ -202,12 +204,12 @@ async function boxForTarget(geo: Geometry, target: string | null, margin: number
 
 /** The formatted DOM legend for a screenshot target ("" when nothing notable / on any failure). Defensive:
  *  a legend is a NICE-TO-HAVE annotation — it must never break a look/verify. */
-export async function legendFor(host: Pick<VisionHost, "geo">, target: string | null, margin = 0, seen?: Set<string>): Promise<string> {
-    try { const box = await boxForTarget(host.geo, target, margin); return box ? formatLegend(await host.geo.legend({ box }), seen) : ""; } catch { return ""; }
+export async function legendFor(host: Pick<VisionHost, "geo">, target: string | null, margin = 0, seen?: Set<string>, has: HasTool = OFFERS_ALL): Promise<string> {
+    try { const box = await boxForTarget(host.geo, target, margin); return box ? formatLegend(await host.geo.legend({ box }), seen, has) : ""; } catch { return ""; }
 }
 /** Same, for a caller that already has the viewport box (verify crops). */
-export async function legendForBox(host: Pick<VisionHost, "geo">, box: LegendBox | null, seen?: Set<string>): Promise<string> {
-    try { return box ? formatLegend(await host.geo.legend({ box }), seen) : ""; } catch { return ""; }
+export async function legendForBox(host: Pick<VisionHost, "geo">, box: LegendBox | null, seen?: Set<string>, has: HasTool = OFFERS_ALL): Promise<string> {
+    try { return box ? formatLegend(await host.geo.legend({ box }), seen, has) : ""; } catch { return ""; }
 }
 
 /** What a `look` at an `@tool:` image pointer tells the model about the pixels: a page capture is the page as it WAS,
@@ -245,7 +247,7 @@ export const buildLookTool = (ml: MlApi, { model = null, maxTokens = READER_MAX_
         },
         // In: the target as a hoverable ref (hover → outline it on the page). No selector (viewport/page) → raw args.
         render: (_input, args) => targetRender(args),
-        run: async ({ selector, question, scope, index, margin, views, _image, _imageLabel, _imageDrawn, _images, _imagesFailed }: { selector?: string; question?: string; scope?: "viewport" | "page"; index?: number; margin?: number; views?: string[]; _image?: string; _imageLabel?: string; _imageDrawn?: boolean; _images?: { image: string; label: string }[]; _imagesFailed?: string } = {}) => {
+        run: async ({ selector, question, scope, index, margin, views, _image, _imageLabel, _imageDrawn, _images, _imagesFailed }: { selector?: string; question?: string; scope?: "viewport" | "page"; index?: number; margin?: number; views?: string[]; _image?: string; _imageLabel?: string; _imageDrawn?: boolean; _images?: { image: string; label: string }[]; _imagesFailed?: string } = {}, ctx?: ToolContext) => {
             // An `@tool:<id>` image pointer: the LOOP resolved it and handed the captured screenshot down (it
             // owns the pointer store). Re-examining an image the run already has is not a page operation, so
             // there is nothing to screenshot — skip straight to asking the reader about those pixels.
@@ -326,7 +328,7 @@ export const buildLookTool = (ml: MlApi, { model = null, maxTokens = READER_MAX_
             const render: RenderDescriptor = { type: "look", image: shot, model, output: description, label: subject, prompt: base + guidance };
             // DOM legend of what's IN this crop (controls/media/boundaries/text with selectors) — bridges the
             // vision reply back to actionable selectors. Skipped for a downscaled full-page overview.
-            const legend = fullPage ? "" : await legendFor(host, selector || null, margin as number, host.memory?.boundariesSeen);
+            const legend = fullPage ? "" : await legendFor(host, selector || null, margin as number, host.memory?.boundariesSeen, offerOf(ctx));
             const said = description.trim() ? description : lookReaderSaidNothing(model);
             return { content: said + pointTip + overTextTip + legend, render, ...(elements ? { elements } : {}) };
         }
@@ -352,6 +354,14 @@ export type GroundCache = { nums: number[] | null; square: string; prompt: strin
 // by this sub-call + shown in the sidebar (via the `render` envelope) — it never
 // enters the driver's history, so a text-only driver can still use it. Returns the
 // chosen element's selector (stateless currency) for click/type/answer.
+
+/** A text cut for a result as `truncate` cuts it (whitespace folded, trimmed, at most `n` characters and "…"), never
+ *  inside a `[REDACTED:<NAME>]` marker the worker's mask wrote: one straddling `n` is dropped whole (`markerCut`). */
+const clipText = (s: string, n: number): string => { s = s.replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, markerCut(s, n)) + "…" : s; };
+/** A reader's reply quoted back in a result, at most `n` characters: its registered values masked first when the
+ *  worker runs the tool (`ToolContext.mask`), so the whitespace fold and the cut cannot change or split one. */
+const quoteReply = async (ans: string, ctx: ToolContext | undefined, n = 40): Promise<string> => clipText(ctx?.mask ? (await ctx.mask(ans)).text : ans, n);
+
 export const buildLocateTool = (ml: MlApi, { model = null, groundingModel = null, groundingRange = DEFAULT_GROUNDING_RANGE, maxTokens = 64, memory = null, host = null, groundCache = new Map<string, GroundCache | null>() }: { model?: string | null; groundingModel?: string | null; groundingRange?: number; maxTokens?: number; memory?: VisionMemory | null; host?: VisionHost | null; groundCache?: Map<string, GroundCache | null> } = {}): MlTool => {
     // The page's host unless one is given, made when the tool RUNS (see buildLookTool).
     const hostOf = (): VisionHost => host || pageVisionHost(ml, memory);
@@ -360,7 +370,7 @@ export const buildLocateTool = (ml: MlApi, { model = null, groundingModel = null
     // run's per-document cache (worker-locate.ts). A `margin` retry reuses the cached coords + prompt/image and re-runs
     // only the cheap DOM sweep: no 2nd VLM call.
     const listOf = (marks: { id: number; role: string; name: string; selector: string }[]) =>
-        marks.map(m => `#${m.id} [${m.role}] ${m.name ? `"${foldDelimiters(truncate(m.name, 50), MARK_DELIMS)}"` : "(no accessible name)"} → ${m.selector}`).join("\n");
+        marks.map(m => `#${m.id} [${m.role}] ${m.name ? `"${foldDelimiters(clipText(m.name, 50), MARK_DELIMS)}"` : "(no accessible name)"} → ${m.selector}`).join("\n");
     return ml.defineTool({
         name: "locate",
         summary: "Finds an on-screen element by describing how it looks.",
@@ -627,7 +637,7 @@ export const buildLocateTool = (ml: MlApi, { model = null, groundingModel = null
                     : "";
                 // DOM legend of the located area — for a canvas/cross-origin @pt this flags "no DOM here /
                 // cross-origin iframe, use @pt"; for a DOM target it names the controls/text around it.
-                const legend = await legendFor(host, o.target, 0, host.memory?.boundariesSeen);
+                const legend = await legendFor(host, o.target, 0, host.memory?.boundariesSeen, offerOf(ctx));
                 if (driverSees) return { ...base, content: base.content + `\n\n Marked crop shown in the next prompt.${o.kind === "pt" ? ` Confirm "${truncate(description, 50)}" sits under the MIDDLE of the box labelled "click point".` : ""} If it's on target, act now (no need to look() first).${reSnap}${legend}`, image: sent, imageLabel: o.label, feedback: { reason, via: "image", image: sent, label: o.label } };
                 // Text-only driver: the reader describes the crop; the driver gets words, not the image.
                 const describePrompt = `Describe concisely what is at the marked spot on this crop — its colour, shape, and any text — so I can tell whether it's the "${truncate(description, 60)}" I asked for.${CLICK_MARK_NOTE}`;
@@ -717,7 +727,7 @@ export const buildLocateTool = (ml: MlApi, { model = null, groundingModel = null
                         ? ` You already cropped to "${regionName}" — the target may be elsewhere; try the opposite side or another region.`
                         : ` If the scene is too dense to pick one cell, narrow by rough position FIRST: region: "left"/"right"/"top"/"bottom"/a corner/"center" (unsure? guess a side, try the opposite on a miss) — the grid then runs inside just that area.`;
                     const alt = `${groundingModel ? " Or strategy 'grid-grounding'." : ""}${base < 8 ? " Or raise gridSize for finer cells." : ""}`;
-                    return { content: `The model matched no grid cell for "${description}"${scopeNote} (replied "${truncate(ans, 40)}").${steer} Or refine the description / switch to 'marks'.${alt}`, render: gridResult([{ label: cellLabel("no cell matched"), prompt: gprompt, output: ans, image: gridded }]) };
+                    return { content: `The model matched no grid cell for "${description}"${scopeNote} (replied "${await quoteReply(ans, ctx)}").${steer} Or refine the description / switch to 'marks'.${alt}`, render: gridResult([{ label: cellLabel("no cell matched"), prompt: gprompt, output: ans, image: gridded }]) };
                 }
                 const valid = validateCells(sel, cols, rows);
                 if (!valid.ok) {
@@ -805,7 +815,7 @@ export const buildLocateTool = (ml: MlApi, { model = null, groundingModel = null
                 if (!chosen) {
                     // NONE from the hand-off means the target isn't among this cell's elements
                     // → the CELL was likely wrong. Do NOT zoom into it (futile); re-pick or switch.
-                    return { content: `None of ${cellNote}'s ${found.length} candidates matched "${description}" (model replied "${truncate(answer, 40)}") — the target is probably NOT in that cell, so do NOT zoom into it. Re-run grid for a fresh cell pick (optionally a larger gridSize), or switch to strategy 'marks'. You can also look() at these to double-check:\n${listOf(marks)}`, ...elementsOf(found.slice(0, 50)), render: gridResult([cellStep, { label: somLabel(found.length), note: handoffNote, prompt: somPrompt, output: answer, rawImage: raw, image: raw }]) };
+                    return { content: `None of ${cellNote}'s ${found.length} candidates matched "${description}" (model replied "${await quoteReply(answer, ctx)}") — the target is probably NOT in that cell, so do NOT zoom into it. Re-run grid for a fresh cell pick (optionally a larger gridSize), or switch to strategy 'marks'. You can also look() at these to double-check:\n${listOf(marks)}`, ...elementsOf(found.slice(0, 50)), render: gridResult([cellStep, { label: somLabel(found.length), note: handoffNote, prompt: somPrompt, output: answer, rawImage: raw, image: raw }]) };
                 }
                 const pk = `#${chosen.id} ${pickedStr(chosen)}`;   // the badge the model chose
                 const viz = await highlightPick(raw, chosen, rectOf(cellBox));
@@ -1025,7 +1035,7 @@ export const buildLocateTool = (ml: MlApi, { model = null, groundingModel = null
             const marksResult = (extra: { picked?: string; pickedBy?: "model" | "snap" } = {}) =>
                 ({ type: "locate" as const, mode: "marks" as const, model: String(somReader || "default"), substeps: [...priorSubsteps, marksStep], ...extra });
             if (!chosen) {
-                return { content: `${prefix}No badge matched "${description}" (model replied "${truncate(answer, 40)}"). Candidates:\n${listOf(marks)}${densityWarn}`, ...elementsOf(cands.slice(0, 50)), render: marksResult() };
+                return { content: `${prefix}No badge matched "${description}" (model replied "${await quoteReply(answer, ctx)}"). Candidates:\n${listOf(marks)}${densityWarn}`, ...elementsOf(cands.slice(0, 50)), render: marksResult() };
             }
             return {
                 content: `${prefix}Matched "${description}" → #${chosen.id} ${pickedStr(chosen)}\n${actHint}\n\nAll candidates:\n${listOf(marks)}${densityWarn}`,
@@ -1078,7 +1088,7 @@ export const verifiesInWorker = (ctx: ToolContext | undefined): boolean => !!ctx
 export async function captureVerify(host: VisionHost, ctx: ToolContext | undefined, center: { x: number; y: number } | null, verb: string, mutated = false): Promise<Partial<ToolResult>> {
     const driverSees = !!ctx?.driverSees;
     const reader = ctx?.visionModel || null;
-    if (!driverSees && !reader) return { content: "\n\n(verify was requested, but no vision model is available to capture the result — read it with look/findByText next.)" };
+    if (!driverSees && !reader) return { content: `\n\n(verify was requested, but no vision model is available to capture the result${SURVEY_HINTS.readNext(offerOf(ctx))}.)` };
     // An element/point action → a CLEAN crop of the general AREA around it, the target dead-CENTRE (NO
     // click-mark overlay by default: the model almost always looked at the target before acting, so it
     // doesn't need re-marking — and a marker box can occlude the very result it's meant to confirm, which
@@ -1098,7 +1108,7 @@ export async function captureVerify(host: VisionHost, ctx: ToolContext | undefin
     const reason = mutated ? "after the action — target changed" : center ? "after the action" : "after wait";
     // DOM legend of the verify area — names what just APPEARED (a menu that opened, a filled value) with
     // selectors, so the model acts on the DOM instead of re-reading the pixels. Same box the crop shows.
-    const legend = await legendForBox(host, center ? { left: center.x - VERIFY_MARGIN, top: center.y - VERIFY_MARGIN, right: center.x + VERIFY_MARGIN, bottom: center.y + VERIFY_MARGIN } : await boxForTarget(host.geo, null, 0));
+    const legend = await legendForBox(host, center ? { left: center.x - VERIFY_MARGIN, top: center.y - VERIFY_MARGIN, right: center.x + VERIFY_MARGIN, bottom: center.y + VERIFY_MARGIN } : await boxForTarget(host.geo, null, 0), undefined, offerOf(ctx));
     if (driverSees) return { content: `\n\n ${areaNote}${clickPoint} Read the result and continue — no need to look() first.${legend}`, image: crop, imageLabel: reason, feedback: { reason, via: "image", image: crop } };
     // Text-only driver: the reader describes the crop (no marker to explain — it's a plain crop).
     const question = center
@@ -1128,7 +1138,7 @@ const readerSaidNothing = (reader: string, selector?: string): string =>
 export async function captureVerifyElement(host: VisionHost, ctx: ToolContext | undefined, target: string | { focus: true }, verb: string, label?: string, index = 0): Promise<Partial<ToolResult>> {
     const driverSees = !!ctx?.driverSees;
     const reader = ctx?.visionModel || null;
-    if (!driverSees && !reader) return { content: "\n\n(verify was requested, but no vision model is available to capture the result — read it with look/findByText next.)" };
+    if (!driverSees && !reader) return { content: `\n\n(verify was requested, but no vision model is available to capture the result${SURVEY_HINTS.readNext(offerOf(ctx))}.)` };
     let crop: string;
     try { crop = await host.shoot(target, index ? { noOverlay: true, index } : { noOverlay: true }); }
     catch { return {}; }   // the element vanished / can't be shot → no verify, base result stands
@@ -1297,7 +1307,7 @@ export const buildClickTool = (ml: MlApi): MlTool => {
                 if (center && verifiesInWorker(ctx)) return { content: base, verifyRequest: { kind: "area", center, ...(mutated ? { mutated } : {}) } };
                 if (center) { const v = await captureVerify(pageVisionHost(ml), ctx, center, "clicked", mutated); return { content: base + (v.content || ""), image: v.image, imageLabel: v.imageLabel, feedback: v.feedback }; }
             }
-            return `${base} Re-run look/findByText to see the result.`;
+            return `${base}${spaced(SURVEY_HINTS.resee("the result", offerOf(ctx)))}`;
         }
     });
 };
@@ -1424,7 +1434,7 @@ export const buildTypeTool = (ml: MlApi): MlTool => {
                 }
                 if (preCenter) { const v = await captureVerify(pageVisionHost(ml), ctx, preCenter, "typed", true); return { content: base + (v.content || ""), image: v.image, imageLabel: v.imageLabel, feedback: v.feedback }; }
             }
-            return `${base} Re-run look/findByText to see the result.`;
+            return `${base}${spaced(SURVEY_HINTS.resee("the result", offerOf(ctx)))}`;
         }
     });
 };

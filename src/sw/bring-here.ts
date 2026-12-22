@@ -5,7 +5,7 @@ import { moveRun, type MoveOutcome } from "./move-run";
 import { localRuntimeId, runSessionCommand, sessionServer } from "./sw-sessions";
 import { THIS_BROWSER } from "../session/session-commands";
 import { BRING_HERE_ORDER, originOf, type BringableSession } from "./bring-order";
-import { forRowText } from "./sw-scrub";
+import { placementRefusal } from "./sw-privacy";
 
 /**
  * Every agent session of this browser that may be brought to a tab: settled, and either held in memory on another tab
@@ -18,9 +18,8 @@ import { forRowText } from "./sw-scrub";
  */
 export function bringableSessions(tabId: number, tabUrl: string): BringableSession[] {
     const out: BringableSession[] = [];
-    // The row is scrubbed already; a held run's own page URL crosses the same scrub, running or settled.
-    const urlOf = (held: { p: { pageUrl?: string } } | undefined, s: { page?: { url?: string } }): string =>
-        (held?.p.pageUrl != null ? forRowText(held.p.pageUrl) : s.page?.url) ?? "";
+    // Where the row says the session is, as every row leaves (scrubbed, and empty when privacy mode withholds it).
+    const urlOf = (s: { page?: { url?: string }; currentPage?: { url?: string } }): string => s.currentPage?.url || s.page?.url || "";
     for (const s of sessionServer.shownList()) {
         if (s.kind !== "agent") continue;
         const hash = s.id.hash;
@@ -30,12 +29,12 @@ export function bringableSessions(tabId: number, tabUrl: string): BringableSessi
             if (!isWorkerRun(hash) || !runRebuilds.has(hash)) continue;
             const held = bgRuns.get(hash);
             if ((runInboxes.get(hash)?.tabId ?? held?.tabId) === tabId) continue;
-            out.push({ hash, title: s.title || s.task || hash, url: urlOf(held, s), lastTs: s.lastTs, held: true, running: true });
+            out.push({ hash, title: s.title || s.task || hash, url: urlOf(s), lastTs: s.lastTs, held: true, running: true });
             continue;
         }
         const held = bgRuns.get(hash);
         if (held ? held.tabId === tabId : !s.saved) continue;
-        out.push({ hash, title: s.title || s.task || hash, url: urlOf(held, s), lastTs: s.lastTs, held: !!held });
+        out.push({ hash, title: s.title || s.task || hash, url: urlOf(s), lastTs: s.lastTs, held: !!held });
     }
     return out.sort(BRING_HERE_ORDER(originOf(tabUrl)));
 }
@@ -48,6 +47,9 @@ export function bringableSessions(tabId: number, tabUrl: string): BringableSessi
  * @returns moved, or why not
  */
 export async function bringHere(hash: string, tabId: number): Promise<MoveOutcome> {
+    // Privacy mode (gate 7): nothing is brought onto a covered tab, by a move or by a resume.
+    const covered = await placementRefusal(tabId);
+    if (covered) return { refused: covered };
     // A run this worker holds is moved, its turn running included: a first turn has no `bgRuns` entry until it ends, and
     // a resume refuses a session that is still going.
     if (bgRuns.has(hash) || runControllers.has(hash) || runInboxes.has(hash) || startingControllers.has(hash)) return moveRun(hash, tabId);

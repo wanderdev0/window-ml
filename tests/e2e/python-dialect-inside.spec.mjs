@@ -6,7 +6,7 @@
 // finishes inside (no gate, approval `sandbox`); the second imports `subprocess`, is refused at run time, and asks with the line
 // "Outside the read-only Python dialect: import 'subprocess' (line 2)" in the sidebar, and only the approved full run's result
 // reaches the model. Self-SKIPS without dist/pyodide, or when it is the stock core (no `restricted.py` in the stdlib).
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import http from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";

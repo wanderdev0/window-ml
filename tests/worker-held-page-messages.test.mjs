@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, loadPageWorld } = require("./helpers");
+const { jsonResponse, loadBackground, loadPageWorld, pageKey } = require("./helpers");
 
 const T = { timeout: 30000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
@@ -276,10 +276,14 @@ test("a DevTools composer message for a run the worker holds, sent from the pane
     assert.deepEqual(toPage, [], "the person's message went to no page");
     assert.ok(!JSON.stringify(model.bodies).includes(SECRET.follow), "nor did it drive the run from another tab");
     // Control: a session the page on tab 7 built (its builder recorded, page-route.ts) is still relayed to its tab, and
-    // only to it: the same hash from the panel of tab 9 is not.
-    w.bg.sessionStore.ml_pagebuilt = { "page-owned-run": { tabId: 7, origin: "https://site.example", kind: "chat", ts: 1 } };
-    w.bg.send({ type: "ML_SESSION_REMOTE", tabId: 9, hash: "page-owned-run", action: "send", text: "for the page" });
-    w.bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, hash: "page-owned-run", action: "send", text: "for the page" });
+    // only to it: the same hash from the panel of tab 9 is not. The panel names it by the worker's id, the page's origin
+    // key; the page is handed its own raw name (docs/dev/state.md, "A page's sessions: its origin's namespace").
+    const page = { tab: { id: 7, url: SITE }, url: SITE, origin: "https://site.example", frameId: 0 };
+    await w.bg.send({ type: "ML_SESSION_EVENT", event: { kind: "agent-step", id: "page-owned-run", ts: Date.now(), save: false, session: { hash: "page-owned-run", turn: 1 }, step: 1, seq: 1, tool: "fetch_url", pending: false, arguments: {} } }, page);
+    await sleep(50);
+    const owned = pageKey("https://site.example", "page-owned-run");
+    w.bg.send({ type: "ML_SESSION_REMOTE", tabId: 9, hash: owned, action: "send", text: "for the page" });
+    w.bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, hash: owned, action: "send", text: "for the page" });
     await sleep(50);
     const relayed = w.bg.tabMessages.filter(([, m]) => m.type === "ML_SESSION_TO_PAGE" && m.hash === "page-owned-run").map(([t]) => t);
     assert.deepEqual(relayed, [7]);

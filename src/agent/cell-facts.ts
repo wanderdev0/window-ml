@@ -12,8 +12,9 @@ export type CellLang = "js" | "python";
 export type CellRan = "inside" | "outside" | "not-run";
 /** Why a cell was not inside (CELL_FACTS.md, the `why.kind` table). */
 export type CellWhyKind = "not-in-dialect" | "denied" | "budget" | "marked" | "argument" | "routing";
-/** Where a JS cell's dialect evaluator ran: the worker decides it before dispatch, never the cell. */
-export type CellRealm = "worker" | "page";
+/** Where a JS cell ran: the dialect's evaluator in the worker or the page, or, for an approved exec of a run with no tab,
+ *  the JS sandbox (docs/spec/JS_SANDBOX.md). The worker decides it before dispatch, never the cell. */
+export type CellRealm = "worker" | "page" | "sandbox";
 
 /** One lifted or host function the cell called, and the steps charged for it (its callbacks' steps are the cell's own). */
 export interface CellLifted { name: string; calls: number; charged: number }
@@ -114,6 +115,13 @@ export function composeCellFacts(lang: CellLang, approval: string | undefined, n
             if (why) out.why = { kind: why.kind };
             return out;
         }
+        // The sandbox's cell is approved code with a wire client of its own: its calls are counted by the worker, which
+        // opened that client, so they are kept though the cell ran outside the dialect.
+        if (note.realm === "sandbox") {
+            const wire = (note.wire ?? []).filter((w) => isCellName(w.member));
+            if (wire.length) out.wire = sortedWire(wire);
+            return out;
+        }
         if (why) out.why = isCellName(why.name) ? { kind: why.kind, name: why.name } : { kind: why.kind };
         if (note.steps && (ran === "inside" || why?.kind === "budget")) out.steps = { used: note.steps.used, budget: note.steps.budget };
         if (ran === "inside" && note.stopped?.kind === "budget" && isCellName(note.stopped.name)) out.stopped = { kind: "budget", name: note.stopped.name };
@@ -178,7 +186,7 @@ export function sanitizeCellFacts(raw: unknown): CellFacts | null {
     if (r.lang !== "js" && r.lang !== "python") return null;
     if (r.ran !== "inside" && r.ran !== "outside" && r.ran !== "not-run") return null;
     const out: CellFacts = { lang: r.lang, ran: r.ran };
-    if (r.realm !== undefined) { if (r.lang !== "js" || (r.realm !== "worker" && r.realm !== "page")) return null; out.realm = r.realm; }
+    if (r.realm !== undefined) { if (r.lang !== "js" || (r.realm !== "worker" && r.realm !== "page" && r.realm !== "sandbox")) return null; out.realm = r.realm; }
     if (r.class !== undefined) { if (r.lang !== "python" || (r.class !== "A" && r.class !== "B")) return null; out.class = r.class; }
     if (r.why !== undefined) {
         const w = r.why as Record<string, unknown> | null;

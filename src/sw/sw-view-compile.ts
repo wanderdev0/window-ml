@@ -1,0 +1,210 @@
+// sw-view-compile.ts — the worker's side of compiling a view: resolve the handle the run names, under the run's own
+// claim, to the value the worker holds, check the template against it at both levels, and mint the view's id.
+//
+// docs/spec/PROVENANCE_TEMPLATES.md, "Two levels", "What the model gets back" and "State". The value is read here and
+// never leaves: the answer is ids, the required shape, the outline and errors, which carry kinds, key names and counts
+// and no value. A handle the run does not hold (another session's, a forged one, a stored value the run's claim was
+// refused) answers the one "unknown handle" text, so the answer is no oracle for what exists. Nothing is cached: the
+// compiled tree and shape are recomputed from the source when needed, and the view id is derived, so this module keeps
+// no state. The value is faked before level 2 reads it, as code's pointer reads are (ruling 133), so a key the answer
+// lists is never a registered value. A run's code reaches it through `ml.view.compile` in an isolated exec (slice 1, PR 4).
+
+import { withoutModelNotes } from "../sidebar/transcript/model-notes";
+import type { TokenValue } from "../pointers/token-pipe";
+import { isTokenShape, TOOL_NAME_SRC } from "../pointers/token-id";
+import { UI_OUT_CAP } from "../contract/contract-chat";
+import { checkTemplate } from "../view/view-compile";
+import { checkAgainst } from "../view/view-value";
+import { errorLine } from "../view/view-outline";
+import { VIEW_MAX_CHARS, VIEW_MAX_ERRORS, type ViewError } from "../view/view-node";
+import type { ViewCompileResult, ViewCompiled, ViewNotCompiled, ViewRecord } from "../contract/contract-view";
+import { fakeValue, FakedKeysClash, type FakedForm } from "../secret-fake";
+import { type ViewMint, viewId } from "../view/view-id";
+/** Re-exported where PR 4 and its red-team rows import it from; the id itself is pure and lives in view-id.ts. */
+export { viewId, type ViewMint };
+
+/** What the worker reads a handle through: the run's own pointers, and the stored values the run holds. */
+export interface HeldValues {
+    /** The run's pointer under an id, or null when the run holds none (its store is the run's own; another run's is never asked). */
+    pointer(id: string): TokenValue | null;
+    /** The whole of a stored value the run holds; throws for one it does not hold or that is gone (`readStoredText`). */
+    readStored(key: string): Promise<string>;
+    /** The run's session's registered-secret forms with their fakes; null when they cannot be read, and then nothing is
+     *  answered from the value (ruling 133: nothing unfaked crosses). */
+    forms(): Promise<readonly FakedForm[] | null>;
+    /** The id of a tool's latest output in the run's pointers, or null when it made none. Present only where a handle
+     *  may name a tool (`compile_view`); without it a tool's name is no handle. */
+    latestOf?(tool: string): string | null;
+    /** Whether a text longer than `UI_OUT_CAP` is refused (`viewTooLong`): set for `compile_view`, whose views the
+     *  panel draws against its copy of at most that many characters. */
+    bounded?: boolean;
+}
+
+/** Why a compile is withheld when the registered secrets cannot be read. */
+export const VIEW_FORMS_UNREADABLE = "the registered secrets could not be read, so this compile is withheld";
+
+const HANDLE = /^@tool:(\S+)$/;
+
+/** A tool-name alias, told from an id by shape (`TokenStore.resolveRef`). */
+const ALIAS = new RegExp(`^@tool:(${TOOL_NAME_SRC})$`);
+
+/** The refusal for a value longer than the copy a `| view:` embed draws against keeps (`UI_OUT_CAP`): a view compiled
+ *  over it would always draw as plain output. */
+export const viewTooLong = (handle: string, chars: number = UI_OUT_CAP): string =>
+    `${handle} is longer than a view draws (${chars} chars); compile a view over a smaller output`;
+
+/**
+ * A handle as the compile binds it: a tool's name resolved to its latest output's id, where the run's values allow a
+ * name, so the record a step keeps names one output and a later call of the same tool changes nothing it draws.
+ * @param {string} handle The handle as the run wrote it.
+ * @param {HeldValues} held The run's own pointers.
+ * @returns {{ handle: string } | { error: string }} The `@tool:<id>` handle, or the error for a tool with no output.
+ */
+export function boundHandle(handle: string, held: HeldValues): { handle: string } | { error: string } {
+    const m = ALIAS.exec(handle);
+    if (!m || isTokenShape(m[1]) || !held.latestOf) return { handle };
+    const id = held.latestOf(m[1]);
+    return id ? { handle: `@tool:${id}` } : { error: unknownHandle(handle) };
+}
+
+/** The one text for a handle the run does not hold, whatever the reason. */
+export function unknownHandle(handle: string): string {
+    return `unknown handle ${handle}`;
+}
+
+/**
+ * The value a handle names, for the run that names it: parsed JSON, or the error the answer carries. A stored whole is
+ * read under the run's claim; a pointer that holds only its preview is read from the capture the run kept.
+ * @param {string} handle The handle as the run wrote it.
+ * @param {HeldValues} held The run's own pointers and stored values.
+ * @returns {Promise<{ value: unknown } | { error: string }>} The value, or the error text, which carries no value.
+ */
+export async function resolveHandle(handle: string, held: HeldValues): Promise<{ value: unknown } | { error: string }> {
+    const m = HANDLE.exec(handle);
+    if (!m || !isTokenShape(m[1])) return { error: "a handle is one @tool:<id> string, as a step's result names it" };
+    const p = held.pointer(m[1]);
+    if (!p) return { error: unknownHandle(handle) };
+    if (p.kind !== "json") return { error: `${handle} holds ${p.kind === "image" ? "an image" : p.kind}, not JSON; a view binds a JSON value in this version` };
+    let text: string;
+    if (p.value) {
+        try { text = await held.readStored(p.value); }
+        catch { return { error: unknownHandle(handle) }; }
+    // Without the notes written to the model alone, as the embed draws it: compile and draw read one text.
+    } else text = withoutModelNotes(p.full ?? p.out);
+    // Past the panel's copy (UI_OUT_CAP), the embed would have no whole value to draw against.
+    if (held.bounded && text.length > UI_OUT_CAP) return { error: viewTooLong(handle) };
+    let value: unknown;
+    try { value = JSON.parse(text); }
+    // The parser's message quotes the text it stopped at, which is the value: it is not passed on.
+    catch { return { error: `${handle} does not hold one whole JSON value (its result was cut, or it is not JSON)` }; }
+    // Faked as code reads a pointer (ruling 133), keys included, before anything reads it: a key that is a registered
+    // value lists as its fake. A registered NAME is not a form and passes unchanged, as on the pointer-read path.
+    const forms = await held.forms().catch(() => null);
+    if (!forms) return { error: VIEW_FORMS_UNREADABLE };
+    try { return { value: fakeValue(value, forms) }; }
+    catch (e) { if (e instanceof FakedKeysClash) return { error: `${handle}: ${e.message}` }; throw e; }
+}
+
+/**
+ * Compile a template against a handle: both levels, in one answer. With an error about the handle, level 1's errors
+ * still come back with it; level 2 runs only on a value the run holds. A tool's name, where `held` allows one, is
+ * bound to its latest output first, and the answer and the view id carry that output's id.
+ * @param {string} template The TSX text.
+ * @param {string} written The handle as the run wrote it.
+ * @param {ViewMint} mint Where the view is minted.
+ * @param {HeldValues} held The run's own pointers and stored values.
+ * @returns {Promise<ViewCompileResult>} The compiled record, or the first errors and how many more.
+ */
+export async function compileView(template: string, written: string, mint: ViewMint, held: HeldValues): Promise<ViewCompileResult> {
+    const l1 = checkTemplate(template);
+    const b = boundHandle(written, held);
+    if ("error" in b) return notCompiled([{ line: 0, col: 0, endLine: 0, endCol: 0, text: b.error }, ...l1.errors]);
+    const handle = b.handle;
+    const r = await resolveHandle(handle, held);
+    if ("error" in r) return notCompiled([{ line: 0, col: 0, endLine: 0, endCol: 0, text: r.error }, ...l1.errors]);
+    const l2 = checkAgainst(l1, r.value);
+    if (l2.errors.length || l2.requires === undefined || l2.draws === undefined) return notCompiled(l2.errors);
+    return { view: viewId(mint, template, handle), handle, requires: l2.requires, draws: l2.draws };
+}
+
+function notCompiled(errors: ViewError[]): ViewNotCompiled {
+    return {
+        errors: errors.slice(0, VIEW_MAX_ERRORS).map(e => ({ line: e.line, col: e.col, text: e.text })),
+        more: Math.max(0, errors.length - VIEW_MAX_ERRORS),
+    };
+}
+
+/**
+ * The answer as text, for the tool form: the compiled record's three lines, or the error lines.
+ * @param {ViewCompileResult} r What compiling answered.
+ * @returns {string} `compiled @view:<id> for @tool:<id>`, `requires …`, `draws …`; or `not compiled, N errors` and the lines.
+ */
+export function compileAnswerText(r: ViewCompileResult): string {
+    if ("view" in r) return `compiled ${r.view} for ${r.handle}\nrequires ${r.requires}\ndraws ${r.draws}`;
+    const total = r.errors.length + r.more;
+    return [`not compiled, ${total} error${total === 1 ? "" : "s"}`, ...r.errors.map(errorLine), ...(r.more ? [`+${r.more} more`] : [])].join("\n");
+}
+
+/** Whether a result compiled. */
+export const compiled = (r: ViewCompileResult): r is ViewCompiled => "view" in r;
+
+/** What {@link heldValues} reads a run's pointers through: a store's own resolver, which says how it resolved. */
+export interface PointerStore {
+    resolveRef(ref: string): { value: TokenValue | null; via: "id" | "tool" | "label" };
+}
+
+/**
+ * The values a run holds, for a compile: a pointer by its exact id only, never by a label as `TokenStore.get` also
+ * resolves, so a handle binds only the value the code named; a tool's name only with `forTool`, bound to its latest
+ * output's id before anything is read; the stored values the run holds; the session's registered-secret forms.
+ * @param {PointerStore} store The run's pointer store (`sessionTokens(runId)`).
+ * @param {(key: string) => Promise<string>} readStored A stored value's whole, under the run's claim (`readStoredText(key, runId)`).
+ * @param {() => Promise<readonly FakedForm[] | null>} forms The session's forms (`sessionFakeForms(runId)`).
+ * @param {boolean} [forTool] For `compile_view`: a tool's name is a handle, meaning its latest output, resolved as
+ *   `TokenStore.resolveRef` resolves one (the compile then binds that output's id), and a text longer than `UI_OUT_CAP`
+ *   is refused.
+ * @returns {HeldValues} What `compileView` reads through.
+ */
+export function heldValues(store: PointerStore, readStored: (key: string) => Promise<string>, forms: () => Promise<readonly FakedForm[] | null>, forTool?: boolean): HeldValues {
+    return {
+        pointer: (id) => { const r = store.resolveRef(id); return r.via === "id" ? r.value : null; },
+        readStored,
+        forms,
+        ...(forTool ? { latestOf: (tool: string) => { const r = store.resolveRef(tool); return r.via === "tool" && r.value ? r.value.id : null; }, bounded: true } : {}),
+    };
+}
+
+/**
+ * `ml.view.compile` for one exec: each call compiles against the run's held values and is minted at the exec's step
+ * with its index among this exec's calls, so two calls in one cell differ; a replay of the cell mints the same ids
+ * where it compiles the same template and handle, and new ones where it does not.
+ * @param {{ runHash: string; seq: number }} at The run and the step's sequence number.
+ * @param {HeldValues} held The run's held values.
+ * @returns {(template: string, handle: string) => Promise<ViewCompileResult>} The exec's compile.
+ */
+export function viewCallFor(at: { runHash: string; seq: number }, held: HeldValues, minted?: (r: ViewCompileResult, template: string, handle: string, n: number) => void): (template: string, handle: string) => Promise<ViewCompileResult> {
+    let n = 0;
+    return async (template, handle) => {
+        const k = n++;
+        const r = await compileView(template, handle, { runHash: at.runHash, seq: at.seq, n: k }, held);
+        minted?.(r, template, handle, k);
+        return r;
+    };
+}
+
+/**
+ * The saved record of a view a step compiled, or null: none for a refused compile, and none for a template or handle
+ * the secret scrub would change, so the record never holds a registered value the step's own text would not show (the
+ * embed then draws as plain output). Docs/spec/PROVENANCE_TEMPLATES.md, "State".
+ * @param {ViewCompileResult} r The compile's result.
+ * @param {string} template The template as compiled.
+ * @param {string} handle The handle as compiled.
+ * @param {number} n The call's place within the step.
+ * @param {(text: string) => Promise<{ changed: boolean }>} scrub The scrub at the crossing into model context (sw-scrub.ts `forModel`).
+ * @returns {Promise<ViewRecord | null>} The record.
+ */
+export async function viewRecordOf(r: ViewCompileResult, template: string, handle: string, n: number, scrub: (text: string) => Promise<{ changed: boolean }>): Promise<ViewRecord | null> {
+    if (!compiled(r) || template.length > VIEW_MAX_CHARS) return null;
+    if ((await scrub(template)).changed || (await scrub(handle)).changed) return null;
+    return { view: r.view, template, handle, n };
+}

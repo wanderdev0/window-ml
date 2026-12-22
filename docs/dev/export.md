@@ -130,6 +130,13 @@ absent and `fromUrl` still says where it was. Both exports write it as "resumed 
 `x-schemaVersion` stays 1; a consumer that generated models from the old file should regenerate, since the field becomes
 optional. `tests/export-json.test.mjs` and `tests/export-schema.test.mjs`, the UPGRADE and no-tab rows.
 
+**Schema widening, 2026-12-05 (no version bump).** `ExportStep.resumeResult` (`true`) and `ExportStep.neverStarted` (tool names) are new and optional, and both are written only when present. `resumeResult`: the step's `result` is the line the RESUME gave the model in the tool's place, because the run was stopped (a worker eviction, a restart) while the call ran; the call may or may not have taken effect. `neverStarted`: calls of the same model reply that never started and were left out of what the model was sent after the resume, on the `resumeResult` step or on a step of its own (no tool; its `seq` is then the step number). The names come from the model, so every surface draws them as text. The sidebar and the HUD trace draw "No result: the run stopped while this call ran, and the resume told the model so. It may or may not have taken effect." under the Out and "Never started: <names> — not sent to the model after the resume." as a line (a step of its own renders just that line); the Markdown/PDF export writes the same sentence as a note and the names as a block labelled "Never started — not sent to the model after the resume". The result text stays shown as the model saw it. It only accepts more, so `x-schemaVersion` stays 1. `tests/sidebar-session.test.js` (section "a call the run was stopped on"), `tests/export.test.mjs`, `tests/export-json.test.mjs` and `tests/export-schema.test.mjs`, same section name.
+
+**Schema widening, 2026-12-03 (no version bump).** `ExportResume.python` (optional) is the resume divider's Python
+line as text, its time as ISO ("Python: kept 12 names", "Python: started fresh at <ISO>, because …";
+TABLESS_RUN.md, "As built, part 6"); the Markdown export writes the same line under the divider. Absent for a run
+with no Python and for a resume recorded before it existed. `tests/resume-note-upgrade.test.mjs`.
+
 **Schema widening, 2026-10-22 (no version bump).** `scripts/gen-export-schema.mjs` used to drop `null` from a union of two or more other members, so `export.schema.json` rejected a value the exporter writes: a table cell that is `null` (`TablePreview.rows`, the `table` and `python-out.df` render descriptors, in `renderIn` and `renderOut`; pandas `to_json` writes NaN as null) and `DebugAgentConfig.vision` of `null` (auto). Those unions now carry a `null` branch in every generated schema. It only accepts more, so `x-schemaVersion` stays 1 (additive changes are free by the version rule); a consumer that generated models from the old file should regenerate, since those fields become nullable. `tests/export-schema.test.mjs`, section "a null the exporter can write is a value the schema accepts".
 
 **Schema widening, 2026-11-29 (no version bump).** `ExportStep.redactions` is new and optional: where the worker's scrub
@@ -145,6 +152,20 @@ registered values the worker's scrub took out of what crossed into the step's sc
 `ml.sh.read`), per name. Names and counts only, no offset: the script decided what reached `result`, so it can name a
 secret `result` does not show (SECRET_HANDLES.md, "Where no position can be carried"). Absent when there were none and on
 every step stored before it. The Markdown export does not draw it. `tests/redaction-inner-cuts.test.mjs`.
+
+**Schema widening, 2026-12-19, a cell's edits slice 3 (no version bump).** `ExportStep.edits` is new and optional: the
+person's rows of what a python_exec cell changed under `/files/agent/`, as the step stored them (`step-edits.ts`), each
+file's masked path, its change, its sizes and either its diff rows or why it has none (`stat`, with the store's own
+`long` and `many`), and `more`, how many further files the cell changed. Absent when the cell changed nothing and on
+every step stored before it. The model never read it: it read the `[files:]` line at the end of the result, which both
+exports keep as it was. The Markdown/PDF export draws it after the Out, as a collapsed `edited N files` block in the
+sidebar row's words (`step-edits-words.ts`), each file a line and a fenced `diff`, then `and N more`. A file's line
+quotes its path as the model's `[files:]` line does (`quotedPath`: a newline or a bidi control as its escape), in a code
+span whose delimiter is longer than any backtick run in it: the name is the model's to choose, and a person reads the
+export. Every inline code value of the Markdown export takes that span (`codeSpan`); one with no backtick is written as
+before. The rows are a
+snapshot of what was visible at the close: an export does not filter them by today's hide rule. It only accepts more,
+so `x-schemaVersion` stays 1. `tests/step-edits-export.test.mjs`.
 
 **A resume is in every surface, and it is not a step.** A session picked up again on a different page
 (`session.resume`) shows as a divider in the log, a `---` + `**→ resumed on …**` in `run.md`, and

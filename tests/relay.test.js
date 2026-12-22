@@ -408,9 +408,11 @@ test("debug stream is silent until the sidebar handshakes, then emits chat event
     world.asContent({ __mlSidebar: "ready" });
     await new Promise(r => setTimeout(r, 0));
 
+    // The call made before the handshake was held (bus.ts, the pre-present hold) and goes out first; this one follows.
     await world.ml.chat("hello", { save: true });
-    const start = events.find(e => e.kind === "chat");
-    const done = events.find(e => e.kind === "chat-result");
+    assert.equal(events[0]?.kind === "chat" && events[0].request.messages.at(-1).content, "before", "the held start goes out first");
+    const start = events.find(e => e.kind === "chat" && e.request.messages.at(-1).content === "hello");
+    const done = events.find(e => e.kind === "chat-result" && e.content === "hi there" && e.save === true);
     assert.ok(start && done, events.map(e => e.kind).join());
     assert.equal(start.save, true);                                   // save flag threads through
     assert.equal(start.request.messages.at(-1).content, "hello");     // request snapshot carried
@@ -465,15 +467,19 @@ test("a second 'ready' does NOT re-replay the ring (idempotent re-handshake on h
     assert.equal(events.length, afterFirst, "second ready is a no-op — no duplicate events");
 });
 
-test("with no sidebar present, nothing is buffered (disabled = zero cost)", async () => {
+test("with no sidebar present nothing goes out; a handshake inside the pre-present hold's bound gets the held call", async () => {
+    // The rule changed: before the first `present` the bus holds at most 32 events or 256 KiB for 5 s after load, then
+    // nothing (the bounds and the expiry: tests/bus-pre-present.test.mjs). Before that, events before a sidebar were never kept.
     const world = loadPageWorld({ onRuntimeMessage: () => ({ data: "hi" }) });
     const events = [];
     world.fromInjected((e) => { if (e.data && e.data.__mlDebug) events.push(e.data.__mlDebug); });
 
-    await world.ml.chat("x");                          // no shell → not buffered
-    world.asContent({ __mlSidebar: "ready" });          // even a late handshake finds an empty ring
+    await world.ml.chat("x");
     await new Promise(r => setTimeout(r, 0));
-    assert.equal(events.length, 0, "events before a sidebar existed are never retained");
+    assert.equal(events.length, 0, "an event went out with no sidebar present");
+    world.asContent({ __mlSidebar: "ready" });
+    await new Promise(r => setTimeout(r, 0));
+    assert.deepEqual(events.map(e => e.kind), ["chat", "chat-result"], "the held call reaches a handshake within the bound, once, in order");
 });
 
 test("switching the sidebar OFF stops emission and drops the buffered events", async () => {

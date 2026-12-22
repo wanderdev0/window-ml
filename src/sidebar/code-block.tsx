@@ -3,6 +3,7 @@
 // bench's) draws the same block; ui-kit's `Code` passes in the panel's line-number setting and cursor tooltip.
 
 import { useMemo, useEffect, useLayoutEffect, useRef } from "preact/hooks";
+import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { lineMapBetween } from "../line-map";
 import { highlight, beautifyJs, htmlLines, mdInline } from "./format";
@@ -56,8 +57,127 @@ const escapeAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;
 export const displaySource = (text: string, lang?: string, format?: boolean, marks?: CodeMark[]): string =>
     format && !marks?.length && (lang === "javascript" || lang === "js") ? beautifyJs(text) : text;
 
+/** What a screen reader is told of the arrow in the gutter where a cell paused. */
+export const PAUSED_AT_LABEL = "Paused here, waiting for your approval";
+
+/** What a screen reader is told of a number on a paused call and on its card, ahead of "n of m": the pair that tie them. */
+export const PAUSE_CALL_WORD = "Waiting call";
+
+/** The ask whose card the pointer or focus is on, so the code boxes ITS call (`.site-box.is-hot`) and no other. */
+// state: ui — which waiting ask's card is hovered or focused
+export const hotAsk = signal<string | null>(null);
+
+/** Where one waiting ask's call is in the code: its span, the ask it belongs to, and (only with 2+ asks waiting) its number among them. */
+export interface PauseSite { line: number; col: number; endLine: number; endCol: number; ask?: string; n?: number; of?: number }
+
+const escAttr = (v: string): string => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+
+/**
+ * The small number that ties a paused call in the code to its card: drawn on both when 2+ asks of a cell wait, never for one.
+ * @param n its place among the waiting asks, from 1
+ * @param of how many wait
+ * @returns the badge as markup, for the highlighted HTML a code line is cut from; nothing unless both are whole numbers, 1 <= n <= of, of >= 2
+ */
+export function pauseBadgeHtml(n: number, of: number): string {
+    if (!Number.isSafeInteger(n) || !Number.isSafeInteger(of) || n < 1 || of < 2 || n > of) return "";   // markup from numbers only
+    return `<span class="pause-badge" role="img" aria-label="${PAUSE_CALL_WORD} ${n} of ${of}">${n}</span>`;
+}
+
+/** A paused call's number, on its card. The same badge the code carries (`pauseBadgeHtml`). */
+export const PauseBadge = ({ n, of }: { n: number; of: number }) =>
+    <span class="pause-badge" role="img" aria-label={`${PAUSE_CALL_WORD} ${n} of ${of}`}>{n}</span>;
+
+/**
+ * Box a range of one highlighted line: the text between columns `from` and `to` wrapped in `.site-box`, where the markup
+ * allows. Highlighted HTML nests tags, so the box is closed before each tag and reopened after it, which leaves the same
+ * text in several adjacent pieces rather than a crossed tree; the first piece carries `site-box-first` and the last
+ * `site-box-last` (when this row holds the range's own start or end), which is where the box's side edges are drawn.
+ * A character entity counts as one column.
+ * @param html one line of highlighted HTML
+ * @param from first column boxed
+ * @param to column the box ends before
+ * @param startsHere the range begins on this row (draw its left edge)
+ * @param endsHere the range ends on this row (draw its right edge)
+ * @param who the ask the box belongs to (`data-ask`), whether it is lit (`is-hot`), and its number: where the box ends on this
+ *   row the badge follows it, as markup that adds columns, so a row's boxes are cut from the rightmost end to the leftmost
+ * @returns the line with the box in it; unchanged when no text falls in the range
+ */
+export function boxLineHtml(html: string, from: number, to: number, startsHere: boolean, endsHere: boolean, who?: { ask?: string; hot?: boolean; n?: number; of?: number }): string {
+    const tag = (first: boolean, last: boolean) => `<span class="site-box${first ? " site-box-first" : ""}${last ? " site-box-last" : ""}${who?.hot ? " is-hot" : ""}"${who?.ask ? ` data-ask="${escAttr(who.ask)}"` : ""}>`;
+    const parts: string[] = [];
+    const pieces: number[] = [];   // where each opening of the box sits in `parts`
+    let open = false, col = 0, i = 0;
+    const close = () => { if (open) { parts.push("</span>"); open = false; } };
+    while (i < html.length) {
+        if (html[i] === "<") {
+            const e = html.indexOf(">", i);
+            close();
+            parts.push(html.slice(i, e < 0 ? html.length : e + 1));
+            i = e < 0 ? html.length : e + 1;
+            continue;
+        }
+        let ch = html[i];
+        if (ch === "&") { const e = html.indexOf(";", i); if (e > i && e - i <= 8) ch = html.slice(i, e + 1); }
+        if (col >= from && col < to) {
+            if (!open) { pieces.push(parts.length); parts.push(tag(false, false)); open = true; }
+        } else close();
+        parts.push(ch);
+        i += ch.length;
+        col++;
+    }
+    close();
+    if (!pieces.length) return html;
+    if (startsHere) parts[pieces[0]] = tag(true, false);
+    if (endsHere) parts[pieces[pieces.length - 1]] = tag(pieces.length === 1 && startsHere, true);
+    if (endsHere && who?.n != null && who.of != null) {
+        const closeAt = parts.indexOf("</span>", pieces[pieces.length - 1]);
+        if (closeAt >= 0) parts.splice(closeAt + 1, 0, pauseBadgeHtml(who.n, who.of));
+    }
+    return parts.join("");
+}
+
+/**
+ * One highlighted row cut to the columns `[s, e)` of its text, so the kept text is coloured as it is in the whole row. A tag
+ * costs no column and an entity (`&lt;`) is one, as in {@link boxLineHtml}, so a cut never splits either. The tags open at
+ * the window's start are opened again at its head, and the tags open at its end are closed. An ellipsis stands outside any
+ * tag at each end that was cut.
+ * @param html one line of highlighted HTML (balanced, as `htmlLines` gives it)
+ * @param s first column kept
+ * @param e column the window ends before
+ * @returns the row's HTML for that window
+ */
+export function cutLineHtml(html: string, s: number, e: number): string {
+    const out: string[] = [], open: string[] = [];
+    let col = 0, started = false, ended = false, i = 0;
+    const start = () => { started = true; if (s > 0) out.push("…"); out.push(...open); };
+    const end = () => { ended = true; out.push("</span>".repeat(open.length), "…"); };
+    while (i < html.length) {
+        if (!started && col >= s) start();
+        if (started && !ended && col >= e && html[i] !== "<") end();
+        if (html[i] === "<") {
+            const close = html.indexOf(">", i), tag = html.slice(i, close < 0 ? html.length : close + 1);
+            i += tag.length;
+            if (tag[1] === "/") open.pop(); else if (!tag.endsWith("/>")) open.push(tag);
+            if (started && !ended) out.push(tag);
+            continue;
+        }
+        let w = 1;
+        if (html[i] === "&") { const k = html.indexOf(";", i); if (k > i && k - i <= 8) w = k - i + 1; }
+        if (started && !ended) out.push(html.slice(i, i + w));
+        i += w;
+        col++;
+    }
+    if (!started) start();
+    return out.join("");
+}
+
 /** The props `Code` and `CodeBlock` share: the source and how to mark it. */
-export interface CodeProps { text: string; lang?: string; format?: boolean; marks?: CodeMark[]; lineIds?: string; markLine?: number | null; markTitle?: string; notes?: Map<number, string>; onMap?: (map: number[] | null) => void;
+export interface CodeProps { text: string; lang?: string; format?: boolean; marks?: CodeMark[]; lineIds?: string; markLine?: number | null; markTitle?: string; notes?: Map<number, string>;
+    /** where the cell paused, in THIS text's own lines (1-based) and columns (0-based, the end exclusive), already held to it:
+     *  an arrow in the gutter of the line each call starts on, its rows tinted, the span boxed. A list when several asks wait. Display only. */ pause?: PauseSite | PauseSite[];
+    onMap?: (map: number[] | null) => void;
+    /** draw only lines `first`.. of `text` (1-based), line `first + i` cut to the columns `cuts[i]` = `[s, e)` of its raw text with an ellipsis at each end that was cut. The WHOLE text is highlighted, so the kept tokens are coloured as in the whole text; the gutter keeps the text's own numbers, and `pause`, `markLine` and `lineIds` name lines of the whole text, `pause` columns being the DRAWN row's (an ellipsis is one). Display only. */
+    slice?: { first: number; cuts: { s: number; e: number }[] };
     /** what makes an address or `@tool:` pointer in the code clickable; absent, none is (a page with no panel) */ links?: CodeLinks }
 
 /** A CODE BLOCK — syntax-highlighted, optionally line-numbered, and the one place a line can be MARKED
@@ -67,8 +187,10 @@ export interface CodeProps { text: string; lang?: string; format?: boolean; mark
  *
  *  Everything the panel's setting and tooltip decide comes in as props (`lineNumbers`, `markTip`), so a page with no
  *  panel draws the same block; `Code` is the panel's, with both filled in. */
-export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTitle, notes, onMap, links, lineNumbers = false, markTip }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
+export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTitle, notes, pause: pauseIn, onMap, slice, links, lineNumbers = false, markTip }: CodeProps & { lineNumbers?: boolean; markTip?: (text: string) => Record<string, unknown> }) => {
     const src = displaySource(text, lang, format, marks);
+    const pause = pauseIn ? (Array.isArray(pauseIn) ? pauseIn : [pauseIn]) : [];
+    const lit = hotAsk.value;
     // BEAUTIFYING MOVES LINE NUMBERS, and js-beautify hands back no map — so one is derived from the two
     // texts (see line-map.ts). Without it a JS stack trace read against this block names a line that has
     // since moved, which is the same silent disagreement the Python side had.
@@ -92,32 +214,54 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
     // something else names, and nothing names line 1 of `23`. A lone "1" beside a one-line value or snippet is
     // noise. A mark or a note still numbers it, since those do name the line.
     const oneLine = !src.replace(/\n+$/, "").includes("\n");
-    if ((!lineNumbers || oneLine) && markLine == null && !notes?.size)
+    if ((!lineNumbers || oneLine) && markLine == null && !notes?.size && !pause.length && !slice)
         return <pre class="code" ref={preRef}><code class="hljs" {...on} dangerouslySetInnerHTML={{ __html: lk(html) }} /></pre>;
+    const off = slice ? slice.first - 1 : 0;
+    let rows = htmlLines(html);
+    let rawLines = pause.length ? src.split("\n") : [];
+    if (slice) {
+        const all = src.split("\n");
+        rows = slice.cuts.map((c, i) => cutLineHtml(rows[off + i] ?? "", c.s, c.e));
+        rawLines = slice.cuts.map((c, i) => { const t = all[off + i] ?? ""; return (c.s > 0 ? "…" : "") + t.slice(c.s, c.e) + (c.e < t.length ? "…" : ""); });
+    }
     return (
         <pre class="code numbered" ref={preRef}><code class="hljs" {...on}>
-            {htmlLines(html).map(lk).map((ln, i) => [
+            {rows.map((ln, i) => {
+                // The cell paused somewhere in this row: box the columns each call covers, before the links are laid over the
+                // text. The rightmost box is cut first: its badge adds columns, and nothing left of it moves.
+                const n = i + 1 + off;
+                const here = pause.filter((p) => n >= p.line && n <= p.endLine);
+                if (!here.length) return ln;
+                const text = rawLines[i] ?? "";
+                const endCol = (p: PauseSite) => n === p.endLine ? p.endCol : text.length;
+                return [...here].sort((a, b) => endCol(b) - endCol(a)).reduce((h, p) => boxLineHtml(h, n === p.line ? p.col : text.length - text.trimStart().length, endCol(p), n === p.line, n === p.endLine,
+                    { ask: p.ask, hot: p.ask != null && p.ask === lit, n: p.n, of: p.of }), ln);
+            }).map(lk).map((ln, i) => [
                 // `lineIds` makes each row addressable, so a traceback elsewhere on the page can point AT a
                 // line rather than at the block containing it.
                 // The marked line carries the panel's own tooltip rather than a native `title`: the native
                 // one waits about a second, which on a mark you are hovering to find out what it MEANS is
                 // long enough to have given up. `.tt` makes the row the trigger; the pop is read into the
                 // shared floating layer.
-                <span class={`cline${markLine === i + 1 ? " cline-fail" : ""}`} key={i}
-                    {...(markLine === i + 1 && markTitle && markTip ? markTip(markTitle) : {})}
-                    {...(lineIds ? { "data-line": String(i + 1) } : {})}>
-                    <span class="lno">{i + 1}</span>
+                <span class={`cline${markLine === i + 1 + off ? " cline-fail" : ""}${pause.some((p) => i + 1 + off >= p.line && i + 1 + off <= p.endLine) ? " cline-paused" : ""}`} key={i}
+                    {...(markLine === i + 1 + off && markTitle && markTip ? markTip(markTitle) : {})}
+                    {...(lineIds ? { "data-line": String(i + 1 + off) } : {})}>
+                    <span class="lno">{pause.some((p) => p.line === i + 1 + off) ? <span class="cline-pause-arrow" role="img" aria-label={PAUSED_AT_LABEL} /> : null}{i + 1 + off}</span>
                     <span class="lcode" dangerouslySetInnerHTML={{ __html: ln || " " }} />
                     {/* The marked line's explanation FOLLOWS THE CURSOR (see cursorTip): a code line is as
                         wide as the block, so an anchored tip can sit half a panel from the pointer that
                         summoned it. Kept in the DOM as well so it is readable without a pointer at all. */}
-                    {markLine === i + 1 && markTitle ? <span class="tt-pop cline-why" role="tooltip">{markTitle}</span> : null}
+                    {markLine === i + 1 + off && markTitle ? <span class="tt-pop cline-why" role="tooltip">{markTitle}</span> : null}
                 </span>,
                 /* A model-written gloss, drawn UNDER its line rather than to the right of it: the panel is
                    often 400px wide and a true right margin would sit off the end of a horizontally
                    scrolled block. It is a sibling of the line, never part of it — the source keeps its
-                   own numbering and the line map is untouched. */
-                notes?.get(i + 1) ? <span class="lnote" key={`n${i}`}><span class="lnote-mark" aria-hidden="true">↳</span><span class="lnote-txt" dangerouslySetInnerHTML={{ __html: mdInline(notes.get(i + 1)!) }} /></span> : null,
+                   own numbering and the line map is untouched.
+                   WHAT WRITES IT (ruling 163): the Explain utility model's reply only (summaries.tsx, `codeNotes`);
+                   its prompt carries 600 characters of the step's output, which a page can write. So it is
+                   Markdown for its formulas, with links and images off: a link is the one actionable thing a
+                   hostile output could put beside the code. */
+                notes?.get(i + 1 + off) ? <span class="lnote" key={`n${i}`}><span class="lnote-mark" aria-hidden="true">↳</span><span class="lnote-txt" dangerouslySetInnerHTML={{ __html: mdInline(notes.get(i + 1 + off)!, undefined, { links: false }) }} /></span> : null,
             ])}
         </code></pre>
     );

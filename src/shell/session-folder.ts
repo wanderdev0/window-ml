@@ -6,16 +6,15 @@
 // name is never adopted (the host answers `Exists`, and the next suffix is tried). The worker's wiring (the record's
 // two homes, the scrub, the note and the run log) is sw-session-folder.ts; this module is pure over what it is given.
 
+import { folderId6, FOLDER_SUFFIX_MAX, type SessionFolder } from "../archive/folder-record";
 import { HostError, type HostClient, type HostHello, type HostMount } from "./host-protocol";
 
-/** Where a session's folder is: the workspace it was made in, and its name under that workspace's `window-ml-files/`. */
-export interface SessionFolder { root: string; name: string }
+// The record's shape and its fit rule live in archive/folder-record.ts, where the phone's bundle reaches them; named
+// here too, as before the move, for the callers that read a folder from this module.
+export { folderId6, folderRecordFits, FOLDER_SUFFIX_MAX, type SessionFolder } from "../archive/folder-record";
 
 /** The directory under a workspace that holds one folder per session. */
 export const SESSIONS_DIR = "window-ml-files";
-
-/** The highest suffix tried on `Exists` before the mount fails: `-2` to `-20`. */
-export const FOLDER_SUFFIX_MAX = 20;
 
 /** Whether this host makes and mounts a session's own folder (`mount`'s `create`, `FolderGone`): `hello.sessionFolders`
  *  is exactly `true`. Never probed by calling. */
@@ -35,18 +34,6 @@ export function folderSlug(title: string): string {
     if (s[32] === "-") return s.slice(0, 32);
     const cut = s.slice(0, 32), at = cut.lastIndexOf("-");
     return (at > 0 ? cut.slice(0, at) : cut).replace(/-+$/, "");
-}
-
-/**
- * The id's part of a folder name. The id is the session's hash, which `shortHash` mints as lowercase hex, so this is
- * its first six characters; an id that is not hex (HASH_RE admits `[A-Za-z0-9_-]`, and a page may name one) is
- * lowercased and stripped to `[a-z0-9]` first. Two ids that collapse to one part end in different folders by the
- * suffix rule.
- * @param hash the session's id
- * @returns one to six of `[a-z0-9]`, or "" when nothing is left
- */
-export function folderId6(hash: string): string {
-    return hash.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 6);
 }
 
 /**
@@ -80,8 +67,14 @@ export interface SessionFolderMount {
     folder: SessionFolder | null;
     /** made by this call: the first mount, or after `gone` */
     made?: true;
-    /** the recorded folder was missing (`FolderGone`), so a new one was made */
+    /** the recorded folder was missing (`FolderGone`), or shows under another name (`NameRewritten`), so a new one was made */
     gone?: SessionFolder;
+    /** with `gone`: the volume shows the recorded folder under other bytes (`NameRewritten`), a rename the person made */
+    renamed?: true;
+    /** the recorded folder's owner marker is another session's (`FolderTaken`), so a new one was made and it was left */
+    taken?: SessionFolder;
+    /** a create the volume stored under other bytes (`NameRewritten`): the name tried; no folder, nothing recorded */
+    unmade?: string;
     /** a folder is recorded in another workspace, so this mount carries none and `/files` stays the browser copy */
     elsewhere?: SessionFolder;
     /** no folder: the host does not make them (no `hello.sessionFolders`), or the mount or the workspace is read-only */
@@ -94,8 +87,10 @@ export interface SessionFolderMount {
  * Mount a workspace for a session, with the session's own folder as its uploads when the host makes them. With no
  * record and a read-write mount, the folder is made (`create`), taking the next suffix on `Exists` up to
  * {@link FOLDER_SUFFIX_MAX}, and the name the host answered with is recorded. With a record in this workspace, it is
- * mounted again; `FolderGone` makes a new one. With a record in another workspace, the workspace is mounted with no
- * uploads. Every other refusal passes through.
+ * mounted again; `FolderGone`, `FolderTaken` (its owner marker is another session's) and `NameRewritten` (the volume
+ * shows it under another name) make a new one. A create answered `NameRewritten` tries no further name and mounts with
+ * no folder. With a record in another workspace, the workspace is mounted with no uploads. Every other refusal passes
+ * through.
  * @param host the host's client
  * @param hello the host's hello
  * @param a the session, the workspace's absolute path and the mode
@@ -114,11 +109,15 @@ export async function mountSessionFolder(host: Pick<HostClient, "mount">, hello:
             // A read-only remount that would have to remake a missing `attached/` or `agent/` is `EROFS`: no folder
             // this time, the record stays, and a read-write mount remakes them.
             if (e instanceof HostError && e.code === "EROFS" && a.mode === "ro") return { mount: await plain(), folder: null, plain: true };
-            if (!(e instanceof HostError && e.code === "FolderGone")) throw e;
+            const code = e instanceof HostError ? e.code : null;
+            const lost: Pick<SessionFolderMount, "gone" | "renamed" | "taken"> | null = code === "FolderGone" ? { gone: recorded }
+                : code === "NameRewritten" ? { gone: recorded, renamed: true }
+                    : code === "FolderTaken" ? { taken: recorded } : null;
+            if (!lost) throw e;
             // A read-only mount cannot make the new one (`EROFS`): mount with no folder, and the record stays, so a
             // later read-write mount makes it.
-            if (a.mode === "ro") return { mount: await plain(), folder: null, gone: recorded, plain: true };
-            return { ...(await create(host, a, deps)), gone: recorded };
+            if (a.mode === "ro") return { mount: await plain(), folder: null, ...lost, plain: true };
+            return { ...(await create(host, a, deps)), ...lost };
         }
     }
     if (a.mode === "ro") return { mount: await plain(), folder: null, plain: true };
@@ -140,6 +139,9 @@ async function create(host: Pick<HostClient, "mount">, a: { session: string; wor
             // A workspace the host holds read-only has no session folder: `/files` stays the browser copy there, and
             // nothing is recorded, so a later read-write mount makes one.
             if (e instanceof HostError && e.code === "EROFS") return { mount: await host.mount({ session: a.session, path: a.workspace, mode: a.mode }), folder: null, plain: true };
+            // Every name the worker makes is in the host's alphabet, so the volume rewrote one of ours, and would
+            // rewrite the next suffix the same way: no further name, no folder, nothing recorded.
+            if (e instanceof HostError && e.code === "NameRewritten") return { mount: await host.mount({ session: a.session, path: a.workspace, mode: a.mode }), folder: null, plain: true, unmade: name };
             throw e;
         }
         // The host's answer, never the name tried: what is recorded is the folder that was made.
@@ -164,7 +166,7 @@ export interface SessionFolderWorld {
     /** one line in the session's step list */
     note(hash: string, text: string): void;
     /** one run-log record */
-    log(hash: string, kind: "folder-made" | "folder-gone", path: string): void;
+    log(hash: string, kind: "folder-made" | "folder-gone" | "folder-taken" | "folder-refused", path: string): void;
     now(): number;
 }
 
@@ -186,6 +188,9 @@ function folderOf(v: unknown): SessionFolder | null {
 export function sessionFolders(w: SessionFolderWorld) {
     /** Sessions told this life that their folder is in another workspace, so the note is said once. */
     const toldElsewhere = new Set<string>(); // state: cache — a second note after an eviction is the cost
+    /** Sessions told this life that their folder is another session's and no new one could be made, so the line is
+     *  said once: the record keeps the taken name, so every later mount meets the same pair. */
+    const toldTakenUnmade = new Set<string>(); // state: cache — a second note after an eviction is the cost
 
     async function get(hash: string): Promise<SessionFolder | null> {
         const row = await w.store?.folder(hash);
@@ -231,9 +236,30 @@ export function sessionFolders(w: SessionFolderWorld) {
             const hash = a.session;
             const r = await mountSessionFolder(host, hello, a, { get: () => get(hash), set: (f) => set(hash, f), baseName: () => baseName(hash) });
             const at = (f: SessionFolder): string => `${f.root}/${SESSIONS_DIR}/${f.name}`;
+            const next = r.folder ? "a new one was made." : "a new one is made at the next read-write mount.";
             if (r.gone) {
                 w.log(hash, "folder-gone", at(r.gone));
-                w.note(hash, `This session's folder ${r.gone.name} is gone from ${r.gone.root}/${SESSIONS_DIR}; ${r.folder ? "a new one was made." : "a new one is made at the next read-write mount."}`);
+                w.note(hash, r.renamed
+                    ? `This session's folder ${r.gone.name} in ${r.gone.root}/${SESSIONS_DIR} now has another name on disk; ${next}`
+                    : `This session's folder ${r.gone.name} is gone from ${r.gone.root}/${SESSIONS_DIR}; ${next}`);
+            }
+            if (r.taken && r.unmade) {
+                // One line for the pair: the folder is another session's, and the disk refused the new one's name. The
+                // record keeps the taken name, which is never mounted (each remount reads its marker again).
+                w.log(hash, "folder-taken", at(r.taken));
+                w.log(hash, "folder-refused", at({ root: a.workspace, name: r.unmade }));
+                if (!toldTakenUnmade.has(hash)) {
+                    toldTakenUnmade.add(hash);
+                    w.note(hash, `This session's folder ${r.taken.name} in ${r.taken.root}/${SESSIONS_DIR} belongs to another session, and a new one could not be made: this disk stores the name ${r.unmade} differently from how it was written. /files is the browser copy here.`);
+                }
+            } else if (r.taken) {
+                w.log(hash, "folder-taken", at(r.taken));
+                w.note(hash, r.folder
+                    ? `This session's folder ${r.taken.name} in ${r.taken.root}/${SESSIONS_DIR} belongs to another session, so a new one was made: ${r.folder.name}. The other folder was not changed.`
+                    : `This session's folder ${r.taken.name} in ${r.taken.root}/${SESSIONS_DIR} belongs to another session; a new one is made at the next read-write mount.`);
+            } else if (r.unmade) {
+                w.log(hash, "folder-refused", at({ root: a.workspace, name: r.unmade }));
+                w.note(hash, `This session's folder could not be made in ${a.workspace}/${SESSIONS_DIR}: this disk stores the name ${r.unmade} differently from how it was written. /files is the browser copy here.`);
             }
             if (r.made && r.folder) w.log(hash, "folder-made", at(r.folder));
             if (r.elsewhere && !toldElsewhere.has(hash)) {

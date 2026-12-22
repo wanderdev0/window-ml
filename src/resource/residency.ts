@@ -3,7 +3,7 @@
 
 import type { LoadedModel } from "../contract";
 import { activityFrom, rooflineFrom, expectedDecodeFrom } from "./resource-decode";
-import { type ModelResidency, memorySplit, type MemoryBreakdown, placementFrom, normModel } from "./resource-model";
+import { type ModelResidency, memorySplit, type MemoryBreakdown, hostMemoryFrom, placementFrom, normModel } from "./resource-model";
 
 /** A LoadedModel (the ps relay's shape) → the residency the chart works in. Bytes, never the rounded GB: the
  *  bands subtract these from exact capacity figures. `gpus` absent means CPU-resident, and that absence is
@@ -21,6 +21,7 @@ export function residencyOf(m: LoadedModel): ModelResidency {
         if (one) per[g.id] = one;
     }
     const host = memorySplit(m.memoryHost, 0);
+    const hm = hostMemoryFrom(m.hostMemory);
     return {
         model: m.model, vramBytes: vram, ramBytes: Math.max(0, size - vram), perDevice,
         contextLength: m.contextLength, expiresAt: m.expiresAt ? Date.parse(m.expiresAt) || null : null,
@@ -28,6 +29,7 @@ export function residencyOf(m: LoadedModel): ModelResidency {
         ...(Object.keys(per).length ? { perDeviceMemory: per } : {}),
         ...(typeof m.weightsOnDisk === "number" ? { weightsOnDisk: m.weightsOnDisk } : {}),
         ...(host ? { memoryHost: host } : {}),
+        ...(hm ? { hostMemory: hm } : {}),
         ...((() => { const pl = placementFrom(m.placement); return pl ? { placement: pl } : {}; })()),
         ...((() => { const ac = activityFrom(m.activity); return ac ? { activity: ac } : {}; })()),
         ...((() => { const rf = rooflineFrom(m.roofline); return rf ? { roofline: rf } : {}; })()),
@@ -44,7 +46,7 @@ export function residencyOf(m: LoadedModel): ModelResidency {
 // re-reported as `loading` with zeros while a DIFFERENT model loaded, then back to its full figure 2ms
 // later — with the server's own top-level `vram_used` unchanged at 94,171,928,982 through every frame.
 //
-// FIXED SERVER-SIDE since (parawanderer/ollama `slop`, deployed as ollama-slop:latest). The cause was
+// FIXED SERVER-SIDE since (wanderdev0/ollama `slop`, deployed as ollama-slop:latest). The cause was
 // narrower and worse than it looked: `state: "loading"` meant "I could not take this runner's lock just
 // now", and ordinary traffic holds that lock — a request finishing, an expiry being reset, another model
 // being admitted. `vram_used` disagreed because device discovery never consulted it. A `loading` row now

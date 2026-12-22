@@ -161,6 +161,55 @@ test("real reader: a write past the session's quota fails ENOSPC, lands nothing,
     assert.equal(out, "ENOSPC");
     assert.equal(await ctl("committed", "s1", "agent/huge.bin"), undefined);
     assert.equal(await ctl("usage", "s1"), before);
+    // What to do: the same write uncaught, and the cell's error ends with the reader's line, once (before this, the
+    // model got "OSError: [Errno 51] No space left on device", Pyodide's ENOSPC, and nothing else).
+    const r = await cell("with open('/files/agent/huge.bin', 'wb') as f: f.write(b'\\0' * (5 * 1024 * 1024))");
+    assert.equal(r.ok, false);
+    const lines = String(r.error).trimEnd().split("\n");
+    assert.match(lines.at(-2), /^OSError: \[Errno \d+\] No space left on device/);
+    assert.equal(lines.at(-1), `ENOSPC: '/files/agent/huge.bin' would take this session's files past their quota of 4 MiB. os.statvfs("/files") in Python or ml.fs.statfs("/files") in exec reads what is left. Remove files under /files/agent/ (os.remove in Python), or ask the person to raise filesQuotaMB (change_setting).`);
+    assert.equal(String(r.error).split("would take this session's files").length, 2, "the line once");
+    assert.equal(await ctl("usage", "s1"), before);
+});
+
+test("real reader: the quota line is not added when the cell failed on something else, or only says ENOSPC's errno", T, async () => {
+    // Caught the ENOSPC, then failed on another error whose text holds ENOSPC's errno line.
+    const caught = await cell([
+        "try:",
+        "    with open('/files/agent/huge.bin', 'wb') as f: f.write(b'\\0' * (5 * 1024 * 1024))",
+        "except OSError: pass",
+        "import errno",
+        "raise ValueError(f'OSError: [Errno {errno.ENOSPC}] No space left on device')",
+    ].join("\n"));
+    assert.equal(caught.ok, false);
+    assert.doesNotMatch(String(caught.error), /filesQuotaMB/);
+    // A cell's own OSError 28 with no ENOSPC from the reader in it.
+    const own = await cell("import errno\nraise OSError(errno.ENOSPC, 'No space left on device')");
+    assert.equal(own.ok, false);
+    assert.match(String(own.error), /OSError: \[Errno \d+\] No space left on device/);
+    assert.doesNotMatch(String(own.error), /filesQuotaMB/);
+});
+
+test("real reader: a cell after one that failed on the quota does not show the older line", T, async () => {
+    const full = await cell("with open('/files/agent/huge.bin', 'wb') as f: f.write(b'\\0' * (5 * 1024 * 1024))", "run-nospace");
+    assert.match(String(full.error), /filesQuotaMB/);
+    const next = await cell("import errno\nraise OSError(errno.ENOSPC, 'No space left on device')", "run-nospace");
+    assert.equal(next.ok, false);
+    assert.doesNotMatch(String(next.error), /filesQuotaMB/);
+});
+
+// --- os.statvfs on /files: the figures ml.fs.statfs gives ---
+
+test("real reader: os.statvfs and shutil.disk_usage on /files give the quota and what is left, in bytes", T, async () => {
+    const used = await ctl("usage", "s1");
+    const out = await ok([
+        "import os, shutil",
+        "v = os.statvfs('/files/agent')",
+        "print(v.f_bsize, v.f_frsize, v.f_blocks, v.f_bfree, v.f_bavail, v.f_files, v.f_ffree)",
+        "print(tuple(shutil.disk_usage('/files')) == (v.f_blocks, v.f_blocks - v.f_bfree, v.f_bavail))",
+        "print(tuple(os.statvfs('/files/attached'))[:5] == tuple(v)[:5])",
+    ].join("\n"));
+    assert.deepEqual(out.split("\n"), [`1 1 ${QUOTA} ${QUOTA - used} ${QUOTA - used} 0 0`, "True", "True"]);
 });
 
 // --- a fake written back to its own file (SECRET_HANDLES.md, rulings 100 and 101) ---
@@ -263,6 +312,98 @@ test("real reader: two files whose names mask to one shown name are both listed,
         "    except OSError as e: print(errno.errorcode.get(e.errno))",
     ].join("\n"));
     assert.deepEqual(out.split("\n"), ["2 False", "EACCES", "EACCES"]);
+});
+
+// --- a rename moves a folder with what is under it: a hidden file there refuses it (e3's escape, FILE_ATTACHMENTS.md) ---
+
+const hideOn = (...sources) => sources.map((source, i) => ({ id: `h${i}`, effect: "hide", source, layer: "session" }));
+/** Make folder `dir` with a hidden-to-be `key.txt` and a visible `open.md`, then hide what `entries` say. */
+async function seedHidden(dir, entries) {
+    await ok(`import os\nos.makedirs('/files/agent/${dir}')\nopen('/files/agent/${dir}/key.txt', 'w').write('SECRET')\nopen('/files/agent/${dir}/open.md', 'w').write('v')`);
+    await ctl("hide", entries);
+}
+/** Run `move` in a cell and then read `readBack`: each line is the result, or the exception's class name. */
+const tryCell = (move, readBack) => ok([
+    "import os, shutil",
+    `try: ${move}; print('moved')`,
+    "except Exception as e: print(type(e).__name__)",
+    `try: print(open('${readBack}').read())`,
+    "except Exception as e: print(type(e).__name__)",
+].join("\n"));
+
+test("e3's escape, os.rename: a folder holding a file the browser's Hide holds is not renamed, and the file is read nowhere", T, async () => {
+    try {
+        await seedHidden("ra", hideOn("/files/agent/ra/key.txt"));
+        assert.equal(await tryCell("os.rename('/files/agent/ra', '/files/agent/ra2')", "/files/agent/ra2/key.txt"), "PermissionError\nFileNotFoundError");
+        assert.equal(text(await ctl("committed", "s1", "agent/ra/key.txt")), "SECRET");
+        assert.equal(await ctl("committed", "s1", "agent/ra2/key.txt"), undefined);
+    } finally { await ctl("hide", null); }
+});
+
+test("e3's escape, os.replace: a folder holding a hidden folder is not renamed", T, async () => {
+    try {
+        await ok("import os\nos.makedirs('/files/agent/rb/keys')\nopen('/files/agent/rb/keys/k', 'w').write('SECRET')");
+        await ctl("hide", hideOn("/files/agent/rb/keys"));
+        assert.equal(await tryCell("os.replace('/files/agent/rb', '/files/agent/rb2')", "/files/agent/rb2/keys/k"), "PermissionError\nFileNotFoundError");
+        assert.equal(text(await ctl("committed", "s1", "agent/rb/keys/k")), "SECRET");
+    } finally { await ctl("hide", null); }
+});
+
+test("e3's escape, shutil.move inside agent/: the rename is refused, its copy fallback stops at the hidden file, and it is read nowhere", T, async () => {
+    try {
+        await seedHidden("rc", hideOn("/files/agent/rc/*.txt"));
+        const out = await tryCell("shutil.move('/files/agent/rc', '/files/agent/rc2')", "/files/agent/rc2/key.txt");
+        assert.notEqual(out.split("\n")[0], "moved", out);
+        assert.notEqual(out.split("\n")[1], "SECRET", out);
+        assert.equal(text(await ctl("committed", "s1", "agent/rc/key.txt")), "SECRET");
+        assert.equal(await ctl("committed", "s1", "agent/rc2/key.txt"), undefined);
+    } finally { await ctl("hide", null); }
+});
+
+test("the reverse, os.rename: a folder whose file would land on a hidden path is not renamed", T, async () => {
+    try {
+        await seedHidden("rd", hideOn("/files/agent/rd2/key.txt"));
+        assert.equal((await tryCell("os.rename('/files/agent/rd', '/files/agent/rd2')", "/files/agent/rd/key.txt")).split("\n")[0], "PermissionError");
+        assert.equal(await ctl("committed", "s1", "agent/rd2/key.txt"), undefined);
+    } finally { await ctl("hide", null); }
+});
+
+test("the reverse, os.replace: a folder whose file would land on a hidden path is not renamed", T, async () => {
+    try {
+        await seedHidden("rf", hideOn("/files/agent/rf2/key.txt"));
+        assert.equal((await tryCell("os.replace('/files/agent/rf', '/files/agent/rf2')", "/files/agent/rf/key.txt")).split("\n")[0], "PermissionError");
+        assert.equal(await ctl("committed", "s1", "agent/rf2/key.txt"), undefined);
+        assert.equal(text(await ctl("committed", "s1", "agent/rf/key.txt")), "SECRET");
+    } finally { await ctl("hide", null); }
+});
+
+test("the reverse, shutil.move inside agent/: the rename is refused and its copy fallback does not write the hidden path", T, async () => {
+    try {
+        await seedHidden("rg", hideOn("/files/agent/rg2/key.txt"));
+        const out = await tryCell("shutil.move('/files/agent/rg', '/files/agent/rg2')", "/files/agent/rg/key.txt");
+        assert.notEqual(out.split("\n")[0], "moved", out);
+        assert.equal(await ctl("committed", "s1", "agent/rg2/key.txt"), undefined);
+        assert.equal(text(await ctl("committed", "s1", "agent/rg/key.txt")), "SECRET");
+    } finally { await ctl("hide", null); }
+});
+
+test("e3's escape, os.rename two levels down: a folder whose hidden file sits two folders below it is not renamed", T, async () => {
+    try {
+        await ok("import os\nos.makedirs('/files/agent/rh/a/b')\nopen('/files/agent/rh/a/b/key.txt', 'w').write('SECRET')");
+        await ctl("hide", hideOn("/files/agent/rh/a/b/key.txt"));
+        assert.equal(await tryCell("os.rename('/files/agent/rh', '/files/agent/rh2')", "/files/agent/rh2/a/b/key.txt"), "PermissionError\nFileNotFoundError");
+        assert.equal(text(await ctl("committed", "s1", "agent/rh/a/b/key.txt")), "SECRET");
+    } finally { await ctl("hide", null); }
+});
+
+test("already held, shutil.move out of the mount: the copy across stops at the hidden file, which never reaches /tmp", T, async () => {
+    try {
+        await seedHidden("re", hideOn("/files/agent/re/key.txt"));
+        const out = await tryCell("shutil.move('/files/agent/re', '/tmp/re')", "/tmp/re/key.txt");
+        assert.notEqual(out.split("\n")[0], "moved", out);
+        assert.equal(out.split("\n")[1], "FileNotFoundError", out);
+        assert.equal(text(await ctl("committed", "s1", "agent/re/key.txt")), "SECRET");
+    } finally { await ctl("hide", null); }
 });
 
 // --- a file open when the channel ends is discarded and noted (last: it ends the channel) ---

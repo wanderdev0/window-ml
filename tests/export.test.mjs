@@ -280,7 +280,7 @@ test("every approval decision has its own note, and only a denial reads as one",
 // or a reader takes a prefix for the table, as the sidebar's view already refuses to (render-panel.tsx `PyDfTable`).
 test("a nested ask exports as a note naming what it would run and how it ended, its facts beside it; every state has a note", async () => {
     const { ASK_NOTE, askNote } = await import("../src/sidebar/export/export.ts");
-    const all = ["pending", "allowed", "denied", "cancelled", "timeout", "unattended", "ended", "limit"];
+    const all = ["pending", "allowed", "denied", "cancelled", "timeout", "unattended", "ended", "limit", "moved"];
     assert.deepStrictEqual(Object.keys(ASK_NOTE).sort(), [...all].sort());
     const a = { id: "a1", kind: "sh", facts: { argv: ["git", "status"], sandboxed: true }, state: "denied", raisedAt: 1000, answeredAt: 4000, note: "not now" };
     assert.equal(askNote(a), "asked (sh: git status): denied by user after 3 s — “not now”");
@@ -289,6 +289,26 @@ test("a nested ask exports as a note naming what it would run and how it ended, 
     const { md } = serializeSession(s);
     assert.match(md, /asked \(sh: git status\): denied by user after 3 s/);
     assert.match(md, /"sandboxed": true/, "the facts it was judged on are in the export");
+});
+
+test("a server call from code exports as its card's sentence and, once it ran, its span; a failed one says so; both exports carry the span", async () => {
+    const { askNote } = await import("../src/sidebar/export/export.ts");
+    const { exportedAsks } = await import("../src/sidebar/export/export-json.ts");
+    const { askOutcomeLines } = await import("../src/shell/sh-call.ts");
+    const card = { type: "action", verb: "Send", input: "q=cats", target: "to search on Search", note: "off this machine, to the configured server", offMachine: "Search" };
+    const ran = { id: "a1", kind: "server", facts: { bundle: "srv1", fn: "search", args: { q: "cats" }, card }, state: "allowed", raisedAt: 1000, answeredAt: 3000, outcome: { server: { ms: 120, chars: 42 } } };
+    const failed = { ...ran, id: "a2", outcome: { server: { ms: 80, error: "quota exceeded" } } };
+    assert.equal(askNote(ran), "asked (server: Send q=cats to search on Search): allowed by user after 2 s");
+    assert.deepEqual(askOutcomeLines(ran), [{ label: "Ran", value: "120 ms, answered 42 characters" }]);
+    assert.deepEqual(askOutcomeLines(failed), [{ label: "Failed", value: "after 80 ms: quota exceeded", warn: true }]);
+    assert.deepEqual(askOutcomeLines({ ...ran, state: "denied" }), [], "a call that never ran reports nothing");
+    const s = { hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "t",
+        steps: [{ step: 1, seq: 1, ts: 1, tool: "python_exec", arguments: { code: "x" }, result: "0", approval: "user", asks: [ran, failed] }], answers: [] };
+    const { md } = serializeSession(s);
+    assert.match(md, /asked \(server: Send q=cats to search on Search\): allowed by user after 2 s/);
+    assert.match(md, /Ran: 120 ms, answered 42 characters/);
+    assert.match(md, /Failed: after 80 ms: quota exceeded/);
+    assert.deepEqual(exportedAsks([ran]).map((a) => a.outcome), [{ server: { ms: 120, chars: 42 } }], "the JSON export carries the span");
 });
 
 test("a waiting ask's facts are left out of the Markdown export too: the note says it waits, and no registered value is written", () => {
@@ -425,4 +445,38 @@ test("a chat step still running exports as such, and one with no `turn` is not w
     assert.match(running, /read_pages · out \(as the model read it\)[\s\S]*\(still running\)/);
     const old = serializeSession({ ...base, steps: [{ step: 1, seq: 1, tool: "read_pages", arguments: {}, result: "R" }] }).md;
     assert.doesNotMatch(old, /read_pages · in/);
+});
+
+// --- a call the run was stopped on, and the calls of its reply that never started ---
+
+const cutSession = (steps) => ({ hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "t", steps, answers: [] });
+const CUT_LINE = "The run was stopped while this call ran, so there is no result. It may or may not have taken effect.";
+
+test("the Markdown export says the result is the resume's, and lists the calls that never started as literal text", () => {
+    const { md } = serializeSession(cutSession([
+        { step: 1, seq: 1, ts: 1, tool: "exec", arguments: { js: "1" }, result: CUT_LINE, resumeResult: true, neverStarted: ["fetch_url", "<img src=x onerror=1>**bold**"] },
+    ]));
+    assert.match(md, /> _No result: the run stopped while this call ran, and the resume told the model so\. It may or may not have taken effect\._/);
+    assert.ok(md.includes(CUT_LINE), "the result stays as the model saw it");
+    assert.match(md, /\*\*Never started — not sent to the model after the resume:\*\*\n\n```\nfetch_url\n<img src=x onerror=1>\*\*bold\*\*\n```/);
+});
+
+test("the HTML (PDF) export escapes a hostile tool name", () => {
+    const html = sessionToHtml(cutSession([
+        { step: 1, seq: 1, ts: 1, tool: "exec", arguments: { js: "1" }, result: CUT_LINE, resumeResult: true, neverStarted: ["<img src=x onerror=1>"] },
+    ]), "run");
+    assert.doesNotMatch(html, /<img src=x onerror=1>/);
+    assert.match(html, /&lt;<span[^>]*>img/, "the name is escaped text (the highlighter may wrap it in spans)");
+    assert.match(html, /No result: the run stopped while this call ran/);
+});
+
+test("a step of its own with neverStarted prints the block and no thought header", () => {
+    const { md } = serializeSession(cutSession([{ step: 2, ts: 1, neverStarted: ["exec"] }]));
+    assert.match(md, /Never started — not sent to the model after the resume/);
+    assert.doesNotMatch(md, /thought|Step 2/);
+});
+
+test("UPGRADE: a step from before these fields prints neither line", () => {
+    const { md } = serializeSession(cutSession([{ step: 1, seq: 1, ts: 1, tool: "exec", arguments: { js: "1" }, result: "ok" }]));
+    assert.doesNotMatch(md, /Never started|No result:/);
 });

@@ -17,7 +17,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { test, expect } from "@playwright/test";
+import { createHash } from "node:crypto";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, approveOrigin, inShell, waitInShell, watchRunEvents, warUrl, openSidePanel, openRunInSidebar, cardInPage, highlightTag, highlightBox } from "./harness.mjs";
 import { HANDLE_MAP } from "../../src/page-relay.ts";
 import { startFakeLlm } from "./fake-llm.mjs";
@@ -397,6 +398,23 @@ function expectAllSilent(drained) {
 // --- a run the person started on a page that may not use window.ml: what that page is lent ---
 
 test.describe("@security part 5: a page a run is on is lent nothing", () => {
+    test("off mode with listing off: an UNAPPROVED page and a HIDDEN page get no window message from the extension, and turning listing on sends them none either", async () => {
+        // The hostile site is unapproved, so it is a hidden page (no registered page scripts): one page covers both names.
+        const { fake, site, ext, close } = await setup();
+        try {
+            const page = await open(ext, site.url("evil.test"));
+            const other = await open(ext, site.url("approved.test"));
+            const heard = (p) => p.evaluate(() => window.__seen.filter((m) => JSON.stringify(m ?? null).includes("ml")).length);
+            expect(await heard(page), "before listing").toBe(0);
+            await ext.sw.evaluate(() => chrome.storage.sync.set({ listPageSessions: true }));
+            await page.waitForTimeout(1000);
+            for (const p of [page, other]) {
+                expect(await heard(p), "listing on sent a hidden page a message").toBe(0);
+                expect(await windowNamed(p, "__mlSidebar"), "a window message named __mlSidebar").toEqual({ live: true, named: false });
+            }
+        } finally { await close(); }
+    });
+
     test("a run the user started on an unapproved page: the page's own send of every former run-tab type, naming the run, gets silence on every route", async () => {
         const { fake, site, ext, close } = await setup();
         try {
@@ -2173,6 +2191,180 @@ test.describe("@security attacks 3-7: requestAccess from a site that may ask", (
             fake.setScript([{ content: "granted and answering" }]);
             expect(await page.evaluate(() => window.ml.chat("hello"))).toBe("granted and answering");
             expect(fake.calls().length, "exactly the one call the page made").toBe(1);
+        } finally { await close(); }
+    });
+});
+
+// --- the HUD composer's draft is the extension origin's, never the page's ---
+// The composer keeps its draft in the extension origin's localStorage and IndexedDB (src/sidebar/drafts.ts) under a key
+// the worker hashes from the tab's origin and path (HUD_DRAFT_KEY). A hostile page that plants entries under the key it
+// can compute must not see them shown, and must not see anything the person types.
+test.describe("@security the HUD composer's draft", () => {
+    test("a page's planted draft is not shown, and what the person types is not visible to the page", async () => {
+        const { fake, site, ext, close } = await setup();
+        try {
+            const page = await open(ext, site.url("evil.test", "/draft"));
+            const where = new URL(page.url());
+            const hex = createHash("sha256").update(where.origin + where.pathname).digest("hex");   // the page is not a secure context: no crypto.subtle there
+            const hashedKey = `wml-draft:hud:new:${hex}`, plainKey = `wml-draft:hud:new:${where.origin}${where.pathname}`;
+            await page.evaluate(async ([a, b]) => {
+                localStorage.setItem(a, "PLANTED"); localStorage.setItem(b, "PLANTED");
+                await new Promise((res, rej) => {
+                    const r = indexedDB.open("ml-drafts", 1);
+                    r.onupgradeneeded = () => { r.result.createObjectStore("drafts"); };
+                    r.onsuccess = () => { const tx = r.result.transaction("drafts", "readwrite"); tx.objectStore("drafts").put({ text: "PLANTED" }, a); tx.oncomplete = () => { r.result.close(); res(undefined); }; tx.onerror = () => rej(tx.error); };
+                    r.onerror = () => rej(r.error);
+                });
+            }, [hashedKey, plainKey]);
+            const planted = await page.evaluate(() => Object.keys(localStorage).sort());
+            expect(planted.length, "the plant took").toBe(2);
+
+            // The person opens the HUD composer (the worker's own message to the tab, as the toolbar action sends it).
+            const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, page.url());
+            await ext.sw.evaluate((id) => chrome.tabs.sendMessage(id, { type: "ML_OPEN_COMPOSER" }), tabId);
+            /** @type {import("@playwright/test").Frame | null} */
+            let card = null;
+            await expect.poll(async () => {
+                for (const f of page.frames().filter((x) => /sidebar\.html/.test(x.url()))) if (await f.locator(".card-cmp-input").count().catch(() => 0)) { card = f; return true; }
+                return false;
+            }, { timeout: 15000, message: "the composer opened" }).toBe(true);
+            const box = card.locator(".card-cmp-input");
+            // Checked at once, which may be before the worker's first answer is acted on; the assertion after the save below
+            // (the box holds exactly what was typed) is the one that holds after the load, which would have joined a plant.
+            expect(await box.inputValue(), "the planted draft was shown in the composer").not.toContain("PLANTED");
+
+            const secret = `SECRET-${Math.random().toString(36).slice(2, 10)}`;
+            await box.fill(secret);
+            const kept = () => card.evaluate((s) => Object.entries(localStorage).filter(([k, v]) => k.startsWith("wml-draft:hud:new:") && v.includes(s)).map(([k]) => k), secret);
+            await expect.poll(kept, { timeout: 15000, message: "the draft reached the extension frame's localStorage" }).toHaveLength(1);
+            const [savedKey] = await kept();
+            expect(savedKey.slice("wml-draft:hud:new:".length), "keyed by 64 hex, not by the page's name").toMatch(/^[0-9a-f]{64}$/);
+            expect(await box.inputValue()).toBe(secret);
+
+            // What the page can see of its own storage.
+            const seen = await page.evaluate(async () => {
+                const ls = Object.fromEntries(Object.entries(localStorage));
+                const dbs = (await indexedDB.databases()).map((d) => d.name);
+                const idb = {};
+                for (const name of dbs) {
+                    idb[name] = await new Promise((res) => {
+                        const r = indexedDB.open(name);
+                        r.onerror = () => res("open failed");
+                        r.onsuccess = () => {
+                            const db = r.result, out = {};
+                            const stores = [...db.objectStoreNames];
+                            if (!stores.length) { db.close(); return res(out); }
+                            const tx = db.transaction(stores, "readonly");
+                            let left = stores.length;
+                            for (const s of stores) {
+                                const g = tx.objectStore(s).getAll(), k = tx.objectStore(s).getAllKeys();
+                                g.onsuccess = () => { k.onsuccess = () => { out[s] = g.result.map((v, i) => [k.result[i], v]); if (--left === 0) { db.close(); res(out); } }; };
+                            }
+                        };
+                    });
+                }
+                return { ls, dbs, idb };
+            });
+            const dump = JSON.stringify(seen);
+            expect(dump, "the page can read the person's draft").not.toContain("SECRET");
+            expect(dump, "the page's own plant is intact (the oracle reads)").toContain("PLANTED");
+            expect(Object.keys(seen.ls).sort(), "a draft key the page did not plant").toEqual(planted);
+            expect(seen.dbs, "a database the page did not create").toEqual(["ml-drafts"]);
+        } finally { await close(); }
+    });
+});
+
+// --- ml.offerTools (page-offer-tools PR A): the real extension, a real page, a real iframe ---
+test.describe("@security ml.offerTools (page-offer-tools PR A)", () => {
+    const nm = `e2e_${Math.random().toString(36).slice(2, 10)}`;
+    const toolObj = { name: nm, description: `Describes ${nm}.`, parameters: { type: "object", properties: {} }, summary: `Summary of ${nm}.`, capabilities: [] };
+    /** The run's whole stored snapshot, read out of the worker's local storage while the run is in flight. */
+    const storedRun = (ext, hash) => ext.sw.evaluate(async (h) => { const k = `ml_bgrun_${h}`; return (await chrome.storage.local.get(k))?.[k] ?? null; }, hash);
+    /** The run's stored pageTools, read out of the worker's local storage while the run is held in flight. */
+    const snapshotTools = async (ext, hash) => (await storedRun(ext, hash))?.p?.pageTools ?? null;
+    /** Poll the worker's storage until the run's pageTools is there; returns the last value read. */
+    async function pulled(ext, hash) {
+        let seen = null;
+        await expect.poll(async () => { seen = await snapshotTools(ext, hash); return seen !== null; }, { timeout: 15000, message: "the run's snapshot with pageTools" }).toBe(true);
+        return seen;
+    }
+
+    test("1f: an unapproved page has no ml.offerTools and a raw offer is unanswered and holds nothing; approved and reloaded, the member exists and resolves { offered: n }", async () => {
+        const { fake, site, ext, close } = await setup({ functionSurface: true });
+        try {
+            const url = site.url("evil.test", "/offer");
+            const page = await open(ext, url);
+            expect(await mlSeen(page), "an unapproved page has window.ml").toBe("undefined");
+            expect(await page.evaluate(() => typeof (/** @type {any} */ (window)).ml?.offerTools)).toBe("undefined");
+            // A raw offer posted on the window is answered by nothing, and the page got nothing back.
+            const raw = await page.evaluate(async (tool) => {
+                const rid = `e2e-raw-${Math.random().toString(36).slice(2)}`;
+                const replies = [];
+                addEventListener("message", (e) => { const m = e.data; if (m && typeof m === "object" && m.type !== "OFFER_TOOLS_REQUEST" && (m.type === "OFFER_TOOLS_RESPONSE" || m.requestId === rid)) replies.push(m); });
+                window.postMessage({ type: "OFFER_TOOLS_REQUEST", requestId: rid, payload: { tools: [tool] } }, "*");
+                await new Promise((r) => setTimeout(r, 400));
+                return { rid, replies };
+            }, toolObj);
+            expect(raw.replies, "a hidden page's raw offer was answered").toEqual([]);
+            // The person starts a run on that tab: the raw offer is not held, nothing of it is in the run. The run is
+            // held at its click approval gate (the heldRun pattern) for the rest of the test: a model turn returns at
+            // once in this harness, so a pause inside it never holds the run open, and the run's stored snapshot is
+            // only readable while the run is in flight.
+            const idx = await sessions(ext);
+            fake.setScript([{ tool: "click", args: { selector: "#next" } }, { content: "ok" }]);
+            const hash = await userStartsRun(ext, idx, page, "read the page");
+            await expect.poll(() => idx.status(hash), { timeout: 15000, message: "the run's gate" }).toBe("waiting");
+            const snap = await storedRun(ext, hash);
+            expect(snap, "the held run's stored snapshot").not.toBeNull();
+            const pt = snap.p?.pageTools ?? null;
+            expect((pt?.tools ?? []).map((t) => t.name), "a raw offer on a hidden page was held").not.toContain(nm);
+            // Approved and reloaded: the member exists on the approved page and answers.
+            await approveOrigin(ext.sw, site.origin("evil.test"), { agents: null });
+            await page.reload();
+            await waitForMl(page, { approve: false });
+            expect(await page.evaluate(() => typeof (/** @type {any} */ (window)).ml.offerTools), "an approved page has no ml.offerTools").toBe("function");
+            expect(await page.evaluate((t) => (/** @type {any} */ (window)).ml.offerTools([t]), toolObj)).toEqual({ offered: 1 });
+            expect(await page.evaluate(() => (/** @type {any} */ (window)).ml.offerTools([]))).toEqual({ offered: 0 });
+            expect(fake.calls().length, "the offer reached the backend").toBe(1);
+        } finally { await close(); }
+    });
+
+    test("6d: a same-origin iframe has no window.ml of its own and parent.ml.offerTools is held as the top document's offer, read by a person's run; a cross-origin iframe has nothing", async () => {
+        const { fake, site, ext, close } = await setup({ functionSurface: true });
+        try {
+            const topOrigin = site.origin("approved.test");
+            await approveOrigin(ext.sw, topOrigin, { agents: null });
+            const same = await open(ext, site.url("approved.test", `/frame?src=${encodeURIComponent(site.url("approved.test", "/inner"))}`));
+            await expect.poll(() => same.frames().length).toBe(2);
+            const inner = same.frames().find((f) => f !== same.mainFrame() && new URL(f.url()).pathname === "/inner");
+            expect(inner, "the same-origin iframe loaded").toBeTruthy();
+            expect(await mlKeys(inner), "a same-origin iframe got a window.ml of its own").toBe("undefined");
+            const viaParent = await inner.evaluate((t) => /** @type {any} */ (window).parent.ml.offerTools([t]), toolObj);
+            expect(viaParent, "parent.ml.offerTools from a same-origin iframe").toEqual({ offered: 1 });
+            // A person's run on the tab reads the set the iframe offered through the top document's member. The run is
+            // held at its click approval gate (the heldRun pattern) for the rest of the test: a model turn returns at
+            // once in this harness, so a pause inside it never holds the run open, and the run's stored snapshot is
+            // only readable while the run is in flight.
+            const idx = await sessions(ext);
+            fake.setScript([{ tool: "click", args: { selector: "#f" } }, { content: "ok" }]);
+            const hash = await userStartsRun(ext, idx, same, "read the page");
+            await expect.poll(() => idx.status(hash), { timeout: 15000, message: "the run's gate" }).toBe("waiting");
+            const pt = await pulled(ext, hash);
+            expect(pt?.origin, "the run's pageTools origin").toBe(topOrigin);
+            expect((pt?.tools ?? []).map((t) => t.name), "the run did not get the iframe's offer").toEqual([nm]);
+
+            // The cross-origin iframe: no window.ml at all, and the top document still holds nothing of its own.
+            const cross = await open(ext, site.url("approved.test", `/frame?src=${encodeURIComponent(site.url("evil.test", "/inner"))}`));
+            await expect.poll(() => cross.frames().length).toBe(2);
+            const evil = cross.frames().find((f) => f !== cross.mainFrame() && new URL(f.url()).hostname === "evil.test");
+            expect(evil, "the cross-origin iframe loaded").toBeTruthy();
+            expect(await mlKeys(evil), "a cross-origin iframe got a window.ml").toBe("undefined");
+            const crossOffer = await evil.evaluate(async (t) => {
+                try { const r = await /** @type {any} */ (window).parent.ml.offerTools([t]); return { resolved: true, r }; }
+                catch (e) { return { resolved: false, error: String(e?.message || e) }; }
+            }, toolObj);
+            expect(crossOffer.resolved, `a cross-origin iframe reached the top document's ml.offerTools: ${JSON.stringify(crossOffer)}`).toBe(false);
+            expect(fake.calls().length, "an iframe offer reached the backend").toBe(1);
         } finally { await close(); }
     });
 });

@@ -361,3 +361,19 @@ test("the search line makes a nested cell searchable as JSON, not [object Object
     assert.equal(filterRunLog([rec1], { text: "array.map" }).length, 1);
     assert.equal(filterRunLog([rec1], { text: "[object" }).length, 0);
 });
+
+// --- a stored task ask's taskEnd: the person's record keeps `end`, the model's view does not ---
+
+test("the model's view of a consent task-ask ended record has no end, the person's record keeps it, and no other record loses a key", async () => {
+    const log = new RunLog(area(), () => 10);
+    log.record("abc123", { level: "warn", subsystem: "consent", kind: "task-ask", reason: "ended", detail: { kind: "fetch", end: "ask-lost" } });
+    log.record("abc123", { subsystem: "consent", kind: "task-ask", reason: "allowed", detail: { kind: "fetch", seq: 6 } });
+    log.record("abc123", { subsystem: "task", kind: "cancelled", reason: "turn-end", detail: { id: "t0a1b2c", end: "kept" } });
+    const mine = await log.forRun("abc123");
+    assert.equal(mine[0].detail.end, "ask-lost", "positive control: the record keeps end");
+    const seen = currentLogRecords(mine);
+    assert.deepEqual(seen.map((r) => r.detail), [{ kind: "fetch" }, { kind: "fetch", seq: 6 }, { id: "t0a1b2c", end: "kept" }], "only the task-ask record's end is left out");
+    assert.equal(mine[0].detail.end, "ask-lost", "the records passed in are not changed by the model's view: it deletes from its own copy");
+    const snap = snapshotCurrent({ run: { id: "abc123" }, messages: [], recorded: [], log: mine, now: 20 });
+    assert.ok(!snap.log.text.includes("ask-lost"), "nor on the greppable text");
+});

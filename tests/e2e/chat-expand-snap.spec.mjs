@@ -9,7 +9,7 @@
 // So each test reads the layout every frame and asserts on its SHAPE: the height only grows while it opens, the last animated
 // frame is the settled height, and a title is drawn at full strength on every frame the group has rows.
 
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";

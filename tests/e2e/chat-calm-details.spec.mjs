@@ -4,7 +4,7 @@
 //
 // Against dist-web/ and the fake host's demo world, like chat-web.spec.mjs (whose `open` this repeats: a spec file
 // shares no helpers with another).
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";

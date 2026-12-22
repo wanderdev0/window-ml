@@ -13,15 +13,17 @@
 // - The person's own turns (`notePersonTurn`): what the person sent through the extension for a run a page built, so
 //   the page's relay of it is the person's turn and not one of the page's (Q2).
 
+import { WORKER_RUN_REFUSED } from "./page-session-map";
 import { type StartBinding, PAGE_TURN_BUDGET, DEFAULT_TURN_STEPS, START_ASKS_MAX, START_ASK_TIMEOUT_MS, START_DENIALS_QUIET, START_REFUSED, bindingOf, cardToolLines, toolTexts, widening, OPENED_BY_AGENT_NOTE, CANCELLED_NO_LEVEL } from "../agent-start";
 import { siteInstructions, textDigest } from "../agent/site-instructions";
 import type { StartRunPayload } from "../contract/contract-messages";
 import type { StartAsk } from "../contract/contract-agent";
 import { defineState } from "../state-registry";
-import { relayDebugEvent } from "./sw-debug";
+import { relayDebugEvent, BY_WORKER } from "./sw-debug";
 import { editSiteAccess, siteLevels } from "./sw-site-access";
 import { runInboxes } from "./sw-runs";
 import { toPageUi } from "./sw-side-panel";
+import { topFrame } from "./top-frame";
 
 /** The session-storage key of the approvals. */
 export const APPROVALS_KEY = "ml_start_approved";
@@ -126,16 +128,16 @@ export function approvalFor(runId: string): StartApproval | undefined {
 
 // --- hooks the router gives this module ---
 
-let cancelRun: (runId: string) => void = () => { /* set by background.ts */ };   // state: plumbing (the router's hook)
+let cancelRun: (runId: string, o?: { tasks?: boolean }) => void = () => { /* set by background.ts */ };   // state: plumbing (the router's hook)
 
 /** The reason a run was cancelled for, when it was this module that cancelled it (Q9): its result's summary. */
 export const cancelReasons = new Map<string, string>();   // state: plumbing (read once, at the run's end)
 
 /**
  * Give this module what it needs from the router.
- * @param hooks `cancelRun` aborts a live run and closes its gates
+ * @param hooks `cancelRun` aborts a live run and closes its gates; with `{ tasks: true }` it settles the waiting asks of its detached tasks too (a Stop leaves them)
  */
-export function configureStartApproval(hooks: { cancelRun: (runId: string) => void }): void {
+export function configureStartApproval(hooks: { cancelRun: (runId: string, o?: { tasks?: boolean }) => void }): void {
     cancelRun = hooks.cancelRun;
 }
 
@@ -163,7 +165,7 @@ const ending = new Map<number, Promise<void>>();   // state: plumbing (a few mil
 
 /** The tab's top-frame document now, as the browser reports it. */
 async function currentDoc(tabId: number): Promise<string | undefined> {
-    const f = await Promise.resolve(chrome.webNavigation?.getFrame?.({ tabId, frameId: 0 })).catch(() => null) as { documentId?: string } | null;
+    const f = await topFrame(tabId) as { documentId?: string } | null;
     return typeof f?.documentId === "string" ? f.documentId : undefined;
 }
 
@@ -391,7 +393,7 @@ async function refundPersonTurn(runId: string, text: string, turn: PersonTurn, i
  *  the session index or the replay buffer: an ask is live, and a page can read the replay back (`DUMP_EVENTS`). */
 function fan(tabId: number, event: Record<string, unknown>): void {
     toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
-    relayDebugEvent(tabId, event);
+    relayDebugEvent(tabId, BY_WORKER, event);
 }
 
 /** A run of this tab a site started, as the gate needs to know it. */
@@ -443,7 +445,10 @@ export async function gatePageTurn(t: PageTurn): Promise<TurnVerdict> {
     const refused = levelRefusal();
     if (refused) return { error: refused };
     let rec = approvals.get(t.runId);
-    if (rec && rec.origin !== t.origin) return { error: START_REFUSED.otherSite(t.runId) };
+    // Another origin's run: the one answer every refusal of a run id gives, so a page learns nothing about whose it is
+    // or where it runs (docs/dev/state.md). An approval outlives an unsaved run's row (a worker restart), so this is
+    // reached even when pageMayClaim found no row.
+    if (rec && rec.origin !== t.origin) return { error: WORKER_RUN_REFUSED };
     if (rec && rec.tabId !== t.tabId) return { error: `Run "${t.runId}" belongs to another tab.` };
     const first = t.type === "START_RUN" && !rec && !t.known;
     if (first && t.pageHistory) return { error: START_REFUSED.firstTurnHistory };
@@ -641,7 +646,7 @@ export async function dropRevoked(): Promise<void> {
         if (mayUse && (lv.agents === "ask" || lv.agents === "always")) continue;
         approvals.delete(runId);
         changed = true;
-        if (mayUse && runInboxes.has(runId)) { cancelReasons.set(runId, CANCELLED_NO_LEVEL); cancelRun(runId); }
+        if (mayUse && runInboxes.has(runId)) { cancelReasons.set(runId, CANCELLED_NO_LEVEL); cancelRun(runId, { tasks: true }); }
     }
     for (const [origin, d] of [...denials]) {
         if (String((await siteLevels(origin)).agents) !== d.level) { denials.delete(origin); changed = true; }

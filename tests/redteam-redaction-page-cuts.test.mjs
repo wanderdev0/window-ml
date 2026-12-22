@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey } = require("./helpers");
 
 const PAGE = { url: "chrome-extension://test/chat.html" };
 const config = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "" };
@@ -28,6 +28,8 @@ const MARK = `[REDACTED:${NAME}]`;
 const T = { timeout: 10000 };
 const flush = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 const tab = (id) => ({ tab: { id, url: `https://site${id}.example/`, title: `Site ${id}` }, url: `https://site${id}.example/` });
+/** The key a page of `tab(id)` has its own session filed under (its origin's namespace). */
+const K = (id, hash) => pageKey(`https://site${id}.example`, hash);
 const ev = (hash, kind, over = {}) => ({ kind, id: hash, ts: 1, save: false, session: { hash, turn: 0 }, ...over });
 const start = (hash) => ev(hash, "agent", { task: "FORGED TASK", model: "m", maxSteps: 5, config: null });
 
@@ -49,7 +51,7 @@ function openPage(bg, hash) {
 
 test("RED TEAM (page cuts): a page's agent-step loses its `redactions` and its `display.cuts` before the index streams it, and the text lands", T, async () => {
     const bg = loadBackground({ config });
-    const { streamed } = openPage(bg, "aaaa0001");
+    const { streamed } = openPage(bg, K(7, "aaaa0001"));
     await bg.send({ type: "ML_SESSION_EVENT", event: forgedStep("aaaa0001") }, tab(7));
     await flush();
     const got = streamed().filter((e) => e.kind === "agent-step");
@@ -62,7 +64,7 @@ test("RED TEAM (page cuts): a page's agent-step loses its `redactions` and its `
 
 test("RED TEAM (page cuts): the DevTools route (ML_DEBUG_EVENT) strips the same fields before the panel's feed", T, async () => {
     const bg = loadBackground({ config });
-    const { streamed } = openPage(bg, "bbbb0002");
+    const { streamed } = openPage(bg, K(8, "bbbb0002"));
     await bg.send({ type: "ML_DEBUG_EVENT", event: forgedStep("bbbb0002") }, tab(8));
     await flush();
     const got = streamed().filter((e) => e.kind === "agent-step");
@@ -74,7 +76,7 @@ test("RED TEAM (page cuts): the DevTools route (ML_DEBUG_EVENT) strips the same 
 
 test("control: a page's event with no cuts is admitted whole — the strip removes the two fields and nothing else", T, async () => {
     const bg = loadBackground({ config });
-    const { streamed } = openPage(bg, "cccc0003");
+    const { streamed } = openPage(bg, K(9, "cccc0003"));
     const plain = ev("cccc0003", "agent-step", { step: 1, seq: 1, tool: "exec", result: `printed ${MARK} itself`, display: { typed: "wrote it", context: [] } });
     await bg.send({ type: "ML_SESSION_EVENT", event: plain }, tab(9));
     await flush();

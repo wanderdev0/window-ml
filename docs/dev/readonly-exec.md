@@ -641,6 +641,10 @@ Tests: the `stored table` block in `tests/readonly-exec.test.mjs`.
   neither ever goes to the page's leg) or
   `readonly-page` (`reads-page` or `refused-in-page`). The step's In is drawn in the worker too (`execCodeIn`), so a survey the
   worker answers never sends its script to the page.
+- **With no tab** (TABLESS_RUN.md, "As built, part 7"; JS_SANDBOX.md), nothing goes to the page's leg. A script that
+  reaches for the page, names a world or throws reads C2 before any gate (`noTabExecNoPage`, no-tab.ts). One outside the
+  dialect goes to the gate, and approved runs in the JS sandbox (`noTabExec`, sw-run-host.ts). With `autoApproveReadonly`
+  off every such `exec` asks first, and the survey classifies it once, after the approval.
 - **After approval**: the real `exec` tool (`tools.ts`) expands pointers, resolves them, and runs the code with
   `eval`, or through CDP on a page whose CSP forbids `eval`.
 - **The Run state panel's watches** (`sw-run-state.ts`, `state-watch.ts`): a watch that is not JSONPath is a dialect
@@ -696,6 +700,10 @@ survey AUTO-APPROVES, so a prompt-injected one would hand it over with no human 
 | `page` (default) | `document`, `getComputedStyle`, `ml.queryAll`/`a11y`/`fetch` (cached)/`answer` | the run's context: `ml.current` is a REFUSAL, not `undefined` |
 | `worker` (`sw-readonly.ts`) | `ml.current`, and whatever read-only `ml` the host hands in, `fetch` included (cache-only, over the run's own `fetch_url` reads) | the page: every route to it raises `NeedsPage` |
 | `policy` (`evalPolicy`) | `c`, the call's facts, and the pure builtins | `ml`, the DOM, `console`, the clock (`Date`, `new Date()`), `Promise`; `==` and `!=`; a field `c` does not have. See [The policy realm](#the-policy-realm) |
+
+Three realms are built (the table above). Two more are PROPOSED, neither built: the artifact realm, for an artifact's
+scripts (`docs/spec/ARTIFACTS.md`), and the view realm (2026-12-03), for a provenance template's expressions, modelled
+on the policy realm with a frozen `data` as its one binding (`docs/spec/PROVENANCE_TEMPLATES.md`, "The evaluator").
 
 The host tries the worker first and delegates to the page on `NeedsPage`. A survey needing both trips in the worker
 and is refused on the page, so it reaches the human in either order. Nothing lexical decides it: an alias

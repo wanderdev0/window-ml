@@ -163,7 +163,7 @@ test("ml.table: a rows answer is a DataFrame; numeric columns arrive typed", { s
         { tables: { "#sales": rows(["Rep", "Q1"], [["Ada", 120], ["Ben", 90]]) } });
     // Q1 arrives as int64 so .sum() adds (not concat).
     assert.deepEqual(r.value, [210, "int64"]);
-    assert.deepEqual(r.sent, [{ seq: 1, call: "table", args: ["#sales"] }], "one call, no options when none were given");
+    assert.deepEqual(r.sent, [{ seq: 1, call: "table", args: ["#sales"], site: { line: 1, col: 8, endLine: 1, endCol: 26 } }], "one call, no options when none were given, and where in the cell it was made (display only)");
 });
 
 test("ml.table: the source facts are on df.attrs", { skip }, async () => {

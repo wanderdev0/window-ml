@@ -15,7 +15,7 @@ One interface, `SessionHost`, between a client that shows and drives sessions an
 - later, an **agent client**: an orchestrator uses the same interface to watch and drive its subagents.
 
 The UI depends on this interface and nothing else, so a phone (a plain web page with no `chrome.*`) and the chat page
-run the same code. The hub encodes the same shapes as its `Command`, `SessionEvent` and `Capability` messages.
+run the same code. The hub's protos do not yet have `Command`, `SessionEvent` or `Capability` messages for these shapes: capabilities ride inside the sealed payload the hub does not read.
 
 ## Identity
 
@@ -130,6 +130,11 @@ Both are optional, and ABSENT MEANS UNKNOWN: no current page is "still on the pa
 `forkedFrom` is "not a fork, or not known", never "not a fork". An older client ignores both, and an older runtime
 never sends them.
 
+`pins` (proposed, PINNED_REPLIES.md, not built): the session's pinned replies, `{ seq, turn, pinnedTs, preview }` each,
+sorted by `seq`, absent when there are none; set only by `session.pinReply`. In the summary rather than read from
+events, so a client holding only the newest window still lists a pin on an older reply. Additive: an older client
+ignores it.
+
 `status` is one of `running`, `waiting` (on an approval), `done`, `error`, `cancelled`, `capped` (continuable), and
 `interrupted` (the runtime restarted under it).
 
@@ -171,16 +176,44 @@ wrapped in a `SessionEventEnvelope`: `v`, the global `session` id, an `epoch` an
 - **`files-changed` is a live hint on the subscription, beside `gone`, never an event**: `{ type: "files-changed",
   session, dirs? }`, with no cursor, never kept in the session's history, backfill or export, so a client that was not
   connected lists on open. Sent at most once per commit (a cell's or tool step's `commitTx`), attach, or hiding-rule
-  change, coalesced, never once per file. A hiding-rule change sends it with no `dirs`, after the offscreen reader has
-  dropped its lists (`FILES_HIDE_CHANGED`), to the watchers of each session whose resolved hiding rules changed: a
-  session rule reaches that session's, a global rule that of every session listed since the browser started (the worker
-  keeps what it compares against across an eviction, for the 256 most recently listed), and a page that resumes a
-  subscription is sent the hint once. Over a hub it carries the session alone. Known limit: a browser restart clears
-  what the worker compares against, and a hub client, connected to the hub throughout, does not list again when the
-  runtime comes back, so its open tree may show a stale hidden or shown mark until it next lists. `dirs` holds at most 16 shown paths; absent means every open directory. It carries no names below
+  change, coalesced, never once per file. The end of an `ml.sh` call, or a committed `ml.sh.put`, that could have
+  changed a folder on disk the session listed sends it too, with no `dirs`, at most once in 250 ms. A hiding-rule change
+  sends it with no `dirs`, after the offscreen reader has dropped its lists (`FILES_HIDE_CHANGED`), to the watchers of
+  each session whose resolved hiding rules changed: a session rule reaches that session's, a global rule that of every
+  session listed since the browser started (the worker keeps what it compares against across an eviction, for the 256
+  most recently listed), and a page that resumes a subscription is sent the hint once. Over a hub it carries the session
+  alone. Known limit: a browser restart clears what the worker compares against, and a hub client, connected to the hub
+  throughout, does not list again when the runtime comes back, so its open tree may show a stale hidden or shown mark
+  until it next lists. `dirs` holds at most 16 shown paths; absent means every open directory. It carries no names below
   `dirs`, no counts and no bytes. Over a hub it rides the sealed body as `gone` and `reset` do (`encodeStreamFrame`),
   since `dirs` holds paths: the hub never reads it, and a hint its ring replays costs only a re-list. Additive: a client
   that does not know the type ignores it and loses nothing but freshness.
+
+- **`omitted`: what the runtime left out of an event so it fits one hub message.** The hub closes a connection that
+  sends a payload over its limit, and one screenshot step can be larger, so over a hub every event, live and in a
+  `session.backfill` page, goes through one rule (`fitEvent`, `src/session/fit-event.ts`) at one budget (the hub's
+  `max_payload_bytes` less a fixed room), and the two copies of an event agree. Measured in UTF-8 bytes of the JSON.
+  Every picture (`data:image/`, anywhere in the event except in the card of an event a person may answer: a gate's
+  `arguments`, `askWhy`, `argIssues`, a step's `asks`, a start `ask`, whose card is whole or the stub) goes first and
+  `omitted` is `["images"]`; then the largest other top-level fields, the text last, each named in `omitted`. A field a
+  reader dereferences without a guard (`request`) is reduced to a skeleton of the same shape, never removed. The fields
+  an approval card needs (`arguments`, `askWhy`, `asks`, the step's identity) are never dropped one at a time: a gate is
+  whole, or it is the STUB, `omitted: "all"`, which keeps only which event it is, carries `approvalOnComputer: true` IN
+  PLACE OF `awaitingApproval`, and is drawn "This approval waits on the computer" with no buttons; a client released
+  before `omitted` reads a running step, never a gate it could approve without its arguments. A site's start ask
+  (`agent-start-ask`) that cannot fit keeps its kind and its `ask`, cut to a skeleton (the site's `task`, `instructions`
+  and tool `lines` emptied), with `approvalOnComputer: true`; no client over a hub draws a start card's buttons
+  (SITE_ACCESS_SLICE3.md, Q7). An index row is fitted the same way, never a row or a field removed: its free text
+  (`page.title`, `title`, `task`, `model`, `startedBy.name`, `lineage.request`) is halved, longest first, ending in "…",
+  and a URL (`page.url`, `currentPage.url`) is cut once to what names its site: `https://host/…`,
+  `data:image/png;base64,…`, `<scheme>:…` for an opaque origin, and "…" for a host longer than 253 characters or
+  anything unparseable, so a reader that takes a host from it gets the real one or none. An upsert is fitted to a whole
+  frame. A `snapshot` is one frame, each row fitted to an equal share of it, row 0 included. One that still does not fit
+  is not sent, the connection stays up, and the hub's own log records "index frame dropped" (Open, "Index size"). An
+  event even the stub cannot fit is not sent, and the session's execution log records `hub frame-dropped (too-large)`. A
+  client draws "Too large to show over the hub; open this session on the computer." beside a slimmed event. Slimming is
+  on the wire only: the store, the export, the archive and the model's reads hold the whole event. Additive: an older
+  client ignores `omitted` and draws what arrived.
 
 ## Render descriptors: new kinds and fallbacks
 
@@ -214,7 +247,7 @@ runtime answers a type or option it does not offer with `unsupported`.
 | --- | --- | --- | --- |
 | `session.send`: text, images, files, or any of them; steers a running agent or starts the next turn. `files` (`AttachedFile[]`: `{ name, type, text }`, decoded text) is checked by the runtime (at most 10, a name of at most 255 characters, at most 32,000 characters of text across them, else `invalid` with the reason, never trimmed) and goes into the message as `<file>` blocks. A message with only files is valid; the same `files` field is on `chat.start` and `agent.start`. With `attachPdf`, a file to a chat may be a PDF, `{ name, type, data }` with its bytes as base64 (at most 20 MB), or over the hub `{ name, type, sha256, bytes }` naming one sent ahead in `file.put` chunks, which the runtime puts back first (`invalid`, "send it again", when it does not hold it): as a PDF only when `type` is `application/pdf`, and for any other type as the text its bytes decode to (UTF-8, no NUL), refused `invalid` naming the file when they are not text. A text file that will not go whole is sent ahead the same way, under its own type: the runtime reads it before the turn and answers `invalid` with the reason when it will not read, and sends its pages in order while their text fits (a share of the loaded model's context, else the text cap), naming the rest. On `agent.start`, and on any later message to a run the worker built, it is read the same way and held for the run's session as an `@file:` pointer, the message carrying its outline; there a text file is held as a pointer too, sent whole while the message's text fits and past that as its outline (the held text and PDFs at most 20 MB together), and a typed message of 4,000 characters or more is also held as `@file:"pasted text"`, named in one line after it (FILE_ATTACHMENTS.md, "Every attachment to an agent run as a pointer"). To a run a page built, a PDF or text past 32,000 characters is `invalid` with the reason ("this run was built by the page…"), never sent without it. `vision: true` on `session.send` (a chat) and `chat.start` claims the model sees images: sent when the person said yes, or when the model's vision is not reported and the person has not said no (Shane's ruling, 2026-11-15; a LOCAL model reported without image input is never claimed, and a cloud model's vision counts as not reported whatever its kinds list says); without it, images for a model whose vision is not reported and no reader model set are refused `unsupported` with the sentence (FILE_ATTACHMENTS.md). With files, a running agent is not steered directly (a steer carries text only) but through its page or the worker's resume, which frame it. A message takes at most 8 images (`TURN_IMAGES_MAX`) on every command and surface, else `invalid` ("a message takes up to 8 images; remove N"), never cut. Images on a message to a run the worker built go where its first turn's went (to a driver that sees, or as the reader's notes, `routeTurnImages`), on a steer as on its next turn; vision not known and no reader is `unsupported`, before anything is sent | drive | `attachFiles` for `files` | `sessionSend` → `ML_SESSION_REMOTE` / the page's handle registry |
 | `session.cancel` | drive | | `sessionCancel` → `CANCEL_RUN` |
-| `session.continue`: past the step cap, optionally with a `maxSteps` the person chose (a whole number, 1 to `MAX_CONTINUE_STEPS`; anything else is `invalid`, never rounded). Omitted keeps the cap the run was started with. A budget given here STICKS for the run's later turns, and the runtime announces it with an `agent-cap` so every surface counts against the same number. Answers `{ maxSteps }` when one was applied | drive | | `continueRun` |
+| `session.continue`: past the step cap, or after a failure (its Retry). A failure between steps (the model call cut mid-answer or closed before its end marker, the server's error written into the stream, an HTTP error) stored the history the turn reached, so Retry asks the call that failed again from the last finished step and no tool runs twice; a tool's own throw is its result, never a failure. A turn that failed with a step's calls still unanswered (the loop itself threw mid-step) stored nothing: on a first turn Retry is refused, `unavailable` here ("the page this session ran on is not reachable (reloaded, or the extension cannot run there)") and in the sidebar and the HUD the refused turn's line "The page that started this conversation is no longer open in this tab, so this message was not sent."; on a later turn Retry asks again from the end of the turn before, without the failed turn's message. Either form takes an optional `maxSteps` the person chose (a whole number, 1 to `MAX_CONTINUE_STEPS`; anything else is `invalid`, never rounded). Omitted keeps the cap the run was started with. A budget given here STICKS for the run's later turns, and the runtime announces it with an `agent-cap` so every surface counts against the same number. Answers `{ maxSteps }` when one was applied | drive | | `continueRun` |
 | `session.delete` | drive | `persistence` for saved sessions | nothing |
 | `session.rename`: a person's title, trimmed and capped (80); empty returns to a generated one; the row's `title` and `renamed` change by `upsert` | drive | | nothing |
 | `session.model`: switch the model from now on: a chat's next turn, a running agent's next model call (never one under way), a finished run's next turn; answers `{ model, applies: "next-step" \| "next-turn" }`; a model the runtime does not offer or its whitelist excludes is `invalid`; a session whose model belongs to the page running it is `unsupported`; the row's `model` changes by `upsert` at once | drive | `switchModel` | nothing |
@@ -224,6 +257,7 @@ runtime answers a type or option it does not offer with `unsupported`.
 | `sessions.search`: the same rows and paging, matching a query: an archived session by every word its events hold (FTS5), a live one by title, task and page title; `match.snippet` is plain text with the match in «guillemets» | view | | nothing |
 | `session.unarchive`: bring an archived session back into the live store, to be opened, resumed, pinned or deleted like any other; `session.resume` does it first on its own | drive | | nothing |
 | `session.pin`: keep a session whatever the caps and retention say, or stop; the row's `pinned` changes by `upsert`; bounded, `conflict` past it | drive | `persistence` | nothing |
+| `session.pinReply`: pin or unpin one final reply (`agent-result` or `chat-result`) by its event `seq`, `{ session, seq, pinned }`; only a person's surface (a principal of kind `local` or `device`), else `forbidden`; at most 64 per session, `conflict` past it; an archived session is `conflict`; answers `{ pins }` and the row's `pins` changes by `upsert` (PINNED_REPLIES.md). Proposed, not built | drive | `pinReplies` | nothing |
 | `approval.answer`: by the pending step's `seq`, and `ask` for a nested ask inside it (a step's `asks[]`); `persist`, `feedback` | approve | | `approval` → `SET_APPROVAL` → `resolveApproval` |
 | `chat.start` | drive | `chat` | nothing background-hosted |
 | `agent.start`: on a tab, a blank tab, or (reserved) headless | drive | `agent`, `tabs`, `headless` | `startRun` → the page → `START_RUN` |
@@ -235,8 +269,8 @@ runtime answers a type or option it does not offer with `unsupported`.
 | `tab.screenshot`: on demand, size-capped | screen | `screenshots` | `CAPTURE_TAB` |
 | `page.highlight`: a selector, a canvas token, or clear | drive | `highlight` | `__mlHighlight` → `ML_HL_REMOTE` |
 | `side.call`: a utility-model call about a session | drive | `sideCalls` | `FETCH_LLM` with `extend: "utility"` |
-| `policy.files`: add a hiding rule for a session's files (`op: "add"`, `effect` `hide` or `show`, a path or glob `source`, `scope` `session` or `global`), or remove one by `id` (`op: "remove"`; removing a `hide` widens and answers `confirm` until sent with `confirm: true`); POLICIES.md, "Hiding files" | approve | | nothing |
-| `files.list`: one page of one directory under a session's `/files/` (FILE_ATTACHMENTS.md, "The file browser shows the mounts, and its menu sends commands"): `{ path, cursor?, limit?, mount? }` answers `{ entries, next? }`, each entry `{ name, kind: "file" \| "dir", size, mtimeMs, hidden, readonly }` under its SHOWN name ("Names under `/files`"; two entries may share one, so a client keys rows by position). A `path` through a shown name two stored entries share is refused `invalid`, with a reason saying the name is shared, never resolved to the first, as the mount refuses it (rule 4); on-device `realName` is what lifts it. At most 500 entries (`limit` at most 500) and 256 KiB of JSON a page; `next` is an opaque cursor; a well-formed cursor the runtime did not give lists the entries after the name it holds, in the same session and path, nothing else. A directory that changes between pages may repeat or skip an entry, never a snapshot: the client lists again from the start on `files-changed`. The root (`path: ""`) also answers `count: { attached, agent? }`, and a client never presents `attached` alone as the total. A hidden entry is listed with its size from stored metadata; its bytes are never read. `mount` defaults to `files`, and any other is `unsupported`; a path outside the mount, a file's path ("not a directory") or a cursor not of the runtime's form is `invalid`, a path that does not resolve `not-found`. From the person's own clients only: no model tool, `ml.fs` member or page-started message reaches it. An entry also carries `realName`, the stored name, only where it differs from `name`; a hidden entry also carries `hiddenBy`, the id of the rule that decides it (a policy id, or a default's `default:<name>`; for a file under a hidden directory, that directory's rule), and `unhide`, `remove` when that rule is a session `hide` whose source is exactly this entry's stored path and `show` otherwise; and the page then carries `detail: true`. All four are set by the runtime from the command's sender alone, never from a field of the command: only to a sender that is this browser's own pages (`CommandFrom.via` is `this browser`), never to a hub sender, in `files-changed`, in an event or in an export, and absent, never `false`, otherwise. A client offers the hide and show menu only on a page with `detail` (FILE_ATTACHMENTS.md, "The file browser shows the mounts, and its menu sends commands") | view | `listFiles` | nothing |
+| `policy.files`: add a hiding rule for a session's files (`op: "add"`, `effect` `hide` or `show`, a path or glob `source`, `scope` `session` or `global`), or remove one by `id` (`op: "remove"`; removing a `hide` widens and answers `confirm` until sent with `confirm: true`). An add from a sender other than this browser is refused `invalid`, and nothing is stored, when its `source` holds, in any segment, a marker a masked name can be shown with: `[REDACTED` (bare or with a name), `[a GitHub token]`, `[server]`, `[price service]`, `[API key]` or `[model filter]`, whether or not that secret is set, so the answer tells a hub nothing about the configuration; the refusal's text names neither the source nor the marker. This browser's own page may still send one; it is stored and matches no file (a stated limit until remote unhide turns a shown name back into the stored one). A string the runtime never shows (a glob class such as `[0-9]*.csv`, a lowercase `[redacted:x]`) is stored as any source is. A rule stored before this refusal is kept; it matches no file, still lists, and either sender may remove it (ruling 131); POLICIES.md, "Hiding files" | approve | | nothing |
+| `files.list`: one page of one directory under a session's `/files/` (FILE_ATTACHMENTS.md, "The file browser shows the mounts, and its menu sends commands"): `{ path, cursor?, limit?, mount? }` answers `{ entries, next? }`, each entry `{ name, kind: "file" \| "dir", size, mtimeMs, hidden, readonly }` under its SHOWN name ("Names under `/files`"; two entries may share one, so a client keys rows by position). A `path` through a shown name two stored entries share is refused `invalid`, with a reason saying the name is shared, never resolved to the first, as the mount refuses it (rule 4); on-device `realName` is what lifts it. At most 500 entries (`limit` at most 500) and 256 KiB of JSON a page; `next` is an opaque cursor; a well-formed cursor the runtime did not give lists the entries after the name it holds, in the same session and path, nothing else. A directory that changes between pages may repeat or skip an entry, never a snapshot: the client lists again from the start on `files-changed`. The root (`path: ""`) also answers `count: { attached, agent? }`, and a client never presents `attached` alone as the total. A hidden entry is listed with its size from stored metadata; its bytes are never read. `mount` defaults to `files`, and any other is `unsupported`; a path outside the mount, a file's path ("not a directory") or a cursor not of the runtime's form is `invalid`, a path that does not resolve `not-found`. From the person's own clients only: no model tool, `ml.fs` member or page-started message reaches it. An entry also carries `realName`, the stored name, only where it differs from `name`; a hidden entry also carries `hiddenBy`, the id of the rule that decides it (a policy id, or a default's `default:<name>`; for a file under a hidden directory, that directory's rule), and `unhide`, `remove` when that rule is a session `hide` whose source is exactly this entry's stored path and `show` otherwise; and the page then carries `detail: true`. All four are set by the runtime from the command's sender alone, never from a field of the command: only to a sender that is this browser's own pages (`CommandFrom.via` is `this browser`), never to a hub sender, in `files-changed`, in an event or in an export, and absent, never `false`, otherwise. A client offers the hide and show menu only on a page with `detail` (FILE_ATTACHMENTS.md, "The file browser shows the mounts, and its menu sends commands"). On a page of `path: "attached"`, a `dir` entry (a handle folder) that holds exactly one entry, a file, on one page also carries `only`: that file's entry, gated as any entry (to a hub sender its shown `name` alone, never `realName`, `hiddenBy` or `unhide`), never with an `only` of its own. It is read from stored metadata, never bytes. A client draws the pair as ONE row, the file's, with the handle after its name; an entry without `only` (another count, a folder inside, a second page, a refused read, or a runtime that does not set it) is drawn as a folder. Only `files.list` sets it, never a listing code reads (`ml.fs`, Python's mount) | view | `listFiles` | nothing |
 | `file.put`: one chunk of a file sent ahead of the message that names it (a PDF, or a text file that will not go whole, `sentWhole`), over the hub only: `{ runtime, sha256, index, count, bytes }`, the chunk's raw bytes after the JSON and a zero byte in the sealed body. Answers `{ held, complete }`; `complete` once every chunk is in and the bytes hash to `sha256`. At most 4 unanswered (FILE_ATTACHMENTS.md, "Over the hub") | drive | (the hub path; `unsupported` from a runtime that takes none, and the client sends inline) | nothing |
 | `file.have`: which chunks of a file this runtime holds, `{ held, count, complete }`, so a client sends only the rest | drive | (as `file.put`) | nothing |
 | `device.list` | admin | `devices` | nothing |
@@ -253,6 +287,12 @@ It reads UPWARDS — the page ending just before `before`, oldest-first within t
 scrolls a transcript back. `before` and `from` are positions in the SESSION'S OWN HISTORY, 0 being its first event
 ever, and deliberately not the stream cursor: a cursor counts across every session on a runtime and is not kept for
 an event once it is on disk. A client pages by handing back the `from` it was given.
+
+**Over a hub a page is cut by BYTES as well as by count.** The runtime hands the handler its own budget
+(`CommandFrom.resultBytes`, from the hub's limit and the sealed result's overhead; never read from the command), each
+event is fitted as on the live stream (`omitted`, above), and whole events are packed newest first until the next would
+not fit. A page always carries at least one event, so `from` always moves down, and a page of screenshots that would be
+tens of megabytes arrives as several pages. A local caller gets the count alone and whole events.
 
 **Where the first page starts.** A subscription says where its events begin: `backfilled.from` is the history
 position of the contiguous run of events the stream ended with, and each event may carry its own `pos`. A client's
@@ -345,7 +385,10 @@ command because `session.send` would reach a page that no longer holds the sessi
   `persistence` and `tabs` but not `agent` can hold a saved run and cannot continue one, so resuming it is
   `unsupported` — the capability is `agent` or `chat` by the resumed session's kind.
 - **The runtime says what was lost, in the transcript.** `session-resumed` is the first event of the new turn: the
-  page it is resuming on, the page it was on, how long it had been idle, and what did not survive. It is a fact
+  page it is resuming on, the page it was on, how long it had been idle, what did not survive, and, for a run with
+  `python_exec`, what its Python namespace kept (`python`: `kept` with a count of names, `reset` with when, why and
+  which names, or `gone`; absent for a run with no Python and on events older code wrote, never "nothing kept";
+  TABLESS_RUN.md, "As built, part 6"). It is a fact
   about the session rather than something anybody said, so a client draws it as a divider and never as a message.
 - **It is the one SESSION-level event kind**, because a chat and a run resume for the same reasons and lose the
   same things. It never creates a session: a note about a session a client does not hold is not a session.
@@ -357,7 +400,8 @@ command because `session.send` would reach a page that no longer holds the sessi
 
 **Status: built on `agent.start` (2026-11-23, the `[window-ml move-run]` lane, TABLESS_RUN.md §As built, part 2),
 which also built the start form's "No tab". On `session.resume` built 2026-11-28 (TABLESS_RUN.md §As built, part 4),
-with `capabilities.detachedResume`. The shape was read and accepted by the coordinator on #2094.**
+with `capabilities.detachedResume`. Detaching from an open tab (`fromTab`, `capabilities.detachTab`) built 2026-12-01
+(TABLESS_RUN.md §As built, part 5). The shape was read and accepted by the coordinator on #2094.**
 A run can have NO page ([`TABLESS_RUN.md`](TABLESS_RUN.md)): started with none, or left with none when its tab closed.
 It reaches the contract as one additive member of an open enumeration, so nothing here breaks:
 
@@ -370,11 +414,17 @@ It reaches the contract as one additive member of an open enumeration, so nothin
 - **`capabilities.detachedResume`** says it offers it on `session.resume`; absent means no, and a client offers no
   composer-led resume without it. Its own flag because runtimes shipped `detached` before the resume was built and
   answer it `unsupported`.
+- **`fromTab: true`** on a `session.resume` detached target detaches a run from the OPEN tab it is on (TABLESS_RUN.md,
+  §As built, part 5): the tab picker's "No tab" row sends it. Without it, a run on an open tab still answers `conflict`,
+  so a stale row's first send never pulls a run off its tab. **`capabilities.detachTab`** says the runtime honours it; a
+  client draws the row only then. A runtime without it reads the unknown field as a plain detached resume, which answers
+  `conflict` for a run on a tab: the older runtime refuses rather than detaching.
+- **`capabilities.releaseGraceMin`**: minutes a run with no tab is held before its Python names and saved values are let go. `0` means at once. Absent means not reported.
 - **A detached session's rows**: `SessionSummary.page` is absent for one that started with no page, and keeps its
   last `url` and `title`, without `tabId`, for one whose tab closed. `background.noTab` (async's `TaskBackground`)
   says the run is still held with no tab, so a list can mark it alive; it is not a second field for the same fact.
 - **The `session-resumed` divider** for a detached resume has no new page: `page` is absent, the page it was on is
-  `from` as today, and the kernel line (TABLESS_RUN.md, §Resuming with no page) rides in the same event.
+  `from` as today, and the kernel line (`python`, above) rides in the same event, as it does on a resume onto a tab.
 - **A tab later** is `session.resume` with a `tab` target on the same session, as today; the person picked the tab, so
   the runtime asks no approval for it. The model's own way to a page, `navigate`, is not a contract command.
 
@@ -684,4 +734,11 @@ capabilities get protobuf messages with the hub; the event payload moves to prot
 - **The local runtime's id** before the extension has a key, and how the chat page avoids showing the same browser
   twice once it also connects to the hub.
 - **`session.send` for a chat** needs a background-hosted chat, which does not exist yet.
-- **Index size**: whether a snapshot pages once a runtime has thousands of saved sessions.
+- **Index size**: whether a snapshot pages once a runtime has thousands of saved sessions. Today the index holds at most
+  800 rows (300 unsaved, `SessionIndex`'s cap; 500 saved, `STORE_MAX_SESSIONS`, pinned ones among them). Over a hub a
+  snapshot is one frame of about 1,027,072 bytes of rows: a typical row is about 700 bytes, and at 800 rows each is cut
+  to a share of 1,283 bytes. A row's fixed fields can reach 1,546 bytes (two 253-character hosts, 64-character ids,
+  every count at its largest); an index of 800 such rows does not fit after every cut, and its snapshot is dropped and
+  logged (`omitted`, above), as is any snapshot of a runtime past its own caps.
+- **A site's start ask is not shown on the chat page or the phone**, whole or cut to fit a hub (`omitted`, above):
+  SITE_ACCESS_SLICE3.md, Q7. Whether a phone should say that a start request waits on the computer is open.

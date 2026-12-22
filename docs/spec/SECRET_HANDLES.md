@@ -24,7 +24,7 @@ characters, matched as written and in its JSON, percent, base64 and shell forms)
 | A session row leaving the worker (lists, search, the hub, the HUD) | `[REDACTED:<NAME>]` | built (ruling 61) |
 | Bytes read from `/files` (`ml.fs`, Python's mount) | an occurrence of a registered value reads as its session fake, every other byte of a match as `*`, so sizes and offsets hold; a fake or marker written back to its own file is restored | built (#2205, rulings 100 and 101) |
 | A file's NAME under `/files` that holds a registered value | the listing shows it with its registered values masked, as the file block of the turn does, and a shown name opens its file | built (#2166) |
-| A GitHub token, registered or not | `[a GitHub token]`, by its shape | built, the one pattern there is |
+| A GitHub token, registered or not | `[a GitHub token]`, by its shape, in what crosses the scrub (`scrubAll`, a tool result and an error bound for the model or a page, the stored render the sidebar and both exports draw), an `ml.sh.read` range that cuts it included, and in a file's name under `/files` (`maskName`); a file's bytes read from `/files` show it as `*`, and a live output's view (`forLive`) shows it until the step settles. Not in what the person or a page sends (the turn, its files' text, the page context, a page's own model request) until ruling 39's detector: "Known limits" below | built for those paths, the one pattern there is |
 | Any other unregistered key shape (`sk-`, `AKIA`, a JWT, a PEM block, URL userinfo) | the value | not built (scrub PR 2; ruling 39's detector for the person's input) |
 | A value in a password field of a page | the value | ruled (30), not built |
 | A value of a hidden file that a program the person allowed prints | the value, unless it is registered | open design ("Open questions", below) |
@@ -41,7 +41,7 @@ differs by platform. A call run `host-plain` is bound by nothing.
 | Credential directories (`.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.password-store`, Keychains, `.config/gh`, `.config/gcloud`) | not a default of the browser copy | unreadable at any depth | masked under `$HOME` only |
 | `*.pem`, `id_*` and other secret-looking names inside a root | readable | READABLE; `rg pattern .` reads `root/key.pem` | the same |
 | A path a `hide` policy matches | held like a dotenv file; built (#2088) | read and write denied, by a rule after the template allow; built (window-ml-host#58, released in 0.11.0, and #2155) | resolved against the tree when the call starts and each match masked, so a file made later is readable to that call; past 256 matches the spawn fails; built, as for macOS |
-| A path a `show` policy matches | released, readable and writable | released by an allow after the denies, never over a credential directory; built, as above, except a linked template. A DEFECT at host main 4e900a9d (the move-run lane's finding, 2026-11-29, checked by the coordinator): with `.env` a symlink or hardlink to `.env.example`, `show .env.example` releases the template, which POLICIES.md, "Hiding files", refuses. The repair, a window-ml-host PR not yet open: such a `show` is not applied and is reported in `unappliedShows`, and the call still runs | not masked; built, as above, except a linked template, the same DEFECT, and here a read through `.env` reaches the unmasked template |
+| A path a `show` policy matches | released, readable and writable | released by an allow after the denies, never over a credential directory; built, as above. A linked template (`.env` a symlink or hardlink to `.env.example`) was a DEFECT at host main 4e900a9d (the move-run lane's finding, 2026-11-29, checked by the coordinator): `show .env.example` released the template, which POLICIES.md, "Hiding files", refuses. Repaired on window-ml-host's main by its #63 (193ff160, 2026-12-01), released in 0.12.0: such a `show` is not applied unless every name reaching that file is shown, it is reported in `unappliedShows`, and the call still runs | not masked; built, as above. A linked template had the same DEFECT, here a read through `.env` reaching the unmasked template; repaired by the same #63. On Linux a call can rename or remove a held-name link in a writable root; the template stays held while the host's record of it lasts (window-ml-host#80, released in 0.13.1; docs/SANDBOX.md there). On Linux a `show` under a hidden directory is not released: the directory is masked whole, so the shown file reads only on macOS. |
 | A held path NAMED in a call's marked path argument | not applicable | the call asks; approved, that path's READ is re-allowed for that call, and nothing else | the call asks; approved, the path is readable. Two DEFECTS at host 0.10.0 (the files-host lane's reading of `src/sandbox.rs`, 2026-11-24; the second checked by the coordinator): a named file at a root's top is also WRITABLE, and a named file under a credential directory unmasks the WHOLE directory for that call (`~/.ssh/id_ed25519.pub` named, the private key readable). Both are repaired on window-ml-host's main by its #59 (50430e62, 2026-11-24): a named secret opens only itself, for reading only. Released in 0.11.0 |
 
 - **A hidden file's NAME is listed everywhere, and its content nowhere.** That is Shane's position (2026-11-24): the
@@ -225,11 +225,15 @@ on real captured output in its PR.
     the worker-hosted loop;
   - a page-started model request, where it leaves the worker for the backend
     ([`background.ts`](../../src/background.ts), `FETCH_LLM` and the stream port, keyed on the sender, never on anything
-    the page says): no registered value leaves the worker to a model backend in a page-started request. Every message
-    role is scrubbed, the user's included (the page composed all of them), with a bare `[REDACTED]`, no name and no
+    the page says): no registered value leaves the worker to a model backend in a page-started request. Every string
+    and every key of the request is scrubbed, image bytes excepted: every message in every role, the user's included, a
+    call's id, name and arguments, a tool result's `tool_call_id`, the model, the tools and their parameters, the
+    schema and the server tool ids (the page composed all of them). Each takes a bare `[REDACTED]`, no name and no
     count line, so a registered name never reaches the model a page drives, and nothing is reported back to the page: no
-    count, no flag, no difference in an answer. This covers the page-hosted loop
-    ([`ml-agent-run.ts`](../../src/ml/ml-agent-run.ts)), whose scrub cannot run in the page (threat 4); a page-reachable
+    count, no flag, no difference in an answer. A name scrubbed there, a tool's or a model's, comes back to the asker as
+    the marker. Two keys of one object that scrub to one text leave the later one. The known field names of the
+    request, a message and a call, and `extend`, are kept as they are; an unknown key at those levels does not reach
+    the wire. This covers the page-hosted loop ([`ml-agent-run.ts`](../../src/ml/ml-agent-run.ts)), whose scrub cannot run in the page (threat 4); a page-reachable
     scrub message would be an oracle and does not exist (the coordinator's call, 2026-11-17, under ruling 18's order);
   - the lines the loop appends after that hook (the `@tool:` line, the cut line, the budget line);
   - an `ml.sh` output's head and every `ml.sh.read` range, where they cross from the worker into the script
@@ -252,6 +256,11 @@ on real captured output in its PR.
   - what the run keeps beside a tool result (`forStored`, the loop's `scrubStored`): the tool's Out render, which the
     sidebar and both exports draw, and so a pointer's fuller capture, which a later `@tool:` read hands a script or the
     model. Every string in it is scrubbed as the result is, without the count line; image data is not scanned;
+  - the tool's In render, each place it is emitted: the in-flight step's (`preIn`), the approval card's and the settled
+    step's. A page-side render copies page text into it (an element's accessible name or text as an action's `target`,
+    an `elements` In's `items[].text`), and a fetch's redirected URL, a new tab's address, a setting card and a package
+    card are written there too. The whole descriptor crosses `forStored`, failing closed to none. A step stored before
+    this: "Sessions stored before this", below;
   - a nested ask as the step's event keeps it ([`sw-asks.ts`](../../src/sw/sw-asks.ts), `forStored` through
     `AskRun.keep`, ruled 2026-11-19): its facts, why it asks, the person's note and the call's outcome, each failing
     closed to withheld. The session server and so the chat page, the phone and a backfill, the store, the DevTools
@@ -267,11 +276,95 @@ on real captured output in its PR.
 - **The host does not scrub.** A process's held output stays its raw bytes, so a registered value can pass between
   the stages of a pipe on the host (an OS pipe, which never crosses into the worker); it is scrubbed before any script
   or model reads it. `done`'s `sha256` and `size` are over the raw bytes. A scrubbed read says so: a text range comes
-  back with its matches replaced, a binary range as scrubbed bytes with `scrubbed: <n>`, and either may be shorter or
-  longer than `length`.
-- **A cut never lets a prefix through.** A read range is fetched with a margin of the longest registered form on each
-  side and scrubbed whole, and a match that overlaps the range is replaced where it overlaps. A head whose last bytes
-  are the start of a registered form is cut before them, and its `complete` is false.
+  back with its matches replaced, a binary range as scrubbed bytes with `scrubbed: <n>` (registered matches and GitHub
+  tokens alike), and either may be shorter or longer than `length`.
+- **A cut never lets a prefix through.** A read range is fetched with a margin of the longest registered form or config
+  field's form, and never less than the longest GitHub token (266 characters), on each side and scrubbed whole, and a
+  match that overlaps the range is replaced where it overlaps: a registered form, a config field's form, or a GitHub
+  token matched by its shape. For the token the margin is exact: a character is masked when a match starting in the 265
+  characters before it reaches it, and the 39 after it decide whether one does (a `gh?_` prefix starting at it and its
+  body's least, 4 + 36 − 1; `github_pat_` needs 32; 38 leave a match undecided, a row shows both), so a scan that sees
+  266 on each side masks every character of the range as the one pass does, wherever it starts
+  (`tests/secret-registry.test.mjs`, "githubTokenSpans is the union…", checks it from every seventh start of 153 texts).
+  The margin's bound: a registered form is at most 4,608 characters (a 512-character value percent-encoded, 9 for each
+  character of three UTF-8 bytes); a config field has no length bound, so a read whose margin would leave under 4,096
+  bytes of the host's 512 KiB cap is refused, closed (`SH_READ_MIN`), naming no part of the value, which takes a config
+  value of about 29,000 characters. A cut ml.sh head is cut on its RAW text (`heldCut`): before a suffix that begins a
+  registered form, a config field's form or a GitHub token (any part of its prefix, or the prefix and a body short of
+  the shape's least), before a GitHub token that reaches its end (its body may go on), and before any hit of any shape
+  the cut would split. Its `complete` is false. A cut head also stops before a character the cut split. Its note, `…
+  [first <N> of <size> bytes]`, gives N as the raw offset where the head's text ends, so an `ml.sh.read` from N returns
+  what was held with the rest, and the head and one read from N to the end, joined, read as the whole output scrubbed in
+  one pass. That equality was stated once before and was false, so it rests on rows, not on the argument: a property row
+  over 80 seeded outputs cut at the head (`tests/secret-scrub-crossings.test.mjs`), mixing registered values that
+  overlap one another and the tokens, the config's API key and its fronts, tokens with fresh 36-to-55-character bodies,
+  `github_pat_` tokens whose bodies hold other prefixes, reviews-1's nested probe with its lengths drawn, `gh`, `]` and
+  one-to-four-byte characters at the cut, with no seed shape excluded, and every other seed cut 300 to 420 characters
+  into its tail so the read's window starts among the tokens; it fails with the token's hold, the config's hold or the
+  config forms in the read's scan removed, and with the token matched by a scan from the left; a row for a cut inside
+  the config's API key, at five depths; and a row that a head is never cut strictly inside any token match of the whole
+  text, at every cut of 41 texts with nested prefixes. The hold has no bound but the head itself: the cut moves back
+  past every hit it would split, so an output that is one merged span from its first byte (a registered `abababab` in
+  `ab` printed 40,000 times) holds the whole head, N is 0, the head is empty, and reads from 0 make progress by raw
+  bytes. Two reads that meet inside a hit each write its marker.
+- **One scan of the raw text.** Every hit of every shape is found on the text as the tool wrote it, never on another
+  shape's output: each registered form at every place it occurs, each config field's form, and the GitHub token by its
+  shape. No character inside any hit reaches the result. Hits that overlap merge into one span, which writes the marker
+  of each hit no other hit in it covers (of hits with one span, the token's, then a config field's, then a registered
+  form's), each marker once, in span order: a registered value whose last characters are a token's `gh` reads
+  `[REDACTED:<NAME>][a GitHub token]`. `forModel`, the page's, the stored and the composed scrubs (`scrubAll`) and an
+  `ml.sh.read` range (`scrubRange`, which scans the config fields' forms too and writes the markers of a merged span's
+  hits that overlap the range) apply it. The config fields' forms `scrubRange` scans are read in the worker
+  (`configSecrets` in `shRead`, `src/sw/sw-shell-call.ts`); no config value or form crosses to the process host, which
+  is sent only the read's pointer, offset and length, or to a page. `scrubRegistry` applies it to the registry alone,
+  and a file's name under `/files` (`maskName`) to the forms and the token. A config field's case-insensitive form is
+  compared as the `gi` regular expression of the old scrub compared it, one code unit for one, so every offset holds
+  (`foldCase`, ECMA-262's Canonicalize for a pattern with no `u` flag: a code unit's upper case, kept as it is when that
+  is not one code unit or would map a non-ASCII character to ASCII; `ς`, `σ` and `Σ` match one another, `İ` and the
+  Kelvin sign only themselves, and an astral letter only in its own case). A row enumerates it: every BMP code unit,
+  each as a `gi` regular expression with no `u` flag built as the old scrub built it, run over all 65,536 and compared
+  with the fold (`tests/secret-registry.test.mjs`, "foldCase: two code units fold equal exactly when one…"). Lowering
+  the whole text with `toLowerCase` made `İ` two code units and moved every later hit. Before this, tokens and config
+  fields were replaced first and the registry read that output, so a value whose end was a token's front showed its
+  front, and two registered values that overlapped showed the second's remainder; and a read's range scan matched no
+  config field, so a token whose body ended in a config form's first characters left the rest of the form to a later
+  scrub that no longer saw it whole. Its cost, measured on 1 MiB with 20 registered values (80 forms) and 13 config
+  forms, in one run on 2026-12-03 with the token matched at every offset: 9.9 ms for the scan against 10.4 ms for the
+  sequence it replaces, and 5.4 ms against 5.8 ms for a 512 KiB range. The token's match is linear; its worst text found
+  is a MiB of `g`, every character a prefix to try, at 18.8 ms. Text stored before the one scan keeps what the old scrub
+  left (the upgrade). A resumed history's tool results and the model's replies go through `forModel` again
+  (`forModelHistory`), so a token the old word boundary let through is marked on the way to the model. The stored
+  session is not rewritten, a stored render is not scrubbed again on read, and a session row (`session-row-scrub`,
+  `scrubRegistry`) never matched tokens.
+- **A result read from the page is matched with whitespace ignored.** A registered form whose whitespace-free core is
+  at least 8 characters (`REGISTRY_MIN_VALUE`) is matched in such a result with whitespace (JS `\s`) ignored, and the
+  span from its first matched character to its last is one marker; whitespace outside the span is kept. Such a result is
+  one of a builtin of realm `page` or a site's own tool sent to a tab (`pageRealm`, `src/tools/tool-registry.ts`): the
+  step hook's `forModel` and `forPerson` and the page-answer clip (`cutSnapshot`, which then reads the whole answer)
+  take it, and so does every string and key of a request `forBackendFromPage` scrubs where it leaves the worker for
+  the backend: a page-started model request, which the page composed, and an extension frame's `extend: "utility"`
+  request, which leaves through the same scrub point and takes the same match. A call's arguments there are matched on
+  their decoded strings: an object argument's keys and string values, and those of a string argument that parses as
+  JSON, take the match on the decoded text and are written back as valid JSON; a string argument that does not parse
+  is matched as text. Every other text, a form whose core is under 8 characters and the config fields' forms keep the
+  exact match.
+- **The GitHub token's shape** (`GITHUB_TOKEN_SHAPES` in `src/secret-scrub.ts`, the one source for the match and the cut
+  head's hold) has no word boundary on either side: a letter, digit or `_` glued before `gh` or after the body, or a
+  registered value replaced there, no longer lets a token through. A match is a prefix and its body's run, up to 255
+  characters, starting at ANY offset, and what is masked is the union of every match (`githubTokenSpans`; touching
+  matches join, and each joined run reads as one `[a GitHub token]`). A scan from the left, resuming after each match,
+  depended on where it started: a `github_pat_` body takes `_`, so it may hold another `github_pat_` or `ghp_`, and a
+  read whose window started inside the first token matched the nested one and passed over a `ghp_` prefix, whose body
+  then showed (reviews-1's probe on #2249, 77 characters); two `gh?_` tokens glued read as one body up to the second's
+  `_`, and the one pass itself showed the second's body. The union depends only on the text within the margin of each
+  character (above), so the one pass, a cut head and any read mask the same characters. Its price, measured on
+  2026-12-03: on 309 MB of package text (16,180 files) nothing matches, as before; on random base64url, the common text
+  with `_` and long runs of letters and digits, 0.12 times a MB (8 in 67 MB; the expected rate is 0.095, from 1/64² for
+  `gh`, 5/64 and 1/64 for `[pousr]_`, and (62/64)³⁶ for the body), the same matches and characters a scan from the left
+  finds there, each a 40 to 266 character stretch of the blob read as `[a GitHub token]`. The union adds characters only
+  where a second prefix starts within a match's reach. A run of body characters longer than 255 after one prefix reads
+  as the marker and then the rest of the run. The `/files` mask uses the same match at the same price: a file's bytes
+  read from `/files` (`maskSecretBytes`) and its name (`maskName`).
 - **The registry**, by name and value, is `ml_secret_registry` in `chrome.storage.local` (never sync), declared in the
   state registry beside its store. It is class secret under [`MODEL_SETTINGS.md`](MODEL_SETTINGS.md) ("Not settings,
   never writable"): never in `GET_CONFIG`, `ml.settings()` or an answer to any page-reachable message, never written by
@@ -290,17 +383,23 @@ on real captured output in its PR.
   store reports while the first read is in flight wins over that read.
 - **The forms matched** for each value: as written, JSON-escaped, percent-encoded, base64 (standard and URL-safe, at
   each of the three byte alignments a value can take inside a longer base64 run) and shell-escaped (single-quoted with
-  `'\''`, and backslash-escaped).
+  `'\''`, and backslash-escaped). A registered value's forms include the one with each double quote doubled.
 - **The output says it was touched.** Each match becomes `[REDACTED:<NAME>]`, and the tool result ends with one line,
   `1 secret redacted (PLUG_PASSWORD)`, names and a count, never a value. What the run stores and exports is what the
   model saw, so the sidebar (its live output included), the run log and both exports never hold a registered value
   that arrived after it was registered.
-- **Known limits**: images; what the person or a page sends is scrubbed by registered value only (ruling 39, PR 1: the
+- **Known limits**: `forLive` applies the registered forms only, so a GitHub token that is not registered shows in a
+  live output's stream until the step settles (the settled step, what is stored and what the model reads carry
+  `[a GitHub token]`); ruling 39's shape detector is where that is repaired; images; what the person or a page sends
+  is scrubbed by registered value only (ruling 39, PR 1: the
   turn's words, a right-clicked element, its files' text and the page context a run starts with, behind
   `scrubPersonInput`), so a token in it that is neither registered nor the extension's own key reaches the model until
   the shape detector (ruling 39, PR 3); a value that was transformed or only partly echoed (threat 2); a value
-  registered after a session stored it (re-scrubbing stored sessions is a later slice); anything a pattern does not know
-  until PR 2 (the one pattern applied today is the GitHub token's shape, `GITHUB_TOKEN` in `src/secret-scrub.ts`); a
+  registered after a session stored it (re-scrubbing stored sessions is a later slice); a GitHub token's body in a
+  session stored before the one scan, where a registered value ending in the token's first letters was glued to it
+  (`Secret-77gh` before `ghp_…`): the old scrub stored `[REDACTED:<NAME>]p_<body>`, which no shape matches any more, so
+  a resume sends the body to the model; deleting the session clears it; anything a pattern does not know until PR 2 (the
+  one pattern applied today is the GitHub token's shape, `githubTokenSpans` in `src/secret-scrub.ts`); a
   script or model that already holds a guess can confirm it, by echoing the guess and seeing the marker, and attempts
   are unbounded, so any value the model can enumerate (a dictionary word, a default credential, a name plus a year, a
   known-format token) is recoverable in a single call: the 8-character floor is a dictionary bound, not a length bound
@@ -312,7 +411,8 @@ on real captured output in its PR.
   which one; a registered value at rest in the value store behind a pointer (a `fetch_url` page's whole text, a stored
   table) until PR 2 scrubs it where it is written: every model-bound read of it (a `@tool:` read, a pipe's head, range
   or grep, the output of a script that called `ml.dereference`) crosses the scrub, so what remains is the value at rest
-  and an approved script that reads it and transforms it before printing; a registered value inside an answer's `data`
+  (code reads it faked since ruling 133, so what a script transforms before printing is the fake: "What the worker
+  serves to code is faked (ruling 133)" below); a registered value inside an answer's `data`
   to a page (anything not under an error key) is not scrubbed, since the data is the handler's answer and only the error
   text is the worker's own; `GET_CONFIG`'s answer to a page is not run through the registry, by design, since what keeps
   a secret out of it is `publicConfig`'s fixed key list (`redteam-lifetimes-config.test.mjs`,
@@ -365,6 +465,14 @@ followed, the inner scrub's cuts ride up with it and draw pills like the hook's 
   task's stored row keeps them; a row stored before them has none). An `ml.sh` task's outcome passes its streams
   through `JSON.stringify`, and the cuts follow through the escaping (a placeholder has no character it escapes). A
   stream clipped through a placeholder drops that cut, as does a head whose held tail reaches into one.
+- an `exec` in a run with no tab, which runs in the JS sandbox (`noTabExec`): the cell's value, its error and each log
+  line are scrubbed whole before the result is put together and clipped, and `formatReadonlyExec`, which places each
+  part and cuts it, moves each cut to where its part lands; a cut whose marker the model's clip does not keep whole is
+  dropped. The hook's scrub usually changes nothing after that, so what `noTabExec`'s scrub changed rides to the hook
+  on the result (`scrubbed`: the names, and the `key`, built from parts that crossed `forPerson` whole, before the
+  clip, so a value the clip splits leaves no prefix there). The hook writes the call's one `tool/scrubbed` record from
+  it and from its own scrub, which still cuts a value spanning two parts (two log lines), its names merged. This covers
+  `noTabExec` alone: an `exec` on a tab is not scrubbed before the hook, which cuts and records it as any tool.
 
 They ride as `redactions` on the tool's result (`ToolResult`, `TaskAnswer`, copied by `envelopeFrom`), taken only off an
 envelope the worker made itself, as `textValue` is. The loop's hook carries them through its own scrub (`carryCuts`):
@@ -395,11 +503,11 @@ line for what was cut inside. `strippedInside` reaches the chat page, the phone 
 - the JSON export carries the counts;
 - a step stored before it has none.
 
-Still without a pill: the stored Out render and `ml.sh` spans (`forStored`, each string scrubbed apart), the live stream
-(`forLive`, which scrubs after the stream's clip and holds a tail; the settled step draws the pill), session rows
-(`forRow`), the run log (`forPerson`), `ml.current.tasks`' tail column, the mount's stand-ins (rulings 100/101: a match
-that is an occurrence reads as its name's `RDCT…` fake, and one that is not, a form under 8 bytes, a GitHub token or a
-partial overlap, reads `*`; neither carries a marker, so neither draws a pill), and the config's `[API key]`
+Still without a pill: the stored In and Out renders and `ml.sh` spans (`forStored`, each string scrubbed apart), the
+live stream (`forLive`, which scrubs after the stream's clip and holds a tail; the settled step draws the pill), session
+rows (`forRow`), the run log (`forPerson`), `ml.current.tasks`' tail column, the mount's stand-ins (rulings 100/101: a
+match that is an occurrence reads as its name's `RDCT…` fake, and one that is not, a form under 8 bytes, a GitHub token
+or a partial overlap, reads `*`; neither carries a marker, so neither draws a pill), and the config's `[API key]`
 placeholders (not registered secrets).
 
 ## Open questions
@@ -417,7 +525,7 @@ placeholders (not registered secrets).
   each of which the ruled section answers or states as a limit. The sandbox keeps a hidden file (a dotenv file, a
   credential file, and a path a `hide` policy
   holds once the host applies those entries) unreadable, but a program the person runs can still load it and print
-  a value, and the registry scrub ([#1948](https://github.com/parawanderer/window-ml/pull/1948)) catches only values
+  a value, and the registry scrub ([#1948](https://github.com/wanderdev0/window-ml/pull/1948)) catches only values
   the person registered. The idea: the host parses a hidden file when the call is spawned and sends its STRING LEAVES
   to the worker, which adds them to the session's registry, so an echoed value is scrubbed like a registered one. What
   it would take, and what stands against it:
@@ -459,7 +567,7 @@ placeholders (not registered secrets).
 
 ## Amendments after the scrub (2026-11-18)
 
-Four rulings of Shane's that build on the registry scrub ([#1948](https://github.com/parawanderer/window-ml/pull/1948),
+Four rulings of Shane's that build on the registry scrub ([#1948](https://github.com/wanderdev0/window-ml/pull/1948),
 "The scrub as built"). The coordinator's calls under each are marked as such and were surfaced to Shane. Of this
 section, ruling 39's scrub by registered value and ruling 61 are built; the rest is not (the list under the table at
 the top). Ruling 30's value scrub lands after scrub PR 2, its channel mask with handles; ruling 32 lands before
@@ -652,7 +760,7 @@ calls, each surfaced to Shane:
 reason is the accident: a token pasted with the text around it, a selection that held one, an attached file with a
 key in it. This lifts the known limit "the person's own turn and the page context the run is started with" of "The
 scrub as built" once it is built. The calls below are the coordinator's (plan PR
-[#1966](https://github.com/parawanderer/window-ml/pull/1966)), each surfaced to Shane and theirs to override; the ones
+[#1966](https://github.com/wanderdev0/window-ml/pull/1966)), each surfaced to Shane and theirs to override; the ones
 marked "recommended" are this spec's, still open.
 
 **Two detectors.**
@@ -741,6 +849,13 @@ held as `@file:"pasted text"` is the person's message and stays one row, scrubbe
 **Sessions stored before this.** A session stored before this lands holds the person's turns unscrubbed. Such a turn
 is scrubbed when it crosses to the model on a resume (`forModelHistory`), with every exemption absent, and is not
 rewritten at rest; re-scrubbing stored sessions is the later slice "The scrub as built" names.
+
+A step stored before its In render crossed the stored scrub keeps that In as the page drew it: an action's `target` (a
+selector's element and `@focus`), an `elements` In's `items[].text`, a fetch's redirected `target`, a new tab's address,
+a setting card and a package card can hold a registered value. The model never read it (a `@tool:<id>:in` read is the
+call's arguments), but three surfaces still show it: the sidebar, the JSON export and the Markdown/PDF export. What the
+person can do today: delete the session, or rotate the value. The later re-scrub of stored sessions covers the store,
+the view and both exports together.
 
 **What the model reads.** The placeholder in place, and one line after the turn in the wording tool results use
 (`redactedNote`), with names or kinds and a count, so the model does not think the person typed a placeholder.
@@ -1605,6 +1720,9 @@ variable outside SHELL.md's FREE list does not get the `show`: it asks. SHELL.md
   read fails.
 - A hard link to a masked file under another name reads the real values (the red team's shape D on window-ml-host#59),
   as before this ruling.
+- A hard link that already existed, under a name no rule holds, to a dotenv file the default holds reads the file when
+  the link or the file is below a root's top, on both platforms; at a root's top such a link is held with the file
+  (window-ml-host's docs/SANDBOX.md). A call cannot make one.
 - A secret outside a masked file (a container's environment, an application's database) is covered only when its value
   is also in a masked file under the call's roots, or registered.
 - A value's length is shown.
@@ -1670,3 +1788,345 @@ the pin. None is scheduled; the red team gets this section as its target before 
 
 The red team's properties are rows 5 and 8, that a page-started caller reaches none of it, and that no reader of a
 masked file exists outside the list in row 2.
+
+### What the worker serves to code is faked (ruling 133)
+
+**The ruling** (Shane, 2026-11-29, in the coordinator's session). What the worker serves to code reaches it with each
+registered value replaced by its same-length fake (ruling 101's `RDCT…`, per name), before code sees it. Code is every
+script the worker answers: a Python cell, an approved `exec` in an isolated world or the page's main world, and a
+survey. The scrub matches a value, not a value changed: a cell that printed a value reversed, split or encoded put it in
+the model's tool result unmarked (redteam-e4's probe table, every row). Now code never holds the value, so anything it
+transforms is the fake. BUILT.
+
+**A read of the live page stays raw.** Model-written `exec` reading the page sees the page's own text, unfaked, and a
+page-built run's page still holds the real rows it hoisted. The worker serves neither, so neither is covered.
+
+**A page-hosted run's pointers are not faked** (ruled (b), coordinator, 2026-12-01). A run whose loop lives in the page
+(`window.ml.agent`, `ml-agent-run.ts`) keeps its pointers in the page, holding what the page was answered: a `fetch_url`
+answer's `data` to a page is not scrubbed (the scrub's known limits above). So code that run executes in the page's main
+world reads them unfaked. The same read in a run the worker hosts is faked ("Where the mask sits", 4). e4's row 1h pins
+both.
+
+**The inputs.** All of these are faked:
+- `ml.table` of a page table, of a URL in the run's fetch cache, of a stored whole (`@tool:` past the preview), or of a
+  Google Sheet.
+- `ml.dereference` of any pointer, a stored whole text included.
+- A stored table's columns, and a page's hoisted tables.
+- Every string a read-only member answers (`ml.ps`, `ml.info`, `ml.models`, `ml.config`, `ml.settings`,
+  `ml.capabilities`, `ml.serverTools`, `ml.getModel`, a cached `ml.fetch`). Here the configured server URL counts as a
+  form of the config field `window-ml-server`.
+
+Files under `/files`, `@file:` and `ml.fs` were already faked by rulings 101 and 132, with the same fake.
+
+**The fake.** `sessionFakeForms(key)` (`sw-fake-key.ts`) gives the forms with their fakes, and `secret-fake.ts` applies
+them. An occurrence becomes its form's fake, and any other match becomes `*`. Byte length and valid UTF-8 are kept. One
+value gives one fake throughout a session.
+
+The key is the run's session. A wire client with no run (a cell a page started) uses `page:<wire client handle>`
+(`fakeKeyOf`, `ml-wire-serve.ts`), and a page-hosted run's column read uses `page:<tab id>`. No session key can equal
+either, so their fakes are their own.
+
+The value store keeps the real bytes. The fake is made where a value is served, so a read past the preview (row 250,000
+of 300,000) is faked like the preview.
+
+Three helpers apply it. `fakeStrings` fakes many strings in one call. `fakeValue` fakes a value's strings, an object's
+keys included, and its bytes value by value; with `wire`, it reads ML_WIRE form (`{ $bytes }`, the `{ "$": … }` wrap).
+`fakeToken` fakes a pointer's value (`worker-readonly-ml.ts`), all but its image, which is pixels.
+
+**Who is served, and through what.**
+
+| Code | Reaches values through |
+| --- | --- |
+| a Python cell: a worker-built run's `python_exec`, a page's `ml.pythonExec` (a page script, or a page-built run's tool), the Python bench | the wire (`onMlCall` → `serveWireCall` → `answerOf`), and the offscreen document's read of a stored table |
+| a survey (the read-only dialect in the worker) | `workerReadonlyMl`: its members, `dereference` through `derefWhole`, a stored table's columns through `columnsFor` |
+| an approved `exec` in an isolated world | `iso-channel.ts`: `deref` (`wholeDerefFor`, `derefWhole`), `columns` (`readStoredColumns`), `settings`, `sh`, `fs` |
+| an approved `exec` in the page's main world | its pre-reads (`preReadsFor` with `whole` false: the resolver's preview) and `VALUE_COLUMNS` (`readStoredColumns`); the page's own `window.ml`, which is not faked (a stated limit, Known limits below) |
+
+**Where the mask sits.** Each value is faked where it leaves the worker's hands, and the wire's answer is a catch-all
+behind those places.
+
+1. *`workerReadonlyMl`'s members* (`fakedMember`). Each answer is faked synchronously for a member that answers
+   synchronously (`_fetchCached`): `getModel`, `config`, `models`, `capabilities`, `serverTools`, `ps`, `info`,
+   `_fetchCached`, `settings`. The forms are read once before the members are built. A survey and the wire share this
+   host, and an isolated exec's `settings` is faked the same way. The pure members (`pipe`, `jsonPath`, `schema`,
+   `range`) answer only from the code's own arguments.
+2. *`derefWhole`*. It fakes every read before any pipe runs: a stored whole text, an in-memory pointer, a table's
+   preview and meta, an attached file. The run's resolver takes a `mask` (`tokenSink`'s fourth argument), which it
+   applies to the pointer's value before `derefPipe` reads it. So a `grep` for the value finds no line, a pipe cannot be
+   used to test the value one character at a time, and `lines a-b` counts over the text code reads. The model's
+   dereference tool passes no mask, and its read is unchanged. A survey, the wire and an isolated exec read through
+   `derefWhole`.
+3. *`readStoredColumns`* (`sw-values.ts`). It takes the forms as a required argument, and each of its three callers
+   passes its run's: a survey's `columnsFor`, an isolated exec's `columns`, and `VALUE_COLUMNS`. The decode stays cached
+   as stored, and the cells are faked on each read. The column names are the caller's own, so they are not faked.
+4. *`preReadsFor`'s main-world branch* (`sw-run-host.ts`). The resolver's preview is faked as `derefWhole`'s read is.
+5. *The wire's answer* (`ml-wire-serve.ts` `answerOf`, through `ctx.fake`, `sw-ml-wire.ts` `wireFake`). This covers the
+   first answer and the one after an `ask`: every string in the value in wire form, values and object keys alike, and a
+   pointer answer's label.
+   - This is what fakes the `table` member's rows and HTML: a page table, the fetch cache, a Sheet, a pointer's rows, a
+     page's hoisted rows. It also fakes any member added later without being listed.
+   - A value that 1 or 2 already faked passes unchanged. A fake can match a form only if the person registered the fake
+     itself, and it is then faked again, which reveals nothing.
+   - A stored table's key crosses as it is and is read in 6.
+6. *The offscreen document's table read* (`table-answer.ts`, `tableAnswerBytes`, the `value` branch, through
+   `table-fake.ts` `fakeStoredTable`). The forms come from `FILES_SECRET_FORMS` under the client's key. The store keeps
+   what the server sent: delimited text, Arrow (file or stream) or Parquet.
+   - *Delimited text* is faked in place with `fakeSecretBytes`.
+   - *Arrow* is faked in place. apache-arrow's IPC reader hands out views onto the bytes it was given, and every fake
+     has its value's byte length (a fake is drawn at the form's UTF-8 length, and a match that is not an occurrence
+     becomes as many `*` bytes), so each value is overwritten where it lies and no offset moves. A match never spans two
+     cells: text values are joined by NUL with no form holding NUL, and bytes are faked value by value, so a value split
+     across two adjacent cells is not faked in either, which is the stated limit below, and no cell is changed by a
+     match in its neighbour. Every column is decided by its Arrow TYPE (`table-fake.ts` `ARROW`), each type in exactly
+     one list:
+     - searched as text, joined, in place: Utf8, LargeUtf8;
+     - searched as bytes, value by value, in place: Binary, LargeBinary, FixedSizeBinary;
+     - searched, and a value in one refuses the read: Utf8View, BinaryView (their short values sit inside the views);
+     - visited through their children, so each of the types above nested under them is handled as it is at the top:
+       List, LargeList, FixedSizeList, Struct, Map, Union, and a Dictionary through its dictionary;
+     - not searched: Null, Int, Float, Bool, Decimal, Date, Time, Timestamp, Interval, Duration (a stated limit, below);
+     - any other type (run-end-encoded, a type added later) refuses the read.
+     Nothing is decoded into rows or encoded again.
+   - *Parquet* is handed over as it is when no string or binary cell holds a registered value: its string and binary
+     columns are decoded with `hyparquet` and checked. When a cell does hold one, the whole table is decoded, faked, and
+     handed to the cell as an Arrow IPC stream built from the decoded columns. The cell gets a table either way, never
+     the file, so the change of carrier is not seen. The stream is built from typed arrays (`makeData`), because
+     apache-arrow's builders compile code with `new Function`, which the extension's CSP forbids.
+   - Faking inside the cell's interpreter is not an option: an approved cell runs any Python and could replace the
+     masker first.
+7. *A page-started cell's tables* (`sw-python.ts` `hoistedAsRead`). The worker hands back each hoisted table's data
+   faked with the cell's fakes (`tablesRead`), and the page shows those in `inputTables` (`ml-python.ts`), not its own
+   read. A stored table's preview, which the page held and the cell never read, is not shown.
+
+*Joining.* `fakeStrings` and the Arrow values are faked in one call over their text joined by U+0000, then split. A
+registered value may contain U+0000 (the registry refuses no character), so the join is made only when no form contains
+U+0000, and the split's count is checked. If either check fails, each string is faked alone. Arrow values are copied
+back by their offsets, not by a split, so a value holding a NUL byte keeps its place.
+
+*Binary cells.* An Arrow Binary column, and a Parquet `BYTE_ARRAY` column with no string annotation (read as bytes,
+`utf8: false`), are faked value by value with `fakeSecretBytes`. Bytes cannot be joined, since any byte may occur.
+
+*Where a fake cannot be put.* The read is refused, and nothing is served unfaked, in these cases:
+- A Parquet table holds a value and has a column with no lossless Arrow form here: a decimal, a date or time, an INT96,
+  a fixed-length array, an integer of another width, or a nested or repeated column.
+- An Arrow column's values were not read where they lie (a compressed body), a view type holds a value, or a column is
+  of a type in none of the lists above.
+- Either format has a column name, nested ones included, that holds a value.
+- Metadata holds a value: an Arrow schema's or a field's metadata (key or value), or a Parquet file's key-value metadata
+  (pandas' own among it). They reach the cell in the schema, where a fake cannot be put without rewriting it, so they
+  are searched and refuse rather than being faked.
+
+The refusal reads "ml.table(<source>): column <name> is <type>, which cannot be served with registered values replaced,
+so this table is not read."
+
+The same table holding no value reads as it is. The configured server URL is a form in every configured session, so "a
+session with no forms" is not the condition: a cell that holds a value is.
+
+*Object keys.* Two keys of one object can fake to the same text: two distinct values under 8 bytes, of one length, both
+read as the same `*` run. They are not merged, and neither is dropped. The answer fails with "the answer has two keys at
+<path> that read the same once registered values are replaced, so it is not read" (`FakedKeysClash`). A table's column
+names are a list, so two such names are both kept, as written.
+
+*Unreadable forms.* Every read in the list above fails with "the registered secrets could not be read, so this read is
+withheld.", and no value crosses, as for an attached file.
+
+**Dependencies.** None new: `hyparquet` and `apache-arrow` are already dependencies. Each is imported where a table is
+read, but esbuild without code splitting puts both into `dist/offscreen.js`, as it does into `background.js`. That
+bundle is 997 KB at this branch, against 270 KB on main at f750ae30 (measured 2026-11-30). The code is evaluated only
+when a stored table is read, but the bytes are part of the offscreen document's load: it starts about 20 to 30 ms
+later, read from the medians of six alternating runs on a shared machine (the PR's body has the figures).
+
+**The cost** (measured 2026-11-30, Node on this laptop; 300,000 rows × 3 string columns and 1 integer column; F, the
+session's form count, is 2):
+
+| Source | What is done | Total |
+| --- | --- | --- |
+| delimited text | one `fakeSecretBytes` over the bytes | linear in size, one search |
+| Arrow file or stream | the string values faked in place | about 0.07 s |
+| Parquet, no cell holding a value | the string columns decoded and checked; the file handed over | the decode |
+| Parquet, a cell holding a value | decode, fake, an Arrow IPC stream | about 0.32 s |
+
+Joined faking costs about 0.3 µs a cell and is nearly flat in F (the 2026-11-29 measurement, `fakeSecretText` over
+300,000 joined cells: 91 ms at F = 1, 117 ms at F = 200). The Arrow handed over in place of a Parquet file is
+uncompressed and transferred to the Python worker, not copied.
+
+A binary column in a cell (measured 2026-12-01, the built extension in Chromium on this laptop, three runs each; 300,000
+rows, a binary column holding the value in one row and a string column, F = 2):
+
+| `ml.table` of it, in the cell | With the value registered | With nothing registered | Faking a row |
+| --- | --- | --- | --- |
+| Parquet, a BYTE_ARRAY column | 4.2 s | 1.7 s | about 8.5 µs |
+| Arrow, a Binary column | 2.3 s | 1.6 s | about 2.3 µs |
+
+The whole `python_exec` step on the Parquet table, measured from the run (two runs each), takes 8.6 s with the value
+registered and 6.1 s without; a cell that prints one line takes 4.3 s, with or without pandas imported. So faking is
+about a third of that step, not most of it. On a runner about 1.75 times slower, such a cell crosses `python_exec`'s
+15 s default and detaches, and the tool's answer is then the detach notice, not the cell's output. No runner's speed was
+measured against this one, so whether CI's does is not known; the rows on these tables pass `expect_ms` so that it
+does not decide them.
+
+A text read whole (a `dereference` with no pipe, a stored text) is faked twice, once by `derefWhole`'s mask and once by
+the wire's answer. Measured 2026-12-01, Node on this laptop, F = 2, median of five runs of 20:
+
+| One faked megabyte | Per fake |
+| --- | --- |
+| ASCII, no match | 0.8 ms |
+| one non-ASCII character, no match | 1.8 ms |
+| mixed text with 100 matches | 2.6 ms |
+
+A whole dereference of a stored megabyte through the wire, including the read and the copy, costs about 8 to 10 ms a
+call (191 calls in a cell, ASCII and one non-ASCII character). Most of a fake is `byteString`, the bytes as one
+character per byte for the native search. It first built that string from character codes, at about 12 ms a megabyte
+and so 24 ms a call, and `tests/ml-wire.test.mjs`'s loop of unpiped dereferences ran past its 30 s cap on CI. It now
+decodes natively: all-ASCII bytes as they are, any other bytes widened to UTF-16 code units 0 to 255.
+
+**A cell a page started** (`ml.pythonExec` from a page script). The page supplied its hoisted rows, and it gets back the
+cell's `stdout`, `value` and `inputTables` as the cell saw them: the fakes. Nothing is restored on the way back, for two
+reasons:
+- The worker cannot tell a page's own `pythonExec` from a page-built agent run's python tool. Both are `PYTHON_EXEC`
+  from the page, and the run's loop, with its model, lives in the page (e4's rows 5 and 6). Exempting rows the page sent
+  would leave row 5's escape open.
+- Restoring would mean replacing each fake in page-bound output with its value. A page that shows the cell a fake it got
+  elsewhere (a masked `/files` read printed back, a fake from an earlier answer) would then get the value back: a
+  decoder for every fake.
+
+**The cost (stated).**
+- A page's own data that equals a registered value is computed on the fake. A page that needs its own rows exactly reads
+  them itself, since it has them.
+- A value under 8 bytes, and any match that is not an occurrence, reads as `*` at its length. So two distinct short
+  values of one length compare equal in code, and a join, a group or a `set` on them merges them.
+- A fake in code's output draws no pill and has no count line. Ruling 101 gives a fake no marker, so the person sees
+  `RDCT…` in a result with nothing marking it. Marking it for the person is an open design, owner to be assigned by the
+  coordinator. Finding a fake by matching text would break the pill's rule (a pill only at a recorded cut), since code
+  that learned a session's fake can print it and forge a pill.
+- A Parquet or Arrow table that holds a value and has a column of a type listed above, or a column name that holds a
+  value, cannot be read by code at all.
+- A page with an approved origin can test a list of strings against the registered values in one call. Its own
+  `ml.pythonExec` hoists a table of candidates and prints it; each candidate that equals a registered form comes back
+  as a fake, and one under 8 bytes as `*` at its length. The page learns that the candidate is registered, never under
+  which name: a fake is `RDCT` and characters drawn from an HMAC, with nothing of the name in it. Two candidates that
+  are different forms of one value get different fakes, so the page does not learn that they belong together. Each
+  call's fakes are its own (`page:<handle>`, a new handle per cell), so a fake is not compared across calls. Attempts
+  are not bounded. The scrub's known limits state the one-guess form (a page's own text quoted back in an error); this
+  form tests a whole list per call, with no model in the loop. It stays a stated limit (Shane, 2026-12-01), and e4's
+  oracle row pins it. A registry value is at least 8 characters (`REGISTRY_MIN_VALUE`), so a candidate equal to one
+  always comes back as a fake; a `*` comes back only for a config field's shorter form (the server's host name, from 4
+  characters, or the model filter's) or a GitHub token.
+
+**Known limits.** This replaces, for code, "an approved script that reads it and transforms it before printing" (the
+scrub's known limits above). Code reads every worker-served input faked, so a value it transforms is the fake. What
+reaches code unfaked:
+- A value no form matches: a value split across two cells or two answers, or a spelling not among its forms.
+- A value held as a number, a decimal, a date or a boolean (an all-digit registered value in a number column, say):
+  these columns are not searched, since the scrub matches text and such a cell is not text. A cell that prints one still
+  crosses the output scrub, which matches its printed text.
+- An error's text. It crosses through `forPage`, not through the fake, and holds only what the worker or the code wrote.
+  In it a registered value reads as a bare `[REDACTED]` and a configured setting as its placeholder (`[server]`,
+  `[API key]`), while an answer carries the fake.
+- The live page, as stated above.
+- The page's own `window.ml`, in an approved `exec` of a worker-built run that runs in the page's main world (a pointer
+  named, `ml.current`, `ml.sh` or `ml.fs` send it to an isolated world instead). That world holds the page's
+  `window.ml`, and the router answers it as it answers the page, unfaked: `FETCH_URL` (`ml.fetch`), `FETCH_SHEET` (a
+  Sheet read by `ml.table`), `GET_CONFIG` (`ml.config`), `OLLAMA_PS` (`ml.ps`), `OLLAMA_INFO` (`ml.info`) and
+  `LIST_SERVER_TOOLS` (`ml.serverTools`). So such code that fetches a text holding a value reads the value, and a
+  transform of it reaches the model unmarked. Only its pre-reads and `VALUE_COLUMNS` are faked (the table above). A
+  stated limit, pinned by `tests/e2e/main-world-ml-unfaked.spec.mjs`.
+
+A value under 8 bytes reads as `*`.
+
+**`ml.sh`.** Unchanged. `ml.sh.run`'s head and `ml.sh.read`'s range are already scrubbed to `[REDACTED:<NAME>]` markers
+as they cross into the script (`sw-shell-call.ts` `scrubbedHead`, `forModel`; `shRead`, `scrubRange` then `forModel`,
+and a binary range's bytes by `bytewise` substitution). They are counted in the answer's `scrubbed`. Their answers pass
+the wire's mask, but a marker is not a form, so the mask finds nothing there and the markers stay.
+
+**Upgrade.** Nothing stored changes. A value stored before this is read faked, and a pointer minted before this still
+resolves: the resolver's mask is an optional fourth argument.
+
+**Rows.**
+- e4's red-team rows, written failing first, in `tests/e2e/redteam-code-reads-fakes.spec.mjs`. Every cell that reads
+  the 300,000-row table passes `expect_ms` and fails on a detached answer, with the answer in the message.
+  - 1a a page's own table reaches a worker cell as the fake;
+  - 1b a URL in the run's fetch cache reaches a worker cell as the fake;
+  - 1c a stored whole past the preview reaches a worker cell as the fake (row 250,000 of 300,000);
+  - 1d a stored whole text through an awaited `ml.dereference` reaches a worker cell as the fake;
+  - 1e the read-only members' strings reach a worker cell as the fake;
+  - 1f a page-built run's python tool reads hoisted rows as the fake;
+  - 1g an approved exec in an isolated world reads a pointer's value and columns as the fake;
+  - 1h (stated limit) a page-hosted run's pointers are not faked: its main world reads the raw value, and the same read
+    in a worker-hosted run is the fake;
+  - 2 a stored table as delimited text, an Arrow file, an Arrow stream and Parquet is faked past the preview, and its
+    other columns are untouched;
+  - 3 a typed Parquet (a Decimal past float64's precision) is served exactly or refused naming the column and type;
+  - 3b the same Parquet in a session with no forms reads as it is, every column exact;
+  - 4 a Parquet BYTE_ARRAY column and an Arrow Binary column are faked value by value, other rows untouched (the cell's
+    output is attached to the result);
+  - 4b a registered value holding U+0000: every string is still faked, and the cell count is unchanged;
+  - 5 a stored text read whole greps empty for the value, and its lines agree with the unfaked text;
+  - 7 unreadable forms: every input fails, and no text of the value crosses;
+  - 8 a page-started cell's stdout, value and `inputTables` carry the fake, and a fake the page sends back is not
+    restored;
+  - 9 (guard) a cell cannot climb into the worker's JavaScript, so the mask is the only path to the value;
+  - 10 the spec states the live-page limit, and a page's own exec still reads the live DOM unmasked;
+  - 11 (stated limit) a page's own `ml.pythonExec` hoists a candidate list and learns which candidates are registered.
+- The main world's `window.ml` (stated limit, beside e4's 1h), in `tests/e2e/main-world-ml-unfaked.spec.mjs`: a
+  worker-built run's exec in the page's main world fetches a text holding a registered value with `window.ml.fetch`,
+  reads it unfaked, and its reversal reaches the model while the value itself does not; the spec names the six types.
+- e4's per-type rows in `tests/redteam-arrow-types.test.mjs`, one per Arrow type id, enumerated from the library:
+  - every concrete class reports one of the base ids this table decides, and the ids this library can write are exactly
+    the decided ones (no type 22 exists here, and a Union cannot enter a schema, so no cell can receive one);
+  - text types (Utf8, LargeUtf8): the cell is the fake, its neighbours and the buffer's length untouched, the value's
+    bytes gone;
+  - bytes types (Binary, LargeBinary, FixedSizeBinary): each value faked at its own length;
+  - view types (Utf8View, BinaryView): a value in one refuses the read, naming the column and the type, never the value,
+    and a clean one is served as it is;
+  - containers (List, LargeList, FixedSizeList, Struct, Map): a value nested in one is faked, at any depth;
+  - a Dictionary is faked through its dictionary: every entry, and the rows that use them;
+  - unsearched types (Null, ints, floats, Bool, Decimal, dates, times, timestamps, durations, intervals) are
+    byte-identical.
+- The builder's rows are in `tests/code-reads-fakes.test.mjs`:
+  - joining with and without U+0000 in a form;
+  - the wire form;
+  - two object keys that fake to the same text refused with the path, and two such column names kept;
+  - an answer with nothing registered in it byte-identical to today's;
+  - every `readStoredColumns` caller passes forms, every wire answer passes the mask, and each of `workerReadonlyMl`'s
+    members is wrapped;
+  - `ml.sh` markers unchanged;
+  - a pipe on a pointer runs over the fake;
+  - Arrow faked in place in each carrier, a dictionary's values, a Binary column, and a column named with a value
+    refused (a compressed body is not tested: no codec is registered here to write one);
+  - Parquet handed over as it is when clean, as Arrow when not, and refused naming a Decimal column;
+  - the upgrade.
+- `byteString` (`tests/secret-mask.test.mjs`): one character per byte on both paths, 0x80 to 0x9f, a leading 0xfe 0xff,
+  and a megabyte each of ASCII, ASCII with one high byte, and mixed text.
+
+### A pipe the model writes reads the masked source (2026-12-19)
+
+fetch_url's `pipe` and `dereference`'s `pipe` ran their stages over the raw text, and the scrub after the pipe masked
+only whole values in what the stages printed: `grep -o` over part of a value, a `sed` that deleted part of one, or a
+`wc -c` over a line holding one handed the model a fragment or the value's length. Both pipes now read the source
+masked first (`maskSource` in sw-scrub.ts, forModel's one pass over the config's secrets and the registry), so a stage
+meets only the marker, which has one length whatever the value's.
+The rule: mask the source whole before any transform.
+
+- **Where.** The worker's fetch_url gets the mask as `ToolContext.mask` (sw-local-tools.ts); the loop's dereference as
+  the `pipeMask` option (sw-run-host.ts, beside `readText`), for a pointer's whole and for an attached file (`@file:`,
+  its text or its pages). Without either (a page-built run) a pipe reads the text as
+  before. A read for code (`derefPipe` on the `ml` wire, the worker's read-only `ml`) is unchanged: it is faked
+  (ruling 133), not masked.
+- **Fails closed.** Secrets that cannot be read give forModel's failure sentence as the result: no stage runs, no view
+  is minted, nothing goes to the value store.
+- **The record.** A dereference or fetch_url result read through the mask has no `redactions` (its markers were there
+  before any pipe or cut). It carries `scrubbed`: the names and counts the mask took from the source and `key`,
+  forPerson of the raw source, for the call's one `tool/scrubbed` record. A forged marker in the source counts nothing.
+- **The count line** is kept, worded as before: the markers of each name in the piped output, each at most what the
+  mask took from the source (`shownCounts`), so a stage that repeats a marker does not raise it and a name with no
+  marker left has no line. Limit: a source holding a real value and a forged marker of the same name, piped down to the
+  forged one, prints a count of 1, since the count does not follow which marker is the mask's through the pipe.
+- **Left as they were:** the two pipes that run in the page, `verifyPipe` (run-delegation.ts, over the destination
+  page's Markdown) and `sampleText`'s `pipe` (tools.ts, over the sampled lines). Each reads the page's own text and
+  is scrubbed after the pipe.
+- **Every count is over the masked text.** A dereference's header ("N chars / M lines"), its MORE line, the cut and
+  its note, and every line a range reads are counted over the one masked text, piped or not, and fetch_url's
+  `textChars` is the masked length. An unpiped read is masked the same way: it fails closed as a pipe does and carries
+  `scrubbed`, not `redactions`. The stored value stays raw; a read for code still gets its fakes (ruling 133).
+- **Rows:** `tests/scrub-pipe-mask.test.mjs`.

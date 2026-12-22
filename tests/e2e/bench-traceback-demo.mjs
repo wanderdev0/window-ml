@@ -22,7 +22,7 @@
  * Screenshots land in tests/e2e/artifacts/bench-traceback-demo/. The assertions are in bench-editor.spec.mjs.
  */
 import { mkdirSync } from "node:fs";
-import { configureExtension, launchExtension, narrate, narrateDone, inShell, waitInShell } from "./harness.mjs";
+import { configureExtension, launchExtension, narrate, narrateDone, inShell, waitInShell, fillCodeMirror } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -144,7 +144,7 @@ try {
     await content.click();
     await content.press(selectAll);
     await content.press("Backspace");
-    await content.fill(SYMPY);
+    await fillCodeMirror(content, SYMPY);
     await sleep(LINGER / 2);
     await run();
     await frame.locator(".bench-outbody .katex").first().waitFor({ timeout: 30000 });
@@ -153,7 +153,7 @@ try {
 
     await beat(page, "A PIL image comes back DRAWN — a Mandelbrot, computed in numpy",
         "Return the Image; the bench shows it, and the base64 never reaches a model's context.");
-    await content.fill(FRACTAL);
+    await fillCodeMirror(content, FRACTAL);
     await sleep(LINGER / 2);
     await run();
     await frame.locator(".bench-outbody img").first().waitFor({ timeout: 30000 });
@@ -168,7 +168,7 @@ try {
     await content.press(selectAll);
     await content.press("Backspace");
     // Filled rather than typed: CodeMirror's auto-indent would re-indent a typed function body.
-    await content.fill(SCRIPT);
+    await fillCodeMirror(content, SCRIPT);
     await sleep(LINGER);
     await shot(page, "1-script");
 

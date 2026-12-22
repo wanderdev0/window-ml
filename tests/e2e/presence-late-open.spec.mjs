@@ -5,7 +5,7 @@
 // order, so the app can be listening before the page script exists. The bus goes live on the shell's `ready`; when the
 // app's handshake sent that first, the shell has to say it again when injected.js says hello. On CI's slower runners
 // this order was the usual one and a page's run never reached the session list.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, approveOrigin, waitInShell, openRunInSidebar } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 

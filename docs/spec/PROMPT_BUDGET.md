@@ -40,6 +40,13 @@ above), the shell figure in the lifetimes list, or `propose_manifest`'s schema, 
 would all fail. A run with a host sees the same text as before. `shell` is still set in that one place, from the
 settings and the host, never from a page.
 
+**2026-12-14: `python_exec` names `ml.fetch` on a run the worker built (PF-1), +123 characters a call.** In that run's
+description, "No network here: use fetch_url for that." (41 characters with its trailing space) becomes the 164-character
+"`r = ml.fetch(url)` reads an http(s) URL into a dict (`r["text"]`, `r["json"]`; no await); a URL the person has not
+approved asks them once. No other network here." A page-hosted run has no `ml.fetch` member and keeps its text
+unchanged; `tests/sent-tool-texts.test.mjs` holds both. Not measured against a bench: the coordinator accepted it as a
+pointer to a member that exists, and put it on the prompt review list.
+
 ## How the problems were found: the model panel
 
 `converse` (`.claude/skills/converse/SKILL.md`) runs a real model in the built extension and lets a session talk to it
@@ -300,6 +307,64 @@ settings, read from the public config the run is assembled with.
   characters), so the list is the one statement of a value's lifetime.
 
 
+## exec's lease: `expect_ms`, a sentence, and an exec task in the lifetimes list (2026-12-03)
+
+An isolated exec of a run the worker builds now detaches past its lease (ASYNC_CALLS.md, "Mode 1 on `exec`"). Measured
+2026-12-05 as the backend's own `usage.prompt_tokens` (max_tokens 1): the exact request a worker-driven HUD run sends
+(the `tests/run-start.test.mjs` world, 22 tools, `task` among them), sent whole and again with one item taken out. The
+detached text is one exec call answered with it, against the same call answered with "":
+
+| Where | Who pays | Characters | qwen3.8-flash-next | gemma4:31b |
+| --- | --- | --- | --- | --- |
+| exec's description gains `EXEC_DETACH_DESC` | every call of a run the worker drives | 191 | 50 | 53 |
+| exec's `expect_ms` parameter (`EXEC_EXPECT_PARAM`) | the same | 239 | 70 | 73 |
+| the lifetimes list gains "An exec task: until you answer, the page changes, or 5 min." | every run with the default prompt | 64 (the list is now 402) | 17 | 17 |
+| the three together | a run the worker drives | 494 | 137 | 143 |
+| `task` | a run the worker builds with exec and neither `python_exec` nor `ml.sh` (new); here already offered | 858 | 312 | 302 |
+| `execDetachedText` | once, when an exec detaches | 432 (no `expect_ms`, no console) | 115 | 116 |
+
+- The whole request was 10,460 prompt tokens (qwen3.8-flash-next) and 10,075 (gemma4:31b), so the three every-call items
+  are about 1.4% of it.
+- `task` reads about 50 tokens more here than in the `python_exec` entry below: a different toolset and model build,
+  and `task`'s own text has grown since (the tail pointer).
+- A page-built run pays none of the first two: `withExecLease` is applied beside `withExecWorld`, only to a run the worker
+  drives.
+- The panel interview on the detached text (as `python-detach`) is still owed.
+
+## fetch_url's lease: `expect_ms`, a sentence, and a fetch task in the lifetimes list (2026-12-16)
+
+A worker-built run's `fetch_url` now detaches past its lease (ASYNC_CALLS.md, mode 1), as `exec` did above. Not measured
+on a backend: the figures are characters and an estimate of tokens at four characters each. No run of two spaces in any
+of them (`tests/fetch-lease.test.mjs`).
+
+| Where | Who pays | Characters | ~Tokens |
+| --- | --- | --- | --- |
+| fetch_url's description gains `FETCH_DETACH_DESC` | every call of a run the worker builds with fetch_url | 128 (127 and a space) | 32 |
+| fetch_url's `expect_ms` parameter (`FETCH_EXPECT_PARAM`) | the same | 175, plus the key and its type | 44 |
+| the lifetimes list's "A fetch: this turn." becomes "A fetch task: until you answer, or 5 min." | every run with the default prompt | +22 (19 to 41) | 6 |
+| `fetchDetachedText` | once, when a fetch detaches | 354 (no `expect_ms`) | 89 |
+| `fetchCancelText` | once, when a cancel aborts it | 77 | 19 |
+| `FETCH_TAIL_ABSENT` | a `task` tail on a running fetch | 36 | 9 |
+
+- A page-built run pays none of the first two: `withFetchLease` is applied only in `leasedFetchTool`, the fetch_url a
+  worker-built run is given.
+- Every stage of the worker fetch path takes the call's abort (the request and its judged hops, the Markdown ladder, a
+  rendered tab, the `ask` reader's model call), so the cancel has one text, and it claims only the stop it made.
+- The late result is fetch_url's own text through its own formatter: nothing new for the model to read there.
+
+## A link to an earlier answer: `MSG_LINKS_CLAUSE` (2026-12-21)
+
+The model may link one of its own earlier answers in the session as `[label](msg:-N)` (LINKS.md, "Slice 3"). One
+sentence, its own constant after `LINKS_CLAUSE` so each can be measured alone, on unless a bench build defines
+`__ML_MSG_LINKS_SENTENCE__` as `"off"`. Not measured on a backend: the figure is characters and an estimate of tokens at
+four characters each. No run of two spaces (`tests/token-pipe.test.mjs`).
+
+| Where | Who pays | Characters | ~Tokens |
+| --- | --- | --- | --- |
+| `MSG_LINKS_CLAUSE` | every call of an agent run with the default prompt; not a site's own `system`, not a chat | 132 | 33 |
+
+- No bench run gated it (the bench is paused). The links-prompt bench is the model to copy for measuring it.
+
 ## `task` reaches every run with `python_exec` (2026-11-12)
 
 A `python_exec` cell of a worker-hosted run now detaches past its lease (ASYNC_CALLS.md mode 1), so `task` is offered
@@ -346,6 +411,16 @@ characters as sent (name, description, parameters) before and 4,874 after (+837,
 a token); the default kit's tools, 29,907 → 30,744. No other tool's text differed between the two builds (all nine
 registered worker tools compared, ml.sh and `answer` on). The `usage.prompt_tokens` delta is measured at the next prompt
 review, with bench's rerun on the merge.
+
+## `propose_files_rule` reaches every run with ml.sh (2026-11-30)
+
+`propose_files_rule` (POLICIES.md, "Hiding files") is offered beside `propose_manifest`, to a run the worker builds
+while ml.sh is offered, so its definition is paid on every call of such a run. It is 972 characters as sent (name,
+description, parameters, as JSON); `propose_manifest`'s is 1,665. Two hint sentences reach the model where it is
+offered: one appended to `hiddenSecrets`' JSDoc in the contract, which `agent_api_docs` serves (about 105 characters,
+read only when the model asks for those docs), and `ml.table`'s hidden-file error, which names the tool only in a run
+that offers it. No hint follows a denial. The `usage.prompt_tokens` delta is measured at the next prompt review, with
+the bench, as for `change_setting` below.
 
 ## `change_setting` reaches every run the worker builds (2026-11-17)
 
@@ -567,3 +642,177 @@ the shell on; the size texts never carry it.
 Paid only by a call that stops, once; nothing is added to any prompt. "Nothing it computed, printed or added was kept"
 is true of the interpreter (the answer set is restored, no value or log comes with the error); a program `ml.sh`
 started or an `ml.embed` request made before the stop is not undone, and the text does not claim it is.
+
+## 2026-12-18: a run with no tab, after P3 (JS_SANDBOX.md, "The text")
+
+Measured from the functions in `src/sw/no-tab.ts` on this branch and on main (#2427). Chars are exact; words stand in
+for tokens. No text has a run of two spaces.
+
+The start clause (`noTabExecClause`), in `NO_TAB_CONTEXT` and the resumed-with-no-tab note, once per run with `exec`.
+Tier 1 gave it only with `autoApproveReadonly` on; P3 gives it in both settings:
+
+| Clause | Tier 1 (main) | P3 |
+| --- | --- | --- |
+| on, `ml.sh` offered | 100 chars, 16 words | 261 chars, 43 words |
+| on, no `ml.sh` | 91, 15 | 243, 41 |
+| off, `ml.sh` offered | none | 236, 39 |
+| off, no `ml.sh` | none | 218, 37 |
+
+C2 (`noTabExecNoPage`), paid by each `exec` that reaches for the page, names a world, or whose survey threw or declined.
+It no longer names `ml.sh` or what the survey reads:
+
+| C2 | Tier 1 (main) | P3 |
+| --- | --- | --- |
+| `python_exec` offered | 235 (`ml.sh` offered) / 226 chars | 199 chars, 37 words |
+| no `python_exec` | 198 / 189 | 162, 32 |
+
+Removed, so no call pays them: C3 (`noTabExecOutside`, an out-of-dialect script's refusal: 151 chars with a short reason,
+up to 316 with a reason at its 200-character cap) and C4 (`noTabExecOff`, every `exec` with `autoApproveReadonly` off: 151
+chars, 132 without `python_exec`). An out-of-dialect script now asks the person, and approved, runs in the sandbox.
+
+The clause says "anything else that needs no page" because a script that reaches for the page runs nowhere, approved or
+not: it reads C2.
+
+## 2026-12-16: the function surface switch (`functionSurface`, docs/spec/FUNCTION_SURFACE.md)
+
+With the switch on, and read-only `exec` auto-approved, a run the worker builds is not offered the seven page-survey
+tools, and four texts say to survey in `exec` instead. With the switch off (the default) nothing changes: zero
+characters, byte-identical text (`tests/function-surface.test.mjs`). Measured on the first request of a worker-built
+run (the worker's real tools, tool tokens on, no vision model); characters, and tokens at four characters each.
+
+| Part | Switch off | Switch on | Change |
+| --- | --- | --- | --- |
+| Tool definitions (19 → 12 tools) | 28,008 | 23,032 | −4,976 chars, ~−1,244 tok |
+| System prompt (step 2 replaced) | 7,629 | 7,470 | −159 chars, ~−40 tok |
+| Per request | | | ~−1,280 tok |
+
+The texts added with the switch on: step 2 (`STEP2_CODE`), `exec`'s last sentence (`EXEC_SURVEY_NOTE`, which carries
+the compose hint `interactives` carried) and the `scroll` and `click` rewordings (`CODE_SURVEY_REWORDS`). They are
+included in the figures above.
+
+**Slice 1b: the result hints.** These are not in a request's fixed cost: each is appended to a tool result when that
+result is produced, and is paid once, on the turn that reads it. With every tool offered (the switch off), each reads
+as before: zero change. With the survey tools missing and `exec` offered (measured on the helper's output,
+`survey-hints.ts`):
+
+| Hint | Off (chars) | On (chars) | Change |
+| --- | ---: | ---: | ---: |
+| `resee` ("the result") | 41 | 54 | +13 |
+| `resee` (after a scroll) | 68 | 68 | 0 |
+| `readNext` | 36 | 43 | +7 |
+| `where` | 44 | 58 | +14 |
+| `afterNav` | 43 | 52 | +9 |
+| `legend` | 48 | 49 | +1 |
+
+At most +14 characters (~4 tokens) per result that carries one.
+
+## 2026-12-18: a call the worker never answered (`restartedCallText`, `src/offscreen.ts`)
+
+When the service worker stops while a cell's `ml` call is in flight (an eviction, a reload), the offscreen document's
+message to it is rejected, and the cell's call fails with one text, code `Failed`, from both relays (the Python cell's
+and the JS sandbox's). Before, the cell read Chrome's own transport message there, which named the extension's
+messaging, not what happened to the call.
+
+| Text | Characters | Tokens (÷4) |
+| --- | --- | --- |
+| `ml.<name>: the extension restarted before this call answered. It may not have run.` | 78 (`sh`) to 81 (`fetch`, `table`) | ~20 |
+
+Paid only by a call a stopped worker never answered, once, in the cell's error (the model reads it only through the
+cell's output); nothing is added to any prompt. "It may not have run" is the true claim: the document cannot tell a
+call that waited on a card from one whose effect already happened.
+
+## 2026-12-18: a cell that could not be sent to its sandbox (`CELL_NOT_SENT`, `src/js-sandbox/js-host.ts`)
+
+When the post that hands a cell's code to its sandbox worker throws (a structured-clone or an allocation failure), the
+cell is answered with one sentence, from both sandboxes: the `python_exec` result's error and the JS cell's message.
+Before, the Python cell read the browser's own error text (a `DataCloneError` naming `postMessage`), and the JS cell
+read nothing, or was answered only by its kill.
+
+| Text | Characters | Tokens (÷4) |
+| --- | --- | --- |
+| `Not run: this cell could not be sent to the sandbox. Nothing of it ran; the next cell runs as usual.` | 100 | ~25 |
+
+Paid only by a cell whose entry post threw, once, in the cell's result (the model reads it only there); nothing is added
+to any prompt. By ruling it names no cause and gives no size advice: the document cannot tell a clone failure from an
+allocation failure, and a guess at either would send the model after the wrong fix.
+
+## 2026-12-18: a detached task's call refused without a card (`src/sw/sw-asks.ts`, ASYNC_CALLS.md, "Asks from a detached cell")
+
+This part of slice 1 adds the worker's task-ask surface, under which a detached cell's call that needs approval asks the
+person instead of being refused at once. Nothing in the product calls it yet: until the wiring PR, a detached cell's
+ask is still refused at once, and the four texts below are paid by nobody. Once wired, they are paid by a detached
+cell's call refused with no card. Four refusals are made with no card, each a constant a row asserts exactly, after the consumer's existing
+prefix (`ml.fetch: `, for example), as an attached refusal reads today:
+
+| Constant | Text | Characters | Tokens (÷4) |
+| --- | --- | --- | --- |
+| `TASK_LIMIT_REFUSED` | `this task already asked 64 times; make fewer calls that need approval in one task` | 81 | ~20 |
+| `WAITING_REFUSED` | `this run already has 8 asks waiting for the person; wait for an answer before another call that needs approval` | 110 | ~28 |
+| `REST_REFUSED` | `refused: the person denied this task's remaining calls that need approval` | 73 | ~18 |
+| `OPTION_REFUSED` | `refused without asking: this task was detached with on_ask "refuse"` | 67 | ~17 |
+
+The figures are the constants (`MAX_ASKS_PER_STEP`, counted per task; `MAX_WAITING_TASK_ASKS`), read into the text, so
+the text cannot name a figure that is false. The step's own `LIMIT_REFUSED` is unchanged; the task's says "task", since
+a task's 64 is counted apart from its step's. Each is paid only by a call refused that way, once, in the cell's error
+(the model reads it only through the cell's output); nothing is added to any prompt or tool definition. Past a task's 64,
+every later call still reads `TASK_LIMIT_REFUSED`, and only one record of them is stored.
+
+`OPTION_REFUSED` is reachable only once `on_ask` is offered on the detaching call, which is not in this PR; the
+parameter's description and the detach sentence (256, and 77 or 80, characters, the spec's "The budget") get their own
+entry with the PR that offers them. What the card and the export add (`expiresAt`, `refusedCount`, `taskEnd`, `refused`)
+reaches no model: rows pin each away from the cell's outcome, `run.approvals` and the page-hosted step event.
+
+## 2026-12-18: `ml.fs`'s writes come on (docs/spec/FILE_ATTACHMENTS.md, "Deferred")
+
+Both write switches come on together (`EXEC_FS_WRITES`, `src/sw/sw-current-mounts.ts`), and with them the text that
+names the writes, accepted by the coordinator (texts A to E) and Shane (text (a)). A model never reads of a write it
+cannot make, so none of it landed before the switches. Nothing changes in the system prompt or the tool definitions:
+the text is in `agent_api_docs`, paid only by a call that returns it. Characters, and tokens at four characters each.
+
+| Part | Before | After | Change |
+| --- | --- | --- | --- |
+| `MlApi` `fs` line (A) | 521 | 607 | +86 chars, ~+22 tok |
+| `MlFs` page (B `open`, C `access`, D `writeFile`, E `rename`, and two signatures) | 2,158 | 3,026 | +868 chars, ~+217 tok |
+| `agent_api_docs`, whole | 96,074 | 97,028 | +954 chars, ~+239 tok |
+| Secrets section, "Writing one back" (text (a)); the bench arms only, the shipped `none` build has none | 2,277 | 2,299 | +22 chars, ~+6 tok |
+
+`tests/ml-fs-names.test.mjs` pins the `ml.fs` text by hash, and `tests/secrets-docs-arm.test.mjs` pins the section
+as sweep 1's with exactly text (a)'s two edits.
+
+## 2026-12-18: the line naming a write that was discarded unsaved (`filesLostLine`, `src/sw/sw-files-lost.ts`)
+
+When a file a run was writing under `/files/agent/` is discarded unsaved (its writer went before the close), the worker
+parks an entry for the run and puts one line in the run's inbox, as a user message no surface or person sent. One file
+is named in full; several are counted and up to 10 are named. Each path is quoted with `quotedPath` and cut to 120
+characters. Before, the discard reached only the run log and a stored note, and the model was not told.
+
+| Text | Characters | Tokens (÷4) |
+| --- | --- | --- |
+| `[files: '/files/agent/out.csv' was not saved: it was opened for writing and never closed. Nothing of that write was kept.]` (one path) | 122 | ~31 |
+| `[files: 2 files were not saved: each was opened for writing and never closed. Nothing of those writes was kept: '/files/agent/a.csv', '/files/agent/b.csv'.]` (two paths, typical) | 156 | ~39 |
+| the same line with 10 paths of 120 characters named (fixed text 146 + 10 × 120) | 1,346 | ~337 |
+
+Paid only by a run that had a write discarded, as the line the model reads at its next step or at the start of the
+next turn (twice if the worker dies between the step that reads it and the snapshot that stores it); nothing is added to the system prompt or the tool definitions. `tests/files-lost-line.test.mjs` pins the
+rows.
+
+## 2026-12-20: `compile_view` offered by default (`OFFER_COMPILE_VIEW`, docs/spec/PROVENANCE_TEMPLATES.md, slice 1)
+
+For the fake-model first request of a run the worker builds for the person: the `person` request of
+`tests/fixtures/handover-offer-golden.json`, built from main at 096fe3ef with the offer off and on, measured as the
+characters of the request's JSON and estimated at ~4 characters a token (`estTokens`).
+
+| | off | on | added |
+| --- | --- | --- | --- |
+| tool definitions | 22, 32,058 chars, ~8,015 tokens | 23, 32,656 chars, ~8,164 tokens | ~150 tokens |
+| whole request | 40,239 chars, ~10,060 tokens | 40,837 chars, ~10,210 tokens | 598 chars, ~150 tokens |
+
+- The added cost is `compile_view`'s definition alone (597 characters: a 185-character description ending in the pointer
+  `agent_api_docs({ tool: "compile_view" })`, and its parameters). The system prompt and every other tool's text are
+  byte-identical, and it is paid on every request of the run. Its ceiling is `BUDGET` in `tests/compile-view-host.test.mjs`.
+- The Views section and the `View component` sections are served only when the model asks `agent_api_docs`, so a run
+  pays nothing for them otherwise.
+- The docs pointer always resolves (#2523): every run that offers `compile_view` also holds `agent_api_docs`, which the
+  DEFAULT row in `tests/compile-view-host.test.mjs` asserts on both exec paths. A page-built run, and one handed over to the
+  worker, is never offered `compile_view` (`PAGE_RUN_UNUSABLE_BUILTINS`), so `withToolDetails` never has to inline
+  compile_view's details for a run that has no docs tool.

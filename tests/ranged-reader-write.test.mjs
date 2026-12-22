@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { RangedReader } from "../src/session/ranged-reader.ts";
 import { AgentFiles } from "../src/session/agent-files.ts";
+import { snapshotOf } from "./hide-snapshot.mjs";
 
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 const T = { timeout: 5000 };
@@ -18,6 +19,8 @@ function setup(over = {}) {
     const source = { attached: async () => [], blob: async () => { throw new Error("none"); }, secretForms: async () => [] };
     const deps = { source, now: () => 123, onLost: (r) => lost.push(r), ...over };
     if (!("agent" in over)) deps.agent = agent;
+    // A store is given with the hide rule's snapshot; an async rule is refused by the helper, loudly.
+    if (deps.agent && !deps.hiddenAt) deps.hiddenAt = snapshotOf(deps.hidden ?? (() => false));
     if (over.quota !== undefined) deps.quotaBytes = over.quota;
     delete deps.quota;
     const reader = new RangedReader(deps);
@@ -307,7 +310,7 @@ test("ENOSPC at commit: bytes stored by another writer after this open are count
     await ch.write(o.wfd, 0, enc("1234567890"));
     await ch.closeWrite(o.wfd);
     // the writer carries the quota it was opened under (100); fill the store through another channel's commit
-    const filler = new RangedReader({ source: { attached: async () => [], blob: async () => { throw 0; }, secretForms: async () => [] }, agent, quotaBytes: async () => 1000 }).openChannel("files");
+    const filler = new RangedReader({ source: { attached: async () => [], blob: async () => { throw 0; }, secretForms: async () => [] }, agent, hiddenAt: snapshotOf(() => false), quotaBytes: async () => 1000 }).openChannel("files");
     filler.setSession("s1");
     await put(filler, "agent/big", "x".repeat(95));
     // the reader's cached store total is from the open; the commit re-reads nothing, so this documents what stands

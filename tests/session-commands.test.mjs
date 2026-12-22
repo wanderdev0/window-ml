@@ -173,6 +173,47 @@ test("session.continue only for a run stopped at its cap, through the page that 
     }
 });
 
+test("session.continue after a FAILED run is its Retry, through the page; a finished or cancelled run still has nothing to continue", async () => {
+    const w = world();
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.ingest(ev("aaaa0001", "agent-result", { summary: "", steps: 0, hitCap: false, error: "The connection to the server was cut mid-answer (network error), after 40 bytes of it had arrived." }), { tabId: TAB, trusted: true });
+    assert.equal(w.index.get("aaaa0001").status, "error");
+    w.deps.toPage = async (_t, action, body) => { assert.deepEqual([action, body], ["continue", { hash: "aaaa0001" }]); return "continued"; };
+    assert.equal(code(await createCommandHandler(w.deps)({ type: "session.continue", session: sid("aaaa0001") })), "ok");
+    for (const [hash, result] of [["bbbb0002", { summary: "done", steps: 1, hitCap: false }], ["cccc0003", { summary: "", steps: 1, hitCap: false, cancelled: true }]]) {
+        w.index.ingest(start(hash), { tabId: TAB, trusted: true });
+        w.index.ingest(ev(hash, "agent-result", result), { tabId: TAB, trusted: true });
+        assert.equal(code(await createCommandHandler(w.deps)({ type: "session.continue", session: sid(hash) })), "conflict", hash);
+    }
+});
+
+test("session.continue over every SessionStatus: only capped and error reach the page, each other status is a conflict", async () => {
+    const w = world();
+    const reach = {
+        running: (h) => w.index.ingest(start(h), { tabId: TAB, trusted: true }),
+        waiting: (h) => { reach.running(h); w.index.ingest(ev(h, "agent-step", { step: 1, seq: 1, tool: "exec", pending: true, awaitingApproval: true }), { tabId: TAB, trusted: true }); },
+        done: (h) => { reach.running(h); w.index.ingest(ev(h, "agent-result", { summary: "done", steps: 1, hitCap: false }), { tabId: TAB, trusted: true }); },
+        error: (h) => { reach.running(h); w.index.ingest(ev(h, "agent-result", { summary: "", steps: 0, hitCap: false, error: "HTTP 500" }), { tabId: TAB, trusted: true }); },
+        cancelled: (h) => { reach.running(h); w.index.ingest(ev(h, "agent-result", { summary: "", steps: 1, hitCap: false, cancelled: true }), { tabId: TAB, trusted: true }); },
+        capped: (h) => { reach.running(h); w.index.ingest(ev(h, "agent-result", { summary: "", steps: 3, hitCap: true }), { tabId: TAB, trusted: true }); },
+        // A run restored while it was running: the worker died under it (session-index.ts `restore`).
+        interrupted: (h) => w.index.restore([{ summary: { ...w.index.get("aaaa0000"), id: sid(h), status: "running" }, count: 1 }]),
+    };
+    reach.running("aaaa0000");
+    const statuses = ["running", "waiting", "done", "error", "cancelled", "capped", "interrupted"];
+    for (const [i, status] of statuses.entries()) {
+        const hash = `cccc000${i}`;
+        reach[status](hash);
+        assert.equal(w.index.get(hash).status, status, `reached ${status} through the index`);
+        let called = false;
+        w.deps.toPage = async () => { called = true; return "continued"; };
+        const r = await createCommandHandler(w.deps)({ type: "session.continue", session: sid(hash) });
+        const allowed = status === "capped" || status === "error";
+        assert.equal(code(r), allowed ? "ok" : "conflict", status);
+        assert.equal(called, allowed, `${status}: the page ${allowed ? "is" : "is not"} asked`);
+    }
+});
+
 test("session.continue carries a chosen step budget, and refuses one that is not a budget", async () => {
     const w = world();
     w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
@@ -301,12 +342,25 @@ test("session.unarchive: a live session is a no-op, an archived one comes back, 
     const { run, index } = world({ unarchive: async (hash) => { back.push(hash); return hash === "d0000001"; } });
     index.ingest(start("d0000002"), { tabId: TAB, trusted: true });
     assert.deepEqual(await run({ type: "session.unarchive", session: sid("d0000002") }), { ok: true, data: { session: sid("d0000002") } });
-    assert.deepEqual(back, [], "already live: the archive is not asked");
+    assert.deepEqual(back, ["d0000002"], "already live: the archive is asked only whether it holds a second session under the id, and has none");
+    back.length = 0;
     assert.equal(code(await run({ type: "session.unarchive", session: sid("d0000001") })), "ok");
     assert.equal(code(await run({ type: "session.unarchive", session: sid("d0000009") })), "not-found");
     assert.equal(code(await run({ type: "session.unarchive", session: sid("d0000001", "laptop") })), "not-found");
     const none = world();
     assert.equal(code(await none.run({ type: "session.unarchive", session: sid("d0000001") })), "unsupported");
+});
+
+test("session.unarchive onto an id a live session holds moves nothing and says so (conflict), live in the index or only in the store", async () => {
+    // The archived record is left whole in the archive (sw-sessions.ts unarchiveSession answers "live" before it writes or
+    // removes anything); the person is told, never handed the live session as if it were the archived one.
+    const { UNARCHIVE_ID_LIVE } = await import("../src/session/session-commands.ts");
+    const { run, index } = world({ unarchive: async () => "live" });
+    index.ingest(start("d0000003"), { tabId: TAB, trusted: true });
+    const live = await run({ type: "session.unarchive", session: sid("d0000003") });
+    assert.deepEqual(live, { ok: false, error: { code: "conflict", message: UNARCHIVE_ID_LIVE } });
+    const stored = await run({ type: "session.unarchive", session: sid("d0000004") });
+    assert.equal(code(stored), "conflict", "held by the store with no index row: the same answer");
 });
 
 test("session.resume brings an archived session back before resuming it", async () => {
@@ -432,6 +486,30 @@ test("a message to a worker-hosted chat is its next turn, never a relay to a tab
     assert.equal(w.named("steer").length, 0);
 });
 
+test("only a key that STARTS with the page prefix is a page's session: one holding it later is still the worker's chat, in memory or by its row", async () => {
+    for (const hash of ["c0pg_ffe", "pg", "xpg_", "Pg_0001"]) {
+        const held = world({ hostsChat: () => true });
+        held.index.ingest(chatStart(hash), { trusted: true });
+        assert.deepEqual(await held.run({ type: "session.send", session: sid(hash), text: "and then?" }), { ok: true, data: { mode: "turn" } }, `${hash}, held in memory`);
+        assert.equal(held.named("sendChat")[0][1], hash);
+        const byRow = world();
+        byRow.index.ingest(chatStart(hash), { trusted: true });
+        assert.deepEqual(await byRow.run({ type: "session.model", session: sid(hash), model: "m2" }), { ok: true, data: { model: "m2", applies: "next-turn" } }, `${hash}, by its row after an eviction`);
+        assert.equal(byRow.named("setRunModel").length, 0);
+    }
+});
+
+test("a page's session is never the worker's chat even when memory reports holding it: send and model take the page's paths", async () => {
+    const hash = "pg_0123456789abcdefABCDEF_-0123456789abcdefA";
+    const w = world({ hostsChat: () => true });
+    w.index.ingest(chatStart(hash), { trusted: true });
+    await w.run({ type: "session.send", session: sid(hash), text: "and then?" });
+    assert.deepEqual(await w.run({ type: "session.model", session: sid(hash), model: "m2" }), { ok: false, error: { code: "unsupported", message: "this session's model belongs to the page that runs it" } });
+    assert.equal(w.named("sendChat").length, 0, "the message is not the worker chat's turn");
+    assert.equal(w.named("setChatModel").length, 0, "nor is the model the worker chat's");
+    assert.equal(w.named("setRunModel").length, 1);
+});
+
 test("a message to a chat that is still answering is a conflict, and a forgotten one is not-found", async () => {
     const busy = world({ hostsChat: () => true, sendChat: async () => "busy" });
     busy.index.ingest(chatStart("c0ffee02"), { trusted: true });
@@ -487,6 +565,15 @@ test("session.resume hands a saved run to a page and says so in the transcript, 
     assert.ok(note.dropped.length > 0, "never empty — something is always dropped");
     assert.ok(note.dropped.some((d) => /approval grants/.test(d)));
     assert.equal("kept" in note, false, "a run with no policies carries none across, and the note says nothing of them");
+});
+
+test("session.resume names the page it came from as the row is sent: a row sent with no page puts no fromUrl in the note", async () => {
+    const w = world({ shownRow: (r) => ({ ...r, ...(r.page ? { page: { url: "" } } : {}) }) });
+    endedRun(w, "aaaa0019");
+    const r = await w.run({ type: "session.resume", session: sid("aaaa0019"), target: { kind: "tab", tabId: TAB } });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const note = w.named("noteResumed")[0][3];
+    assert.equal("fromUrl" in note, false, JSON.stringify(note));
 });
 
 // --- resume: what a resumed session carries across ---
@@ -561,6 +648,17 @@ test("session.resume refuses what cannot be resumed, each for its own reason", a
     chat.index.ingest(chatStart("c0ffee09"), { trusted: true });
     assert.equal((await chat.run({ type: "session.resume", session: sid("c0ffee09"), target: { kind: "tab", tabId: TAB } })).error.code, "unsupported");
     assert.equal(chat.named("adoptSession").length, 0);
+
+    // A saved chat with a page: a chat never becomes an agent run under its own id, so it never gets a run's folder
+    // (FILE_ATTACHMENTS.md, "A chat continued as an agent run").
+    const paged = world({ history: async () => ({ kind: "chat", messages: [{ role: "user", content: "hi" }] }) });
+    paged.index.ingest(chatStart("c0ffee10"), { tabId: TAB, trusted: true, page: { url: "https://old.example/" } });
+    paged.index.ingest(ev("c0ffee10", "chat-result", { id: "c0ffee10-1", text: "hello" }), { tabId: TAB, trusted: true });
+    paged.index.markSaved("c0ffee10");
+    const refused = await paged.run({ type: "session.resume", session: sid("c0ffee10"), target: { kind: "tab", tabId: TAB } });
+    assert.equal(refused.error.code, "unsupported");
+    assert.match(refused.error.message, /only a run resumes onto a page/);
+    assert.equal(paged.named("adoptSession").length, 0);
 });
 
 test("session.resume picks a target the way agent.start does, including a blank tab", async () => {
@@ -624,6 +722,35 @@ test("a message's origin is the channel's: the chat app here, or the chat app on
         await w.run({ type: "agent.start", runtime: "local", task: "go", target: { kind: "tab", tabId: TAB }, ...forged }, from);
         assert.deepEqual(w.named("startAgent").at(-1).slice(3), [origin], `start from ${JSON.stringify(from)}`);
     }
+});
+
+// --- who sent a command: the sender's principal stays with the transport ---
+
+test("a hub sender's principal reaches no dependency: not the message's origin, not ml.current.client, so not the run or its log", async () => {
+    // The hub sets `from.principal` for the dedupe table's key (send-dedupe.ts). The run, its log and the model are fed
+    // only through the handler's dependencies, so a principal in none of their arguments is in none of those.
+    const { clientOf } = await import("../src/agent/current-client.ts");
+    const PRINCIPAL = "c3".repeat(32);
+    const from = { via: "hub", principal: PRINCIPAL, scopes: ["chat"] };
+    const w = world({
+        steer: (hash, text, origin) => { w.calls.push(["steer", hash, text, origin]); return hash === "aaaa0001"; },
+    });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.ingest(start("bbbb0002"), { tabId: TAB, trusted: false });
+    const sent = [
+        await w.run({ type: "session.send", session: sid("aaaa0001"), text: "steer" }, from),
+        await w.run({ type: "session.send", session: sid("bbbb0002"), text: "turn" }, from),
+        await w.run({ type: "agent.start", runtime: "local", task: "go", target: { kind: "tab", tabId: TAB } }, from),
+        await w.run({ type: "chat.start", runtime: "local", text: "hello" }, from),
+    ];
+    assert.deepEqual(sent.map((r) => r.ok), [true, true, true, true], `positive control: every command ran, got ${JSON.stringify(sent)}`);
+    const origins = [w.named("steer").at(-1)[3], w.named("toPage").at(-1)[4], w.named("startAgent").at(-1)[3]];
+    for (const origin of origins) {
+        assert.deepEqual(origin, { surface: "chat", remote: true, scopes: ["chat"] }, "positive control: the origin is the hub channel's, scopes kept");
+        assert.equal(JSON.stringify(clientOf(origin)).includes(PRINCIPAL), false, `ml.current.client holds the principal: ${JSON.stringify(clientOf(origin))}`);
+    }
+    assert.ok(w.named("startChat").length, "positive control: the chat was started");
+    assert.equal(JSON.stringify(w.calls).includes(PRINCIPAL), false, `a dependency was handed the principal: ${JSON.stringify(w.calls.filter((c) => JSON.stringify(c).includes(PRINCIPAL)))}`);
 });
 
 test("agent.start on a tab goes through that page's own start path and answers with the session it made", async () => {
@@ -788,6 +915,111 @@ test("session.backfill pages a saved session's history upwards, newest page firs
     assert.equal(first.data.events[0].step, 1);
     assert.equal(first.data.more, false);
     assert.equal(first.data.truncated, false, "the runtime has the whole history; nothing is missing");
+});
+
+// --- paging history over the hub: cut by bytes, never over the budget ---
+
+const pic = (n) => `data:image/png;base64,${"A".repeat(n)}`;
+/** A saved session of 95 steps, each carrying a screenshot of `n` characters. */
+const SHOTS = (n) => Array.from({ length: 95 }, (_, i) => ev("aaaa0001", "agent-step", { step: i + 1, seq: i + 1, tool: "look", thought: `step ${i + 1}`, renderOut: { src: pic(n) }, result: "seen" }));
+const utf8 = (v) => Buffer.byteLength(JSON.stringify(v), "utf8");
+const HUB = (resultBytes) => ({ via: "hub", scopes: ["view"], resultBytes });
+
+test("over the hub, session.backfill cuts each page by bytes: every answer fits, and paging reaches the start with every event in order", async () => {
+    const w = world({ storedEvents: async () => SHOTS(100_000) });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.markSaved("aaaa0001");
+    const BUDGET = 500_000;
+    const seen = [];
+    let before;
+    for (let i = 0; i < 200; i++) {
+        const r = await w.run({ type: "session.backfill", session: sid("aaaa0001"), ...(before != null ? { before } : {}) }, HUB(BUDGET));
+        assert.equal(r.ok, true);
+        assert.ok(utf8(r) <= BUDGET, `page ${i}: ${utf8(r)} bytes`);
+        assert.ok(r.data.events.length >= 1, "a page always carries at least one event, so the cursor moves");
+        seen.unshift(...r.data.events);
+        if (!r.data.more) break;
+        assert.ok(r.data.from < (before ?? Infinity), "the cursor moves down");
+        before = r.data.from;
+    }
+    assert.deepEqual(seen.map((e) => e.step), Array.from({ length: 95 }, (_, i) => i + 1), "the whole history, in order, nothing skipped");
+    assert.ok(seen.every((e) => e.renderOut.src.startsWith("data:image/")), "each 100 KB picture fits on its own, so none was dropped");
+});
+
+test("over the hub, one event larger than the whole budget comes slimmed at its own position, and the next page is below it", async () => {
+    const huge = SHOTS(10).map((e, i) => (i === 94 ? { ...e, renderOut: { src: pic(2_000_000) } } : e));
+    const w = world({ storedEvents: async () => huge });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.markSaved("aaaa0001");
+    const r = await w.run({ type: "session.backfill", session: sid("aaaa0001") }, HUB(100_000));
+    assert.ok(utf8(r) <= 100_000);
+    const last = r.data.events.at(-1);
+    assert.equal(last.step, 95);
+    assert.equal(last.thought, "step 95", "its text is kept");
+    assert.deepEqual(last.omitted, ["images"]);
+    assert.equal(r.data.events.length, 40, "small events around it still fill the page up to its count");
+});
+
+test("a page's budget counts UTF-8 bytes: text that fits by characters and not by bytes cuts the page sooner", async () => {
+    const wide = Array.from({ length: 95 }, (_, i) => ev("aaaa0001", "agent-step", { step: i + 1, seq: i + 1, tool: "exec", result: "é".repeat(2_000) }));
+    const w = world({ storedEvents: async () => wide });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.markSaved("aaaa0001");
+    const r = await w.run({ type: "session.backfill", session: sid("aaaa0001") }, HUB(60_000));
+    assert.ok(utf8(r) <= 60_000, `${utf8(r)} bytes`);
+    assert.ok(JSON.stringify(r).length < 60_000 && r.data.events.length < 40);
+    assert.ok(r.data.events.every((e) => e.result === "é".repeat(2_000)), "whole events, cut between them rather than inside");
+});
+
+test("the budget is the runtime's own: a resultBytes sent in the command is ignored, and a local read is the full page", async () => {
+    const w = world({ storedEvents: async () => SHOTS(100_000) });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.markSaved("aaaa0001");
+    const sent = await w.run({ type: "session.backfill", session: sid("aaaa0001"), resultBytes: 1_000 }, { via: "this browser" });
+    assert.equal(sent.data.events.length, 40, "a budget in the body is not the runtime's");
+    assert.ok(sent.data.events.every((e) => e.renderOut.src.length === 100_000 + 22 && e.omitted === undefined), "whole, unslimmed");
+    const remote = await w.run({ type: "session.backfill", session: sid("aaaa0001"), resultBytes: 10_000_000 }, HUB(500_000));
+    assert.ok(utf8(remote) <= 500_000, "nor can a remote caller raise its own");
+});
+
+test("a local read of the range a hub page slimmed returns the full event, so the export, archive and model never see a stub", async () => {
+    const huge = SHOTS(10).map((e, i) => (i === 94 ? { ...e, renderOut: { src: pic(2_000_000) } } : e));
+    const w = world({ storedEvents: async () => huge });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.markSaved("aaaa0001");
+    const hub = await w.run({ type: "session.backfill", session: sid("aaaa0001") }, HUB(100_000));
+    assert.deepEqual(hub.data.events.at(-1).omitted, ["images"]);
+    const local = await w.run({ type: "session.backfill", session: sid("aaaa0001") });
+    assert.equal(local.data.events.at(-1).renderOut.src.length, 2_000_000 + 22);
+    assert.equal(local.data.events.at(-1).omitted, undefined);
+    assert.equal(huge[94].renderOut.src.length, 2_000_000 + 22, "and the store's copy was never touched");
+});
+
+test("an oversize event backfilled over the hub is the copy the live stream sent: fitEvent at the hub's event budget", async () => {
+    const { fitEvent, hubEventBudget } = await import("../src/session/fit-event.ts");
+    const LIMIT = (1 << 20) - 1024;
+    const huge = SHOTS(10).map((e, i) => (i === 94 ? { ...e, renderOut: { src: pic(2_000_000) } } : e));
+    const w = world({ storedEvents: async () => huge });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.markSaved("aaaa0001");
+    const r = await w.run({ type: "session.backfill", session: sid("aaaa0001") }, { via: "hub", scopes: ["view"], resultBytes: LIMIT - 5_000, hubPayloadBytes: LIMIT });
+    assert.deepEqual(r.data.events.at(-1), fitEvent(huge[94], hubEventBudget(LIMIT)), "what SessionPublisher.publish sends for it (session-publisher.ts)");
+});
+
+test("an event between the hub's event budget and the page's room, with no picture, is backfilled as the live copy: the per-event cut is the smaller of the two", async () => {
+    const { fitEvent, hubEventBudget } = await import("../src/session/fit-event.ts");
+    const LIMIT = (1 << 20) - 1024;
+    const PAGE = LIMIT - 5_000;
+    const big = ev("aaaa0001", "agent-step", { step: 95, seq: 95, tool: "exec", thought: "ran it", result: "r".repeat(LIMIT - 12_000) });
+    assert.ok(utf8(big) > hubEventBudget(LIMIT) && utf8(big) < PAGE - 1024, `${utf8(big)} lies between ${hubEventBudget(LIMIT)} and ${PAGE - 1024}`);
+    const events = SHOTS(10).map((e, i) => (i === 94 ? big : e));
+    const w = world({ storedEvents: async () => events });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.markSaved("aaaa0001");
+    const r = await w.run({ type: "session.backfill", session: sid("aaaa0001") }, { via: "hub", scopes: ["view"], resultBytes: PAGE, hubPayloadBytes: LIMIT });
+    const live = fitEvent(big, hubEventBudget(LIMIT));
+    assert.deepEqual(live.omitted, ["result"], "the live stream slims it");
+    assert.deepEqual(r.data.events.at(-1), live, "and the backfill page carries the same copy, not the whole event that would fit its page");
 });
 
 test("a session this runtime does not KEEP is paged out of the ring it is still holding", async () => {

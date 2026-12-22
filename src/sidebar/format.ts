@@ -90,6 +90,12 @@ export function highlight(code: string, lang?: string): string {
     } catch { return escapeHtml(code); }
 }
 
+/** `lang` when the highlighter knows it, else "text" (escaped, never auto-detected): for text whose language is only
+ *  guessed from a file's name, where auto-detection would run over every row. */
+export function languageOrText(lang: string | undefined): string {
+    return lang && hljs.getLanguage(lang) ? lang : "text";
+}
+
 // Reflow cramped/minified JS for display (the model's exec source, mostly).
 // Best-effort: on any parse trouble, fall back to the original text unchanged.
 export function beautifyJs(code: string): string {
@@ -140,9 +146,10 @@ function linkTip(url: string): string {
  * Model-written Markdown as escaped HTML: fenced code highlighted, tables, links with their destination as the tip.
  * `math: true` renders LaTeX ($…$, $$…$$, \(…\), \[…\]) with KaTeX. A ```mermaid fence is a diagram block from the
  * drawing cache (src/mermaid/); `diagrams` names a STATIC document's theme (the PDF), where a drawn fence is its image
- * alone and an undrawn one stays code.
+ * alone and an undrawn one stays code. `links: false` leaves every link as the text it was written as (a code line's
+ * gloss, whose writer read a tool's output: ruling 163); the default draws them.
  */
-export function markdown(src: string, opts: { math?: boolean; diagrams?: "light" | "dark"; addr?: (address: string) => string | null } = {}): string {
+export function markdown(src: string, opts: { math?: boolean; diagrams?: "light" | "dark"; addr?: (address: string) => string | null; msg?: (n: number) => boolean; links?: boolean } = {}): string {
     const codeBlocks: string[] = [];
     // Pull fenced code from the RAW source first (highlighted, not double-escaped),
     // stashed behind an ASCII placeholder restored at the end.
@@ -198,13 +205,24 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
         const stash = (html: string): string => { spans.push(html); return `@@IS${spans.length - 1}@@`; };
         const staged = t
             .replace(/`([^`]+)`/g, (_, c: string) => stash(`<code>${c}</code>`))
+            // `opts.msg` is given only for the model's own reply in its own session's transcript (LINKS.md, "Slice 3"): the
+            // form is `msg:-N`, N from 1 to 999, whole. A button that msg-links.ts scrolls on, never an `<a>`, so no URL
+            // handling can reach it; `msg` says whether N resolves, and false leaves the label. It runs BEFORE the link
+            // passes and its label may hold one level of brackets, so a link, a `window-ml:` link or an image written
+            // inside the label is part of the label's TEXT, never an element inside the button.
+            .replace(/(?<!!)\[((?:[^\[\]]|\[[^\]]*\])+)\]\(msg:-([1-9][0-9]{0,2})\)/g, (m: string, txt: string, n: string) => {
+                if (!opts.msg || quoted) return m;
+                const label = emph(txt.replace(/@@IS(\d+)@@/g, (_, i: string) => spans[+i]).replace(/<[^>]*>/g, ""));
+                if (!opts.msg(+n)) return stash(label);
+                return stash(`<button type="button" class="md-link md-msg" data-msg="${n}">${label}</button>`);
+            })
             .replace(/(?<!!)\[([^\]]+)\]\(window-ml:([A-Za-z0-9_/-]+)\)/g, (m: string, txt: string, address: string) => {
                 const tip = opts.addr && !quoted ? opts.addr(address) : null;
                 if (tip === null) return opts.addr && !quoted ? emph(txt) : m;
                 return stash(`<button type="button" class="md-link md-addr tt" data-addr="${address}" data-tip="${escapeHtml(tip)}">${emph(txt)}</button>`);
             })
-            .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, txt: string, url: string) =>
-                stash(`<a class="md-link tt" href="${url}" target="_blank" rel="noopener" data-tip="${linkTip(url)}">${emph(txt)}</a>`));
+            .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (m: string, txt: string, url: string) => opts.links === false ? stash(m)
+                : stash(`<a class="md-link tt" href="${url}" target="_blank" rel="noopener" data-tip="${linkTip(url)}">${emph(txt)}</a>`));
         return emph(staged).replace(/@@IS(\d+)@@/g, (_, i: string) => spans[+i]);
     };
     // GFM table helpers. Cells are already-escaped `text` (never raw source), so
@@ -340,11 +358,11 @@ export const rollupStatus = (s: Session): Status =>
 /** The same renderer, unwrapped for a run of text that sits INSIDE a line rather than being its own
  *  paragraph (a margin note beside a line of code). One `<p>` is peeled off; anything with real block
  *  structure keeps it, since stripping only the opening tag would leave unbalanced markup. */
-export function mdInline(src: string, addr?: (address: string) => string | null): string {
+export function mdInline(src: string, addr?: (address: string) => string | null, opts: { links?: boolean } = {}): string {
     // MATH ON, like the answer renderer: a note about code is exactly where a formula belongs ("sums
     // $\\sum q_i$ per rep" says it once instead of in a sentence), and a `$…$` left unrendered in a
     // margin is worse than not offering it at all.
-    const html = markdown(src, { math: true, addr });
+    const html = markdown(src, { math: true, addr, links: opts.links });
     const m = html.match(/^<p>((?:(?!<\/p>)[\s\S])*)<\/p>\s*$/);
     return m ? m[1] : html;
 }

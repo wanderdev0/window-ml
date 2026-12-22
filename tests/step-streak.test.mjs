@@ -230,6 +230,21 @@ test("a PENDING APPROVAL is the one call group-all still refuses to hide", () =>
     assert.deepEqual(kinds(out), ["exec×2", "fetch_url", "exec×2"], "the gate stands between two groups");
 });
 
+test("a turn whose reply's calls never started (a cut run's resume) is not folded: group-all leaves its line standing between two groups", () => {
+    // Its never-started line says what the model was not sent after the resume; folded, a person would not see it.
+    const cut = { ...turn(3, "exec"), neverStarted: ["exec"] };
+    const out = all([turn(1, "exec"), turn(2, "exec"), cut, turn(4, "exec"), turn(5, "exec")]);
+    assert.deepEqual(kinds(out), ["exec×2", "exec", "exec×2"], "the turn stands between two groups");
+    assert.deepEqual(out[1].neverStarted, ["exec"], "its never-started line is still there to draw");
+});
+
+test("the ordinary fold does not take a turn whose calls never started into a streak", () => {
+    const cut = { ...turn(2, "exec"), neverStarted: ["exec"] };
+    const out = foldStreaks([turn(1, "exec"), cut, turn(3, "exec")]);
+    assert.deepEqual(kinds(out), ["exec", "exec", "exec"], "three single-exec turns, the middle one not folded");
+    assert.deepEqual(out[1].neverStarted, ["exec"]);
+});
+
 test("a nested ask still WAITING is a decision too: a step already past its own gate is not folded over it", () => {
     // The sequence that was seen: the exec's own gate is answered, the step runs, and the `ml.sh` call it makes raises
     // an ask of its own. That step is no longer `awaitingApproval`, so only its `asks` say a person is needed, and a
@@ -362,7 +377,7 @@ test("a long tool list is what truncates: every other part of the head is kept w
     assert.match(css, /\.astreak-head > :not\(\.astreak-tools\)\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap/, "count, failures and time never shrink or wrap");
     assert.match(css, /\.astreak-tools\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;[^}]*min-width:\s*0/s, "the list gives way, with an ellipsis");
     const src = readFileSync(new URL("../src/sidebar/transcript/step-streak.tsx", import.meta.url), "utf8");
-    assert.match(src, /astreak-tools" \{\.\.\.cursorTipOn\(s\.tools\.join\(", "\), \{ delayMs: \d+, onlyIf: \(el\) => el\.scrollWidth > el\.clientWidth/, "the whole list on hover, only when it was cut");
+    assert.match(src, /astreak-tools" \{\.\.\.cursorTipPlain\(s\.tools\.join\(", "\), \{ delayMs: \d+, onlyIf: \(el\) => el\.scrollWidth > el\.clientWidth/, "the whole list on hover, only when it was cut");
 });
 
 // --- the failure count is the dev view's alone ---
@@ -373,6 +388,20 @@ test("the calm view hides the folded streak's failure count and the dev view kee
     assert.doesNotMatch(css, /(^|\n)\.astreak-bad\s*\{[^}]*display:\s*none/, "the base rule (the dev view) still draws it");
     const src = readFileSync(new URL("../src/sidebar/transcript/step-streak.tsx", import.meta.url), "utf8");
     assert.match(src, /\{failed \? <span class="astreak-bad">\{failed\} failed<\/span> : null\}/, "the element is still rendered, so the dev view has it");
+});
+
+// --- a group's step titles stay through its collapse ---
+
+test("the calm view hides a closed group's step titles, but not while it is CLOSING, and they still do not fade in", () => {
+    const css = readFileSync(new URL("../src/chat/chat.css", import.meta.url), "utf8");
+    // `expanded` is the reader's intent and comes off at the click; `closing` is on for the whole close animation. Hiding on
+    // `:not(.expanded)` alone dropped the titles at the click and animated the rows closed bare.
+    assert.match(css, /\.chat\.calm \.astreak:not\(\.expanded\):not\(\.closing\) \.astep-said\s*\{\s*display:\s*none;\s*\}/, "hidden only once neither expanded nor closing");
+    assert.doesNotMatch(css, /\.astreak:not\(\.expanded\) \.astep-said\s*\{[^}]*display:\s*none/, "no rule hides them on `:not(.expanded)` alone");
+    assert.match(css, /\.chat\.calm \.astreak \.astep-said\s*\{\s*animation:\s*none;\s*\}/, "a title in a group never fades in on open");
+    const src = readFileSync(new URL("../src/sidebar/transcript/step-streak.tsx", import.meta.url), "utf8");
+    // Anchored to the ROOT's class template (`astreak${…}`): the body's `astreak-body${closing ? " closing" : ""}` must not satisfy it.
+    assert.match(src, /class=\{`astreak\$\{[^`]*\$\{closing \? " closing" : ""\}[^`]*`\}/, "the group's root carries `closing` for the animation");
 });
 
 // --- the thinking after a group's last call comes out, in front of the answer ---

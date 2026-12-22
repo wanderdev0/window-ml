@@ -57,6 +57,9 @@ export interface TokenValue {
      *  and it is matched by `nearest()` so half-remembering the NAME still lands. It is a CLAIM, not a fact —
      *  model-authored — so it is always shown BESIDE the derived description, never instead of it. */
     label?: string;
+    /** The key a cited result was minted under (ToolResult.cite, a task's id): a later byte-identical result under the
+     *  same key reuses this pointer instead of minting another. */
+    citeKey?: string;
     t: number;
     step: number;
     /** The step's STORED seq (the loop's per-turn counter plus the turn's `seqBase`), when it has one: the
@@ -142,6 +145,17 @@ export function derefPipe(v: TokenValue, slot: "in" | "out", pipe?: string | str
     // With NO pipe the model wants the value as it would read it — the rendered table, not the {columns,rows}
     // JSON that only exists so the structural stages have something to work on.
     if (!stages.length) return slot === "in" ? (v.in ?? "") : (v.full ?? v.out);
+    const { text, rest } = pipeEntry(v, slot, stages);
+    // The remaining stages go through as an ARRAY, never re-joined into a string: joining and letting runPipe
+    // re-split is what used to tear `grep -E 'error|warn'` into two stages (silently returning nothing, or —
+    // for `'head|tail'` — a plausible wrong answer).
+    return rest.length ? runPipe(text, rest, limits) : text;
+}
+
+/** The text a pointer's line stages read, after any leading `latex` / `img` cast, and those stages: what
+ *  {@link derefPipe} pipes, for a caller that masks the text before the stages run (the model's dereference).
+ *  Throws, as derefPipe does, on a cast later in the pipe. */
+export function pipeEntry(v: TokenValue, slot: "in" | "out", stages: string[]): { text: string; rest: string[] } {
     let text = pipeInput(v, slot);
     let i = 0;
     for (; i < stages.length; i++) {
@@ -156,10 +170,7 @@ export function derefPipe(v: TokenValue, slot: "in" | "out", pipe?: string | str
         if (/^(latex|img|image)$/i.test(later))
             throw new Error(`\`${later}\` only works as the FIRST stage — it reads the output's type, not the text an earlier stage produced.`);
     }
-    // The remaining stages go through as an ARRAY, never re-joined into a string: joining and letting runPipe
-    // re-split is what used to tear `grep -E 'error|warn'` into two stages (silently returning nothing, or —
-    // for `'head|tail'` — a plausible wrong answer).
-    return rest.length ? runPipe(text, rest, limits) : text;
+    return { text, rest };
 }
 
 /** Resolve a `pipe` argument to its STAGES — the canonical form for EXECUTION. A string is split on unquoted

@@ -2,7 +2,7 @@
 // no layout, so the parts that matter here only exist in this file: the match is SCROLLED INTO VIEW by whatever holds
 // the block (a code block does not scroll on its own), the bar STICKS in view while the block is taller than the
 // panel, and the match is actually PAINTED through the highlight registry.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, openRunInSidebar } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

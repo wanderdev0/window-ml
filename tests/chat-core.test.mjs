@@ -202,6 +202,22 @@ test("store: a short ring says where paging starts, and each page replays into t
     store.dispose();
 });
 
+test("host services: earlierMore is true while an older page remains, false at the first event and for a session never paged", async () => {
+    const K = "laptop:bbbb0001";
+    const { store } = pagedWorld(50, 5);
+    const svc = hostServices(store, { kind: "web", prefs: { get: () => undefined, set() {} }, openImage() {}, saveFile() {}, copyText: async () => true });
+    assert.equal(svc.earlierMore(K), false, "not opened yet");
+    store.open(K);
+    await flush();
+    assert.equal(svc.earlierMore(K), true, "the ring is short");
+    await store.loadEarlier(K);
+    assert.equal(svc.earlierMore(K), true, "one page back, more before it");
+    await store.loadEarlier(K);
+    assert.equal(svc.earlierMore(K), false, "the first event is loaded");
+    assert.equal(svc.earlierMore("laptop:none0001"), false, "a session never paged");
+    store.dispose();
+});
+
 test("store: live events during paging stay, a second call while loading is ignored, and a failure is kept, not toasted", async () => {
     const K = "laptop:bbbb0001";
     const { fake, store } = pagedWorld(10, 3);
@@ -701,6 +717,41 @@ test("services: the first send to a run whose tab closed resumes it with no tab,
     const next = fake.commands.length;
     await svc.sendToSession("laptop:aaaa0001", "and again");
     assert.deepEqual(fake.commands.slice(next).map((c) => c.type), ["session.send"]);
+    store.dispose();
+});
+
+test("the page chip's No tab row: the fake host detaches a run from its tab only for `fromTab` on a runtime that says detachTab", async () => {
+    const caps = { chat: true, agent: true, tabs: true, detached: true, detachedResume: true };
+    const withTab = () => summary("laptop", "aaaa0001", { status: "capped", page: { url: "https://a.example/", title: "A", tabId: 7 } });
+    const mk = (c) => {
+        const fake = new FakeHost({ runtimes: [runtime("laptop", { capabilities: c })], sessions: [{ summary: withTab(), events: [agentStart("aaaa0001", "t")] }] });
+        const store = new ChatStore(fake);
+        store.start();
+        return { fake, store };
+    };
+    const session = { runtime: "laptop", hash: "aaaa0001" };
+
+    // Without fromTab, today's answer: the run is on a tab, so the resume conflicts.
+    let { fake, store } = mk({ ...caps, detachTab: true });
+    await flush();
+    let r = await fake.send({ type: "session.resume", session, target: { kind: "detached" } });
+    assert.deepEqual([r.ok, r.error?.code], [false, "conflict"]);
+    assert.equal(store.index.value.get("laptop:aaaa0001")?.page?.tabId, 7, "still on its tab");
+
+    // With fromTab: detached, no tab afterwards, held with none.
+    r = await fake.send({ type: "session.resume", session, target: { kind: "detached", fromTab: true } });
+    assert.equal(r.ok, true);
+    await flush();
+    const after = store.index.value.get("laptop:aaaa0001");
+    assert.equal(after.page?.tabId, undefined);
+    assert.equal(after.background?.noTab, true);
+    store.dispose();
+
+    // A runtime that does not say detachTab refuses fromTab the same way: the client never offers the row there.
+    ({ fake, store } = mk(caps));
+    await flush();
+    r = await fake.send({ type: "session.resume", session, target: { kind: "detached", fromTab: true } });
+    assert.deepEqual([r.ok, r.error?.code], [false, "conflict"]);
     store.dispose();
 });
 
@@ -1531,4 +1582,73 @@ test("view prefs: the baseline is written the first time, a read mark is this de
     installViewPrefs(up);
     assert.deepEqual(readState.value.seen, { [K]: 100 });
     assert.equal(up.all.get(READ_KEY).since, readState.value.since);
+});
+
+// --- the summary page's tabs and the tasks page: their addresses ---
+
+test("routes (summary): every summary tab has an address after the session's; an unknown tab is the summary tab", async () => {
+    const { parseRoute, formatRoute, SUMMARY_TABS } = await import("../src/chat/route.ts");
+    for (const summary of SUMMARY_TABS) {
+        const r = { session: "laptop:3f9a0c21", summary };
+        assert.deepEqual(parseRoute(formatRoute(r)), r, summary);
+    }
+    assert.equal(formatRoute({ session: "laptop:3f9a0c21", summary: "summary" }), "#/s/laptop%3A3f9a0c21/summary", "the home tab has no tab part");
+    assert.equal(formatRoute({ session: "laptop:3f9a0c21", summary: "tasks" }), "#/s/laptop%3A3f9a0c21/summary/tasks");
+    assert.deepEqual(parseRoute("#/s/laptop%3A3f9a0c21/summary/nope"), { session: "laptop:3f9a0c21", summary: "summary" });
+    assert.deepEqual(parseRoute("#/s/laptop:3f9a0c21/summary/tasks"), { session: "laptop:3f9a0c21", summary: "tasks" }, "a bare ':' reads the same");
+});
+
+test("routes (summary): the key is ONE segment; an old address whose key holds an encoded '/' still opens; a step part would fit beside", async () => {
+    const { parseRoute, formatRoute } = await import("../src/chat/route.ts");
+    assert.deepEqual(parseRoute("#/s/lab%2Fbox%3A1d2e3f40"), { session: "lab/box:1d2e3f40" }, "written encoded, as formatRoute writes it");
+    assert.equal(formatRoute({ session: "lab/box:1d2e3f40" }), "#/s/lab%2Fbox%3A1d2e3f40");
+    assert.deepEqual(parseRoute("#/s/laptop%3A3f9a0c21/step/4"), { session: "laptop:3f9a0c21" }, "an unknown part after the key opens the session");
+});
+
+test("routes (tasks): #/tasks and one status preset round-trip; an unknown status is the page unfiltered", async () => {
+    const { parseRoute, formatRoute } = await import("../src/chat/route.ts");
+    const { TASK_STATUSES } = await import("../src/chat/task-rows.ts");
+    assert.deepEqual(parseRoute("#/tasks"), { main: "tasks" });
+    for (const status of TASK_STATUSES) assert.deepEqual(parseRoute(formatRoute({ main: "tasks", status })), { main: "tasks", status }, status);
+    assert.deepEqual(parseRoute("#/tasks/nope"), { main: "tasks" });
+    assert.deepEqual(parseRoute("#/tasks/running/done"), { main: "tasks", status: "running" }, "one status at most");
+    assert.equal(formatRoute({ main: "tasks", status: "nope" }), "#/tasks");
+    assert.equal(formatRoute({ main: "tasks", session: "laptop:x", summary: "tasks" }), "#/tasks", "the page drawn over a session is what is on screen");
+});
+
+// --- the address writer: what it writes for the view on screen, and an address that moved on is left to the reader ---
+
+test("address writer: an address that moved on since it was read is never written over, whatever the view on screen", async () => {
+    const { addressWrite } = await import("../src/chat/route.ts");
+    // Back, then a link, faster than a render: the bar holds the link's address, the page last read back's.
+    assert.equal(addressWrite("#/search", "", {}), null, "the list's state does not clear the link's #/search");
+    const wants = [{}, { main: "search" }, { main: "settings", tab: "devices" }, { main: "tasks" }, { session: "laptop:3f9a0c21" }, { session: "laptop:3f9a0c21", summary: "tasks" }];
+    for (const [hash, seen] of [["#/search", ""], ["", "#/settings/devices"], ["#/settings/runtimes", "#/settings/devices"], ["#/s/laptop%3A3f9a0c21", "#/search"]])
+        for (const want of wants) assert.equal(addressWrite(hash, seen, want), null, `${JSON.stringify(want)} over ${hash || "(none)"} read as ${seen || "(none)"}`);
+});
+
+test("address writer: once read, the address follows the view: nothing when it already says it, push a step, replace the same place, clear for the list", async () => {
+    const { addressWrite } = await import("../src/chat/route.ts");
+    const at = (hash, want) => addressWrite(hash, hash, want);
+    // The link already read: the bar and the view agree.
+    assert.equal(at("#/search", { main: "search" }), null);
+    assert.equal(at("", {}), null, "no hash and the list: nothing to write");
+    // No link: opening a view is a step Back undoes.
+    assert.deepEqual(at("", { main: "settings", tab: "devices" }), { how: "push", hash: "#/settings/devices" });
+    assert.deepEqual(at("", { session: "laptop:3f9a0c21" }), { how: "push", hash: "#/s/laptop%3A3f9a0c21" });
+    assert.deepEqual(at("#/s/laptop%3A3f9a0c21", { session: "laptop:3f9a0c21", summary: "tasks" }), { how: "push", hash: "#/s/laptop%3A3f9a0c21/summary/tasks" }, "opening the summary is a step");
+    // The same place rewritten: another settings tab, one setting's row opened in Settings, the old #s= form, closing the summary or switching its tab.
+    assert.deepEqual(at("#/settings/devices", { main: "settings", tab: "runtimes" }), { how: "replace", hash: "#/settings/runtimes" });
+    assert.deepEqual(at("#/setting/autoApproveReadonly", { main: "settings", tab: "extension" }), { how: "replace", hash: "#/settings/extension" });
+    assert.deepEqual(at("#s=laptop%3A3f9a0c21", { session: "laptop:3f9a0c21" }), { how: "replace", hash: "#/s/laptop%3A3f9a0c21" });
+    assert.deepEqual(at("#/s/laptop%3A3f9a0c21/summary/tasks", { session: "laptop:3f9a0c21" }), { how: "replace", hash: "#/s/laptop%3A3f9a0c21" }, "closing the summary replaces");
+    assert.deepEqual(at("#/s/laptop%3A3f9a0c21/summary/tasks", { session: "laptop:3f9a0c21", summary: "files" }), { how: "replace", hash: "#/s/laptop%3A3f9a0c21/summary/files" });
+    // A summary of ANOTHER session is a different place.
+    assert.deepEqual(at("#/s/laptop%3A3f9a0c21/summary/tasks", { session: "desk:00aa11bb" }), { how: "push", hash: "#/s/desk%3A00aa11bb" });
+    // Leaving for another view is a step, so Back returns to it: settings to Search, and Search over an open summary.
+    assert.deepEqual(at("#/settings/devices", { main: "search" }), { how: "push", hash: "#/search" }, "leaving settings for Search pushes");
+    assert.deepEqual(at("#/s/laptop%3A3f9a0c21/summary/tasks", { session: "laptop:3f9a0c21", summary: "tasks", main: "search" }), { how: "push", hash: "#/search" }, "Search over a summary pushes");
+    // Back to the list: the hash is cleared.
+    assert.deepEqual(at("#/search", {}), { how: "clear" });
+    assert.deepEqual(at("#/settings/devices", {}), { how: "clear" });
 });

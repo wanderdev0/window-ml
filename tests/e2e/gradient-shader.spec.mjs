@@ -1,7 +1,7 @@
 // gradient-shader.spec.mjs — the gradient fills' WebGL2 renderer against their CPU reference: render each fill in real
 // Chromium to a float target, read every pixel back, and compare with the reference evaluated at the same pixel
 // centres (docs/spec/GRADIENT_FILLS.md §Tests). No extension: the module is bundled into a blank page.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import * as esbuild from "esbuild";
 import path from "node:path";
 

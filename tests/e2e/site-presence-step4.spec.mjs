@@ -15,7 +15,7 @@
 // One shape a row cannot check from the page, said plainly: a page cannot tell a CLOSED shadow root from none. The
 // rows pin what a page reads — nothing of ours inside the host — and the fix's own tests pin the root being closed.
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchClean } from "./fixtures/detect/clean-browser.mjs";
 import { startProbeSite, DETECT_RESOLVER_ARGS } from "./fixtures/detect/server.mjs";
 import { openProbe, waitFor, sleep } from "./fixtures/detect/measure.mjs";

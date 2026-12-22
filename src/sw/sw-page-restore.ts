@@ -10,6 +10,8 @@
 // closed root created before this point stays unreachable until the tab is reloaded.
 
 import { isVisible, injectPageScripts } from "./sw-presence";
+import { refuseIfCovered } from "./sw-privacy";
+import { tabNow } from "./top-frame";
 
 /** Chrome's own words for "that tab has nothing listening", which is not an error about the message. */
 export const NO_RECEIVER = /Receiving end does not exist|Could not establish connection/i;
@@ -25,6 +27,8 @@ const REINJECT_READY_MS = 4000, REINJECT_POLL_MS = 100;
  * @throws when the extension may not script the tab at all
  */
 export async function restoreContentScripts(tabId: number): Promise<boolean> {
+    // Privacy mode (PRIVACY_MODE.md, gate 5): nothing of a run's is put into a covered tab.
+    await refuseIfCovered("inject", tabId);
     // `world` is in the manifest and not yet in the typings, so the entry is read through its own shape.
     type ContentScript = { js?: string[]; all_frames?: boolean; world?: "MAIN" | "ISOLATED" };
     for (const cs of (chrome.runtime.getManifest().content_scripts ?? []) as ContentScript[]) {
@@ -38,7 +42,7 @@ export async function restoreContentScripts(tabId: number): Promise<boolean> {
     // The main-world scripts are no longer in the manifest (sw-presence.ts): a visible page gets them back here, after
     // the content script, so it hears their hello. A hidden page gets nothing; a run started on it asks for them itself
     // (`adoptOnTab`), and the content script's listener is all the caller needs until then.
-    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    const tab = await tabNow(tabId);
     if (!await isVisible(tab?.url)) return true;
     await injectPageScripts(tabId);
     // Wait for the MAIN world, not for the content script: the content script registers its listener before

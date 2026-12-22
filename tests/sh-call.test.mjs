@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { credentialFor, factsFlavour, flavourReplan, manifestSha256, parseShRun, planSpawn, shFacts, shCardLines, headText, shOut, shResult, wireCodeOf, manifestFor, SHIPPED_MANIFESTS, ShRefused, SH_LIMITS, envelopeFor, envelopeMismatch, envelopeText, protectedChangesText, shOutcome, shOutcomeLines, SH_CHANGES_SHOWN, unaskedCalls, unaskedLines, isTildeArg, tildeLines, hiddenSecretsLines, SH_HIDDEN_SHOWN } from "../src/shell/sh-call.ts";
+import { credentialFor, factsFlavour, flavourReplan, manifestSha256, parseShRun, planSpawn, shFacts, shCardLines, headText, utf8CutTail, shOut, shResult, wireCodeOf, manifestFor, normalPath, SHIPPED_MANIFESTS, ShRefused, SH_LIMITS, envelopeFor, envelopeMismatch, envelopeText, protectedChangesText, shOutcome, shOutcomeLines, SH_CHANGES_SHOWN, unaskedCalls, unaskedLines, isTildeArg, tildeLines, hiddenSecretsLines, SH_HIDDEN_SHOWN } from "../src/shell/sh-call.ts";
 import { HostClient, HostError, hostTakesEnvelope, READ_CHUNK, bytesOf } from "../src/shell/host-protocol.ts";
 
 const S = { cwd: "/w" };
@@ -668,8 +668,56 @@ test("a stream's head is text when it is text, a note when it is binary, and say
     assert.match(bin.text, /^\[binary output: .*, 7 bytes\]$/);
 });
 
+test("a cut head stops before a character the cut split, and its note's N is the raw offset where its text ends", () => {
+    const enc = new TextEncoder();
+    const euro = enc.encode("ab€");   // 2 + 3 bytes
+    for (const [cut, n] of [[5, null], [4, 2], [3, 2], [2, 2]]) {
+        const t = headText(euro.subarray(0, cut), 50);
+        if (n === null) assert.equal(t.text, "ab€… [first 5 of 50 bytes]");
+        else assert.equal(t.text, `ab… [first ${n} of 50 bytes]`, `cut at ${cut}`);
+        assert.ok(!t.text.includes("\uFFFD"));
+    }
+    // A whole output keeps what it ends with, a split character included: nothing follows it to complete it.
+    assert.deepEqual(headText(euro.subarray(0, 4), 4), { text: new TextDecoder().decode(euro.subarray(0, 4)), complete: true });
+});
+
+test("utf8CutTail: the bytes of a split character at a cut, for every character width and every cut inside it", () => {
+    const enc = new TextEncoder();
+    for (const ch of ["a", "é", "€", "𝄞"]) {   // 1, 2, 3 and 4 bytes
+        const b = enc.encode(`x${ch}`);
+        for (let cut = 1; cut <= b.length; cut++) {
+            const inside = cut - 1;   // bytes of ch before the cut
+            const want = inside === 0 || inside === b.length - 1 ? 0 : inside;
+            assert.equal(utf8CutTail(b.subarray(0, cut)), want, `${ch} cut ${inside} bytes in`);
+        }
+    }
+    assert.equal(utf8CutTail(new Uint8Array()), 0);
+});
+
+test("utf8CutTail on invalid bytes at a cut: 0 to 3, and never a valid character dropped", () => {
+    const cases = [
+        [[0x61, 0x80], 0, "a lone continuation byte"],
+        [[0x80, 0x80, 0x80, 0x80], 0, "continuation bytes with no lead"],
+        [[0xc3, 0xa9, 0x80], 0, "a whole é and a stray continuation"],
+        [[0x61, 0xc0], 1, "an overlong two-byte lead at the end"],
+        [[0x61, 0xc1, 0x80], 0, "an overlong pair: complete in length, left to the decoder"],
+        [[0x61, 0xf8], 1, "a lead past 0xF4"],
+        [[0xc3, 0xa9, 0xe2], 1, "a whole é, then a three-byte lead"],
+        [[0xf0, 0x9d, 0x84, 0x9e], 0, "a whole four-byte character"],
+    ];
+    for (const [bytes, want, what] of cases) {
+        const b = new Uint8Array(bytes);
+        const n = utf8CutTail(b);
+        assert.equal(n, want, what);
+        assert.ok(n >= 0 && n <= 3, what);
+        // What is kept decodes to the same characters it held before the cut, less only an incomplete tail.
+        const kept = new TextDecoder().decode(b.subarray(0, b.length - n));
+        assert.ok(new TextDecoder().decode(b).startsWith(kept.replace(/\uFFFD+$/, "")), what);
+    }
+});
+
 test("a stream the host could not keep is an error, and a truncated one is never complete", () => {
-    assert.deepEqual(shOut({ error: "disk full" }, null, new Uint8Array()), { token: null, size: 0, truncated: false, sha256: "", text: "", complete: false, error: "disk full" });
+    assert.deepEqual(shOut({ error: "disk full" }, null, new Uint8Array()), { token: null, size: 0, truncated: false, complete: false, error: "disk full", text: "" });
     const t = shOut({ ptr: "out:1", size: 2, sha256: "ab", truncated: true }, "@tool:abc1234", new TextEncoder().encode("hi"));
     assert.equal(t.complete, false);
     assert.equal(t.token, "@tool:abc1234");
@@ -994,14 +1042,16 @@ test("only a span that carries an unasked record with an argv is a line", () => 
 
 // --- the host client: seq, done, close ---
 
-/** A port whose other end the test plays. */
+/** A port whose other end the test plays; `closes` counts the client closing it from its side. */
 function fakePort() {
     const sent = [];
     let onMsg, onClose;
-    return {
-        sent, port: { send: (m) => sent.push(m), onMessage: (cb) => { onMsg = cb; }, onClose: (cb) => { onClose = cb; } },
+    const f = {
+        sent, closes: 0,
+        port: { send: (m) => sent.push(m), onMessage: (cb) => { onMsg = cb; }, onClose: (cb) => { onClose = cb; }, close: () => { f.closes++; } },
         reply: (m) => onMsg(m), close: (why) => onClose(why),
     };
+    return f;
 }
 
 test("answers are matched by seq in any order, and an error answer is a HostError with the host's code", async () => {
@@ -1078,10 +1128,60 @@ test("when the port closes every pending call and waiter fails Disconnected, and
     await assert.rejects(new HostClient(g.port).hello(), (e) => e.code === "Disconnected");
 });
 
+test("closing the client closes its port once, and a call in flight still fails Disconnected with the reason", async () => {
+    const f = fakePort();
+    const c = new HostClient(f.port);
+    const pending = c.start("c1"), waiting = c.waitDone("c1");
+    c.close("the settings changed");
+    assert.equal(f.closes, 1, "the port is closed from this side, so the host's process ends");
+    for (const p of [pending, waiting, c.hello()]) await assert.rejects(p, (e) => e.code === "Disconnected" && /the settings changed/.test(e.message));
+    c.close("again");
+    f.close("Chrome reported it gone");
+    assert.equal(f.closes, 1, "once only");
+});
+
+test("a port whose other end went is not closed again from this side", async () => {
+    const f = fakePort();
+    const c = new HostClient(f.port);
+    f.close("host exited");
+    c.close("idle");
+    assert.equal(f.closes, 0);
+    const g = fakePort();
+    g.port.close = () => { throw new Error("Attempting to use a disconnected port object"); };
+    const d = new HostClient(g.port);
+    const inFlight = d.start("c1");
+    d.close("probe");
+    await assert.rejects(inFlight, (e) => e.code === "Disconnected" && /probe/.test(e.message), "a port that throws on close still fails the calls in flight");
+    assert.equal(d.isClosed, true, "a port that throws on close still leaves the client closed");
+});
+
 test("a read asks for at most one chunk, from a non-negative whole offset; bytes come back from base64", () => {
     const f = fakePort();
     const c = new HostClient(f.port);
     void c.read("out:1", -5.5, 10 * READ_CHUNK);
     assert.deepEqual(f.sent[0].args, { ptr: "out:1", offset: 0, length: READ_CHUNK });
     assert.deepEqual([...bytesOf({ $bytes: "aGk=" })], [104, 105]);
+});
+
+// --- one textual path normaliser, shared by the manifest choice, the roots and the manifest proposal ---
+
+test("normalPath: clamps .. at the root, drops empty and . segments, and leaves every other character alone", () => {
+    const cases = [
+        ["", "/"], ["/", "/"], [".", "/"], ["..", "/"], ["a/../..", "/"], ["/../../etc", "/etc"],
+        ["/a/./b", "/a/b"], ["//a//b/", "/a/b"], ["/a/b/", "/a/b"], ["a/", "/a"],
+        ["a/b/../../../c", "/c"], ["/a/b/../../../../c", "/c"],
+        ["~", "/~"], ["~/x", "/~/x"], ["/~/x", "/~/x"],
+        ["a\\..\\b", "/a\\..\\b"], ["/a\\b/..", "/"],
+        ["%2e%2e/", "/%2e%2e"], ["/a/%2e%2e/b", "/a/%2e%2e/b"],
+        ["/a/.../b", "/a/.../b"], ["/a/..b/c", "/a/..b/c"],
+        ["‥/x", "/‥/x"], ["/a/．．/b", "/a/．．/b"], ["/a/..​/b", "/a/..​/b"],
+        ["/a\0/../b", "/b"], ["/a/b\0", "/a/b\0"], ["\0", "/\0"],
+    ];
+    for (const [given, want] of cases) assert.equal(normalPath(given), want, JSON.stringify(given));
+});
+
+test("normalPath: a deep path is normalised in one pass, and it is idempotent", () => {
+    assert.equal(normalPath("/" + "a/".repeat(50000) + "../x"), "/" + "a/".repeat(49999) + "x");
+    assert.equal(normalPath("../".repeat(10000) + "x"), "/x");
+    for (const p of ["/a/./b/../c", "//x//", "a/../..", "/a/b/"]) assert.equal(normalPath(normalPath(p)), normalPath(p));
 });

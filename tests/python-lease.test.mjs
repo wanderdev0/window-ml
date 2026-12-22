@@ -19,6 +19,7 @@ const EXT = "ext-id";
 
 const sent = [];
 let cancelHow = "interrupted";
+let cancelWhy = null;   // what the offscreen document says about a kill (CellCancelWhy), or null for none
 let tailAnswer = { running: true, text: "" };
 let resultAnswer = { result: null };   // what the offscreen document answers PY_RESULT with
 let syncExtra = {};   // settings the mocked sync storage holds beyond the defaults
@@ -29,7 +30,7 @@ globalThis.chrome = {
         id: EXT, lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://${EXT}/${p}`,
         sendMessage: async (m) => {
             sent.push(JSON.parse(JSON.stringify(m)));
-            if (m.type === "PY_CANCEL") return { how: cancelHow };
+            if (m.type === "PY_CANCEL") return { how: cancelHow, ...(cancelWhy ? { why: cancelWhy } : {}) };
             if (m.type === "PY_TAIL") return tailAnswer;
             if (m.type === "PY_RESULT") return resultAnswer;
             if (m.type === "PY_RUN" && pyRunHold) return pyRunHold;
@@ -57,6 +58,9 @@ const { resetStateRegistry } = await import("../src/state-registry.ts");
 const { runControllers, runInboxes } = await import("../src/sw/sw-runs.ts");
 const { runLog } = await import("../src/sw/sw-run-log.ts");
 const { ringAppend, PY_LEASE_MS, PY_LEASE_MAX_MS, PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS } = await import("../src/python/py-lease.ts");
+const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+const { forPerson } = await import("../src/sw/sw-scrub.ts");
+const { OUTPUT_CAP } = await import("../src/contract/contract-pointers.ts");
 
 const OFFSCREEN = { id: EXT, url: `chrome-extension://${EXT}/offscreen.html` };
 const TASK_ID = /^t[0-9a-f]{6}$/;
@@ -135,7 +139,7 @@ test("past the lease the answer is {detached: {id, elapsedMs, tail, text}}, onDe
     assert.ok(c.r.elapsedMs >= 30, String(c.r.elapsedMs));
     assert.match(c.r.tail, /step 2/);
     assert.match(c.r.text, new RegExp(`task ${c.r.id}`));
-    assert.match(c.r.text, /you expected ~0 s/);
+    assert.match(c.r.text, /You expected ~0 s/);
     assert.match(c.r.text, /Output so far:\nstdout \(2 lines so far\):\nstep 1\nstep 2/);
     assert.equal(c.detaches(), 1);
     const rec = (await runLog.forRun(c.runId)).filter((e) => e.subsystem === "python" && e.kind === "detached");
@@ -178,7 +182,7 @@ test("an expect_ms at or over the detached ceiling still detaches, at half the c
         const rec = (await runLog.forRun(c.runId)).filter((e) => e.subsystem === "python" && e.kind === "detached");
         assert.equal(rec[0].detail.leaseMs, PY_LEASE_MAX_MS);
         assert.equal(rec[0].detail.expectMs, expectMs);
-        assert.match(r.detached.text, new RegExp(`you expected ~${Math.round(expectMs / 1000)} s, and a cell runs attached for at most ${PY_LEASE_MAX_MS / 1000} s, so it is running as expected`));
+        assert.match(r.detached.text, new RegExp(`You expected ~${Math.round(expectMs / 1000)} s, and a cell runs attached for at most ${PY_LEASE_MAX_MS / 1000} s, so it is running as expected`));
         assert.doesNotMatch(r.detached.text, /stall/, "a cell the cap detached is not called stalled");
         await done(c);
     }
@@ -187,24 +191,97 @@ test("an expect_ms at or over the detached ceiling still detaches, at half the c
 test("pyDetachedText says 'you expected ~N s' with expect_ms and 'no expect_ms was given' without it, and names the task, the end of the turn and the ceiling", () => {
     const withE = pyDetachedText("tabc123", 15_000, 45_000, "");
     assert.match(withE, /task tabc123 after 15 s/);
-    assert.match(withE, /you expected ~45 s/);
-    assert.doesNotMatch(withE, /no expect_ms/);
+    assert.match(withE, /You expected ~45 s/);
+    assert.doesNotMatch(withE, /no expect_ms/i);
     assert.doesNotMatch(withE, /running as expected/, "an estimate the lease ran out on is a stall, not the cap");
     const capped = pyDetachedText("tabc123", PY_LEASE_MAX_MS, PY_LEASE_MAX_MS + 1000, "");
-    assert.match(capped, new RegExp(`you expected ~${PY_LEASE_MAX_MS / 1000 + 1} s, and a cell runs attached for at most ${PY_LEASE_MAX_MS / 1000} s, so it is running as expected: wait for it, or use the task tool`));
-    assert.doesNotMatch(capped, /stall|no expect_ms/);
+    assert.match(capped, new RegExp(`You expected ~${PY_LEASE_MAX_MS / 1000 + 1} s, and a cell runs attached for at most ${PY_LEASE_MAX_MS / 1000} s, so it is running as expected: wait for it, or use the task tool`));
+    assert.doesNotMatch(capped, /stall|no expect_ms/i);
     assert.match(pyDetachedText("tabc123", PY_LEASE_MAX_MS, PY_LEASE_MAX_MS, ""), /investigate the stall/, "an estimate equal to the cap ran out: a stall");
-    assert.match(withE, /keeps running after your answer/);
-    assert.match(withE, /read at the start of the next turn/);
+    assert.match(withE, /runs on after your answer/);
+    assert.match(withE, /Its finish does not start a turn in this run|its finish starts your next turn/, "it says whether its finish starts a turn");
     assert.doesNotMatch(withE, /turn ends/, "the turn no longer ends the task");
     assert.match(withE, /the sandbox ends it at 60 min/, "no cap given: the ceiling");
     assert.match(pyDetachedText("tabc123", 15_000, 45_000, "", 600_000), /the sandbox ends it at 10 min/, "the cap applied, not the ceiling");
     assert.match(pyDetachedText("tabc123", 15_000, 45_000, "", 90_000), /the sandbox ends it at 90 s/, "a cap that is not whole minutes is in seconds");
     assert.doesNotMatch(withE, /Output so far/);
     const without = pyDetachedText("tabc123", PY_LEASE_MS, null, "x");
-    assert.match(without, /no expect_ms was given, so the \d+ s default applied/);
-    assert.doesNotMatch(without, /you expected/);
+    assert.match(without, /No expect_ms was given, so the \d+ s default applied/);
+    assert.doesNotMatch(without, /You expected/);
     assert.match(without, /Output so far:\nx$/);
+});
+
+test("a python_exec Detached text leads with ending the turn where its finish starts the next one, and promises no turn where it does not", async () => {
+    const { TASK_AWAIT_MAX_MS } = await import("../src/sw/sw-tasks.ts");
+    const wake = pyDetachedText("tabc123", 15_000, 45_000, "", PY_DETACHED_MAX_MS, true);
+    assert.ok(wake.startsWith("Detached: python_exec detached as task tabc123 after 15 s. If you need nothing else from this turn, end it: while this tab stays open its finish starts your next turn, with its result as a [task tabc123 …] message. "), wake);
+    const quiet = pyDetachedText("tabc123", 15_000, 45_000, "", PY_DETACHED_MAX_MS, false);
+    assert.ok(quiet.startsWith("Detached: python_exec detached as task tabc123 after 15 s. Its finish does not start a turn in this run: its result, a [task tabc123 …] message, is read at the person's next message, so await it if this answer needs it. "), quiet);
+    assert.doesNotMatch(quiet, /end it|starts your next turn/, "a run with no wake to come was told to end its turn");
+    for (const t of [wake, quiet]) {
+        assert.ok(t.includes(` An await waits at most ${TASK_AWAIT_MAX_MS / 1000} s. `), `the await's cap, read from its constant: ${t}`);
+        assert.ok(t.includes(" It runs on after your answer until it finishes or is cancelled, and the sandbox ends it at 60 min. "), t);
+        assert.ok(t.includes(" Until it is done or cancelled, another python_exec in this run is refused. "), t);
+        assert.ok(t.includes(" You expected ~45 s and it is still running: investigate the stall, or use the task tool (await, tail, cancel). "), t);
+    }
+    assert.equal(pyDetachedText("tabc123", 15_000, 45_000, ""), quiet, "no wake argument: the text promises none");
+    for (const wakes of [true, false]) for (const e of [null, 9000, PY_LEASE_MAX_MS + 1000]) for (const tail of ["", "x"]) {
+        const t = pyDetachedText("tabc123", PY_LEASE_MS, e, tail, PY_DETACHED_MAX_MS, wakes);
+        assert.doesNotMatch(t, / {2}/, "no double spaces");
+        assert.doesNotMatch(t, /undefined|NaN/, t);
+    }
+});
+
+test("a real detach in a worker-built run on its tab is told its finish starts the next turn; the same cell in a page's run is not", T, async () => {
+    const { bgRuns } = await import("../src/sw/sw-runs.ts");
+    const runId = "run-py-wake";
+    bgRuns.set(runId, { p: { runId, builtBy: "worker" }, tabId: 7, messages: [] });
+    const c = await detached({ runId });
+    assert.match(c.r.text, /^Detached: python_exec detached as task t[0-9a-f]{6} after 0 s\. If you need nothing else from this turn, end it: while this tab stays open its finish starts your next turn/);
+    c.resolve({ out: "x" });
+    await done(c);
+    bgRuns.delete(runId);
+    const page = await detached();
+    assert.match(page.r.text, /^Detached: python_exec detached as task t[0-9a-f]{6} after 0 s\. Its finish does not start a turn in this run/);
+    page.resolve({ out: "x" });
+    await done(page);
+});
+
+test("a detached python_exec task outlives the answer (no turnBound), the clause the task tool's description gives it", T, async () => {
+    const { turnTasksRunning } = await import("../src/sw/sw-tasks.ts");
+    const c = await detached();
+    assert.equal(turnTasksRunning(c.runId), false, "a python_exec task ends with the turn");
+    assert.ok((await import("../src/tools/task-tool.ts")).taskTool((d) => d).description.includes("A python_exec or ml.sh task runs on after your answer until it finishes, its deadline or a cancel; "));
+    c.resolve({ out: "x" });
+    await done(c);
+});
+
+test("every python_exec Detached text carries the sign-in hint at the end of its own words, before the cell's output (docs/spec/ASYNC_CALLS.md, sign-in piece 3)", async () => {
+    const { SIGN_IN_HINT } = await import("../src/sw/sw-tasks.ts");
+    assert.ok(pyDetachedText("tabc123", 15_000, 45_000, "").endsWith(` ${SIGN_IN_HINT}`));
+    const withTail = pyDetachedText("tabc123", PY_LEASE_MS, null, "! First copy your one-time code: 1A2B-3C4D");
+    assert.ok(withTail.includes(` ${SIGN_IN_HINT}\nOutput so far:\n`), "the hint is the extension's text, never placed after the program's output");
+});
+
+// --- a nested ask raised while the cell is attached (sw-asks.ts): the lease does not wait for the card ---
+
+test("a cell whose ask is still up at its lease detaches as any cell; the card stays, and an allow after the detach still reaches the call", T, async () => {
+    const { hostAsks, raiseAsk } = await import("../src/sw/sw-asks.ts");
+    const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
+    const c = cell({ expectMs: 40, seq: 3 });
+    const unhost = hostAsks({ runId: c.runId, unattended: false, routing: "ui", signal: c.ctl.signal, emit: () => {}, stepOf: () => 3, running: () => true });
+    c.start();
+    const asked = raiseAsk(c.runId, 3, { kind: "sh", facts: { argv: ["true"] }, deadline: { at: Date.now() + 60_000, limitMs: 60_000 } });
+    const r = await c.answer;
+    assert.ok(r.detached, "it detached at its lease with the card up: " + JSON.stringify(r));
+    const keys = [...pendingApprovals.keys()].filter((k) => k.startsWith(`${c.runId}:3#`));
+    assert.equal(keys.length, 1, "the card is still waiting after the detach");
+    assert.equal(resolveApproval(keys[0], { approved: true, source: "user" }), true);
+    const o = await asked;
+    assert.deepEqual([o.allowed, o.state], [true, "allowed"], "the detached cell's call gets the person's answer");
+    c.resolve({ out: "done" });
+    unhost();
+    await done(c);
 });
 
 // --- the kernel lock ---
@@ -330,19 +407,56 @@ test("task cancel sends PY_CANCEL for the cell; 'interrupted' says the names are
     await done(c);
 });
 
-test("task cancel answered 'killed' says the names are lost and names the interrupt bound", T, async () => {
+test("task cancel answered 'killed' with its why says the names are lost, names the interrupt bound and the cause the sandbox reported", T, async () => {
     const c = await detached();
-    cancelHow = "killed";
+    cancelHow = "killed"; cancelWhy = "unread";
     const text = await taskAction(c.runId, { op: "cancel", id: c.r.id });
-    cancelHow = "interrupted";
-    assert.equal(text, `task ${c.r.id}: ${pyCancelText("killed")}`);
+    cancelHow = "interrupted"; cancelWhy = null;
+    assert.equal(text, `task ${c.r.id}: ${pyCancelText({ how: "killed", why: "unread" })}`);
     assert.match(text, /names are lost/);
     assert.match(text, new RegExp(`within ${Math.round(PY_INTERRUPT_KILL_MS / 1000)} s of its interrupt`));
+    assert.match(text, /a C call held the thread/, "the why the sandbox read at kill time is the one told");
     assert.match(text, /terminated/);
     c.reject(new Error("worker terminated"));
     await until(() => c.inbox().length > 0);
     assert.match(c.inbox()[0].text, /^\[task \w+ cancelled after \d+ s: python_exec failed: worker terminated\]$/);
     await done(c);
+});
+
+test("task cancel answered 'killed' with no why tells the model no cause either: the relay never invents one", T, async () => {
+    const c = await detached();
+    cancelHow = "killed"; cancelWhy = null;
+    const text = await taskAction(c.runId, { op: "cancel", id: c.r.id });
+    cancelHow = "interrupted";
+    assert.equal(text, `task ${c.r.id}: ${pyCancelText({ how: "killed" })}`, "the task's sentence is the bare one, not a cause the offscreen never named");
+    assert.doesNotMatch(text, /inside a C function|C call held|SIGINT|no way to interrupt|kept running|caught/, `and it names no cause of its own: ${text}`);
+    c.reject(new Error("worker terminated"));
+    await until(() => c.inbox().length > 0);
+    await done(c);
+});
+
+test("a cancel answered 'killed' with no why names no cause: the sandbox's answer is the only source of one", () => {
+    // Pinned exactly, not by what it lacks: "the sandbox has no way to interrupt a cell" matches none of the causes,
+    // so a doesNotMatch-only row let pyCancelText answer a missing why with the no-channel sentence.
+    const bare = `it did not stop within ${Math.round(PY_INTERRUPT_KILL_MS / 1000)} s of its interrupt, so the sandbox was terminated; this run's names are lost.`;
+    for (const answer of [{ how: "killed" }, "killed"]) {
+        const text = pyCancelText(answer);
+        assert.equal(text, bare, `the model gets the bare sentence exactly, with no cause filled in: ${text}`);
+        assert.match(text, /names are lost/, "the cost stays stated");
+    }
+    assert.equal(pyCancelText({ how: "killed" }), pyCancelText("killed"), "a bare string is an answer with no why");
+});
+
+test("each why the sandbox reports reaches the model as its own sentence: an interrupt the cell kept running past is neither a C call nor one cause", () => {
+    const unread = pyCancelText({ how: "killed", why: "unread" });
+    assert.match(unread, /a C call held the thread/);
+    const swallowed = pyCancelText({ how: "killed", why: "kept-running" });
+    assert.match(swallowed, /caught KeyboardInterrupt, or handles SIGINT itself/, "both causes the flag allows, the caught one first");
+    assert.doesNotMatch(swallowed, /inside a C function|C call held/, `a read interrupt is not a C call: ${swallowed}`);
+    const none = pyCancelText({ how: "killed", why: "no-channel" });
+    assert.match(none, /no way to interrupt/);
+    assert.doesNotMatch(none, /inside a C function|C call held|SIGINT/);
+    for (const t of [unread, swallowed, none]) assert.match(t, /names are lost/, `the cost stays stated: ${t}`);
 });
 
 test("task cancel answered 'ended' does not mark the task cancelled: a result that follows is a done task", T, async () => {
@@ -380,12 +494,36 @@ test("task tail sends PY_TAIL for the cell and returns the last `lines` lines un
     const c = await detached();
     tailAnswer = { running: true, text: "a\nb\nc\nd\n" };
     const before = sentOf("PY_TAIL").length;
-    const text = await taskAction(c.runId, { op: "tail", id: c.r.id, lines: 2 });
+    const a = await taskAction(c.runId, { op: "tail", id: c.r.id, lines: 2 });
+    assert.equal(a.cite, c.r.id, "the cell's output is cited under its task's id");
+    const text = a.content;
     assert.deepEqual(sentOf("PY_TAIL").slice(before), [{ type: "PY_TAIL", cell: c.id }]);
     assert.equal(text, pyTailText("a\nb\nc\nd\n", 2, 1e6).text);
     assert.equal(text, "stdout (last 2 lines so far):\nc\nd");
     tailAnswer = { running: true, text: "" };
     await done(c);
+});
+
+test("a registered secret only in the part of a cell's output the tail cut is scrubbed out of the stored whole: the value, the snapshot and a pipe view over it", T, async () => {
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const { readStoredText, claimValue } = await import("../src/sw/sw-values.ts");
+    const { runPipe } = await import("../src/pointers/text-pipe.ts");
+    _setRegistryForTest([{ name: "PLUG_PASSWORD", value: "REALSECRET-4b1d-77" }]);
+    try {
+        const c = await detached();
+        tailAnswer = { running: true, text: ["pw=REALSECRET-4b1d-77", ...Array.from({ length: 40 }, (_, i) => `row${i}:${"q".repeat(400)}`)].join("\n") + "\n" };
+        const a = await taskAction(c.runId, { op: "tail", id: c.r.id, lines: 41 });
+        assert.equal(typeof a.textValue, "string", "the tail was cut, so the whole was stored");
+        assert.ok(!a.content.includes("pw="), "the secret's line is only in the cut part, so only the stored whole could hold it");
+        await claimValue(a.textValue, c.runId);
+        const whole = await readStoredText(a.textValue, c.runId);
+        assert.ok(whole.includes("pw="), "positive control: the stored whole holds the cut line");
+        assert.ok(!whole.includes("REALSECRET"), `the stored whole (the pointer's value) is scrubbed: ${whole.slice(0, 120)}`);
+        assert.ok(!a.content.includes("REALSECRET"), "and the snapshot (:out)");
+        assert.ok(!runPipe(whole, "grep pw=").includes("REALSECRET"), "and a pipe view over the value");
+        tailAnswer = { running: true, text: "" };
+        await done(c);
+    } finally { _setRegistryForTest([]); }
 });
 
 test("task tail on a cell the offscreen document no longer runs answers 'It has just ended…'", T, async () => {
@@ -394,6 +532,34 @@ test("task tail on a cell the offscreen document no longer runs answers 'It has 
     assert.match(await taskAction(c.runId, { op: "tail", id: c.r.id }), /^It has just ended; its result arrives on its own\.$/);
     tailAnswer = { running: true, text: "" };
     await done(c);
+});
+
+/** A registered value whose characters no header or filler holds: any of them in a masked tail is a fragment. */
+const CUT_ALPHABET = "§¶¤¦©®°±µ";
+const CUT_VALUE = "§¶¤¦©®°±µ§¶¤¦©®°";
+const cutLeaks = (t) => [...t].some((c) => CUT_ALPHABET.includes(c));
+
+test("a detached cell's tails cut where they split no registered value: the detached answer's at 500 characters and `task tail`'s at 8 KiB", T, async () => {
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const { forPerson } = await import("../src/sw/sw-scrub.ts");
+    _setRegistryForTest([{ name: "CUT_SEC", value: CUT_VALUE }]);
+    try {
+        for (const d of [1, 8, CUT_VALUE.length - 1]) {
+            // One line each: the cap's window starts `d` characters into the value.
+            tailAnswer = { running: true, text: `${"a".repeat(600)}${CUT_VALUE}${"b".repeat(500 - CUT_VALUE.length + d)}\n` };
+            const c = await detached();
+            try {
+                const told = forPerson(c.r.text);
+                assert.ok(!cutLeaks(told), `d=${d}: the detached answer's tail carries no fragment: ${JSON.stringify(told.slice(-120))}`);
+                assert.match(told, /b{20}/, "the detached answer has a tail");
+                tailAnswer = { running: true, text: `${"a".repeat(9000)}${CUT_VALUE}${"b".repeat(8192 - CUT_VALUE.length + d)}\n` };
+                const a = await taskAction(c.runId, { op: "tail", id: c.r.id, lines: 1 });
+                const tailed = forPerson(a.content);
+                assert.ok(!cutLeaks(tailed), `d=${d}: task tail carries no fragment: ${JSON.stringify(tailed.slice(0, 120))}`);
+                assert.match(tailed, /b{20}/, "the tail is there");
+            } finally { tailAnswer = { running: true, text: "" }; await done(c); }
+        }
+    } finally { _setRegistryForTest([]); tailAnswer = { running: true, text: "" }; }
 });
 
 // --- Stop and the turn's end ---
@@ -473,7 +639,7 @@ test("pyTailText: an empty ring, fewer lines than asked, more than asked, and a 
     assert.equal(pyTailText("", 5, 100).text, "stdout: nothing printed yet");
     assert.equal(pyTailText("a\nb\n", 5, 100).text, "stdout (2 lines so far):\na\nb");
     assert.equal(pyTailText("a\nb\nc\nd", 2, 100).text, "stdout (last 2 lines so far):\nc\nd");
-    assert.equal(pyTailText("a\r\nb\r\n", 5, 100).text, "stdout (2 lines so far):\na\nb");
+    assert.equal(pyTailText("a\r\nb\r\n", 5, 100).text, "stdout (2 lines so far):\na\r\nb", "a CRLF line keeps its carriage return: the scrub after the tail must see a value with a CRLF inside it whole");
     assert.equal(pyTailText("a\nb", 0, 100).text, "stdout (last 1 lines so far):\nb", "lines below 1 read as 1");
     const cut = pyTailText("first\n" + "x".repeat(50), 5, 10);
     assert.equal(cut.cut, true);
@@ -505,11 +671,12 @@ test("ringAppend keeps at most `max` characters, and cuts at a line start when o
 
 // --- which runs are offered task ---
 
-test("task is offered wherever a call can detach: ml.sh turned on, or python_exec among the run's tools; otherwise not", async () => {
+test("task is offered wherever a call can detach: ml.sh turned on, python_exec or exec among the run's tools; otherwise not", async () => {
     const { offersTask } = await import("../src/tools/task-tool.ts");
-    assert.equal(offersTask(true, ["exec"]), true, "the shell on");
-    assert.equal(offersTask(false, ["exec", "python_exec"]), true, "a python-only run, whose cell can detach");
-    assert.equal(offersTask(false, ["exec", "fetch_url"]), false, "neither: nothing can detach, and the description costs tokens");
+    assert.equal(offersTask(true, ["click"]), true, "the shell on");
+    assert.equal(offersTask(false, ["click", "python_exec"]), true, "a python-only run, whose cell can detach");
+    assert.equal(offersTask(false, ["exec", "fetch_url"]), true, "an isolated exec can detach (sw-exec-task.ts)");
+    assert.equal(offersTask(false, ["click", "fetch_url"]), false, "none of them: nothing can detach, and the description costs tokens");
     assert.equal(offersTask(false, []), false);
 });
 
@@ -871,7 +1038,7 @@ test("hydrate: a running py row is attached again with the kernel locked, cancel
     await nextTurn(c.runId);
     assert.match(pyKernelBusy(c.runId), new RegExp(`task ${c.r.id} is still running`), "the kernel lock is taken again");
     tailAnswer = { running: true, text: "line1\nline2\n" };
-    assert.match(await taskAction(c.runId, { op: "tail", id: c.r.id, lines: 5 }), /line2/);
+    assert.match((await taskAction(c.runId, { op: "tail", id: c.r.id, lines: 5 })).content, /line2/);
     cancelHow = "interrupted";
     const b = sent.length;
     assert.match(await taskAction(c.runId, { op: "cancel", id: c.r.id }), /interrupted \(KeyboardInterrupt\)/);
@@ -883,6 +1050,49 @@ test("hydrate: a running py row is attached again with the kernel locked, cancel
     assert.equal(pyKernelBusy(c.runId), null);
     resultAnswer = { result: null }; tailAnswer = { running: true, text: "" };
     await done(c);
+});
+
+// A registered value the plain formatter's output cap would split (sw-python-late.ts `plainPyOutcome`), through both
+// workers that format a held result: PY_DONE's (sw-python.ts `pythonDone`) and the attach's (sw-python-task.ts
+// `probePyCell`, from `hydrateTasks`). The row's text, masked, carries no character of it.
+const LATE_VALUE = "§¶¤¦©®°±µ§¶¤¦©®°";
+const lateLeaks = (text) => [...text].some((ch) => "§¶¤¦©®°±µ".includes(ch));
+const straddling = (d) => `${"a".repeat(OUTPUT_CAP.python_exec.default - d)}${LATE_VALUE}${"b".repeat(40)}`;
+
+test("EVICTION: PY_DONE's plain formatting cuts off whole a registered value its output cap would split", T, async () => {
+    _setRegistryForTest([{ name: "LATE_SEC", value: LATE_VALUE }]);
+    try {
+        for (const d of [1, 7, LATE_VALUE.length - 1]) {
+            const c = await detached();
+            runControllers.delete(c.runId); runInboxes.delete(c.runId);
+            evict();
+            resultAnswer = { result: { ok: true, stdout: straddling(d), value: 1 } };
+            await pythonDone({ type: "PY_DONE", cell: c.id, run: c.runId, ok: true, bytes: 9 }, OFFSCREEN);
+            await until(() => stored(c.runId)?.[0]?.status === "done");
+            const text = forPerson(stored(c.runId)[0].text);
+            assert.ok(!lateLeaks(text), `d=${d}: no fragment: ${JSON.stringify(text.slice(1960, 2060))}`);
+            assert.match(text, /\(formatted after the service worker restarted/);
+            await done(c);
+        }
+    } finally { resultAnswer = { result: null }; _setRegistryForTest([]); }
+});
+
+test("hydrate: the attach's plain formatting cuts off whole a registered value its output cap would split", T, async () => {
+    _setRegistryForTest([{ name: "LATE_SEC", value: LATE_VALUE }]);
+    try {
+        for (const d of [1, 7, LATE_VALUE.length - 1]) {
+            const c = await detached();
+            runControllers.delete(c.runId); runInboxes.delete(c.runId);
+            evict();
+            tailAnswer = { running: false };
+            resultAnswer = { result: { ok: true, stdout: "", value: straddling(d) } };
+            await hydrateTasks(c.runId);
+            await until(() => stored(c.runId)?.[0]?.status === "done");
+            const text = forPerson(stored(c.runId)[0].text);
+            assert.ok(!lateLeaks(text), `d=${d}: no fragment: ${JSON.stringify(text.slice(1960, 2060))}`);
+            await done(c);
+        }
+    } finally { resultAnswer = { result: null }; tailAnswer = { running: true, text: "" }; _setRegistryForTest([]); }
 });
 
 test("hydrate: a cell that ended while no worker listened is settled at attach from the held result: parked, kernel free, PY_TAIL then PY_RESULT asked once", T, async () => {
@@ -1072,4 +1282,127 @@ test("benchStopGraceMs: the default when nothing overrides it, longer only, anyt
     assert.equal(benchStopGraceMs(1000, "20000"), 1000, "only a number is obeyed");
     assert.equal(benchStopGraceMs(1000, Number.NaN), 1000);
     assert.equal(benchStopGraceMs(1000, Number.POSITIVE_INFINITY), 1000, "an unbounded wait is not a value a test can set");
+});
+
+// --- the person's task list names what a detached cell runs (the summary), cut of a registered value ---
+
+test("a really detached python_exec call of a worker run lists with its first code line as the summary, cut of a registered value", T, async () => {
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const { taskFeed } = await import("../src/sw/sw-task-feed.ts");
+    const { buildWorkerTools, grantRunPython } = await import("../src/sw/worker-tools.ts");
+    const VALUE = "REALSECRET-py-9191";
+    _setRegistryForTest([{ name: "PLUG_PASSWORD", value: VALUE }]);
+    const runId = "run-py-summary";
+    runControllers.set(runId, new AbortController());
+    runInboxes.set(runId, { tabId: 7, queue: [] });
+    openTasks(runId, () => {});
+    let release;
+    pyRunHold = new Promise((r) => { release = r; });
+    try {
+        const code = `\n  token = "${VALUE}"\nprint(token)`;
+        const tool = buildWorkerTools(runId, 7, () => "https://x.example/", ["python_exec"]).find((t) => t.name === "python_exec");
+        assert.ok(tool, "python_exec is built for the run");
+        grantRunPython(runId, { sheets: [], code });
+        const b = sent.length;
+        const called = tool.run({ code, expect_ms: 30 });
+        await until(() => sent.slice(b).some((m) => m.type === "PY_RUN"));
+        const cell = sent.slice(b).find((m) => m.type === "PY_RUN").cell;
+        pythonStarted({ type: "PY_STARTED", cell }, OFFSCREEN);
+        assert.match(String(await called), /detached/i, "the call detached");
+        await until(() => session[keyOf(runId)]?.[0]?.summary);
+        const row = (await taskFeed()).rows.find((x) => x.owner.run === runId);
+        assert.equal(row.summary, `token = "[REDACTED:PLUG_PASSWORD]"`);
+        assert.equal(row.kind, "python");
+        assert.ok(!JSON.stringify(session[keyOf(runId)]).includes(VALUE), "the stored row holds the registered value");
+    } finally { release?.({ ok: true, stdout: "" }); pyRunHold = null; _setRegistryForTest([]); await done({ runId }); }
+});
+
+// --- the person's Stop racing the task's own end, and the session's end ---
+
+test("a Stop that arrives while the task's own end is being written leaves it done, cancels nothing, and answers confirmed", T, async () => {
+    const { stopTaskByPerson } = await import("../src/sw/sw-tasks.ts");
+    const { _coldRegistryForTest, _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const c = await detached();
+    let open; const gate = new Promise((r) => { open = r; });
+    let hits = 0;
+    const real = chrome.storage.local.get;
+    _coldRegistryForTest();   // the end's scrub reads the registry first: held here, so the end is "being written"
+    chrome.storage.local.get = async (k) => { hits++; await gate; return real(k); };
+    try {
+        c.resolve({ out: "x" });
+        await until(() => hits > 0);
+        const b = sent.length;
+        const answer = await stopTaskByPerson(c.runId, c.r.id);
+        open();
+        await until(() => stored(c.runId)[0].status !== "running");
+        assert.deepEqual(answer, { confirmed: true });
+        assert.equal(stored(c.runId)[0].status, "done", "the person's Stop overwrote the task's own end");
+        assert.equal(sent.slice(b).filter((m) => m.type === "PY_CANCEL").length, 0, "a cancel was sent for a task that was ending");
+        assert.equal(stored(c.runId)[0].text, "out: x");
+    } finally { open(); chrome.storage.local.get = real; _setRegistryForTest([]); await done(c); }
+});
+
+test("a session's end that lands while the person's Stop is waiting on its cancel stands: Stop writes nothing over it", T, async () => {
+    const { stopTaskByPerson } = await import("../src/sw/sw-tasks.ts");
+    const c = await detached();
+    let open; const gate = new Promise((r) => { open = r; });
+    let held = 0;
+    const real = chrome.runtime.sendMessage;
+    chrome.runtime.sendMessage = async (m) => { if (m.type === "PY_CANCEL" && !held++) await gate; return real(m); };
+    try {
+        const stopping = stopTaskByPerson(c.runId, c.r.id);
+        await until(() => held > 0);
+        await endTasks(c.runId);   // the session releases: its own cancel is answered at once
+        open();
+        const answer = await stopping;
+        assert.deepEqual(answer, { confirmed: true });
+        const person = (await runLog.forRun(c.runId)).filter((e) => e.reason === "person");
+        assert.deepEqual(person, [], "Stop wrote its own end over the session's");
+    } finally { open(); chrome.runtime.sendMessage = real; await done(c); }
+});
+
+// --- the task list's title while the registry is unread ---
+
+test("with the registry not yet read, a live session's title in the task list is null, never the raw title; read, it is shown", T, async () => {
+    const { taskFeed, bindTaskFeed } = await import("../src/sw/sw-task-feed.ts");
+    const { _coldRegistryForTest, _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const c = await detached();
+    const title = "Plan for REALSECRET-cold-31";
+    bindTaskFeed({ index: { list: () => [{ id: { runtime: "local", hash: c.runId }, title }] } }, () => "local", (id) => id === "local");
+    try {
+        _setRegistryForTest([{ name: "PLUG_PASSWORD", value: "REALSECRET-cold-31" }]);
+        const read = (await taskFeed()).rows.find((x) => x.id === c.r.id);
+        assert.equal(read.owner.title, "Plan for [REDACTED:PLUG_PASSWORD]", "control: with the registry read, the title is shown scrubbed");
+        _coldRegistryForTest();
+        const cold = (await taskFeed()).rows.find((x) => x.id === c.r.id);
+        assert.ok(cold, "control: the row is listed");
+        assert.equal(cold.owner.title, null, `the raw title reached the list: ${cold.owner.title}`);
+    } finally { _setRegistryForTest([]); bindTaskFeed(undefined, () => "local", (id) => id === "local"); await done(c); }
+});
+
+test("a gone run's stored title, and a live session's withheld title beside an older stored one: scrubbed when the registry is read, null when it is not", T, async () => {
+    const { taskFeed, bindTaskFeed } = await import("../src/sw/sw-task-feed.ts");
+    const { _coldRegistryForTest, _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const VALUE = "REALSECRET-kept-58";
+    _setRegistryForTest([{ name: "PLUG_PASSWORD", value: VALUE }]);
+    const runId = "run-py-kept-title";
+    let list = [{ id: { runtime: "local", hash: runId }, title: `Older ${VALUE} here` }];
+    bindTaskFeed({ index: { list: () => list } }, () => "local", (id) => id === "local");
+    const c = await detached({ runId });
+    try {
+        // The task keeps the title it was detached under; the session is then renamed, or gone.
+        await until(() => stored(c.runId)[0].title);
+        const row = async () => (await taskFeed()).rows.find((x) => x.id === c.r.id);
+        list = [];
+        const gone = await row();
+        assert.equal(gone.owner.gone, true, "control: no index entry holds the run");
+        assert.ok(typeof gone.owner.title === "string" && gone.owner.title.startsWith("Older"), `control: the kept title is shown: ${gone.owner.title}`);
+        assert.ok(!gone.owner.title.includes(VALUE), `the kept title reached the list raw: ${gone.owner.title}`);
+        list = [{ id: { runtime: "local", hash: c.runId }, title: `Newer ${VALUE}` }];
+        assert.equal((await row()).owner.title, `Newer [REDACTED:PLUG_PASSWORD]`, "control: a live title wins over the kept one, scrubbed");
+        _coldRegistryForTest();
+        assert.equal((await row()).owner.title, null, "a withheld live title fell back to the kept one");
+        list = [];
+        assert.equal((await row()).owner.title, null, "a gone run's kept title is shown before the registry is read");
+    } finally { _setRegistryForTest([]); bindTaskFeed(undefined, () => "local", (id) => id === "local"); await done(c); }
 });

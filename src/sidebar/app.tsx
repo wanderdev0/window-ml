@@ -16,7 +16,7 @@ import {
     benchOpen, benchDock, viewReturn, markReturn, openBench, BENCH_OPEN_KEY, BENCH_DOCK_KEY, BENCH_H_KEY, BENCH_SPLIT_KEY,
     prefsSnapshot, restorePrefs,
     sessionMap, rev, view, config,
-    vramOpen, sidebarOpen, backendError, backendLoading, surface, atBottom } from "./store";
+    vramOpen, sidebarOpen, backendError, backendLoading, surface, atBottom, hostTabId } from "./store";
 import { installTooltipLayer } from "./tooltip-layer";
 import { trackPointer, pointerGone } from "./pointer-gone";
 import { ContextMenu, CursorTipLayer, highlightPos } from "./ui-kit";
@@ -44,7 +44,7 @@ import { exportSession, exportSessionJson, printSession } from "./export/export"
 import { applyTheme, applyFont, applyCodePrefs, applyFocus, initThemeStyle } from "./prefs";
 import { installMermaid } from "../mermaid/mermaid-client";
 import { DEFAULT_CODE_THEME } from "../code-themes";
-import { DetailSessionMenu } from "./session-menu";
+import { DetailSessionMenu, DetailTasksPill } from "./session-menu";
 import { IconWarn, IconTimer, IconGear, IconExport, IconVram, IconBench, IconTools, IconBrain, IconClose, IconCollapse, IconMore } from "./icons";
 import { HousekeepingView } from "./housekeeping-log";
 import { Settings, openSettingsAt } from "./settings/settings";
@@ -451,7 +451,7 @@ function App() {
             {/* The run-stats readout lives in the composer's own footer, opposite the context gauge — the two
                 are the same kind of fact (what this session has spent, how full it is) and were split across
                 the composer, which made the spend line read as part of the transcript above it. */}
-            {detailSession ? <Composer s={detailSession} /> : null}
+            {detailSession ? <Composer s={detailSession} tools={<DetailTasksPill hash={detailSession.hash} />} /> : null}
         </div>
     );
 }
@@ -492,6 +492,7 @@ function onMessage(d: any): void {
     else if (d.__mlSidebarPointerOut === true) { releaseAxisHold(); pointerGone(); }
     // The card in Chrome's side panel (sidepanel.ts): full height already, so the corner card's maximise and collapse go.
     else if (d.__mlSidebarHost === "sidepanel") document.documentElement.dataset.host = "sidepanel";
+    else if (typeof d.__mlSidebarTab === "number") hostTabId.value = d.__mlSidebarTab;
     else if (typeof d.__mlSidebarSurface === "string") {
         // The shell tells us which surface we are. The off-mode card renders a transparent, curated
         // view — flag <html> so the CSS drops the opaque canvas and the acrylic shows through.

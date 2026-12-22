@@ -18,6 +18,9 @@
 import { backgroundOf, type MlDebugEvent, type TaskBackground } from "../contract/contract-debug";
 import { HASH_RE, promptLine } from "../contract/contract-run";
 import { SESSION_CONTRACT_VERSION, type RuntimeId, type SessionId, type SessionKind, type SessionStatus, type SessionStreamMessage, type SessionSummary, type StreamPosition } from "./session-host";
+import { isResumePython } from "../python/ns-reset";
+import { stepReopens } from "./run-seal";
+import { resetsResultKey, resultKey } from "./result-key";
 
 /** Where one event came from. */
 export interface IngestSource {
@@ -30,6 +33,11 @@ export interface IngestSource {
     hosts?: boolean;
     /** the sender tab's own URL and title as the browser reports them, never the event's claim */
     page?: { url: string; title?: string };
+    /** the origin the session belongs to, read from the browser's `sender` (a page's own session) or from the run's
+     *  site (a worker-hosted run a page built); recorded on the row that is created, never changed after */
+    origin?: string;
+    /** a page's own session: the hash the page named, which `session.hash` was mapped from (`pageSessionKey`) */
+    rawHash?: string;
 }
 
 /** What happened to one event. `summary` is set when the session's index row changed; `reset` when the session was
@@ -53,16 +61,22 @@ export interface SessionIndexOptions {
     totalBytes?: number;
     /** how many UNSAVED sessions are kept whole. Saved ones are bounded by the store, which decides whether they exist */
     maxSessions?: number;
+    /** Told each time a row's page comes to name a tab, or stops naming one (`undefined`): the worker records which tab
+     *  ids its rows got in THIS browser session, so a restore keeps only those (sw-sessions.ts `ml_row_tabs`). */
+    onPageTab?: (hash: string, tabId: number | undefined) => void;
 }
 
-const KNOWN_KINDS = new Set(["chat", "chat-result", "chat-error", "chat-stream", "agent", "agent-step", "agent-result", "agent-cap", "agent-config", "agent-say", "agent-say-seen", "agent-stream", "agent-turn", "session-resumed", "agent-site", "agent-site-say", "agent-task-say"]);
+const KNOWN_KINDS = new Set(["chat", "chat-result", "chat-error", "chat-stream", "agent", "agent-step", "agent-result", "agent-cap", "agent-config", "agent-say", "agent-say-seen", "agent-stream", "agent-turn", "session-resumed", "agent-site", "agent-site-say", "agent-task-say", "agent-notice-say", "agent-task-ask"]);
 /** The worker's marks of a run a SITE started (contract-debug.ts `SiteRunEvent`) the index keeps, so every transcript,
  *  the chat page's included, names the site on its turns (Q2a). Only the worker's own source may write them. */
 const WORKER_KINDS = new Set(["agent-site", "agent-site-say"]);
 /** Kinds only the worker's own source may write, with no `site` to check: `agent-config` is its record of the prompt and
  *  tools it sent the model, and a page that could write one would put its own texts back over the wire's;
- *  `agent-task-say` is a detached call's result, and a page that could write one would put words in a task's mouth. */
-const WORKER_ONLY_KINDS = new Set(["agent-config", "agent-task-say"]);
+ *  `agent-task-say` is a detached call's result, and a page that could write one would put words in a task's mouth;
+ *  `agent-notice-say` is a line the worker said to the model, and a page that could write one would speak as the worker;
+ *  `agent-task-ask` is a state of a detached task's ask, and a page that could write one could draw a card the worker
+ *  never raised, or show an ask answered that the person never answered. */
+const WORKER_ONLY_KINDS = new Set(["agent-config", "agent-task-say", "agent-notice-say", "agent-task-ask", "agent-crashed"]);
 /** Kinds that describe a SESSION rather than a chat or a run. They never create one: a note about a session this
  *  index does not hold is not a session, and the kind-from-prefix rule below would have to guess what it was. */
 const SESSION_KINDS = new Set(["session-resumed"]);
@@ -88,11 +102,15 @@ interface Indexed {
     lostThrough: number;
     lastCursor: number;
     owner?: number;
+    /** the tab the person last moved the run OFF (`onTab`): a late worker event from it does not move `owner` back */
+    leftOwner?: number;
     hostedBy: "background" | "page";
     hasStart: boolean;
     /** agent: the run finished its latest turn, and the step it finished at */
     ended: boolean;
     endedStep: number;
+    /** the sealing agent-result's `ts`, in memory only: absent on a restored session, which re-opens as it always did (run-seal.ts) */
+    endedTs?: number;
     endStatus: SessionStatus;
     /** agent: the seqs of steps blocked on an approval gate */
     /** The open gates: a step's own by its seq, a nested ask inside one as `${seq}#${askId}`. */
@@ -137,6 +155,7 @@ export class SessionIndex {
     private readonly spawn: string;
     private readonly now: () => number;
     private readonly perSessionEvents: number;
+    private readonly onPageTab: ((hash: string, tabId: number | undefined) => void) | undefined;
     private readonly perSessionBytes: number;
     private readonly totalBytesCap: number;
     private readonly maxSessions: number;
@@ -151,6 +170,7 @@ export class SessionIndex {
         this.spawn = opts.spawn;
         this.now = opts.now ?? Date.now;
         this.perSessionEvents = opts.perSessionEvents ?? 500;
+        this.onPageTab = opts.onPageTab;
         this.perSessionBytes = opts.perSessionBytes ?? 16 * 1024 * 1024;
         this.totalBytesCap = opts.totalBytes ?? 64 * 1024 * 1024;
         this.maxSessions = opts.maxSessions ?? 300;
@@ -189,12 +209,13 @@ export class SessionIndex {
         // this module's own rules (a page-forwarded event, accepted for a session its tab owns), and the divider that
         // reads it would meet `undefined` where the contract promises a non-empty list.
         if (ev.kind === "session-resumed") {
-            const note = ev as { url?: unknown; dropped?: unknown; kept?: unknown };
+            const note = ev as { url?: unknown; dropped?: unknown; kept?: unknown; python?: unknown };
             // `url` absent is a resume with NO tab (TABLESS_RUN.md); present, it names a page.
             if ((note.url !== undefined && (typeof note.url !== "string" || !note.url))
                 || !Array.isArray(note.dropped) || !note.dropped.length
                 || !note.dropped.every((d: unknown) => typeof d === "string")
-                || (note.kept !== undefined && (!Array.isArray(note.kept) || !note.kept.every((d: unknown) => typeof d === "string")))) return { accepted: false, reason: "invalid" };
+                || (note.kept !== undefined && (!Array.isArray(note.kept) || !note.kept.every((d: unknown) => typeof d === "string")))
+                || (note.python !== undefined && !isResumePython(note.python))) return { accepted: false, reason: "invalid" };
         }
 
         let s = this.sessions.get(hash);
@@ -213,7 +234,8 @@ export class SessionIndex {
                     reset = true;
                 } else {
                     s.hostedBy = "background";
-                    if (src.tabId != null) s.owner = src.tabId;
+                    // Not from the tab the person moved it off (`onTab`): that tab is no longer the run's.
+                    if (src.tabId != null && src.tabId !== s.leftOwner) s.owner = src.tabId;
                 }
             } else if (s.owner != null ? s.owner !== src.tabId : s.hostedBy === "background") {
                 return { accepted: false, reason: "not-owner" };
@@ -229,13 +251,13 @@ export class SessionIndex {
             s = this.create(ev, hash, src, this.gens.get(hash) ?? 0);
             this.noteFork(s, ev, src);
         }
-        if (src.page && !s.summary.page) s.summary.page = { ...src.page, ...(s.owner != null ? { tabId: s.owner } : {}) };
+        if (src.page && !s.summary.page) { s.summary.page = { ...src.page, ...(s.owner != null ? { tabId: s.owner } : {}) }; this.pageTab(s); }
 
         if (this.isDuplicate(s, ev)) return { accepted: false, reason: "duplicate" };
         // A resume MOVES the session's page, which the fill above never does once a row has one: `pageGone` left it
         // the closed tab's url with no `tabId`, and `resumableHere` kept offering the resume. The worker's word only;
         // a page's copy of a note is its own claim about a url. The old title belonged to the old page.
-        if (ev.kind === "session-resumed" && src.trusted && src.tabId != null && ev.url) { s.summary.page = { url: ev.url, tabId: src.tabId }; delete s.summary.currentPage; }
+        if (ev.kind === "session-resumed" && src.trusted && src.tabId != null && ev.url) { s.summary.page = { url: ev.url, tabId: src.tabId }; delete s.summary.currentPage; this.pageTab(s); }
         this.fold(s, ev);
         this.coalesce(s, ev);
 
@@ -270,7 +292,8 @@ export class SessionIndex {
     /**
      * A tab's top frame moved to `url` (the browser's report): every worker-hosted session still going on that tab is
      * on that page now. Returns the rows that changed. A page-hosted session's page went with its document, and a run
-     * that has ended is not "on" a page, so neither moves.
+     * that has ended is not "on" a page, so neither moves. The caller passes "" for a tab privacy mode covers (the
+     * worker's own switch, sw-sessions.ts): the row then names no address, as a move onto a covered tab does.
      */
     pageMoved(tabId: number, url: string): SessionSummary[] {
         const changed: SessionSummary[] = [];
@@ -293,7 +316,8 @@ export class SessionIndex {
             id: { runtime: this.runtime, hash }, kind, gen, ring: [], seen: 0, bytes: 0, lostThrough: -1, lastCursor: 0,
             owner: src.tabId, hostedBy: src.trusted && src.hosts !== false ? "background" : "page", hasStart: false,
             ended: false, endedStep: -1, endStatus: "done", gates: new Set(), openTurns: new Set(), lastResultKey: null, seenSays: new Set(), seenResumes: new Set(), interrupted: false,
-            summary: { id: { runtime: this.runtime, hash }, kind, status: "running", createdTs: now, lastTs: now, pendingApprovals: 0, saved: false },
+            summary: { id: { runtime: this.runtime, hash }, kind, status: "running", createdTs: now, lastTs: now, pendingApprovals: 0, saved: false,
+                ...(src.origin ? { origin: src.origin } : {}), ...(src.rawHash ? { rawHash: src.rawHash } : {}) },
             summaryJson: "", reportedTs: 0,
         };
         this.gens.set(hash, gen);
@@ -308,6 +332,17 @@ export class SessionIndex {
         if ((ev as { kind: string }).kind === "agent-task-say") {
             const task = (ev as { task?: unknown }).task;
             return s.ring.some((e) => (e.event as { kind: string; task?: unknown }).kind === "agent-task-say" && (e.event as { task?: unknown }).task === task);
+        }
+        // A line the worker said is written once: a replay of it (a cross-page run's buffer) is the same event.
+        if ((ev as { kind: string }).kind === "agent-notice-say") return s.ring.some((e) => (e.event as { kind: string }).kind === "agent-notice-say" && e.event.ts === ev.ts && (e.event as { text?: unknown }).text === (ev as { text?: unknown }).text);
+        // A task ask's record replayed whole is the same event. Its WHOLE record is the key, not its id and state: the task's
+        // closing record past its ask limit is re-emitted under one id and state with a grown `refusedCount` (sw-asks.ts
+        // `pastLimit`), and a key that dropped that would keep the first count for good.
+        if ((ev as { kind: string }).kind === "agent-task-ask") {
+            const ask = (ev as { ask?: { id?: unknown } }).ask;
+            if (!ask || typeof ask.id !== "string") return false;
+            const same = JSON.stringify(ask);
+            return s.ring.some((e) => (e.event as { kind: string }).kind === "agent-task-ask" && (e.event as { ask?: { id?: unknown } }).ask?.id === ask.id && JSON.stringify((e.event as { ask?: unknown }).ask) === same);
         }
         switch (ev.kind) {
             case "agent":
@@ -337,21 +372,22 @@ export class SessionIndex {
     /** Update the session's derived state (status, gates, row fields) from one event. */
     private fold(s: Indexed, ev: MlDebugEvent): void {
         if (ev.save) s.summary.saved = true;
+        if (resetsResultKey(ev as { kind: string })) s.lastResultKey = null;
         // A turn a finished task started has no message of the person's to open it, and its first sign is the result it reads:
         // it is running from then on, as a turn opened by `agent-say` is. (A worker-only kind, outside the event union.)
-        if ((ev as { kind: string }).kind === "agent-task-say") { s.lastResultKey = null; s.ended = false; s.interrupted = false; return; }
+        if ((ev as { kind: string }).kind === "agent-task-say") { s.ended = false; s.interrupted = false; return; }
+        // A line the worker said is read inside a live turn's step: it changes no state of the session.
+        if ((ev as { kind: string }).kind === "agent-notice-say") return;
         switch (ev.kind) {
             case "agent":
                 s.hasStart = true;
-                s.lastResultKey = null;
                 if (ev.task && !s.summary.task) s.summary.task = promptLine(ev.task, ev.display).slice(0, TASK_CAP);
                 if (ev.model !== undefined) s.summary.model = ev.model;
-                if (!s.summary.page && ev.pageUrl) s.summary.page = { url: ev.pageUrl, ...(ev.pageTitle ? { title: ev.pageTitle } : {}), ...(s.owner != null ? { tabId: s.owner } : {}) };
+                if (!s.summary.page && ev.pageUrl) { s.summary.page = { url: ev.pageUrl, ...(ev.pageTitle ? { title: ev.pageTitle } : {}), ...(s.owner != null ? { tabId: s.owner } : {}) }; this.pageTab(s); }
                 if (ev.resumed) { s.ended = false; s.interrupted = false; }
                 break;
             case "agent-step": {
                 if (ev.streamOutput != null && ev.tool == null) break;   // a live output delta: nothing about the session changed
-                s.lastResultKey = null;
                 if (ev.seq != null) {
                     if (ev.pending && ev.awaitingApproval) s.gates.add(ev.seq);
                     else s.gates.delete(ev.seq);
@@ -364,7 +400,7 @@ export class SessionIndex {
                     }
                 }
                 // The reducer's seal (debug-reducer.ts): a straggler from a finished turn does not reopen it.
-                if (!s.ended || (!ev.pending && (ev.step || 0) > s.endedStep)) { s.ended = false; s.interrupted = false; }
+                if (stepReopens(s, ev)) { s.ended = false; s.interrupted = false; }
                 break;
             }
             case "agent-result":
@@ -373,10 +409,10 @@ export class SessionIndex {
                 s.ended = true;
                 s.interrupted = false;
                 s.endedStep = Math.max(s.endedStep, ev.steps || 0, ...s.ring.map((e) => (e.event.kind === "agent-step" ? e.event.step || 0 : 0)));
+                s.endedTs = ev.ts;
                 s.endStatus = ev.error ? "error" : ev.cancelled ? "cancelled" : ev.hitCap ? "capped" : "done";
                 break;
             case "agent-say":
-                s.lastResultKey = null;
                 s.ended = false;
                 s.interrupted = false;
                 if (!s.summary.task && ev.text) s.summary.task = promptLine(ev.text, ev.display).slice(0, TASK_CAP);
@@ -544,7 +580,8 @@ export class SessionIndex {
             // scrolled to no card, and answering some other gate could not clear it because it was never a gate.
             // A gate open when the worker died cannot be answered anyway — the loop that posted it is gone.
             // `background` is dropped the same way: a saved summary is not the task table, which is read again at startup.
-            const { background: _bg, ...kept } = summary;
+            // So is `crashed`: the crash latch lived in the dead worker's memory, and a crash it never saw is not shown.
+            const { background: _bg, crashed: _crashed, ...kept } = summary;
             const restored: SessionSummary = { ...kept, id: { runtime: this.runtime, hash }, status, saved: true, pendingApprovals: 0 };
             if (openTabs && restored.page?.tabId != null && !openTabs.has(restored.page.tabId)) {
                 const { tabId: _gone, ...page } = restored.page;
@@ -554,7 +591,9 @@ export class SessionIndex {
                 id: restored.id, kind: restored.kind, gen: 0, ring: [], seen: count, bytes: 0,
                 lostThrough: count, lastCursor: count,
                 owner: undefined, hostedBy: "background", hasStart: true,
-                ended: true, endedStep: -1, endStatus: status === "interrupted" ? "error" : "done",
+                // The seal's stamp is the summary's lastTs (the index's clock when it last took an event of this session, at
+                // or after the result), so a restored session re-opens by the live rule (run-seal.ts): only on a step stamped later.
+                ended: true, endedStep: -1, ...(Number.isFinite(restored.lastTs) ? { endedTs: restored.lastTs } : {}), endStatus: status === "interrupted" ? "error" : "done",
                 gates: new Set(), openTurns: new Set(), lastResultKey: null, seenSays: new Set(), seenResumes: new Set(),
                 interrupted: status === "interrupted",
                 summary: restored, summaryJson: "", reportedTs: restored.lastTs,
@@ -617,6 +656,22 @@ export class SessionIndex {
         if (JSON.stringify(cur ?? null) === JSON.stringify(next)) return null;
         if (next) s.summary.background = next;
         else delete s.summary.background;
+        this.refreshSummary(s);
+        return s.summary;
+    }
+
+    /**
+     * Set or clear the tab a page crash ended the session's last turn on (`SessionSummary.crashed`). Returns the changed
+     * row, or null when the session is not held or nothing changed.
+     */
+    setCrashed(hash: string, crashed: { tabId: number } | null): SessionSummary | null {
+        const s = this.sessions.get(hash);
+        if (!s) return null;
+        const cur = s.summary.crashed;
+        const curTab = cur && typeof cur === "object" ? cur.tabId : cur ? -1 : null;
+        if (curTab === (crashed?.tabId ?? null)) return null;
+        if (crashed) s.summary.crashed = { tabId: crashed.tabId };
+        else delete s.summary.crashed;
         this.refreshSummary(s);
         return s.summary;
     }
@@ -699,6 +754,48 @@ export class SessionIndex {
         return true;
     }
 
+    /** Tell `onPageTab` the tab a row's page names now. */
+    private pageTab(s: Indexed): void {
+        this.onPageTab?.(s.id.hash, s.summary.page?.tabId);
+    }
+
+    /** The person detached a run from its tab, the tab left open (TABLESS_RUN.md, "As built, part 5"): the row stops naming
+     *  that tab, as a closed tab's row of a run the worker carries on with no tab does, and nothing is interrupted.
+     *  Returns the changed row, or null when the session is not held or named no tab. */
+    leftTab(hash: string): SessionSummary | null {
+        const s = this.sessions.get(hash);
+        if (!s || (s.owner == null && s.summary.page?.tabId == null)) return null;
+        s.owner = undefined;
+        if (s.summary.page) delete s.summary.page.tabId;
+        this.pageTab(s);
+        s.summaryJson = "";
+        return this.refreshSummary(s) ?? s.summary;
+    }
+
+    /** The person moved a run to another tab (MOVE_RUN.md: a move between turns, a live move, a navigate from no tab): the
+     *  row names that tab and its page, and the binding follows, before any event comes from there. `page` is empty when
+     *  privacy mode covers the tab or the switch could not be read: the row then names the tab and no URL or title. Only
+     *  the owner and the page change. Returns the changed row, or null when the session is not held. */
+    onTab(hash: string, tabId: number, page: { url?: string; title?: string }): SessionSummary | null {
+        const s = this.sessions.get(hash);
+        if (!s) return null;
+        s.leftOwner = s.owner != null && s.owner !== tabId ? s.owner : undefined;
+        s.owner = tabId;
+        s.summary.page = { url: page.url ?? "", ...(page.url && page.title ? { title: page.title } : {}), tabId };
+        this.pageTab(s);
+        delete s.summary.currentPage;
+        s.summaryJson = "";
+        return this.refreshSummary(s) ?? s.summary;
+    }
+
+    /** Every page URL a session is recorded at: its row's page and current page, which the index keeps while privacy
+     *  mode hides them from what is sent (rows-latch.ts `RowsMask`). For the worker's privacy judge only (run-covered.ts). */
+    recordedUrls(hash: string): string[] {
+        const s = this.sessions.get(hash);
+        if (!s) return [];
+        return [...new Set([s.summary.page?.url, s.summary.currentPage?.url].filter((u): u is string => !!u))];
+    }
+
     /** The tab's document went away (closed, or replaced by a new page). A run hosted by that document cannot finish,
      *  so it reads as interrupted; a background-hosted run carries on and reports its own end. A closed tab interrupts a
      *  background run too, unless it is in `noTab`: one the worker carries on with no tab. Returns changed rows. */
@@ -708,6 +805,7 @@ export class SessionIndex {
             // A RESTORED row has no owner, only the `page.tabId` its saved summary names: the tab closing ends that too.
             if (s.owner == null && opts.closed && s.summary.page?.tabId === tabId) {
                 delete s.summary.page.tabId;
+                this.pageTab(s);
                 s.summaryJson = "";
                 changed.push(s.summary);
                 continue;
@@ -716,6 +814,7 @@ export class SessionIndex {
             if (opts.closed) {
                 s.owner = undefined;
                 if (s.summary.page) delete s.summary.page.tabId;
+                this.pageTab(s);
             }
             // A BACKGROUND-hosted run was taken to report its own end, and that holds only while something is still
             // driving it. Its tab CLOSING takes the document every page tool is delegated into, so it cannot take
@@ -737,9 +836,4 @@ export class SessionIndex {
         }
         return changed;
     }
-}
-
-/** What makes two results the same result: the other copy of one turn's end, not the next turn's. */
-function resultKey(ev: Extract<MlDebugEvent, { kind: "agent-result" }>): string {
-    return JSON.stringify([ev.session?.turn, ev.steps, !!ev.hitCap, !!ev.cancelled, ev.error || "", ev.summary]);
 }

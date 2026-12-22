@@ -64,7 +64,13 @@ announces `__mlSidebar:"hello"` when it loads and the shell re-sends `present`/`
 without this, the shell's immediate `ready` (devtools mode has no iframe app to wait for) could
 land before injected's async `<script>` was listening, stranding the panel un-live on Ctrl+R
 until a settings toggle. `bus.ts` replays its ring only ONCE per session so the re-handshake
-can't double-emit.
+can't double-emit. **Before the first `present`** the bus holds at most 32 events or 256 KiB for 5 s
+after load, then nothing: the shell says `present` only once the worker opened the gate, after a late
+injected.js already exists, and a page's `chat` start in that gap would otherwise be lost. The held
+events go into the ring on `present`, oldest first; `gone`, the 5 s or a taken hold ends it for good.
+A shell whose bus stays dormant (off mode, no `listPageSessions`) posts nothing; when it wakes (the listing
+turned on, or a debug surface chosen), its handshake posts `gone` just before `present`, so what the page did
+while nothing was to be reported is dropped, not listed.
 
 **Keeping the extension out of a shot (`shell-shot.ts`).** Two paths. A page-hosted vision tool HIDES the sidebar with
 the window handshake (`__mlSidebarShot: hide → hidden → show`), taken only from the page's own window (`e.source`), and
@@ -315,6 +321,13 @@ only after that; the worker refuses a widening removal without it. Nothing in th
 
 ## Traps
 
+- **An animated custom property that INHERITS restyles every element under the animated one, every frame** (`--busy-fade` on a pending step and its open cell: stopping it took a streamed run's style recalc from 732 to 382 ms over 1.5 s at 4x CPU). Give each child off the path to the element that reads it its own value, which stops the restyle there (sidebar.css, under `busy-fade`), or animate the reader itself; `tests/e2e/chat-restyle.spec.mjs` holds each to it. The measurement: `notebooks/ui/chat-restyle.ipynb`.
+- **Something that leaves with an animation is removed when that animation has run, not on a timer** (`afterOwnAnimations`,
+  `after-animations.ts`). A timer counts from the click and the animation from its first drawn frame; on a loaded machine they
+  drift, and a timer as long as the animation, or shorter, cuts it: the approval card was unmounted half-folded at 220 ms of a
+  400 ms fold. In `chat-two-execs.spec.mjs` that cut removed the running animation by which rule 4b excuses a jump drawn in the
+  same frame; the jump itself comes from a long main-thread task and is drawn either way. `useCloseAnimation` and `useDismiss`
+  still time from the click.
 - **A `Dialog` is drawn OUT of the tree that opened it** (`dialog.tsx`): its card renders into a host appended to the caller's shadow root, to `.chat` on the chat page (for its theme), or else to the body, so no transform, `contain` or clip above the caller can offset a `position: fixed` card; on the chat page that holds only while `.chat` and its ancestors carry none of those. Context does not cross it; a tip (`.rc-tip`) stacks above every modal, so a new layer must stay under it. `tests/e2e/annotate-diff.spec.mjs` holds the maximised revises view to it.
 - **`scopedHash()` is not only the open view.** It answers `scopeOverride` first (`holdScope(hash)` in `store.ts`), which a
   mounted resource panel sets for a session that is not the view's (the summary page's resources tab, via `BoxPanel`).
@@ -381,8 +394,8 @@ A STANDALONE page's own furniture is `Card`, a section that folds (fold-card.tsx
 around it in **page-kit.css** (src/sidebar), which such a page loads whole. Not in sidebar.css: its names (`.card`,
 `.btn`, `.badge`) are short and generic, and the panel and the chat page style their own.
 
-**RULE — use the PANEL'S tooltip, not the browser's `title`.** `cursorTipOn(text)` (ui-kit.tsx) is the
-default for anything explanatory; a native `title` needs an argument for itself. Three reasons, all of them
+**RULE — use the PANEL'S tooltip, not the browser's `title`.** `cursorTipOn(text)` (ui-kit.tsx), or
+`cursorTipPlain(text)` for text from outside, is the default for anything explanatory; a native `title` needs an argument for itself. Three reasons, all of them
 things a reader hits rather than notices: the native one waits about a second, which on something you are
 hovering to decide whether to CLICK is long enough to have given up; it renders as an OS artefact rather than
 as part of the panel, and cannot show a pointer as code or wrap a sentence sensibly; and on a wide target —
@@ -391,14 +404,36 @@ half a panel away from what summoned it. `cursorTipOn` follows the cursor and is
 floating layer (`CursorTipLayer`), which is also what makes its prose unselectable, so copying a code block
 never picks up the explanation of it.
 
-  **TWO RENDER MODES, told apart by TYPE.** `cursorTipOn` takes a `string` OR a node. A STRING is markdown
-  TEXT — escaped, then rendered inline (`code`, *emphasis*, math) — because a string is where content from
-  OUTSIDE arrives: a JSON Schema's `description`, a tool result, a model's prose. Treating one as markup
-  would be an injection. Anything else is authored JSX, passed as children rather than an HTML string, so
-  there is no way to hand it something unescaped by accident. `TipText` (ui-kit) does the same for the
-  ANCHORED `.tt-pop` tooltips whose prose comes from data — the JSON tree's key descriptions are our own
-  parameter docs, which are full of backticked identifiers, and printing the backticks reads as a renderer
-  that gave up.
+  **THREE RENDER MODES, and the caller chooses by WHOSE words they are (ruling 160).**
+  - `cursorTipPlain(text)` is for text from OUTSIDE: a page's, a model's, a tool's or a server's words, a file's or a
+    site's name, a label someone typed. The layer draws it as a text node (`cursorTip.value` keeps `text` with
+    `plain: true`), so `[x](https://…)`, `**b**` or an image in it is shown as those characters and never drawn.
+  - `cursorTipOn(string)` is for OUR OWN words. The string goes through the inline markdown renderer (`code`,
+    *emphasis*, math), because a tip explaining code says `df['total']` and *why*, and backticks printed as backticks
+    read as a renderer that gave up. `TipText md=…` does the same for the ANCHORED `.tt-pop` tooltips (the JSON tree's
+    key descriptions are our own parameter docs).
+  - `cursorTipOn(node)` draws authored JSX as itself. Outside text placed in it as children (`<>{title}</>`) is a
+    text node, so a node is also a safe way to show outside text with our own markup around it.
+
+  A tip that writes `cursorTip.value` itself (TimeChart, the session lane's idle gap) gives a `node`, or a `text`
+  with `plain: true`.
+
+  **The guard is an enumeration, not a sample** (`tests/tooltip-text.test.mjs`). It parses every file under src/
+  with the compiler and holds every `cursorTipOn` argument, every `TipText md=` value and every direct
+  `cursorTip.value =` write to a shape that is ours by construction: a literal, a ternary of literals, JSX, or a
+  helper that returns a node (`paneTip`, `memberTip`). Anything else fails until it goes through `cursorTipPlain`,
+  is put in a node, or is named in the test's `NAMED` list with why it is ours (a stale entry fails too). It also
+  lists every file that calls `mdInline`, with its count, because markdown drawn outside a tip is the same defect in
+  another place. A jsdom row shows a plain tip drawing a link, emphasis, an image and a raw `<a>` as text. And
+  `cursorTipOn` is only ever CALLED: handed on as a value (`markTip={…}`, a code block's links' `tip`), the receiver
+  calls it with text the guard cannot see, so a reference that is not a call fails, ui-kit.tsx included. What is
+  handed on is `cursorTipPlain`, which also takes a node and draws it as itself.
+
+  **The one exception: a code line's gloss (ruling 163).** The Explain utility model's note on a code line
+  (`code-block.tsx`, parsed by `parseNotes` (annotate.ts) in summaries.tsx from the Explain side call, whose prompt carries up to
+  600 characters of the step's output) is model text but stays markdown, because its point is code and math. It is
+  drawn with `mdInline(note, undefined, { links: false })`: a link, a bare URL, a `window-ml:` link and an image are
+  shown as text, and a formula still draws (`tests/code-tools.test.mjs`).
 
   **What inline markdown will NOT do, deliberately**: no images (unbounded pixels in a gutter or a tooltip,
   and a tool result could put them there) and no links out of a model's prose — a one-click egress in chrome

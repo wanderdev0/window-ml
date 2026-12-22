@@ -47,7 +47,7 @@ const forkParents = new WeakMap<object, string>(); // state: plumbing
  * @param {Object} [options.schema] JSON Schema to constrain reply to matching JSON (returns parsed object).
  * @param {string[]} [options.toolIds] OpenWebUI server-side tool ids (e.g. `["web_search"]`). OpenWebUI only.
  * @param {number} [options.maxTokens] Hard cap on generated tokens; null omits it.
- * @param {{temperature?: number, topK?: number, topP?: number, minP?: number, seed?: number, repeatPenalty?: number}} [options.sampling] How the model picks tokens: temperature >= 0 (0 = greedy), topK integer >= 0, topP and minP in [0, 1], integer seed (repeatable replies), repeatPenalty > 0 (above 1 discourages repeats). Absent keys keep the server's defaults; a bad value is dropped; null sends none.
+ * @param {{temperature?: number, topK?: number, topP?: number, minP?: number, seed?: number, repeatPenalty?: number}} [options.sampling] How the model picks tokens: temperature >= 0 (0 = greedy), topK integer >= 0, topP and minP in [0, 1], integer seed (asks for the same draw, not guaranteed), repeatPenalty > 0 (above 1 discourages repeats). Absent keys keep the server's defaults; a bad value or an unknown key rejects the call; null sends none.
  * @param {boolean} [options.save=false] Persist across reloads when debug sidebar is on.
  * @returns {{messages: Array<{role: string, content: string, images?: Array, sources?: Array}>, hash: string, model: string|null, think: boolean, schema: Object|null, toolIds: string[]|null, maxTokens: number|null, save: boolean, chat: Function, fork: Function}} Chat session object.
  */

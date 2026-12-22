@@ -10,11 +10,12 @@ import { useState, useRef, useEffect, useLayoutEffect, useMemo } from "preact/ho
 import { signal } from "@preact/signals";
 import type { RenderDescriptor, LocateSubstep, CodeRevision } from "../../contract/contract-render";
 import type { TableSource } from "../../contract/contract-fetch";
+import type { PauseSite } from "../code-block";
 import { codeDiff, diffStat } from "../../diff";
 import { downloadBlob } from "../export/download";   // a table too large for the clipboard is saved as a file
 import { elementReference } from "../../dom/dom";
 import { pyFormat, lineChanged } from "../../python/py-format";
-import { lineMapBetween } from "../../line-map";
+import { lineMapBetween, siteInFormatted } from "../../line-map";
 import { services, type StoredTableRead } from "../services";
 import { splitCuts, strippedInsideOf, type MarkPart } from "./turn-scan";
 import { RedactedMark } from "./user-text";
@@ -23,23 +24,26 @@ import { rev, view, sessionMap, outMaxH, showOutTimes, focusMode, lsSet, BENCH_C
 import { poolColor } from "../palette";
 import { timeForOffset, alignedMarks, elideHour, hhmmss, hhmmssms, fmtDelta, fmtDur, hourNow, armHourTick, dayBreaks } from "../timestamps";
 import { markdown, truncate, pretty, highlight } from "../format";
-import { codeNotes, notesState, notesHidden, fetchLineNotes, toggleLineNotes } from "./summaries";
+import { codeNotes, notesState, notesHidden, fetchLineNotes, toggleLineNotes, LocalAddressLine } from "./summaries";
+import { localHostOf } from "../../local-address";
 import { Prose } from "./prose";
 import { JsonNode, JT_CUT, JT_SEEN } from "./json-tree";
 import { parseLooseJson } from "../../json-repair";
 import { notesByLine } from "../code/annotate";
 import { followDrag } from "../drag";
+import { TabStrip } from "../tab-strip";
 import {
-    openCtxMenu, ClickableImg, Code, panelCodeLinks, CopyBtn, SheetChip, inlineText, stepKey, cursorTipOn, PointerChip, TipText,
+    openCtxMenu, ClickableImg, Code, panelCodeLinks, CopyBtn, SheetChip, inlineText, stepKey, cursorTipOn, cursorTipPlain, PointerChip, TipText,
     highlightToken, highlightEl, clearHighlight, tokenHover, pickedHover,
 } from "../ui-kit";
 import { displaySource } from "../code-block";
 import { outputLinks, hasOutputLink, outputLinkTip } from "../output-links";
 import { DiffLines, SplitLines } from "../code-diff";
 import { Dialog } from "../dialog";
-import { copyText } from "../copy-hash";
+import { copyText } from "../clipboard";
 import { PkgCardRender } from "../card/pkg-card-view";
 import { SettingCardRender } from "../card/setting-card-view";
+import { FilesRuleCardRender } from "../card/files-rule-card-view";
 import { useRawView } from "../raw-view";
 
 /** A tool's returned DOM ELEMENTS, as a hoverable list. Each row carries the same stateless
@@ -116,7 +120,7 @@ function FetchAsk({ ask, answeredBy }: { ask: string; answeredBy?: string }) {
     const tip = driver && driver === answeredBy
         ? `${driver} wrote this question and sent the fetched page to a SEPARATE call of itself with it. That call read the page; this conversation got back only its answer.`
         : `${driver || "The model running this session"} wrote this question and sent the fetched page to ${reader} with it. It never read the page itself, only the answer below.`;
-    return <div class="r-action-ask"><span class="r-action-ask-lbl" {...cursorTipOn(tip)}>Model asked:</span>{" "}<q class="r-action-ask-q">{ask}</q></div>;
+    return <div class="r-action-ask"><span class="r-action-ask-lbl" {...cursorTipPlain(tip)}>Model asked:</span>{" "}<q class="r-action-ask-q">{ask}</q></div>;
 }
 
 function LocateRender({ d }: { d: Extract<RenderDescriptor, { type: "locate" }> }) {
@@ -453,8 +457,8 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
                     <button class="tt r-df-btn" aria-label={collapsed ? "Show the table" : "Hide the table"} onClick={() => setCollapsed(v => !v)}>
                         {collapsed ? <IconEyeOff /> : <IconEye />}<span class="tt-pop left" role="tooltip">{collapsed ? "Show the table" : "Hide the table"}</span>
                     </button>
-                    {!collapsed ? <button class="tt r-df-btn" aria-label={copyLabel} onClick={() => { void copyCsv(); }} {...cursorTipOn(`${copyLabel} — ${copyTip}`)}>{copied ? <IconCheck /> : <IconCopy />}</button> : null}
-                    {!collapsed ? <button class="tt r-df-btn" aria-label={mode === "summary" ? "rows" : "summary"} onClick={() => setMode((m) => (m === "summary" ? "rows" : "summary"))} {...cursorTipOn(modeTip)}>{mode === "summary" ? <IconRows /> : <IconSummary />}</button> : null}
+                    {!collapsed ? <button class="tt r-df-btn" aria-label={copyLabel} onClick={() => { void copyCsv(); }} {...cursorTipPlain(`${copyLabel} — ${copyTip}`)}>{copied ? <IconCheck /> : <IconCopy />}</button> : null}
+                    {!collapsed ? <button class="tt r-df-btn" aria-label={mode === "summary" ? "rows" : "summary"} onClick={() => setMode((m) => (m === "summary" ? "rows" : "summary"))} {...cursorTipPlain(modeTip)}>{mode === "summary" ? <IconRows /> : <IconSummary />}</button> : null}
                     {/* HOW IT WAS READ, which the model is told and the reader was not: the shape, the
                         delimiter we GUESSED (a wrong guess shows as mangled columns, so it should be legible
                         rather than inferred), and whether the column names were decided rather than read. */}
@@ -499,7 +503,7 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
                                             could not be serialised (circular, a Map, a Set). Naming the wrong
                                             cause sends the reader looking in the wrong half of the system. */}
                                         {text ?? <span class="tok-unresolved r-td-unrend"
-                                            {...cursorTipOn(markedType(c)
+                                            {...cursorTipPlain(markedType(c)
                                                 ? `This cell holds a ${dfCellType(c)}, which has no JSON form — without this marker it would show as an empty object, which is a value it is not. The run itself is unaffected; only this preview cannot show it.`
                                                 : `This cell holds a ${dfCellType(c)} that could not be serialised for display (circular, or not JSON-representable). The model received the value itself; only this preview cannot show it.`)}>unrenderable {dfCellType(c)}</span>}
                                     </td>;
@@ -594,7 +598,7 @@ function CodeTools({ ctx, lang, src }: { ctx: CodeCtx; lang: string; src: string
                    two words in a row over a code block read as a menu. The tooltip says the same sentence it
                    always did, and it is the same glyph the raw view's copy uses — one copy affordance, one
                    shape, wherever it turns up. */
-                : <button class="tt code-tool" aria-label="Copy this code" onClick={() => { void copyText(src); say("copied"); }}>
+                : <button class="tt code-tool" aria-label="Copy this code" onClick={() => { copyText(src).then(() => say("copied")).catch(() => { /* neither path copied: say nothing */ }); }}>
                     <IconCopy />
                     <span class="tt-pop wrap left" role="tooltip">Copy the source exactly as shown here — reflowed for reading, with the same tokens that ran.</span>
                 </button>}
@@ -642,7 +646,7 @@ function RevisionSwitch({ views, picked, narrow, onPick }: { views: [RevisionVie
         <span class="r-diff-seg" role="group" aria-label="View">
             {views.map(([v, tip]) => <button key={v} type="button" class={`r-diff-segbtn${picked === v ? " on" : ""}`}
                 aria-pressed={picked === v} data-fallback={v === "split" && narrow ? "" : undefined}
-                onClick={() => onPick(v)} {...cursorTipOn(tip)}>{v}</button>)}
+                onClick={() => onPick(v)} {...cursorTipPlain(tip)}>{v}</button>)}
         </span>
     );
 }
@@ -765,7 +769,7 @@ export function CodeDiff({ revision, after, lang, hash, failed, view: initial, s
     );
 }
 
-function PythonInRender({ d, live, failLine, ctx, failed }: { d: Extract<RenderDescriptor, { type: "python-in" }>; live?: boolean; failLine?: number | null; ctx?: CodeCtx; failed?: boolean }) {
+function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<RenderDescriptor, { type: "python-in" }>; live?: boolean; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
     const rv = rev.value;   // subscribe: a landed annotation repaints the block (retained via data-rev below)
     const fmt = useMemo(() => pyFormat(d.code), [d.code]);
     // WHERE IT BROKE, marked on the code rather than only in the traceback — the traceback tells you a
@@ -775,6 +779,12 @@ function PythonInRender({ d, live, failLine, ctx, failed }: { d: Extract<RenderD
     const failNote = failLine != null && lineChanged(d.code, fmt, failLine)
         ? `This line failed. It is shown reflowed for reading — in the code as written it was one longer line.`
         : "This line failed.";
+    // WHERE THE CELL PAUSED, while its approval waits: the span the runtime reported, in the code as the model wrote it,
+    // carried onto the reflowed text by its tokens. Nothing when it does not fit the code.
+    const paused = useMemo(() => {
+        const sites = pause ? (Array.isArray(pause) ? pause : [pause]) : [];
+        return sites.flatMap((p) => { const at = siteInFormatted(d.code, fmt.text, p); return at ? [{ ...at, ask: p.ask, n: p.n, of: p.of }] : []; });
+    }, [d.code, fmt.text, pause]);
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
     return (
@@ -811,11 +821,11 @@ function PythonInRender({ d, live, failLine, ctx, failed }: { d: Extract<RenderD
                 through the other would couple them for the sake of one number. */}
             {(() => {
                 const blk = (
-                    <div class="code-block" data-cite="in" data-rev={rv} data-py-map={fmt.changed ? JSON.stringify(fmt.map) : undefined}
+                    <div class={`code-block${find.bar ? " finding" : ""}`} data-cite="in" data-rev={rv} data-py-map={fmt.changed ? JSON.stringify(fmt.map) : undefined}
                         ref={block} tabIndex={0} onKeyDown={find.onKey}>
                         {find.bar ? <div class="code-find">{find.bar}</div> : null}
                         {ctx ? <CodeTools ctx={ctx} lang="python" src={fmt.text} /> : null}
-                        <Code text={fmt.text} lang="python" hash={ctx?.hash} lineIds="pyline" markLine={failAt} markTitle={failNote} notes={notesForBlock(ctx, rv)} />
+                        <Code text={fmt.text} lang="python" hash={ctx?.hash} lineIds="pyline" markLine={failAt} markTitle={failNote} notes={notesForBlock(ctx, rv)} pause={paused.length ? paused : undefined} />
                     </div>);
                 return d.revision ? <CodeDiff revision={d.revision} after={fmt.text} lang="python" hash={ctx?.hash} failed={failed}>{blk}</CodeDiff> : blk;
             })()}
@@ -828,6 +838,11 @@ const FOLLOW_SLACK = 24;
 /** Is this scroller parked at (or within a hair of) the bottom? Pure arithmetic, so it unit-tests directly. */
 export const atBottomOf = (el: { scrollHeight: number; scrollTop: number; clientHeight: number }): boolean =>
     el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_SLACK;
+/** What a cell's FIRST draw does about tail-follow: an output complete when it appears opens at its TOP (scrollToBottom false,
+ *  follow only if it fits, so a short cell that then streams more still follows), and one the caller marks `tail` takes
+ *  the old rule, scroll to the end and follow. Pure arithmetic, so it unit-tests directly. */
+export const firstDrawFollow = (el: { scrollHeight: number; scrollTop: number; clientHeight: number }, tail?: boolean): { scrollToBottom: boolean; follow: boolean } =>
+    tail ? { scrollToBottom: true, follow: true } : { scrollToBottom: false, follow: atBottomOf(el) };
 /** What a scroll event means for tail-follow: only a scroll the READER made re-arms it. `ownWrite` is the `scrollTop`
  *  a find reveal wrote; the event that write causes (it clamps at the tail, so the cell looks parked at the bottom)
  *  keeps `follow` as it was. The record is spent by the first event after it, so the reader's next scroll is judged. */
@@ -958,7 +973,7 @@ export function TimedOutput({ text, marks, groups, groupKeys, headWidth }: { tex
         const head = g != null && headWidth ? line.slice(0, headWidth) : null;
         rows.push(
             <div class="r-ts-row" key={i}>
-                <span class={`r-ts${tip ? " hoverable" : ""}`} {...(tip ? cursorTipOn(tip) : {})}>{repeat ? "" : label}</span>
+                <span class={`r-ts${tip ? " hoverable" : ""}`} {...(tip ? cursorTipPlain(tip) : {})}>{repeat ? "" : label}</span>
                 {head == null
                     ? <span class="r-ts-line"><LinkedLine line={line} /></span>
                     : <span class="r-ts-line"><span class="r-ts-g" style={{ "--g": colorOf.get(g!) }}>{head}</span><LinkedLine line={line.slice(headWidth)} /></span>}
@@ -1099,13 +1114,16 @@ function clearFindPaint(): void {
  *  output-area semantics:
  *   · capped height (Settings → Appearance) so a chatty run can't bury the transcript, then it SCROLLS;
  *   · drag the grip to resize THIS cell (bigger or smaller) without changing the global default;
+ *   · `tail` — the cell opens at its tail on first draw and follows it: for output still streaming, a newest-last log,
+ *     or a traceback whose exception is its last line. Without it a complete output opens at its top.
  *   · TAIL-FOLLOW — while you're parked at the bottom, new streamed output scrolls into view; scroll up and
  *     it holds still so you can read, and resumes following the moment you return to the bottom.
  *  Deliberately children-based (not a section schema): each tool's sections legitimately differ (python has a
  *  DataFrame/LaTeX/image; exec has a console), while the CONTAINER behaviour is what's worth sharing. */
-export function OutputCell({ children, text, corner, fill }: { children: ComponentChildren; text?: boolean; corner?: ComponentChildren; fill?: boolean }) {
+export function OutputCell({ children, text, corner, fill, tail }: { children: ComponentChildren; text?: boolean; corner?: ComponentChildren; fill?: boolean; tail?: boolean }) {
     const box = useRef<HTMLDivElement>(null);
     const follow = useRef(true);                       // tail-follow armed? (parked at the bottom)
+    const drawn = useRef(false);                       // has the first effect run? (the first draw decides where the cell opens)
     const ownWrite = useRef<number | null>(null);      // the scrollTop a find reveal wrote; its scroll event is not the reader's
     const [dragH, setDragH] = useState<number | null>(null);   // a drag pins THIS cell; null → the configured cap
     // `fill` gives up the cap and takes the height of whatever contains it. In the LOG a cell is capped so
@@ -1119,7 +1137,13 @@ export function OutputCell({ children, text, corner, fill }: { children: Compone
     useEffect(() => {
         const el = box.current;
         if (!el) return;
-        if (follow.current) el.scrollTop = el.scrollHeight;
+        if (!drawn.current) {
+            // First draw: complete output opens at its top; a `tail` cell (streaming, a log, a traceback) opens at its end and follows.
+            drawn.current = true;
+            const first = firstDrawFollow(el, tail);
+            follow.current = first.follow;
+            if (first.scrollToBottom) el.scrollTop = el.scrollHeight;
+        } else if (follow.current) el.scrollTop = el.scrollHeight;
         // Only offer the resize grip once there's something to resize — this cell wraps EVERY tool's output,
         // and a one-line result shouldn't grow a drag handle.
         const over = el.scrollHeight - el.clientHeight > 2;
@@ -1463,7 +1487,7 @@ export function RanFor({ live, ms, since, remote }: { live?: boolean; ms?: numbe
     // the one that paid for it: every later run is warm and has nothing to explain.
     const boot = remote?.bootMs;
     if (boot != null) return (
-        <div class="r-ranfor" {...cursorTipOn(`${fmtDur(boot)} starting the Python sandbox (downloading the runtime and its packages — once per session), then ${fmtDur(remote!.durationMs)} actually running your code. This call paid for the cold start; later ones will not.`)}>
+        <div class="r-ranfor" {...cursorTipPlain(`${fmtDur(boot)} starting the Python sandbox (downloading the runtime and its packages — once per session), then ${fmtDur(remote!.durationMs)} actually running your code. This call paid for the cold start; later ones will not.`)}>
             ran in {fmtDur(ms)} — <b class="r-ranfor-part">{fmtDur(boot)}</b> cold start,{" "}
             <b class="r-ranfor-part">{fmtDur(remote!.durationMs)}</b> script
         </div>
@@ -1531,10 +1555,10 @@ export function pyOutSections(d: Extract<RenderDescriptor, { type: "python-out" 
 
 /** ONE section's BODY, with no disclosure or tab around it — the half both surfaces share. Keeping the
  *  bodies here is what stops the bench growing a second, subtly different renderer for the same data. */
-function PyOutBody({ id, d, marks, lineMap, fill }: { id: PyOutSectionId; d: Extract<RenderDescriptor, { type: "python-out" }>; marks?: [number, number][]; lineMap?: number[] | null; fill?: boolean }) {
+function PyOutBody({ id, d, marks, lineMap, fill, live }: { id: PyOutSectionId; d: Extract<RenderDescriptor, { type: "python-out" }>; marks?: [number, number][]; lineMap?: number[] | null; fill?: boolean; live?: boolean }) {
     switch (id) {
-        case "stdout": return <OutputCell text fill={fill}><SeenSplit text={d.stdout!} seen={d.seen} marks={alignedMarks(marks, d.stdout!)} /></OutputCell>;
-        case "error": return <OutputCell fill={fill}><Traceback text={d.error!} map={lineMap} /></OutputCell>;
+        case "stdout": return <OutputCell text fill={fill} tail={live}><SeenSplit text={d.stdout!} seen={d.seen} marks={alignedMarks(marks, d.stdout!)} /></OutputCell>;
+        case "error": return <OutputCell fill={fill} tail><Traceback text={d.error!} map={lineMap} /></OutputCell>;
         case "image": return <div class="r-image"><ClickableImg src={d.image!} alt="output image" /><div class="r-image-label">returned image</div></div>;
         case "token": return <code class="r-hoverable" onPointerEnter={() => highlightToken(d.token!)} onPointerLeave={clearHighlight}>{d.token}</code>;
         case "df": return <PyDfTable columns={d.df!.columns} rows={d.df!.rows} rowCount={d.df!.rowCount} value={d.df!.value} noCollapse={fill} />;
@@ -1567,7 +1591,7 @@ function PythonOutRender({ d, marks, live, ranMs, ranSince, lineMap, remoteMs }:
                 disagree about what a result HAS; the composition around them is each surface's own. Only
                 the IMAGE is bare here — it is a picture, and a disclosure around a picture is a lid. */}
             {d.stdout ? <PyOutSection label="stdout" cls="r-py-stdout" foldInFocus={!live}>
-                <PyOutBody id="stdout" d={d} marks={marks} />
+                <PyOutBody id="stdout" d={d} marks={marks} live={live} />
                 <RanFor live={live} ms={ranMs} since={ranSince} remote={remoteMs} />
             </PyOutSection> : null}
             {d.image ? <PyOutBody id="image" d={d} /> : null}
@@ -1601,13 +1625,13 @@ function PythonOutRender({ d, marks, live, ranMs, ranSince, lineMap, remoteMs }:
  *  least advertises that something exists. So every section a result has gets a tab, an ERROR is marked and
  *  steals the selection, a chosen tab survives the next run when it still exists (or the loop would reset
  *  your view on every run), and a script that produced nothing SAYS so rather than showing an empty pane. */
-export function PyBenchOut({ d, running, marks }: { d: Extract<RenderDescriptor, { type: "python-out" }> | null; running?: boolean; marks?: [number, number][] }) {
+export function PyBenchOut({ d, running, marks, vars }: { d: Extract<RenderDescriptor, { type: "python-out" }> | null; running?: boolean; marks?: [number, number][]; vars?: ComponentChildren }) {
     const sections = d ? pyOutSections(d) : [];
     // ONLY A CLICK PINS A TAB. The distinction is load-bearing rather than fussy: while a script is running,
     // the only section that exists is the stdout streaming in, so an auto-selection would "stick" to stdout
     // and the value you ran the script for would then land behind a tab you never chose. What survives the
     // next run is the tab YOU picked.
-    const [pinned, setPinned] = useState<PyOutSectionId | null>(null);
+    const [pinned, setPinned] = useState<PyOutSectionId | "variables" | null>(null);
     useEffect(() => {
         // Nothing to pick from — and the pin is LEFT ALONE rather than cleared. Every run clears the result
         // first, so this fires between runs; clearing here wiped your choice in that gap and the next result
@@ -1617,11 +1641,14 @@ export function PyBenchOut({ d, running, marks }: { d: Extract<RenderDescriptor,
         // on, and the moment it breaks that is no longer the question. It pins, so clicking away to read what
         // was printed first holds.
         if (sections.some((x) => x.id === "error")) { setPinned("error"); return; }
-        setPinned((p) => (p && sections.some((x) => x.id === p) ? p : null));
+        setPinned((p) => (p && (p === "variables" || sections.some((x) => x.id === p)) ? p : null));
     }, [d]);
     // With nothing pinned: the LAST section, which is the returned value — stdout comes first, and what you
     // ran the script for is the answer, not the printing on the way to it.
     const active = sections.find((x) => x.id === pinned) ?? sections[sections.length - 1];
+    // The VARIABLES tab (the bench's kept namespace) sits after the result's sections; it is the caller's body, not a section of a result.
+    // With no run at all yet (nothing to show but the kept variables) the variables tab is the one selected.
+    const onVars = !!vars && (pinned === "variables" || (!d && !running && !sections.length && pinned == null));
     // OFFERED ONLY WHEN THERE ARE TIMES TO HIDE. With Settings → Appearance off, or a run that printed
     // nothing, the gutter is not drawn, and a toggle that visibly changes nothing reads as a broken one.
     const hasTimes = showOutTimes.value && !!marks?.length;
@@ -1633,15 +1660,11 @@ export function PyBenchOut({ d, running, marks }: { d: Extract<RenderDescriptor,
                 RESHAPED at the moment the result landed: a bare label became a tab row, everything under it
                 moved, and the surface you had been watching for the last ten seconds turned into a different
                 one. The header of a pane should not depend on what happens to be in it. */}
-            <div class="bench-tabs" role="tablist">
-                {sections.map((x) => (
-                    <button key={x.id} role="tab" aria-selected={x.id === active?.id}
-                        class={`bench-tab${x.id === active?.id ? " on" : ""}${x.id === "error" ? " err" : ""}`}
-                        onClick={() => setPinned(x.id)}>{x.label}</button>
-                ))}
+            <TabStrip tabs={[...sections.map((x) => ({ id: x.id, label: x.label, err: x.id === "error" })), ...(vars ? [{ id: "variables", label: "variables" }] : [])]}
+                active={onVars ? "variables" : active?.id} onPick={(id) => setPinned(id as PyOutSectionId | "variables")}>
                 {/* While it runs and nothing has printed yet there is no section to name — but the strip
                     still has to be the same height, or it appears from nowhere with the first line. */}
-                {!sections.length ? <span class="bench-tab dim" aria-hidden="true">output</span> : null}
+                {!sections.length && !vars ? <span class="bench-tab dim" aria-hidden="true">output</span> : null}
                 {/* The produced-at gutter, switched off HERE rather than in Settings: it is usually worth having
                     and occasionally just noise, and the moment you want it gone you are looking at this pane.
                     Its eye is crossed out when off, which says the state without striking through the label. */}
@@ -1656,12 +1679,13 @@ export function PyBenchOut({ d, running, marks }: { d: Extract<RenderDescriptor,
                             : "Timestamps are **hidden** in the bench. Click to show when each line was printed. Settings → Appearance turns them off everywhere."} /></span>
                     </button>
                 ) : null}
-            </div>
+            </TabStrip>
             <div class="bench-outbody">
                 {/* The states that are not a section, each said out loud — an empty pane is
                     indistinguishable from a bench that did not run. There is no "nothing yet" case: until
                     the first run this whole pane is absent and the editor has the bench to itself. */}
-                {running && !d ? <span class="dim">running…</span>
+                {onVars ? vars
+                    : running && !d ? <span class="dim">running…</span>
                     : !d ? null
                         : !active ? <span class="dim">(ran — no output, no return)</span>
                             : <>
@@ -1738,7 +1762,7 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
                 notes={notesForBlock(ctx, rv)} />
     </>;
     return (
-        <div class="code-block" data-cite="in" data-rev={rv} data-py-map={map ? JSON.stringify(map) : undefined}
+        <div class={`code-block${find.bar ? " finding" : ""}`} data-cite="in" data-rev={rv} data-py-map={map ? JSON.stringify(map) : undefined}
             ref={block} tabIndex={0} onKeyDown={find.onKey}>
             {find.bar ? <div class="code-find">{find.bar}</div> : null}
             {/* The toolbar is positioned against its nearest positioned ancestor. On a revising call that has to be
@@ -1861,7 +1885,7 @@ export function ValueOut({ text, fill, seen, after, treeFirst }: { text: string;
     // copies the TEXT whichever view is showing, since a tree is a way of reading the same thing.
     const corner = <>
         <CopyBtn text={text} tip="copy the value" />
-        <button class={`code-tool${asTree ? " on" : ""}`} aria-pressed={asTree} {...cursorTipOn(tip)} onClick={() => setAsTree(v => !v)}>{asTree ? "text" : "tree"}</button>
+        <button class={`code-tool${asTree ? " on" : ""}`} aria-pressed={asTree} {...cursorTipPlain(tip)} onClick={() => setAsTree(v => !v)}>{asTree ? "text" : "tree"}</button>
     </>;
     return (
         <OutputCell fill={fill} corner={corner}>
@@ -1892,7 +1916,7 @@ function ExecOutRender({ d, marks, live, ranMs, ranSince, lineMap, remoteMs }: {
                 // draws two blocks, and selecting across them by hand drags the marker's text along. The print notes
                 // come with it: they say what a printed line stands in for, and a copy without them reads as the data.
                 actions={<CopyBtn text={d.stdoutNotes?.length ? `${d.stdout}\n${d.stdoutNotes.join("\n")}` : d.stdout} tip={d.seen != null && d.seen < d.stdout.length ? "copy the whole console output, including the part the model was not sent" : "copy the console output"} />}>
-                <OutputCell text><SeenSplit text={d.stdout} seen={d.seen} marks={alignedMarks(marks, d.stdout)} />
+                <OutputCell text tail={live}><SeenSplit text={d.stdout} seen={d.seen} marks={alignedMarks(marks, d.stdout)} />
                     {d.stdoutNotes?.length ? <PrintNotes notes={d.stdoutNotes} /> : null}</OutputCell>
                 <RanFor live={live} ms={ranMs} since={ranSince} remote={remoteMs} />
             </PyOutSection> : null}
@@ -1961,8 +1985,14 @@ function FetchLadder({ attempts, resolvedBy }: { attempts: import("../../contrac
  *  reader is actually looking at. The two are separate descriptors that cannot see each other; only the
  *  step holds both, so it is the step that passes this across.
  *
+ *  `pause` is where the step's code paused while its approval waits (`AskSite`; a list when several asks wait), drawn on python_exec's code.
+ *
+ *  @gallery paused on a call {"d":{"type":"python-in","mode":"script","code":"import asyncio\nfor i in range(3):\n    r = await ml.sh.run([\"ls\", \"-la\"])\n    print(r)"},"pause":{"line":3,"col":14,"endLine":3,"endCol":38}}
+ *  @gallery paused on two calls {"d":{"type":"python-in","mode":"script","code":"import asyncio\na = ml.sh.run([\"ls\"])\nb = ml.sh.run([\"pwd\"])\nawait asyncio.gather(a, b)"},"pause":[{"line":2,"col":4,"endLine":2,"endCol":21,"ask":"a1","n":1,"of":2},{"line":3,"col":4,"endLine":3,"endCol":23,"ask":"a2","n":2,"of":2}]}
+ *  @gallery paused on a call mid-line {"d":{"type":"python-in","mode":"script","code":"def f(v):\n    return 1\ny = 1 + f(await ml.sh.run([\"ls\"]))"},"pause":{"line":3,"col":16,"endLine":3,"endCol":34}}
+ *  @gallery paused on a long call {"d":{"type":"python-in","mode":"script","code":"r = await ml.sh.run(['echo', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccccccccc'])\nprint(r)"},"pause":{"line":1,"col":10,"endLine":1,"endCol":139}}
  *  @gallery-flow sections slide in the calm chat tests/gallery-flows/RenderPanelSections.mjs {"d":{"type":"python-out","value":"{\"ls\":\"total 32\\nline\\ttab\",\"n\":3}","stdout":"one\ntwo\nthree\nfour\nfive\nsix"}} */
-export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean }) {
+export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
     switch (d.type) {
         case "image": {
             // If the label references an @pt/@box (e.g. look's `element "@pt:…"`), hovering the shot
@@ -1974,6 +2004,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
         case "code": return <CodeRender d={d} failLine={failLine} ctx={ctx} failed={failed} />;
         case "packages": return <PkgCardRender request={d.request} verdict={d.verdict} />;
         case "setting": return <SettingCardRender d={d} />;
+        case "files-rule": return <FilesRuleCardRender d={d} />;
         // The SAME grid a DataFrame gets (scroll-capped, sticky header, sort, copy-CSV, hide) — answer-render
         // already made this call for a cited df, and a fetched CSV is the same kind of object. The bare
         // alternative had no max-height, so a 200-row fetched table rendered as an unbroken wall in the step.
@@ -1988,6 +2019,8 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
             if (d.selector) return <RenderElements items={[{ path: d.selector, ...(d.target ? { text: d.target } : {}) }]} />;
             if (d.target) {
                 const target = d.target;
+                // A fetch's URL, which after the call is the one the answer came from, a redirect's included.
+                const local = d.verb === "fetch" ? localHostOf(target) : null;
                 return (
                     <div class="r-action">
                         <div>
@@ -2000,6 +2033,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
                                 ])}>{target}</span>
                             {d.note ? <span class="r-action-note"> · {d.note}</span> : null}
                         </div>
+                        {local ? <LocalAddressLine host={local} /> : null}
                         {/* The Markdown ladder — which URL these bytes actually came from, and whether the
                             Markdown is the site's own or ours. Absent unless negotiation ran. */}
                         {d.attempts?.length ? <FetchLadder attempts={d.attempts} resolvedBy={d.resolvedBy} /> : null}
@@ -2019,7 +2053,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
             }
             return <Code text={pretty(d)} lang="json" />;
         case "locate": return <LocateRender d={d} />;
-        case "python-in": return <PythonInRender d={d} live={live} failLine={failLine} ctx={ctx} failed={failed} />;
+        case "python-in": return <PythonInRender d={d} live={live} failLine={failLine} ctx={ctx} failed={failed} pause={pause} />;
         case "python-out": return <PythonOutRender d={d} marks={marks} live={live} ranMs={ranMs} ranSince={ranSince} lineMap={lineMap} remoteMs={remoteMs} />;
         case "exec-out": return <ExecOutRender d={d} marks={marks} live={live} ranMs={ranMs} ranSince={ranSince} lineMap={lineMap} remoteMs={remoteMs} />;
         case "look": return <LookRender d={d} />;

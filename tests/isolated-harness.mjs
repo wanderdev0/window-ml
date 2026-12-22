@@ -23,7 +23,7 @@ export const fromTab = { tab: { id: 7, url: SITE_URL }, url: SITE_URL, origin: "
 export const ROWS = MAX_TABLE_ROWS + 1;
 /** A CSV one row past the parse cap, so its pointer's table is a preview and the whole body is in the value store. */
 export const CSV = ["id,n,s", ...Array.from({ length: ROWS }, (_, i) => `${i},${(i * 7) % 1000},k${i % 13}`)].join("\n");
-const csvResponse = (url, body, type = "text/csv") => ({ ok: true, status: 200, url, headers: { get: (h) => (/content-type/i.test(h) ? type : null) }, text: async () => body });
+const csvResponse = (url, body, type = "text/csv") => ({ ok: true, status: 200, url, headers: { get: (h) => (/content-type/i.test(h) ? type : null) }, text: async () => body, json: async () => JSON.parse(body) });
 
 /** A vm context standing in for a world: its own globals, `window` among them, and a silent console. */
 export function world(extra = {}) {
@@ -90,8 +90,12 @@ export function cdpWorld(getBg, onEvaluate) {
 /**
  * One worker-built run on tab 7 (an approved page) on `path` ("readonly", "userScripts", "cdp", or "none": no isolation,
  * so a pointer script runs in the main world): each of `fetches`, then each of `scripts` as an exec, each script a
- * function of the first fetch's pointer id. A script given as `{ name, args }` is that tool's call instead.
+ * function of the first fetch's pointer id. A script given as `{ name, args }` is that tool's call instead; `args` may be
+ * a function of the same id.
  * - `between(i, { bg, idb, id })`: awaited before script `i` is sent.
+ * - `onEnd(bg, hash)`: awaited before the person's follow-up turn starts (a worker restart, a settings change).
+ * - a script `{ name: "exec", script, world }` is a function script with the call's `world`; `between` runs before it too.
+ * - a script `{ end: true }` ends the turn there; the person's follow-up turn takes the scripts after it.
  * - `onExecute(bg, injection, worlds)`: a user-script injection has arrived and is about to run (its call is in flight).
  * - `onEvaluate(bg, params, ctx)`: an evaluate in the CDP world is about to run.
  * - `types`: a body's content type by URL, where it is not a CSV.
@@ -99,12 +103,14 @@ export function cdpWorld(getBg, onEvaluate) {
  * - `onNative`, `configExtra`, `localExtra`: a fake process host (tests/fake-native-host.mjs), the settings that turn
  *   ml.sh on, and saved local storage (policies).
  * - `onApproval(event)`: a step's own card; its answer (default true) is the person's.
+ * - `onRender(payload)`: what the page answers a `renderOnly` send with (a `{ renderIn }` envelope), where the card's
+ *   In preview comes from. Absent, the page draws nothing (`{}`), as a page with no descriptor for the call does.
  * - `onPyRun(msg)`, `pyInside(msg)`: the offscreen sandbox's answer to a PY_RUN, and to one inside the dialect (tests/helpers.js).
  * @returns the exec results the model read, the run's routing records, its hash, the worker, and the fetches' ids
  */
-export async function runOn(path, scripts, { between, fetches = [{ url: DATA_URL, token: "orders" }], bodies = { [DATA_URL]: CSV }, types = {}, onExecute, onEvaluate, onBg, onStep, onNative, onPyRun, pyInside, onApproval = () => true, configExtra = {}, localExtra = {}, ticks = 4000 } = {}) {
+export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: DATA_URL, token: "orders" }], bodies = { [DATA_URL]: CSV }, types = {}, onExecute, onEvaluate, onBg, onStep, onRender, onNative, onPyRun, pyInside, onApproval = () => true, configExtra = {}, localExtra = {}, ticks = 4000 } = {}) {
     const idb = new IDBFactory();
-    let n = 0, bg, id;
+    let n = 0, bg, id, hash;
     const worlds = new Map();
     const userScripts = path !== "userScripts" ? undefined : {
         available: true,
@@ -135,8 +141,10 @@ export async function runOn(path, scripts, { between, fetches = [{ url: DATA_URL
             id ??= /@tool:([0-9a-f]{7})/.exec(tools[0] ?? "")?.[1];
             const step = steps[n++];
             if (!step) return jsonResponse({ choices: [{ message: { content: "done" } }] });
+            // `{ end: true }`: the turn ends here and the person sends a follow-up, whose turn takes the steps after it.
+            if (step.end) { setTimeout(() => void (async () => { await onEnd?.(bg, hash); await bg.context.__mlUserRunActionForTest(hash, "send", { text: "go on", surface: "hud" }); })(), 0); return jsonResponse({ choices: [{ message: { content: "done" } }] }); }
             if (step.script) await between?.(n - 1 - fetches.length, { bg, idb, id });
-            const args = step.script ? { js: step.script(id) } : step.args;
+            const args = step.script ? { js: step.script(id), ...(step.world ? { world: step.world } : {}) } : typeof step.args === "function" ? step.args(id) : step.args;
             return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${n}`, type: "function", function: { name: step.name, arguments: JSON.stringify(args) } }] } }] });
         },
         onTabMessage: async (_t, msg) => {
@@ -145,6 +153,7 @@ export async function runOn(path, scripts, { between, fetches = [{ url: DATA_URL
             if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-step") await onStep?.(bg, msg.event);
             if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
             if (msg.payload.finish) return { result: "" };
+            if (msg.payload.renderOnly && onRender) return onRender(msg.payload) ?? {};
             if (msg.payload.renderOnly || msg.payload.precheck || msg.payload.readonlyTry) return {};
             if (msg.payload.name === "exec") return mainWorld(bg, msg.payload);
             return { result: "" };
@@ -152,7 +161,7 @@ export async function runOn(path, scripts, { between, fetches = [{ url: DATA_URL
     });
     await onBg?.(bg);
     bg.commit?.(7, { documentId: "doc-1", url: SITE_URL });
-    const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 80 });
+    ({ hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 80 }));
     for (let i = 0; i < ticks && n <= steps.length; i++) await new Promise((r) => setTimeout(r, 0));
     for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 0));
     const last = bg.calls.filter((c) => c.url.includes("/chat/completions")).at(-1);

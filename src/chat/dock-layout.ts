@@ -13,8 +13,9 @@
 
 /** An edge of the reading column a panel can be docked to. */
 export type DockSide = "top" | "right" | "bottom" | "left";
-/** The panels the page can dock: the box's resource panel, the Python bench, and the open run's execution log. */
-export type DockPanelId = "resource" | "bench" | "runlog" | "state";
+/** The panels the page can dock: the box's resource panel, the Python bench, the open run's execution log and state, and
+ *  the open session's files. */
+export type DockPanelId = "resource" | "bench" | "runlog" | "state" | "files";
 
 /** Panels shown as tabs, one at a time. */
 export interface DockGroup { kind: "group"; tabs: DockPanelId[]; active?: DockPanelId }
@@ -53,8 +54,9 @@ export const MAX_SPLIT_DEPTH = 1;
 /** Every edge, in the order a region is looked for when one is needed. */
 export const SIDES: readonly DockSide[] = ["top", "right", "bottom", "left"];
 /** The graphs across the top, because a timeline is wide and short; the bench underneath, where a drawer is; the
- *  execution log to the RIGHT, because it is read line by line beside the steps it explains. */
-export const DEFAULT_HOME: Record<DockPanelId, DockSide> = { resource: "top", bench: "bottom", runlog: "right", state: "right" };
+ *  execution log to the RIGHT, because it is read line by line beside the steps it explains; the session's files to the RIGHT as well, where
+ *  they sat before they were a dock panel. */
+export const DEFAULT_HOME: Record<DockPanelId, DockSide> = { resource: "top", bench: "bottom", runlog: "right", state: "right", files: "right" };
 /** Every panel there is, from the defaults — so a stored layout is validated against the panels that EXIST rather
  *  than against a list written out a second time, which is how the third panel once went unrecognised. */
 export const PANEL_IDS = Object.keys(DEFAULT_HOME) as DockPanelId[];
@@ -122,6 +124,33 @@ function homeOf(l: DockLayout, at: { side: DockSide; path: DockPath; group: Dock
     return { side: at.side, near: activeOf(near), at: after ? (row ? "left" : "top") : (row ? "right" : "bottom"), frac: parent.fracs[i] };
 }
 
+/** A panel's category: `user` for what the person opens from the session (its files), `dev` for the debugging panels. A
+ *  panel that does not say is `dev`, so old code and old stored layouts read as they always did. */
+export type PanelKind = "user" | "dev";
+/** The categories of the open panels, by id; a panel not named is `dev`. */
+export type PanelKinds = Partial<Record<DockPanelId, PanelKind>>;
+
+/**
+ * What a panel's category decides, and nothing else (moving, resizing and remembering never read it): where its opener
+ * lives (`session`: the session's own header, as Files' button; `device`: the gear's Panels group and the dev header's
+ * device buttons), whether the calm view offers that opener (`true` for a user panel; `null` for a dev panel, which has
+ * no single answer today: the gear offers it in both views, the header's device buttons only in the dev view, and each
+ * keeps its own rule), and its rank in a shared group's tab order (user panels before dev ones).
+ */
+export function categoryOf(kind?: PanelKind): { opener: "session" | "device"; calmOpener: boolean | null; rank: 0 | 1 } {
+    return kind === "user" ? { opener: "session", calmOpener: true, rank: 0 } : { opener: "device", calmOpener: null, rank: 1 };
+}
+
+/** Add a panel to a group's tabs and make it the visible one. Where it lands is the one place a category matters: after
+ *  the group's user panels and before its dev ones when it is a user panel, at the end otherwise. Tabs already stored keep
+ *  their order; only a panel JOINING a group is placed. */
+function joinTab(g: DockGroup, id: DockPanelId, kinds?: PanelKinds): void {
+    const rank = (x: DockPanelId) => categoryOf(kinds?.[x]).rank;
+    const at = rank(id) === 0 ? g.tabs.findIndex((x) => rank(x) !== 0) : -1;
+    if (at < 0) g.tabs.push(id); else g.tabs.splice(at, 0, id);
+    g.active = id;
+}
+
 /** Take a panel out of the tree (mutating `l`), pruning what it leaves empty. Where it was is kept in `home`. */
 function take(l: DockLayout, id: DockPanelId): void {
     const at = findPanel(l, id);
@@ -135,9 +164,9 @@ function take(l: DockLayout, id: DockPanelId): void {
 }
 
 /** Put a panel on an edge as a tab of its first group, or as a new region (mutating `l`). */
-function putOnEdge(l: DockLayout, id: DockPanelId, side: DockSide): void {
+function putOnEdge(l: DockLayout, id: DockPanelId, side: DockSide, kinds?: PanelKinds): void {
     const first = groupsOf(l.regions[side])[0];
-    if (first) { first.group.tabs.push(id); first.group.active = id; } else l.regions[side] = group(id);
+    if (first) joinTab(first.group, id, kinds); else l.regions[side] = group(id);
 }
 
 /** May the group at `path` be split on its `at` side without nesting deeper than `maxDepth`? Splitting along its
@@ -165,13 +194,13 @@ export function canDrop(l: DockLayout, id: DockPanelId, t: DockTarget, maxDepth 
 
 /** Put a panel that is NOT in the tree at a target (mutating `l`). `target` is the group named by the target's path,
  *  passed separately because the caller may have found it before the tree changed under it. */
-function insert(l: DockLayout, id: DockPanelId, t: DockTarget, target?: DockGroup | null, frac = 0.5): void {
-    if (t.kind === "edge") { putOnEdge(l, id, t.side); return; }
+function insert(l: DockLayout, id: DockPanelId, t: DockTarget, target?: DockGroup | null, frac = 0.5, kinds?: PanelKinds): void {
+    if (t.kind === "edge") { putOnEdge(l, id, t.side, kinds); return; }
     const want = target ?? nodeAt(l.regions[t.side], t.path);
     // Found by IDENTITY: taking a panel out can collapse a split and change every path in it.
     const found = SIDES.flatMap((side) => groupsOf(l.regions[side]).map((g) => ({ side, ...g }))).find((g) => g.group === want);
-    if (!found) { putOnEdge(l, id, t.side); return; }
-    if (t.kind === "tab") { found.group.tabs.push(id); found.group.active = id; return; }
+    if (!found) { putOnEdge(l, id, t.side, kinds); return; }
+    if (t.kind === "tab") { joinTab(found.group, id, kinds); return; }
     const dir = dirOf(t.at), before = t.at === "left" || t.at === "top", fresh = group(id);
     const parent = found.path.length ? nodeAt(l.regions[found.side], found.path.slice(0, -1)) as DockSplit : null;
     const i = found.path[found.path.length - 1];
@@ -189,12 +218,12 @@ function insert(l: DockLayout, id: DockPanelId, t: DockTarget, target?: DockGrou
 
 /** Move a panel to a target, returning the new layout (the old one is left alone). Returns `l` itself when the move
  *  is not allowed (see `canDrop`). */
-export function moveTo(l: DockLayout, id: DockPanelId, t: DockTarget, maxDepth = MAX_SPLIT_DEPTH): DockLayout {
+export function moveTo(l: DockLayout, id: DockPanelId, t: DockTarget, maxDepth = MAX_SPLIT_DEPTH, kinds?: PanelKinds): DockLayout {
     if (!canDrop(l, id, t, maxDepth)) return l;
     const out = copy(l);
     const target = t.kind === "edge" ? null : nodeAt(out.regions[t.side], t.path) as DockGroup;
     take(out, id);
-    insert(out, id, t, target);
+    insert(out, id, t, target, undefined, kinds);
     return out;
 }
 
@@ -219,7 +248,7 @@ export function setFracs(l: DockLayout, side: DockSide, path: DockPath, fracs: n
 /** The layout as it should be DRAWN with these panels open: a closed panel leaves the tree (its edge kept in
  *  `home`), and an open one that is not in it joins its home edge. Returns `l` itself when nothing changes, so a
  *  caller can tell whether there is anything to store. */
-export function reconcile(l: DockLayout, open: readonly DockPanelId[]): DockLayout {
+export function reconcile(l: DockLayout, open: readonly DockPanelId[], kinds?: PanelKinds): DockLayout {
     const docked = SIDES.flatMap((side) => groupsOf(l.regions[side]).flatMap((g) => g.group.tabs));
     const closing = docked.filter((id) => !open.includes(id)), opening = open.filter((id) => !docked.includes(id));
     if (!closing.length && !opening.length) return l;
@@ -234,8 +263,8 @@ export function reconcile(l: DockLayout, open: readonly DockPanelId[]): DockLayo
         const t: DockTarget | null = near && h?.at
             ? h.at === "tab" ? { kind: "tab", side: near.side, path: near.path } : { kind: "split", side: near.side, path: near.path, at: h.at }
             : null;
-        if (t && canDrop(out, id, t)) insert(out, id, t, null, h?.frac);
-        else putOnEdge(out, id, h?.side ?? DEFAULT_HOME[id]);
+        if (t && canDrop(out, id, t)) insert(out, id, t, null, h?.frac, kinds);
+        else putOnEdge(out, id, h?.side ?? DEFAULT_HOME[id], kinds);
     }
     return out;
 }

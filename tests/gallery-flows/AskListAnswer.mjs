@@ -3,6 +3,8 @@
 // were frame-sized: a frame with no card at all, a card 40px shorter than the one it replaced (the exit copy dropped its note
 // and buttons), and an exit that sat still and then collapsed in its last third (a `max-height` ceiling far above the card).
 
+// The card is looked up in the SELECTED tile: the Stage mounts a tile per variant, so an unscoped query met another
+// example's card once AskList had a second one, and read it as this card coming back.
 export default async ({ page, shot }) => {
     const fail = (m, r) => { throw new Error(`${m}: ${JSON.stringify(r)}`); };
     await page.evaluate(() => { const [path, q = ""] = location.hash.split("?"); const p = new URLSearchParams(q); p.set("view", "calm"); location.hash = `${path}?${p}`; });
@@ -11,10 +13,10 @@ export default async ({ page, shot }) => {
     await page.waitForTimeout(700);
     await shot("waiting");
     const r = await page.evaluate(() => new Promise((resolve) => {
-        const q = () => document.querySelector(".gl-frame .astep-approve.ask");
+        const q = () => document.querySelector(".gl-tile.sel .gl-frame .astep-approve.ask");
         const h0 = q().getBoundingClientRect().height;
         const t0 = performance.now(), hs = [];
-        [...document.querySelectorAll(".gl-frame .astep-approve.ask button")].find((b) => /approve/i.test(b.textContent)).click();
+        [...document.querySelectorAll(".gl-tile.sel .gl-frame .astep-approve.ask button")].find((b) => /approve/i.test(b.textContent)).click();
         const tick = () => { const e = q(); hs.push(e ? Math.round(e.getBoundingClientRect().height) : 0); if (performance.now() - t0 < 560) requestAnimationFrame(tick); else resolve({ h0: Math.round(h0), hs }); };
         requestAnimationFrame(tick);
     }));

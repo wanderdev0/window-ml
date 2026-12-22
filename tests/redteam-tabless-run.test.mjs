@@ -7,7 +7,7 @@ import assert from "node:assert";
 
 const { createRequire } = await import("node:module");
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey } = require("./helpers");
 const { builtinTool } = await import("../src/tools/tool-registry.ts");
 
 const SITE_URL = "https://site.example/page";
@@ -176,7 +176,8 @@ test("RED TEAM: every page tool that needs a page is answered with how the run g
     // tool even though their realm says so, and are asserted on their own below.
     // The wire carries no `capabilities`, so the loop's own tool is named: chat_metadata (ml-tool-factories.ts, `meta`).
     // `navigate` from no tab is the worker's (no-tab-nav.ts, TABLESS_RUN.md §As built, part 3): asserted on its own below.
-    const caps = (r.bodies()[0].tools ?? []).filter((t) => builtinTool(t.function?.name ?? t.name)?.realm === "page" && !["chat_metadata", "navigate"].includes(t.function?.name ?? t.name)).map((t) => t.function?.name ?? t.name);
+    // `exec` from no tab is the worker's read-only survey (TABLESS_RUN.md, tier 1): asserted on its own below too.
+    const caps = (r.bodies()[0].tools ?? []).filter((t) => builtinTool(t.function?.name ?? t.name)?.realm === "page" && !["chat_metadata", "navigate", "exec"].includes(t.function?.name ?? t.name)).map((t) => t.function?.name ?? t.name);
     assert.ok(caps.length > 8, `only ${caps.length} page tools offered (${caps.join(", ")}), too few to be the run's page set`);
     r.bg.closeTab(7);
     assert.ok(await until(() => r.rows().get(hash)?.background?.noTab === true));
@@ -184,7 +185,31 @@ test("RED TEAM: every page tool that needs a page is answered with how the run g
     for (const name of caps) r.script.push({ name, args: {} });
     assert.ok(offered.includes("navigate"), "the run offers navigate");
     r.script.push({ name: "navigate", args: {} });
-    await send(r, hash, "try them all", 3);
+    assert.ok(offered.includes("exec"), "the run offers exec");
+    r.script.push({ name: "exec", args: {} }, exec, { name: "exec", args: { js: "JSON.parse = null" } });
+    // P3 (JS_SANDBOX.md, "What happens to tier 1's refusal"): the call with no js is refused by the precheck, the script
+    // that reaches for `document` reads C2 before any gate, and the out-of-dialect script asks on a card. Nobody but the
+    // person can answer it (a page's approval is refused for a run with no tab), so the row denies it on the session
+    // channel and the turn ends.
+    const sandboxSends = [];
+    const realSend = r.bg.context.chrome.runtime.sendMessage;
+    r.bg.context.chrome.runtime.sendMessage = async (m, ...a) => {
+        if (m?.type === "JS_RUN" || m?.type === "JS_END_RUN") sandboxSends.push(m.type);
+        return realSend(m, ...a);
+    };
+    r.port2(hash);
+    r.port.send({ type: "cmd", id: 3, command: { type: "session.send", session: { runtime: "local", hash }, text: "try them all" } });
+    assert.ok(await until(() => r.port.messages.some((m) => m.type === "result" && m.id === 3)), "the send is answered");
+    assert.ok(await until(() => r.events().some((e) => e?.awaitingApproval && e.tool === "exec")), "the out-of-dialect exec asks on a card");
+    const execCards = new Map();
+    for (const e of r.events()) if (e?.awaitingApproval && e.tool === "exec") execCards.set(e.seq, e);
+    assert.equal(execCards.size, 1, "one exec card: the call with no js and the needs-page script raise none");
+    const gate = [...execCards.values()][0];
+    assert.deepEqual(gate.arguments, { js: "JSON.parse = null" }, "the card shows the out-of-dialect script");
+    r.port.send({ type: "cmd", id: 4, command: { type: "approval.answer", session: { runtime: "local", hash }, seq: gate.seq, decision: "deny" } });
+    assert.ok(await until(() => r.port.messages.find((m) => m.type === "result" && m.id === 4)?.result?.data?.resolved === true), "the person's denial resolves the card");
+    assert.ok(await until(() => !r.live(hash), 8000), "the turn ends after the denial");
+    assert.deepEqual(sandboxSends, [], "nothing ran in the sandbox: no JS_RUN, no JS_END_RUN");
     assert.deepEqual(r.bg.tabMessages.slice(since), [], "a page tool of a run with no tab reached a tab");
     const read = toolResults(r.bodies().at(-1));
     for (const name of caps) {
@@ -193,6 +218,12 @@ test("RED TEAM: every page tool that needs a page is answered with how the run g
     assert.equal(read.filter((t) => /needs a page, and this run has no tab/.test(t)).length, caps.length, "a page tool ran instead of being answered");
     // A navigate with no URL is refused before any card, and reaches no tab (the slice above is empty).
     assert.ok(read.some((t) => t.startsWith("Error: this run has no tab, so navigate needs an absolute http(s) URL")), "navigate with no URL was not refused");
+    // exec with no tab (the slice above is empty for all three): the call with no js is refused by the precheck, the
+    // destructive script reaches for `document` first and reads C2, and the denied out-of-dialect script ran nowhere.
+    const execs = read.filter((t) => t.includes("exec")).join("\n");
+    assert.ok(read.includes('Error: invalid arguments for "exec": "js" must be a string.'), `exec with no js: ${execs}`);
+    assert.ok(read.includes("Error: this run has no tab, so a script here has no `document` or page, and `exec` runs only scripts that use neither. Use `python_exec` for anything else. The person can bring this session to a tab."), `the destructive exec: ${execs}`);
+    assert.ok(read.includes("Denied by the user. Do not retry this exact call; try another approach."), `the denied out-of-dialect exec: ${execs}`);
     assert.equal(r.state().activeRuns.length, 0, "the detached run registered on a tab");
 });
 
@@ -264,14 +295,16 @@ test("RED TEAM: closing a tab detaches only the worker runs on it: another tab's
     r.port2(other.hash);
     // A session a PAGE hosts on tab 7 (its loop is the page's): closing the tab ends it, as before.
     void r.bg.send({ type: "ML_SESSION_EVENT", event: { kind: "agent", id: "cafe0001", ts: 1, save: false, session: { hash: "cafe0001", turn: 0 }, task: "page run", model: "m", maxSteps: 3, config: null } }, pageSender(7, SITE_URL));
-    assert.ok(await until(() => r.rows().get("cafe0001")?.status === "running" && r.rows().get("cafe0001")?.page?.tabId === 7));
+    // The page's own session is held under its site's key (pageSessionKey, docs/dev/state.md).
+    const pageRow = pageKey(new URL(SITE_URL).origin, "cafe0001");
+    assert.ok(await until(() => r.rows().get(pageRow)?.status === "running" && r.rows().get(pageRow)?.page?.tabId === 7));
     r.bg.closeTab(7);
     assert.ok(await until(() => r.rows().get(hash)?.background?.noTab === true), "the run on the closed tab is held with no tab");
     const swept = r.rows().get(other.hash);
     assert.equal(swept?.page?.tabId, 8, "the other tab's run lost its tab with a different tab's close");
     assert.equal(swept?.background, undefined, "the other tab's run was marked with a background field");
     assert.ok(r.state().bgRuns.includes(other.hash), "the other tab's run was dropped from the worker's runs with a different tab's close");
-    const page = r.rows().get("cafe0001");
+    const page = r.rows().get(pageRow);
     assert.equal(page?.status, "interrupted", "the page-hosted session on the closed tab was not interrupted");
     assert.equal(page?.background, undefined, "a page-hosted session was marked held with no tab");
     assert.equal(page?.page?.tabId, undefined, "the page-hosted session kept the closed tab");

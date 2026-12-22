@@ -88,7 +88,13 @@ export interface EventFrame {
   predicted_decode?: DecodePrediction | undefined;
   shape?: RequestShape | undefined;
   lease?: LeaseInfo | undefined;
-  memory?: MemoryBreakdown | undefined;
+  memory?:
+    | MemoryBreakdown
+    | undefined;
+  /**
+   * Everything the model holds in host memory (since 2026-12-14 not only a spill), and
+   * how that memory can be reclaimed. memory_host is NOT size_total minus size_vram.
+   */
   memory_host?: MemoryBreakdown | undefined;
   weights_on_disk: number;
   /** Which layers went where, when the server records that. */
@@ -118,6 +124,7 @@ export interface EventFrame {
    * no gen.end, so there is no "closed".
    */
   finish: string;
+  host_memory?: HostMemory | undefined;
 }
 
 /** The decode speed this model is expected to reach on this placement. */
@@ -247,7 +254,41 @@ export interface GenerationTimings {
   prompt_ms?: number | undefined;
   eval_ms?: number | undefined;
   decoded?: number | undefined;
-  prompt_cache_swap?: PromptCacheSwap | undefined;
+  prompt_cache_swap?:
+    | PromptCacheSwap
+    | undefined;
+  /** How the engine matched this prompt to the cache it held. Absent when it did not say. */
+  prompt_cache_match?:
+    | PromptCacheMatch
+    | undefined;
+  /** Context shifts during this request's generation. Absent when there were none. */
+  context_shifts?:
+    | number
+    | undefined;
+  /** Context checkpoints this request created. Absent when the engine did not say. */
+  checkpoints_created?: number | undefined;
+}
+
+/**
+ * The engine's own account of a prompt's cache match. Counts only, no token content.
+ * held - common_prefix tokens no longer matched; common_prefix - prompt_tokens_cached were
+ * dropped because SWA or recurrent memory could not roll back that far.
+ */
+export interface PromptCacheMatch {
+  /** Tokens the slot held when matched, after any host-RAM restore. 0 = empty. */
+  held?:
+    | number
+    | undefined;
+  /** Of held, how many equal the start of this prompt. */
+  common_prefix?:
+    | number
+    | undefined;
+  /** Set when a context checkpoint was restored instead: the tokens it covers. */
+  checkpoint_tokens?:
+    | number
+    | undefined;
+  /** True when no checkpoint was usable and the prompt was re-processed from 0. */
+  rollback_unavailable?: boolean | undefined;
 }
 
 /** The /api/info body. Sent on the first sample and whenever it has changed. */
@@ -296,7 +337,39 @@ export interface LoadEstimate {
   breakdown?: MemoryBreakdown | undefined;
 }
 
-/** What a load's memory holds, split by kind. */
+/**
+ * What a load's memory holds, split by kind.
+ * A model's host memory by how the kernel can reclaim it. mapped + pinned + allocated equals
+ * memory_host's total. See api.HostMemory.
+ */
+export interface HostMemory {
+  /** Views of the model file: file-backed, dropped and re-read, never swapped. */
+  mapped?:
+    | number
+    | undefined;
+  /** Page-locked (CUDA_Host): neither dropped nor swapped. */
+  pinned?:
+    | number
+    | undefined;
+  /** Ordinary anonymous host buffers: swappable. */
+  allocated?:
+    | number
+    | undefined;
+  /** Live, sampled at most every 2 s. Absent where it cannot be read. */
+  resident?: HostResidency | undefined;
+}
+
+/**
+ * The runner process's memory as the kernel counts it. Only mapped is the model's alone;
+ * the rest are whole-process counters.
+ */
+export interface HostResidency {
+  mapped?: number | undefined;
+  anon?: number | undefined;
+  shmem?: number | undefined;
+  swap?: number | undefined;
+}
+
 export interface MemoryBreakdown {
   weights?: number | undefined;
   kv_cache?: number | undefined;
@@ -317,6 +390,8 @@ export interface ModelDetails {
   quantization_level?: string | undefined;
   context_length: number;
   embedding_length: number;
+  /** Which runner serves the model (upstream, 2026-12). Absent on a manifest that predates it. */
+  runner: string;
 }
 
 /**
@@ -382,12 +457,21 @@ export interface ProcessModelResponse {
   /** Per device. Absent means the model is on the host, not that the split is unknown. */
   gpus: ProcessGPU[];
   /**
-   * The same split for whatever this model spilled to host memory, absent when it spilled
-   * nothing. On the row and not only on the load edge because a spill is a state that lasts
-   * as long as the model is resident: `size` minus `size_vram` says how much went to the
-   * host, and this says what did.
+   * The same split for everything this model holds in host memory, absent when it holds
+   * nothing there. Since 2026-12-14 this includes what stays on the host on a full offload
+   * (CPU-side lookup tables such as gemma4's per-layer embeddings, pinned staging buffers),
+   * so it is NOT `size` minus `size_vram`; those keep upstream's meaning.
    */
-  memory_host?: MemoryBreakdown | undefined;
+  memory_host?:
+    | MemoryBreakdown
+    | undefined;
+  /**
+   * The engine serving the model, e.g. "llama.cpp" or "mlx" (upstream, 2026-12). Absent for a
+   * row still loading.
+   */
+  runner: string;
+  /** memory_host by how it can be reclaimed, with live residency. */
+  host_memory?: HostMemory | undefined;
 }
 
 /** The /api/ps body, byte-identical to what that endpoint serves. */
@@ -486,7 +570,22 @@ export interface RunnerActivity {
   prompt_tokens_done: number;
   prompt_tokens_cached: number;
   decoded: number;
-  prompt_cache?: PromptCacheState | undefined;
+  prompt_cache?:
+    | PromptCacheState
+    | undefined;
+  /** The slot's context checkpoints, as the last finished request left them. Host RAM. */
+  checkpoints?: CheckpointState | undefined;
+}
+
+/**
+ * Context checkpoints held for the conversation in a runner's slot. Host RAM, not VRAM.
+ * shared_bytes is the part also held by a parked copy in the prompt cache, and already in
+ * PromptCacheState.bytes; the slot adds bytes - shared_bytes on top of the cache.
+ */
+export interface CheckpointState {
+  count?: number | undefined;
+  bytes?: number | undefined;
+  shared_bytes?: number | undefined;
 }
 
 /** Host memory and CPU, as the machine reports them. */

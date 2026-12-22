@@ -21,7 +21,8 @@ import { createHash } from "node:crypto";
  *   resolves, so the facts carry the expansion, and lists them as `tilde: [{ index, from, to, reason? }]` (always, `[]` when
  *   none). With it, `inRoot` is computed from the configured roots (else every path is in the root) and an absolute
  *   path argument is its own path. The calls it recorded keep the argv and cwd as the worker sent them (`args`), the expanded ones on `expanded`. Absent: no
- *   `tilde` key anywhere, nothing else changes
+ *   `tilde` key anywhere, nothing else changes. `held`: the hello's `held` value as given (host 0.13.1), absent unless the key is passed; `glob(args)`: the `glob` answer ({ matches, truncated }); absent, the
+ *   paths of `fs` under `cwd` the pattern matches (`*`, `?`, `[...]`, `\x`; no `**`), relative to `cwd`, none without `fs`
  */
 export function fakeNativeHost(opts = {}) {
     const calls = [];
@@ -44,7 +45,7 @@ export function fakeNativeHost(opts = {}) {
         /** Close the port from the host's side, as an exit does. */
         exit: (why = "host exited") => end?.close(why),
         onNative: (name, e) => {
-            if (name !== "com.parawanderer.window_ml_host") return null;
+            if (name !== "dev.wander.window_ml_host") return null;
             end = e;
             return (msg) => {
                 calls.push(msg);
@@ -54,7 +55,7 @@ export function fakeNativeHost(opts = {}) {
                 if (call === "hello") {
                     const sandbox = { kind: opts.sandboxKind === undefined ? "seatbelt" : opts.sandboxKind, available: opts.sandbox !== false };
                     if (opts.landlockAbi !== undefined) sandbox.landlockAbi = opts.landlockAbi;
-                    return reply({ seq, value: { host: "window-ml-host", version: opts.version ?? "0.2.0", protocol: opts.protocol ?? 1, platform: "macos", sandbox, modes: ["host"], ...(tilde ? { tilde: true } : {}), ...(opts.credentials ? { credentials: opts.credentials } : {}), ...(opts.peek ? { peek: true } : {}) } });
+                    return reply({ seq, value: { host: "window-ml-host", version: opts.version ?? "0.2.0", protocol: opts.protocol ?? 1, platform: "macos", sandbox, modes: ["host"], ...(tilde ? { tilde: true } : {}), ...(opts.credentials ? { credentials: opts.credentials } : {}), ...(opts.peek ? { peek: true } : {}), ...("held" in opts ? { held: opts.held } : {}) } });
                 }
                 if (call === "configure") roots = args.roots;
                 if (call === "configure") return reply({ seq, value: { roots: args.roots.map((r) => ({ given: r, path: r })), sandboxed: args.sandbox !== false && opts.sandbox !== false } });
@@ -111,10 +112,35 @@ export function fakeNativeHost(opts = {}) {
                     if (r.error) return reply({ seq, error: r.error });
                     return reply({ seq, value: { id: args.id, ...r } });
                 }
+                if (call === "glob") {
+                    if (opts.glob) return reply({ seq, value: opts.glob(args) });
+                    const re = new RegExp(`^${globSource(args.pattern)}$`), base = `${args.cwd.replace(/\/$/, "")}/`;
+                    const all = Object.keys(opts.fs ?? {}).filter((f) => f.startsWith(base)).map((f) => f.slice(base.length)).filter((f) => re.test(f)).sort();
+                    const limit = args.limit ?? 10000;
+                    return reply({ seq, value: { matches: all.slice(0, limit), truncated: all.length > limit } });
+                }
                 if (call === "discard" || call === "release") return reply({ seq, value: {} });
                 return reply({ seq, error: { code: "BadRequest", message: `unknown call ${call}` } });
             };
         },
     };
     return host;
+}
+
+/** The host's glob syntax as a regex source: `*` and `?` within one component, `[...]` and `[!...]` classes, `\x` literal. */
+function globSource(pattern) {
+    let out = "";
+    for (let i = 0; i < pattern.length; i++) {
+        const c = pattern[i];
+        if (c === "\\" && i + 1 < pattern.length) out += pattern[++i].replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+        else if (c === "*") out += "[^/]*";
+        else if (c === "?") out += "[^/]";
+        else if (c === "[" && pattern.indexOf("]", i + 2) > 0) {
+            const end = pattern.indexOf("]", i + 2);
+            const body = pattern.slice(i + 1, end);
+            out += body.startsWith("!") ? `[^${body.slice(1)}]` : `[${body}]`;
+            i = end;
+        } else out += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+    }
+    return out;
 }

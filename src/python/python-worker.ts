@@ -14,6 +14,7 @@
 // the harness's captured refs) and stays that way. A FULL worker is a separate worker that is never
 // locked — that is why `self.name` is "readonly" or "full", set by the host when it spawns us.
 
+import { benchVarsScript } from "./bench-vars";
 import { PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, PY_STARTUP_PREPARE, pyodideLoadOptions, pinEnvironment } from "./python-env";
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
 import { wrapUserSetup, wrapUserScript, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, takeIpc, releaseNamespace, hostRunScript, cancelPath, type PyCompletion } from "./python-runtime";
@@ -23,7 +24,9 @@ import { makeFilesMount, FILES_OPEN_WORDS } from "./files-mount";
 import { restrictedCharge, chargeMemfsListings } from "./listing-charge";
 import { makeRequester, type FilesShared } from "./files-wire";
 import { cellBoundary, cellDropped, onSpending } from "./cell-gate";
-import { shownText } from "./pkg-card";
+import { cutText, shownText } from "./pkg-card";
+import { unpackWheel } from "./pkg-archive";
+import { sharePackages, type SharedPackages } from "./shared-packages";
 
 // Captured BEFORE the lockdown's strip removes `postMessage` from `self` (`STRIPPED_NAMES`). Every reply
 // in this file goes through `post`, never `self.postMessage` — which is gone once `lockdownReadonly` runs
@@ -44,10 +47,14 @@ let cellSeq = 0;   // state: plumbing — counts cells of this worker's one prin
 // The wheels this worker has unpacked, by sha256: a run's installs reach its worker at each cell, and only the missing ones
 // are unpacked. Dies with the worker, whose site-packages dies with it; the next worker is given them again.
 const installedWheels = new Set<string>();   // state: plumbing — the sha256s unpacked into this worker's site-packages
-let sitePackages = "";   // state: plumbing — read once at boot, before the lockdown
-// The interrupt buffer the offscreen document sent (a bench Stop writes 2 into it), installed at boot. A stop written
-// while C code ran stays pending and fires on the NEXT bytecode, which would be the next script's: `clearInterrupt`
-// runs before a run touches the interpreter and again when it ends (docs/dev/python-sandbox.md, "Stopping a bench script").
+/** `/shared/packages` and its one writer, made once at boot before the lockdown (shared-packages.ts). */
+let packages: SharedPackages | null = null;   // state: plumbing — made once at boot, before the lockdown
+// The interrupt channel the offscreen document sent (a bench Stop writes 2 into its first slot), installed at boot. A
+// stop written while C code ran stays pending and fires on the NEXT bytecode, which would be the next script's:
+// `clearInterrupt` runs before a run touches the interpreter, and `endInterrupt` when it ends
+// (docs/dev/python-sandbox.md, "Stopping a bench script"). The channel's SECOND slot is ours alone (the interpreter
+// reads the first): `endInterrupt` sets it when a run ends with the stop never taken, so the offscreen's kill timer can
+// tell that ending from a cell that took the interrupt and kept running (`stopWhyOf`, docs/dev/async-calls.md).
 let interruptFlag: Int32Array | null = null;   // state: plumbing — set once, from the first message
 // `/files` (files-host.ts): the channel's memory, posted once before the runtime boots, to a worker-hosted run's worker only.
 let filesShared: FilesShared | null = null;   // state: plumbing — set once, from the offscreen document
@@ -58,6 +65,15 @@ let filesWords: ((on: boolean) => void) | null = null;   // state: plumbing — 
 /** Drop a stop that did not land: no run may be interrupted by a Stop meant for the one before it. */
 function clearInterrupt(): void {
     if (interruptFlag) Atomics.store(interruptFlag, 0, 0);
+}
+
+/** The run is over: a stop still pending in the SIGINT slot was never taken by the interpreter. Say so in the channel's
+ *  second slot (the offscreen's kill timer reads it: the cell ended by itself, so there is nothing to kill), then
+ *  clear the first, so it cannot fire on the next Python entry. The slot is reset when an interrupt is written. */
+function endInterrupt(): void {
+    if (!interruptFlag) return;
+    if (interruptFlag.length > 1 && Atomics.load(interruptFlag, 0) === 2) Atomics.store(interruptFlag, 1, 1);
+    Atomics.store(interruptFlag, 0, 0);
 }
 
 type RunMsg = { id: number; code: string; image: string | null; hardened: boolean; stream?: boolean; env?: boolean; complete?: { line: number; column: number; bench?: "readonly" | "full" }; persist?: boolean; benchReset?: boolean; wire?: boolean; inside?: boolean; bridges?: boolean; run?: string | null; deleteRun?: string; takeDropped?: boolean; libraries?: DialectLibrary[]; library?: { op: "shape" | "load"; lib: DialectLibrary }; wheels?: WheelBytes[] };
@@ -71,7 +87,7 @@ type WheelBytes = { filename: string; sha256: string; bytes: ArrayBuffer };
 type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; ipc?: ArrayBuffer; table?: { columns: string[]; rows: (string | number | null)[][]; rowCount?: number }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; bench?: BenchSession; prewarm?: "warm" | "starting"; notInDialect?: string; installFailed?: boolean; dropped?: { count: number; afterCell: number }; fatal?: boolean };
 /** A kept-state bench namespace after a run: which one it is (`id`, new whenever it is created afresh — a
  *  reset, or the worker restarting under it) and the variables the USER has in it, prelude names excluded. */
-type BenchSession = { id: string; vars: { name: string; type: string }[] };
+type BenchSession = { id: string; vars: { name: string; type: string; repr?: string }[] };
 
 // THE `ml` WIRE (ML_WIRE.md): one pending call per `seq`, matched to the answer the offscreen document
 // relays back. The worker never sees the client handle — the offscreen document stamps it — so this map
@@ -93,10 +109,11 @@ function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => v
         try { seq = Number(JSON.parse(requestJson)?.seq); } catch { resolve(JSON.stringify({ seq: -1, error: { code: "Failed", message: "the request was not readable" } })); return; }
         if (!Number.isFinite(seq)) { resolve(JSON.stringify({ seq: -1, error: { code: "Failed", message: "the request carried no seq" } })); return; }
         pendingWire.set(seq, { resolve, bind });
-        // The request is `{ seq, call, args }` only: which client and run it is for is stamped outside.
+        // The request is `{ seq, call, args }` and the call's `site` (display only, where in the cell it was made): which
+        // client and run it is for is stamped outside.
         try {
-            const { call, args } = JSON.parse(requestJson) as { call: string; args: unknown[] };
-            post({ id, mlCall: { seq, call, args: args ?? [] } });
+            const { call, args, site } = JSON.parse(requestJson) as { call: string; args: unknown[]; site?: unknown };
+            post({ id, mlCall: { seq, call, args: args ?? [], ...(site !== undefined ? { site } : {}) } });
         } catch (e) {
             pendingWire.delete(seq);
             resolve(JSON.stringify({ seq, error: { code: "Failed", message: String((e as Error)?.message || e) } }));
@@ -162,10 +179,12 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
         // after the strip has removed `fetch`, and Pyodide's loader needs it to fetch the wheel. Only readonly
         // workers pay this at boot — a full worker still has `fetch` and can load it on demand.
         if (READONLY && PY_LAZY_LOADS.length) await py.loadPackage(PY_LAZY_LOADS);
+        // The installed packages move to `/shared/packages` before anything imports from them, so every module names
+        // that path; in the readonly worker the tree is read-only to cells from here on (shared-packages.ts).
+        packages = sharePackages(py, String(py.runPython("import site\nsite.getsitepackages()[0]")), READONLY);
         // Before ANY run and before the lockdown: a package that needs the `js` bridge to import (pyarrow's
         // timezone helper) is imported here, where the bridge exists. See python-env.ts `prepare`.
         if (PY_STARTUP_PREPARE) py.runPython(PY_STARTUP_PREPARE);
-        sitePackages = String(py.runPython("import site\nsite.getsitepackages()[0]"));
         if (READONLY) {
             // The readonly worker's security model: ses `lockdown()` + the allow-list strip + the harness's
             // captured refs, once at boot, never undone. `harden()`/`unharden()` no longer gate anything —
@@ -210,14 +229,14 @@ function resetBench(): void {
     for (const { ns } of benchNs.values()) { try { ns.destroy(); } catch { /* already gone */ } }
     benchNs.clear();
 }
-/** The user's names in a bench namespace, with their Python type — prelude bindings and `_` names excluded. */
-function benchVars(py: any, ns: any): BenchSession["vars"] {
-    py.globals.set("_ml_v_ns", ns);
+/** The user's names in a bench namespace, with their Python type — prelude bindings and `_` names excluded. `values`
+ *  adds each one's bounded repr (`bench-vars.ts`): the person's own bench tab asks for it, a run's manifest never does. */
+function benchVars(py: any, ns: any, values = false): BenchSession["vars"] {
+    const g = py.globals.get("dict")();
     try {
-        return JSON.parse(py.runPython(`import json as _jv
-_jv.dumps([{"name": _k, "type": type(_v).__name__} for _k, _v in sorted(_ml_v_ns.items())
-           if not _k.startswith("_") and _k not in ${JSON.stringify([...PY_BENCH_BASE_NAMES, "INJECTED_IMAGE_B64"])}])`) as string);
-    } finally { try { py.globals.delete("_ml_v_ns"); } catch { /* */ } }
+        g.set("_ns", ns);
+        return JSON.parse(py.runPython(benchVarsScript(values, [...PY_BENCH_BASE_NAMES, "INJECTED_IMAGE_B64"]), { globals: g }) as string);
+    } finally { try { g.destroy(); } catch { /* */ } }
 }
 
 // ROOT C: ONE NAMESPACE PER RUN (docs/spec/PYTHON_DIALECT.md "The namespace"). A run's cells share a
@@ -395,7 +414,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         const err = cancelled?.refusal ? `${String(ns.get("_err") ?? "")}${cancelled.refusal}` : ns.get("_err");
         // A kept-state run reports its namespace either way — what you defined before the line that failed
         // is still there, and the bench says so.
-        const keptResult = bench ? { bench: { id: bench.id, vars: benchVars(py, ns) } } : keptRun ? { bench: { id: keptRun.id, vars: benchVars(py, ns) } } : {};
+        const keptResult = bench ? { bench: { id: bench.id, vars: benchVars(py, ns, true) } } : keptRun ? { bench: { id: keptRun.id, vars: benchVars(py, ns) } } : {};
         if (err) return timed({ ok: false, stdout, error: String(err), ...over, ...keptResult });
         // A DataFrame/Series result also arrives structurally ({columns, rows}) so the UI can draw a real table.
         const tableJson = ns.get("_json_table");
@@ -423,10 +442,10 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // The wrapper itself failed (a user syntax error is caught INSIDE it, as `_err`). A kept namespace still exists,
         // and may hold the names earlier cells defined, so the scope manifest rides this result too.
         let keptCatch = {};
-        if (kept) { try { keptCatch = { bench: { id: kept.id, vars: benchVars(py, ns) } }; } catch { /* the namespace is unreadable */ } }
+        if (kept) { try { keptCatch = { bench: { id: kept.id, vars: benchVars(py, ns, !!bench) } }; } catch { /* the namespace is unreadable */ } }
         return timed({ ok: false, stdout: cancelled?.out ?? "", error: String((e && e.message) || e) + (cancelled?.refusal ? `\n${cancelled.refusal}` : ""), ...keptCatch });
     } finally {
-        clearInterrupt();
+        endInterrupt();
         if (!kept) injectInputs(ns, null, harness);
         if (wire) { try { ns.delete("_ml_send"); } catch { /* the wrapper dropped it */ } }
         if (onStdout) { try { py.setStdout({}); } catch { /* ignore */ } }
@@ -485,19 +504,26 @@ async function complete(code: string, line: number, column: number, bench?: "rea
 }
 
 /**
- * Unpack the wheels this worker lacks into site-packages, after its lockdown, from JS: no cell runs and no `fetch` is
- * needed (measured: notebooks/python-packages/probe-install.mjs). A wheel that fails to unpack may leave part of itself;
- * the next cell is handed it again and unpacks it over that part.
+ * Put the wheels this worker lacks into `/shared/packages`, after its lockdown, from JS: no `fetch` is needed (measured:
+ * notebooks/python-packages/probe-install.mjs). Each wheel is unpacked in memory first (`unpackWheel`: every entry read,
+ * checked and inflated, so a refused wheel writes nothing), then written by `packages.put`, whose window runs no Python
+ * (shared-packages.ts). An entry that clashes with what is installed (a part of its path is a file there, or it names a
+ * directory there) refuses the wheel before anything is written. A write that fails partway for any other reason leaves
+ * part of the wheel, marked; the next cell is handed it again and writes it over that part. A compiled library is
+ * loaded when it is first imported, not here.
  * @param wheels the run's installs, in the order they were installed
- * @returns null when every one is in place, else which one failed and why
+ * @returns null when every one is in place, else which one failed and why, and whether it clashes with a package
+ *  already installed in this run (then the next cell fails the same way)
  */
-async function installWheels(wheels: WheelBytes[]): Promise<string | null> {
+async function installWheels(wheels: WheelBytes[]): Promise<{ text: string; clash: boolean } | null> {
     if (!wheels.some((w) => !installedWheels.has(w.sha256))) return null;
-    const py = await getPyodide();
+    await getPyodide();   // booted, so `packages` is set
     for (const w of wheels) {
         if (installedWheels.has(w.sha256)) continue;
-        try { py.unpackArchive(new Uint8Array(w.bytes), "wheel", { extractDir: sitePackages }); }
-        catch (e) { return shownText(`${w.filename} could not be unpacked (${String((e as Error)?.message ?? e).trim().split("\n").pop()})`).text; }
+        const unpacked = await unpackWheel(new Uint8Array(w.bytes));
+        if (!unpacked.ok) return { text: shownText(`${w.filename} could not be unpacked (${unpacked.why})`).text, clash: false };
+        try { packages!.put(unpacked.files); }
+        catch (e) { return { text: `${cutText(shownText(w.filename).text)}: ${String((e as Error)?.message ?? e)}`, clash: (e as { clash?: unknown })?.clash === true }; }
         installedWheels.add(w.sha256);
     }
     return null;
@@ -652,7 +678,7 @@ function onMessage(e: MessageEvent): void {
     runChain = runChain
         .then(() => { runningId = msg.id; return installWheels(wheels); })
         .then((failed) => failed !== null
-            ? { ok: false, stdout: "", error: `Not run: a package this run installed could not be put in place: ${failed}. Nothing of the cell ran; the next cell tries again.`, installFailed: true } as RunResult
+            ? { ok: false, stdout: "", error: `Not run: a package this run installed could not be put in place: ${failed.text}. Nothing of the cell ran; ${failed.clash ? "this wheel clashes with a package already installed in this run, so trying again fails the same way" : "the next cell tries again"}.`, installFailed: true } as RunResult
             : run(msg.code, msg.image ?? null, msg.hardened !== false, onStdout, msg.persist === true, onStarted, msg.wire === true, msg.run ?? null, msg.id, msg.inside === true, Array.isArray(msg.libraries) ? msg.libraries : [], msg.bridges === true))
         .then(
             (result: RunResult) => {

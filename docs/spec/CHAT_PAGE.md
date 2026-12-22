@@ -427,6 +427,131 @@ No branch anywhere asks whether this is the local browser.
 
 Related: `AGENT_COMPACTION.md`, `COMPACTION.md`, `POINTER_VALUES.md`.
 
+## Background tasks: the `#/tasks` page (2026-12-02, UI built on a fixture feed)
+
+Every background task the feed holds, grouped by session: the calls that ran past their turn, those started in the
+background, and those that keep running when the browser closes (`ASYNC_CALLS.md`). A detached `ml.sh` call left running
+is otherwise visible only in its own transcript, and only while that session is open; this page is where the person sees
+what is still going on, and stops it. The rows are the session summary's tasks tab's (`SESSION_SUMMARY.md`, "Tasks
+tab"), drawn by one component (`src/chat/task-list.tsx`, rules in `task-rows.ts`).
+
+**Address.** `#/tasks`; as a `window-ml:` link, `tasks`. `#/tasks/<status>` opens it with that one status filter on
+(`running`, `done`, `failed`, `cancelled`, `orphaned`); the address carries one status at most, an unknown status is
+`#/tasks`, and toggling a filter on the page never rewrites the address: the status is a preset, read as the page opens.
+`MainRoute` has `"tasks"`.
+
+**Where it opens.** A button beside search in the rail and in the list's head, with the count of running tasks when it
+is not 0, and a "Background tasks" item in the gear menu, always. The button is drawn only while some listed session of
+the feed's runtime reports background work (`SessionSummary.background` present). On a phone it is a sheet over the
+list, as search is.
+
+**This runtime's tasks only.** `services().tasks()` answers for one runtime (`services().tasksRuntime`). The button's
+count sums `background.running` over that runtime's listed sessions only, and when a listed session on another runtime
+reports background work the page says "Tasks on other runtimes are not listed here." Hub tasks are deferred.
+
+**What it draws.**
+
+- A header per session, in the feed's order (by session, then newest start first): the session's title from the list, as
+  a button that opens it. A session the list no longer holds (`owner.gone`) is headed by `owner.title` as text, or "A
+  session that is gone" when it is null, with nothing to click, and its rows still draw: a task can outlive its session.
+- Filters: one toggle per status (none on means all) and a text filter over the tool's name and the summary, matched as
+  literal text. They narrow what is drawn, never what the feed holds.
+- Stop on every running row, as on the tab: only a `may-reset-python` Stop asks first.
+- "Stop all running" in the page's head, enabled while a running row is drawn. It asks once: "Stop 4 running tasks?",
+  and "1 of them may reset Python: their runs' Python names are lost." when any may. It stops the ids that were on
+  screen when the confirm opened, by `cancelTask` for each, filter or not, so a task that started after the count was
+  shown is never stopped by it; one that ended between the confirm and the click is skipped, not stopped and not
+  reported. The page then says how many stops were not confirmed ("1 not confirmed stopped"), the same words as the row.
+  The page never calls a cancel-everything member; the seam has none (the async lane dropped `cancelTasks`, 2026-12-02).
+- Empty: "No background tasks."; filters matching nothing: "No tasks match."; a surface with no `tasks` member: "This
+  runtime does not report background tasks."
+
+**Data.** `services().tasks()` answers `{ rows: TaskRow[]; at: number }`, `services().cancelTask(session, run, id)`
+answers `{ confirmed: boolean }`, and `services().tasksRuntime` names the runtime; all three are optional, absent on a
+surface that cannot reach a task table, and NOTHING polls there. While the page or the tab is visible it asks every 2 s,
+and stops while the document is hidden; the interval is the async lane's to change, and a push feed replaces it when
+there is one (its `subscriptions` list, step 7, will sit beside `rows` and is not drawn here). The extension's own chat
+page and the panel read this browser's worker (`TASK_LIST` and `TASK_CANCEL`, extension pages only,
+`src/sw/sw-task-feed.ts`; `docs/dev/async-calls.md`, "The person's task list"). The web build's demo and the gallery
+answer from one typed fixture feed (`src/chat/task-fixture.ts`, `window.__chatTasks` on the demo), whose Stop is a stub
+that records each call. The phone has no `tasks` member: a Stop from another device is a hub command not built yet.
+
+**What it must not do.** Draw `summary`, `owner.title`, `end.code` or what is typed in the filter as anything but text:
+a row whose summary holds HTML, a Markdown link, a `window-ml:` link or a bidirectional override draws it as typed
+(`tests/e2e/chat-tasks.spec.mjs`, the red-team row). Put a summary in a notification. Cancel from a link or a
+navigation: only Stop and Stop all cancel, and only on a click.
+
+**One design language.** No new colours or icons: status reuses the dot's colours and the survives mark reuses the
+device icon, so the phone app (`mobile/`) needs no palette change.
+
+**Gallery.** `tasks-page` (`src/chat/task-list.gallery.tsx`): empty, one session, every status and stop cost with both
+marks and a summary at the 120-character cap, a gone session with a task that survives it, and a long list (200 rows
+over 12 sessions).
+
+### The tasks pill and a task's detail (DECIDED 2026-12-20, built)
+
+**Status: built** (the pill, `TASK_TAIL`, `services().taskTail`, the detail on both lists; the extension's e2e over a real `ml.sh` task is not written, the web build's spec drives the same service from the fixture feed). Decided: Shane's idea and approval, ruled by the coordinator: a pill in the composer that says
+how many background tasks this session has, opening the session's information overlay on its Tasks tab, where a click
+on a task shows its state and its output as it streams. The async lane builds it; e4 writes the red-team rows for the
+new message, live before the build PR merges. No model-read text changes.
+
+**The pill.** In the composer's tools row (`src/sidebar/transcript/composer.tsx`, the one composer the chat page and the
+panel share), drawn only while the session reports background work (`SessionSummary.background`). Its words, by this
+session's counts: "1 task" or "N tasks" while any runs (`background.running`), with the status dot; "1 result waiting"
+or "N results waiting" when none runs and results wait to be read (`background.waiting`). The count is this session's;
+the rail's button keeps the runtime's sum. A click opens the session's information overlay on its Tasks tab, the
+overlay every surface already has (`SessionSummaryDialog`, opened as the row menu's Summary item opens it); no new
+overlay. A surface with no `tasks` member draws no pill: the phone and the hub client. The web build's demo host
+(`web.tsx`, `demoHost`) may carry a fixture `tasks` member, `taskTail` included, for developing and testing the list; the
+hub client and any non-demo web host carry no `tasks` member and no `taskTail`. No new colours or icons.
+
+**One row, two places.** The Tasks tab and the `#/tasks` page draw the same row (`TaskRowView`) with the same Stop; the
+detail below is part of that row, so both have it. There is one row implementation. `#/tasks` stays the full page across
+the runtime's sessions, as it is; the tab's empty state stays "No background tasks in this session."
+
+**A task's detail.** A click on a row opens it in place, one at a time; a second click, or opening another, closes it.
+It shows the row's fields with labels: started, elapsed, the run's step, lifetime, what Stop costs, "Result not read
+yet", the exit code once ended; then the output:
+- running: the task's tail, asked again every 1 s;
+- ended: the result as stored;
+- no output to show: the executor's own sentence for that (`tailAbsent`, `sw-tasks.ts`), never an empty box.
+Output is text, drawn as typed (the page's "What it must not do"). The 1 s ask runs only while the detail is open AND the
+document is visible; it stops when the detail closes, when the document is hidden, and when the task ends (one last
+read gives the stored result). Only one detail is open, which bounds it. A push feed replaces the poll later.
+
+**The data: `TASK_TAIL`.** A new extension-page message beside `TASK_LIST` (`src/sw/sw-task-feed.ts`), as
+`services().taskTail(session, run, id)`, absent where `tasks` is: `{ session, run, id }` answers `{ status, text: string
+| null, absent?: string }`.
+- It reads the task the triple names, and only when the three belong together: another session's task is not readable
+  by naming its id. It restores the run's table first (`hydrateTasks`), as `TASK_LIST` does.
+- A running task: the executor's small tail (`tail(lines, false)`: no stored whole, no `@tool:` pointer), the read
+  `ml.current.tasks` makes. An ended task: its stored result text. Both pass through `forModel`, so a registered value
+  is never sent: the person sees what the model reads, in both cases.
+- It is READ-ONLY. It never marks a result read, never claims or delivers it, never mints a pointer or a value, never
+  starts a turn, never extends a task's lifetime, resets its sweep or keeps a result from being evicted.
+- Extension pages only, like `TASK_LIST`: not in `HANDLE_MAP`, refused from every page-world sender (a tab-hosted one
+  included). No hub or remote-device command reaches it.
+
+**Addresses.** An address opens a view and nothing more: the summary's address may open the overlay on its Tasks tab,
+and `#/tasks` the page; no address opens a detail, focuses Stop or acts. Stop stays a click.
+
+**Strings a person reads** ("1 task", "N tasks", "1 result waiting", "N results waiting", the detail's labels) go to the
+coordinator before the build commits them; the absent sentences are the executors' existing ones.
+
+**Rows owed.** The pill's words and counts (`task-rows.ts` rules, both forms, running beats waiting, drawn only with
+`background`); no pill without a `tasks` member; the pill opens the overlay on Tasks on both surfaces; `TASK_TAIL`
+running, ended, absent, an unknown id, a mismatched triple, after a worker restart; a registered value in a running tail
+and in an ended result arrives faked; a read leaves `waiting`, the read mark, the lifetime, the sweep and eviction as they
+were; the poll stops on close, on hide and on the task's end; no address opens a detail; gallery entries (the pill's
+states, a detail running, ended and absent); one e2e in `tests/e2e/chat-tasks.spec.mjs` (pill, overlay, detail with a
+fake `ml.sh` task's lines arriving). e4's rows: a page-sent `TASK_TAIL` from an approved and an unapproved origin and from a
+tab-hosted sender is refused; a hub or remote command cannot reach it; the web bundle has no `TASK_TAIL` message and the hub client draws no
+pill; the mismatched triple; no side effect; a covered run's task follows the feed's privacy rule.
+
+**Not in this page.** The Python kernel's row and stopping the kernel (the async lane's step 5); the link text
+`prompts.ts` gives the model for a task; hub tasks; the task mark opening the summary's tasks tab (`SESSION_SUMMARY.md`,
+"Tasks tab").
+
 ## Slices (proposal)
 
 1. **The core against a fake host**: `src/chat/` with the client store keyed by `runtime:hash`, both layouts,

@@ -54,6 +54,9 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
   `pd.read_csv` with the decided `sep`, header and names. It then pops the buffer, and the worker deletes any name left
   in `finally`. The background still refuses a stored key unless the sender is entitled to it: a run active on its tab
   holds it, or the worker disclosed it to that tab (`page:<tabId>`).
+- **A cell reads registered values as fakes** (ruling 133; docs/spec/SECRET_HANDLES.md, "What the worker serves to code
+  is faked"): `ml.table` and every wire answer are faked, and a stored table's carrier may be Arrow where the store
+  holds Parquet (`table-fake.ts` rebuilds one that holds a value).
 
 **A returned DataFrame larger than its 200-row preview becomes a stored table** (slice 6):
 
@@ -339,8 +342,14 @@ worker drives with `autoApprovePython` on:
    A bare trailing expression gets `return ` spliced in at its own column, so the value matches the full path. Decimal
    arithmetic sets the thread context's sticky flags from C, which no ownership check sees, so the context's flags and
    traps are put back after the run, refused or not, and a later cell never reads what an inside cell computed. The
+   put-back is recorded first in a private slot (`sys.modules["_ml_ctx_slot"]`) and cleared last, and every cell's
+   wrapper begins by finishing one it finds recorded (`CTX_HEAL`), so the rule holds whatever interrupts the cell
+   (`tests/python-ctx-slot.test.mjs`). The
    working directory and the environment are put back when the cell is refused, so its approved rerun starts from
-   what was there; a cell that finishes keeps what it changed.
+   what was there; a cell that finishes, or raises an ordinary error, keeps what it changed. That put-back is recorded
+   in the same slot (`put_back`) before the run and cleared once complete or once the cell is kept, and the same heal
+   finishes it first (`tests/python-putback.test.mjs`); a record a full cell wrote of another shape, or whose put-back
+   raises (a NUL, `A=B` or an empty key), is dropped, so it never wedges the cells after it. An inside cell cannot write `sys.path`, so nothing restores it.
 4. If it finishes, its bindings are copied back, except a builtin's name or one starting with `_`, and only if every
    new binding and the value are DATA (`_ml_not_inert`, an allowlist on the exact type: scalars, the builtin containers,
    numpy arrays, pandas frames, series and indexes, object values walked), or exactly what the cell's own import
@@ -523,15 +532,23 @@ ROOT C ([`docs/spec/PYTHON_DIALECT.md`](../spec/PYTHON_DIALECT.md), "The namespa
   re-arms the own worker's idle clock with the between-turns delay. It keeps `runPrincipals`, `runNsVars` and `nsLoss`.
 - **Ends** at session release and archive: `deletePythonRun` sends `PY_DELETE_RUN { run, principal: "run:<id>" }`, which the
   offscreen document forwards to every principal's worker as `deleteRun` (destroying the dict) and clears its own
-  `runPrincipals`, `runNsVars` and `nsLoss` entries. Called from `forgetRun` (`background.ts`, a deleted session), the
+  `runPrincipals`, `runNsVars` and `nsLoss` entries (through `dropNamespace`, which also posts the session's namespace-drop record
+  for the reasons `tab-closed` and `person`, and nothing for none, `archived` or `deleted`). Called from `forgetRun` (`background.ts`, a deleted session), the
   session store's eviction as deleted or archived (`sw-sessions.ts`), and `releaseSessionTokens` (`sw-runs.ts`; a hook,
   `onSessionRelease`, since sw-python imports sw-runs). Also lost: the idle reap, a kill, the offscreen document closing.
-- **Loss is told.** `killWorker` (timeout, start timeout, crash, the kernel's death) records `nsLoss` for every run
+- **Loss is told.** `killWorker` (timeout, start timeout, crash, the kernel's death) and the idle reap go through
+  `dropNamespace`, which records `nsLoss` and posts `PY_NS_DROPPED` (docs/dev/async-calls.md, "the release") for every run
   `runPrincipals` lists on the killed worker, whether or not one of its cells ever returned a scope manifest; the run's
   next cell opens its stdout with `namespace reset at <ISO time>: <timeout|start-timeout|crashed|the interpreter
   crashed>` and the result carries `nsReset`. A cell refused as outside the dialect does not take the line: its result is
-  discarded and the cell is asked again outside, which gets it. The offscreen document closing loses the dict without a
-  record: the note comes only from a kill the document saw.
+  discarded and the cell is asked again outside, which gets it. The words for each reason are one table
+  (`nsResetWords`, ns-reset.ts), shared with the resume divider. The offscreen document closing loses the dict without
+  a record, and loses `nsLoss` with it: a loss recorded before it closed (a release's `tab-closed`) comes back from the
+  worker, which sends the session's stored record with the run's next own cell (`PY_RUN` `loss`) unless the run's
+  `nsToldAt` names it. The document takes it only when it holds no namespace and no `nsLoss` for the run, and the
+  result's `nsResetAt` tells the worker which loss was told.
+- **`PY_HAS_RUN`** answers `{ held, count? }`: whether some worker holds a dict for the run, and the number of names its
+  last cell reported (`runNsVars`), for the resume divider ("Python: kept 12 names"). The worker's word only.
 - **The kernel's death (ruling 26).** A fatal Pyodide error ends the interpreter, not the cell, in two shapes. A trap in a
   wasm call (pillow's `PIL._imagingtk`, "function signature mismatch") answers the cell, after which every call throws
   "Pyodide already fatally failed". A JS stack overflow in the parser never settles the cell's promise: the `RangeError`
@@ -630,8 +647,35 @@ names persist).
   (`benchLost`) instead of leaving it to surface as a NameError. A reset arms no watchdog, for the same reason a
   completion does not.
 Keep-state and reset are ours alone at the `PYTHON_EXEC` choke point: a page's `persist` is dropped and its
-`benchReset` refused. The environment panel lists the current mode's variables (`BenchVars`) with the one Reset,
-which clears both modes.
+`benchReset` refused. The output pane's `variables` tab (after `stdout` and `value`; `BenchVars`, handed to `PyBenchOut` as `vars`) lists the
+current mode's variables with the one Reset (no confirm), which clears both modes. It is always there once the pane is, empty
+wording and a disabled Reset included. With no run yet it is the tab shown, since it is the only one; after that a run never moves the selection to it, only a click does. The environment dropdown holds the
+versions and packages only.
+
+**A variable's value on the tab** (`bench-vars.ts`, `benchVars(py, ns, true)` in the worker). Each row is name, a one-line value, type. Showing
+a variable CALLS ITS `__repr__`, as Jupyter's variables pane does: the draw follows pydevd's `SafeRepr` (the debugger's), written afresh. A
+builtin container (tuple, list, set, frozenset, deque, dict, OrderedDict) is walked lazily, 60 elements at the top level and 20 inside, two
+levels deep, and the walk stops once `PY_VAR_REPR_MAX` characters are drawn, so a list of ten million items costs a few elements and is
+never repr'd whole; a str or bytes is cut in the middle past 128 (65536 at the top); a list, tuple, set, frozenset, dict or bytearray the
+walk does not own (a Counter, a subclass with its own `__repr__`) over the cap is `<Type, len() = N>`; anything else is plain `repr()`,
+so a person's own `__repr__` runs once per drawn element and numpy and pandas summarise themselves. It runs in the sandbox in a PRIVATE
+globals dict (nothing bound in the namespace, `_` untouched), and only for the bench's own persistent namespace: a run's cell reports
+`{ name, type }` and `offscreen.ts` keeps exactly that in `runNsVars`, so no value reaches the state inspector or the model. A `__repr__`
+that raises, or that outlasts `PY_VAR_REPR_MS` (`PY_VAR_REPR_TOTAL_MS` for the listing), shows `PY_VAR_REPR_FAILED`. The bound is
+`sys.monitoring` on calls and loop jumps. Past the deadline it raises ONCE, then raises nothing for `PY_VAR_REPR_GRACE_MS` (counted
+against the listing's total), then raises on every event, so a `__repr__` that swallows the exception in a loop ends too. The grace is for
+the person's cleanup: an `except`, a `with` exit or a `finally` in the frame the stop cut or in a caller, and a generator's `finally` run
+when the abandoned generator is closed (a pandas `option_context` puts the option back that way). Before the grace the bound raised inside
+that cleanup too, and the option stayed changed for the next cell. A cleanup in the frame whose loop the stop cut runs because the core
+carries the upstream fix for CPython gh-152375 (in 3.14.7; the restricted fork has it since `c582a1f3`): without it a stop raised at a loop
+jump skipped every handler in that loop's own frame. The rows that were red without it are in `tests/python-bench-values.test.mjs`. A value
+whose deadline fired is the placeholder even if its `__repr__` returned in the grace. THE STATE IT CAN LEAVE: after a `__repr__` whose
+deadline fired, state can stay changed for the next cell and the next listing when (a) its cleanup ran longer than `PY_VAR_REPR_GRACE_MS`,
+(b) it changed state with no cleanup, or (c) it holds a lock. Nothing is saved and put back around the listing. The tool id (3, else 4; 4 is the cancel's spend, `lockdown.ts`) is taken and freed in a `finally`, and with neither free every value is the placeholder. THE LIMIT THAT REMAINS: a single call into C is not interruptible (a `__repr__` of the person's or a library's that builds one
+enormous string inside one C call, or `repr()` of a set grown to millions and emptied, which scans its table), and the walk calls the
+person's `__iter__`/`__len__`/`__getitem__` on a subclass that keeps a builtin container's repr. The panel draws it as a text node.
+An `ml` answer's value is whatever the cell holds (the fake for a registered secret, `SECRET_HANDLES.md`) and a secret handle's repr is
+`<secret 'name'>`.
 
 **One `openBench(code?)`.** There were two openers and they disagreed: a code block's ▶ went straight to the
 FULL page, which is precisely the trip the drawer exists to stop — you press it FROM a step in order to

@@ -9,6 +9,7 @@ import { acquire } from "./scripts/test-slot.mjs";
 // and by `--list` or `show-report`, none of which run tests; those never queue. CI skips the queue.
 const RUNS_TESTS = !process.env.TEST_WORKER_INDEX && process.argv.includes("test") && !process.argv.includes("--list");
 const SLOT = RUNS_TESTS ? await acquire({ cmd: [process.execPath, ...process.argv.slice(1)], kind: "e2e" }) : null;
+if (SLOT?.supervised) process.exit(SLOT.code);
 
 export default defineConfig({
     testDir: "./tests/e2e",

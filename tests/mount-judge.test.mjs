@@ -114,7 +114,7 @@ test("a rename is judged as its source's delete and a new name, refused onto an 
 function fakePort() {
     const sent = [];
     let onMsg;
-    return { sent, port: { send: (m) => sent.push(m), onMessage: (cb) => { onMsg = cb; }, onClose: () => {} }, reply: (m) => onMsg(m) };
+    return { sent, port: { send: (m) => sent.push(m), onMessage: (cb) => { onMsg = cb; }, onClose: () => {}, close: () => {} }, reply: (m) => onMsg(m) };
 }
 
 /** Answer every call as it is sent, with `answer(msg)`. */

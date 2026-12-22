@@ -34,17 +34,22 @@ const MANIFEST_VERSION = await import("node:fs/promises")
     .then((fs) => fs.readFile(new URL("../../manifest.json", import.meta.url), "utf8"))
     .then((t) => JSON.parse(t).version).catch(() => undefined);
 
-import { launchExtension, configureExtension, waitForMl, watchRunEvents, tapPageChannel, setWindow, screencast, inShell, waitInShell } from "./harness.mjs";
+import { launchExtension, configureExtension, waitForMl, watchRunEvents, seedGlobalPolicies, watchSessionEvents, tapPageChannel, setWindow, screencast, inShell, waitInShell } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { wmlhostBinary, registerNativeHost, tempProfile, tempWorkspace } from "./native-host.mjs";
-import { shLeaseDecide } from "./bench/sh-lease-approver.mjs";
+import { shellGate, SH_OWN_TOOLS, SH_APPROVABLE } from "./bench/sh-lease-approver.mjs";
+import { crashWatcher, crashRefusal, armPageCrash } from "./bench/crash-arm.mjs";
 import { rmSync, writeFileSync } from "node:fs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
 import { renderMarkdownPage, lanePrelude } from "./viewer.mjs";
 import { readDotenv } from "../../scripts/dotenv.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { priceHashes } from "./bench/spend.mjs";
+
+/** The no-tab sentinel host (no-tab.ts `NO_TAB`, the browser's chrome.tabs.TAB_ID_NONE): a `noTab` run starts on it. */
+export const NO_TAB = -1;
 
 /** The default fake-LLM script: read the code off the page, then answer with it. */
 export const DEFAULT_SCRIPT = [
@@ -417,6 +422,9 @@ export async function openSidebarAndFocus(page, artDir, log = () => {}) {
  */
 export function decideApproval(policy, gate) {
     if (policy === "deny") return false;
+    // A detached task's ask (`gate.task`) is never left waiting for its five minutes: `hold` leaves only a step's own gate
+    // for a manual click, and `readonly` approves no call a cell makes.
+    if (gate?.task && (policy === "hold" || policy === "readonly")) return false;
     if (policy === "readonly") return gate.tool === "exec" || (gate.tool === "python_exec" && gate.arguments?.mode !== "full");
     return true;   // auto
 }
@@ -427,6 +435,37 @@ export const FAKE_MODEL = "fake-model";
 /** The tools a factory on `ml` makes, which `ml.domTools` does not hold: a tools subset naming one gets it from its
  *  factory (tool name → `ml` member; src/ml/ml-tool-factories.ts). tests/bench-run-once.test.mjs pins each pair. */
 export const FACTORY_TOOLS = [["fetch_url", "fetchTool"], ["click", "clickTool"], ["type", "typeTool"]];
+
+/**
+ * Why runOnce refuses a `policies` option, or null. Only `global` is seeded; any other key (a scope the harness does not
+ * seed, a typo) is refused by name rather than ignored, since a bench that believes it seeded a policy and did not reports
+ * a figure for a run it did not make.
+ * @param {unknown} policies `cfg.policies`
+ * @returns {string | null}
+ */
+export function policiesRefusal(policies) {
+    if (policies == null) return null;
+    if (typeof policies !== "object" || Array.isArray(policies)) return `\`policies\` is an object with \`global\`, got ${JSON.stringify(policies)?.slice(0, 60)}`;
+    const other = Object.keys(policies).find((k) => k !== "global");
+    return other === undefined ? null : `\`policies.${other}\`: only \`global\` policies are seeded, and an unseeded one is not ignored`;
+}
+
+/**
+ * Why {@link runOnce} refuses `cfg` before it starts anything: a `shell.approve` the bench cannot honour, or a run with
+ * no tab that could not be one. Pure, so a cell's config (bench/cells.mjs `runConfig`) can be checked without a browser.
+ * @param {any} cfg the runOnce options
+ * @returns {string | null} the refusal, without runOnce's prefix, or null
+ */
+export function shellNoTabRefusal(cfg = {}) {
+    const { shell = null, noTab = false, surface = null, crashAt = null } = cfg;
+    const shellOwn = shell?.approve ?? SH_OWN_TOOLS;
+    if (!Array.isArray(shellOwn) || !shellOwn.length || shellOwn.some((t) => !SH_APPROVABLE.includes(t))) return `\`shell.approve\` names only ${SH_APPROVABLE.join(" and ")}, got ${JSON.stringify(shell?.approve)}`;
+    if (noTab && !surface) return "`noTab` needs a UI `surface`: a run with no tab is one the worker built";
+    if (noTab && cfg.start != null) return "`noTab` with a `start` page: a run with no tab is never on a page";
+    if (noTab && crashAt != null) return "`noTab` with `crashAt`: a run with no tab has no page to crash";
+    if (noTab && shell && !shellOwn.includes("python_exec")) return "`noTab` with `shell` needs `shell.approve` to name python_exec: with no tab, a Python cell is the run's only way to ml.sh, and every other cell would be denied";
+    return null;
+}
 
 /**
  * Drive one agent run end to end and return everything it produced.
@@ -483,6 +522,37 @@ export const FACTORY_TOOLS = [["fetch_url", "fetchTool"], ["click", "clickTool"]
  *   is then ruled by `shLeaseDecide` and nothing else: `approve`, `hold` and `decide` are ignored, since an unattended yes
  *   to an ml.sh ask would hand the model any file the user can read. Needs a UI `surface` (ml.sh exists only in a run the
  *   worker built). The result's `shell` says where it ran and what was stored.
+ * @param {boolean} [cfg.noTab] start the run with NO TAB (docs/spec/TABLESS_RUN.md), as "No tab" in the start form does:
+ *   on the sentinel host (`NO_TAB`, -1), its events followed on the session channel (a run with no tab feeds no tab).
+ *   The harness still holds one page, the handle every run reads its transcript through, but for a run with no tab it is
+ *   an about:blank tab: never navigated, no window.ml, no sidebar (`focusSidebar` is ignored), and the run is never on it,
+ *   so nothing of the run can reach it. `startUrl` is null. Needs a UI `surface`; refuses a task `start` page, which it
+ *   would not be on, and `crashAt`. A `shell` task must name python_exec in `shell.approve` (the only way to ml.sh here).
+ * @param {{ name: string, type: string, text: string }[] | null} [cfg.files] attached to the first message, as from the
+ *   HUD (`__mlStartUserRunForTest`'s `files`, the HUD's own attach path). Needs a UI `surface`.
+ * @param {{ name: string, value: string }[] | null} [cfg.secrets] put in the secret registry before the run, as Settings,
+ *   Secrets stores them: the worker reads the key through `storage.onChanged`, so every crossing scrubs them from the start.
+ * @param {{ width: number, height: number, dpr?: number } | null} [cfg.display] the page's viewport and device pixel ratio
+ *   (Playwright's 1280 x 720 at 1 otherwise): what a screenshot measurement varies.
+ * @param {number | null} [cfg.crashAt] crash the run's tab (CDP `Page.crash`) on its Nth PAGE tool call, AT THE PAGE: that
+ *   call is held there until the renderer is gone, so it is in flight when it dies (bench/crash-arm.mjs `armPageCrash`,
+ *   `pageCallCounter`; notebooks/move-run/crash-arms). Needs a UI `surface` (a console run's loop dies with the page) and
+ *   `crashHint`; refused when the build is not that arm. The result's `crash` says whether and where it fired and any
+ *   harness fault (a fault fails the run), and `crash.json` in `artDir` keeps it.
+ * @param {boolean | null} [cfg.crashHint] the arm `crashAt` runs as: true when the build carries arm B's sentence
+ * @param {((cdp: any) => Promise<unknown>) | null} [cfg.crashVia] what crashes the tab in place of `Page.crash` (the row
+ *   for a crash that does not take: the run must fail as a harness fault)
+ * @param {number | null} [cfg.maxSteps] a UI run's step budget (the start request's `maxSteps`); a console run takes it
+ *   from `agentOptions`. Needs a UI `surface`.
+ * @param {Record<string, string> | null} [cfg.agentFiles] files at rest in the run's `/files/agent/` before its first model
+ *   call (`__mlStartUserRunForTest`'s TEST-ONLY `agentFiles`, keys `agent/<path>`). Needs a UI `surface`.
+ * @param {{ global?: { consumer: string, effect: string, source: string, label: string }[] } | null} [cfg.policies] GLOBAL
+ *   policies in place before the run (`seedGlobalPolicies`, harness.mjs): written to `ml_policies_global`, then the worker is
+ *   restarted so its own read of storage judges them. Each rule is logged KEPT or DROPPED, by index and label (a dropped
+ *   rule's source is never printed); a worker that does not come back throws `PolicySeedWorkerTimeout` before the run starts.
+ *   Absent: no write, no restart. The harness makes the profile itself (there is no `userDataDir` option), so it never
+ *   writes policies into a person's. Seeded BEFORE `secrets` and `sharedWatches`, which are then written to the new worker.
+ * @param {((ext: any) => Promise<void>) | null} [cfg.afterSeed] called once every seed is written, before the run starts (a spec's look at the extension)
  * @returns {Promise<{events, session, runMd, runJson, images, result, error, runMs, stepCount, approvals, transcript, finalUrl, startUrl, backendLabel, models, seedBoundaryStep, seedMs, captured, stream}>}
  *   `stream` is whether the run asked to stream; its `agent-stream` events say whether it did. `seedMs` is how long a
  *   seeded run's scripted first turn took (0 unseeded); `runMs` includes it.
@@ -494,9 +564,20 @@ export async function runOnce(cfg = {}) {
         backend = null, script = DEFAULT_SCRIPT, warm = true, warmAll = false,
         dist = null, artDir = null, approve = "auto", capture = "failure",
         focusSidebar = true, hold = false, synthetic = true, sharedWatches = [], watchNotes = {}, nextTurn = null, decide = null, surface = null, keep = null, window: windowMode = null, havePrice = null,
-        timeoutMs = followup ? 240000 : 120000, shell = null,
+        timeoutMs = followup ? 240000 : 120000, shell = null, files = null, secrets = null, agentFiles = null, display = null, noTab = false,
+        crashAt = null, crashHint = null, crashVia = null, maxSteps = null, policies = null,
         log = () => {}, onEvent = null,
     } = cfg;
+    // Refused before anything starts (the fake model, the page server, a browser), and before the crash arm's checks.
+    const refused = shellNoTabRefusal(cfg) ?? policiesRefusal(policies);
+    if (refused) throw new Error(`runOnce: ${refused}`);
+    // Refused before anything starts, never run without: a cell measured with no crash, or as the wrong arm, would be
+    // scored as if it had been.
+    if (crashAt != null) {
+        const why = crashRefusal({ crashAt, crashHint, surface, dist: dist ? path.resolve(dist) : process.env.E2E_DIST ? path.resolve(process.env.E2E_DIST) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../dist") });
+        if (why) throw new Error(`runOnce: ${why}`);
+    }
+    if (maxSteps != null && !surface) throw new Error("runOnce: `maxSteps` is a UI run's budget; a console run takes `agentOptions.maxSteps`");
 
     if (artDir) await mkdir(artDir, { recursive: true });
     const { dump, settle } = makeDumper(artDir);
@@ -509,9 +590,11 @@ export async function runOnce(cfg = {}) {
     const wmlhost = shell ? wmlhostBinary() : null;
     if (shell && !wmlhost) throw new Error("runOnce: `shell` needs a built wmlhost (E2E_WMLHOST, or `cargo build --release` in a sibling window-ml-host)");
     if (shell && !surface) throw new Error("runOnce: `shell` needs a UI `surface`: ml.sh exists only in a run the worker built");
+    if (agentFiles && !surface) throw new Error("runOnce: `agentFiles` needs a UI `surface`: only the HUD's start seam places them");
+    if (files && !surface) throw new Error("runOnce: `files` needs a UI `surface`: a console run has no session files");
     const profile = shell ? tempProfile() : "", workspace = shell ? tempWorkspace() : null;
     for (const [name, text] of Object.entries(shell?.files ?? {})) writeFileSync(path.join(/** @type {string} */ (workspace), name), text);
-    const ext = await launchExtension({ dist, headful: !!(hold || cfg.headful || windowMode), incognito: !!cfg.incognito, ...(shell ? { userDataDir: profile } : {}) });
+    const ext = await launchExtension({ dist, headful: !!(hold || cfg.headful || windowMode), incognito: !!cfg.incognito, ...(shell ? { userDataDir: profile } : {}), ...(display ? { display } : {}) });
     const shellInfo = shell ? { workspace, wmlhost, manifests: /** @type {object[]} */ ([]) } : null;
     let approvalLoopOn = true;
     let captured = [];
@@ -521,7 +604,13 @@ export async function runOnce(cfg = {}) {
     /** Set once a run has timed out and been cancelled: the cancel's own events are not the run's (a "cancelled" answer
      *  would be scored as the model's), so the record stops where the deadline found it. */
     let frozen = false;
-    const record = (ev) => { if (frozen) return; events.push(ev); onEvent?.(ev); dump(events); };
+    /** The `crashAt` counter over the run's events: page calls as the event stream reports them, kept beside the
+     *  page's own count. It fires nothing: the events reach the harness late and in batches (the crash point must not
+     *  depend on that), so the crash is fired at the page by `crashArm`. */
+    let crashWatch = null;
+    /** The `crashAt` arm at the page (crash-arm.mjs `armPageCrash`): holds the Nth page call there and crashes the tab. */
+    let crashArm = null;
+    const record = (ev) => { if (frozen) return; events.push(ev); onEvent?.(ev); crashWatch?.see(ev); dump(events); };
     let stepCount = 0;
 
     try {
@@ -545,11 +634,15 @@ export async function runOnce(cfg = {}) {
         // before reaching the browser. It went unnoticed because the seed feature was only ever exercised
         // against the fake, which is exactly the configuration that hides it.
         const seedCfg = seed && fake ? { chatUrl: fake.url, apiKey: "", model: FAKE_MODEL } : null;
+        // Global policies in place BEFORE any other seed: seeding restarts the worker, and what follows is written to the new one.
+        await seedGlobalPolicies(ext, policies?.global, { log });
         // GENERATED TRAFFIC, said so on every request (`hint.synthetic`): a patched ollama serves it exactly like
         // real traffic but keeps it out of what it learns keep-alive and placement from. Observe and the bench
         // both drive this profile, and neither is a person using the box.
         // `synthetic: false` is for a run a PERSON drives (watching, clicking the approvals), which is real use.
         if (synthetic) await ext.sw.evaluate(() => chrome.storage.local.set({ ml_synthetic_traffic: true }));
+        // Registered secrets, as Settings, Secrets stores them (sw-secret-registry.ts SECRET_REGISTRY_KEY).
+        if (secrets?.length) await ext.sw.evaluate((s) => chrome.storage.local.set({ ml_secret_registry: s }), secrets);
         // Watches SHARED with the model, as the Run state panel stores them when its eye is clicked: the run's
         // `ml.current.debug.userWatches` then carries them (src/sw/sw-shared-watches.ts).
         if (sharedWatches.length) await ext.sw.evaluate(([w, n]) => chrome.storage.local.set({ ml_runstate_watches: w, ml_runstate_shared: w, ml_runstate_watch_notes: n }),
@@ -566,6 +659,8 @@ export async function runOnce(cfg = {}) {
             // is surveyed in the page realm under it, reported 2026-11-07), and the approver below then rules every exec.
             ...(shell ? { shellEnabled: true, shellRoots: [workspace], shellSandbox: true, autoApproveReadonly: false } : {}),
         });
+        // For a test of the seeding itself: look at the extension once every seed is written, before the run.
+        if (cfg.afterSeed) await cfg.afterSeed(ext);
         if (shell) {
             registerNativeHost(profile, ext.extensionId, /** @type {string} */ (wmlhost));
             const settings = await ext.context.newPage();
@@ -610,6 +705,12 @@ export async function runOnce(cfg = {}) {
         // reaches the page's window), re-tapped on EVERY document so it survives a cross-page navigation. Dump on EVERY
         // event so a hung/interrupted run still leaves a readable partial transcript.
         await tapPageChannel(page, record);
+        // The crash, fired AT THE PAGE when the Nth page call arrives there and held until the renderer is gone, so that
+        // call is in flight by construction. A UI run's loop is the worker's: it goes on and reads the crash error from it.
+        if (crashAt != null) {
+            crashWatch = crashWatcher(crashAt, () => {});
+            crashArm = await armPageCrash(page, { crashAt, log, record: process.env.CRASH_ARM_RECORD === "1", ...(crashVia ? { crash: crashVia } : {}) });
+        }
 
         await page.exposeFunction("__obsStep", async (step) => {
             stepCount += 1;
@@ -619,7 +720,8 @@ export async function runOnce(cfg = {}) {
             log(`  step ${stepCount}: ${step.tool ? `tool ${step.tool}` : "thought"}${step.result ? ` → ${String(step.result).slice(0, 70)}` : ""}  @ ${url}`);
         });
 
-        const startUrl = site.url + start;
+        // A run with no tab: the harness's page stays on about:blank, never navigated, with no window.ml and no sidebar.
+        const startUrl = noTab ? null : site.url + start;
         const backendLabel = backend ? `${backend.chatUrl} (model ${backend.model})` : "fake-LLM";
         // The three ROLES a run can call on, kept apart rather than folded into one label. "which model
         // answered this" is really three questions — the driver runs the loop, a delegated `look`/`locate`
@@ -631,11 +733,11 @@ export async function runOnce(cfg = {}) {
             vision: backend?.visionModel || null,
             utility: backend?.utilityModel || null,
         };
-        await page.goto(startUrl);
+        if (startUrl != null) await page.goto(startUrl);
         // Once more after a reload before giving up: with a dozen browsers starting at once (a sweep's lanes), `window.ml`
         // has missed waitForMl's 15 s about once in two hundred runs, a run that then measured nothing. A test calls
         // waitForMl directly and still fails at once.
-        try { await waitForMl(page); }
+        if (startUrl != null) try { await waitForMl(page); }
         catch (e) {
             if (!/Timeout/i.test(String(e))) throw e;
             log("  (window.ml did not appear in 15 s; reloading the page and waiting once more)");
@@ -644,10 +746,13 @@ export async function runOnce(cfg = {}) {
         }
         // The worker's events (a background-hosted run's steps) never reach the page's window, so they come from the
         // DevTools port; the page's own still arrive through the tap above. Overlay mode sends neither twice.
-        await watchRunEvents(ext, page, record);
+        // A run with no tab feeds no tab: its events are followed on the session channel once its hash is known.
+        const sessionWatch = noTab ? await watchSessionEvents(ext, record) : null;
+        if (!noTab) await watchRunEvents(ext, page, record);
 
         // Watch for + resolve approval gates the whole time the run is in flight (a gate can appear at any step).
         const seen = new Set();
+        const shDecide = shellGate(shell);
         const watchGates = async () => {
             while (approvalLoopOn) {
                 let gates = [];
@@ -658,17 +763,17 @@ export async function runOnce(cfg = {}) {
                     const argstr = JSON.stringify(g.arguments ?? {}).slice(0, 200);
                     if (shell) {
                         // The ml.sh rule, and nothing a caller passed: approve the run's own exec step, deny everything else.
-                        const yes = shLeaseDecide(g);
+                        const yes = shDecide(g);
                         log(`  ⏸ APPROVAL GATE (step ${g.step}) — ${g.tool}${g.askId ? " (nested ask)" : ""} → ${yes ? "APPROVE" : "DENY"}  [shLeaseDecide]`);
                         approvals.push({ tool: g.tool, arguments: g.arguments, decision: yes ? "approved" : "denied", step: g.step, nested: !!g.askId });
                         try { await ext.sw.evaluate(({ key, d }) => globalThis.__mlApprovals.resolve(key, d), { key: g.key, d: yes }); }
                         catch (e) { log(`  (approval resolve failed: ${String(e).slice(0, 80)})`); }
                         continue;
                     }
-                    if (approve === "hold") { log(`  ⏸ APPROVAL GATE (step ${g.step}) — ${g.tool}(${argstr})  [APPROVE=hold → left for a manual click]`); approvals.push({ tool: g.tool, arguments: g.arguments, decision: "held", step: g.step }); continue; }
+                    if (approve === "hold" && !g.task) { log(`  ⏸ APPROVAL GATE (step ${g.step}) — ${g.tool}(${argstr})  [APPROVE=hold → left for a manual click]`); approvals.push({ tool: g.tool, arguments: g.arguments, decision: "held", step: g.step }); continue; }
                     const decision = decide ? !!(await decide(g).catch(() => false)) : decideApproval(approve, g);
-                    log(`  ⏸ APPROVAL GATE (step ${g.step}) — ${g.tool}(${argstr}) → ${decision ? "APPROVE" : "DENY"}  [${decide ? "decided by the caller" : `APPROVE=${approve}`}]`);
-                    approvals.push({ tool: g.tool, arguments: g.arguments, decision: decision ? "approved" : "denied", step: g.step });
+                    log(`  ⏸ APPROVAL GATE (step ${g.step}) — ${g.tool}(${argstr})${g.task ? ` (task ${g.task.id})` : ""} → ${decision ? "APPROVE" : "DENY"}  [${decide ? "decided by the caller" : `APPROVE=${approve}`}]`);
+                    approvals.push({ tool: g.tool, arguments: g.arguments, decision: decision ? "approved" : "denied", step: g.step, ...(g.task ? { task: g.task.id } : {}) });
                     try { await ext.sw.evaluate(({ key, d }) => globalThis.__mlApprovals.resolve(key, d), { key: g.key, d: decision }); }
                     catch (e) { log(`  (approval resolve failed: ${String(e).slice(0, 80)})`); }
                 }
@@ -746,11 +851,12 @@ export async function runOnce(cfg = {}) {
         const startTurn = surface ? async (t) => {
             try {
                 if (uiHash == null) {
-                    const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((x) => x.url?.startsWith(u))?.id, site.url);
+                    const tabId = noTab ? NO_TAB : await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((x) => x.url?.startsWith(u))?.id, site.url);
                     // approvalRouting "both": the gates stay in the UI and are ALSO ruled on through __mlApprovals, as a
                     // console run's are here. Only the SW-realm test hook can ask for it.
-                    ({ hash: uiHash } = await ext.sw.evaluate(({ tabId, req }) => globalThis.__mlStartUserRunForTest(tabId, req, { approvalRouting: "both" }),
-                        { tabId, req: { task: t, surface, hud: "quiet", ...(stream ? { stream: true } : {}) } }));
+                    ({ hash: uiHash } = await ext.sw.evaluate(({ tabId, req, agentFiles }) => globalThis.__mlStartUserRunForTest(tabId, req, { approvalRouting: "both", ...(agentFiles ? { agentFiles } : {}) }),
+                        { tabId, agentFiles, req: { task: t, surface, hud: "quiet", ...(maxSteps != null ? { maxSteps } : {}), ...(stream ? { stream: true } : {}), ...(files ? { files } : {}) } }));
+                    if (sessionWatch && uiHash) await sessionWatch.follow(uiHash);
                 } else {
                     const outcome = await ext.sw.evaluate(({ h, t, surface }) => globalThis.__mlUserRunActionForTest(h, "send", { text: t, surface }), { h: uiHash, t, surface });
                     if (outcome !== "turn") log(`  (the message started no new turn: ${outcome})`);
@@ -815,7 +921,7 @@ export async function runOnce(cfg = {}) {
             }
         }
 
-        if (focusSidebar) await openSidebarAndFocus(page, artDir, log).catch((e) => log(`  (sidebar focus: ${e})`));
+        if (focusSidebar && !noTab) await openSidebarAndFocus(page, artDir, log).catch((e) => log(`  (sidebar focus: ${e})`));
         const obsErr = await page.evaluate(() => window.__obsErr || null).catch(() => null);
         if (obsErr) log(`  ⚠ run threw: ${obsErr.slice(0, 400)}`);
 
@@ -868,7 +974,36 @@ export async function runOnce(cfg = {}) {
             if (b64) priceBodies[hash] = { kind, b64 };
         }
 
+        // What the run left in its /files/agent/, read from the worker's own store (agent-files.ts: nodes keyed [session,
+        // path], a file's bytes under its `blob` key): a task that seeds files is scored on what is on disk after the run.
+        const agentFilesAfter = agentFiles && uiHash ? await ext.sw.evaluate((h) => new Promise((res) => {
+            const req = indexedDB.open("ml-agent-files");
+            req.onerror = () => res(null);
+            req.onsuccess = () => {
+                const tx = req.result.transaction(["nodes", "blobs"]);
+                const all = tx.objectStore("nodes").index("session").getAll(h);
+                all.onsuccess = async () => {
+                    const files = all.result.filter((n) => n.kind === "file");
+                    const blobs = await Promise.all(files.map((n) => new Promise((r) => { const g = tx.objectStore("blobs").get(n.blob); g.onsuccess = () => r(g.result); g.onerror = () => r(null); })));
+                    const out = {};
+                    for (let i = 0; i < files.length; i++) out[`agent/${files[i].path}`] = blobs[i] ? await new Response(blobs[i]).text() : null;
+                    res(out);
+                };
+                all.onerror = () => res(null);
+            };
+        }), uiHash).catch(() => null) : null;
+        // A crash that did not take is the harness's fault, never a run that "did not meet the crash": the record fails.
+        const crashFault = crashArm?.fault() ?? null;
+        if (crashFault) error = `harness fault: the crash at page call ${crashAt} did not take (${crashFault})`;
+        const crash = crashAt != null ? { at: crashAt, hint: crashHint, fired: crashArm?.fired() ?? null, fault: crashFault, pageCalls: crashArm?.count() ?? 0, eventCalls: crashWatch?.count() ?? 0, ...(process.env.CRASH_ARM_RECORD === "1" ? { seen: crashArm?.seen() ?? [] } : {}) } : null;
+        if (artDir && crash) await writeFile(path.join(artDir, "crash.json"), JSON.stringify(crash, null, 2));
+        if (artDir && agentFilesAfter) await writeFile(path.join(artDir, "agent-files-after.json"), JSON.stringify(agentFilesAfter, null, 2));
+
         transcript.push({ kind: "result", task, finalUrl, steps: stepCount, runMs, error: error || null, result: result ?? null });
+        // A scripted run (the fake LLM) keeps what the box RECEIVED: every chat request's messages and tool names, in
+        // arrival order, so a check can assert on the requests themselves (the secrets exposure gate). A real backend's
+        // requests are not ours to see: its runs are read from the events.
+        if (artDir && fake) await writeFile(path.join(artDir, "llm-requests.json"), JSON.stringify(fake.calls().map((b) => ({ model: b.model, tools: (b.tools ?? []).map((t) => t?.function?.name ?? t?.name), messages: b.messages ?? [] })), null, 2));
         if (artDir) {
             await writeFile(path.join(artDir, "transcript.txt"),
                 transcript.map((t) => t.kind === "step" ? `STEP ${t.n} @ ${t.url}\n  ${t.tool ? `tool ${t.tool}(${JSON.stringify(t.args)})` : `thought: ${t.thought}`}${t.result ? `\n  → ${t.result}` : ""}`
@@ -877,7 +1012,7 @@ export async function runOnce(cfg = {}) {
         }
 
         const out = { events, session, runMd: md, runJson: json, images, result, error, runMs, stepCount, approvals, transcript, finalUrl, startUrl, backendLabel, models, look: lookRoute(session), seedBoundaryStep, seedMs, captured, priceBodies,
-            stream: stream ?? (surface ? false : agentOptions.stream === true), ...(shellInfo ? { shell: shellInfo } : {}) };
+            stream: stream ?? (surface ? false : agentOptions.stream === true), ...(shellInfo ? { shell: shellInfo } : {}), ...(agentFilesAfter ? { agentFilesAfter } : {}), ...(crash ? { crash } : {}) };
         if (keep) {
             // The run is over and measured; the browser, the session and its gates stay live for as long as `keep` says.
             // Each `talk` is one more turn in the same session, with its own deadline.

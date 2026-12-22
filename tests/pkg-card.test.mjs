@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-const { cardFromVerdict: cardOf, shownText, rowsFromAnswer, sameRows, lockEntries, preloadedClosure } = await import("../src/python/pkg-card.ts");
+const { cardFromVerdict: cardOf, shownText, cutText, rowsFromAnswer, sameRows, lockEntries, preloadedClosure } = await import("../src/python/pkg-card.ts");
 const { SHIPPED_LOCK_FILES } = await import("../src/python/pkg-shipped.gen.ts");
 const { PY_PACKAGE_LOADS } = await import("../src/python/python-env.ts");
 /** Every file ships: the tests of the other rules use made-up lock file names. `not-shipped` has its own section. */
@@ -230,6 +230,27 @@ test("shownText: a name mixing several hidden characters keeps the visible ones 
     const r = shownText("p‮y​t\u0000h\u{E0041}on");
     assert.equal(r.text, "p�y�t�h�on");
     assert.deepEqual(r.hidden, ["\\u{202E}", "\\u{200B}", "\\u{0000}", "\\u{E0041}"]);
+});
+
+// --- cutText ---
+
+test("cutText: 200 characters stay whole; 201 keep 200 and count the one cut", () => {
+    assert.equal(cutText("a".repeat(200)), "a".repeat(200));
+    assert.equal(cutText("a".repeat(201)), `${"a".repeat(200)}…(+1 chars)`);
+});
+
+test("cutText: a surrogate pair across the cut is kept out whole, never split", () => {
+    const s = `${"a".repeat(199)}\u{1F600}${"b".repeat(10)}`;   // the pair is characters 200 and 201
+    const cut = cutText(s);
+    assert.equal(cut, `${"a".repeat(199)}…(+12 chars)`);
+    assert.ok(cut.isWellFormed(), "a lone surrogate was left");
+});
+
+test("cutText: a surrogate pair that ends at the cut is kept whole, not dropped", () => {
+    const s = `${"a".repeat(198)}\u{1F600}${"b".repeat(10)}`;   // the pair is characters 199 and 200
+    const cut = cutText(s);
+    assert.equal(cut, `${"a".repeat(198)}\u{1F600}…(+10 chars)`);
+    assert.ok(cut.isWellFormed(), "a lone surrogate was left");
 });
 
 // --- rowsFromAnswer: valid lists ---

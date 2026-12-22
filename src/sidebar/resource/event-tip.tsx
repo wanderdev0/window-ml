@@ -9,6 +9,7 @@ import { shCallText, type ResourceEvent, type PhaseKind } from "../../resource/r
 import { colorFor } from "../palette";
 import { fmtDur, hhmmssms } from "../timestamps";
 import { phaseFill, isPattern } from "./lane-paint";
+import { HostColumns } from "./host-columns";
 
 /** The server's own words for an edge, with the model's name taken off the front — the name is already the
  *  line above, and repeating it costs the width the REASON needs (`evicted (oom-retry)` against an `unload`,
@@ -393,6 +394,10 @@ export function EventTipBody({ e, clipped = false, opts = {} }: { e: ResourceEve
                 ? <div class="rc-tip-note warn">{formatBytes(spilled)} of this model did not fit — it is
                     running on the CPU, which is why it will be slow. No error is raised for this.</div>
                 : null}
+            {/* WHAT THE LOAD HOLDS ON THE HOST, as the drilled-in tip shows it (§4.8): two columns on a server that
+                sends `host_memory`, the old single column on one that does not, nothing where the frame had neither. */}
+            {e.kind === "load" && e.measuredHost ? <HostColumns model={e.model || ""} sep
+                split={e.measuredHost.split} memory={e.measuredHost.memory} /> : null}
             {predict && e.kind === "load" ? <PredictionRows e={e} history={predict.history} /> : null}
             {/* ONE rule opens the footer, and the PROSE comes first inside it. The notes explain the block —
                 "the model wasn't resident", "continues past what was measured" — and they were sitting under

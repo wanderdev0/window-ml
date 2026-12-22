@@ -1,6 +1,6 @@
 # The hub client (`src/hub/`)
 
-The browser side of [window-ml-hub](https://github.com/parawanderer/window-ml-hub): the cryptography a device needs to
+The browser side of [window-ml-hub](https://github.com/wanderdev0/window-ml-hub): the cryptography a device needs to
 talk to a hub, over WebCrypto. The hub relays ciphertext and routing metadata and can read none of it, so everything
 that makes that true lives here.
 
@@ -240,7 +240,19 @@ reading it (`tests/hub-runtime.test.mjs`); `sw-hub.ts` plugs it into the worker.
   browser's own Settings reach the same through `HUB_RUNTIME { action: "devices" | "revoke", principal }`.
 - **Rotation is a reconnect.** After a revoke the connection is dropped, and every connection starts every stream
   under a fresh key granted only to the devices that remain. Nothing is re-encrypted; a revoked device holds only
-  old keys. Offline, the next connection does the same.
+  old keys. Offline, the next connection does the same. A command the hub delivers between a rotating revoke's
+  answer and the drop is lost unanswered; its sender sees what any lost command gets, its own timeout (the chat
+  page's `unavailable`), and a keyed send retried under its key is answered by the dedupe table if it ran. Accepted:
+  the rotation must drop the connection, a revoke is rare and the person's own act, and nothing runs twice.
+- **A command is admitted once across connections and workers.** The receiver's replay window lives with the
+  connection, so a hub that drops it could hand the next connection the same sealed bytes. `HubRuntime.answer`
+  therefore calls `DeviceRegistry.admit` first: the check and the mark together, then the mark WRITTEN to the
+  keyring's `devices` record (`admitted`, per sender, kept two clock windows, at most `MAX_ADMITTED_PER_SENDER` live),
+  then the scope check and the handler. A replay, or a sender over its share, gets no answer; a mark that could not
+  be written runs nothing and answers `unavailable`. A revoked device's marks are kept until they expire, so a
+  seal it sent before the revoke stays refused even if the same key comes back with a fresh certificate. Without a registry the
+  runtime keeps the marks in memory (`admittedHere`), which outlives a reconnect but NOT a worker restart; the
+  shipped worker always passes one (sw-hub.ts, held by a test).
 - **The signed list** (twin of `crates/keys/src/revocation.rs`, held to its vector byte for byte) is published, signed
   and not sealed, as `KIND_SESSION_EVENTS` on `channel("revocations", <this runtime's principal>)`: on every
   connection, after every revoke, and re-signed daily (checked hourly) so a box connector's 7-day freshness floor

@@ -3,7 +3,7 @@
 // approval gate. Each state must end the same way: the run says it was cancelled, the model is asked nothing more, a
 // half-written call never runs, nothing on screen is still live (no live call, no pending step, no caret, no clock
 // still ticking), and output stops growing. Real extension, fake model, the real Stop button in the overlay sidebar.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, openRunInSidebar } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

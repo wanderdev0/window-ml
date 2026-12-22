@@ -7,7 +7,11 @@ import { clipOut } from "../dom/dom";
 import { isOwnUiId } from "../ids";
 import { OUTPUT_CEILING, ceilingNote, pageWorldResult, CONSOLE_FORWARDS } from "../agent/output-clip";
 import { noteRunMechanic } from "./sw-runs";
+import { coveredBy, onPrivacyChange, PRIVACY_REFUSAL, privacyRefusal, tabCovered } from "./sw-privacy";
 import { cdpClickPlan, cdpTypePlan } from "../input-dispatch";
+import { topFrame } from "./top-frame";
+import { cutSnapshot, forModel, forPerson, redactedNote } from "./sw-scrub";
+import type { RedactionCut } from "../secret-registry";
 
 /** Is the `debugger` permission held? It's declared at INSTALL time (in `permissions`, not optional) —
  *  Chrome forbids `debugger` as a runtime-optional grant (`permissions.request` rejects it: "Only permissions
@@ -27,6 +31,19 @@ export async function hasDebuggerPermission(): Promise<boolean> {
 const attachedDebuggees = new Set<number>();          // tabIds we currently hold the debugger on
 const debuggerIdleTimers = new Map<number, ReturnType<typeof setTimeout>>();
 const DEBUGGER_IDLE_MS = 20_000;   // detach a tab's debugger after this long with no CDP use (covers a standalone CDP_CLICK with no run to clean up)
+/** Pending CDP execs per tab, one token each. A detach rejects a pending `Runtime.evaluate` at once while the script
+ *  runs on in the page, so the idle timer never detaches a tab while one is held; the hold is bounded by the exec's own
+ *  end (a cap on the main-world fallback, the run's end otherwise). Tokens, not a count: `releaseDebugger` drops the
+ *  tab's set, so a release from before it (an exec on the old attachment) cannot drop a hold on the next one. */
+const debuggerHolds = new Map<number, Set<symbol>>();   // state: plumbing
+/** Each tab's count of `ensureDebuggerAttached` calls: a release that waited (`releaseDebuggerAfter`) acts only when the
+ *  count has not moved, so it never detaches under a turn that started using the debugger in the meantime. */
+const debuggerUses = new Map<number, number>();   // state: plumbing
+/** How long a main-world exec through the debugger (a strict page's fallback) is awaited before the call ends. */
+export const CDP_EXEC_CAP_MS = 120_000;
+/** What the model is told when that cap ends the call: the script was never stopped, only no longer awaited. */
+export const CDP_EXEC_CAPPED_TEXT = `The exec did not finish within ${CDP_EXEC_CAP_MS / 1000} s, so it is no longer awaited; it may still be running in the page.`;
+const CAPPED = Symbol("cdp exec cap");   // state: fixed
 
 /** Attach the debugger to `tabId` if we don't already hold it (idempotent), reusing a live attachment across
  *  calls. Returns ok, or an actionable error (missing permission / another debugger already attached). */
@@ -34,12 +51,17 @@ export async function ensureDebuggerAttached(tabId: number): Promise<{ ok: true 
     // Every outcome here goes in the run's log (sw-run-log.ts). A model that reached for CDP and was refused
     // explains a step that otherwise reads as an inexplicable failure, and "the debugger is not granted" is a
     // thing only the person can fix — so it must be somewhere they can see it, not only in the tool's error.
+    // Privacy mode (PRIVACY_MODE.md, gate 2): first, so a covered tab is told apart from nothing else (a permission, a
+    // DevTools client already on it). Every CDP click, type, eval, screenshot and the CDP world attach here.
+    if (await tabCovered(tabId)) return { error: privacyRefusal("cdp", { tabId }) };
+    debuggerUses.set(tabId, (debuggerUses.get(tabId) ?? 0) + 1);
     if (!(await hasDebuggerPermission())) {
         noteRunMechanic(tabId, { subsystem: "cdp", kind: "refused", level: "error", reason: "permission", detail: { tab: tabId } });
         return { error: "The `debugger` permission isn't granted — enable \"Debugger-based actions (CDP)\" in window.ml Settings → Advanced.", needsPermission: true };
     }
     if (attachedDebuggees.has(tabId)) return { ok: true };   // reusing a live attachment: the attach below is what is worth a line
     try {
+        releaseOnPrivacy();
         await chrome.debugger.attach({ tabId }, "1.3");
         attachedDebuggees.add(tabId);
         noteRunMechanic(tabId, { subsystem: "cdp", kind: "attached", detail: { tab: tabId } });
@@ -47,6 +69,7 @@ export async function ensureDebuggerAttached(tabId: number): Promise<{ ok: true 
     } catch (e) {
         const msg = (e as Error)?.message || String(e);
         if (/already attached/i.test(msg)) {   // a prior attach we didn't track / a race
+            releaseOnPrivacy();
             attachedDebuggees.add(tabId);
             noteRunMechanic(tabId, { subsystem: "cdp", kind: "attached", reason: "already", detail: { tab: tabId } });
             return { ok: true };
@@ -59,6 +82,7 @@ export async function ensureDebuggerAttached(tabId: number): Promise<{ ok: true 
 }
 /** Detach the debugger from `tabId` (if held) and clear its idle timer. Idempotent. */
 export function releaseDebugger(tabId: number): void {
+    debuggerHolds.delete(tabId);
     const timer = debuggerIdleTimers.get(tabId);
     if (timer) { clearTimeout(timer); debuggerIdleTimers.delete(tabId); }
     if (!attachedDebuggees.has(tabId)) return;
@@ -68,15 +92,63 @@ export function releaseDebugger(tabId: number): void {
     noteRunMechanic(tabId, { subsystem: "cdp", kind: "detached", detail: { tab: tabId } });
     try { void chrome.debugger.detach({ tabId }).catch(() => {}); } catch { /* already gone / tab closed */ }
 }
+// Turning privacy mode on lets go of every covered tab the debugger is on (gate 2): a command already queued on it fails,
+// and the next one is refused at the attach above. Registered at the first attach, not at module load: sw-privacy.ts
+// reaches this module through sw-runs.ts, so a call at load could run before sw-privacy.ts has its listener set.
+let releasesOnPrivacy = false;   // state: plumbing — whether the listener below is registered
+const releaseOnPrivacy = (): void => {
+    if (releasesOnPrivacy) return;
+    releasesOnPrivacy = true;
+    onPrivacyChange((s) => { for (const tabId of [...attachedDebuggees]) if (coveredBy(s, tabId)) releaseDebugger(tabId); });
+};
+
+/**
+ * Release `tabId`'s debugger once `work` settles, or at `boundMs` at the latest: a turn's end that must first cancel its
+ * exec tasks over the attachment (sw-exec-task.ts). If anything used the debugger meanwhile (a new turn on the tab), the
+ * attachment is now that user's: it is not detached, only touched, so its idle timer or its own turn's end ends it.
+ * @param tabId the tab
+ * @param work what must finish over the attachment first
+ * @param boundMs the longest it is waited for
+ */
+export function releaseDebuggerAfter(tabId: number, work: Promise<unknown>, boundMs: number): void {
+    const uses = debuggerUses.get(tabId) ?? 0;
+    let done = false;
+    const go = (): void => {
+        if (done) return;
+        done = true;
+        clearTimeout(bound);
+        if ((debuggerUses.get(tabId) ?? 0) !== uses) { touchDebugger(tabId); return; }
+        releaseDebugger(tabId);
+    };
+    const bound = setTimeout(go, boundMs);
+    void work.then(go, go);
+}
 /** Reset the idle-detach timer after a CDP op — a run detaches eagerly in its finally, but a standalone
  *  CDP_CLICK (no run) relies on this so the debugger doesn't stay attached forever. */
 export function touchDebugger(tabId: number): void {
     const prev = debuggerIdleTimers.get(tabId);
     if (prev) clearTimeout(prev);
+    if (debuggerHolds.get(tabId)?.size) { debuggerIdleTimers.delete(tabId); return; }   // a pending exec: its release touches again
     const timer = setTimeout(() => { debuggerIdleTimers.delete(tabId); releaseDebugger(tabId); }, DEBUGGER_IDLE_MS);
     // Node only: a pending idle-detach would hold a test file's process open 20 s after its last test (browsers have no unref).
     (timer as unknown as { unref?: () => void }).unref?.();
     debuggerIdleTimers.set(tabId, timer);
+}
+
+/** Hold `tabId`'s attachment while a CDP exec is pending: the idle timer is stopped until the returned release runs
+ *  (idempotent; a `releaseDebugger` in between drops the hold with the attachment, and this release then touches no
+ *  later hold). The caller touches after releasing. */
+export function holdDebugger(tabId: number): () => void {
+    const timer = debuggerIdleTimers.get(tabId);
+    if (timer) { clearTimeout(timer); debuggerIdleTimers.delete(tabId); }
+    const token = Symbol("hold");
+    let held = debuggerHolds.get(tabId);
+    if (!held) debuggerHolds.set(tabId, (held = new Set()));
+    held.add(token);
+    return () => {
+        held.delete(token);   // a no-op once releaseDebugger dropped this set, and on a second call
+        if (!held.size && debuggerHolds.get(tabId) === held) debuggerHolds.delete(tabId);
+    };
 }
 // Chrome detached the debugger out from under us (DevTools opened on the tab, the target crashed/closed, or
 // the user clicked "cancel" on the infobar) → forget the tab so the next CDP use re-attaches cleanly.
@@ -91,6 +163,8 @@ try { chrome.debugger.onDetach.addListener((source) => { if (source.tabId != nul
  *  `force`/pressure, `pointerType`, `button`/`buttons` per stage), and ALWAYS detaches. See docs/spec/CDP_CLICK.md. */
 export async function cdpClick(tabId: number, x: number, y: number): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
     const at = await ensureDebuggerAttached(tabId);   // reuses a live attachment; attaches once per run (see the lifecycle above)
+    // Privacy mode's refusal is the fixed text alone: wrapped, it would send the model looking for a DevTools window.
+    if ("error" in at && at.error === PRIVACY_REFUSAL) return { error: at.error };
     if ("error" in at) return { error: `Couldn't attach the debugger to click a reserved element (${at.error}). Another debugger (DevTools?) may be attached to this tab.`, ...(at.needsPermission ? { needsPermission: true } : {}) };
     const target: chrome.debugger.Debuggee = { tabId };
     // The browser hit-tests the point with our UI on top, so it is hidden first: the act judge resolved the element
@@ -179,21 +253,30 @@ export async function mainWorldContext(tabId: number): Promise<number | undefine
  *  main-world context is resolved, the document checked after, and every evaluate names that context, so a navigation
  *  (the page can force this path, then navigate) never runs the approved code on another document. See
  *  docs/spec/EXEC_STRICT_CSP.md. */
-export async function cdpEval(tabId: number, documentId: string, source: string, onStream?: (text: string, ts?: number) => void): Promise<{ ok: true; value: string; logs: string[]; dropped: number; text: string } | { error: string; needsPermission?: true; pageShaped?: true }> {
+export async function cdpEval(tabId: number, documentId: string, source: string, onStream?: (text: string, ts?: number) => void): Promise<{ ok: true; value: string; logs: string[]; dropped: number; text: string; redactions?: RedactionCut[]; scrubbed?: { counts: Record<string, number>; key: string } } |{ error: string; needsPermission?: true; pageShaped?: true }> {
     const at = await ensureDebuggerAttached(tabId);   // reuses a live attachment; attach/detach is the dominant per-exec cost on a strict page
+    // Privacy mode's refusal is the fixed text alone: wrapped, it would send the model looking for a DevTools window.
+    if ("error" in at && at.error === PRIVACY_REFUSAL) return { error: at.error };
     if ("error" in at) return { error: `Couldn't attach the debugger to run exec (${at.error}). Another debugger (DevTools?) may be attached to this tab.`, ...(at.needsPermission ? { needsPermission: true } : {}) };
+    // Held from the attach to the finally, so the idle timer cannot detach under a pending command (the context lookup
+    // included); and the whole exec is awaited for at most CDP_EXEC_CAP_MS, which bounds the hold (nothing here can stop
+    // the page's script, so the cap ends the call, not the script).
+    const release = holdDebugger(tabId);
     const target: chrome.debugger.Debuggee = { tabId };
     type WrapVal = { __mlWrapped: true; v?: string; threw?: string; logs?: Record<string, unknown>; n?: number; dropped?: number };
     type EvalResult = { result?: { value?: unknown }; exceptionDetails?: { exception?: { description?: string }; text?: string } };
     /** The context the wrapper runs in and the binding's calls are taken from. */
     let contextId: number | undefined;
     try { contextId = await mainWorldContext(tabId); } catch { contextId = undefined; }
-    if (contextId === undefined) { touchDebugger(tabId); return { error: "The exec did not run: the page's main world could not be found." }; }
+    if (contextId === undefined) { release(); touchDebugger(tabId); return { error: "The exec did not run: the page's main world could not be found." }; }
     // Resolved on whatever document the frame held; checked AFTER, so a context on any later document is refused (a
     // context dies with its document, and every evaluate below names this one).
-    if (!(await stillOn(tabId, documentId))) { touchDebugger(tabId); return { error: "The exec did not run: the page navigated before it started." }; }
-    const evaluate = (expression: string) => chrome.debugger.sendCommand(target, "Runtime.evaluate",
-        { expression, contextId, awaitPromise: true, returnByValue: true, userGesture: true }) as Promise<EvalResult>;
+    if (!(await stillOn(tabId, documentId))) { release(); touchDebugger(tabId); return { error: "The exec did not run: the page navigated before it started." }; }
+    let capTimer: ReturnType<typeof setTimeout> | undefined;
+    const capped = new Promise<never>((_, reject) => { capTimer = setTimeout(() => reject(CAPPED), CDP_EXEC_CAP_MS); });
+    capped.catch(() => {});   // a race that settled first leaves this one unobserved
+    const evaluate = (expression: string) => Promise.race([chrome.debugger.sendCommand(target, "Runtime.evaluate",
+        { expression, contextId, awaitPromise: true, returnByValue: true, userGesture: true }) as Promise<EvalResult>, capped]);
     const syntaxErr = (r: EvalResult) => /SyntaxError/.test(r?.exceptionDetails?.exception?.description || r?.exceptionDetails?.text || "");
     // LIVE output (the generic `ctx.stream` capability, gated by the run's `streaming` flag). Runtime.evaluate returns
     // ONCE, so the lines leave the page through `Runtime.addBinding`, which puts a function on the page's global that
@@ -283,13 +366,22 @@ ${inner}
         const dropped = out && typeof out.dropped === "number" ? out.dropped : 0;
         // Prefix captured console output onto the value, exactly like the main-world path's `withLogs`; past the ceiling
         // the model is told after its clip.
-        const combined = pageWorldResult(logs.length ? `console:\n${clipOut(logs.join("\n"), CAP)}${dropped ? `\n${ceilingNote(dropped)}` : ""}\n\nvalue: ${value}` : value);
+        // The clip is cut where it splits no secret (`cutSnapshot`; none read, the plain clip), and `text` is masked here,
+        // since it is read before the loop's hook: in ONE pass over the config's secrets and the registry (`forModel`), so a
+        // registered value inside the API key or the server's URL cannot split it into pieces a later pass would not match.
+        // What this scrub cut rides to the hook (`redactions`, `scrubbed`), so the run log keeps one record for the call.
+        const cut = await cutSnapshot();
+        const combined = pageWorldResult(logs.length ? `console:\n${clipOut(logs.join("\n"), CAP, cut ?? undefined)}${dropped ? `\n${ceilingNote(dropped)}` : ""}\n\nvalue: ${value}` : value);
+        const s = await forModel(combined);
         // `logs`/`value` come back structurally too, so the caller can build the same rendered Out cell the
         // main-world exec produces (console / value sections) instead of leaving the CSP-blocked error render.
-        return { ok: true, value, logs, dropped, text: combined };
+        return { ok: true, value, logs, dropped, text: s.text + redactedNote(s.counts), ...(s.cuts.length ? { redactions: s.cuts } : {}), ...(s.changed ? { scrubbed: { counts: s.counts, key: forPerson(combined) } } : {}) };
     } catch (e) {
+        if (e === CAPPED) return { error: CDP_EXEC_CAPPED_TEXT };
         return { error: `The CDP exec failed (${(e as Error)?.message || e}).` };
     } finally {
+        clearTimeout(capTimer);
+        release();
         if (bound) {
             chrome.debugger.onEvent.removeListener(onEvent);
             // Leave Runtime enabled (harmless, and the attachment is shared across a run's execs); just drop
@@ -460,6 +552,6 @@ export async function cdpKeyType(tabId: number, text: string, submit = false): P
 
 /** Whether the tab's top frame still holds `documentId` (the browser's answer; unknown reads as no). */
 export async function stillOn(tabId: number, documentId: string): Promise<boolean> {
-    const f = await Promise.resolve(chrome.webNavigation?.getFrame?.({ tabId, frameId: 0 })).catch(() => null) as { documentId?: string } | null;
+    const f = await topFrame(tabId) as { documentId?: string } | null;
     return f?.documentId === documentId;
 }

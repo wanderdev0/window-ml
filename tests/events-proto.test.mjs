@@ -77,6 +77,9 @@ function captures() {
             const frame = JSON.parse(line);
             if (typeof frame.kind === "string") out.push({ source: name, frame });   // some hw captures are poll bodies, not frames
         }
+    // One frame per file: the host-memory captures (fork 4bd463a6), which carry `host_memory` on the frame and its row.
+    for (const name of readdirSync(hw).filter((n) => /^host-memory-load-complete-.*\.json$/.test(n)))
+        out.push({ source: name, frame: JSON.parse(readFileSync(new URL(name, hw), "utf8")) });
     const e2e = new URL("./e2e/fixtures/", import.meta.url);
     for (const name of ["events-gen-timings.json", "events-load-lifecycle.json"])
         for (const frame of JSON.parse(readFileSync(new URL(name, e2e), "utf8"))) out.push({ source: name, frame });
@@ -128,6 +131,15 @@ test("every captured frame is declared by the schema, key by key and type by typ
         for (const p of out) problems.push(`${source}: ${p}`);
     }
     assert.deepEqual([...new Set(problems)], [], "a capture carries what the schema does not declare");
+});
+
+test("every captured /api/ps row with host_memory is declared by the schema, key by key", () => {
+    const hw = new URL("./fixtures/hw/", import.meta.url);
+    const rows = readdirSync(hw).filter((n) => /^host-memory-ps-row-.*\.json$/.test(n));
+    assert.ok(rows.length >= 3, "the two captures and the old-server row");
+    const out = [];
+    for (const name of rows) check(JSON.parse(readFileSync(new URL(name, hw), "utf8")), "ProcessModelResponse", name, out);
+    assert.deepEqual(out, []);
 });
 
 test("every captured frame parses, and its kind is one the schema's contract names", () => {

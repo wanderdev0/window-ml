@@ -11,15 +11,17 @@ import { ElementPill } from "../transcript/user-text";
 import {
     composerModel, composerModelOpen, setComposerVision, COMMANDER_SCOPE, composerStream, composerMaxSteps, composerResolvedModel,
     composerOpen, composerElement, composerTarget, composerStarting, composerDraft, setDefaultModel,
-    isOllamaModel,
+    isOllamaModel, awaitStart,
 } from "./card-state";
+import { joinDraft, loadDraft, loadDraftFiles, loadDraftImages, onDraftRestored, saveDraft, saveDraftFiles, saveDraftImages, sendHeld } from "../drafts";
 import { isCloudModel } from "../model";
 import { visionChoices } from "../store";
 import { visionFor, visionTip } from "../../vision-choice";
 import { STEP_BUDGETS } from "../../agent/step-budget";
 import { toHost } from "../parent-channel";
 import { imagesRefusal, promptLine } from "../../contract/contract-run";
-import { BringHereList } from "./card-bring";
+import { BringHereList, type Bringable } from "./card-bring";
+import { MOVE_SESSION_LABEL } from "./move-label";
 import { TurnChips, useTurnScan } from "../transcript/turn-scan-ui";
 
 // The composer's model control: a chip showing the run's model (the per-call pick, else the default) that
@@ -121,7 +123,18 @@ export function ComposerModelBar() {
 // The Spotlight composer — the HUD morphed into a task input. Reuses the card's head/body/foot anatomy
 // (same 🤖 in the same top-left spot as every other state) so it reads as the SAME blob reshaping, not a
 // new panel. On send it posts `startRun` to the shell → the page runs a real ml.agent() (hash, resumable).
-export function ComposerCard() {
+/**
+ * The HUD composer card: the task input, or (after "Bring a session here") the list of sessions to move to this tab.
+ * @gallery bring list {"bring": {"now": 1800000000000, "rows": [
+ *   {"hash": "a1", "title": "Summarise the pricing table", "url": "https://shop.example.com/pricing", "lastTs": 1799999400000, "held": true},
+ *   {"hash": "b2", "title": "Find the cheapest flight to Lisbon in March and compare the layovers across every airline listed on the results page", "url": "https://flights.example.org/search?q=lis", "lastTs": 1799996400000, "held": false},
+ *   {"hash": "c3", "title": "Extract the changelog entries", "url": "https://docs.example.net/changelog", "lastTs": 1799900000000, "held": false},
+ *   {"hash": "d4", "title": "Fill in the expense form", "url": "https://shop.example.com/expenses", "lastTs": 1799500000000, "held": false},
+ *   {"hash": "e5", "title": "Watch the build log", "url": "https://ci.example.com/builds/42", "lastTs": 1799999900000, "held": true, "running": true}]}}
+ * @group card
+ * @param props.bring for the gallery: open on the bring list with these rows (read against `now`, searched for `query`) instead of the task input
+ */
+export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: number; query?: string } } = {}) {
     // A refused start comes back with what it took (`startRefused`): the text, the files and the reason, read once.
     const [back] = useState(() => { const d = composerDraft.peek(); composerDraft.value = null; return d?.refusal !== undefined ? d : null; });
     const [text, setText] = useState(back?.text ?? "");
@@ -133,12 +146,61 @@ export function ComposerCard() {
     const att = useImageAttach(() => back?.imgs ?? [], {
         files: { target: () => "agent", accepts: () => !appendTo || services().acceptsFiles(appendTo), acceptsPdf: () => !appendTo || services().acceptsPdf(appendTo), initial: () => back?.files ?? [] },
     });
+    // WHERE THE DRAFT IS KEPT, asked of the WORKER every time, never remembered here: an opaque key for the page this tab
+    // shows now (a hash of its origin and path), or null while privacy mode covers the tab. The box opens with what was kept
+    // under the key it is given then (`loaded`), and from then on a save, a send or a re-read happens only when a fresh
+    // answer is that SAME key: covered meanwhile, or a navigation to another page, and nothing is written or read. A box
+    // that opened with no key keeps nothing for as long as it is open, so it can never overwrite a draft it never showed.
+    // A follow-up to a run is kept by the run's hash, still only while the tab is not covered.
+    const ask = (): Promise<string | null> => (services().draftKey?.() ?? Promise.resolve(null))
+        .then((k) => (k ? (appendTo ? `hud:run:${appendTo}` : `hud:new:${k}`) : null), () => null);
+    const loaded = useRef<string | null>(null);
+    const [ready, setReady] = useState(false);
+    const cur = useRef({ text, imgs: att.imgs, docs: att.docs });
+    cur.current = { text, imgs: att.imgs, docs: att.docs };
+    /** Run `fn` with the key the box was loaded under, if the worker still answers that key now. */
+    const underKey = (fn: (key: string) => void): Promise<boolean> =>
+        ask().then((k) => { if (!k || k !== loaded.current || sent.current) return false; fn(k); return true; });
+    /** Empty what was kept under `k`: a removal, never text, so it needs no fresh answer. */
+    const drop = (k: string) => { saveDraft(k, ""); saveDraftImages(k, []); saveDraftFiles(k, []); };
+    // Once the box has sent, a save still waiting on its answer must not write the sent text back as a draft.
+    const sent = useRef(false);
+    // The first answer: what was kept comes back. Text typed before it goes after the kept text; a refused send's text is
+    // already in the store (`held`), so it is read from there instead of being shown twice.
+    useEffect(() => {
+        let live = true;
+        void ask().then((k) => {
+            if (!live || !k) return;
+            const typed = cur.current;
+            const t = back?.held ? loadDraft(k) : joinDraft(loadDraft(k), typed.text);
+            setText(t);
+            if (back?.held || !typed.imgs.length) att.setImgs(loadDraftImages(k));
+            if (back?.held || !typed.docs.length) att.setDocs(loadDraftFiles(k));
+            loaded.current = k;
+            setReady(true);
+        });
+        return () => { live = false; };
+    }, []);
+    // Saved as typed and as attached, each time under a fresh answer.
+    useEffect(() => {
+        if (!ready) return;
+        void underKey((k) => {
+            const { text: t, imgs, docs } = cur.current;
+            saveDraft(k, t);
+            saveDraftImages(k, imgs);
+            saveDraftFiles(k, docs.filter(d => d.text !== undefined).map(d => ({ name: d.name, type: d.type, text: d.text! })));
+        });
+    }, [ready, text, att.imgs, att.docs]);
+    // A send that failed or a store restored after the box was drawn: show what came back, if the key still holds.
+    useEffect(() => ready ? onDraftRestored((r) => {
+        if (r === loaded.current) void underKey((k) => { setText(loadDraft(k)); att.setImgs(loadDraftImages(k)); att.setDocs(loadDraftFiles(k)); });
+    }) : undefined, [ready]);
     // Registered values in the draft (SECRET_HANDLES.md): chips with "send as is"; a detection never blocks the send.
     const scan = useTurnScan(text, att.docs, appendTo);
     const budget = composerMaxSteps.value;   // the step budget (persists across opens)
-    // "Bring a session here" (MOVE_RUN.md): the body lists this browser's sessions instead of the task input. A new task
-    // only, and only where the surface sits in a tab (the HUD).
-    const [bringing, setBringing] = useState(false);
+    // "Move session" (MOVE_RUN.md, "bring a session here"): the body lists this browser's sessions instead of the
+    // task input, chosen by the header's second tab. A new task only, and only where the surface sits in a tab (the HUD).
+    const [bringing, setBringing] = useState(!!bring);
     const canBring = target.mode === "new" && !!services().bringHere;
     const ref = useRef<HTMLTextAreaElement>(null);
     // Focus after a frame so the container's morph (and the shell's frame.focus) has landed.
@@ -156,6 +218,10 @@ export function ComposerCard() {
         // pre-flight (the run already resolved one). Optimistically flip it to working so the card morphs now.
         if (target.mode === "append") {
             toHost({ __mlSidebarApp: "sessionSend", hash: target.hash, text: t, images: att.imgs, ...(files.length ? { files } : {}), ...(asIs ? { asIs } : {}), elementContext: el || undefined });
+            // No answer comes back for a follow-up, so the kept draft is simply emptied with the box, under the key it was
+            // loaded under even when the tab is covered or has moved on since: the text has gone, so it must not come back.
+            sent.current = true;
+            if (loaded.current) drop(loaded.current);
             const s = sessionMap.get(target.hash);
             if (s) { s.status = "pending"; s.ended = false; s.lastTs = Date.now(); rev.value++; }
             close();
@@ -182,23 +248,48 @@ export function ComposerCard() {
         const t0 = Date.now();
         composerStarting.value = t0;
         setTimeout(() => { if (composerStarting.value === t0) composerStarting.value = 0; }, 10000);
-        // Kept until the worker takes the run: a refusal (`__mlStartRefused`) reopens the composer with all of it.
-        composerDraft.value = { text, imgs: att.imgs, files, element: el };
-        toHost({ __mlSidebarApp: "startRun", task: t, maxSteps: composerMaxSteps.value, model: model || undefined, vision, stream: composerStream.value || undefined, images: att.imgs, ...(files.length ? { files } : {}), ...(asIs ? { asIs } : {}), elementContext: el || undefined });
+        const imgs = att.imgs;
+        const run = { __mlSidebarApp: "startRun", task: t, maxSteps: composerMaxSteps.value, model: model || undefined, vision, stream: composerStream.value || undefined, images: imgs, ...(files.length ? { files } : {}), ...(asIs ? { asIs } : {}), elementContext: el || undefined };
         close();
+        sent.current = true;
+        // The key is asked again first, so the run goes once it is known whether the store holds the send. Kept until the
+        // worker takes the run: a refusal (`__mlStartRefused`) reopens the composer with all of it. Held in the store too
+        // when the key still holds: taken when the run surfaces, put back when it is refused, and put back by the next page
+        // load if this one dies first (drafts.ts).
+        void (ready ? ask() : Promise.resolve(null)).then((k) => {
+            const keep = k && k === loaded.current ? k : null;
+            composerDraft.value = { text, imgs, files, element: el, ...(keep ? { held: true as const } : {}) };
+            // Every start waits in line, held or not, so a refusal settles the send it answers.
+            const outcome = awaitStart(t0);
+            if (keep) void sendHeld(keep, text, imgs, () => outcome, files);
+            // Covered or navigated since the box loaded: nothing is held, and what was saved before is emptied, so the
+            // sent text does not reappear the next time the box opens on that page.
+            else if (loaded.current) drop(loaded.current);
+            toHost(run);
+        });
     };
     return (
         <div class="card-app" data-rev={rev.value}>
             <div class="card-head">
                 <span class="card-bot" aria-hidden="true">🤖</span>
-                <span class="card-head-txt" title={appendRun ? (appendRun.title || promptLine(appendRun.task || "", appendRun.taskDisplay)) : undefined}>
-                    {target.mode === "append" ? (appendRun?.status === "pending" ? "Steer this run" : "Add to run") : "New task"}
-                </span>
+                {canBring || bringing ? (
+                    // What the card is for, as two tabs: the header names the mode it is in, and is where it is switched.
+                    <div class="card-mode" role="tablist" aria-label="What to do on this page">
+                        <button type="button" role="tab" class={`card-mode-tab${bringing ? "" : " on"}`} aria-selected={!bringing}
+                            onClick={() => setBringing(false)}>New task</button>
+                        <button type="button" role="tab" class={`card-mode-tab card-mode-bring${bringing ? " on" : ""}`} aria-selected={bringing}
+                            onClick={() => setBringing(true)}>{MOVE_SESSION_LABEL}</button>
+                    </div>
+                ) : (
+                    <span class="card-head-txt" title={appendRun ? (appendRun.title || promptLine(appendRun.task || "", appendRun.taskDisplay)) : undefined}>
+                        {target.mode === "append" ? (appendRun?.status === "pending" ? "Steer this run" : "Add to run") : "New task"}
+                    </span>
+                )}
                 <span class="sp" />
-                {target.mode === "append" ? null : <ComposerModelBar />}
+                {target.mode === "append" || bringing ? null : <ComposerModelBar />}
                 <button class="card-x" aria-label="Cancel" title="Cancel" onClick={close}>✕</button>
             </div>
-            {bringing ? <div class="card-body"><BringHereList onDone={close} onBack={() => setBringing(false)} /></div> : <>
+            {bringing ? <div class="card-body card-body-bring"><BringHereList onDone={close} rows={bring?.rows} now={bring?.now} query={bring?.query} /></div> : <>
             <div class="card-body">
                 {el ? <ElementPill ctx={el} onRemove={() => (composerElement.value = null)} /> : null}
                 <ThumbStrip imgs={att.imgs} loading={att.loading} onRemove={att.remove} />
@@ -220,7 +311,6 @@ export function ComposerCard() {
             <div class="card-foot card-cmp-foot">
                 <input ref={att.fileRef} type="file" accept={att.fileAccept} multiple style="display:none"
                     onChange={e => { att.addFiles((e.target as HTMLInputElement).files); (e.target as HTMLInputElement).value = ""; }} />
-                {canBring ? <button type="button" class="card-bring-open" onClick={() => setBringing(true)}>Bring a session here</button> : null}
                 <button class="tt cbtn" onClick={() => att.fileRef.current?.click()} aria-label={att.canFiles ? "Attach a file" : "Attach an image"}>＋<span class="tt-pop left above" role="tooltip">{att.canFiles ? "Attach an image or a text file (or paste or drop one)" : "Attach an image (or paste one)"}</span></button>
                 <span class="card-cmp-hint"><kbd class="kb">↵</kbd> send · <kbd class="kb">esc</kbd> cancel</span>
                 <span class="sp" />

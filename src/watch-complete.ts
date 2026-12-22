@@ -67,8 +67,10 @@ function steps(rest: string): (string | number)[] {
  * @param text the whole input
  * @param caret where the caret is in it
  * @param shape the tree's shape, from the worker; absent before the first read
+ * @param declared names the text itself declares (`declaredNames`), offered at a bare name ahead of the roots; a name typed
+ *   in full is still offered, as it names a binding that is in scope. Nothing is looked up about what they hold.
  */
-export function completeWatch(text: string, caret: number, shape: WatchShape | undefined): WatchCompletion[] {
+export function completeWatch(text: string, caret: number, shape: WatchShape | undefined, declared: readonly string[] = []): WatchCompletion[] {
     const before = text.slice(0, caret);
     // Inside a string literal nothing completes: count the quotes before the caret.
     if ((before.match(/(?<!\\)["'`]/g)?.length ?? 0) % 2) return [];
@@ -85,13 +87,15 @@ export function completeWatch(text: string, caret: number, shape: WatchShape | u
     const root = ROOT_AT_CARET.exec(before);
     if (!root) return [];
     const partial = root[1], from = caret - partial.length;
+    const own = declared.filter((n) => n.startsWith(partial)).map((n): WatchCompletion => ({ label: n, insert: n, from, kind: "root", detail: "" }));
     const names: [string, string][] = [
         ...(shape?.t === "object" ? Object.keys(shape.keys).map((k): [string, string] => [k, describe(shape.keys[k])]) : []),
         ...Object.keys(NAMESPACES).map((k): [string, string] => [k, ""]),
         ...FREE_FNS.map((k): [string, string] => [k, "()"]),
     ];
-    return names.filter(([n]) => n.startsWith(partial) && n !== partial)
-        .slice(0, MAX_COMPLETIONS).map(([n, d]) => ({ label: n, insert: n, from, kind: "root", detail: d }));
+    const roots = names.filter(([n]) => n.startsWith(partial) && n !== partial && !declared.includes(n))
+        .map(([n, d]): WatchCompletion => ({ label: n, insert: n, from, kind: "root", detail: d }));
+    return [...own, ...roots].slice(0, MAX_COMPLETIONS);
 }
 
 /** The keys and methods on a value of this shape that start with `partial`, less one typed in full. */

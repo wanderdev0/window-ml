@@ -10,7 +10,7 @@ import { type LoadedModel, isBackendUnreachable } from "../../contract/contract-
 import type { WireFrame } from "../../resource/events-wire";
 import { genTimingsFrom, predictedDecodeFrom, genSpan, hintFrom } from "../../resource/resource-gens";
 import { addMachineEvent } from "../../resource/resource-lane";
-import { memorySplit, boxChange, sameBoxOnly, type LoadEstimate, normModel, estimateFrom, type ResourceSample } from "../../resource/resource-model";
+import { memorySplit, hostMemoryFrom, boxChange, sameBoxOnly, type LoadEstimate, normModel, estimateFrom, type ResourceSample } from "../../resource/resource-model";
 import { type ResourceEvent } from "../../resource/resource-timeline";
 import { type SeenCards, type Capacity, noteSeenCards, type UnavailableGpu, unavailableFrom, holdCapacity, parseInfo } from "../../resource/resource-capacity";
 import { seenContext } from "../model";
@@ -314,6 +314,10 @@ export function machineEventFrom(frame: Pick<WireFrame, "kind"> & Omit<Partial<W
             const estimate = pendingEstimate.get(model);
             pendingEstimate.delete(model);
             const measured = frame.size_vram != null ? memorySplit(frame.memory, frame.size_vram) : null;
+            // WHAT THE LOAD HOLDS ON THE HOST, for the load's tip only (the System RAM track reads the ps rows).
+            // Absent stays absent: an old server's frame has the split and no `host_memory`, a full offload on an old
+            // server has neither.
+            const hostSplit = memorySplit(frame.memory_host, 0), hostMem = hostMemoryFrom(frame.host_memory);
             // The server reports the split DIRECTLY when it can (`weights_ms`/`context_ms` on the closing
             // edge), and that is the form to prefer: differencing two frames only works for a client that was
             // already connected when the load began, so a panel opened mid-load lost the divider entirely.
@@ -337,6 +341,7 @@ export function machineEventFrom(frame: Pick<WireFrame, "kind"> & Omit<Partial<W
                 // What the predictor expected, beside what the load held by kind — for tuning the predictor.
                 ...(estimate ? { estimate } : {}),
                 ...(measured ? { measured } : {}),
+                ...(hostSplit || hostMem ? { measuredHost: { ...(hostSplit ? { split: hostSplit } : {}), ...(hostMem ? { memory: hostMem } : {}) } } : {}),
                 // "Resident at 4s, usable at 10s" — the two halves are weights and context, and the divider
                 // only exists when the server actually reported it.
                 ...(w && w > open.t && w < at

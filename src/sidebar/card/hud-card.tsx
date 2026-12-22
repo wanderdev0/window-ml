@@ -23,7 +23,7 @@ import { AnswerBody, ResultBlock } from "../transcript/answer-render";
 import { useImageAttach, ThumbStrip } from "../transcript/composer";
 import {
     cardSelectedHash, cardDetail, cardSteerHash, cardMaximizedHash, isCardCollapsed, setCardCollapsed, dismissCardRun,
-    composerOpen, composerElement, composerTarget, composerStarting,
+    composerOpen, composerElement, composerTarget, composerStarting, startSurfaced,
     orbHover, isPendingGate, pendingAskOf, runIsDone, runIsPending, cardRuns, selectedRun, ensureCardTitle,
 } from "./card-state";
 import { ApprovalBody } from "./card-approval";
@@ -34,7 +34,9 @@ import { StartAskBody, StartAskFoot, StartAskExpired, SiteWaitPrompt, startAskPe
 import { toHost } from "../parent-channel";
 import { imagesRefusal, promptLine } from "../../contract/contract-run";
 import { TaskMark } from "./task-mark";
+import { cardContentHeight, watchCardContent } from "./card-fit";
 import { isRefusedPkgCard } from "./pkg-card-view";
+import { filesRuleAnswers } from "./files-rule-card-view";
 
 /* ------------------------------ off-mode card ----------------------------
  * The "card" surface. When debug is OFF but a privileged ml.agent run must be
@@ -333,6 +335,8 @@ export function CardApp() {
     // the decision so the outcome is visible instead of snapping back to the calm summary.
     useEffect(() => { if (pending) cardDetail.value = true; }, [pending]);
     useEffect(() => { if (startedAt > 0 && newRunUp) composerStarting.value = 0; }, [newRunUp]);   // run surfaced → drop the bridge
+    // A run created after a composer send has surfaced: that send was taken, so its held draft goes (drafts.ts sendHeld).
+    useEffect(() => { if (run?.createdTs) startSurfaced(run.createdTs); }, [run?.createdTs]);
     useEffect(() => { if (run) ensureCardTitle(run); }, [hash, r]);
     // No reset effect needed — show-work is keyed by hash, so a new run is collapsed by default (its hash
     // isn't the open one). "Show work" open → ask the shell to slide the card to the drag limit (room for the
@@ -349,24 +353,8 @@ export function CardApp() {
         const post = () => {
             const app = document.querySelector(".card-app") as HTMLElement | null;
             if (!app) { toHost({ __mlSidebarCardH: Math.ceil(document.documentElement.scrollHeight) }); return; }
-            // Sum each child's TRUE height. `.card-body` is flex:1, so a user drag inflates its clientHeight
-            // (and thus scrollHeight) to fill the taller container — measuring that would report the dragged
-            // size as "content" and the shell would snap-back-glitch (the drag looks like a content change).
-            // So for card-body measure its own children + padding, which is the real content regardless of
-            // how tall the container was dragged.
-            let h = 0;
-            for (const c of Array.from(app.children) as HTMLElement[]) {
-                if (c.classList.contains("card-body")) {
-                    const cs = getComputedStyle(c);
-                    let inner = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth || "0") + parseFloat(cs.borderBottomWidth || "0");
-                    for (const kid of Array.from(c.children) as HTMLElement[]) {
-                        const ks = getComputedStyle(kid);
-                        inner += kid.scrollHeight + parseFloat(ks.marginTop) + parseFloat(ks.marginBottom);
-                    }
-                    h += inner;
-                } else h += c.offsetHeight;   // offsetHeight (NOT scrollHeight) so head/foot BORDERS count — else
-                                              // the posted height is ~2px short and card-body shows a spurious scrollbar
-            }
+            // Each child's TRUE height, `.card-body` by its own children (a user drag inflates its clientHeight): card-fit.ts.
+            const h = cardContentHeight(app);
             // +2px slack: sub-pixel rounding of each child's height can still leave card-body ~1px short of its
             // content (a faint scrollbar). The pad is invisible but guarantees the content never overflows.
             toHost({ __mlSidebarCardH: Math.ceil(h) + 6 });
@@ -400,10 +388,12 @@ export function CardApp() {
         };
         post();
         requestAnimationFrame(() => requestAnimationFrame(post));
-        if (typeof ResizeObserver === "undefined") return;
-        const ro = new ResizeObserver(post);
-        ro.observe(document.body);
-        return () => ro.disconnect();
+        const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(post);
+        ro?.observe(document.body);
+        // The card's own contents change (the composer's bring list, rows arriving) without the pinned body resizing.
+        const app = document.querySelector(".card-app") as HTMLElement | null;
+        const stop = app ? watchCardContent(app, post) : () => {};
+        return () => { ro?.disconnect(); stop(); };
         // `showWork`: the ResizeObserver can't catch a Show-work toggle (the iframe body is height-pinned
         // by the shell, so content growth doesn't resize body) — so re-measure explicitly on the toggle.
     }, [state, r, showWork, saying]);
@@ -628,6 +618,8 @@ export function CardApp() {
                 : pending && pendingStep && !pendingAsk
                 ? (() => {
                     const showGrants = hasPersistGrants(pendingStep.grants);
+                    // A hiding rule's card: Approve is "This session"; "Always" only where the card offers it, never on a key.
+                    const filesRule = filesRuleAnswers(pendingStep.renderIn);
                     return <div class="card-foot card-foot-appr">
                         {pendingStep.askWhy ? <AskWhyLine why={pendingStep.askWhy} /> : null}
                         {showGrants ? <GrantCard grants={pendingStep.grants!} /> : null}
@@ -643,7 +635,8 @@ export function CardApp() {
                                     <button class="appr-btn no appr-deny-more" aria-label="Deny with a message"
                                         {...cursorTipOn("Deny with a message")} onClick={() => { draft.current = ""; setSayingFor(gateKey); }}><IconChevron /></button>
                                 </span>
-                                <button class="appr-btn yes" onClick={() => decide(true)}>Approve <kbd class="kb">⏎</kbd></button>
+                                <button class="appr-btn yes" onClick={() => decide(true)}>{filesRule ? "This session" : "Approve"} <kbd class="kb">⏎</kbd></button>
+                                {filesRule?.always ? <button class="appr-btn yes remember appr-always" onClick={() => decide(true, true)}>Always</button> : null}
                                 {showGrants ? <button class="appr-btn yes remember" title="Approve — and let the agent fetch these URLs WITHOUT approval for the rest of this session (results are cached)" onClick={() => decide(true, true)}>Keep <kbd class="kb">{KEEP_HINT}</kbd></button> : null}
                             </div>}
                     </div>;

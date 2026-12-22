@@ -1,7 +1,7 @@
 // native-embed.spec.mjs — THE PHONE APP'S PAGE (src/chat/native-embed.tsx) with no app: the demo page in a phone-sized
 // Chromium, this test playing the app. It sends what the app would (`__wmlReceive`) and reads what the page posts
 // (`__nativeOut`, where `post` puts messages when there is no ReactNativeWebView). The app's own screens are Maestro's.
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";
@@ -58,6 +58,18 @@ test("opening a session draws its calm transcript alone, and posts the chrome th
     expect((await last(page, "session")).chrome).toMatchObject({ canSend: false, readOnly: expect.stringContaining("may watch sessions on Lab box") });
     await tell(page, { type: "close" });
     await expect.poll(async () => (await last(page, "session"))?.chrome).toBeNull();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a run whose tab closed draws no page pick in the page: the app's own chip and sheet are the only control of that name @mobile", async () => {
+    const { page, errors } = await open();
+    // "Plot the fare prices": its tab closed, and the runtime can resume it with no tab (tests/mobile/demo-resume.yaml taps the app's chip).
+    await tell(page, { type: "open", key: "laptop:c0ffee12" });
+    await expect(page.locator(".chat-transcript")).toContainText("Tabulate the prices");
+    await expect.poll(async () => (await last(page, "session"))?.chrome?.key).toBe("laptop:c0ffee12");
+    await expect(page.getByRole("button", { name: /^Pick a tab for this session/ })).toHaveCount(0);
+    await expect(page.locator(".chat-pagepick")).toHaveCount(0);
     expect(errors).toEqual([]);
     await page.close();
 });

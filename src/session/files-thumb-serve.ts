@@ -1,0 +1,243 @@
+// files-thumb-serve.ts — the offscreen document's side of the `files.thumbnail` command: one image file of a session's `/files/` read through the one ranged reader, checked on its stat and header, and handed to the image worker to draw (FILE_THUMBNAILS.md, "Where the drawing happens, and its bounds").
+
+// The worker names the session from its own record (session-commands.ts checks the command's sender and session first);
+// this side opens a channel, sets that session, reads one file and disposes of the channel, so nothing is held between
+// requests. Every refusal is one of the fixed sentences below: a reader's own message carries the path, so none is passed
+// on. The bounds live here, the one place a changed figure moves its boundary tests with it.
+
+import { FILES_CHUNK, type FilesChannel, type FileStat } from "../python/files-reader";
+import type { FileThumbnail } from "./session-host";
+import { imageHeader, type ImageHeader } from "./image-header";
+import { imageMime } from "../sw/body-read";
+import { isFilePath } from "./mount-path";
+
+/** The most bytes of FILE a thumbnail is read from: the runtime's own file cap for a PDF and the hub's file chunks. */
+export const THUMB_SOURCE_MAX = 20 * 1024 * 1024;
+/** The most pixels a header may claim: the decoder materialises the full image (about 1.07x its RGBA, measured), so
+ *  40 MP is a budget of about 170 MB in the offscreen document. */
+export const THUMB_PIXELS_MAX = 40_000_000;
+/** The longest side of a drawn thumbnail, in px: the grid tile's 88 px minimum width at about 2x. */
+export const THUMB_SIDE = 160;
+/** The most bytes of image one answer carries (64 KiB as base64: one sixteenth of a hub message). */
+export const THUMB_MAX_BYTES = 48 * 1024;
+/** The wall-clock cap on one decode and encode; past it the worker is terminated. */
+export const THUMB_TIMEOUT_MS = 5_000;
+/** The wall-clock cap on reading one file (its stat, open and reads, together); past it the request is answered
+ *  unavailable, its admission freed and its channel disposed, so a read that never settles cannot hold a slot. */
+export const THUMB_READ_TIMEOUT_MS = 10_000;
+/** The most draws waiting behind the one in flight; past it a request is answered busy. */
+export const THUMB_QUEUE_MAX = 16;
+/** How much of a file is read to name its format and size: a JPEG's frame header can sit behind large EXIF blocks. */
+export const THUMB_HEAD_BYTES = 256 * 1024;
+/** The WebP qualities tried in turn while an encode is over `THUMB_MAX_BYTES`. */
+export const THUMB_QUALITIES = [0.8, 0.6, 0.4] as const;
+
+/** The fixed sentences of every refusal (FILE_THUMBNAILS.md, "Failures, and their text"). None names a path, a stored
+ *  name or a setting; the two figures in `tooLargeBytes` and `tooLargePixels` are about the file itself. */
+export const THUMB_SENTENCE = {
+    noRuntime: "this runtime draws no thumbnails",
+    mount: "the only mount with thumbnails is files",
+    path: "path is a file under /files/, written without a leading slash",
+    notAFile: "not a file",
+    shared: "this file cannot be read: its name is shared by two entries",
+    hidden: "this file is hidden",
+    noSuchFile: "no such file",
+    noRaster: "no thumbnail for this kind of file",
+    noSize: "the image's size could not be read",
+    notDrawn: "the image could not be drawn",
+    tooLong: "the preview took too long",
+    busy: "busy drawing previews, try again",
+    unavailable: "the session's files could not be read",
+} as const;
+
+/** A figure in a sentence: one decimal, a whole number without it. */
+const figure = (n: number): string => { const s = n.toFixed(1); return s.endsWith(".0") ? s.slice(0, -2) : s; };
+/** "too large to preview: 31.2 MB; previews are read up to 20 MB" (MB here is 2^20 bytes, as the panel shows sizes). */
+export const tooLargeBytes = (bytes: number): string => `too large to preview: ${(bytes / 2 ** 20).toFixed(1)} MB; previews are read up to ${figure(THUMB_SOURCE_MAX / 2 ** 20)} MB`;
+/** "too large to preview: 96 megapixels; previews are drawn up to 40" */
+export const tooLargePixels = (pixels: number): string => `too large to preview: ${figure(pixels / 1e6)} megapixels; previews are drawn up to ${figure(THUMB_PIXELS_MAX / 1e6)}`;
+
+/** A failure kind the command answers with. */
+export type ThumbFail = "invalid" | "not-found" | "forbidden" | "unsupported" | "failed" | "unavailable";
+/** An answer: the picture, or the command's own failure kind with its fixed sentence. */
+export type FilesThumbAnswer = { ok: FileThumbnail } | { fail: ThumbFail; message: string };
+
+/** Which sentences each failure kind may carry: anything else is replaced by the kind's first, so no text a server or
+ *  a reader made up reaches a client (red-team property 7). */
+const ALLOWED: Record<ThumbFail, readonly (string | RegExp)[]> = {
+    invalid: [THUMB_SENTENCE.path, THUMB_SENTENCE.notAFile, THUMB_SENTENCE.shared, THUMB_SENTENCE.noSize,
+        /^too large to preview: \d+\.\d MB; previews are read up to \d+(\.\d)? MB$/, /^too large to preview: \d+(\.\d)? megapixels; previews are drawn up to \d+(\.\d)?$/],
+    "not-found": [THUMB_SENTENCE.noSuchFile],
+    forbidden: [THUMB_SENTENCE.hidden],
+    unsupported: [THUMB_SENTENCE.noRaster, THUMB_SENTENCE.noRuntime, THUMB_SENTENCE.mount],
+    failed: [THUMB_SENTENCE.notDrawn, THUMB_SENTENCE.tooLong],
+    unavailable: [THUMB_SENTENCE.unavailable, THUMB_SENTENCE.busy],
+};
+
+/**
+ * A refusal as a client may read it: the kind, and the sentence when it is one this kind may carry, else the kind's
+ * default. A kind that is not one of the command's is `unavailable`.
+ * @param fail the kind a server answered
+ * @param message the sentence it gave
+ */
+export function thumbRefusal(fail: unknown, message: unknown): { fail: ThumbFail; message: string } {
+    const kind: ThumbFail = typeof fail === "string" && Object.hasOwn(ALLOWED, fail) ? fail as ThumbFail : "unavailable";
+    const ok = typeof message === "string" && ALLOWED[kind].some((a) => (typeof a === "string" ? a === message : a.test(message)));
+    return { fail: kind, message: ok ? message as string : ALLOWED[kind][0] as string };
+}
+
+/** The size a picture of `w` x `h` is drawn at: its longest side at most `THUMB_SIDE`, never enlarged, never zero. */
+export function thumbFit(w: number, h: number): { width: number; height: number } {
+    const scale = Math.min(1, THUMB_SIDE / Math.max(w, h));
+    return { width: Math.max(1, Math.min(THUMB_SIDE, Math.round(w * scale))), height: Math.max(1, Math.min(THUMB_SIDE, Math.round(h * scale))) };
+}
+
+/** A WebP data URL with clean base64 and its decoded size: the one shape a drawn picture may take. */
+const WEBP_URL = /^data:image\/webp;base64,([A-Za-z0-9+/]*={0,2})$/;
+
+/**
+ * Is `image` a picture this command may answer: a WebP data URL with clean base64, at most `THUMB_MAX_BYTES` decoded.
+ * @param image what the drawing answered
+ */
+export function isThumbImage(image: unknown): image is string {
+    if (typeof image !== "string" || image.length > 64 * 1024 + 64) return false;
+    const m = WEBP_URL.exec(image);
+    if (!m || m[1].length % 4 !== 0) return false;
+    const b64 = m[1];
+    const bytes = (b64.length * 3) / 4 - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
+    return bytes > 0 && bytes <= THUMB_MAX_BYTES;
+}
+
+/** What the drawing is asked: the file's bytes (transferred) and the size to draw them at. */
+export interface ThumbDrawRequest { bytes: ArrayBuffer; width: number; height: number }
+/** What the drawing answers: the picture, or why there is none. */
+export type ThumbDrawn = { image: string; width: number; height: number } | { refused: "busy" | "timeout" | "error" };
+
+/** What the server needs: a fresh channel on the `files` volume, and the image worker's host. */
+export interface FilesThumbDeps {
+    open: () => FilesChannel;
+    draw: (req: ThumbDrawRequest) => Promise<ThumbDrawn>;
+    /** The read cap, in ms; `THUMB_READ_TIMEOUT_MS` when absent (a test shortens it). */
+    readTimeoutMs?: number;
+}
+
+/** Thrown by a channel wait that ran past the read cap. */
+class ReadTimeout extends Error {}
+
+/** The reader's refusal of a stat or an open as the command's: never its message, which carries the path. */
+function readerRefusal(code: unknown, at: "stat" | "open"): FilesThumbAnswer {
+    switch (code) {
+        case "ENOENT": case "ENOTDIR": return { fail: "not-found", message: THUMB_SENTENCE.noSuchFile };
+        case "EISDIR": return { fail: "invalid", message: THUMB_SENTENCE.notAFile };
+        // At stat, EACCES is only a shown name two stored entries share (a hidden entry is stat'ed and marked); at open,
+        // after a stat that found one entry, it is the hidden rule.
+        case "EACCES": return at === "stat" ? { fail: "invalid", message: THUMB_SENTENCE.shared } : { fail: "forbidden", message: THUMB_SENTENCE.hidden };
+        default: return { fail: "unavailable", message: THUMB_SENTENCE.unavailable };
+    }
+}
+
+/** Read `length` bytes from `position` into `dest` in `FILES_CHUNK` pieces; the count read (short at the end of file). */
+async function readInto(ch: FilesChannel, fd: number, dest: Uint8Array, position: number, length: number, within: <T>(p: Promise<T>) => Promise<T>): Promise<number> {
+    let got = 0;
+    while (got < length) {
+        const want = Math.min(FILES_CHUNK, length - got);
+        const n = await within(ch.read(fd, position + got, want, dest.subarray(got, got + want)));
+        if (n <= 0) break;
+        got += n;
+    }
+    return got;
+}
+
+/**
+ * The server for `files.thumbnail`.
+ * @param deps the channel opener and the drawing
+ * @returns `thumbnail`, which answers one request
+ */
+export function filesThumbServer(deps: FilesThumbDeps) {
+    // Requests past the drawing's queue plus the one in flight are refused before a channel opens, so at most that many
+    // file buffers (each up to THUMB_SOURCE_MAX) are held at once, however many tiles a grid asks for.
+    let admitted = 0;   // state: plumbing, requests between admission and answer
+    return {
+        /**
+         * A picture of one file.
+         * @param session the session's hash, as the worker resolved it
+         * @param path the file, session-relative (`agent/plot.png`, `attached/<handle>/photo.jpg`)
+         */
+        async thumbnail(session: unknown, path: unknown): Promise<FilesThumbAnswer> {
+            if (typeof session !== "string" || !session) return { fail: "unavailable", message: THUMB_SENTENCE.unavailable };
+            if (!isFilePath(path)) return { fail: "invalid", message: THUMB_SENTENCE.path };
+            if (admitted > THUMB_QUEUE_MAX) return { fail: "unavailable", message: THUMB_SENTENCE.busy };
+            admitted++;
+            try { return await one(session, path); } finally { admitted--; }
+        },
+    };
+
+    /** One admitted request: stat, header, body, drawing, with the channel closed on every path. */
+    async function one(session: string, path: string): Promise<FilesThumbAnswer> {
+        const ch = deps.open();
+        let fd: number | null = null;
+        // One deadline for every channel wait (stat, open, reads, close); the drawing has its own cap in thumb-host.
+        const deadline = Date.now() + (deps.readTimeoutMs ?? THUMB_READ_TIMEOUT_MS);
+        let timedOut = false;
+        const within = <T>(p: Promise<T>): Promise<T> => new Promise<T>((resolve, reject) => {
+            const t = setTimeout(() => { timedOut = true; reject(new ReadTimeout()); }, Math.max(0, deadline - Date.now()));
+            p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+        });
+        try {
+            ch.setSession(session);
+            // The stat decides before a byte is read: a directory, a hidden entry, a file past the byte bound.
+            let st: FileStat;
+            try { st = await within(ch.stat(path)); } catch (e) { if (e instanceof ReadTimeout) throw e; return readerRefusal((e as { code?: unknown })?.code, "stat"); }
+            if (st.kind !== "file") return { fail: "invalid", message: THUMB_SENTENCE.notAFile };
+            if (st.hidden) return { fail: "forbidden", message: THUMB_SENTENCE.hidden };
+            if (st.size > THUMB_SOURCE_MAX) return { fail: "invalid", message: tooLargeBytes(st.size) };
+            let size: number;
+            try { ({ fd, size } = await within(ch.open(path))); } catch (e) { if (e instanceof ReadTimeout) throw e; return readerRefusal((e as { code?: unknown })?.code, "open"); }
+            if (size > THUMB_SOURCE_MAX) return { fail: "invalid", message: tooLargeBytes(size) };
+            // The header: the format by magic bytes and the size it claims, holding at most THUMB_HEAD_BYTES.
+            const headLen = Math.min(size, THUMB_HEAD_BYTES);
+            const head = new Uint8Array(headLen);
+            const gotHead = await readInto(ch, fd, head, 0, headLen, within);
+            const first = head.subarray(0, gotHead);
+            const header: ImageHeader | null = imageHeader(first);
+            if (!header) {
+                const named = imageMime(first);
+                // One of the five formats whose header names no size is refused as such; anything else is not a raster here.
+                return named && /^image\/(png|jpeg|gif|webp|bmp)$/.test(named) ? { fail: "invalid", message: THUMB_SENTENCE.noSize } : { fail: "unsupported", message: THUMB_SENTENCE.noRaster };
+            }
+            if (header.width * header.height > THUMB_PIXELS_MAX) return { fail: "invalid", message: tooLargePixels(header.width * header.height) };
+            // The rest, into one buffer that is transferred to the worker.
+            const all = new Uint8Array(size);
+            all.set(first);
+            const rest = gotHead < size ? await readInto(ch, fd, all.subarray(gotHead), gotHead, size - gotHead, within) : 0;
+            // Transferred whole when the read filled it; a file that shrank under the read is cut to what was read.
+            const bytes = gotHead + rest === size ? all.buffer : all.buffer.slice(0, gotHead + rest);
+            // A JPEG whose EXIF turns it a quarter turn is decoded upright, so the box is fitted to the turned size.
+            const turned = header.orientation !== undefined && header.orientation >= 5;
+            const shown = turned ? { width: header.height, height: header.width } : { width: header.width, height: header.height };
+            const fit = thumbFit(shown.width, shown.height);
+            let drawn: ThumbDrawn;
+            try { drawn = await deps.draw({ bytes, ...fit }); } catch { return { fail: "failed", message: THUMB_SENTENCE.notDrawn }; }
+            if ("refused" in drawn) {
+                if (drawn.refused === "busy") return { fail: "unavailable", message: THUMB_SENTENCE.busy };
+                return { fail: "failed", message: drawn.refused === "timeout" ? THUMB_SENTENCE.tooLong : THUMB_SENTENCE.notDrawn };
+            }
+            // Checked again here, whatever the drawing said: the side, and the image's shape and bytes.
+            if (!isThumbImage(drawn.image) || !Number.isInteger(drawn.width) || !Number.isInteger(drawn.height)
+                || drawn.width < 1 || drawn.height < 1 || drawn.width > THUMB_SIDE || drawn.height > THUMB_SIDE) {
+                return { fail: "failed", message: THUMB_SENTENCE.notDrawn };
+            }
+            return { ok: {
+                image: drawn.image, width: drawn.width, height: drawn.height,
+                source: { width: shown.width, height: shown.height, format: header.format },
+                size, mtimeMs: st.mtimeMs,
+            } };
+        } catch {
+            return { fail: "unavailable", message: THUMB_SENTENCE.unavailable };
+        } finally {
+            // After a timeout the channel is not waited on again: disposing of it is the only clean-up.
+            if (fd !== null && !timedOut) { try { await within(ch.close(fd)); } catch { /* the channel is going anyway */ } }
+            ch.dispose();
+        }
+    }
+}

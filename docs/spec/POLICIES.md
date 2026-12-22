@@ -114,7 +114,9 @@ have ruled out by design, and a policy is exactly where a quiet mistake becomes 
 
 **The policy realm** (decided 2026-10-15). A policy is evaluated in a third realm of the dialect beside `page` and
 `worker` (`ReadonlyRealm` in `src/readonly-exec/policy.ts`): no `ml`, no `document`, only `c`. Two rules differ from a
-survey there:
+survey there. Three realms are built: `page`, `worker` and this one. Two more are PROPOSED, neither built: the artifact
+realm ([`ARTIFACTS.md`](ARTIFACTS.md)) and the view realm, modelled on this one
+([`PROVENANCE_TEMPLATES.md`](PROVENANCE_TEMPLATES.md), "The evaluator"):
 
 - **`c` is a facade that REFUSES an absent field.** In a survey an absent member reads as `undefined`, which is right for
   an existence guard. In a policy it is wrong in the dangerous direction: a typo'd `deny` (`c.arg[0]`) evaluates to no
@@ -186,7 +188,7 @@ card shows the call's resolved facts, not the script.
 
 ## A condition about the outside world is a pinned script
 
-(Ruled 2026-10-20: Shane's suggestion after the classifier refused a merge of parawanderer/cpython#4; lane 3's
+(Ruled 2026-10-20: Shane's suggestion after the classifier refused a merge of wanderdev0/cpython#4; lane 3's
 analysis; #853, #859.)
 
 A policy cannot ask whether CI is green or whether anyone has commented: it sees only the call's resolved facts and
@@ -413,8 +415,9 @@ On every call not yet started:
   carries the consumer's resolved facts, effects included; a descriptor without them is left to the person, never judged
   with `effects` read as `unknown`. Reading it as the top element is right for the built-in default, which allows no
   unknown, but a person's `allow` that never looks at `c.effects` would then answer a call whose effects were never
-  resolved, which is the case the universal default exists to send to a card. Today the consumers re-judged are `fetch`
-  and `sh`; the descriptor type makes `effects` required for both (lane 4's seam).
+  resolved, which is the case the universal default exists to send to a card. Today the consumers re-judged are `fetch`,
+  `sh`, and a `setting` of the ordinary class (a guarded setting's card is the person's alone; `rejudgePending`,
+  `src/sw/sw-consent.ts`); the descriptor type makes `effects` required for `fetch` and `sh` (lane 4's seam).
 - **A store not yet loaded means ASK, free tiers included** (lane 2, 2026-10-15). After a worker wake the saved policies
   are read asynchronously; until they are, every gated call asks, because an unloaded `deny` is an unenforced one and
   an unloaded `allow` costs only a card. The consumer's gate (`judgeCall`) carries this rule itself, so a consumer added
@@ -835,18 +838,26 @@ in the policy store, the four defaults as built-in rows, the layer rule and its 
 `policy.files` command, the view's rows (`src/sw/files-hide-view.ts`), and the `/files` reader in the offscreen document
 bound by the resolved list (`src/session/files-hide-rule.ts`), which Python's mount and `ml.fs` both read through. The
 second PR (window-ml-host #58 and this repository's half) binds a program the shell starts: every `spawn` goes through
-`spawnBound` (`src/sw/sw-spawn.ts`) and carries the list, below. NOT built: the model's proposal card, the offer when a
-root is added, and the four defaults in the view of a session with no `files` rule: as for every consumer, a default row
-appears once the consumer has a rule (a stated gap, closed before PR C merges, with the three tests that pin it). In the
-browser copy, which has no symlinks, `default:link-target` and `default:linked-template` hold nothing, and the
-linked-template refusal of a `show` is the host's to make. Three choices made in building it, on the red team's findings
-at #2088: the policy page's generic edit and remove refuse a `files` row (an `allow` saved over a `hide` held nothing,
-and one click removed a `hide` with no confirmation), so a hiding rule is removed only from a session's view, which
-confirms, and DevTools Settings' own form for these rows is PR C; a `hide` that matches a directory holds everything
-under it, as the offer's one row for a credential directory needs, while a `show` releases only what it matches; and
-`ml.current.policies` carries no `files` row. The reason given at #2088, that a hidden file reads as absent, does not
-hold: its NAME is listed ("What a hidden file shows", below). Whether the model may read its own hiding rules is decided
-with the masked-file design; until then the row stays out.
+`spawnBound` (`src/sw/sw-spawn.ts`) and carries the list, below. The third (PR C1) adds the model's proposal,
+`propose_files_rule` (`src/tools/propose-files-rule-tool.ts`, its check and card in `src/sw/files-rule-proposal.ts` and
+`src/sw/sw-files-proposal.ts`), the ask's cause line for a call naming a hidden path (`hidden-path`), the four defaults
+in every session's view whether or not a `files` rule is stored (they hold files with no rule written, unlike every
+other consumer's default row), and DevTools Settings' own form for these rows. NOT built: the offer when a root is
+added. In the browser copy, which has no symlinks, `default:link-target` and `default:linked-template` hold nothing.
+A linked group released whole or not at all is NOT built either: window-ml-host's main releases a template on a `show`
+(its PROTOCOL.md, `hideList`) even when a held name links to it; the ruled design is window-ml-host #63 (open), below,
+with files-host's worker-line PR. Until then `propose_files_rule` refuses, before any card, every `show` whose pattern's
+last segment can match a dotenv template (`.env.example`, `.env.sample`, `.env.template`, a glob such as `.env.*` or
+`.env.exampl?` included), whether or not a link points at it; a person's own `show` written on the policy page is not
+checked this way. Files-host's worker-line PR lifts that refusal once a host that reports `unappliedShows` is the
+minimum the extension accepts. Three choices made in building it, on the red
+team's findings at #2088: the policy page's generic edit and remove refuse a `files` row (an `allow` saved over a `hide`
+held nothing, and one click removed a `hide` with no confirmation), so the page draws its own row and form for them,
+and removing a `hide` there, as from a session's view, first names what would decide instead; a `hide` that matches a
+directory holds everything under it, as the offer's one row for a credential directory needs, while a `show` releases
+only what it matches; and `ml.current.policies` carries no `files` row. The reason given at #2088, that a hidden file
+reads as absent, does not hold: its NAME is listed ("What a hidden file shows", below). Whether the model may read its
+own hiding rules is decided with the masked-file design; until then the row stays out.
 
 **One list, two verbs, the policy store's.** A hiding rule is a `StoredPolicy` with consumer `files`, effect `hide` or
 `show`, and `source` a path or a glob. Scope `global`, or `run`, which is the session's and keyed by its hash, as for
@@ -864,11 +875,17 @@ lifetime rules (it survives a resume and is removed at archive) are the ones abo
 - **A pattern** is an absolute path inside a root, or a glob within the roots using `*`, `?` and `[…]` inside one path
   segment; `**` is refused, since on Linux every match is a mask the host builds by walking the tree. At most 512
   characters, and at most 256 entries a scope.
-- **A `show` that cannot be applied whole is refused with its reason, never half-applied.** In the
-  `ln -s .env.example .env` shape, `show .env.example` would leave `.env` listed as held while on Linux a read through
-  `.env` lands on the now-unmasked template (on macOS `.env` stays refused by its name, but the same bytes read under
-  the template's). So the entry is refused, naming `.env` as the link that resolves to it; `show .env` with it is the
-  entry that applies whole.
+- **A hub cannot add a rule whose source holds a masked-name marker** (SESSION_CONTRACT.md, `policy.files`; ruling
+  131): such a source matches no stored file, because `[REDACTED:X]` parses as a character class, so accepting it would
+  answer as if it worked.
+- **A `show` that cannot be applied whole is not applied, never half-applied** (window-ml-host #63, open; NOT built
+  until it and files-host's worker-line PR merge). In the `ln -s .env.example .env` shape, `show .env.example` alone
+  would leave `.env` listed as held while on Linux a read through `.env` lands on the now-unmasked template (on macOS
+  `.env` stays refused by its name, but the same bytes read under the template's). So the host refuses nothing: the
+  root-top names that reach one file are a group, released whole or not at all. A `show` that decided a member of a
+  group not released is not applied, the call still runs, and the host reports it as `unappliedShows: [{ id, link,
+  heldBy? }]`; the worker's line to the person names the rule and the link. `show .env` with it is the entry that
+  releases the group. Until then the model's proposal refuses every `show` that can reach a template (above).
 - **`mask <pattern>`, a third effect, is ruled and not built** (ruling 113, 2026-11-24; SECRET_HANDLES.md, "A masked
   file"). It lists the file, shows its keys with each value replaced, takes writes through the extension's own code
   and puts the real values back, and is read-only to a program not allowed for it. `default:dotenv` becomes a `mask`.
@@ -889,9 +906,17 @@ and `default:linked-template` (a template a held name resolves to). They are bui
 removed, only overridden.
 
 **Who writes and who proposes.** The main path is the MODEL'S PROPOSAL: a card that shows the exact entry and, for a
-`show`, the paths it would release at that moment (the host's `glob`, bounded). It offers "this session" (the default)
+`show`, the paths it would release at that moment (the host's `glob`, bounded). The card lists at most 50 paths and
+counts up to 1000 ("and N more"); a host walk that stopped early says so, and a host that did not answer says the files
+are not listed. For a `/files/...` pattern the list is the browser copy's files, read through the same matcher and name
+mask as the `/files` reader, until the sync slice gives the host the session's files. It offers "this session" (the default)
 and "always" (global). A session `show` that overrides a global `hide` names that entry, verbatim, before the paths, and
-offers no "always": a global `show` under a global `hide` is the person's own edit on the policy page. A glob releases
+offers no "always": a global `show` under a global `hide` is the person's own edit on the policy page. With 256 rules for
+every session already stored, the card offers no "always" and says why; a session already holding 256 is refused before
+any card. "Always" is the approval's `persist`; an answer that carries it on a card that offered none adds nothing.
+Only a person's answer adds a rule: an answer a policy gave adds nothing, and the tool then answers as for no approval.
+A scope that fills while the card is open refuses at the answer, and the model reads `Refused: your rules for every
+session already number 256.` (global) or `Refused: this session already holds 256 hiding rules.` (session). A glob releases
 what matches LATER too, and the card says so beside the paths it lists. Nothing changes until the person approves. A
 person may also write an entry directly, in DevTools Settings, from the file browser's right-click (ruling 24), or with
 "always" on a card that offers it; that is expected to be rare. A page, `change_setting` and `ml.settings` can neither
@@ -1037,6 +1062,74 @@ layers, not a store of its own.
   `ml.settings`. Whether the model may propose one on a card, as for `show`, is open (Open questions).
 - **Without a host** it is out of the first cut: the browser copies have no shared tree, and a session reads another's
   files only once a host is connected.
+
+## A call that sends the person's credential (2026-12-20)
+
+A call whose facts say the host will inject a credential (`ShFacts.credential.held`; for now, gh's GitHub token) ASKED
+on every call until this change. No allow policy and no free tier answered it ([`SHELL.md`](SHELL.md), the 2026-11-08
+ruling and its amendment). Three rulings change that, for a policy that says so in a way the call can check. All three
+are by Shane, in the coordinator's session, on 2026-12-20; nothing is built yet.
+
+- **An allow may answer a credentialed call, under three conditions.**
+  - The call is described.
+  - Every `api` resource it carries has a non-null `target` ([`PROGRAM_MANIFEST.md`](PROGRAM_MANIFEST.md),
+    "Resources").
+  - The allow's evaluation READ the `credential` fact (below).
+
+  Otherwise the call asks, as before. A deny or an ask policy decides as it does for any call.
+- **The gate is origin-blind.** A policy the person accepted is the person's, whoever drafted it. `person`, `card` and
+  `proposed` allows answer alike. Today none of the latter two can carry such an allow, though:
+  - `propose_policy` refuses consumer `sh` outright, and #2512 (the widening, an open issue) refuses an `sh` proposal
+    its lifter cannot lift. That lift grammar has no `credential` and no `api` atom.
+  - The `ml.sh` ask card saves no policy, and its "Always allow" for a program that reveals other processes writes
+    `shellRevealsAllow`, not a policy.
+  - The only card that writes an `origin: card` policy is the fetch card's, which is consumer `fetch`.
+
+  Adding those atoms and their card lines is a later slice.
+- **A credentialed read is free only through an allow that reads the credential, never through the built-in free
+  tier.** The token leaves on every read, and the free tier's bound knows nothing of credentials.
+
+**Reading the credential is what gives a policy an opinion.**
+- The evaluator counts a member read of `credential` on the call's ROOT facade, the way it tracks a read of a `null`
+  fact ("The policy realm"). An alias of `c` counts. `evalPolicy` returns `readCredential` beside its decision.
+- These do not count: `JSON.stringify(c)`, `Object.values(c)`, `Object.entries(c)`, a spread of `c`, and
+  `"credential" in c`. A miss there asks, never allows. Whether destructuring counts is measured, and a row records the
+  answer.
+- The check is dynamic. A policy that reads `c.credential` only on a branch it did not take has no opinion that time.
+- There is no source scan and no stored field. Every allow saved before this change never read the fact, so it keeps
+  asking with no migration.
+
+The reads case and the one scoped write look like this:
+
+```js
+// gh's reads, with the token
+(c) => c.credential.provider === "github" && c.program.path.endsWith("/gh") && c.effects.writes.length === 0
+
+// one write family on one owner's repositories
+(c) => c.credential.provider === "github" && c.effects.writes.every((r) =>
+    r.kind === "api" ? r.family === "pr.merge" && r.target.startsWith("wanderdev0/")
+    : r.kind === "net" ? true
+    : r.kind === "fs" && r.inRoot === true)
+```
+
+A `null` target is a null fact, so the second allow never fires on it. `r.target.startsWith` on `null` throws, which
+breaks the allow; a broken allow is no opinion. Either way the call asks.
+
+**Decided, not enforced: what the card and the policies page say.**
+- The card shows one Scope line per `api` resource, naming the target and the family and who enforces it: "merges a
+  pull request in wanderdev0/window-ml (decided by your policy, not enforced: the token sent reaches every repository
+  it can)".
+- The note comes from the credential provider's `scopeEnforced` (`false` for github), never from a manifest, so a
+  manifest cannot claim enforcement.
+- The policies page marks a policy whose source reads an `api` field with "Decided here, not enforced by the sandbox
+  or the credential". Its tip names what does bound the call: the proxy's hosts, and the sandbox's write roots.
+- The residuals are listed in [`PROGRAM_MANIFEST.md`](PROGRAM_MANIFEST.md), "Resources".
+
+**Upgrade.**
+- A policy saved by today's build that reads `c.effects.writes` with no `api` case meets an `api` element and holds
+  false. That is no opinion, so the call asks, never wider.
+- A newer host with an older extension: credentialed calls ask as today.
+- An older host with a newer extension: there is no `remotes` fact, so the cwd source is `null`.
 
 ## Open questions
 

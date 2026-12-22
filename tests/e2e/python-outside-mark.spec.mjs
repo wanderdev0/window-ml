@@ -7,7 +7,7 @@
 // on one interpreter) and is approved; the next two cells, inside-shaped, both ask. The first card says why and the
 // model is told once; the second asks with the same line and tells the model nothing more. Without the mark the third
 // cell runs inside, unasked, and its output carries the plant. Self-SKIPS without the fork core in dist/pyodide.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import http from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";

@@ -6,7 +6,7 @@
 // about.
 const { test } = require("node:test");
 const assert = require("node:assert");
-const { loadDomWorld, loadPageWorld } = require("./helpers");
+const { loadDomWorld, loadPageWorld, ownRepo } = require("./helpers");
 const { AnswerSet } = require("../src/pointers/answer-set.ts");
 const { PAGE_CONTEXT_HEAD } = require("../src/agent/output-clip.ts");
 
@@ -1278,10 +1278,10 @@ test("answer(selector) ≡ ml.queryAll(selector): the designated nodes are EXACT
 });
 
 test("autoApproveSelfSource: an uncredentialed read of the OWN repo source auto-approves; an issue / OFF gates", async () => {
-    // The repo is BUILD_INFO.repoUrl (parawanderer/window-ml). A raw committed file auto-approves when the flag
+    // The repo is BUILD_INFO.repoUrl (`ownRepo()`). A raw committed file auto-approves when the flag
     // is on; a user-prose endpoint (an issue) always gates; and the flag OFF gates even the source read.
-    const SELF = "https://raw.githubusercontent.com/parawanderer/window-ml/main/injected.ts";
-    const ISSUE = "https://api.github.com/repos/parawanderer/window-ml/issues/1";
+    const SELF = `https://raw.githubusercontent.com/${ownRepo()}/main/injected.ts`;
+    const ISSUE = `https://api.github.com/repos/${ownRepo()}/issues/1`;
     const gateCount = async (url, selfSource) => {
         const model = scriptedModel([toolCall("fetch_url", { url }, "c1"), reply("done")]);
         let gates = 0;
@@ -2317,8 +2317,8 @@ test("_rebuildToolset rebuilds every builtin a run can delegate to the page, enu
     const base = { model: "m", driverSees: false, visionModel: "vm", groundingModel: null, groundingRange: 1000, pierceClosed: false };
     for (const d of builtinTools()) {
         const names = ml._rebuildToolset({ ...base, toolNames: [d.name] }).map(t => t.name);
-        // propose_policy, propose_manifest, python_install, change_setting, task and read_pages (a worker chat's tool) are built in the worker alone (worker-tools.ts) and never offered by a page's run: the page has no factory for them.
-        assert.deepEqual(names, d.realm === "loop" || d.name === "propose_policy" || d.name === "propose_manifest" || d.name === "python_install" || d.name === "change_setting" || d.name === "task" || d.name === "read_pages" ? [] : [d.name], `${d.name} (realm ${d.realm})`);
+        // propose_policy, propose_manifest, propose_files_rule, python_install, change_setting, compile_view, task and read_pages (a worker chat's tool) are built in the worker alone (worker-tools.ts) and never offered by a page's run: the page has no factory for them.
+        assert.deepEqual(names, d.realm === "loop" || d.name === "propose_policy" || d.name === "propose_manifest" || d.name === "propose_files_rule" || d.name === "python_install" || d.name === "change_setting" || d.name === "compile_view" || d.name === "task" || d.name === "read_pages" ? [] : [d.name], `${d.name} (realm ${d.realm})`);
     }
     // A name the registry does not declare is the site's own tool: never conjured on the new page.
     assert.equal(isBuiltinTool("my_site_tool"), false);
@@ -4482,4 +4482,81 @@ test("ml.agent refuses a bad sampling as a bad argument naming the field, before
             (e) => e.name === "TypeError" && e.message.startsWith("ml.agent: sampling.minP must be a number in [0, 1]"));
         assert.ok(!w.runtimeCalls.some(c => c.type === "FETCH_LLM" || c.type === "START_RUN"), `host ${host ?? "worker"}: nothing sent`);
     }
+});
+
+// --- a re-adopted background run's follow-up that fails reaches the card, as a first turn's does ---
+
+test("a RESUME_RUN of a re-adopted run that is refused emits an error agent-result for that run, and rejects", async () => {
+    const world = loadPageWorld({ onRuntimeMessage: (m) => m.type === "RESUME_RUN" ? { error: "the run is gone" } : undefined });
+    const events = [];
+    world.fromInjected((e) => { if (e.data && e.data.__mlDebug) events.push(e.data.__mlDebug); });
+    world.asContent({ __mlSidebar: "ready" });
+    await new Promise(r => setTimeout(r, 0));
+    world.ml._adoptRun("adopted-run-1", { toolNames: [], model: "m" });
+    await assert.rejects(() => world.ml.agent("and then?", { resume: "adopted-run-1" }), /the run is gone/);
+    await new Promise(r => setTimeout(r, 0));
+    const res = events.find(e => e.kind === "agent-result" && e.id === "adopted-run-1");
+    assert.ok(res, "the card is told the turn ended");
+    assert.match(res.error, /the run is gone/);
+});
+
+// --- a worker-hosted turn's result, as the page closes it (finishDelegatedRun / failDelegatedRun) ---
+
+/** A page world whose worker answers START_RUN with `answer`, a hostile-free stand-in for a finished worker turn; `events` collects the debug events the page announced. */
+async function bgTurnWorld(answer, { probe = false } = {}) {
+    const world = loadPageWorld({ config: { pageApprovalAllowed: false }, onRuntimeMessage: (m) => (m.type === "START_RUN" ? answer(m, world) : undefined) });
+    const events = [];
+    world.fromInjected((e) => { if (e.data && e.data.__mlDebug) events.push(e.data.__mlDebug); });
+    world.asContent({ __mlSidebar: "ready" });
+    await new Promise(r => setTimeout(r, 0));
+    const tools = probe ? [world.ml.defineTool({ name: "probe", run: () => "ran" })] : [];
+    return { world, events, tools };
+}
+const bgDone = { summary: "done: [rows](@tool:a1b2c3)", steps: 2, transcript: [], tokenRenders: [{ id: "a1b2c3", tool: "python_exec", render: { type: "code", text: "print(1)" }, result: "1" }] };
+
+test("a worker-hosted turn's result reaches the caller without the loop-internal tokenRenders", async () => {
+    const { world, tools } = await bgTurnWorld(() => ({ data: structuredClone(bgDone) }));
+    const res = await world.ml.agent("x", { tools, vision: false });
+    assert.equal(res.summary, bgDone.summary, "positive control: the worker's result arrived");
+    assert.ok(!("tokenRenders" in res), `tokenRenders leaked to the caller: ${JSON.stringify(Object.keys(res))}`);
+});
+
+test("a worker-hosted turn that cites a step's token returns that step's structured data as `outputs`", async () => {
+    const { world, tools } = await bgTurnWorld(() => ({ data: structuredClone(bgDone) }));
+    const res = await world.ml.agent("x", { tools, vision: false });
+    assert.deepEqual(JSON.parse(JSON.stringify(res.outputs)), [{ id: "a1b2c3", tool: "python_exec", kind: "code", text: "print(1)" }]);
+});
+
+test("a worker-hosted turn announces an agent-result with the summary and step count to the card", async () => {
+    const { world, events, tools } = await bgTurnWorld(() => ({ data: structuredClone(bgDone) }));
+    const res = await world.ml.agent("x", { tools, vision: false });
+    await new Promise(r => setTimeout(r, 0));
+    const ev = events.find(e => e.kind === "agent-result" && e.id === res.hash);
+    assert.ok(ev, `no agent-result for ${res.hash}: ${JSON.stringify(events.map(e => e.kind))}`);
+    assert.equal(ev.summary, bgDone.summary);
+    assert.equal(ev.steps, 2);
+    assert.equal(ev.cancelled, false);
+});
+
+test("once a worker-hosted turn finishes, the page no longer holds the run: a late delegated tool call finds no run", async () => {
+    let during;
+    const { world, tools } = await bgTurnWorld(async (m, w) => {
+        during = await w.fireRuntimeMessage({ type: "RUN_TOOL_IN_PAGE", payload: { runId: m.payload.runId, name: "probe", args: {} } });
+        return { data: structuredClone(bgDone) };
+    }, { probe: true });
+    const res = await world.ml.agent("x", { tools, vision: false });
+    assert.ok(!JSON.stringify(during).includes("noRun"), `positive control: the run was live during its turn: ${JSON.stringify(during)}`);
+    const after = JSON.parse(JSON.stringify(await world.fireRuntimeMessage({ type: "RUN_TOOL_IN_PAGE", payload: { runId: res.hash, name: "probe", args: {} } })));
+    assert.equal(after.noRun, true, `the page record outlived the turn: ${JSON.stringify(after)}`);
+});
+
+test("a caller's abort during a worker-hosted turn resolves as a clean cancel, and the card is told it was cancelled", async () => {
+    const ac = new AbortController();
+    const { world, events, tools } = await bgTurnWorld(() => { ac.abort(); return { error: "aborted" }; });
+    const res = await world.ml.agent("x", { tools, vision: false, signal: ac.signal });
+    assert.equal(res.cancelled, true);
+    assert.equal(res.summary, "Cancelled by the caller.");
+    await new Promise(r => setTimeout(r, 0));
+    const ev = events.find(e => e.kind === "agent-result" && e.id === res.hash);
+    assert.ok(ev && ev.cancelled === true && ev.summary === "Cancelled by the caller." && !ev.error, `the card was told: ${JSON.stringify(ev)}`);
 });

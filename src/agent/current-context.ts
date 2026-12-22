@@ -163,6 +163,11 @@ export interface CurrentSnapshot {
      *  ```
      */
     tasks?: TableLike;
+    /** The folders your tools see, read at this exec's start, one row each: `path`, `kind` (`attachments`, `files`,
+     *  `memory`), `exec` and `python` (`r`, `rw`, or null where that tool does not see it), `lifetime`, and `size` and
+     *  `used` in bytes, exact or null (on `/files/agent`: the quota and this session's files). `ml.fs.statfs` reads the
+     *  space left live. Absent unless the script names it. */
+    mounts?: TableLike;
 }
 
 /** The runtime a run executes in, as it describes itself to its clients: what kind it is, and what it can do. */
@@ -188,8 +193,8 @@ export type ExecWhere = "page" | "isolated" | "refused";
 export interface CurrentEnv {
     /** The page the run's tab holds now. `approved`: whether the person allowed this site to use window.ml (site
      *  access, in Settings). Not `ml.config().pageApprovalAllowed`, which is whether the page may answer approval
-     *  prompts itself. */
-    page: { url: string; approved: boolean };
+     *  prompts itself. `null` when the run has no tab. */
+    page: { url: string; approved: boolean } | null;
     /** What the browser offers for running a script in a world of its own: user scripts (the person allowed them for the
      *  extension) and Debugger-based actions (on in Settings, with the debugger permission). Neither means an exec that
      *  needs isolation is refused. */
@@ -197,7 +202,7 @@ export interface CurrentEnv {
     /** Where an approved `exec` (one that is not read-only, e.g. it clicks) without `world` would run now. It goes by what the script
      *  READS, not by whether it changes the page: one that clicks AND reads `ml.current` is `readsCurrent`.
      *  `readsNeither` reads neither `ml.current` nor a pointer. A read-only survey is none of these: it is read in
-     *  place, without the page's world. */
+     *  place, without the page's world. With no tab (`page` null), each is `refused`; a read-only survey still runs, in the worker. */
     exec: { readsNeither: ExecWhere; readsCurrent: ExecWhere; readsPointer: ExecWhere };
     /** Whether a read-only `exec` (a survey that changes nothing) runs without asking the person. */
     readonlyAutoApprove: boolean;
@@ -235,15 +240,22 @@ export function logText(records: readonly CurrentLogRecord[]): string {
     ].join(" ")).join("\n");
 }
 
-/** Execution-log records as the model reads them in `ml.current.log`, oldest first: never `key`, `tab` or `origin`. Also
- *  what the state inspector shows for `run.log`, so the panel draws the model's view, not a fuller one. */
+/** Detail keys the model's view of a record leaves out, by `subsystem/kind`; the raw record (the Execution log panel, the
+ *  export) keeps them. A stored task ask's `end` is its `taskEnd`, which reaches the card and the export only
+ *  (docs/spec/ASYNC_CALLS.md, "The contract"). */
+const MODEL_WITHHELD: ReadonlyMap<string, readonly string[]> = new Map([["consent/task-ask", ["end", "ask"]]]);   // state: fixed
+
+/** Execution-log records as the model reads them in `ml.current.log`, oldest first: never `key`, `tab` or `origin`, nor a
+ *  detail key {@link MODEL_WITHHELD} names. Also what the state inspector shows for `run.log`, so the panel draws the
+ *  model's view, not a fuller one. */
 export function currentLogRecords(log: readonly RunLogEvent[]): CurrentLogRecord[] {
     // NEVER MODEL-FACING (docs/spec/CELL_FACTS.md, rule 1): a cell's recorded facts are for the person and the export.
     // The one place every model-facing view of the log passes (`ml.current.log`, its `.text`, the state inspector).
-    return log.filter((e) => !isCellFactsRecord(e)).map((e): CurrentLogRecord => ({
-        ts: e.t, level: e.level ?? "info", subsystem: e.subsystem, kind: e.kind, reason: e.reason ?? null,
-        detail: e.detail && typeof e.detail === "object" ? structuredClone(e.detail) as Record<string, unknown> : null,
-    })).sort((a, b) => a.ts - b.ts);
+    return log.filter((e) => !isCellFactsRecord(e)).map((e): CurrentLogRecord => {
+        const detail = e.detail && typeof e.detail === "object" ? structuredClone(e.detail) as Record<string, unknown> : null;
+        for (const k of (detail && MODEL_WITHHELD.get(`${e.subsystem}/${e.kind}`)) || []) delete detail![k];
+        return { ts: e.t, level: e.level ?? "info", subsystem: e.subsystem, kind: e.kind, reason: e.reason ?? null, detail };
+    }).sort((a, b) => a.ts - b.ts);
 }
 
 /** Assemble a snapshot. `recorded` may be shorter than `messages` (a host appended outside the loop's pushes), and

@@ -20,7 +20,7 @@
 // residency, memory parts, load estimates, ceilings, box identity and the byte formatting everything else uses.
 import type { Wire,
     LoadEstimate as WireLoadEstimate, MemoryBreakdown as WireMemoryBreakdown,
-    ModelPlacement, ProcessModelResponse } from "./events-wire";
+    HostMemory as WireHostMemory, ModelPlacement, ProcessModelResponse } from "./events-wire";
 import { Capacity, DeviceCapacity } from "./resource-capacity";
 import { RunnerActivity, Roofline, ExpectedDecode } from "./resource-decode";
 
@@ -111,6 +111,55 @@ export interface MemoryBreakdown {
     other: number;
 }
 
+/** What a model holds in HOST memory, grouped by what the kernel can do with it (patched Ollama `4bd463a6`;
+ *  docs/spec/RESOURCE_PANEL.md §2.5). The same bytes as `memoryHost`, regrouped: `mapped + pinned + allocated`
+ *  equals its total. Its PRESENCE is the version test: with it, `memoryHost` means everything on the host;
+ *  without it, the spill only. */
+export interface HostMemory {
+    /** File-backed views of the model file. Only the touched pages are in RAM, and those count as AVAILABLE
+     *  (page cache), so this is outside the host's "used" and never part of the model's band. */
+    mapped: number;
+    /** Page-locked staging buffers (CUDA_Host, shmem-backed). Always in RAM, inside "used". */
+    pinned: number;
+    /** Ordinary anonymous buffers: inside "used" unless swapped. */
+    allocated: number;
+    /** Sampled at most every 2 s; ABSENT off Linux or where `/proc` cannot be read, which is "not reported",
+     *  never zero. */
+    resident?: HostResidency;
+}
+
+/** The runner PROCESS's memory as the kernel counts it. Only `mapped` is the model's own (how much of
+ *  `HostMemory.mapped` is in RAM now); `anon`, `shmem` and `swap` are whole-process counters that include the
+ *  engine heap and the CUDA runtime, so none of them is a figure about the model. Each is `optional` on the
+ *  wire, so an absent one is "not reported". */
+export interface HostResidency {
+    mapped?: number;
+    anon?: number;
+    shmem?: number;
+    swap?: number;
+}
+
+/** Parse a row's `host_memory`, or null when it is absent or unusable. The three groups are `optional` on the
+ *  wire, written whenever the server has them (zero included), so one missing means the row cannot say what the
+ *  model holds in "used"; that row is read as an old server's, whose rule needs nothing from this field. */
+export function hostMemoryFrom(raw: unknown): HostMemory | null {
+    if (!raw || typeof raw !== "object") return null;
+    const h = raw as Wire<WireHostMemory>;
+    const num = (v: unknown): number | undefined => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
+    const mapped = num(h.mapped), pinned = num(h.pinned), allocated = num(h.allocated);
+    if (mapped === undefined || pinned === undefined || allocated === undefined) return null;
+    const r = h.resident && typeof h.resident === "object" ? h.resident : null;
+    const resident: HostResidency = {};
+    if (r) for (const k of ["mapped", "anon", "shmem", "swap"] as const) { const v = num(r[k]); if (v !== undefined) resident[k] = v; }
+    return { mapped, pinned, allocated, ...(r ? { resident } : {}) };
+}
+
+/** The bytes a model holds inside the host's "used" (total − `MemAvailable`) on a DISCRETE box: `pinned +
+ *  allocated` when the row carries `host_memory` (§3.5), else the old rule, `size - size_vram`, which is all an
+ *  old server's row supports. `mapped` is never in it: those pages are reclaimable cache. */
+export const hostHeldBytes = (m: ModelResidency): number =>
+    m.hostMemory ? m.hostMemory.pinned + m.hostMemory.allocated : m.ramBytes;
+
 export interface ModelResidency {
     model: string;
     /** Total across all devices. */
@@ -133,11 +182,15 @@ export interface ModelResidency {
      *  memory, and including it would break the sum. Against `memory.weights` it says what the load cost
      *  over the file; they are close and never equal, in either direction. */
     weightsOnDisk?: number;
-    /** What did NOT fit on a GPU, in the same shape. Present only on a SPILL — which is otherwise silent,
-     *  since the model loads, answers correctly and is merely slow. `size_total > size_vram` already says
-     *  how MUCH went to host memory; this says WHAT went, and 2 GB of spilled weights is a different problem
-     *  from 2 GB of spilled cache. */
+    /** What the model holds in host memory, in the same shape. Its MEANING depends on the server (§2.5): beside
+     *  `hostMemory` (a new server) it is everything on the host, on every load, and is NOT `size - size_vram`;
+     *  without it (an old server) it is the SPILL only, absent on a full offload, and its total is
+     *  `size - size_vram`. Either way it says WHAT is there: 2 GB of weights is a different problem from 2 GB
+     *  of cache. */
     memoryHost?: MemoryBreakdown;
+    /** The same host bytes by what the kernel can reclaim — see {@link HostMemory}. Present only on a new
+     *  server, and the one field that says which meaning `memoryHost` has. */
+    hostMemory?: HostMemory;
     /** WHICH LAYERS WENT WHERE, when the server was started with `OLLAMA_LAYER_PLACEMENT=1`. Absent by
      *  default, exactly like `gpus[].memory` — the engine states the assignment only at a verbosity that also
      *  emits about a line per tensor, so it is opt-in. Treat missing as "not reported" and draw without it. */
@@ -468,11 +521,13 @@ export function residencyFrom(raw: unknown): ModelResidency {
                 if (one) per[String(g.gpu_id ?? "")] = one;
             }
             const host = memorySplit(m.memory_host, 0);
+            const hm = hostMemoryFrom(m.host_memory);
             return {
                 ...(whole ? { memory: whole } : {}),
                 ...(Object.keys(per).length ? { perDeviceMemory: per } : {}),
                 ...(typeof m.weights_on_disk === "number" ? { weightsOnDisk: m.weights_on_disk } : {}),
                 ...(host ? { memoryHost: host } : {}),
+                ...(hm ? { hostMemory: hm } : {}),
                 ...((() => { const pl = placementFrom(m.placement); return pl ? { placement: pl } : {}; })()),
             };
         })(),

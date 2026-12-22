@@ -254,6 +254,9 @@ to re-run the step, and never degrades to the preview. `onEvict` is where the ca
 - **Budget.** `valueStoreBudgetMB` (DevTools Settings → Output pointers, default 1024), capped at half of
   `navigator.storage.estimate().quota`. Each eviction is `{ subsystem: "value-store", kind: "evict", reason, key, bytes,
   detail.source }`; a body the whole budget cannot hold is `kind: "refuse"`, and the fetch still answers with its preview.
+- **Code reads a pointer's value faked** (ruling 133; docs/spec/SECRET_HANDLES.md, "What the worker serves to code is
+  faked"): `derefWhole` fakes every read before any pipe runs, so a `dereference` or a pipe from code runs over the
+  session's fakes. The model's own dereference tool passes no mask and reads as before.
 
 Nothing READS a stored value yet: `python_exec` opening one is slice 5. Until then the one reader is the worker's TEST-ONLY
 `globalThis.__mlValues` (`rows()`, `read(key)`, reachable only through `serviceWorker.evaluate`), which
@@ -298,6 +301,11 @@ call; in a survey the worker reads the value store itself), and `DerefText` hand
   only a pipe the script spells out. The read-only dialect has no `.pipe()` or `.schema()` on a value (it reads one as
   a string): a survey re-pipes through `ml.dereference`. `tests/isolated-pointer.test.mjs` holds the four paths to the
   same values and errors.
+
+**Proposed, not built: views a template draws from a pointer** ([`PROVENANCE_TEMPLATES.md`](../spec/PROVENANCE_TEMPLATES.md),
+2026-12-02). The model compiles a template, a strict subset of TSX, against a pointer, the worker checks it against
+the value, and an answer embeds the view by id; every value drawn is copied by the worker and marked as data. It reuses
+the pointer, its claim rules and the `schema` stage's shape notation, not the rest of the pipe dialect.
 
 ## Traps
 

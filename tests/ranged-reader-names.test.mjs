@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { RangedReader } from "../src/session/ranged-reader.ts";
 import { AgentFiles } from "../src/session/agent-files.ts";
+import { snapshotOf } from "./hide-snapshot.mjs";
 
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 const T = { timeout: 5000 };
@@ -34,7 +35,7 @@ function setup(over = {}) {
             return source.forms;
         },
     };
-    const reader = new RangedReader({ source, now: () => 123, onLost: () => {}, agent });
+    const reader = new RangedReader({ source, now: () => 123, onLost: () => {}, agent, hiddenAt: snapshotOf(() => false) });
     const ch = reader.openChannel("files");
     ch.setSession("s1");
     return { agent, reader, ch, source, forms, stats };
@@ -120,6 +121,27 @@ test("a folder sorts by its shown names, not the stored ones", T, async () => {
 
 // --- resolution (rule 3) ---
 
+test("UPGRADE: a name main showed differently lists by the branch's shown name; main's shown name no longer opens it, the stored name and the new one do", T, async () => {
+    // The two kinds of name whose shown form changed with the one scan (FILE_ATTACHMENTS.md, "Names under /files", rule
+    // 1): main showed a token's body after a form that took its "gh", and main named a form apart from the token whose
+    // body it is glued into. A resumed session's transcript holds main's shown name; the panel shows the stored one.
+    const body = "a1B2".repeat(9);
+    const cases = [
+        { stored: `Secret-77ghp_${body}.txt`, form: f("Secret-77gh", "[REDACTED:GH_PW]"), main: `[REDACTED:GH_PW]p_${body}.txt`, now: "[REDACTED:GH_PW][a GitHub token].txt" },
+        { stored: `ghp_${body}efghijkl.txt`, form: f("efghijkl", "[REDACTED:B]"), main: "[a GitHub token][REDACTED:B].txt", now: "[a GitHub token].txt" },
+    ];
+    for (const c of cases) {
+        const { ch, forms } = setup();
+        await put(ch, `agent/${c.stored}`, "hello");
+        forms.push(c.form);
+        const page = await ch.opendir("agent", { limit: 10 });
+        assert.deepEqual(page.entries.map((e) => e.name), [c.now]);
+        await refused(ch.stat(`agent/${c.main}`), "ENOENT");
+        assert.equal(await slurp(ch, `agent/${c.now}`), "hello");
+        assert.equal(await slurp(ch, `agent/${c.stored}`), "hello");
+    }
+});
+
 test("open and stat by the shown name reach the file, and the raw name works too", T, async () => {
     const { ch, forms } = setup();
     await put(ch, `agent/${SECRET}.txt`, `body ${SECRET} end`);
@@ -142,7 +164,7 @@ test("a folder under a secret name resolves by its shown name for the path below
 test("the exact match wins: a file literally named as a shown name opens, not the one that shows as it", T, async () => {
     const { ch, agent, forms } = setup();
     // Seeded in the store: a create under this literal name is refused (rule 8), so this is a file from before.
-    await agent.commit("s1", [{ op: "put", path: K, data: new Blob(["literal"]) }, { op: "put", path: S1, data: new Blob(["masked-one"]) }]);
+    await agent.commit("s1", [{ op: "put", path: K, data: new Blob(["literal"]) }, { op: "put", path: S1, data: new Blob(["masked-one"]) }], { hidden: () => false });
     forms.push(f(S1));
     assert.deepEqual(await names(ch, "agent"), [K, K]);
     assert.equal(await slurp(ch, `agent/${K}`), "literal");
@@ -295,9 +317,47 @@ for (const [label, last, form] of [
     });
 }
 
+// The markers are STATIC: a put is reserved whether or not that secret is set, so a refusal never says which are set
+// (ruling 131). No form is configured in any of these.
+for (const marker of ["[server]", "[price service]", "[API key]", "[model filter]", "([model filter])"]) {
+    test(`with no secret configured, a create, a mkdir and a rename to a new name holding ${marker} are EACCES reserved`, T, async () => {
+        const { ch, forms } = setup();
+        assert.equal(forms.length, 0);
+        await put(ch, "agent/src", "1");
+        const t = await ch.begin();
+        for (const p of [ch.openWrite(`agent/x${marker}y`, "w", t), ch.mkdir(`agent/d${marker}`, t), ch.rename("agent/src", `agent/r${marker}`, t)]) {
+            const err = await refused(p, "EACCES");
+            assert.match(err.message, /is reserved: it holds a marker a masked name is shown with$/);
+        }
+    });
+}
+
+test("UPGRADE: a file named with [server] while no server was set, under the old per-configuration list, still lists, reads, writes, renames away and unlinks", T, async () => {
+    const { ch, agent } = setup();
+    // What the old code let a cell make: with no server configured `[server]` was free, so the store holds it.
+    await agent.commit("s1", [{ op: "put", path: "note[server].txt", data: new Blob(["old"]) }], { hidden: () => false });
+    assert.deepEqual(await names(ch, "agent"), ["note[server].txt"]);
+    assert.equal(await slurp(ch, "agent/note[server].txt"), "old");
+    // A write names a file that is there, so it is not a create and is not reserved: it replaces the bytes.
+    await put(ch, "agent/note[server].txt", "new");
+    assert.equal(await slurp(ch, "agent/note[server].txt"), "new");
+    let t = await ch.begin();
+    await ch.rename("agent/note[server].txt", "agent/note.txt", t);
+    await ch.commitTx(t);
+    assert.deepEqual(await names(ch, "agent"), ["note.txt"]);
+    // Renamed back it would be a new name holding the marker: refused.
+    t = await ch.begin();
+    await refused(ch.rename("agent/note.txt", "agent/note[server].txt", t), "EACCES");
+    await agent.commit("s1", [{ op: "put", path: "gone[server].txt", data: new Blob(["x"]) }], { hidden: () => false });
+    t = await ch.begin();
+    await ch.unlink("agent/gone[server].txt", t);
+    await ch.commitTx(t);
+    assert.deepEqual(await names(ch, "agent"), ["note.txt"]);
+});
+
 test("a file that already exists under that literal name opens for write", T, async () => {
     const { ch, agent } = setup();
-    await agent.commit("s1", [{ op: "put", path: "old[REDACTED:X]", data: new Blob(["1"]) }]);
+    await agent.commit("s1", [{ op: "put", path: "old[REDACTED:X]", data: new Blob(["1"]) }], { hidden: () => false });
     await put(ch, "agent/old[REDACTED:X]", "second");
     assert.equal(await slurp(ch, "agent/old[REDACTED:X]"), "second");
 });
@@ -322,8 +382,9 @@ test("opendir with detail: a hidden entry carries hiddenBy and unhide from hidde
     const bytes = enc("abc");
     const { source, agent } = setup({ attached: [row("h1", ".env", "k1", bytes), row("h2", "ok.txt", "k2", bytes)], data: { k1: bytes, k2: bytes } });
     const asked = [];
-    const reader = new RangedReader({ source, agent, now: () => 1,
-        hidden: (_s, p) => p.endsWith(".env"),
+    const hidden = (_s, p) => p.endsWith(".env");
+    const reader = new RangedReader({ source, agent, now: () => 1, hiddenAt: snapshotOf(hidden),
+        hidden,
         hiddenWhy: async (_s, p) => { asked.push(p); return { by: "default:dotenv", unhide: "show" }; } });
     const ch = reader.openChannel("files");
     ch.setSession("s1");
@@ -347,7 +408,7 @@ test("opendir with detail: a hiddenWhy that rejects, or is absent, leaves both f
     const bytes = enc("abc");
     const { source, agent } = setup({ attached: [row("h1", ".env", "k1", bytes)], data: { k1: bytes } });
     for (const hiddenWhy of [async () => { throw new Error("worker gone"); }, undefined]) {
-        const ch = new RangedReader({ source, agent, now: () => 1, hidden: () => true, ...(hiddenWhy ? { hiddenWhy } : {}) }).openChannel("files");
+        const ch = new RangedReader({ source, agent, now: () => 1, hidden: () => true, hiddenAt: snapshotOf(() => true), ...(hiddenWhy ? { hiddenWhy } : {}) }).openChannel("files");
         ch.setSession("s1");
         const [e] = (await ch.opendir("attached/h1", { limit: 10, detail: true })).entries;
         assert.equal(e.hidden, true);

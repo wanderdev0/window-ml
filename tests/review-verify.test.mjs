@@ -56,7 +56,7 @@ function honestGeometry(g, state) {
 }
 
 /** tests/worker-verify.test.mjs's `run`, with a second tab in the window (`OTHER`) and fresh tab objects per run. */
-async function run({ calls, page = () => undefined, model = "vlm-driver", cfg = {}, builtBy = "worker", reader = "It changed.", geometry = honestGeometry, builderUrl = SITE0.url } = {}) {
+async function run({ calls, page = () => undefined, model = "vlm-driver", cfg = {}, builtBy = "worker", reader = "It changed.", geometry = honestGeometry, builderUrl = SITE0.url, local } = {}) {
     // A page-built run's tab shows its builder's page until the test moves it (`page`'s fourth argument).
     const SITE = { ...SITE0, ...(builtBy === "page" ? { url: builderUrl } : {}) }, OTHER = { ...OTHER0 };
     const driverBodies = [], subs = [];
@@ -64,7 +64,7 @@ async function run({ calls, page = () => undefined, model = "vlm-driver", cfg = 
     let n = 0;
     const state = {};
     bg = loadBackground({
-        config: config({ model, ...cfg }), openTabs: [SITE, OTHER],
+        config: config({ model, ...cfg }), openTabs: [SITE, OTHER], ...(local ? { local } : {}),
         onCaptureTab: async () => SHOT,
         onDebuggerCommand: (m) => (m === "Page.captureScreenshot" ? { data: SHOT.split(",")[1] } : undefined),
         onFetch: async (call) => {
@@ -154,7 +154,13 @@ const ENVELOPE = {
     verifyRequest: "plumbing",  // checkVerifyRequest
     textValue: "plumbing",      // read only off an envelope the worker made itself (sw-run-host.ts workerEnvelopes); a page's is ignored
     textChars: "plumbing",      // beside textValue, the same gate; it only sizes the cut line the loop writes
+    textKind: "plumbing",       // beside textValue, the same gate; the loop reads it only with the stored whole it describes, to type the pointer
+    viewCopy: "person",         // beside textKind, the same gate; the loop puts it on the step for a view embed's draw, scrubbed, never in the result
+    viewCopyChars: "person",    // beside textKind, the same gate; a length only, for the embed's too-large line
     redactions: "plumbing",     // where a scrub inside the tool cut; the textValue gate (workerEnvelopes), so a page's is dropped
+    scrubbed: "plumbing",       // what a pipe's mask took (counts, key, markers shown): the textValue gate (workerEnvelopes), so a page's is dropped; it feeds the record and the count line
+    cite: "plumbing",           // mint and name the step's pointer (a running task's tail); the textValue gate (workerEnvelopes), and the loop honours it only for a worker builtin
+    edits: "person",            // the person's diff rows of a cell's edits, on the stored step (sidebar row, exports); the textValue gate (workerEnvelopes), so a page's is dropped; never the model
 };
 
 test("every PageToolEnvelope field has a known destination in a worker-built run (a new field must be classified here)", () => {
@@ -408,3 +414,27 @@ test("a page-built run handed to the worker mid-call: the answer that arrives af
     assert.ok((await capLog(w)).filter((e) => e.reason === "result").length >= 2);
 });
 
+// --- the destination's pageInfo a navigate folds into its result, clipped by the worker (sw-run-host.ts `takeInfo`) ---
+
+const REGISTERED = "#$%&*()!~@^#$%&*()!~";
+/** Whether any character of {@link REGISTERED} (none of them in filler, a marker or a note) is in `text`. */
+const leaksRegistered = (text) => [...String(text)].some((c) => "#$%&*()!~@^".includes(c));
+
+test("a navigate's destination pageInfo leaves no fragment of a registered value its clip would split", T, async () => {
+    const head = "URL: https://site.example/x\n";
+    for (const d of [1, 10, REGISTERED.length - 1]) {
+        // The value starts `d` characters before the clip at UI_OUT_CAP (12,000).
+        const long = `${head}${"a".repeat(12000 - head.length - d)}${REGISTERED}${"b".repeat(60)}`;
+        const w = await run({ calls: [{ name: "navigate", args: { url: "/x" } }], local: { ml_secret_registry: [{ name: "REG", value: REGISTERED }] },
+            page: (p, _n, bg) => {
+                setTimeout(() => {
+                    bg.commit(SITE0.id, { documentId: "doc-B", url: "https://site.example/x" });
+                    setTimeout(() => void bg.send({ type: "RUN_READOPTED", payload: { runId: p.runId, pageInfo: long } }, { tab: { id: SITE0.id, url: "https://site.example/x" }, url: "https://site.example/x", frameId: 0, documentId: "doc-B" }), 10);
+                }, 10);
+                return { result: "Navigating to /x." };
+            } });
+        const read = w.toolMessages()[0] ?? "";
+        assert.match(read, /You are now on the new page:\nURL: https:\/\/site\.example\/x\naaa/, `d=${d}: control: the destination's pageInfo reached the model`);
+        assert.ok(!leaksRegistered(read), `d=${d}: no fragment: ${JSON.stringify(read.slice(-200))}`);
+    }
+});

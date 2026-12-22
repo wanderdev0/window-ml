@@ -7,7 +7,7 @@
 // unsolicited message is `done`, which the host always sends after the `start` answer of the same call.
 
 /** The name the host registers its native-messaging manifest under (window-ml-host's `install.rs`). */
-export const HOST_NAME = "com.parawanderer.window_ml_host";
+export const HOST_NAME = "dev.wander.window_ml_host";
 
 /** The protocol version this client speaks. A host answering another in `hello` is not used. */
 export const HOST_PROTOCOL = 1;
@@ -54,6 +54,11 @@ export interface HostHello {
      *  `FolderGone` (FILE_ATTACHMENTS.md H16, "One folder per session"): true on a native connection, false over the hub.
      *  Absent from an older host. Only `true` counts (session-folder.ts `hostMakesSessionFolders`). */
     sessionFolders?: boolean;
+    /** Whether the host keeps its record of hidden files across restarts (host 0.13.1, window-ml-host `src/held.rs`):
+     *  `{ kept: true }`, or `{ kept: false, why }` where `why` is `"unreadable"`, `"corrupt"`, `"newer"` or `null` (no
+     *  state folder). Absent from an older host. Settings words it (`heldNotice`, held-notice.ts); nothing the model
+     *  reads carries it. */
+    held?: { kept: boolean; why?: "unreadable" | "corrupt" | "newer" | null };
 }
 
 /** Whether this host binds a spawn by its `hideList`: `hello.hideList` is exactly `true`. */
@@ -347,7 +352,8 @@ export type HostErrorCode = "BadRequest" | "NotConfigured" | "BadRoot" | "Progra
     | "SecretUnavailable" | "Unsupported" | "UnknownId" | "UnknownPtr" | "SandboxFailed" | "SpawnFailed" | "Busy" | "Failed"
     | "TooLarge" | "Disconnected" | "Refused" | "NoParent" | "OutsideRoots" | "IsSymlink" | "IsDirectory" | "Protected" | "Exists"
     | "MountRefused" | "UnknownMount" | "MountReplaced" | "ChangedSinceJudged" | "EROFS" | "EFBIG" | "InAttached"
-    | "HardLinked" | "NotADirectory" | "NotFound" | "EXDEV" | "FolderGone";
+    | "HardLinked" | "NotADirectory" | "NotFound" | "EXDEV" | "FolderGone"
+    | "FolderTaken" | "NameRewritten";
 
 /** A call the host answered with an error, or the port closing under it (`Disconnected`). `detail` holds what the
  *  error carries beside its code and message: `EFBIG`'s `size` and `cap`. */
@@ -355,11 +361,16 @@ export class HostError extends Error {
     constructor(readonly code: HostErrorCode | string, message: string, readonly detail: Record<string, unknown> = {}) { super(message); }
 }
 
-/** What carries one JSON object each way. `onClose` fires once, when the other end has gone. */
+/**
+ * What carries one JSON object each way. `onClose` fires once, when the other end has gone. `close` ends the port from
+ * this side: for a native port the host's stdin closes and the process exits (until then it stays running, and an open
+ * native port keeps the worker alive). Never called for a port whose other end already went.
+ */
 export interface HostPort {
     send(msg: unknown): void;
     onMessage(cb: (msg: unknown) => void): void;
     onClose(cb: (why: string) => void): void;
+    close(): void;
 }
 
 /**
@@ -376,7 +387,7 @@ export class HostClient {
 
     constructor(private readonly port: HostPort) {
         port.onMessage((m) => this.receive(m));
-        port.onClose((why) => this.close(why));
+        port.onClose((why) => this.end(why, false));
     }
 
     /** Whether the port has closed: a closed client answers every call with `Disconnected`. */
@@ -404,13 +415,25 @@ export class HostClient {
     }
 
     /**
-     * Fail everything waiting, and every later call: the port is gone (the host exited, Chrome closed it, or the worker is
-     * going away). Idempotent.
-     * @param why what the port reported
+     * Close the port from this side and fail everything waiting, and every later call. The port is closed too, so the
+     * host's process ends: a client dropped without it would leave the host running for as long as the worker lives.
+     * Idempotent, and a no-op on a port whose other end already went.
+     * @param why why this side is closing it
      */
     close(why: string): void {
+        this.end(why, true);
+    }
+
+    /**
+     * Fail everything waiting, and every later call: the port is gone, closed by this side (`ours`, which also closes the
+     * port) or by the other end (the host exited, Chrome closed it, or the worker is going away). Once only.
+     * @param why why it closed
+     * @param ours whether this side is closing it
+     */
+    private end(why: string, ours: boolean): void {
         if (this.closed) return;
         this.closed = new HostError("Disconnected", why || "the process host went away");
+        if (ours) { try { this.port.close(); } catch { /* already gone */ } }
         for (const p of this.pending.values()) p.reject(this.closed);
         this.pending.clear();
         for (const ws of this.waiters.values()) for (const w of ws) w.reject(this.closed);
@@ -473,6 +496,9 @@ export class HostClient {
         return this.call("start", envelope === undefined ? { id } : { id, envelope });
     }
     discard(id: string): Promise<Record<string, never>> { return this.call("discard", { id }); }
+    /** Expand a pattern within the roots (PROTOCOL.md, "`glob`"): the matches relative to `cwd`, sorted, and whether the
+     *  host stopped at `limit` or its walk's bounds before it had them all. */
+    glob(a: { cwd: string; pattern: string; limit?: number }): Promise<{ matches: string[]; truncated: boolean }> { return this.call("glob", a); }
     /** The owner table (PROTOCOL.md, `status`). Reading it consumes the `ended` records it returns. */
     status(): Promise<HostStatus> { return this.call("status"); }
     /**

@@ -87,6 +87,87 @@ test("a list row follows the run: running, waiting on a gate, running, then how 
     assert.deepEqual([ix.get(c).status, ix.get(c).model], ["done", "m2"]);
 });
 
+// --- a finished run's own late step does not re-open it, a follow-up turn's does (run-seal.ts) ---
+
+test("a finished answer's own final-answer step, landing after its result, does not re-open the run (result reports steps 0, step goes out as 1)", () => {
+    const ix = index();
+    const h = "aaaa0001";
+    ix.ingest(start(h), bg());
+    ix.ingest(result(h, { steps: 0, ts: 500 }), bg());
+    assert.equal(ix.get(h).status, "done");
+    ix.ingest(step(h, 1, { ts: 499, thought: "the answer" }), bg());
+    assert.equal(ix.get(h).status, "done", "stamped before the result that sealed it: its own late step");
+});
+
+test("a late step stamped at exactly the result's ts does not re-open the run", () => {
+    const ix = index();
+    const h = "aaaa0001";
+    ix.ingest(start(h), bg());
+    ix.ingest(result(h, { steps: 0, ts: 500 }), bg());
+    ix.ingest(step(h, 1, { ts: 500 }), bg());
+    assert.equal(ix.get(h).status, "done");
+});
+
+test("a follow-up turn's done step past endedStep, stamped after the result, re-opens the run", () => {
+    const ix = index();
+    const h = "aaaa0001";
+    ix.ingest(start(h), bg());
+    ix.ingest(step(h, 1, { ts: 400 }), bg());
+    ix.ingest(result(h, { steps: 1, ts: 500 }), bg());
+    assert.equal(ix.get(h).status, "done");
+    ix.ingest(step(h, 2, { ts: 501 }), bg());
+    assert.equal(ix.get(h).status, "running");
+    // And from a result that reported steps 0: step 1 stamped after it is a new turn, not the late answer.
+    const g = "aaaa0002";
+    ix.ingest(start(g), bg());
+    ix.ingest(result(g, { steps: 0, ts: 500 }), bg());
+    ix.ingest(step(g, 1, { ts: 501 }), bg());
+    assert.equal(ix.get(g).status, "running");
+});
+
+test("UPGRADE: a session restored from a summary the old code saved (lastTs, no seal) stays done on a done step stamped before lastTs", () => {
+    // The summary carries no seal, but it does carry `lastTs`: the index's clock when it last took an event of this session,
+    // at or after the result. The restore takes it as the seal's stamp, so the live rule (re-open only when ts > endedTs) holds.
+    // Was, before this change: the same step re-opened it ("re-opens on a later done step, whatever its stamp").
+    const ix = index();
+    const saved = { id: { runtime: "local", hash: "aaaa0001" }, kind: "agent", status: "done", createdTs: 500, lastTs: 900, pendingApprovals: 0, saved: true, task: "find the price" };
+    ix.restore([{ summary: saved, count: 12 }]);
+    assert.equal(ix.get("aaaa0001").status, "done");
+    ix.ingest(step("aaaa0001", 1, { ts: 1, pending: true, result: undefined }), bg());
+    assert.equal(ix.get("aaaa0001").status, "done", "a pending START stays out, as before");
+    ix.ingest(step("aaaa0001", 1, { ts: 1 }), bg());
+    assert.equal(ix.get("aaaa0001").status, "done", "a done step stamped before lastTs is the run's own past");
+});
+
+test("a restored session stays done on a done step stamped at exactly its saved lastTs", () => {
+    // The same tie the live seal breaks the same way: a step stamped at the seal's own stamp does not re-open.
+    const ix = index();
+    const saved = { id: { runtime: "local", hash: "aaaa0004" }, kind: "agent", status: "done", createdTs: 500, lastTs: 900, pendingApprovals: 0, saved: true, task: "find the price" };
+    ix.restore([{ summary: saved, count: 12 }]);
+    ix.ingest(step("aaaa0004", 3, { ts: 900 }), bg());
+    assert.equal(ix.get("aaaa0004").status, "done");
+});
+
+test("a restored session re-opens on a done step stamped after its saved lastTs (a page-hosted run that outlived the worker)", () => {
+    const ix = index();
+    const saved = { id: { runtime: "local", hash: "aaaa0005" }, kind: "agent", status: "done", createdTs: 500, lastTs: 900, pendingApprovals: 0, saved: true, task: "find the price" };
+    ix.restore([{ summary: saved, count: 12 }]);
+    ix.ingest(step("aaaa0005", 3, { ts: 901 }), bg());
+    assert.equal(ix.get("aaaa0005").status, "running");
+});
+
+test("UPGRADE: a saved row with no usable lastTs restores with no seal stamp, so a done step re-opens it whatever its stamp, as before", () => {
+    // Every summary written since the session contract (2026-09-17) carries lastTs; this is a malformed row, and it keeps today's behaviour.
+    for (const lastTs of [undefined, null, "900", NaN]) {
+        const ix = index();
+        const saved = { id: { runtime: "local", hash: "aaaa0006" }, kind: "agent", status: "done", createdTs: 500, lastTs, pendingApprovals: 0, saved: true, task: "find the price" };
+        ix.restore([{ summary: saved, count: 12 }]);
+        assert.equal(ix.get("aaaa0006").status, "done", `lastTs ${String(lastTs)}: restored done`);
+        ix.ingest(step("aaaa0006", 1, { ts: 1 }), bg());
+        assert.equal(ix.get("aaaa0006").status, "running", `lastTs ${String(lastTs)}: a done step re-opens it`);
+    }
+});
+
 test("the second copy of a start, a result or a seen marker is dropped, whichever copy comes first", () => {
     const ix = index();
     const h = "aaaa0001";
@@ -758,4 +839,151 @@ test("a trusted session-resumed clears currentPage; the page's copy of the note 
     assert.equal(r.accepted, true, JSON.stringify(r));
     assert.equal(ix.get("aaaa0001").currentPage, undefined);
     assert.deepEqual(ix.get("aaaa0001").page, { url: "https://resumed.example/", tabId: TAB_A });
+});
+
+// --- a run moved to another tab by the person (MOVE_RUN.md): `onTab`, the move's writer of the owner and the row's page ---
+
+test("onTab: the row names the new tab and its page, the binding follows, and the old tab's currentPage goes", () => {
+    const ix = index();
+    ix.ingest(start("mmmm0001"), bg(TAB_A));
+    ix.pageMoved(TAB_A, "https://site/elsewhere");
+    const row = ix.onTab("mmmm0001", TAB_B, { url: "https://other/doc", title: "Other" });
+    assert.deepEqual(row.page, { url: "https://other/doc", title: "Other", tabId: TAB_B });
+    assert.equal(row.currentPage, undefined, "the old tab's navigation is not the new tab's page");
+    assert.deepEqual(ix.binding("mmmm0001"), { tabId: TAB_B, hostedBy: "background" });
+    assert.equal(ix.onTab("nobody01", TAB_B, { url: "https://other/doc" }), null, "a session not held: nothing");
+});
+
+test("onTab changes the owner and the page only: who started the session, its kind and its status stay", () => {
+    const ix = index();
+    ix.ingest(start("mmmm0002", { startedBy: { kind: "person", surface: "hud" } }), bg(TAB_A));
+    ix.ingest(result("mmmm0002"), bg(TAB_A));
+    const before = structuredClone(ix.get("mmmm0002"));
+    const after = ix.onTab("mmmm0002", TAB_B, { url: "https://other/doc", title: "Other" });
+    const strip = ({ page: _p, currentPage: _c, lastTs: _l, ...rest }) => rest;
+    assert.deepEqual(strip(after), strip(before));
+});
+
+test("onTab: a trusted event from the tab it LEFT does not move the owner back; one from the new tab, or a replaced id, does", () => {
+    const ix = index();
+    ix.ingest(start("mmmm0003"), bg(TAB_A));
+    ix.onTab("mmmm0003", TAB_B, { url: "https://other/doc" });
+    ix.ingest(step("mmmm0003", 1), bg(TAB_A));
+    assert.equal(ix.binding("mmmm0003").tabId, TAB_B, "a late event from the old tab");
+    ix.ingest(step("mmmm0003", 2), bg(TAB_C));
+    assert.equal(ix.binding("mmmm0003").tabId, TAB_C, "a tab Chrome handed a new id: the run's events follow it");
+    // Moved back by the person: the tab it left is now the other one.
+    ix.onTab("mmmm0003", TAB_A, { url: "https://site/11" });
+    ix.ingest(step("mmmm0003", 3), bg(TAB_C));
+    assert.equal(ix.binding("mmmm0003").tabId, TAB_A);
+});
+
+test("onTab after leftTab: the row names a tab again, and nothing of the detach says no tab", () => {
+    const ix = index();
+    ix.ingest(start("mmmm0004"), bg(TAB_A));
+    ix.leftTab("mmmm0004");
+    assert.equal(ix.binding("mmmm0004").tabId, undefined);
+    const row = ix.onTab("mmmm0004", TAB_B, { url: "https://other/doc" });
+    assert.equal(row.page.tabId, TAB_B);
+    assert.equal(ix.binding("mmmm0004").tabId, TAB_B);
+});
+
+test("onTab with no page (privacy mode covers the tab, or the switch could not be read): the row names the tab and no URL or title", () => {
+    const ix = index();
+    ix.ingest(start("mmmm0005"), { ...bg(TAB_A), page: { url: "https://site/11", title: "Site" } });
+    const row = ix.onTab("mmmm0005", TAB_B, {});
+    assert.deepEqual(row.page, { url: "", tabId: TAB_B }, "neither the covered page nor the one it left");
+});
+
+// --- one turn's end told twice (the page caller's copy and the worker's, #2527) ---
+
+test("a second agent-result with the same key is dropped (one row, one held result), and one with a different key is admitted", () => {
+    const ix = index();
+    const h = "aaaa0001";
+    const heldResults = () => ix.backfill(h).filter((m) => m.type === "event" && m.event.kind === "agent-result").map((m) => m.event);
+    ix.ingest(start(h), page());
+    ix.ingest(step(h, 1), page());
+    const crash = { summary: "The page in this run's tab crashed, so the turn ended.", steps: 1 };
+    assert.equal(ix.ingest(result(h, { ...crash, session: { hash: h, turn: 1 } }), page()).accepted, true);
+    assert.deepEqual(ix.ingest(result(h, { ...crash, session: { hash: h, turn: 1 } }), bg()), { accepted: false, reason: "duplicate" });
+    assert.equal(ix.list().filter((s) => s.id.hash === h).length, 1);
+    assert.equal(heldResults().length, 1);
+    // A different key: another step count, the other copy of nothing.
+    assert.equal(ix.ingest(result(h, { ...crash, steps: 2, session: { hash: h, turn: 2 } }), bg()).accepted, true);
+    assert.equal(heldResults().length, 2);
+});
+
+test("two crash-ended turns at the same step count, separated by the person's message, are both indexed", () => {
+    const ix = index();
+    const h = "aaaa0001";
+    const crash = { summary: "The page in this run's tab crashed, so the turn ended.", steps: 1, session: { hash: h, turn: 1 } };
+    ix.ingest(start(h), page());
+    ix.ingest(step(h, 1), page());
+    assert.equal(ix.ingest(result(h, crash), bg()).accepted, true);
+    ix.ingest(base(h, "agent-say", { text: "try again" }), page());
+    assert.equal(ix.get(h).status, "running", "the message re-opened the session");
+    assert.equal(ix.ingest(result(h, crash), bg()).accepted, true, "the same crash on the next turn is its own result");
+    assert.equal(ix.backfill(h).filter((m) => m.type === "event" && m.event.kind === "agent-result").length, 2);
+    assert.notEqual(ix.get(h).status, "running");
+});
+
+test("a Retry on an ended session (a resumed start) then a result of identical text and key is admitted", () => {
+    const ix = index();
+    const h = "aaaa0001";
+    const failed = { summary: "", steps: 0, error: "The request failed.", session: { hash: h, turn: 0 } };
+    ix.ingest(start(h), page());
+    assert.equal(ix.ingest(result(h, failed), page()).accepted, true);
+    assert.equal(ix.get(h).status, "error");
+    assert.equal(ix.ingest(start(h, { resumed: true }), bg()).accepted, true, "the Retry's start is kept");
+    assert.equal(ix.get(h).status, "running");
+    assert.equal(ix.ingest(result(h, failed), bg()).accepted, true, "the Retry's identical result is not the first one's copy");
+    assert.equal(ix.backfill(h).filter((m) => m.type === "event" && m.event.kind === "agent-result").length, 2);
+});
+
+test("two turns, each opened by a site's message, that end with the same key are both indexed", () => {
+    const ix = index();
+    const h = "aaaa0001";
+    const crash = { summary: "The page in this run's tab crashed, so the turn ended.", steps: 1, session: { hash: h, turn: 1 } };
+    ix.ingest(start(h), bg());
+    assert.equal(ix.ingest(base(h, "agent-site-say", { text: "check again", site: "https://site.example" }), bg()).accepted, true);
+    assert.equal(ix.ingest(result(h, crash), bg()).accepted, true);
+    assert.equal(ix.ingest(base(h, "agent-site-say", { ts: 2, text: "and again", site: "https://site.example" }), bg()).accepted, true);
+    assert.equal(ix.ingest(result(h, crash), bg()).accepted, true, "the next turn's identical result is its own");
+    assert.equal(ix.backfill(h).filter((m) => m.type === "event" && m.event.kind === "agent-result").length, 2);
+});
+
+test("a turn a finished task opened, ending with the previous result's key, is indexed", () => {
+    const ix = index();
+    const h = "aaaa0001";
+    const crash = { summary: "The page in this run's tab crashed, so the turn ended.", steps: 1, session: { hash: h, turn: 1 } };
+    ix.ingest(start(h), bg());
+    assert.equal(ix.ingest(result(h, crash), bg()).accepted, true);
+    assert.equal(ix.ingest(base(h, "agent-task-say", { text: "task t1 finished", task: "t1", status: "done", ms: 5, code: 0 }), bg()).accepted, true);
+    assert.equal(ix.get(h).status, "running", "the task's result re-opened the session");
+    assert.equal(ix.ingest(result(h, crash), bg()).accepted, true);
+    assert.equal(ix.backfill(h).filter((m) => m.type === "event" && m.event.kind === "agent-result").length, 2);
+});
+
+test("a straggler stream between the two copies of one turn's end does not separate them: the second is dropped", () => {
+    const ix = index();
+    const h = "aaaa0001";
+    const crash = { summary: "The page in this run's tab crashed, so the turn ended.", steps: 1, session: { hash: h, turn: 1 } };
+    ix.ingest(start(h), page());
+    assert.equal(ix.ingest(result(h, crash), page()).accepted, true);
+    ix.ingest(stream(h, 1, "partial"), page());
+    assert.deepEqual(ix.ingest(result(h, crash), bg()), { accepted: false, reason: "duplicate" });
+    assert.notEqual(ix.get(h).status, "running");
+    // A later step's stream starts no new result either: the same key after it is still the same result.
+    ix.ingest(stream(h, 2, "next"), page());
+    assert.deepEqual(ix.ingest(result(h, crash), bg()), { accepted: false, reason: "duplicate" });
+});
+
+test("a live output delta between the two copies of one turn's end does not separate them: the second is dropped", () => {
+    const ix = index();
+    const h = "aaaa0001";
+    const crash = { summary: "The page in this run's tab crashed, so the turn ended.", steps: 1, session: { hash: h, turn: 1 } };
+    ix.ingest(start(h), page());
+    assert.equal(ix.ingest(result(h, crash), page()).accepted, true);
+    ix.ingest(delta(h, 1, "x"), page());
+    assert.deepEqual(ix.ingest(result(h, crash), bg()), { accepted: false, reason: "duplicate" });
 });

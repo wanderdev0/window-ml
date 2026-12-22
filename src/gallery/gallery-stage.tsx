@@ -158,8 +158,15 @@ export function CustomTile({ item, variant, json, onProps }: { item: GalleryItem
         entryLog.value = []; entryPoints.value = [];
         report(key, { state: "pending" });
         try {
-            mounted.current = item.entry!.mount(el.current!, json, entryApi((next) => latest.current(next)));
-            report(key, { state: "ok" });
+            const m = item.entry!.mount(el.current!, json, entryApi((next) => latest.current(next)));
+            mounted.current = m;
+            if (!m.ready) report(key, { state: "ok" });
+            else m.ready.then(() => { if (mounted.current === m) report(key, { state: "ok" }); }, (e: unknown) => {
+                if (mounted.current !== m) return;
+                const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+                setError(msg);
+                report(key, { state: "error", error: msg });
+            });
         } catch (e) {
             const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
             setError(msg);

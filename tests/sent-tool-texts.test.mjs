@@ -55,6 +55,9 @@ function world(more = {}) {
     return { bg, bodies, sent, cmd, panel };
 }
 
+/** The one line about `ml.fetch` (python-tool.ts), as the coordinator approved it for PF-1. */
+const FETCH_LINE = "`r = ml.fetch(url)` reads an http(s) URL into a dict (`r[\"text\"]`, `r[\"json\"]`; no await); a URL the person has not approved asks them once. No other network here.";
+
 /** The text of the python_exec a worker-hosted run has: a namespace kept across cells, `keep`/`expect_ms`, `/files`. */
 function assertWorkerPy(tools, where) {
     const py = tools.find((t) => t.name === "python_exec");
@@ -62,6 +65,8 @@ function assertWorkerPy(tools, where) {
     assert.match(py.description, /Names you define persist across your python_exec calls in this run/, `${where}: told its names persist`);
     assert.match(py.description, /Files the person attached to this session are under \/files\/attached\//, `${where}: told where the files are`);
     assert.doesNotMatch(py.description, /STATELESS|No network or filesystem/, `${where}: no page-hosted clause`);
+    // ml.fetch is named exactly where the member exists: a run the worker built (sw-ml-fetch.ts `fetchMemberFor`).
+    assert.ok(py.description.includes(FETCH_LINE), `${where}: told ml.fetch exists, and that no other network does`);
     assert.ok(py.parameters.properties.keep && py.parameters.properties.expect_ms, `${where}: offered keep and expect_ms`);
 }
 
@@ -82,7 +87,8 @@ function assertSentIsRun(bg, hash, tools, p, where) {
 }
 
 /** Worker tools the run host builds for each call (worker-look.ts, worker-locate.ts): never registered, so not compared
- *  here; and `read_pages`, a worker CHAT's tool (sw-chat.ts), which no agent run is offered. */
+ *  here; and `read_pages`, a worker CHAT's tool (sw-chat.ts), which no agent run is offered. `compile_view` is offered
+ *  (`OFFER_COMPILE_VIEW`, sw-run-start.ts) and registered, so its text is compared like any other. */
 const PER_CALL = new Set(["look", "locate", "read_pages"]);
 
 /** What a run of this kit carries into the chain: what `assembleRun` read when it built it. */
@@ -206,6 +212,7 @@ test("a page's own ml.agent run (START_RUN) reads python_exec's page-hosted text
     assert.match(py.description, /Each call is STATELESS/);
     assert.match(py.description, /No network or filesystem here/);
     assert.doesNotMatch(py.description, /\/files\/attached/);
+    assert.doesNotMatch(py.description, /ml\.fetch/, "a page's run has no ml.fetch member, so it is not told of one");
     assert.equal(py.parameters.properties.keep, undefined, "no keep: nothing persists to keep");
 });
 

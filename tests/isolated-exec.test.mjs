@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, streamResponse, loadBackground } = require("./helpers");
-const { routeExec, execNames } = await import("../src/sw/exec-routing.ts");
+const { routeExec, execNames, namesDynamicTools } = await import("../src/sw/exec-routing.ts");
 const { isolatedWrapper, returnLastExpression } = await import("../src/sw/sw-isolated-exec.ts");
 const { envOf } = await import("../src/sw/sw-current-env.ts");
 
@@ -37,19 +37,24 @@ const SCRIPTS = {
 };
 
 test("what a script names is read lexically: pointers in any of their forms, ml.current, and nothing in a plain script", () => {
-    assert.deepEqual(execNames(SCRIPTS.plain), { current: false, pointers: false, sh: false, settings: false, fs: false });
-    assert.deepEqual(execNames(SCRIPTS.pointer), { current: false, pointers: true, sh: false, settings: false, fs: false });
-    assert.deepEqual(execNames(SCRIPTS.deref), { current: false, pointers: true, sh: false, settings: false, fs: false });
-    assert.deepEqual(execNames(SCRIPTS.current), { current: true, pointers: false, sh: false, settings: false, fs: false });
-    assert.deepEqual(execNames(SCRIPTS.both), { current: true, pointers: true, sh: false, settings: false, fs: false });
-    assert.deepEqual(execNames("return ml . current"), { current: true, pointers: false, sh: false, settings: false, fs: false }, "spacing does not hide it");
-    assert.deepEqual(execNames("const current = 1; return current"), { current: false, pointers: false, sh: false, settings: false, fs: false }, "a local named current is not ml.current");
-    assert.deepEqual(execNames(SCRIPTS.sh), { current: false, pointers: false, sh: true, settings: false, fs: false });
-    assert.deepEqual(execNames(SCRIPTS.shPointer), { current: false, pointers: true, sh: true, settings: false, fs: false });
-    assert.deepEqual(execNames("return ml\n  .sh.run(['ls'])"), { current: false, pointers: false, sh: true, settings: false, fs: false }, "a line break does not hide it");
-    assert.deepEqual(execNames("const sh = 1; return ml.shadowRoot ?? sh"), { current: false, pointers: false, sh: false, settings: false, fs: false }, "a local named sh, or a member starting with sh, is not ml.sh");
-    assert.deepEqual(execNames(SCRIPTS.settings), { current: false, pointers: false, sh: false, settings: true, fs: false });
-    assert.deepEqual(execNames("const settings = {}; return settings.theme"), { current: false, pointers: false, sh: false, settings: false, fs: false }, "a local named settings is not ml.settings");
+    assert.deepEqual(execNames(SCRIPTS.plain), { current: false, pointers: false, sh: false, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames(SCRIPTS.pointer), { current: false, pointers: true, sh: false, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames(SCRIPTS.deref), { current: false, pointers: true, sh: false, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames(SCRIPTS.current), { current: true, pointers: false, sh: false, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames(SCRIPTS.both), { current: true, pointers: true, sh: false, settings: false, fs: false, view: false });
+    assert.equal(execNames("return (await ml.view.compile('x', '@tool:a1b2c3d')).more").view, true);
+    assert.equal(execNames("const view = 1; return ml.viewport ?? view").view, false, "a local named view, or a member starting with view, is not ml.view");
+    assert.deepEqual(execNames("return ml . current"), { current: true, pointers: false, sh: false, settings: false, fs: false, view: false }, "spacing does not hide it");
+    assert.deepEqual(execNames("const current = 1; return current"), { current: false, pointers: false, sh: false, settings: false, fs: false, view: false }, "a local named current is not ml.current");
+    assert.deepEqual(execNames(SCRIPTS.sh), { current: false, pointers: false, sh: true, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames(SCRIPTS.shPointer), { current: false, pointers: true, sh: true, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames("return ml\n  .sh.run(['ls'])"), { current: false, pointers: false, sh: true, settings: false, fs: false, view: false }, "a line break does not hide it");
+    assert.deepEqual(execNames("const sh = 1; return ml.shadowRoot ?? sh"), { current: false, pointers: false, sh: false, settings: false, fs: false, view: false }, "a local named sh, or a member starting with sh, is not ml.sh");
+    assert.deepEqual(execNames(SCRIPTS.settings), { current: false, pointers: false, sh: false, settings: true, fs: false, view: false });
+    assert.equal(namesDynamicTools("return await ml.dynamicTools.srv1.search({ q: 1 })"), true);
+    assert.equal("dynamicTools" in execNames("return await ml.dynamicTools.srv1.search({ q: 1 })"), false, "it routes nothing, so it is not one of the names routing reads");
+    assert.equal(namesDynamicTools("const dynamicTools = 1; return ml.dynamicToolsList ?? dynamicTools"), false, "a local named dynamicTools, or a member starting with it, is not ml.dynamicTools");
+    assert.deepEqual(execNames("const settings = {}; return settings.theme"), { current: false, pointers: false, sh: false, settings: false, fs: false, view: false }, "a local named settings is not ml.settings");
 });
 
 test("the route for every page, script and mechanism", () => {
@@ -246,17 +251,18 @@ test("state persists across calls in one world; a throw is returned with the lin
 /**
  * A worker-built run on SITE whose model runs each script in `scripts` as an approved exec. `us`: chrome.userScripts
  * present (a vm context per world runs what it is given), `"off"` for present but not allowed, absent otherwise.
- * `cdp`: the CDP setting, with `onDebuggerCommand` playing the browser. Returns what reached the page, what the user-script
+ * `cdp`: the CDP setting, with `onDebuggerCommand` playing the browser. `onFsCall` plays the offscreen document's
+ * `ml.fs` server; `onWorldMessage` is shown each message a user-script world sends the worker. Returns what reached the page, what the user-script
  * worlds were given, what the model read back, and the routing records.
  */
-async function isoRun(scripts, { approved = true, us, cdp = false, onDebuggerCommand, stream = false, local = {}, onExecute, onBg, auto = false, onFsCall } = {}) {
+async function isoRun(scripts, { approved = true, us, cdp = false, onDebuggerCommand, stream = false, local = {}, onExecute, onBg, auto = false, onFsCall, onWorldMessage } = {}) {
     let n = 0, bg;
     const approvals = [];
     const worlds = new Map();
     const userScripts = us === undefined ? undefined : {
         available: us !== "off",
         execute: async (inj) => {
-            const ctx = worlds.get(inj.worldId) ?? world({ TextDecoder, TextEncoder, chrome: { runtime: { sendMessage: (m) => bg.emitUserScriptMessage(m, { tab: { id: 7 }, frameId: 0, documentId: "doc-7", userScriptWorldId: inj.worldId }) } } });
+            const ctx = worlds.get(inj.worldId) ?? world({ TextDecoder, TextEncoder, chrome: { runtime: { sendMessage: (m) => (onWorldMessage?.(JSON.parse(JSON.stringify(m))), bg.emitUserScriptMessage(m, { tab: { id: 7 }, frameId: 0, documentId: "doc-7", userScriptWorldId: inj.worldId })) } } });
             worlds.set(inj.worldId, ctx);
             if (onExecute) onExecute(bg, inj);
             const r = vm.runInContext(inj.js[0].code, ctx);
@@ -494,6 +500,26 @@ test("a script ending on an expression returns that value in the CDP world", T, 
 });
 
 
+// --- ml.view: compiling a view from the run's own code, in its own world ---
+
+test("an exec naming ml.view asks the person, runs isolated, and compiles in the worker against the run's own handles: a handle it does not hold is unknown", T, async () => {
+    const forged = "@tool:a1b2c3d";
+    const { results, log, approvals, toPage } = await isoRun([`return await ml.view.compile("({ data }) => <Text>{data.a}</Text>", "${forged}")`], { us: true, auto: true });
+    assert.equal(approvals.length, 1, "the person was asked: the dialect has no ml.view");
+    assert.equal(toPage.length, 0, "nothing of it reached the page's world");
+    assert.deepEqual(log.map((r) => [r.kind, r.reason]), [["exec-isolated", "view"]]);
+    assert.match(results[0], new RegExp(`unknown handle ${forged}`), results[0]);
+    assert.match(results[0], /Ran in an isolated world because it compiles views through ml\.view/);
+});
+
+test("with no isolated world, an exec naming ml.view is refused and nothing runs, in no world", T, async () => {
+    const { results, log, injected, toPage } = await isoRun([`return await ml.view.compile("x", "@tool:a1b2c3d")`], { us: "off" });
+    assert.equal(injected.length, 0);
+    assert.equal(toPage.length, 0);
+    assert.match(results[0], /^Error: this exec compiles views through ml\.view/);
+    assert.deepEqual(log.map((r) => [r.kind, r.reason]), [["exec-refused", "view"]]);
+});
+
 // --- ml.fs: the session's files, in the run's own world ---
 
 test("an exec naming ml.fs asks the person even with the read-only auto-approve on, runs isolated, and reads the run's own session masked", T, async () => {
@@ -520,4 +546,52 @@ test("an exec naming ml.fs asks the person even with the read-only auto-approve 
     assert.ok(sessionsAsked.length && sessionsAsked.every((s) => s === hash));
     assert.equal(fsMsgs.at(-1).type, "FS_END", "the exec's channel is closed when it ends");
     assert.equal(server.size(), 0);
+});
+
+test("both production write switches are on, from one value: the exec sw-isolated-exec.ts builds sends every write member, and the server sw-run-host.ts builds forwards every op in FS_WRITE_OPS", T, async () => {
+    // Pins the two call sites themselves (reviews-3 on #2316): `mlFs(…, { writes })` in the world's wrapper and the isoServer
+    // deps' `fsWrites` in the run host, both EXEC_FS_WRITES (sw-current-mounts.ts). With either off, a write is EROFS here.
+    // ml-fs-harness.mjs builds its own server, so it reads neither.
+    const { EXEC_FS_WRITES } = await import("../src/sw/sw-current-mounts.ts");
+    assert.equal(EXEC_FS_WRITES, true);
+    const { RangedReader } = await import("../src/session/ranged-reader.ts");
+    const { fsServer } = await import("../src/session/fs-serve.ts");
+    const { FS_WRITE_OPS } = await import("../src/ml/ml-fs.ts");
+    const bytes = new TextEncoder().encode("hello\n");
+    const source = { attached: async () => [{ handle: "h1", name: "a.txt", key: "k1", bytes: bytes.length, sha256: "x", attachedMs: 1 }], blob: async () => new Blob([bytes]), secretForms: async () => [] };
+    // A reader with a store of run-made files, as the offscreen document builds it: without one, agent/ is EROFS too.
+    const { AgentFiles } = await import("../src/session/agent-files.ts");
+    const { snapshotOf } = await import("./hide-snapshot.mjs");
+    const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
+    const agent = new AgentFiles({ idb: new IDBFactory(), dbName: "iso-switch" });
+    const server = fsServer(() => new RangedReader({ source, agent, hiddenAt: snapshotOf(() => false) }).openChannel("files"));
+    const fsMsgs = [], asked = [];
+    const onFsCall = (m) => { fsMsgs.push(JSON.parse(JSON.stringify(m))); return m.type === "FS_CALL" ? server.call(m.key, m.session, m.op, m.args) : (server.end(m.key), undefined); };
+    const onWorldMessage = (m) => { if (m.type === "ISO_EXEC_ASK" && m.req?.op === "fs") asked.push(m.req.call); };
+    // Each write op well-formed (iso-channel.ts fsArgsOk), so only a switch could refuse it.
+    const wellFormed = { begin: [], openWrite: ["agent/a.txt", "w", 1], write: [1, 0, "eA=="], truncate: [1, 0], closeWrite: [1], commitTx: [1], abortTx: [1], rename: ["agent/a.txt", "agent/b.txt", 1], unlink: ["agent/a.txt", 1], mkdir: ["agent/d", 1], rmdir: ["agent/d", 1], copyFile: ["attached/h1/a.txt", "agent/b.txt", "w", 1] };
+    assert.deepEqual(Object.keys(wellFormed).sort(), [...FS_WRITE_OPS].sort(), "every write op has a request here");
+    const js = `const out = {}, P = "/files/agent/a.txt";
+        const members = { writeFile: () => ml.fs.writeFile(P, "x"), appendFile: () => ml.fs.appendFile(P, "x"), open: () => ml.fs.open(P, "w"),
+            mkdir: () => ml.fs.mkdir("/files/agent/d"), rm: () => ml.fs.rm(P), rename: () => ml.fs.rename(P, P + "2"), truncate: () => ml.fs.truncate(P, 0), copyFile: () => ml.fs.copyFile("/files/attached/h1/a.txt", P) };
+        for (const [k, f] of Object.entries(members)) { try { await f(); out[k] = "ok"; } catch (e) { out[k] = e.code; } }
+        out.read = await ml.fs.readFile("/files/attached/h1/a.txt", "utf8");
+        // Past the binding: each write op asked on the exec's own channel, as a binding built with writes on would.
+        for (const [op, args] of Object.entries(${JSON.stringify(wellFormed)})) { try { await __chanAsk({ op: "fs", call: op, args }); out["worker:" + op] = "ok"; } catch (e) { out["worker:" + op] = e.code ?? e.message; } }
+        return "<<<" + JSON.stringify(out) + ">>>";`;
+    const { results, log } = await isoRun([js], { us: true, onFsCall, onWorldMessage });
+    assert.deepEqual(log.map((r) => [r.kind, r.reason]), [["exec-isolated", "fs"]]);
+    const out = JSON.parse(/<<<(.*)>>>/s.exec(results[0].replace(/\\"/g, '"'))?.[1] ?? "null");
+    assert.ok(out, results[0]);
+    assert.equal(out.read, "hello\n", "the positive control: a read reaches the reader through both");
+    for (const k of ["writeFile", "appendFile", "open", "mkdir", "rm", "rename", "truncate", "copyFile"]) assert.notEqual(out[k], "EROFS", `ml.fs.${k}`);
+    for (const k of ["writeFile", "appendFile", "open", "mkdir", "rm", "copyFile"]) assert.equal(out[k], "ok", `ml.fs.${k}`);
+    for (const op of FS_WRITE_OPS) assert.notEqual(out[`worker:${op}`], "EROFS", `the worker's server forwards ${op}`);
+    // The binding's switch: its write members asked on the channel, beside the script's own direct requests.
+    const askedWrites = new Set(asked.filter((c) => FS_WRITE_OPS.includes(c)));
+    for (const op of ["openWrite", "write", "closeWrite", "commitTx", "mkdir", "copyFile"]) assert.ok(askedWrites.has(op), `the binding sent ${op}`);
+    // The worker's switch: every write op reached the offscreen document.
+    const forwarded = new Set(fsMsgs.filter((m) => m.type === "FS_CALL" && FS_WRITE_OPS.includes(m.op)).map((m) => m.op));
+    for (const op of FS_WRITE_OPS) assert.ok(forwarded.has(op), `${op} was forwarded`);
+    assert.ok(fsMsgs.some((m) => m.type === "FS_CALL" && m.op === "read"), "the read was forwarded");
 });

@@ -61,7 +61,7 @@ write every ruling into the spec it changes within the hour, and keep the plan's
 | --- | --- | --- | --- |
 | 1 (fresh session) | root J, PR #705 | the lockdown, for PR 2 (`ml` in Pyodide) and root C | the fallback keeps the preview (Shane); PR 2 uses lane 4's nested asks, builds no ask path of its own |
 | 2 | #706 (`sh` consumer, `judgeCall` asks while unloaded), #709 (policy vectors); then 3b (rows, re-judging), 3c (model-proposed policies as a tool: registry + red-team) | lane 4's #710 for re-judging a nested ask | the archive rule (#707); the told-on-unarchive line |
-| 3 | the CPython fork (`parawanderer/cpython`, branch `ml/restricted-mode`): no-specialization build compiling, baseline numbers, then `CO_RESTRICTED`, `_restricted`, the predicate; #703 (one Node leg in CI) | nothing | C now, A later; restriction is a property of the entry (#711); the dialect row in the README takes the first measured cost |
+| 3 | the CPython fork (`wanderdev0/cpython`, branch `ml/restricted-mode`): no-specialization build compiling, baseline numbers, then `CO_RESTRICTED`, `_restricted`, the predicate; #703 (one Node leg in CI) | nothing | C now, A later; restriction is a property of the entry (#711); the dialect row in the README takes the first measured cost |
 | 4 | #710 (nested asks); then the `ml.sh` PR (native port, settings, capabilities, the isolated op, the wire member, pointers, the version probe) with its red-team pass | nothing | a dialect-defined command is invoked through `_restricted.call`; root K's Landlock details |
 | red-team | #698 (vectors, todo until the lockdown), #708 (interim mitigations); then the lockdown from main per PYODIDE_LOCKDOWN.md, six steps | nothing | P5 ruling (step 6) |
 | site-access | #647 merged 2026-10-15 (ac417a98). As of 2026-10-23 (the session's own report, shas checked): SITE_PRESENCE step 2a hidden by default (#993, 85adc9f1), the demos for hidden pages (#997, 8a5fca34), the Node 26 pin (#1000, a900d3c5); #987 (the cancel route matrix) approved, merges on green. In progress: step 2b, the MessagePort between `injected.js` and the content scripts, `feat/presence-2b-port` (55dfe772), code-complete, four red-team gaps fixed with tests, one documented residual (a page given `injected.js` late can still take the port); then slice 3 PR 3, PR 4 (new strings; since 2026-10-27 shipped without approval, Shane reports offenders later), step 3 (exec in the isolated world by default), then measuring `use_dynamic_url`. Unowned: issue #1005 (a hidden page's overlay lists none of the person's own runs after a reload) | PR 4's strings | told about the REPL overlaps and the SET_APPROVAL fix |
@@ -83,3 +83,21 @@ repo requires (AGENTS.md, "Branches, PRs and CI").
 ## Where a record goes
 
 A record about a lane's PR goes in `README.md` here, never into a spec paragraph that lane's PR touches: the coordinator's appends to `SHELL.md:279` and `:282-285` made #1693 and #1698 conflict with main twice on 2026-11-12 (janitor-2's finding). Lanes merge main as the last step before handing over a head.
+
+## The desk
+
+A desk session takes the routine traffic off the coordinator. The one table of what goes where is the `pr-intake`
+skill, "Who everything else goes to"; this is the same split from the coordinator's side.
+
+Handed to the desk: UI changes for the owner to look at, a UI-only PR's body, labels and on-screen strings, merge
+conflicts, merge lines, "pushed" and "waiting on" notes, issue drafts, and the "removed test lines" flag when no
+assertion changed. Stays with the coordinator: rules and architecture, specs, plans and notebooks, text a model reads,
+anything that changes what a policy allows or what a page, run or remote device can reach, red-team rows, a removed,
+changed or flipped assertion, a new tool, `ml.*` member, message type or surface, security findings, host, hub and fork
+PRs, any other intake flag, and disputes between lanes.
+
+The desk makes no ruling on behaviour and forwards when in doubt. It reports to the coordinator once a day: what it
+handled, what it forwarded, and what it was unsure of.
+
+CI trouble on a PR goes to flaky-ci, not to the coordinator. When main has more than two fully queued `tests` runs,
+flaky-ci cancels all but the newest by run id. It never touches a run whose jobs have started, and never a PR run.

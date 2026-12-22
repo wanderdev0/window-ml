@@ -4,7 +4,7 @@
 // with the popup. Text fields persist on change (blur) to avoid chatty writes; the
 // signal updates on input for a responsive UI + the utility-field enable gating.
 import { SITE_ACCESS_KEYS, levelsFor, originFromInput, uncoveredApprovals, type AgentLevel, type SiteEdit, type SiteLists } from "../../site-access";
-import { cursorTipOn } from "../ui-kit";
+import { cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { SecretInput } from "../secret-input";
 import { StorageBody } from "./storage-section";
 import { LocalArchiveFolder } from "./archive-section";
@@ -17,6 +17,7 @@ import type { ComponentChildren } from "preact";
 import type { VisionSupport } from "../../contract/contract-render";
 import type { LoadedModel, ServerTool } from "../../contract/contract-server";
 import { BUILD_DEFAULT_WORLD, DEFAULT_CONFIG, labelMetric, modelFilterAllows, protoMode } from "../../contract/contract-config";
+import { deviceTz, vatPercent } from "../../spend/electricity-price";
 import { DEFAULT_GROUNDING_RANGE, VISION_NUM_CTX } from "../../contract/contract-render";
 import { detectGroundingModel, generatesText, producesEmbeddings } from "../../contract/contract-server";
 import { PY_PACKAGES } from "../../python/python-env";
@@ -39,6 +40,7 @@ import { RequestRows, answerRequest, useWaitingRequests } from "./requests-secti
 import { SettingLbl } from "./settings-label";
 import { SETTING_TEXT } from "../../setting-text";
 import type { PanelRoute } from "../../link-address";
+import { draftOf, type PageRule, type PolicyDraft } from "../../page-rule-source";
 
 /** The chart-window lengths the picker offers by name. The scrub strip can set others by drag, which is
  *  why the select needs to know which values it already has an option for. */
@@ -224,7 +226,7 @@ function ServerToolsSection() {
                                     const name = srvToolName(b.id, f.name);
                                     const on = !(c.serverToolsOff || []).includes(name);
                                     return (
-                                        <label class="set-check srv-fn" key={name} {...cursorTipOn(SETTING_TEXT.serverToolsOff!.tip!)}>
+                                        <label class="set-check srv-fn" key={name} {...cursorTipPlain(SETTING_TEXT.serverToolsOff!.tip!)}>
                                             <input type="checkbox" checked={on}
                                                 onChange={(e: any) => setField("serverToolsOff",
                                                     toggled(c.serverToolsOff || [], name, !e.target.checked))} />
@@ -662,6 +664,9 @@ export function showSettingsSection(tab: SettingsTab, section?: string, target?:
 /** The policy a broken-policy card asked to edit: its row opens its editor when drawn, then clears this. */
 const policyToEdit = signal<string | undefined>(undefined);   // state: ui
 
+/** What a page-tool card's "Make a policy from this" asked the add form to start with: the consumer, effect and a source made from the card's three literals. Taken by the form when it is drawn, then cleared; nothing is saved by it. */
+const policyDraft = signal<PolicyDraft | undefined>(undefined);   // state: ui
+
 /** The Settings body on screen, for a link's target: the sidebar draws it in a shadow root `document` cannot see. */
 let panelBody: HTMLElement | null = null;   // state: ui
 /** The row a link last marked, unmarked when the next one is or when its time is up. */
@@ -673,12 +678,23 @@ function markRow(el: Element): void {
 }
 
 /**
+ * Fill the Policies add form, once it is drawn, with the source for a page-tool card's rule. The rule travels here and never in an
+ * address: its literals are written by the page.
+ * @param rule the card's three literals (a source that does not hold up leaves the form plain)
+ */
+export function fillPolicyDraft(rule: PageRule): void {
+    policyDraft.value = draftOf(rule);
+}
+
+/**
  * Open the panel view a `window-ml:` link names (links.ts): Settings, at its tab and section, scrolled to the
  * setting's row or the Backup block. The session the link was clicked in is where `‹` returns, as from the gear.
  * @param r the resolved view
  */
 export function openPanelRoute(r: PanelRoute): void {
     if (r.policy) policyToEdit.value = r.policy;
+    // A route with literals fills the add form with a source that held up (`draftOf`); literals that did not leave it plain.
+    if (r.newPolicy) fillPolicyDraft(r.newPolicy);
     showSettingsSection(r.tab, r.section, r.policy ? { policy: r.policy } : r.setting ? { setting: r.setting } : r.target);
     markReturn();
     view.value = { name: "settings" };
@@ -903,7 +919,7 @@ function SiteApprovals() {
                                         {AGENT_CHOICES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
                                     </select>
                                 </label>
-                                <button class="perm-x" aria-label={`Revoke ${o}`} {...cursorTipOn(`Revoke ${o}`)} onClick={() => edit({ op: "revoke", origin: o })}>✕</button>
+                                <button class="perm-x" aria-label={`Revoke ${o}`} {...cursorTipPlain(`Revoke ${o}`)} onClick={() => edit({ op: "revoke", origin: o })}>✕</button>
                             </div>
                         );
                     })}
@@ -916,7 +932,7 @@ function SiteApprovals() {
                         {marked.map((o) => (
                             <span class="perm-chip" key={o} data-visible={o}>
                                 <span class="perm-host">{o}</span>
-                                <button class="perm-x" aria-label={`Hide window.ml from ${o}`} {...cursorTipOn(`Hide window.ml from ${o}`)} onClick={() => edit({ op: "visible", origin: o, on: false })}>✕</button>
+                                <button class="perm-x" aria-label={`Hide window.ml from ${o}`} {...cursorTipPlain(`Hide window.ml from ${o}`)} onClick={() => edit({ op: "visible", origin: o, on: false })}>✕</button>
                             </span>
                         ))}
                     </div>
@@ -929,7 +945,7 @@ function SiteApprovals() {
                         {denied.map((o) => (
                             <span class="perm-chip" key={o}>
                                 <span class="perm-host">{o}</span>
-                                <button class="perm-x" aria-label={`Stop denying ${o}`} {...cursorTipOn(`Stop denying ${o}`)} onClick={() => edit({ op: "undeny", origin: o })}>✕</button>
+                                <button class="perm-x" aria-label={`Stop denying ${o}`} {...cursorTipPlain(`Stop denying ${o}`)} onClick={() => edit({ op: "undeny", origin: o })}>✕</button>
                             </span>
                         ))}
                     </div>
@@ -1094,7 +1110,7 @@ function SelfApprovalList() {
     const shown = q ? entries.filter((d) => d.includes(q)) : entries;
     return (
         <Section id="whitelist" title="Sites that approve their own actions">
-            <div class="set-note">A site here may answer its own approval prompts: its page's <code>approve()</code> stands in for the extension's card. It can run code, click and type for you, run Python with network access, and fetch pages with your logins, without asking you each time. Only add a site you control or fully trust. Each scheme and port is its own site. A bare host means <code>https://</code> on the default port, including <code>localhost</code> and other loopback hosts; type the full origin for <code>http://</code> or another port. Being here also allows the site to use window.ml and to start agents.</div>
+            <div class="set-note">A site here may answer its own approval prompts: its page's <code>approve()</code> stands in for the extension's card. It can run code, click and type for you, run Python with network access, fetch pages with your logins, and reach addresses on your machine and local network, without asking you each time. Only add a site you control or fully trust. Each scheme and port is its own site. A bare host means <code>https://</code> on the default port, including <code>localhost</code> and other loopback hosts; type the full origin for <code>http://</code> or another port. Being here also allows the site to use window.ml and to start agents.</div>
             {view.upgradeNotice
                 ? <div class="set-warn perm-upgrade">
                     Sites on this list now match one origin each. Each host you had became its <code>https://</code> origin. Add an <code>http://</code> origin or another port yourself if you need one.
@@ -1121,7 +1137,7 @@ function SelfApprovalList() {
                         <span class="perm-chip" key={d}>
                             <span class="perm-host">{d}</span>
                             {lists.denied.includes(d) ? <span class="set-warn">(denied: the denial wins)</span> : null}
-                            <button class="perm-x" aria-label={`Remove ${d}`} {...cursorTipOn(`Remove ${d}`)} onClick={() => set(d, false)}>✕</button>
+                            <button class="perm-x" aria-label={`Remove ${d}`} {...cursorTipPlain(`Remove ${d}`)} onClick={() => set(d, false)}>✕</button>
                         </span>
                     ))}
                     {q && !shown.length ? <div class="set-hint">No sites match “{domainSearch.value}”.</div> : null}
@@ -1134,27 +1150,31 @@ function SelfApprovalList() {
 // --- the policy page: every policy, one line each, editable and deletable (docs/dev/policies.md) ---
 
 /** A stored policy as the worker's `POLICIES` answer carries it (`StoredPolicy`, src/sw/sw-policies.ts; worker code, so not imported here). */
-interface PolicyRecord { id: string; scope: "global" | "run"; consumer: "fetch" | "sh" | "act" | "setting"; effect: "allow" | "deny" | "ask"; source: string; label: string; origin: "person" | "card" | "proposed"; created: number }
+interface PolicyRecord { id: string; scope: "global" | "run"; consumer: "fetch" | "sh" | "act" | "setting" | "files" | "page"; effect: "allow" | "deny" | "ask" | "hide" | "show"; source: string; label: string; origin: "person" | "card" | "proposed"; created: number }
 /** What the worker's `POLICIES` answers (`policyView`, src/sw/sw-policies.ts). */
 interface PolicyView { global: PolicyRecord[]; runs: { hash: string; policies: PolicyRecord[] }[]; builtin: { label: string; source: string }; broken: Record<string, string> }
 /** The effect a selector's value names; anything else is `allow`, the policy page's default. */
-const policyEffectOf = (v: string): PolicyRecord["effect"] => (v === "deny" || v === "ask" ? v : "allow");
+const policyEffectOf = (v: string): "allow" | "deny" | "ask" => (v === "deny" || v === "ask" ? v : "allow");
 /** The fields an Edit may change. */
 type PolicyPatch = { effect?: "allow" | "deny" | "ask"; label?: string; source?: string };
+/** A `files` rule's effect, as the page writes it. */
+type HideRuleEffect = "hide" | "show";
 /** The storage keys the policy store lives under, re-read on change. Defined as GLOBAL_POLICIES_KEY, RUN_POLICIES_KEY and ARCHIVED_POLICIES_KEY in src/sw/sw-policies.ts (worker code, not imported into this bundle). */
 const POLICY_STORAGE_KEYS = ["ml_policies_global", "ml_policies_run", "ml_policies_archived"];
 
 /**
  * Ask the worker for the policies (`POLICIES`), applying an add, edit or remove first when one is given.
  * @param payload `{}` to read, or `{ op, ... }` to change and read
- * @returns the view after, or `{ error }` when the worker refused, or null when it could not be asked
+ * @returns the view after, or `{ error }` when the worker refused (with `exposes`, the ids a widening hiding rule's removal
+ *  would let decide, when it asks to be confirmed), or null when it could not be asked
  */
-function askPolicies(payload: Record<string, unknown>): Promise<{ view?: PolicyView; error?: string } | null> {
+function askPolicies(payload: Record<string, unknown>): Promise<{ view?: PolicyView; error?: string; exposes?: string[] } | null> {
     return new Promise((resolve) => {
         try {
-            chrome.runtime.sendMessage({ type: "POLICIES", payload }, (res: { data?: PolicyView; error?: string } | undefined) => {
+            chrome.runtime.sendMessage({ type: "POLICIES", payload }, (res: { data?: PolicyView & { exposes?: string[] }; error?: string } | undefined) => {
                 void chrome.runtime.lastError;
-                if (res?.data) resolve({ view: { global: res.data.global ?? [], runs: res.data.runs ?? [], builtin: res.data.builtin, broken: res.data.broken ?? {} } });
+                if (res?.error) resolve({ error: res.error, ...(Array.isArray(res.data?.exposes) ? { exposes: res.data.exposes } : {}) });
+                else if (res?.data) resolve({ view: { global: res.data.global ?? [], runs: res.data.runs ?? [], builtin: res.data.builtin, broken: res.data.broken ?? {} } });
                 else resolve(res?.error ? { error: res.error } : null);
             });
         } catch { resolve(null); }
@@ -1187,10 +1207,11 @@ function usePolicies(): [PolicyView | null, (v: PolicyView) => void] {
  */
 export function PolicyRow({ policy, broken, onEdit, onRemove }: { policy: PolicyRecord; broken?: string; onEdit: (patch: PolicyPatch) => void; onRemove: () => void }) {
     const [editing, setEditing] = useState(false);
-    const [effect, setEffect] = useState(policy.effect);
+    // A `files` row is drawn by FilesRuleRow, so the effect here is always one of the three.
+    const [effect, setEffect] = useState(policyEffectOf(policy.effect));
     const [label, setLabel] = useState(policy.label);
     const [source, setSource] = useState(policy.source);
-    const open = (): void => { setEffect(policy.effect); setLabel(policy.label); setSource(policy.source); setEditing(true); };
+    const open = (): void => { setEffect(policyEffectOf(policy.effect)); setLabel(policy.label); setSource(policy.source); setEditing(true); };
     // A broken-policy card's "Edit policy" lands here with the editor already open.
     useEffect(() => { if (policyToEdit.value === policy.id) { policyToEdit.value = undefined; open(); } }, [policyToEdit.value, policy.id]);
     const save = (): void => {
@@ -1210,7 +1231,7 @@ export function PolicyRow({ policy, broken, onEdit, onRemove }: { policy: Policy
                 {policy.origin === "card" ? <span class="pol-tag">from a card</span> : null}
                 {policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null}
                 {editing ? null : <button class="test-btn" onClick={open}>Edit</button>}
-                <button class="perm-x" aria-label={`Remove policy ${policy.label}`} {...cursorTipOn(`Remove policy ${policy.label}`)} onClick={onRemove}>✕</button>
+                <button class="perm-x" aria-label={`Remove policy ${policy.label}`} {...cursorTipPlain(`Remove policy ${policy.label}`)} onClick={onRemove}>✕</button>
             </div>
             {broken ? <div class="set-err pol-broken">Broken: {broken}. It decides nothing until fixed.</div> : null}
             {editing
@@ -1232,6 +1253,37 @@ export function PolicyRow({ policy, broken, onEdit, onRemove }: { policy: Policy
     );
 }
 
+/**
+ * One hiding rule for every session on the policy page: its effect and pattern, who added it, and a remove. It is not
+ * edited: a changed pattern is a removal and an add. Removing a `hide` widens, so the first press may come back asking to
+ * confirm, naming the rules that would then decide.
+ * @group settings
+ * @gallery hide {"policy": {"id": "f1a2b3c", "scope": "global", "consumer": "files", "effect": "hide", "source": "/Users/me/proj/secrets/key-*", "label": "hide /Users/me/proj/secrets/key-*", "origin": "person", "created": 1760000000000}}
+ * @gallery confirm {"policy": {"id": "f1a2b3c", "scope": "global", "consumer": "files", "effect": "hide", "source": "/Users/me/proj/.env.local", "label": "hide /Users/me/proj/.env.local", "origin": "proposed", "created": 1760000000000}, "exposes": ["show /Users/me/proj/.env.*"]}
+ */
+export function FilesRuleRow({ policy, exposes, onRemove, onCancel }: { policy: PolicyRecord; exposes?: string[]; onRemove: (confirm: boolean) => void; onCancel?: () => void }) {
+    return (
+        <div class="pol-row" data-policy-id={policy.id}>
+            <div class="pol-head">
+                <span class={`pol-effect pol-${policy.effect === "hide" ? "deny" : "allow"}`}>{policy.effect === "hide" ? "hides" : "shows"}</span>
+                <span class="pol-label">{policy.source}</span>
+                <span class="pol-tag">files</span>
+                {policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null}
+                <button class="perm-x" aria-label={`Remove hiding rule ${policy.label}`} {...cursorTipPlain(`Remove hiding rule ${policy.label}`)} onClick={() => onRemove(false)}>✕</button>
+            </div>
+            {exposes
+                ? <div class="pol-confirm">
+                    <div class="set-warn">{exposes.length ? `Removing it lets these decide instead: ${exposes.join("; ")}.` : "Removing it lets the files it hides be read."} Remove it?</div>
+                    <div class="pol-actions">
+                        <button class="test-btn" onClick={() => onRemove(true)}>Remove</button>
+                        <button class="test-btn" onClick={onCancel}>Cancel</button>
+                    </div>
+                  </div>
+                : null}
+        </div>
+    );
+}
+
 /** The source a new global policy starts from: the shape every policy has, naming one host. */
 const POLICY_STARTER = '(c) => c.kind === "fetch" && c.host === "example.com"';
 
@@ -1244,20 +1296,44 @@ function Policies() {
     const [view, setView] = usePolicies();
     const [err, setErr] = useState("");
     const [effect, setEffect] = useState<PolicyRecord["effect"]>("allow");
-    const [consumer, setConsumer] = useState<"fetch" | "sh" | "setting">("fetch");
+    const [consumer, setConsumer] = useState<"fetch" | "sh" | "setting" | "page">("fetch");
     const [label, setLabel] = useState("");
     const [source, setSource] = useState(POLICY_STARTER);
+    const [hideEffect, setHideEffect] = useState<HideRuleEffect>("hide");
+    const [pattern, setPattern] = useState("");
+    // A page-tool card's draft, taken once: the form shows the whole source, and the person's own Add saves it.
+    const draft = policyDraft.value;
+    useEffect(() => {
+        if (!draft) return;
+        policyDraft.value = undefined;
+        setConsumer(draft.consumer); setEffect(draft.effect); setLabel(""); setSource(draft.source);
+    }, [draft]);
+    // The hiding rule whose removal is waiting to be confirmed, and what it would let decide.
+    const [confirming, setConfirming] = useState<{ id: string; exposes: string[] } | null>(null);
     if (!view) return null;
     const send = (payload: Record<string, unknown>): Promise<boolean> => askPolicies(payload).then((r) => {
         if (r?.view) { setView(r.view); setErr(""); return true; }
         setErr(r?.error ?? "The extension could not be reached.");
         return false;
     });
-    const rows = (list: PolicyRecord[]) => list.map((p) => (
+    const removeFiles = (id: string, confirm: boolean): void => {
+        void askPolicies({ op: "removeFiles", id, confirm }).then((r) => {
+            if (r?.view) { setView(r.view); setErr(""); setConfirming(null); return; }
+            if (r?.error === "confirm") { setConfirming({ id, exposes: (r.exposes ?? []).map((x) => view.global.find((p) => p.id === x)?.label ?? x) }); setErr(""); return; }
+            setErr(r?.error ?? "The extension could not be reached.");
+        });
+    };
+    const rows = (list: PolicyRecord[]) => list.map((p) => p.consumer === "files" ? (
+        <FilesRuleRow key={p.id} policy={p} exposes={confirming?.id === p.id ? confirming.exposes : undefined}
+            onRemove={(confirm) => removeFiles(p.id, confirm)} onCancel={() => setConfirming(null)} />
+    ) : (
         <PolicyRow key={p.id} policy={p} broken={view.broken[p.id]}
             onEdit={(patch) => { void send({ op: "edit", id: p.id, ...patch }); }}
             onRemove={() => { void send({ op: "remove", id: p.id }); }} />
     ));
+    const addFiles = (): void => {
+        void send({ op: "addFiles", effect: hideEffect, source: pattern.trim() }).then((ok) => { if (ok) setPattern(""); });
+    };
     const add = (): void => {
         void send({ op: "add", consumer, effect, label: label.trim(), source }).then((ok) => { if (ok) { setLabel(""); setSource(POLICY_STARTER); } });
     };
@@ -1273,14 +1349,24 @@ function Policies() {
                     <option value="ask">asks</option>
                     <option value="deny">refuses</option>
                 </select>
-                <select aria-label="New policy consumer" value={consumer} onChange={(e: any) => setConsumer(e.target.value === "sh" || e.target.value === "setting" ? e.target.value : "fetch")}>
+                <select aria-label="New policy consumer" value={consumer} onChange={(e: any) => setConsumer(e.target.value === "sh" || e.target.value === "setting" || e.target.value === "page" ? e.target.value : "fetch")}>
                     <option value="fetch">fetches</option>
                     <option value="sh">shell calls</option>
                     <option value="setting">setting changes</option>
+                    <option value="page">page tools</option>
                 </select>
                 <input class="perm-input" type="text" placeholder="Label" aria-label="New policy label" value={label} onInput={(e: any) => setLabel(e.target.value)} />
                 <textarea class="pol-source-input" aria-label="New policy source" rows={3} spellcheck={false} value={source} onInput={(e: any) => setSource(e.target.value)} />
                 <button class="test-btn" onClick={add}>Add</button>
+            </div>
+            <div class="set-hint">Hiding rules for every session: a hidden file's name stays listed, and no reader gets its content.</div>
+            <div class="pol-add pol-add-files">
+                <select aria-label="New hiding rule effect" value={hideEffect} onChange={(e: any) => setHideEffect(e.target.value === "show" ? "show" : "hide")}>
+                    <option value="hide">hide</option>
+                    <option value="show">show</option>
+                </select>
+                <input class="perm-input" type="text" placeholder="/Users/me/proj/secrets/key-* or /files/agent/.env.local" aria-label="New hiding rule pattern" value={pattern} onInput={(e: any) => setPattern(e.target.value)} />
+                <button class="test-btn" onClick={addFiles}>Add for every session</button>
             </div>
             <div class="set-hint">Built-in: always in force, and not editable.</div>
             <div class="pol-row pol-builtin">
@@ -1705,6 +1791,15 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                     <input type="url" placeholder="http://box:3002" value={c.priceSnapshotUrl}
                         onChange={(e: any) => setField("priceSnapshotUrl", e.target.value.trim())} />
                 </label>
+                <label data-setting="electricityMode" class="set-field"><SettingLbl k="electricityMode" />
+                    <select value={c.electricityMode || "auto"}
+                        onChange={(e: any) => setField("electricityMode", e.target.value as MlConfig["electricityMode"])}>
+                        <option value="auto">Auto: two-rate when an off-peak price is set, else flat</option>
+                        <option value="flat">Flat: one price per kWh</option>
+                        <option value="two-rate">Two-rate: a normal and an off-peak price</option>
+                        <option value="dynamic">Dynamic: each hour at its day-ahead spot price</option>
+                    </select>
+                </label>
                 <label data-setting="electricityPerKwh" class="set-field"><SettingLbl k="electricityPerKwh" />
                     <input type="number" min="0" step="0.01" value={c.electricityPerKwh || ""} placeholder="0.30"
                         onChange={(e: any) => { const n = parseFloat(e.target.value); setField("electricityPerKwh", Number.isFinite(n) && n > 0 ? n : 0); }} />
@@ -1721,6 +1816,22 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                     <input type="checkbox" checked={c.electricityOffPeakWeekends}
                         onChange={(e: any) => setField("electricityOffPeakWeekends", e.target.checked)} />
                     <SettingLbl k="electricityOffPeakWeekends" />
+                </label>
+                <label data-setting="electricityZone" class="set-field"><SettingLbl k="electricityZone" />
+                    <input type="text" maxLength={32} value={c.electricityZone} placeholder="none"
+                        onChange={(e: any) => setField("electricityZone", e.target.value.trim())} />
+                </label>
+                <label data-setting="electricityTz" class="set-field"><SettingLbl k="electricityTz" />
+                    <input type="text" maxLength={64} value={c.electricityTz} placeholder={deviceTz() || "this device's"}
+                        onChange={(e: any) => setField("electricityTz", e.target.value.trim())} />
+                </label>
+                <label data-setting="electricityAddersPerKwh" class="set-field"><SettingLbl k="electricityAddersPerKwh" />
+                    <input type="number" step="0.01" value={c.electricityAddersPerKwh || ""} placeholder="0"
+                        onChange={(e: any) => { const n = parseFloat(e.target.value); setField("electricityAddersPerKwh", Number.isFinite(n) ? n : 0); }} />
+                </label>
+                <label data-setting="electricityVat" class="set-field"><SettingLbl k="electricityVat" />
+                    <input type="number" min="0" max="99.99" step="0.1" value={vatPercent(c.electricityVat)} placeholder="0"
+                        onChange={(e: any) => { const n = parseFloat(e.target.value); setField("electricityVat", Number.isFinite(n) ? n / 100 : 0); }} />
                 </label>
                 <label data-setting="electricityCurrency" class="set-field"><SettingLbl k="electricityCurrency" />
                     <input type="text" maxLength={8} value={c.electricityCurrency} placeholder="EUR"
@@ -1845,6 +1956,11 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                     <input type="checkbox" checked={c.autoApproveReadonly}
                         onChange={(e: any) => setField("autoApproveReadonly", e.target.checked)} />
                     <SettingLbl k="autoApproveReadonly" />
+                </label>
+                <label data-setting="functionSurface" class="set-check">
+                    <input type="checkbox" checked={c.functionSurface}
+                        onChange={(e: any) => setField("functionSurface", e.target.checked)} />
+                    <SettingLbl k="functionSurface" />
                 </label>
                 </Section>
 

@@ -10,8 +10,11 @@ import type { AgentStep, Session } from "../store";
 import { decidedSteps, stepKey, askKey } from "../ui-kit";
 import type { StepAsk } from "../../contract";
 import { ASK_ID } from "../../approval-key";
+import { ownGateWaiting } from "../step-needs-person";
+import { taskAskWaiting } from "../transcript/task-ask-card";
 import { utilitySummariesOn } from "../transcript/summaries";
 import { genTitle } from "../debug-reducer";
+import type { SendOutcome } from "../drafts";
 
 // Multi-run HUD state. The card shows ONE run (the SELECTED one); a tab strip switches between concurrent
 // runs. These are keyed by run hash so one run's collapse/dismiss never touches another's ("" selection =
@@ -94,9 +97,33 @@ export const composerMaxSteps = signal(20);         // step budget for a UI-star
 export const composerStream = signal(true);
 export const composerStarting = signal(0);          // timestamp: a UI run was sent, awaiting its first event (bridge pill)
 /** What a NEW run's send took out of the composer (its text, images, readable files and element), kept until the worker has taken the run. */
-export interface ComposerDraft { text: string; imgs: string[]; files: SentFile[]; element: ElementContext | null; refusal?: string }
+export interface ComposerDraft { text: string; imgs: string[]; files: SentFile[]; element: ElementContext | null; refusal?: string;
+    /** The draft store holds the text, images and files too (drafts.ts `sendHeld`): a refusal reads them back from there, once. */
+    held?: true }
 /** The composer's content from the last send of a new run: a refused start (`__mlStartRefused`) puts it back, with the reason. */
 export const composerDraft = signal<ComposerDraft | null>(null);   // state: ui — lives only until the worker answers the start
+
+// state: ui (each new run the composer sent that the worker has not answered yet, oldest first: when it was sent, and how
+// its held draft settles; a page that dies first leaves the draft held, and the next load puts it back, drafts.ts)
+const startWaiters: { t0: number; settle: (o: SendOutcome) => void }[] = [];
+
+/**
+ * Settles when the worker answers the new run the composer is sending now: ok once a run created at or after `t0`
+ * surfaces on the card ({@link startSurfaced}), a failure with the reason when it is refused ({@link startRefused}).
+ * The card's 10 s "Starting…" bridge running out is neither.
+ * @param t0 when the run was sent, on the clock a run's `createdTs` uses
+ */
+export function awaitStart(t0: number): Promise<SendOutcome> {
+    return new Promise((settle) => startWaiters.push({ t0, settle }));
+}
+
+/**
+ * A run created at `createdTs` is on the card: every start sent before it has been taken.
+ * @param createdTs the run's creation time
+ */
+export function startSurfaced(createdTs: number): void {
+    while (startWaiters.length && startWaiters[0].t0 <= createdTs) startWaiters.shift()!.settle({ ok: true });
+}
 
 /**
  * The worker refused the run the composer just sent (a file past its cap, no model, a page it cannot host): reopen the
@@ -106,6 +133,7 @@ export const composerDraft = signal<ComposerDraft | null>(null);   // state: ui 
 export function startRefused(reason: string): void {
     const d = composerDraft.value;
     composerStarting.value = 0;
+    startWaiters.shift()?.settle({ ok: false, error: reason });
     if (!d) return;
     composerDraft.value = { ...d, refusal: reason };
     composerElement.value = d.element;
@@ -143,13 +171,14 @@ export const orbHover = signal(false);              // hovering the working orb 
 /** Runs whose card title we have already asked the utility model for — one attempt each, success or not. */
 export const cardTitleTried = new Set<string>();
 
-/** The first nested ask inside a running step still waiting for an answer from this surface, if any. */
+/** The first nested ask inside a running step still waiting for an answer from this surface, if any: not external (answered elsewhere), with an id the answer can carry (`ASK_ID`), and not already answered here. */
 export const pendingAskOf = (hash: string, st: AgentStep): StepAsk | undefined =>
     st.pending && st.seq != null ? st.asks?.find((a) => a.state === "pending" && !a.external && typeof a.id === "string" && ASK_ID.test(a.id) && !decidedSteps.has(askKey(hash, st.seq!, a.id))) : undefined;
 
-// A live, not-yet-decided approval gate (mirrors PendingNote's blocked check): the step's own, or a nested ask inside it.
+// A live, not-yet-decided approval gate (mirrors PendingNote's blocked check): the step's own, or a nested ask inside it. Narrower than
+// `stepNeedsPerson` ON PURPOSE: a gate already decided on this surface shows no card while the transcript still holds the step open for the worker's event.
 export const isPendingGate = (hash: string, st: AgentStep): boolean =>
-    !!(st.pending && st.awaitingApproval && !(st.seq != null && decidedSteps.has(stepKey(hash, st.seq)))) || !!pendingAskOf(hash, st);
+    (ownGateWaiting(st) && !(st.seq != null && decidedSteps.has(stepKey(hash, st.seq)))) || !!pendingAskOf(hash, st);
 
 // --- Multi-run card selection ---------------------------------------------------------------------
 // A run is TERMINAL once its turn settled (not mid-turn): a follow-up run() keeps the prior summary, so
@@ -158,8 +187,8 @@ export const runIsDone = (s: Session): boolean => s.status !== "pending" && (s.s
 /** Is this run WAITING ON YOU — a gate open with no decision yet? What makes a card demand attention
  *  rather than merely report. */
 export const runIsPending = (s: Session): boolean => hasPendingGate(s) || (!!s.startAsk && !s.startAsk.outcome);
-/** Is a tool gate of this run open? A start card waits behind one (docs/spec/SITE_ACCESS_SLICE3.md 1.1). */
-export const hasPendingGate = (s: Session): boolean => (s.steps || []).some(st => isPendingGate(s.hash, st));
+/** Is a tool gate of this run open, or a detached cell's ask waiting (task-ask-card.tsx)? A start card waits behind one (docs/spec/SITE_ACCESS_SLICE3.md 1.1). */
+export const hasPendingGate = (s: Session): boolean => (s.steps || []).some(st => isPendingGate(s.hash, st)) || taskAskWaiting(s.taskAsks, s.hash);
 // The runs the card cares about: non-silent agent runs the user hasn't dismissed. A silent run
 // (ml.agent({ silent })) shows no card (approvals still surface, handled per-run below). Stable tab
 // order by createdTs so tabs don't reshuffle as runs emit.

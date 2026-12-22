@@ -5,10 +5,10 @@
   "python": "3.14.2",
   "pythonArchiveSha256": "c609e078adab90e2c6bacb6afafacd5eaf60cd94cf670f1e159565725fcd448d",
   "cpython": {
-    "repo": "https://github.com/parawanderer/cpython",
+    "repo": "https://github.com/wanderdev0/cpython",
     "base": "v3.14.2",
     "branch": "ml/restricted-mode",
-    "commit": "35bd1d69510546a78db769fd67079297042cef4a",
+    "commit": "c582a1f34d04a9428e2724cf5bf6d857329016a1",
     "restrictedPySha256": "41d1ee60599c426d1c7c16e9f90dba2e881962fdb41829e044bd8fa82f1ae5d4"
   },
   "patches": {
@@ -16,13 +16,13 @@
     "exclude": [
       "Tools/restricted"
     ],
-    "count": 27
+    "count": 28
   },
   "artefact": {
-    "host": "github release on the fork (parawanderer/cpython), Shane's decision 2026-10-19; the consumer pins tag and sha256 and verifies before unpacking",
-    "tag": "pyodide-314.0.3-ml-35bd1d69",
-    "name": "pyodide-restricted-314.0.3-35bd1d69",
-    "url": "https://github.com/parawanderer/cpython/releases/download/pyodide-314.0.3-ml-35bd1d69/pyodide-restricted-314.0.3-35bd1d69.tar.gz",
-    "sha256": "93eda2433fa4f650ba395f9df09f6e5c8d4398446d3b295c1075599b52873751"
+    "host": "github release on the fork (wanderdev0/cpython), Shane's decision 2026-10-19; the consumer pins tag and sha256 and verifies before unpacking",
+    "tag": "pyodide-314.0.3-ml-c582a1f3",
+    "name": "pyodide-restricted-314.0.3-c582a1f3",
+    "url": "https://github.com/wanderdev0/cpython/releases/download/pyodide-314.0.3-ml-c582a1f3/pyodide-restricted-314.0.3-c582a1f3.tar.gz",
+    "sha256": "b171af72c1d1c256a82f013f193e545c7cdfe905abb9b4ea2eca938952fa8bd0"
   }
 }

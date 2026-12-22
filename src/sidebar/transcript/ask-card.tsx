@@ -7,29 +7,86 @@
 
 import type { AgentStep } from "../store";
 import { rev, focusMode } from "../store";
-import { ARRIVAL_ASK, ARRIVAL_DENIED, type StepAsk } from "../../contract";
+import { ARRIVAL_ASK, ARRIVAL_DENIED, type AskSite, type StepAsk } from "../../contract";
 import { ASK_ID } from "../../approval-key";
-import { decidedSteps, sendApproval, askKey, cursorTipOn } from "../ui-kit";
+import { askSiteOf } from "../../ask-site";
+import { answeredByPolicy } from "../../task-asks";
+import { decidedSteps, sendApproval, askKey, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { services } from "../services";
-import { CopyableCode } from "../code-block";
+import { CopyableCode, PauseBadge, hotAsk, type PauseSite } from "../code-block";
 import { ApprovalRow } from "./approval-row";
 import { IconWarn } from "../icons";
 import { REVEALS_CAUSE, shCardLines, type ShCardLine, type ShFacts } from "../../shell/sh-call";
 import { isCallAsk } from "../../shell/sh-entries";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { putCardLines, putSubject, type PutFacts } from "../../shell/sh-put";
+import { serverCardLines } from "../../tools/server-ask";
+import { PAGE_ASK_KIND, pageCardLines } from "../../page-ask";
+import { PageAskFacts, pageAskGuard } from "./page-ask-card";
 
 /** What each kind of ask is, said as the card's question. A kind this build does not know is asked about plainly. */
 const ASK_TITLE: Readonly<Record<string, string>> = {
     sh: "While it runs, this step wants to start a program:",
     put: "While it runs, this step wants to write a file you attached to this machine:",
+    server: "While it runs, this step wants to send data off this machine:",
 };
 
 /** How an answered ask reads on its line, by state. */
 const ASK_DONE: Record<StepAsk["state"], string> = {
     pending: "waiting", allowed: "allowed", denied: "denied", cancelled: "cancelled", timeout: "nobody answered in time",
     unattended: "refused: nobody to ask", ended: "the turn ended first", limit: "refused: asked too often",
+    moved: "moved to its task; it is answered there",
 };
+
+/**
+ * Whether an ask is waiting for the person HERE, which is what the card draws buttons for: still `pending`, and not just
+ * answered from this surface (`decidedSteps`, before the worker's event lands). The one reading, shared by the card and the
+ * code's pause marks.
+ * @param a the ask
+ * @param hash the run, absent where the run cannot be answered from here
+ * @param seq the step's seq
+ * @returns true when it waits
+ */
+export function askWaiting(a: StepAsk, hash: string | undefined, seq: number | undefined): boolean {
+    return a.state === "pending" && !(hash && seq != null && decidedSteps.has(askKey(hash, seq, a.id)));
+}
+
+/**
+ * Where a step's code paused: the site of the first of its asks that is waiting ({@link askWaiting}) on a run the runtime
+ * still holds. An ask left `pending` on a run that ended or was stopped points at nothing: the card beside the code says
+ * so, and the code does not claim the opposite. DISPLAY ONLY (`AskSite`): the code block draws it, and nothing decides on it.
+ * @param st the step
+ * @param hash the run
+ * @param live whether the runtime still holds the run's gates (`stillLive`, the card's own `live`)
+ * @returns the site, or undefined
+ */
+export function pausedSite(st: AgentStep, hash: string | undefined, live: boolean): AskSite | undefined {
+    if (!live) return undefined;
+    for (const a of st.asks ?? []) { const site = askWaiting(a, hash, st.seq) ? askSiteOf(a.site) : undefined; if (site) return site; }
+    return undefined;
+}
+
+/** What ties an ask's card to its box in the code: the ask within its STEP, since the wire counter restarts per cell and two steps can carry equal ids. */
+const markKey = (st: AgentStep, id: string): string => `${st.step}:${st.seq}:${id}`;
+
+/**
+ * Where a step's code paused, for EVERY ask of it that is waiting ({@link askWaiting}) on a run the runtime still holds, as a
+ * debugger shows every paused point. Each site carries its ask and, with 2+ asks waiting, its number among them: the order
+ * `AskList` lists the cards in, which count a waiting ask with no site too, so a badge and its card always agree.
+ * DISPLAY ONLY, like {@link pausedSite}.
+ * @param st the step
+ * @param hash the run
+ * @param live whether the runtime still holds the run's gates
+ * @returns the sites, in the cards' order; none when the run is not live
+ */
+export function pausedSites(st: AgentStep, hash: string | undefined, live: boolean): PauseSite[] {
+    if (!live) return [];
+    const waiting = (st.asks ?? []).filter((a) => askWaiting(a, hash, st.seq));
+    const several = waiting.length > 1;
+    // The four numbers only (`askSiteOf`), never the stored object spread: a site read from storage or a hub can carry any
+    // other key, `n` and `of` included, and those reach the badge's markup. The number is computed here, never read.
+    return waiting.flatMap((a, i) => { const site = askSiteOf(a.site); return site ? [{ ...site, ask: markKey(st, a.id), ...(several ? { n: i + 1, of: waiting.length } : {}) }] : []; });
+}
 
 /**
  * The lines a card shows for an ask's facts: a shell call's own (argv, program, cwd, sandbox, paths, effects), or for a
@@ -44,6 +101,12 @@ export function askLines(a: StepAsk): ShCardLine[] {
     if (a.kind === "put") {
         try { return putCardLines(a.facts as unknown as PutFacts); } catch { /* facts of another shape: drawn as they are */ }
     }
+    if (a.kind === "server") {
+        const lines = serverCardLines(a.facts);
+        if (lines) return lines;
+    }
+    // A page tool's rows as text, for a place that draws no card of its own (the card itself is `PageAskFacts`).
+    if (a.kind === PAGE_ASK_KIND) return pageCardLines(a.facts, a.why).filter((l) => l.key !== "link").map((l) => ({ label: "", value: l.key === "args" ? l.shown! : l.parts.map((p) => p.text).join("") }));
     return Object.entries(a.facts ?? {}).map(([label, v]) => ({ label, value: typeof v === "string" ? v : JSON.stringify(v) }));
 }
 
@@ -65,12 +128,18 @@ export function FactList({ lines, cls = "ask-facts", skipCommand }: { lines: ShC
                 {lines.filter((l) => !l.command).map((l, i) => (
                     <div key={i} class={l.warn ? "warn" : undefined}>
                         <dt>{l.warn ? <IconWarn /> : null}{l.label}</dt>
-                        <dd class={l.tip ? "has-tip" : undefined} {...(l.tip ? { tabIndex: 0, ...cursorTipOn(l.tip) } : {})}>{l.value}</dd>
+                        <dd class={l.tip ? "has-tip" : undefined} {...(l.tip ? { tabIndex: 0, ...cursorTipPlain(l.tip) } : {})}>{l.value}</dd>
                     </div>
                 ))}
             </dl>
         </>
     );
+}
+
+/** The handlers that light a card's own box in the code while the pointer or focus is on the card. */
+function hotOn(id: string): Record<string, () => void> {
+    const on = () => { hotAsk.value = id; }, off = () => { if (hotAsk.value === id) hotAsk.value = null; };
+    return { onPointerEnter: on, onPointerLeave: off, onFocusIn: on, onFocusOut: off };
 }
 
 /** How long a card that was just answered takes to leave, in the calm view: the footer's count has ticked by then. */
@@ -82,6 +151,7 @@ const LEAVE_MS = 520;
  * eases away rather than vanishing, so what you just did visibly goes somewhere. An answered ask of another kind (an
  * arrival) stays the one line it was.
  * @gallery {"st":{"step":3,"seq":3,"tool":"exec","pending":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}}]},"hash":"r1","live":true}
+ * @gallery two waiting {"st":{"step":3,"seq":3,"tool":"exec","pending":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}},{"id":"a1123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","log"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}}]},"hash":"r1","live":true}
  * @gallery-flow answered the card eases away tests/gallery-flows/AskListAnswer.mjs {"st":{"step":3,"seq":3,"tool":"exec","pending":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}}]},"hash":"r1","live":true}
  * @group approval
  * @param st the step
@@ -91,7 +161,7 @@ const LEAVE_MS = 520;
 export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live: boolean }) {
     const asks = st.asks ?? [];
     const seq = st.seq;
-    const isWaiting = (a: StepAsk): boolean => a.state === "pending" && !(hash && seq != null && decidedSteps.has(askKey(hash, seq, a.id)));
+    const isWaiting = (a: StepAsk): boolean => askWaiting(a, hash, seq);
     const waitingNow = asks.filter(isWaiting);
     // The cards that WERE waiting a render ago and are not now, kept on screen for the length of their exit. Only a
     // call's ask, and only in the calm view: elsewhere a card answered is a card gone, as it always was.
@@ -136,14 +206,20 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                 const arrival = a.kind === ARRIVAL_ASK ? "ask" as const : a.kind === ARRIVAL_DENIED ? "deny" as const : undefined;
                 if (!waiting) return isCallAsk(a.kind) ? null : <AskDone key={a.id} a={a} />;
                 return (
-                    <div key={a.id} class="astep-approve ask">
+                    <div key={a.id} class="astep-approve ask" {...hotOn(markKey(st, a.id))}>
+                        {live && waitingNow.length > 1 ? <PauseBadge n={waitingNow.indexOf(a) + 1} of={waitingNow.length} /> : null}
                         {arrival
                             // An arrival's card is its line: the page, and the policy that holds the run there.
                             ? <span class="appr-ask">{a.why?.line ?? String(a.facts?.url ?? "")}</span>
                             : <>
                                 <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind] : <>While it runs, this step asks for <b>{String(a.kind)}</b>:</>}</span>
-                                {a.why ? <div class="appr-note" {...cursorTipOn(a.why.detail)}><IconWarn /><span>{a.why.line}</span></div> : null}
-                                <FactList lines={askLines(a)} />
+                                {a.kind === PAGE_ASK_KIND
+                                    // The reason is one of its rows, so it is drawn once.
+                                    ? <PageAskFacts a={a} />
+                                    : <>
+                                        {a.why ? <div class="appr-note" {...cursorTipPlain(a.why.detail)}><IconWarn /><span>{a.why.line}</span></div> : null}
+                                        <FactList lines={askLines(a)} />
+                                    </>}
                             </>}
                         {!live
                             ? <span class="appr-dead">This run ended before anyone answered, so there is nothing left to approve.</span>
@@ -151,7 +227,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                             // which the worker reads as the step's own gate.
                             : a.external || !hash || seq == null || typeof a.id !== "string" || !ASK_ID.test(a.id)
                                 ? <span class="appr-dead">Waiting for the run's external approver.</span>
-                                : <ApprovalRow grants={false} arrival={arrival} decide={(ok, _persist, feedback) => {
+                                : <ApprovalRow grants={false} arrival={arrival} guard={a.kind === PAGE_ASK_KIND ? pageAskGuard(a.id) : undefined} decide={(ok, _persist, feedback) => {
                                     decidedSteps.add(key);
                                     rev.value++;
                                     sendApproval(hash, seq, ok, false, feedback, a.id);
@@ -188,7 +264,10 @@ function AskDone({ a }: { a: StepAsk }) {
     }
     const argv = a.kind === "put" ? putSubject(a.facts) : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : a.kind;
     const waited = a.answeredAt != null ? ` after ${Math.max(0, Math.round((a.answeredAt - a.raisedAt) / 1000))} s` : "";
-    const outcome = a.state === "pending" ? "answered, waiting for the run" : Object.hasOwn(ASK_DONE, a.state) ? ASK_DONE[a.state] : String(a.state);
+    const policy = a.state === "allowed" ? answeredByPolicy(a) : undefined;
+    // The label is the person's text: a text node, never markup.
+    const outcome = policy !== undefined ? <>allowed by the policy "{policy}"</>
+        : a.state === "pending" ? "answered, waiting for the run" : Object.hasOwn(ASK_DONE, a.state) ? ASK_DONE[a.state] : String(a.state);
     return (
         <div class={`astep-ask-done ${a.state === "allowed" ? "ok" : "no"}`}>
             Asked to {a.kind === "put" ? "write" : "run"} <code>{argv}</code>: {outcome}{waited}{a.note ? <> — “{a.note}”</> : null}

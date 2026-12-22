@@ -11,15 +11,20 @@
 
 import type { SettingsAnchor, SettingsTab } from "./settings-page";
 import { PANEL_SECTIONS, PANEL_TABS, SETTING_PLACES, type PanelTab } from "../contract/contract-config";
+import { TASK_STATUSES, type TaskStatusName } from "./task-rows";
 
 /** The views a URL can name. */
-export type MainRoute = "search" | "settings" | "attention";
+export type MainRoute = "search" | "settings" | "attention" | "tasks";
 
 /** What a URL names: a session, or a main view (and, for settings, which tab and block), or one setting's row, or
  *  neither (the list). */
 export interface Route {
     session?: string;
+    /** With `session`: its summary page is open on this tab (`s/<runtime:hash>/summary/tasks`). */
+    summary?: SummaryTab;
     main?: MainRoute;
+    /** With `main: "tasks"`: the one status filter the address presets (`tasks/running`). */
+    status?: TaskStatusName;
     tab?: SettingsTab;
     anchor?: SettingsAnchor;
     /** Under the Extension tab: a tab of the extension's settings view (`settings/extension/advanced`). */
@@ -44,8 +49,18 @@ export function parseRoute(hash: string): Route {
     const legacy = /^#s=(.+)$/.exec(hash);
     if (legacy) return { session: decodeURIComponent(legacy[1]) };
     const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-    if (parts[0] === "s" && parts[1]) return { session: decodeURIComponent(parts.slice(1).join("/")) };
+    // The key is ONE segment: `formatRoute` encodes it, so a key holding a "/" arrives as %2F. What may follow it is the
+    // summary page and its tab; a step's address (`s/<key>/step/<n>`, LINKS.md) would fit beside it the same way.
+    if (parts[0] === "s" && parts[1]) {
+        const session = decodeURIComponent(parts[1]);
+        if (parts[2] !== "summary") return { session };
+        return { session, summary: SUMMARY_TABS.find((t) => t === parts[3]) ?? "summary" };
+    }
     if (parts[0] === "search" || parts[0] === "attention") return { main: parts[0] };
+    if (parts[0] === "tasks") {
+        const status = TASK_STATUSES.find((x) => x === parts[1]);
+        return status ? { main: "tasks", status } : { main: "tasks" };
+    }
     if (parts[0] === "settings") {
         const tab = TABS.find((t) => t === parts[1]);
         if (!tab) return { main: "settings" };
@@ -69,8 +84,46 @@ export function formatRoute(r: Route): string {
         return r.section && PANEL_SECTIONS[r.panelTab].includes(r.section)
             ? `#/settings/${r.tab}/${r.panelTab}/${r.section}` : `#/settings/${r.tab}/${r.panelTab}`;
     }
+    if (r.main === "tasks") return r.status && TASK_STATUSES.includes(r.status) ? `#/tasks/${r.status}` : "#/tasks";
     if (r.main) return `#/${r.main}`;
     if (r.setting && isSettingKey(r.setting)) return `#/setting/${r.setting}`;
+    if (r.session && r.summary) {
+        const tab = SUMMARY_TABS.includes(r.summary) ? r.summary : "summary";
+        return `#/s/${encodeURIComponent(r.session)}/summary${tab === "summary" ? "" : `/${tab}`}`;
+    }
     if (r.session) return `#/s/${encodeURIComponent(r.session)}`;
     return "";
 }
+
+/** What the address writer does to the address bar: put the view's address in a new history entry (a step Back
+ *  undoes), rewrite the entry in place, or clear the hash; `null` leaves the address alone. */
+export type AddressWrite = { how: "push" | "replace"; hash: string } | { how: "clear" } | null;
+
+/**
+ * THE ADDRESS WRITER'S DECISION, given the address now in the bar (`hash`), the one the page last read or wrote
+ * (`seen`) and the view on screen (`want`). Pure, so every case is tested without a page.
+ *
+ * An address that has MOVED ON since it was read (back, then a link, faster than a render) is left alone: writing then
+ * would put the older view's address over the newer one, and the `hashchange` already queued would read the overwritten
+ * address (a quick back then `#/search` landed on the list). The reader applies the new one.
+ *
+ * A step you go back from is pushed; rewriting the SAME place (an old `#s=` link, another settings tab) replaces.
+ * Closing the summary page or switching its tab also replaces: only opening it is a step Back undoes, so Back after a
+ * close does not open it again.
+ */
+export function addressWrite(hash: string, seen: string, want: Route): AddressWrite {
+    if (hash !== seen) return null;
+    const to = formatRoute(want);
+    if (hash === to || (!to && !hash)) return null;
+    if (!to) return { how: "clear" };
+    const here = parseRoute(hash);
+    const sameSummary = !!here.summary && here.session === want.session && !here.main && !want.main;
+    const same = formatRoute(here) === to || ((here.main === "settings" || !!here.setting) && want.main === "settings") || sameSummary;
+    return { how: same ? "replace" : "push", hash: to };
+}
+
+/** The page's tabs, in the spec's order. The summary is home. */
+export const SUMMARY_TABS = ["summary", "resources", "files", "access", "tasks"] as const;
+
+/** One of the summary page's tabs, by name. */
+export type SummaryTab = typeof SUMMARY_TABS[number];

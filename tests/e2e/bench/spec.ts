@@ -84,10 +84,49 @@ export interface BenchTask {
     /**
      * Run with ml.sh ON against a real `wmlhost`, over a fresh temp workspace holding `files`, with each of `manifests`
      * stored for it as Settings stores one (run-once.mjs `shell`). Every gate of such a run is ruled by `shLeaseDecide`
-     * (bench/sh-lease-approver.mjs), whatever the sweep's `approve` says: only the run's own exec step is approved, and
-     * every ml.sh ask is denied. Needs a UI `surface`. Part of the task's hash.
+     * (bench/sh-lease-approver.mjs), whatever the sweep's `approve` says: only the run's own exec step is approved (and its
+     * python_exec cell where `approve` names it), and every ml.sh ask is denied. Needs a UI `surface`. Part of the task's hash.
      */
-    shell?: { files?: Record<string, string>; manifests?: Record<string, unknown>[] };
+    shell?: { files?: Record<string, string>; manifests?: Record<string, unknown>[]; approve?: ("exec" | "python_exec")[] };
+    /**
+     * Start the run with NO TAB, as "No tab" in the start form does (docs/spec/TABLESS_RUN.md): on the sentinel host, never
+     * on a page, so `start` is not set. Needs a UI `surface`. With `shell`, name `approve: ["python_exec"]`: a Python cell
+     * is the run's only way to ml.sh until a run with no tab has `exec`. Part of the task's hash only when set.
+     */
+    noTab?: boolean;
+    /**
+     * Files attached to the run's first message, as a person attaches them from the HUD: the run's session holds them and
+     * a worker-hosted run's Python reads them under /files/attached/ (a text file the message can hold whole is also
+     * framed into it, FILE_INLINE_MAX). Needs a UI `surface`. Their bytes are part of the task's hash.
+     */
+    files?: { name: string; type: string; text: string }[];
+    /**
+     * Entries put in the SECRET REGISTRY before the run, as Settings, Secrets stores them (`ml_secret_registry` in
+     * `chrome.storage.local`): every crossing into a script or the model then scrubs each value to `[REDACTED:<NAME>]`.
+     * A fixture's value is a fixed fake string, never a real credential. Part of the task's hash (names and the values' sha).
+     */
+    secrets?: { name: string; value: string }[];
+    /**
+     * Files at rest in the run's `/files/agent/` before its first model call, keyed `agent/<path>` (the TEST-ONLY
+     * `agentFiles` of `__mlStartUserRunForTest`): a state no attachment produces, such as a hidden `.env` or a file whose
+     * registered value reads masked. Needs a UI `surface`. Part of the task's hash (paths and the texts' sha).
+     */
+    agentFiles?: Record<string, string>;
+    /**
+     * The page's viewport and device pixel ratio (Playwright's 1280 x 720 at 1 otherwise). Also an `apply` effect. Part of
+     * the task's hash when set.
+     */
+    display?: { width: number; height: number; dpr?: number };
+    /**
+     * Crash the run's tab (CDP `Page.crash`) when its Nth PAGE tool call starts (bench/crash-arm.mjs `PAGE_TOOLS`), so the
+     * call is in flight when the renderer dies: the crash measurement (notebooks/move-run/crash-arms). The arm is the
+     * cell's `__CRASH_ERROR_HINT__` define; a build that is not that arm is refused. Needs a UI `surface`. Part of the
+     * task's hash when set.
+     */
+    crashAt?: number;
+    /** a UI run's step budget (the start request's `maxSteps`; a console run uses `agentOptions`). Needs a UI `surface`.
+     *  Part of the task's hash when set. */
+    maxSteps?: number;
     /** a SECOND measured turn in the same session */
     followup?: string;
     /**
@@ -211,6 +250,10 @@ export function defineInterview(def: Omit<InterviewDef, "kind">): InterviewDef {
 
 /** What a combination of dimension values DOES to a run. Returned by the spec's `apply`. */
 export interface CellEffects {
+    /** query parameters added to the task's `start` route for this cell (a page drawn per cell, e.g. a font size) */
+    startParams?: Record<string, string | number>;
+    /** the page's viewport and device pixel ratio for this cell (see BenchTask.display) */
+    display?: { width: number; height: number; dpr?: number };
     /**
      * esbuild `--define` values for a VARIANT BUILD of the extension. An experimental dimension belongs
      * here rather than in the product's config: the build takes ~25ms, and a hypothesis that may well
@@ -266,6 +309,28 @@ export interface BenchSpec<D extends Dimensions = Dimensions> {
      * were LOOKING at rather than what they did. `"never"` for a long sweep where disk beats diagnosis.
      */
     capture?: "failure" | "always" | "never";
+    /**
+     * Rerun a failed cell IN THE SAME INVOCATION, by the class of its failure (metrics.mjs `failureClass`): `transport`
+     * (the server or the network) at most this many times, unlimited when absent, after a growing wait; any other
+     * failure (a harness timeout, an error) at most `other` times, after which the cell is final and failed. Counted over
+     * the cell's attempts under one cache key, so the limit holds across resumes. Absent: a failed cell runs once per
+     * invocation and again on the next, as it always has.
+     */
+    reruns?: { transport?: number; other?: number };
+    /** a dimension whose values run SIDE BY SIDE (cells.mjs `interleave`): repeat by repeat, task by task, the first
+     *  value rotating, so a drift over a sitting falls on every value alike. The arm of a confirmatory sweep. `"random"`:
+     *  within each block (one repeat of one model) the cells run in an order drawn from a PRNG seeded once per sitting;
+     *  the seed is written to sittings.jsonl before the first run (a spec with `random` needs `preflight`). */
+    interleave?: (keyof D & string) | "random";
+    /** leave a (combination, task) pair out of the matrix: a sweep whose arm runs on one task only. */
+    omit?: (combo: Record<string, string>, task: BenchTask) => boolean;
+    /**
+     * Run in SITTINGS with a pre-flight (sitting.mjs): before a sitting starts, the tree must be clean and at the first
+     * sitting's commit, and each selected model's digest and served sampling defaults, the sha256 of each named file and
+     * of each named text must match the earlier sittings'; else the sweep refuses to start. Each sitting's record goes to
+     * the sweep's sittings.jsonl.
+     */
+    preflight?: { files?: string[]; texts?: Record<string, string>; /** sha256 of the pre-registration file, recorded in sittings.jsonl before the first run; a later sitting must match. */ preregSha?: string };
     /** the axes of the matrix */
     dimensions: D;
     /** the tasks each combination is run against */

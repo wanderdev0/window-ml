@@ -1,7 +1,7 @@
 # The Pyodide core built from the restricted-mode fork
 
 `python_exec` runs a Pyodide **core** (`pyodide.mjs`, `pyodide.asm.mjs`, `pyodide.asm.wasm`, `python_stdlib.zip`,
-`pyodide-lock.json`) built from `parawanderer/cpython` branch `ml/restricted-mode`, so the dialect's restriction is
+`pyodide-lock.json`) built from `wanderdev0/cpython` branch `ml/restricted-mode`, so the dialect's restriction is
 enforced under wasm and not only in the desktop tests. The wheels stay stock: the fork changes no object header and no
 stable-ABI surface, so the `cp314-pyemscripten_2026_0_wasm32` wheels from the Pyodide CDN keep working.
 
@@ -19,6 +19,11 @@ window-ml pins and verifies, as `scripts/fetch-hub.mjs` does for the hub binary.
   Pyodide's own `0001`-`0009`, runs `make all-but-packages`, and packs the five core files.
 - `scripts/fetch-pyodide-wheels.mjs` downloads the tarball into `pyodide-core/`, verifies the sha256 BEFORE unpacking,
   then fetches the wheels. An artefact with no sha256 is skipped. `--core <tarball>` installs a local build.
+- A clone that shares the main checkout's core by symlinking `pyodide-core` is never fetched THROUGH the link
+  (`scripts/fetch-pyodide-core.mjs`): a link whose target's `.pin` holds this clone's sha256 is kept as it is, and one
+  whose target holds another core, has no `.pin` or does not exist is replaced by a clone-local folder holding this
+  clone's pin, with one line saying so and why. The target, which other clones on the other pin still use, is not
+  touched. A real folder or an absent one is fetched in place, as before.
 - `build.mjs` copies `pyodide-core/` into `dist/pyodide/`, else the stock npm core with a warning.
 
 ## Traps

@@ -9,7 +9,7 @@
 // The answer's media and python's image are cropped from the worker's own masked capture (src/sw/worker-media.ts), never
 // fetched from a page-supplied src: the <img> here is a flat green PNG the page draws at 120×80, and the HUD card's crop is
 // that green at that size.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import http from "node:http";
 import zlib from "node:zlib";
 import { launchExtension, configureExtension, waitForMl, watchRunEvents, inShell } from "./harness.mjs";

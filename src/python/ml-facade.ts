@@ -11,8 +11,9 @@
 //   also carries `run_sync` (Pyodide's, over JSPI; None where there is none), `charge(chars)`, which bills the dialect's
 //   budget inside and does nothing outside, `frame(value)`, the DataFrame builder, and `asks`, the exception an inside
 //   call raises when its source needs the person (None outside).
-// The request is `{ seq, call, args }` only. Which client and run it is for is stamped outside, by the offscreen document,
-// so the facade sends nothing it did not get from the harness. It holds no JsProxy, and no function the cell can reach
+// The request is `{ seq, call, args }` and, when it can tell, the call's `site`: where in the cell's own text the call was
+// made (`AskSite`, display only; `_site` below). Which client and run it is for is stamped outside, by the offscreen
+// document, so the facade sends nothing it did not get from the harness. It holds no JsProxy, and no function the cell can reach
 // gets to the transport except through a member call.
 
 /** The Python names the facade's install defines in a cell's namespace (for PY_RESERVED_NAMES when it is wired). */
@@ -79,17 +80,60 @@ def _ml_make(_send, _codec):
         if isinstance(x, list): return [_in(v) for v in x]
         return x
 
+    # WHERE THE CALL WAS MADE, for the card that asks about it (AskSite: display only, 1-based lines, 0-based UTF-16 columns,
+    # in the cell's own text). The first frame outward from here that is the cell's own (compiled as "<python_exec>", its
+    # lines already the user's) gives the CALL instruction's span. CPython counts columns in UTF-8 bytes of the line it
+    # compiled, which the runner indented by four spaces; both are undone against the cell's text (the frame's _ml_src).
+    try:
+        import sys as _sys
+        _gf = _sys._getframe
+    except Exception:
+        _gf = None
+    _CELL, _INDENT = "<python_exec>", 4
+
+    def _site():
+        if _gf is None:
+            return None
+        try:
+            f, n = _gf(1), 0
+            while f is not None and f.f_code.co_filename != _CELL:
+                f, n = f.f_back, n + 1
+                if n > 64:
+                    return None
+            _src = None if f is None else f.f_globals.get("_ml_src")
+            if type(_src) is not str:
+                return None
+            want, pos = f.f_lasti // 2, None
+            for k, p in enumerate(f.f_code.co_positions()):
+                if k == want:
+                    pos = p
+                    break
+            if pos is None or None in pos:
+                return None
+            lines = _src.split("\\n")
+            out = []
+            for ln, bc in ((pos[0], pos[2]), (pos[1], pos[3])):
+                if ln < 1 or ln > len(lines):
+                    return None
+                head = lines[ln - 1].encode("utf-8")[:max(0, bc - _INDENT)].decode("utf-8", "ignore")
+                out.append((ln, len(head.encode("utf-16-le")) // 2))
+            return {"line": out[0][0], "col": out[0][1], "endLine": out[1][0], "endCol": out[1][1]}
+        except Exception:
+            return None
+
     _seq = [0]
     _run_sync, _charge, _frame, _asks = (getattr(_codec, _k, None) for _k in ("run_sync", "charge", "frame", "asks"))
 
-    async def _ask(name, args, kwargs):
+    async def _ask(name, args, kwargs, site=None):
         _seq[0] += 1
         seq = _seq[0]
         wire_args = [_out(a) for a in args] + ([_out(kwargs)] if kwargs else [])
-        return seq, await _send(_dumps({"seq": seq, "call": name, "args": wire_args}))
+        req = {"seq": seq, "call": name, "args": wire_args}
+        if site is not None: req["site"] = site
+        return seq, await _send(_dumps(req))
 
-    async def _call(name, args, kwargs):
-        seq, raw = await _ask(name, args, kwargs)
+    async def _call(name, args, kwargs, site=None):
+        seq, raw = await _ask(name, args, kwargs, site)
         return _answer(name, seq, raw)
 
     def _answer(name, seq, raw):
@@ -117,7 +161,7 @@ def _ml_make(_send, _codec):
         # One call, waited on in place over JSPI: the cell's stack suspends until the answer, and nothing else runs
         # Python on its namespace meanwhile (docs/plan/repl/ML_TABLE.md, "The requirement of the JSPI route").
         if _run_sync is None: raise MlError("Absent", "ml." + name + " needs a sandbox that can wait in place, which this one cannot")
-        seq, raw = _run_sync(_ask(name, args, kwargs))
+        seq, raw = _run_sync(_ask(name, args, kwargs, _site()))
         # The answer's size is charged HERE, on the cell's own stack, before it is decoded: inside run_sync the
         # awaited chain runs on the event loop, where the dialect's budget counts nothing (python-table-charge.test.mjs).
         if _charge is not None: _charge(len(raw))
@@ -139,26 +183,81 @@ def _ml_make(_send, _codec):
         return _frame(_call_sync("table", (src,), opts))
     _table.__name__ = _table.__qualname__ = "table"
 
+    def _fetch(url, format="markdown", **kwargs):
+        """A URL's body as a dict you own: \`r = ml.fetch("https://…")\`, then \`r["text"]\` (also \`status\`, \`ok\`, \`type\`, and
+        \`markdown\` for HTML, \`json\` for JSON). A URL the person has not approved asks them once. For a CSV as a frame,
+        \`ml.table(url)\` after it."""
+        if type(url) is not str: raise TypeError("ml.fetch takes a URL string, got " + type(url).__name__)
+        if type(format) is not str or format not in ("markdown", "html"): raise TypeError('ml.fetch: format is "markdown" or "html"')
+        for k in kwargs:
+            if k in ("credentials", "rendered", "fresh"): raise TypeError("ml.fetch(" + k + "=…) is not available to code: it needs its own approval. Use the fetch_url tool for it.")
+            raise TypeError("ml.fetch takes no keyword " + repr(k)[:64])
+        return _call_sync("fetch", (url,), {"format": format} if format != "markdown" else {})
+    _fetch.__name__ = _fetch.__qualname__ = "fetch"
+
     class _Member:
         __slots__ = ("_name",)
         def __init__(self, name): object.__setattr__(self, "_name", name)
         def __setattr__(self, k, v): raise AttributeError("ml is read-only")
-        def __call__(self, *args, **kwargs): return _call(self._name, args, kwargs)
+        def __call__(self, *args, **kwargs): return _call(self._name, args, kwargs, _site())
         # A namespace member (ml.sh.run) is one call named by its dotted path: the server decides whether it exists.
         def __getattr__(self, name):
             if name.startswith("_") or "." in self._name: raise AttributeError(name)
             return _Member(self._name + "." + name)
         def __repr__(self): return f"<ml.{self._name}: await it>"
 
+    class _DynFn:
+        __slots__ = ("_b", "_f")
+        def __init__(self, b, f): object.__setattr__(self, "_b", b); object.__setattr__(self, "_f", f)
+        def __setattr__(self, k, v): raise AttributeError("ml is read-only")
+        # ONE wire call, \`dynamicTools(bundle, fn, args)\`: the bundle and the function travel as data, so the dotted form
+        # never reaches the wire as a member name and \`_Member\` keeps refusing a second dot (docs/spec/FUNCTION_SURFACE.md).
+        def __call__(self, *args, **kwargs):
+            if len(args) > 1 or (args and kwargs): raise TypeError("ml.dynamicTools." + self._b + "." + self._f + " takes one dict of arguments, or keywords")
+            if args and not isinstance(args[0], dict): raise TypeError("ml.dynamicTools." + self._b + "." + self._f + " takes its arguments as a dict, got " + type(args[0]).__name__)
+            return _call("dynamicTools", (self._b, self._f, dict(args[0]) if args else dict(kwargs)), {}, _site())
+        def __repr__(self): return f"<ml.dynamicTools.{self._b}.{self._f}: await it>"
+
+    class _DynBundle:
+        __slots__ = ("_b",)
+        def __init__(self, b): object.__setattr__(self, "_b", b)
+        def __setattr__(self, k, v): raise AttributeError("ml is read-only")
+        def __getattr__(self, name):
+            if name.startswith("_"): raise AttributeError(name)
+            return _DynFn(self._b, name)
+        def __getitem__(self, name):
+            if type(name) is not str: raise TypeError("a function name is a string")
+            return _DynFn(self._b, name)
+        def __repr__(self): return f"<ml.dynamicTools.{self._b}>"
+
+    class _Dyn:
+        """The server tools this run was given, called from code: \`await ml.dynamicTools.<bundle>.<fn>({...})\`; a bundle
+        id that is not a Python name is \`ml.dynamicTools["<id>"].<fn>\`. Each call asks the person first."""
+        __slots__ = ()
+        def __setattr__(self, k, v): raise AttributeError("ml is read-only")
+        def __getattr__(self, name):
+            if name.startswith("_"): raise AttributeError(name)
+            return _DynBundle(name)
+        def __getitem__(self, name):
+            if type(name) is not str: raise TypeError("a bundle id is a string")
+            return _DynBundle(name)
+        def __repr__(self): return "<ml.dynamicTools: ml.dynamicTools.<bundle>.<fn>({...})>"
+
+    _DYN = _Dyn()
+
     class _Ml:
         """window.ml, over the wire. Every member is awaited (\`rows = await ml.dereference("@tool:…", pipe=".rows")\`) but
-        \`ml.table\`, which returns its DataFrame in place: \`df = ml.table("current")\`."""
+        \`ml.table\` and \`ml.fetch\`, which answer in place: \`df = ml.table("current")\`, \`r = ml.fetch(url)\`."""
         __slots__ = ()
         # \`_table\`, not \`table\`: a class body that assigns a name looks it up in the class and the module only, never in
         # this enclosing function, so \`table = staticmethod(table)\` is a NameError.
         table = staticmethod(_table)
+        fetch = staticmethod(_fetch)
+        # \`dynamicTools\` is served here, not set on the class, so \`dir(ml)\` and \`help(ml)\` never list it: the facade
+        # cannot tell whether this run has it, and no listing names a member the code cannot call (FUNCTION_SURFACE.md).
         def __getattr__(self, name):
             if name.startswith("_"): raise AttributeError(name)
+            if name == "dynamicTools": return _DYN
             return _Member(name)
         def __setattr__(self, k, v): raise AttributeError("ml is read-only")
         def __repr__(self): return "<ml: await ml.<member>(…)>"

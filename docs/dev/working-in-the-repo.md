@@ -139,8 +139,9 @@ file, so a move made with it never trips this.
 **RULE — JSDoc that CONTRADICTS the code is a defect; JSDoc that is INCOMPLETE is not.** In a `.ts` file the
 compiler treats JSDoc as prose — `@param` names and types are never checked — and this repo lifts the
 contract's JSDoc verbatim into what the MODEL reads, so drift there ships a wrong API reference. `node
-scripts/check-jsdoc.mjs` reports three things: a doc block immediately followed by another doc block (it
-documents nothing), a `@param` naming something the declaration does not have, and a `@param {string}` on an
+scripts/check-jsdoc.mjs` reports three things: a doc block followed by another doc block with only whitespace
+between (it documents nothing; the file's module header is exempt, and under `--new` this one is ratcheted by
+line, not by file), a `@param` naming something the declaration does not have, and a `@param {string}` on an
 `x: number` — the last only when both are concrete primitives that disagree, because `{Object}` for a `Record`
 is JSDoc's own vaguer spelling rather than drift. A MISSING `@param` is never reported, and neither is a block
 above `range: mlRange,` — a member documented where it joins the API but declared in another file, so nothing
@@ -215,6 +216,39 @@ decay is inert and the ranking is plain churn; a file whose ratio falls below ab
 stopped. **Decay can never hide bloat**: every file over 800 lines that does not make the ranking is listed
 underneath it anyway, with its commit count, because big-and-quiet is exactly what a decayed score buries.
 
+## Duplicated code: copies, edited copies, and the same idea twice
+
+Two tools, because duplication comes in kinds a single measure cannot see. Usage and flags: the `find-clones` skill;
+the 2026-12-06 run and every number below: `notebooks/clones/duplication.ipynb`.
+
+**Copies are cheap to find exactly** (`scripts/find-clones.mjs`, two seconds over `src/`). It hashes the normalised
+token sequences of syntactic units (identifiers and literals abstracted) and keeps the largest group at each place.
+What makes the ranking usable is the PARAMETER count: the positions where the copies differ, collapsed by consistent
+renaming. Extracting a copy costs a function signature, so a group needing a parameter for every second token is a
+shape coincidence, not a copy, and the score `(n−1)·tokens·max(0, 1 − 4·params/tokens)` sinks it. On `src/` this
+finds 2.1% of tokens redundant at a 50-token minimum: little, and mostly UI markup and a few re-declared helpers. Most
+of the repo's copy is in `tests/` (about 10%): shared preambles and harness functions copied between a red-team test
+and its positive twin.
+
+**jscpd finds a different set.** It matches identical token WINDOWS: it does not abstract names (so it misses
+renamed copies, most of ours), its windows start and end mid-expression (most of what it finds that we do not), and
+by default it drops clones under five lines. The two overlap on about half of jscpd's pairs. Its useful extra was
+runs of JSX siblings, which led `find-clones` to treat JSX children, object properties and array elements as runs.
+
+**The same idea written differently needs meaning, not tokens** (`scripts/semantic-clones/`). Every function is
+embedded with `qwen3-embedding:8b` on the box (7,460 functions, about 7 minutes on the GPU; cached by text). Mutual
+nearest neighbours with cosine ≥ 0.8 are tiered by syntactic similarity, and a local model (`qwen3.6:35b`) judges
+the edited copies (tier 2) and the different-code pairs (tier 3) with excerpts of their tests. What we learned:
+
+- Raw embedding neighbours are dominated by functions that SHARE A JOB BY DESIGN: implementations of one interface
+  (the four `SessionHost`s), and a wrapper beside what it wraps. Two structural filters (one calls the other; same
+  method name on classes implementing a common interface) remove about a quarter of the pairs before any model call.
+- The judge over-reports, even told what does not count: three of every four judged pairs came back "same" or
+  "overlap". Its verdicts rank; they do not confirm. Confirmation is a differential test: both implementations fed
+  the same adversarial inputs, or, where reading cannot settle it, a characterization test of each.
+- Tests rarely help the judge, because most duplicated helpers have no direct test: most candidate pairs
+  have none on either side (three in five). That is also why such copies drift unnoticed.
+
 ## Vitals
 
 **The codebase is itself an experiment, and `node scripts/vitals.mjs` is its record.** Whether agents can keep a
@@ -283,6 +317,16 @@ date is YOUR responsibility** — every time you change a self-tool's behaviour,
 mention in the same change. Do this proactively, never ask the user whether to. (Skills live in `.claude/skills/`;
 the `observe` skill is the reference example.)
 
+## Reading your own context size
+
+`node scripts/context-usage.mjs` finds the session's transcript under `~/.claude/projects/<slug>/` and prints the size
+of the last request (input + cache-read + cache-creation tokens of the last non-sidechain assistant line) as one
+line, reading only the file's tail. Three limits, all stated in the line or the skill: it lags the live context by one
+turn; the window size is not in the log, so it comes from `--limit` or `CLAUDE_CONTEXT_LIMIT` and there is no per-model
+table (a figure a model reads is true or absent); and without `--session` it picks the newest file in the project
+folder, which can be another session's. A session working in a clone has its transcript under the folder it STARTED in, so `--session <id>` falls back to searching every project folder by file name when the cwd's folder is missing or has no match. The skill: `.claude/skills/context-usage/SKILL.md`; the test:
+`tests/context-usage.test.mjs`.
+
 ## No padding in model-facing text
 
 **RULE — never pad model-facing text for alignment.** Column-aligning a list with `padEnd` is a HUMAN
@@ -316,13 +360,12 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   the npm scripts, not just in hand-run commands: `test:chat` built only `dist-web/` while running two specs that
   load `dist/` and `dist-native/`, and `pretest:e2e` built only `dist/` while the suite reads `dist-web/` too —
   both now run **`npm run build:all`**, which is the one command that builds every bundle.
-- **Iterating? Run a GENRE, not the suite: `npm run test:core`** (~8s, 1,394 tests) — `node scripts/test.mjs`
+- **Iterating? Run a GENRE, not the suite: `npm run test:core`** — `node scripts/test.mjs`
   with `core` / `panel` / `ext` / `chat` / `python` / `live`, `--list` to see what each holds, `--timings` for
   per-file durations slowest-first (`npm run test:chat` is the chat page's suite by name: that genre plus its two
-  Playwright specs). The full suite is ~40s in parallel, and its floor is now its slowest FILE
-  (`background` 22s, `cdp-stream` 20s), which is the right cost in CI and the wrong one in a
-  loop where you changed one pure module. **`--timings` is a SERIAL measure** — one process per file, so its
-  total is a sum (206s), not a wall clock; read it for per-file cost, never for what the suite takes. `core` is DERIVED — everything the named genres do not claim — so
+  Playwright specs). The full suite is several minutes in parallel, which is the right cost in CI and the wrong one
+  in a loop where you changed one pure module. **`--timings` is a SERIAL measure** — one process per file, so its
+  total is a sum, not a wall clock; read it for per-file cost, never for what the suite takes. `core` is DERIVED — everything the named genres do not claim — so
   a new test file runs by DEFAULT rather than falling out of every bucket and being silently skipped; the
   cost of that direction is that a new SLOW file quietly lands in `core`, which is what `--timings` is for.
   The OTHER cost is a whole subsystem landing there one file at a time — thirteen `hub-*` tests and nine
@@ -330,8 +373,18 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   **`node scripts/test.mjs --check-genres`** (pre-commit hook + CI's `tools` job) fails when four files sharing a
   name prefix all sit in `core`: four files on one subject are a subject, and a subject gets a genre. `redteam` is
   the one GLOB genre — every `tests/redteam-*.test.mjs` no other genre names lands there with no edit to the table —
-  and `--check-genres` also refuses a `redteam-*python*` row that neither `python` nor `python-host` names.
+  and `--check-genres` also refuses a `redteam-*python*` row that neither `python` nor `python-host` names. The
+  `electricity-*` files reached four with the dynamic price and became the `electricity` genre, with `energy-stretch`.
+  `scripts/test-genres.mjs` (the table, imported by `scripts/test.mjs`) also refuses, at load, a genre key listed twice
+  in its `GENRES` source (`duplicateObjectKeys`, `scripts/js-scan.mjs`): an object literal hides the first entry, so its
+  files would silently run in no named genre.
   **`--files a.test.mjs b.test.mjs`** runs exactly those, which is what `scripts/test-cover.mjs` prints.
+  **`--shard=i/3`** picks shard i of a time-balanced split of the whole suite (or of the genre named) —
+  `scripts/test-shards.mjs`, the same split CI's `unit (i/3)` jobs run: longest-processing-time first over
+  per-file weights in `tests/test-shard-weights.json`, and a file not listed there takes its `default`, so a new
+  file lands in exactly one shard with no edit. Each CI shard uploads `unit-times-<k>` (leaf tests only,
+  `{file, name, ms}`, repo-relative) and `node scripts/test-shards.mjs build <unit-times-*.jsonl>` rewrites the
+  weights from those files (`list 1/3` prints a shard's files).
   Still run the full `npm test` before you commit; CI runs everything regardless.
 - **Test timings: the runner warns, it never fails.** `scripts/test.mjs` runs a second reporter beside the spec one
   (`scripts/test-times-reporter.mjs`; the console output is unchanged) and, once the run is over, prints ONE block at
@@ -360,7 +413,8 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   `tests/relay.test.js` for any new primitive. DOM-manipulating helpers
   (the agent tools) are tested against a real DOM via `loadDomWorld(html)`, which
   boots `injected.js` over a `jsdom` document. Live tests (`tests/live.test.js`)
-  are opt-in via `.env` (see `.env.example`). **Real-CPython tests**
+  are opt-in: `npm run test:live` sets `LIVE=1` for the genre, and a plain `npm test` never runs them even with a
+  `.env` at the repo root — that file is read only once `LIVE=1` has armed the rows (see `.env.example`). **Real-CPython tests**
   (`tests/python.test.mjs`) load Pyodide-in-Node against the shared
   `python-runtime.ts` (built to `dist/python-runtime.js`) — the actual PRELUDE +
   `wrapUserCode` the offscreen sandbox runs, so the tables→df/auto-cast/`tables`
@@ -379,7 +433,7 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   telling you to stage their generated output.
 
   ```bash
-  cd .. && git clone git@github.com:parawanderer/window-ml.git window-ml-<what-you-are-doing>
+  cd .. && git clone git@github.com:wanderdev0/window-ml.git window-ml-<what-you-are-doing>
   cd window-ml-<what-you-are-doing>
   ln -s ../window-ml/.env .env                       # the backend + key, for USE_ENV=1
   ln -s ../window-ml/pyodide-wheels pyodide-wheels   # 28MB of static wheels, don't re-download
@@ -491,19 +545,25 @@ each other while the machine ran three workers. The queue is FIFO among the admi
 waiting suite only while the suite cannot start), and with nothing running the head always starts. Each footprint
 records how many runs shared the machine (`runs`), for a later tuning. Work that is not a test run but wants the memory
 lock (probes, scans, notebook data runs) goes in as `--kind batch --workers N` (rule of 2026-11-09): after every test
-job, one at a time, all N workers or none (both caps hold even alone: a submit that could never fit exits 2), chunked to about five minutes, its footprints kept apart from the suites'. Every job has a wall-clock cap (rule of
+job, one at a time, all N workers or none (both caps hold even alone: a submit that could never fit exits 2), chunked to about five minutes, its footprints kept apart from the suites'. Every job owns a recorded process group: a detached job's `__job` leads its own group, and an attached job runs its command in a detached supervisor that leads the group (`pgid` recorded; stdio and exit status forwarded) and stops surviving members when the command ends; a waiting attached parent forwards SIGINT/SIGTERM/SIGHUP to the group and the supervisor ends the group when that parent dies (SIGKILL included). Only the recorded `pgid` is ever signalled, never a pattern, pid 0, 1 or the caller's own group; a reused pid (different start identity) is skipped, while a dead leader with living members in its group stops those members; an ended record is never signalled again, and the first read that finds its group empty records `groupGoneAt` (set by `finish` once the group is stopped); old records with no `pgid` are read as `pgid = pid` for a detached job while live under the same guards, and an old attached record with no `pgid` is signalled by its leader pid alone. A descendant that starts its own process group or session is not reached. Every job has a wall-clock cap (rule of
 2026-11-12): the longer of 50 minutes and 5× its kind's p90 duration, or `--max-time`. Past it, the queue stops the job's
-process group and records it `timedout`. On 2026-11-11 a detached loop of direct `node --test` runs, which bypass
+recorded group (SIGTERM, then SIGKILL 30 s later for anything left) and records it `timedout`. On 2026-11-11 a detached loop of direct `node --test` runs, which bypass
 test.mjs's watchdog, hung for 19.6 hours and held the queue. `--jobs N` still fixes the workers; CI, `TEST_SLOT=off` and a runner
-nested in a job skip it. `submit` and `wait` start a run without blocking the session. Commands, the opt-outs, where
+nested in a job skip it. `submit` and `wait` start a run without blocking the session. A finished record and its log are
+kept by when they ENDED — the newest 20, and anything that ended within the hour, whatever else finished — so a long
+suite submitted before a batch of short ones is still there for its waiter; `wait` on a pruned ticket names its ending
+from the footprints (2026-12-07: pruning by submit order dropped nine finished tickets). Commands, the opt-outs, where
 the state lives and the environment a detached job gets: the `test-slot` skill. A granted run joins the bench's memory
 ledger as kind `tests`, and each sizes itself from free memory less what the other has admitted and not yet started, so a
 sweep and a suite starting together do not count the same room. The limit: it covers only those runners, in clones that
 have pulled it, so before a direct `node --test` or a full suite in an older clone, check
-`pgrep -f 'node --import tsx --test'`. A clone that HAS the queue but predates 2026-11-22 is worse than one outside it:
-it reaps the shared queue under its own locale, reads live jobs as a reused pid and frees their slots (on 2026-11-29
-one read marked five records and over-admitted two runs). Pull before any queued run; a current copy names such a
-writer once per queue folder, and `grep -c sameStart scripts/test-slot.mjs` is 0 on a clone that must.
+`pgrep -f 'node --import tsx --test'`. A copy below the queue's `script-version` floor refuses to submit and names
+`git fetch origin && git merge origin/main`; the floor is raised only by the owner's `node scripts/test-slot.mjs
+raise-floor` from a clone at main (the `test-slot` skill). A clone that HAS the queue but predates 2026-11-22 is worse
+than one outside it: it reaps the shared queue under its own locale, reads live jobs as a reused pid and frees their
+slots (on 2026-11-29 one read marked five records and over-admitted two runs). Pull before any queued run; a current
+copy names such a writer once per queue folder, and `grep -c sameStart scripts/test-slot.mjs` is 0 on a clone that
+must.
 
 ## Scratch files go in your session's scratchpad, never in `/tmp`
 
@@ -603,6 +663,13 @@ required contexts a head has not reported, and `--wait` reruns the run once to f
 shape means the branch predates the step-gated jobs and needs a rebase. A PR that touches the tool is still Shane's
 merge.
 
+**The unit suite runs as three time-balanced shards behind a gate.** `unit (1/3)`, `unit (2/3)`, `unit (3/3)` each
+run `npm test -- --shard=k/3` (the partition is `scripts/test-shards.mjs`; weights and refresh above), and
+`unit (isolated bundle)` runs the one `npm run typecheck` plus the tools' suites against injected-isolated.js. The
+required check `test (node 26)` is the GATE job (`test`, matrix `node: [26]`): it runs on `always()` and passes only
+when every unit job's result is `success` (a failed, cancelled or skipped code run fails it; a prose-only change
+still passes). The workflow keeps its name `tests`, so merge-when-green's green check is unchanged.
+
 **A PR THAT CONFLICTS WITH ITS BASE HAS NO CHECKS AT ALL**, which is worse than red ones: a `pull_request` run is
 built against the MERGE COMMIT, so while there is none there is no run, and every push to that branch looks untested
 rather than failing. It happens to branches nobody touched — something lands on main and a PR becomes conflicting on
@@ -611,7 +678,7 @@ PR conflicts and commenting on each PR that a push to main just broke; `tests.ym
 cannot detect its own absence. If `gh run list` shows nothing for a commit you pushed, suspect this first.
 
 **The `ci` skill (`.claude/skills/ci/SKILL.md`) is the playbook**: open the PR, watch it in the
-BACKGROUND (`gh pr checks --watch`, ~6 minutes for a full run, the slowest of the three e2e shards being the long pole), read only the failing steps
+BACKGROUND (`gh pr checks --watch`, ~10 minutes for a full run, the slowest of the four e2e shards being the long pole), read only the failing steps
 (`gh run view <id> --log-failed`), fix forward on the branch, and — importantly — the list of
 KNOWN-BAD failures that arrived from other branches, so a red check that is not yours is named in the PR
 body rather than chased or silently re-run.
@@ -660,3 +727,21 @@ The incidents behind the rules above, one line each; the full story is in the se
   -P 0` read `0` as a second pattern and ended every session on the machine (2026-11-28); stop your own run with
   `node scripts/test-slot.mjs cancel <ticket>`. The full story:
   [`CASE_2026-11-28_PKILL.md`](../plan/repl/CASE_2026-11-28_PKILL.md).
+
+## `pr-intake`: the checklist on a PR head
+
+`node scripts/pr-intake.mjs <pr>` runs the checks a coordinator otherwise types by hand when a lane reports a head and
+again before a merge is armed, and prints one `ok|flag|info` line each: state, closing keywords, the `agent-post`
+footer, the file class, files merged by hand, removed tests, merge commits that carry a conflict edit, conflict with
+main, `ForTest` hooks, removed test lines, red-team files, the posts and the verdict among them, CI, and the arm line.
+`--all` is the board of every open PR. It is read-only and stateless (the only write is a temporary `refs/pr-intake/`
+ref, deleted at exit). It judges against its own fetch of main, fetched with `--refmap=` and `--no-write-fetch-head`,
+so `origin/main` and `FETCH_HEAD` are not moved. The verdict is read from a post's first line (`Named <sha>, no change
+asked.`), so a post phrased otherwise, or quoting the phrase further down, is no verdict. The arm line's `--read` lists
+only the posts up to the naming; a post after it is flagged and blocks the arm line, as does a closing-keyword hit.
+A closing keyword counts only where GitHub closes on it (adjacent to `#N`, `owner/repo#N` or an issue URL). Removed test
+lines are split into code and comment-or-blank, and once a verdict names an ancestor of the head only the code lines
+removed since then flag. A red `tests` run is compared job by job with main's newest completed run; the board ends with
+main's newest commit, its `tests` runs and the PRs merged in the last 24 hours.
+Who a head goes to next (a reviewer, or the coordinator first) is the skill's "Who a head goes to" section.
+`pr-intake` skill.

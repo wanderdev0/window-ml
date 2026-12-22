@@ -25,7 +25,7 @@
 // with no request at or past the bad hop. A judged hop that is followed RETURNS ITS BODY: the same-site
 // hop's body comes back (on main the final-origin guard withholds it), and that edge flips here too.
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startRedirectSite, redirectResolverArgs, secureOriginArgs } from "./fixtures/redirect/server.mjs";

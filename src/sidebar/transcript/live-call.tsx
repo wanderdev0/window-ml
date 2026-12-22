@@ -4,11 +4,11 @@
 // stopped. Display only; the step that replaces it is drawn from the parsed call.
 
 import { noteLiveCall } from "./just-arrived";
-import { noteLiveGlyphs, wasStreamed } from "./code-morph";
+import { arrivalsOf, noteLiveGlyphs, wasStreamed } from "./code-morph";
 import { liveMounted, liveUnmounted } from "./live-hold";
 import { focusMode } from "../store";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { Code, Dot, cursorTipOn } from "../ui-kit";
+import { Code, Dot, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { IconQuiet } from "../icons";
 import { markdown } from "../format";
 import { closeStreaming } from "./stream-close";
@@ -85,14 +85,15 @@ export function LiveCall({ call, leaving, queued }: { call: LiveToolCall; /** fo
     useLayoutEffect(() => { const el = body.current; if (!el) return; noteLiveCall(el.offsetHeight); if (follow.current) el.scrollTop = el.scrollHeight; });
     // As it unmounts for the step that replaces it, say where each character of the code sits, so the reformat can move them.
     // How long it stood and how many times it grew: a provider that sends the call whole leaves nothing to fly from.
-    const life = useRef({ at: Date.now(), arrivals: 0, chars: call.chars });
+    const life = useRef({ at: Date.now(), arrivals: 0, chars: call.chars, fragments: call.fragments });
     if (call.chars !== life.current.chars) { life.current.chars = call.chars; life.current.arrivals++; }
+    life.current.fragments = call.fragments;
     useLayoutEffect(() => {
         const el = body.current;
         liveMounted(call.index);
         return () => {
             liveUnmounted(call.index);
-            if (el) { noteLiveCall(el.offsetHeight); noteLiveGlyphs(el, wasStreamed(life.current.arrivals, Date.now() - life.current.at)); }   // the hand-over's window starts now
+            if (el) { noteLiveCall(el.offsetHeight); noteLiveGlyphs(el, wasStreamed(arrivalsOf(life.current.fragments, life.current.arrivals), Date.now() - life.current.at)); }   // the hand-over's window starts now
         };
     }, []);
     // The caret of a tree sits at the end of its last value: the tree is blocks, so it is placed by measuring (`.jt-args > .live-caret`).
@@ -127,7 +128,7 @@ export function LiveCall({ call, leaving, queued }: { call: LiveToolCall; /** fo
                 <span class={`astep-preview dim${written ? " written" : ""}`}>writing… {chars(call.chars)}{stall ? <span class="live-call-stall"> · {stall}</span> : null}</span>
                 {/* The calm view's form of the same readout: a slowly pulsing clock, its words in the tip. A spinner
                     would say "working", which is the one thing a stall cannot claim. */}
-                {stall ? <span class="live-call-quiet" role="img" aria-label={stall} {...cursorTipOn(stall)}><IconQuiet /></span> : null}
+                {stall ? <span class="live-call-quiet" role="img" aria-label={stall} {...cursorTipPlain(stall)}><IconQuiet /></span> : null}
             </div>
             {/* The reading view's step carries the fold rail down its left; the live call wears it too (STILL: nothing folds a call
                 that is being written), so it does not appear at the hand-over. */}

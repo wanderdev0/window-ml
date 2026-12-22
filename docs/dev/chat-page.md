@@ -17,9 +17,18 @@ The spec is [`docs/spec/CHAT_PAGE.md`](../spec/CHAT_PAGE.md) and the contract it
 | `fake-host.ts` | A scripted host with real epochs and cursors, for tests, the web build and demos. |
 | `demo-world.ts` | The fake host's runtimes and sessions: one of each state the page has to draw. |
 | `chat-app.tsx`, `chat.css` | The page: list and session, two panes or one. |
+| `narrow.ts` | Which of the three layouts a window gets (`useLayout`: wide, compact, phone), and `useNarrow`, the one-pane-at-a-time width query. |
+| `sessions-drawer.tsx` | The session list slid in over the open chat (a scrim, `min(320px, 85vw)`), the compact layout's way back to the list. |
+| `session-where.tsx` | The sub-line under a session's title: the device's name when two or more runtimes are known, and the page (chip, and the page pick where picking is allowed). |
 | `view-mode.tsx` | How much machinery the page shows (calm), whether the list pane is open, and the two controls that flip them. |
 | `web.tsx`, `chat.html` | The web entry, built to `dist-web/` by `scripts/build-web.mjs`. |
-| `local-host.ts` | This browser as a `SessionHost`: the client of the background's `ml-sessions` port, reconnecting when the worker is evicted. |
+| `local-host.ts` | This browser as a `SessionHost`: the client of the background's `ml-sessions` port, reconnecting when the worker is evicted. Its `onOpenFile` takes the worker's one `file` frame (opened at a file from the DevTools panel or the sidebar, `src/sw/sw-open-chat.ts`); only `chat-ext.tsx` sets it. |
+
+**Three layouts, not two** (`narrow.ts`). `.chat.narrow` means ONE PANE AT A TIME (width <= `NARROW_PX`) and carries the geometry: the single grid column, the back arrows, the full-screen docks. `.chat.phone` is a touch screen's chrome on top of it, and `.chat.compact` a narrow window whose PRIMARY input is a mouse or trackpad (a desktop browser in split view). `layoutOf` decides, and only `(pointer: coarse) and (hover: none)` together make a phone: a touch laptop's primary pointer is its trackpad, a tablet in split view's is the finger. The phone app's shell is a phone at any width (`useLayout(true)`). The hook follows a resize or a change of the primary pointer without a reload. A read of `narrow` is pane logic (stays); the model leading the header, the slide-over inside a menu (`MenuGroup`), touch-sized targets and the keyboard hints hidden are phone chrome (`layout === "phone"`, `.chat.phone`). A compact window keeps the desktop header order (title, sub-line, model at the right) and the flyout menus. `tests/chat-layout.test.mjs` holds the rule over every combination.
+
+**The session list in a compact window is a drawer, and the arrow never navigates there** (`sessions-drawer.tsx`). The phone's arrow goes back to the list because the list IS the previous screen; it calls `history.back()` when the page pushed the session's entry (`pushedEntry`), which returns to whatever page came BEFORE it, Settings when the session was opened from Settings → Runtimes → Storage. A compact window has no previous screen to go to, so its arrow ("Show sessions", `aria-expanded`) opens the list over the chat and writes no history. The drawer opens closed whatever `listOpen` says and never writes it, so widening the window shows the saved choice again; picking a session, Escape and the scrim close it; focus goes into the list and back to the arrow. The arrow sits under the drawer, so a pointer closes it by the scrim. Under reduced motion it does not slide.
+
+**The sub-line says the device only when there are several, and holds the page pick** (`session-where.tsx`). The device's name ("This browser") is drawn when the store knows two or more runtimes, online or not (an offline second device still makes the first one's name worth reading), in the session header and in the transcript's first line alike. The page pick (`PagePick`, which opens the attach form) lives there and not in the composer: the sub-line holds at most one page element (`pageParts`): where `pagePickState` allows picking (between turns, this device may resume, the runtime can run or detach a tab) the pick is drawn alone, naming the page when there is one; a busy run, or a device that may not resume, shows the page's read-only chip alone. A run with no page has only the pick, or what it says (`page: none`, or that picking waits for the turn to end). The sub-line wraps instead of clipping, or at 390px the pick was cut off behind an ellipsis. The phone app asks the same question through `SessionChrome.pagePick` and is unchanged.
 
 The address is the hash (`route.ts`): `#/s/<runtime:hash>`, `#/search`, `#/attention`, `#/settings[/<tab>[/<anchor>]]`. An
 anchor (`#/settings/extension/backup`) names a block inside a tab; `settingsAnchor` carries it to the settings view,
@@ -187,6 +196,23 @@ Timestamps are moved onto this client's clock (`ts - clockOffsetMs`) on the way 
 `quiet`. Side calls and highlights are quiet: a gloss that could not be fetched shows its own retry state, and a
 highlight fires on every pointer move. The client never updates a transcript optimistically: approving sends
 `approval.answer` and the gate closes when the runtime's resolved step arrives.
+
+## A session that hears nothing
+
+An opened session whose FRESH subscription has heard nothing at all (no event, no `backfilled`, not even an empty one) is
+`ChatStore.waiting`: `slow` after `WAIT_SLOW_MS` (4 s, the same beat as `LOADED_CEILING_MS`), `silent` after `WAIT_SILENT_MS`
+(15 s). `SessionWaiting` (`session-waiting.tsx`) draws "Loading…" before either, then that it is waiting for the runtime by
+name, then that the runtime has not answered, with Retry. Anything the subscription hears clears it for good; closing the
+session or opening another stops its timers. A resume never waits, the phone's cached copy included: the page has a
+transcript to show. Retry (`ChatStore.retry`) drops the subscription and makes it anew from the feed; it sends no command and
+reaches no run. The runtime's name is its own text: a text node in a `<bdi>`, bounded by `WAIT_NAME_MAX`, with a fixed phrase
+when there is none.
+
+A subscription that HEARS something but forms no session is a different case: its history arrived (`backfilled`) and the
+shared reducer built nothing from it, as when a run's first `chat` event never reached its runtime's index and all it
+holds is a `chat-result` with no turn to put it in. That session is in `ChatStore.empty`, and the pane says "This
+session's start was not recorded, so there is nothing to show." instead of "Loading…" with no end. An event that forms
+the session takes it out again, and so do a reset and the session going.
 
 ## Rendering by capability and grant
 
@@ -845,6 +871,12 @@ retention and eviction, and it reaches every device as an upsert, so a pin made 
 back rather than left claiming a pin the runtime refused. A runtime with no `session.pin` keeps the device's pin
 alone.
 
+**Session groups** (`session-groups.ts`, `session-groups-ui.tsx`, `group-box.tsx`; spec
+[`SESSION_GROUPS.md`](../spec/SESSION_GROUPS.md), BUILT). A named, coloured, foldable bundle of sessions between
+Pinned and the runtimes, stored on this device only (`view.sessionGroups`, declared `never` in the state registry) and
+drawn with the tab picker's group box. Where a row is drawn is `homeOf` (needs you, pinned, group, runtime); dragging
+is `pin-reorder.ts` with a `Cross` option, so there is one drag system.
+
 **A session with news you have not seen is UNREAD** (`read-marks.ts` `isUnread`, `readState`, `view.read`): its title is
 bold in the list, and nothing else changes (the dot slot says what the run is doing, and an accent dot there was the
 same colour as a running one; there is no count, because the number of events a run emits is not one anybody wants read
@@ -887,11 +919,14 @@ device gives a session two names on two screens. It arrives with a `session.rena
 `SessionSummary.page` has carried the URL, title and `tabId` since the index existed, and nothing rendered it: the
 header read `Work laptop · qwen3:32b`, which names the machine and the model and not the document being acted on.
 On a page whose whole point is that an agent owns several tabs at once, that is the missing half of a session's
-identity. The host now sits in the list row and in the header's sub-line, with the title and the full URL in the
-tip, because a URL is long and both places ellipsize.
+identity. The host sits in the header's sub-line, with the title and the full URL in the tip. It sat in each list row
+too until 2026-12-16, when Shane ruled it (and the agent robot beside it) noise down every row: a row's hover card now
+says the kind and the tab the session is on NOW (`tabState`, `tabWords` in session-summary.tsx: title and site, or
+"No tab"), and the summary page says it with the whole address. The phone's list dropped both the same day.
 
 It is deliberately NOT a link. Opening the URL would make a second tab showing the same document, which is exactly
-not the tab the run holds, and the contract has no command for bringing an existing one to the front.
+not the tab the run holds. The chip and the summary's Tab line send `tab.focus` instead (`tabFocus`, page-chip.tsx),
+wherever the runtime has `tabs` and the session holds a tab, a remote runtime included.
 
 **The peek** (`PagePeek`) sends `tab.screenshot` for the session and opens the result in the same full-size view an
 image in a transcript opens in. Three conditions, and each one is a real case rather than defensive coding:
@@ -1025,14 +1060,16 @@ composer's counters, quiet but present. Only what belongs to a thing you are REA
 table's controls, a code block's, a citation's tip. The rule exists because five separate hover-reveals turn
 finding a control into a memory game.
 
-**Panels dock to an edge** (`dock.tsx`), DevTools' way: the resource panel and the Python bench, each to the top,
-right, bottom or left of the reading column, picked from the region's `⋮` (which also maximizes, until Escape, and
+**Panels dock to an edge** (`dock.tsx`), DevTools' way: the resource panel, the Python bench, the run's log and state, and
+the calm view's own panels (the session's files, `id: "files"`, on the right by default; pinned messages and a canvas
+are meant to join it), each to the top, right, bottom or left of the reading column, picked from the region's `⋮` (which also maximizes, until Escape, and
 closes). Left and right run the column's height and top and bottom sit between them; the frame is the grid's second
 column, so the list and its rail keep the page's full height. Panels on one edge are TABS, and the tab bar is also
 the visible panel's header: a panel wraps its header row in `PanelHead` (sidebar/panel-head.tsx) and the dock renders
 it into the bar, so there is one bar rather than tabs over a row of controls. Elsewhere (the DevTools panel) there
 is no dock and the row renders in place. Regions resize from their inner edge down to a 64px strip, and the layout
-(the tree per edge, size per edge, where each closed panel goes back to) is a device preference (`dockLayout`). A phone draws every
+(the tree per edge, size per edge, where each closed panel goes back to) is a device preference (`dockLayout`). Sizes are
+kept per EDGE region, not per panel: a panel moved to another edge takes that edge's size, as in VS Code. A phone draws every
 open panel as one full-screen region. Two traps: `PanelHead` portals with Preact's own `render`, never
 `preact/compat`, whose global hooks turn `onChange` into `onInput` for every text input in the bundle; and context
 does not cross that portal, so a header row reads signals and props only. Docked panels read at their own base size
@@ -1111,6 +1148,18 @@ tab order while it is off screen. Only on a wide layout — a phone shows one pa
 list is a screen you go back to. The way back is a `☰` in the header of whatever pane is left, including the empty
 one, because a control that moves when nothing is open is a control you hunt for.
 
+### The task-ask deck's motion
+
+A detached task's ask deck (`task-ask-deck.tsx`, `CardDeck` in `ui-kit.tsx`) moves on the calm view's ordinary beat, `--calm-flow-ms` (260 ms), not the approval card's 420 ms: nothing is being read while it moves. The rules sit in `chat.css`, after `chat-ask-leave`.
+
+- **In.** The first card opens from nothing (`chat-ask-in`: height, margin and padding from 0, fading), so what is under it settles over the beat. The second ask's count and arrows (`DeckHead`, drawn INSIDE each card at two or more) fade in over the card's corner; they are out of flow, so the card neither moves nor restarts.
+- **A card replacing a card** (answered, or moved to with the arrows) is drawn as a STACK. The new card is in place from the first frame, with no animation (`.swap` only switches the entry one off), so its Approve button never moves. The outgoing card stays on as ONE overlay (`.task-ask-ghost`): `DeckView` copies the old card's DOM before the redraw replaces it (no id, no `data-ask-id`, `inert`, `aria-hidden`, laid over the old place), and it slides out sideways over 200 ms, opaque (the card's own `--panel`, with a ring and a soft shadow) until 60% of the way and fading only after (`task-ask-out`, to the left for an answer or `›`, to the right for `‹`: `task-ask-out-back`). It is taken away when its own animation ends (`afterOwnAnimations`, no timer); a newer swap removes it and starts its own, so ghosts never stack. The count is part of each card, so the copy carries the count it showed ("1 of 3") and slides away with it while the incoming card shows its own; nothing floats above the deck (a counter drawn once by the deck, over the corner, had the outgoing title butting against it). The deck clips while the overlay is there, and a POINTER press on the incoming card's buttons is refused for the overlay's life (the copy is inert and catches no click, so after a move, which has no hold, the press would approve a card not yet seen; a keyboard press is accepted), and its height eases from the old card's to the new one's on a Web Animation with the overlay's duration and easing, so two cards of different height do not make a jump. Reduced motion makes no overlay, and a deck that starts to leave drops it. Fading the new card in from 30% (the first version) still read as a pop; opening it from nothing, as a first card does, collapsed the deck for a frame and clamped the scroller.
+- **Out.** When the last card goes the deck is drawn once more from its last frame (`DeckFrame`, kept in a ref), with `leaving` on the same DOM node (no remount, so no card replays its entry), and folds away on `chat-ask-leave`; its buttons keep their place unseen and it is `inert`. It stays mounted until its own animations end (`afterOwnAnimations`, which also lets go of one that stalls or of a hidden document), so a missed end leaves no ghost. A new ask during the exit draws a normal deck at once. The exit is the calm view's only: elsewhere the deck leaves in the frame the last card does.
+- **A foot line** (a card that stopped waiting without an answer here) opens the way a card does.
+- **Reduced motion** draws none of it; the exit then ends in the frame after the last card goes, the one unavoidable jump.
+
+Guarded by the `// --- a detached task's deck moves in and out smoothly ---` rows of `tests/e2e/chat-web.spec.mjs`: the fold is read by seeking its animation to eleven points, so it does not depend on the runner's frame rate.
+
 ## Not yet
 
 - `CompositeHost.events` attaches to the host that owns a runtime when it subscribes, and does not move if a
@@ -1156,6 +1205,7 @@ resume and reset already are the reconciliation.
 
 ## Traps
 
+- **A `:has()` anchored on a large element restyles everything under it whenever its subtree changes** (`.chat:has(…)` and `.chat-main:has(…)` did, re-matched on inserts and class writes under the page: removing them took a streamed run's style recalc from 827 to 732 ms over 1.5 s at 4x CPU). Set a class from the component instead (`start-field`, `has-corner`, `has-waiting`, the code block's `finding`); keep `:has()` to anchors whose subtree is small. `tests/chat-restyle.test.mjs` refuses one on `.chat`, `.chat-main` or `.code-block`. The measurement: `notebooks/ui/chat-restyle.ipynb`.
 - **An open animation must not change what its box contains.** `chat-step-open` clips with `overflow: hidden`, which makes the body a block formatting context: it holds a float (the `@tool:` chip) and keeps its last child's bottom margin, and when the animation ends `overflow` reverts and both fall out in one frame (a step lost 22px, a group 29px). The bodies are `display: flow-root` so both states agree, and the room under a group is padding, not a margin. A row title (`.astep-said`) inside a group does not fade in: its rows mount with the group. Guarded by `tests/e2e/chat-expand-snap.spec.mjs`.
 - **One design language across the surfaces.** The phone app and the chat page's CALM view are the same product on two
   screens: same palette, same glyphs, same order, unless a device fact (a thumb, a sheet, a back gesture) makes one

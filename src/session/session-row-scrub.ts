@@ -15,7 +15,7 @@ import type { SessionSummary } from "./session-host";
  *  in a row is text. */
 export const ROW_IDENTIFIERS: ReadonlySet<string> = new Set([
     "id.runtime", "id.hash", "kind", "status", "model", "startedBy.id", "startedBy.kind",
-    "lineage.parent.runtime", "lineage.parent.hash", "lineage.request",
+    "lineage.parent.runtime", "lineage.parent.hash", "lineage.request", "origin", "rawHash",
 ]);   // state: fixed
 
 /**
@@ -24,9 +24,12 @@ export const ROW_IDENTIFIERS: ReadonlySet<string> = new Set([
  * list falls back from the title to the task, then to the hash), and a page whose URL is withheld is dropped whole.
  * @param row the row as the index holds it
  * @param subs the registry's substitutions, or null when they cannot be trusted
- * @returns the row, copied where a field changed
+ * @returns the row, copied where a field changed, and never with `rawHash`
  */
 export function rowForEgress<T extends SessionSummary>(row: T, subs: readonly RegistrySub[] | null): T {
+    // The page's own name for its session is the page's to be handed, on its origin, never a list's: dropped before
+    // anything else, so no early return can let it out.
+    if (row.rawHash !== undefined) { const { rawHash: _raw, ...rest } = row; row = rest as T; }
     if (subs && !subs.length) return row;
     return scrubLeaves(row, "", subs, 4) as T;
 }

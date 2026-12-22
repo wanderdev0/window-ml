@@ -5,6 +5,9 @@ import { type TabState, watchWhileWaiting, PageUnreachable, PING_TIMEOUT_MS } fr
 import { noteRunMechanic, navBarrier } from "./sw-runs";
 import { READOPT_TIMEOUT_MS } from "./nav-barrier";
 import { isNoTab } from "./no-tab";
+import { refuseIfRunCovered } from "./run-covered";
+import { refuseIfCovered } from "./sw-privacy";
+import { noteCrash, sendTurn } from "./crash-latch";
 
 // EVERY RUN_TOOL_IN_PAGE send goes through this: it waits out any in-flight navigation on the tab before
 // delegating. On a tab with no navigation pending, whenReady resolves immediately (zero cost) — so a
@@ -49,6 +52,22 @@ const crashedAfter = async (tabId: number): Promise<boolean> => {
     catch { return false; }
 };
 
+/**
+ * Refuse a send to a tab whose renderer has died, before any wait: delegateSend's own crash refusal and log line, for a
+ * caller that would otherwise wait the navigation barrier out first (a worker look or locate, sw-run-host.ts) when a
+ * crash ended a navigation and the re-adopt it waits for will never come.
+ * @param tabId the run's tab
+ * @param msg the message that would be sent (its tool names the log line)
+ * @throws {@link PageUnreachable} `crashed` when the tab reads unloaded and not discarded
+ */
+export const refuseIfCrashed = async (tabId: number, msg: unknown): Promise<void> => {
+    const turn = sendTurn(msg);
+    if (!(await crashedAfter(tabId))) return;
+    noteRunMechanic(tabId, { level: "error", subsystem: "page", kind: "unreachable", reason: "crashed", ms: 0, detail: sendDetail(tabId, msg) });
+    noteCrash(msg, tabId, turn);
+    throw new PageUnreachable("crashed", 0);
+};
+
 // A barrier wait shorter than this is the ordinary cost of a page committing a navigation, and saying so every
 // time would bury the waits that mattered.
 const BARRIER_NOTE_MS = 250;
@@ -60,11 +79,27 @@ const sendDetail = (tabId: number, msg: unknown): Record<string, string | number
     return { tab: tabId, ...(typeof name === "string" && name ? { tool: name } : {}) };
 };
 
+/** The run a delegated message is for (`payload.runId`), when it names one. */
+const runOf = (msg: unknown): string | undefined => {
+    const id = (msg as { payload?: { runId?: unknown } } | null)?.payload?.runId;
+    return typeof id === "string" && id ? id : undefined;
+};
+
 /** Send a message into a run's tab and wait for the page's answer, the way every delegated tool call is sent: held
  *  while the tab navigates, and watched while it waits, so a discarded tab is rebuilt and a frozen one is bounded
  *  (see above). Also how the worker pushes a run's toolset into a tab (sw-run-start.ts `adoptOnTab`). `beforeSend`, if
  *  given, runs just before each send, after every wait, and refuses it by throwing or rejecting. */
-export const delegateSend = async (tabId: number, msg: unknown, documentId?: string, beforeSend?: () => void | Promise<void>): Promise<any> => {
+export const delegateSend = (tabId: number, msg: unknown, documentId?: string, beforeSend?: () => void | Promise<void>): Promise<any> => {
+    // A crash under a turn's page call ends that turn after its step (crash-latch.ts), however the caller surfaces the
+    // error: recorded here, at the one place every crash of a delegated call leaves by, for the turn the send began in.
+    const turn = sendTurn(msg);
+    return sendWatched(tabId, msg, documentId, beforeSend).catch((e) => {
+        if (e instanceof PageUnreachable && e.state === "crashed") noteCrash(msg, tabId, turn);
+        throw e;
+    });
+};
+
+const sendWatched = async (tabId: number, msg: unknown, documentId?: string, beforeSend?: () => void | Promise<void>): Promise<any> => {
     // A run with no tab (no-tab.ts): its page tools are answered before they get here, and anything else has no page.
     if (isNoTab(tabId)) throw new Error("the run has no tab");
     // THE RUN'S LOG, not the transcript: a step already shows how long a tool took. What it cannot show is that
@@ -93,7 +128,19 @@ export const delegateSend = async (tabId: number, msg: unknown, documentId?: str
     // `beforeSend` may refuse the send by throwing, checked at each send after the waits (a run handed to the worker
     // meanwhile, sw-run-host.ts).
     // Awaited, then sent in the same turn: nothing else of this worker runs between the check and the send.
-    const send = async () => { await beforeSend?.(); return documentId ? chrome.tabs.sendMessage(tabId, msg, { documentId }) : chrome.tabs.sendMessage(tabId, msg); };
+    // Privacy mode (PRIVACY_MODE.md, gate 1) is decided at each send, after every wait, and again when the answer arrives:
+    // an answer from a tab covered while the call was out is dropped, and the caller reads the fixed text instead.
+    // A page tool's send (a call, its answer, a verify, the turn's finish) is judged by the run's recorded pages too
+    // (`refuseIfRunCovered`), so a stale tab id reaches no covered page and no unrelated tab. Any other send is judged by
+    // the tab here; the adopt (ADOPT_RUN_NOW) is judged by the run or its destination too, by `adoptOnTab`'s `beforeSend`.
+    const guard = (): Promise<void> => (msg as { type?: unknown } | null)?.type === "RUN_TOOL_IN_PAGE" ? refuseIfRunCovered("delegate", runOf(msg), tabId) : refuseIfCovered("delegate", tabId);
+    const send = async () => {
+        await guard();
+        await beforeSend?.();
+        const answer = await (documentId ? chrome.tabs.sendMessage(tabId, msg, { documentId }) : chrome.tabs.sendMessage(tabId, msg));
+        await guard();
+        return answer;
+    };
     try { return unadopted(await watchWhileWaiting(send(), () => tabState(tabId)), ready); }
     catch (e) {
         // A lost channel is a navigation unless the tab says its renderer died: then every later send fails the same way,

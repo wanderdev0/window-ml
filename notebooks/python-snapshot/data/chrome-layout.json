@@ -1,0 +1,2010 @@
+{
+  "commit": "34040461478123a1c026707c3a1eaf97f050326b",
+  "extracted_at": "2026-12-18T20:32:28+00:00",
+  "rows": {
+    "env": {
+      "coi": false,
+      "cores": 15,
+      "deviceMemory": 16,
+      "sab": true,
+      "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.0.0 Safari/537.36"
+    },
+    "item": "layout",
+    "machine": {
+      "arch": "arm64",
+      "cores": 15,
+      "cpu": "Apple M5 Pro",
+      "load1": 15.04,
+      "memGB": 24,
+      "platform": "darwin"
+    },
+    "pids": 1,
+    "runs": [
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "filesMounted": true,
+          "harnessPtr": 134047360,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": 0,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 774.1,
+            "load": 2062.2,
+            "lockdown": 27.7
+          }
+        },
+        "stage": "e",
+        "variant": "seq-seed"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "filesMounted": true,
+          "harnessPtr": 134047360,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": 0,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 677.3,
+            "load": 2073.3,
+            "lockdown": 29
+          }
+        },
+        "stage": "e",
+        "variant": "seq-seed"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "filesMounted": true,
+          "harnessPtr": 134047360,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": 0,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 699.9,
+            "load": 2045.9,
+            "lockdown": 27.7
+          }
+        },
+        "stage": "e",
+        "variant": "seq-seed"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "filesMounted": true,
+          "harnessPtr": 134047360,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": 0,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 690.3,
+            "load": 2043.1,
+            "lockdown": 29.5
+          }
+        },
+        "stage": "e",
+        "variant": "seq-seed"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "filesMounted": true,
+          "harnessPtr": 134047360,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": 0,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 738,
+            "load": 1976.7,
+            "lockdown": 28.8
+          }
+        },
+        "stage": "e",
+        "variant": "seq-seed"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "filesMounted": true,
+          "harnessPtr": 21160488,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": 0,
+            "seq": false,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 151257088,
+            "layoutHash": "e41f6df0c0ad92fa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "a19a690d5edeadf5",
+            "table": 106834
+          },
+          "loadOrder": [
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "jedi"
+            ]
+          ],
+          "ok": true,
+          "t": {
+            "boot": 683.3,
+            "load": 2401.2,
+            "lockdown": 34.7
+          }
+        },
+        "stage": "e",
+        "variant": "single-seed"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "filesMounted": true,
+          "harnessPtr": 132025664,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": 0,
+            "seq": false,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 151257088,
+            "layoutHash": "318c45155374322d",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "ef471e2186ae3897",
+            "table": 106834
+          },
+          "loadOrder": [
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "jedi"
+            ]
+          ],
+          "ok": true,
+          "t": {
+            "boot": 696.9,
+            "load": 2499.4,
+            "lockdown": 31.8
+          }
+        },
+        "stage": "e",
+        "variant": "single-seed"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "filesMounted": true,
+          "harnessPtr": 138504856,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": 0,
+            "seq": false,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 151257088,
+            "layoutHash": "812e5e27fb929752",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "3cfbda6643a92046",
+            "table": 106834
+          },
+          "loadOrder": [
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "jedi"
+            ]
+          ],
+          "ok": true,
+          "t": {
+            "boot": 699.4,
+            "load": 2434.7,
+            "lockdown": 34.7
+          }
+        },
+        "stage": "e",
+        "variant": "single-seed"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "filesMounted": true,
+          "harnessPtr": 133730000,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": 0,
+            "seq": false,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 151257088,
+            "layoutHash": "08f35fc501e7362b",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "f881c04a470926c3",
+            "table": 106834
+          },
+          "loadOrder": [
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "jedi"
+            ]
+          ],
+          "ok": true,
+          "t": {
+            "boot": 730.7,
+            "load": 2556,
+            "lockdown": 40.9
+          }
+        },
+        "stage": "e",
+        "variant": "single-seed"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "filesMounted": true,
+          "harnessPtr": 21160488,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": 0,
+            "seq": false,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 151257088,
+            "layoutHash": "25ffb9c917eda8da",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "20babbf5f63a19b1",
+            "table": 106834
+          },
+          "loadOrder": [
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "jedi"
+            ]
+          ],
+          "ok": true,
+          "t": {
+            "boot": 730,
+            "load": 2532,
+            "lockdown": 34.9
+          }
+        },
+        "stage": "e",
+        "variant": "single-seed"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798600, 15845192, 14812360]",
+          "filesMounted": true,
+          "harnessPtr": 132157072,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": false,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146276352,
+            "layoutHash": "6d689bbba5226ed6",
+            "libs": 200,
+            "mainDict": 15845192,
+            "orderHash": "e62b8b13ff6c1b42",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 753.4,
+            "load": 2140.2,
+            "lockdown": 28.7
+          }
+        },
+        "stage": "e",
+        "variant": "seq-random"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798600, 15845192, 14812360]",
+          "filesMounted": true,
+          "harnessPtr": 138414120,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": false,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 145883136,
+            "layoutHash": "ae1431465e2c8d7c",
+            "libs": 200,
+            "mainDict": 15845192,
+            "orderHash": "f042e3cb790da76f",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 717.7,
+            "load": 2200.6,
+            "lockdown": 27.7
+          }
+        },
+        "stage": "e",
+        "variant": "seq-random"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798600, 15845192, 14812360]",
+          "filesMounted": true,
+          "harnessPtr": 134180840,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": false,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146276352,
+            "layoutHash": "d2f61adc19c121ef",
+            "libs": 200,
+            "mainDict": 15845192,
+            "orderHash": "b6ad2c639796317b",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 768.5,
+            "load": 2130,
+            "lockdown": 28.2
+          }
+        },
+        "stage": "e",
+        "variant": "seq-random"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798600, 15845192, 14812360]",
+          "filesMounted": true,
+          "harnessPtr": 137063448,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": false,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "96ad48dac930c59c",
+            "libs": 200,
+            "mainDict": 15845192,
+            "orderHash": "f9ebb29bf3494e21",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 729.4,
+            "load": 2177.5,
+            "lockdown": 30.2
+          }
+        },
+        "stage": "e",
+        "variant": "seq-random"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798600, 15845192, 14812360]",
+          "filesMounted": true,
+          "harnessPtr": 25318472,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": false,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146079744,
+            "layoutHash": "323993b35cf0da40",
+            "libs": 200,
+            "mainDict": 15845192,
+            "orderHash": "d1f7bc06b033b7e6",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "t": {
+            "boot": 729.7,
+            "load": 2172.8,
+            "lockdown": 28.8
+          }
+        },
+        "stage": "e",
+        "variant": "seq-random"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798600, 15845192, 14812360]",
+          "filesMounted": true,
+          "harnessPtr": 134678008,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": false,
+            "seq": false,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 151650304,
+            "layoutHash": "6e2adef1dd189dd4",
+            "libs": 200,
+            "mainDict": 15845192,
+            "orderHash": "d06a6f5006c7fb0c",
+            "table": 106834
+          },
+          "loadOrder": [
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "jedi"
+            ]
+          ],
+          "ok": true,
+          "t": {
+            "boot": 721.5,
+            "load": 2636.5,
+            "lockdown": 34.7
+          }
+        },
+        "stage": "e",
+        "variant": "single-random"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798600, 15845192, 14812360]",
+          "filesMounted": true,
+          "harnessPtr": 23096344,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": false,
+            "seq": false,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 151388160,
+            "layoutHash": "49147ce3a4e8b820",
+            "libs": 200,
+            "mainDict": 15845192,
+            "orderHash": "a5c8c135903148b6",
+            "table": 106834
+          },
+          "loadOrder": [
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "jedi"
+            ]
+          ],
+          "ok": true,
+          "t": {
+            "boot": 749.5,
+            "load": 2612.5,
+            "lockdown": 35.2
+          }
+        },
+        "stage": "e",
+        "variant": "single-random"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798600, 15845192, 14812360]",
+          "filesMounted": true,
+          "harnessPtr": 124972056,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": false,
+            "seq": false,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 151650304,
+            "layoutHash": "06ccc0c997b90f09",
+            "libs": 200,
+            "mainDict": 15845192,
+            "orderHash": "6772ba20ebfd0753",
+            "table": 106834
+          },
+          "loadOrder": [
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "jedi"
+            ]
+          ],
+          "ok": true,
+          "t": {
+            "boot": 730.8,
+            "load": 2647.6,
+            "lockdown": 42.8
+          }
+        },
+        "stage": "e",
+        "variant": "single-random"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798600, 15845192, 14812360]",
+          "filesMounted": true,
+          "harnessPtr": 138116320,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": false,
+            "seq": false,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 151781376,
+            "layoutHash": "1fe0167d589d1049",
+            "libs": 200,
+            "mainDict": 15845192,
+            "orderHash": "d65ef2a62d888af4",
+            "table": 106834
+          },
+          "loadOrder": [
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "jedi"
+            ]
+          ],
+          "ok": true,
+          "t": {
+            "boot": 781.2,
+            "load": 2596.7,
+            "lockdown": 34.9
+          }
+        },
+        "stage": "e",
+        "variant": "single-random"
+      },
+      {
+        "kind": "layout",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798600, 15845192, 14812360]",
+          "filesMounted": true,
+          "harnessPtr": 20769816,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "layout",
+            "seed": false,
+            "seq": false,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 151650304,
+            "layoutHash": "8ff8ad0d938c918c",
+            "libs": 200,
+            "mainDict": 15845192,
+            "orderHash": "6a36953f7975d0d2",
+            "table": 106834
+          },
+          "loadOrder": [
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "numpy",
+              "pillow",
+              "pandas",
+              "scipy",
+              "sympy",
+              "beautifulsoup4",
+              "html5lib",
+              "pyarrow",
+              "matplotlib"
+            ],
+            [
+              "jedi"
+            ]
+          ],
+          "ok": true,
+          "t": {
+            "boot": 723.9,
+            "load": 2502.1,
+            "lockdown": 38.5
+          }
+        },
+        "stage": "e",
+        "variant": "single-random"
+      }
+    ]
+  },
+  "source": {
+    "item": "layout",
+    "raw": "$SNAP_SCRATCH/raw/chrome-layout.json",
+    "script": "notebooks/python-snapshot/chrome-harness.mjs"
+  }
+}

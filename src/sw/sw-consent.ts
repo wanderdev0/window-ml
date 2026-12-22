@@ -18,6 +18,7 @@
 import type { ApprovalDecision } from "../contract/contract-agent";
 import { selfApprovalFacts, senderSelfApproves } from "./sw-site-access";
 import { defineState } from "../state-registry";
+import { fetchKey } from "../fetch-canon";
 import { judgeCall, onPoliciesChanged, type PolicyConsumer } from "./sw-policies";
 import type { EffectsData, Placement } from "../effects";
 
@@ -34,6 +35,10 @@ interface PendingApprovalBase {
     askId?: string;
     /** Where the call runs, for the built-in default's bound. */
     placement?: Placement;
+    /** Present only on a detached TASK's ask (sw-asks.ts): the task, the OFFSET seq of the step that detached it (the
+     *  key's `seq`), that step's cumulative number and its per-turn number. An external approver reads it as given
+     *  ({@link externalApprovals}); `run.approvals`, which the model reads, does not carry it. */
+    task?: { id: string; seq: number; step: number; localStep: number };
 }
 
 /**
@@ -116,18 +121,28 @@ export function resolveApproval(key: string, decision: ApprovalDecision): boolea
  */
 export function rejudgePending(): number {
     let n = 0;
-    for (const [key, { descriptor: d }] of [...pendingApprovals]) {
-        // Facts without resolved effects are left to the person: a person's `allow` that never reads `c.effects` would
-        // otherwise answer a call whose effects nobody resolved, the case the built-in default sends to a card.
-        if ((d.consumer !== "fetch" && d.consumer !== "sh" && d.consumer !== "setting") || !d.facts || d.facts.effects === undefined) continue;
-        // A guarded setting always asks the person, in both directions (MODEL_SETTINGS.md): no policy answers its card.
-        if (d.consumer === "setting" && d.facts.class !== "ordinary") continue;
-        const j = judgeCall(d.runId, d.consumer, d.facts, d.placement);
-        if (!j.by || j.by === "builtin" || (j.decision !== "allow" && j.decision !== "deny")) continue;
-        const said = `the policy "${j.by.label}" ${j.decision === "deny" ? "refuses" : "allows"} it`;
-        if (resolveApproval(key, j.decision === "deny" ? { approved: false, source: "policy", feedback: said } : { approved: true, source: "policy" })) n++;
-    }
+    for (const key of [...pendingApprovals.keys()]) if (rejudgeApproval(key)) n++;
     return n;
+}
+
+/**
+ * Judge one card still showing again, as {@link rejudgePending} judges each: a step ask moved to its task's asks at the
+ * detach is judged at the move (docs/spec/ASYNC_CALLS.md, "What a detached cell can still ask for", (A)).
+ * @param key the card's key
+ * @returns whether a policy answered it
+ */
+export function rejudgeApproval(key: string): boolean {
+    const d = pendingApprovals.get(key)?.descriptor;
+    if (!d) return false;
+    // Facts without resolved effects are left to the person: a person's `allow` that never reads `c.effects` would
+    // otherwise answer a call whose effects nobody resolved, the case the built-in default sends to a card.
+    if ((d.consumer !== "fetch" && d.consumer !== "sh" && d.consumer !== "setting") || !d.facts || d.facts.effects === undefined) return false;
+    // A guarded setting always asks the person, in both directions (MODEL_SETTINGS.md): no policy answers its card.
+    if (d.consumer === "setting" && d.facts.class !== "ordinary") return false;
+    const j = judgeCall(d.runId, d.consumer, d.facts, d.placement);
+    if (!j.by || j.by === "builtin" || (j.decision !== "allow" && j.decision !== "deny")) return false;
+    const said = `the policy "${j.by.label}" ${j.decision === "deny" ? "refuses" : "allows"} it`;
+    return resolveApproval(key, j.decision === "deny" ? { approved: false, source: "policy", feedback: said, policy: j.by.label } : { approved: true, source: "policy", policy: j.by.label });
 }
 onPoliciesChanged(() => { rejudgePending(); });
 
@@ -170,7 +185,7 @@ defineState({
 export const consentFetch = (tabId: number, url: string): void => {
     let s = fetchConsent.get(tabId);
     if (!s) { s = new Set(); fetchConsent.set(tabId, s); }
-    s.add(url);
+    s.add(fetchKey(url));
 };
 
 // ONE-TIME per-URL grants for a CREDENTIALED ml.fetch (fetch-as-the-user). Minted ONLY when a `fetch_url`
@@ -188,15 +203,14 @@ defineState({
 export const grantCredFetch = (tabId: number, url: string): void => {
     let s = credFetchGrants.get(tabId);
     if (!s) { s = new Set(); credFetchGrants.set(tabId, s); }
-    s.add(url);
+    s.add(fetchKey(url));
 };
 
 /** Consume a one-time credentialed grant for (tabId, url): true if it existed (and is now spent), else false. */
 export const takeCredFetch = (tabId: number | undefined, url: string): boolean => {
     if (tabId == null) return false;
     const s = credFetchGrants.get(tabId);
-    if (!s?.has(url)) return false;
-    s.delete(url);
+    if (!s?.delete(fetchKey(url))) return false;
     return true;
 };
 
@@ -213,15 +227,14 @@ defineState({
 export const grantOnceFetch = (tabId: number, url: string): void => {
     let s = onceFetchGrants.get(tabId);
     if (!s) { s = new Set(); onceFetchGrants.set(tabId, s); }
-    s.add(url);
+    s.add(fetchKey(url));
 };
 
 /** Consume a one-time asked-fetch grant for (tabId, url): true if it existed (and is now spent), else false. */
 export const takeOnceFetch = (tabId: number | undefined, url: string): boolean => {
     if (tabId == null) return false;
     const s = onceFetchGrants.get(tabId);
-    if (!s?.has(url)) return false;
-    s.delete(url);
+    if (!s?.delete(fetchKey(url))) return false;
     return true;
 };
 

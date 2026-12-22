@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: "0 6 * * *"   # nightly — for the non-blocking real-model sanity job below
+    - cron: "0 6 * * *"   # nightly — for mobile-ios; e2e-real-model is on demand only while paused (see below)
   workflow_dispatch:
 
 # One run per branch. Several sessions work this repo at once and each push used to queue a full
@@ -26,8 +26,9 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # WHAT THE TOKEN MAY DO is decided HERE, not in the repository's settings. Every job reads unless it says otherwise,
-# and the two that write (`pages`, `mobile-android`) declare exactly what for, so the file is the whole policy and a
-# reviewer sees a change to it in a diff.
+# and the one that writes (`mobile-android-release`) declares exactly what for; `pages` writes in its own workflow
+# (`pages.yml`), which declares its permissions there, so the two files are the whole policy and a reviewer sees a
+# change to them in a diff.
 #
 # It used to live in the repository setting, and that is how it broke: the setting moved to read-only at some point
 # after 2026-10-04, nothing in the repo recorded it, and publishing the rolling `android-latest` release then failed
@@ -133,10 +134,11 @@ jobs:
             echo "Nothing the host gate could notice changed, so \`host\` was skipped." >> "$GITHUB_STEP_SUMMARY"
           fi
           # WHAT THE PHONE'S JS BUNDLE IS BUILT FROM: `mobile/` plus the folders Metro watches (mobile/metro.config.js:
-          # src/native, src/pairing, src/chat) — a change outside those cannot alter the bundle. This drives
-          # `mobile-bundle`, which is about a minute, so it is generous in the same direction as the filters above.
+          # src/native, src/pairing, src/chat, src/archive, src/contract; tests/mobile-imports.test.mjs holds this list and
+          # that one equal) — a change outside those cannot alter the bundle. This drives `mobile-bundle`, which is about a
+          # minute, so it is generous in the same direction as the filters above.
           if [ "${{ github.ref }}" = "refs/heads/main" ] \
-             || echo "$files" | grep -qE '^(mobile/|src/(native|pairing|chat)/|package(-lock)?\.json|build-web\.mjs|\.github/workflows/tests\.yml)'; then
+             || echo "$files" | grep -qE '^(mobile/|src/(native|pairing|chat|archive|contract)/|package(-lock)?\.json|build-web\.mjs|\.github/workflows/tests\.yml)'; then
             echo "phone=true" >> "$GITHUB_OUTPUT"
           else
             echo "phone=false" >> "$GITHUB_OUTPUT"
@@ -176,12 +178,16 @@ jobs:
             echo "Ran everything: $(echo "$other" | grep -c .) non-docs file(s) changed." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-  # THE ONLY PLACE THE HUB TESTS ACTUALLY RUN. Thirty of them, across six files, talk to a real `wmlhub` rather than
-  # a mock — and before this they skipped on every runner, because the only way to get one was to clone the hub and
-  # run cargo. So the hub's behaviour under the client that uses it was never a gate on anything.
+  # THE ONLY PLACE THE HUB TESTS ACTUALLY RUN. Every test file that imports `tests/fixtures/hub-harness.mjs` or names
+  # `HAVE_HUB` talks to a real `wmlhub` rather than a mock — and before this they skipped on every runner, because the
+  # only way to get one was to clone the hub and run cargo. So the hub's behaviour under the client that uses it was
+  # never a gate on anything.
   #
-  # The whole suite, not a chosen list of files: a LIVE test can land in any genre (`session-publisher` is in
-  # `session`, not `hub`), and a hand-kept list is one that goes stale silently in the direction of running less.
+  # Only the files that need a hub, not the whole suite: a LIVE test can land in any genre (`session-publisher` is in
+  # `session`, not `hub`), so the list is derived by grep on every run rather than hand-kept, and a test that lands
+  # in any genre joins automatically. A hand-kept list is one that goes stale silently in the direction of running
+  # less; the step fails when the grep matches nothing, so a pattern drift is red rather than a green run of zero
+  # tests.
   hub:
     needs: changes
     if: needs.changes.outputs.hub == 'true'
@@ -194,19 +200,6 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      # The whole suite, so it needs what `test` needs: the restricted-mode core and the boot's wheels. Without
-      # this the python sandbox suite fails on `No module named 'numpy'` and friends — 483 rows on 2026-11-13,
-      # any time this job actually ran (it is triggered by a `tests.yml` change too). Cached exactly as `test`.
-      - name: Cache pyodide wheels
-        id: pyocache
-        uses: actions/cache@v6
-        with:
-          path: |
-            pyodide-wheels
-            pyodide-core
-          key: pyodide-wheels-${{ hashFiles('package-lock.json', 'src/python/python-env.ts', 'tools/pyodide-dist.json') }}
-      - if: steps.pyocache.outputs.cache-hit != 'true'
-        run: npm run fetch-pyodide
       # The pinned tag's published binaries, checksum-verified and run once before anything trusts them
       # (scripts/fetch-hub.mjs). Cached by the tag, so the release is downloaded when the pin moves and not before.
       - name: Cache the hub binary
@@ -218,11 +211,24 @@ jobs:
       - if: steps.hubcache.outputs.cache-hit != 'true'
         run: npm run fetch-hub
       # Proof the suite really had a hub: `LIVE` tests SKIP with a reason when there is none, so without this a
-      # broken download would show as a green run of thirty skipped tests, which is the worst possible outcome.
+      # broken download would show as a green run of skipped tests, which is the worst possible outcome.
       # Through tsx, as the tests are: the harness imports `src/hub/keys.ts`, so plain `node` cannot load it.
       - name: The suite can see it
         run: node --import tsx -e "import('./tests/fixtures/hub-harness.mjs').then((h) => { if (!h.HAVE_HUB) { console.error(h.NO_HUB); process.exit(1); } console.log('hub binary:', h.BIN); })"
-      - run: npm test
+      - name: The files that need a hub
+        run: |
+          files="$(grep -rlE 'hub-harness|HAVE_HUB' tests --include='*.test.mjs' --include='*.test.js' | sort)"
+          if [ -z "$files" ]; then
+            echo "no test file references hub-harness or HAVE_HUB; refusing to run zero tests" >&2
+            exit 1
+          fi
+          echo "hub test files:"; echo "$files"
+          {
+            echo "HUB_FILES<<EOF"
+            echo "$files"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+      - run: npm test -- --files $HUB_FILES
 
   # The ml.sh GATE: `tests/e2e/ml-sh-host.spec.mjs` against a REAL `wmlhost`, the pinned release's binary
   # (scripts/fetch-host.mjs, tools/host-dist.json). The spec self-skips without a binary, so a broken download
@@ -304,23 +310,133 @@ jobs:
           path: test-results/
           retention-days: 7
 
+  # THE UNIT SUITE, AS THREE TIME-BALANCED SHARDS. The split is by TIME, not by genre (scripts/test-shards.mjs):
+  # per-file weights live in tests/test-shard-weights.json, every file not listed takes that file's `default`, and
+  # each shard uploads its own timing file so the weights can be refreshed (`node scripts/test-shards.mjs build`).
+  # Their work is skipped only when `changes` PROVED nothing but prose changed: no test reads a markdown file from
+  # the repo (checked when the prose gate was added), and `tools` still runs the format and index checks over it.
+  unit-shard:
+    name: unit (${{ matrix.shard }}/3)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      # `fail-fast: false`: a CANCELLED check blocks a merge exactly as a failing one does, and the other shards'
+      # results are still wanted.
+      fail-fast: false
+      matrix:
+        # tests/test-shards.test.mjs holds this list to SHARD_COUNT.
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      # Install devDeps (esbuild/typescript/jsdom). `npm test` runs `pretest`
+      # (npm run build) first, so tests exercise the built dist/. TS type errors
+      # are caught once, in the `unit-isolated-bundle` job. Live tests self-skip without keys.
+      - run: npm ci
+      # Fetch the python_exec wheels (numpy/pandas/… from the Pyodide CDN) so the real-CPython
+      # tests in tests/python.test.js run instead of self-skipping. Cached by pyodide version +
+      # package set, so the CDN is hit only when those change.
+      - name: Cache pyodide wheels
+        id: pyocache
+        uses: actions/cache@v6
+        with:
+          path: |
+            pyodide-wheels
+            pyodide-core
+          key: pyodide-wheels-${{ hashFiles('package-lock.json', 'src/python/python-env.ts', 'tools/pyodide-dist.json') }}
+      - if: steps.pyocache.outputs.cache-hit != 'true'
+        run: npm run fetch-pyodide
+      # `--shard=k/3` is this shard's slice of the whole suite. `--times-out` writes the shard's timing file: one
+      # JSON line per test, `{file, name, ms}` with the file repo-relative, nothing else (no environment, header or
+      # machine name).
+      - run: npm test -- --shard=${{ matrix.shard }}/3 --times-out=unit-times-${{ matrix.shard }}.jsonl
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: unit-times-${{ matrix.shard }}
+          path: unit-times-${{ matrix.shard }}.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
+      # The legend word-clipping "visual test" notebook — regenerate and upload it even when the run
+      # FAILED (if: always()), so a red clip-case can be reviewed by eye: download the artifact, open the
+      # HTML, and the failing cell shows the words, the crop box, and expected-vs-actual. Shard 1 uploads it
+      # once; the artifact name is unchanged.
+      - name: Legend visual-test notebook
+        if: (always()) && matrix.shard == 1
+        run: node tools/preview-legend.mjs
+      - uses: actions/upload-artifact@v7
+        if: (always()) && matrix.shard == 1
+        with:
+          name: legend-notebook-node26
+          path: tools/legend-notebook.html
+      # On failure, surface the shard on the run's SUMMARY page (markdown, hard to miss) — otherwise the artifact is
+      # just listed at the bottom with nothing telling you it's the way to debug a red clip-case.
+      - name: Point to the notebook on failure
+        if: failure()
+        run: |
+          {
+            echo "### ❌ unit shard ${{ matrix.shard }}/3 failed on Node 26"
+            echo ""
+            echo "The failing assertion is in the \`Run npm test -- --shard=${{ matrix.shard }}/3\` step log above. If a **legend** word-clipping case is red, download the **\`legend-notebook-node26\`** artifact from this run (Artifacts, below) — shard 1 uploads it — and open \`legend-notebook.html\`: the failing cell shows the words, the crop box, and expected-vs-actual."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The tools' suites again against injected-isolated.js, the page-side bundle a run on a hidden page gets
+  # (SITE_PRESENCE.md step 3), so the two bundles cannot drift apart. Its own job so its ~70 s does not land on one
+  # shard, and it carries the one `npm run typecheck` for the unit work (the shards do not repeat it; the gate fails
+  # on this job too).
+  unit-isolated-bundle:
+    name: unit (isolated bundle)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Cache pyodide wheels
+        id: pyocache
+        uses: actions/cache@v6
+        with:
+          path: |
+            pyodide-wheels
+            pyodide-core
+          key: pyodide-wheels-${{ hashFiles('package-lock.json', 'src/python/python-env.ts', 'tools/pyodide-dist.json') }}
+      - if: steps.pyocache.outputs.cache-hit != 'true'
+        run: npm run fetch-pyodide
+      # `npm test` builds through its `pretest`; this job runs `scripts/test.mjs` directly, so build explicitly.
+      - run: npm run build
+      - run: node scripts/test-isolated-bundle.mjs
+      - name: Point to the failure on the summary
+        if: failure()
+        run: |
+          {
+            echo "### ❌ unit (isolated bundle) failed on Node 26"
+            echo ""
+            echo "The failing assertion is in the \`Run npm run typecheck\` or \`Run node scripts/test-isolated-bundle.mjs\` step log above."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ONE `test (node 26)` status for the unit work, so the required ruleset check keeps its name (the workflow is
+  # still `tests`, the name merge-when-green gates on). It ALWAYS runs and reports — the `build` job's step-gating
+  # rule — and the STEP decides: `always()` so a red or cancelled shard cannot skip the gate, the code check so a
+  # prose-only change does not demand shards, and every needed job must say `success` (a failed, cancelled or
+  # skipped one does not; `changes` too, so a failed probe cannot pass the gate by having no code output).
   test:
     name: test (node ${{ matrix.node }})
-    # Its work is skipped only when `changes` PROVED nothing but prose changed: no test reads a markdown file from
-    # the repo (checked when this gate was added), and `tools` still runs the format and index checks over it.
-    #
-    # THE STEPS ARE GATED, NOT THE JOB. The required check names the leg (`test (node 26)`), and a matrix job
-    # skipped by a job-level `if` reports as plain `test`, so the required name never arrives and the PR stays
-    # blocked. Gating every step keeps the leg: it starts, does nothing for a prose-only change, and reports
-    # success under its own name.
-    needs: changes
-    env:
-      CODE: ${{ needs.changes.outputs.code }}
+    needs: [changes, unit-shard, unit-isolated-bundle]
+    if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 10
     strategy:
-      # `fail-fast: false` for the same reason the e2e shards have it: a CANCELLED check blocks a merge exactly
-      # as a failing one does. It matters again the moment a second leg is added.
       fail-fast: false
       matrix:
         # ONE Node version, the one development runs on. Nobody runs window.ml on Node: it runs in Chrome, and
@@ -332,64 +448,16 @@ jobs:
         # It must equal .nvmrc, which every other job reads (tests/node-pin.test.mjs).
         node: [26]
     steps:
-      - if: env.CODE != 'true'
-        run: echo "Only prose changed, so this leg runs nothing."
-      - if: env.CODE == 'true'
-        uses: actions/checkout@v7
-      - if: env.CODE == 'true'
-        uses: actions/setup-node@v6
-        with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-      # Install devDeps (esbuild/typescript/jsdom). `npm test` runs `pretest`
-      # (npm run build) first, so tests exercise the built dist/. TS type errors
-      # are caught separately by `typecheck`. Live tests self-skip without keys.
-      - if: env.CODE == 'true'
-        run: npm ci
-      - if: env.CODE == 'true'
-        run: npm run typecheck
-      # Fetch the python_exec wheels (numpy/pandas/… from the Pyodide CDN) so the real-CPython
-      # tests in tests/python.test.js run instead of self-skipping. Cached by pyodide version +
-      # package set, so the CDN is hit only when those change.
-      - if: env.CODE == 'true'
-        name: Cache pyodide wheels
-        id: pyocache
-        uses: actions/cache@v6
-        with:
-          path: |
-            pyodide-wheels
-            pyodide-core
-          key: pyodide-wheels-${{ hashFiles('package-lock.json', 'src/python/python-env.ts', 'tools/pyodide-dist.json') }}
-      - if: (steps.pyocache.outputs.cache-hit != 'true') && env.CODE == 'true'
-        run: npm run fetch-pyodide
-      - if: env.CODE == 'true'
-        run: npm test
-      # The tools' suites again against injected-isolated.js, the page-side bundle a run on a hidden page gets
-      # (SITE_PRESENCE.md step 3), so the two bundles cannot drift apart.
-      - if: env.CODE == 'true'
-        run: node scripts/test-isolated-bundle.mjs
-      # The legend word-clipping "visual test" notebook — regenerate and upload it even when the run
-      # FAILED (if: always()), so a red clip-case can be reviewed by eye: download the artifact, open the
-      # HTML, and the failing cell shows the words, the crop box, and expected-vs-actual. Named per matrix
-      # leg (upload-artifact requires unique names).
-      - name: Legend visual-test notebook
-        if: (always()) && env.CODE == 'true'
-        run: node tools/preview-legend.mjs
-      - uses: actions/upload-artifact@v7
-        if: (always()) && env.CODE == 'true'
-        with:
-          name: legend-notebook-node${{ matrix.node }}
-          path: tools/legend-notebook.html
-      # On failure, surface the notebook on the run's SUMMARY page (markdown, hard to miss) — otherwise the
-      # artifact is just listed at the bottom with nothing telling you it's the way to debug a red clip-case.
-      - name: Point to the notebook on failure
-        if: (failure()) && env.CODE == 'true'
+      - name: All unit jobs passed
         run: |
-          {
-            echo "### ❌ Tests failed on Node ${{ matrix.node }}"
-            echo ""
-            echo "If a **legend** word-clipping case is red, download the **\`legend-notebook-node${{ matrix.node }}\`** artifact from this run (Artifacts, below) and open \`legend-notebook.html\` — the failing cell shows the words, the crop box, and expected-vs-actual. The assertion itself is in the \`npm test\` step log above."
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "changes: ${{ needs.changes.result }}; code: ${{ needs.changes.outputs.code }}; unit-shard: ${{ needs.unit-shard.result }}; unit-isolated-bundle: ${{ needs.unit-isolated-bundle.result }}"
+          test "${{ needs.changes.result }}" = "success"
+          if [ "${{ needs.changes.outputs.code }}" != "true" ]; then
+            echo "Only prose changed, so there are no unit jobs to gate."
+            exit 0
+          fi
+          test "${{ needs.unit-shard.result }}" = "success"
+          test "${{ needs.unit-isolated-bundle.result }}" = "success"
 
   # Build the loadable extension and upload it, so users can grab a ready-to-load
   # dist/ from any run instead of building locally (the extension now needs a build).
@@ -505,7 +573,7 @@ jobs:
         run: node scripts/check-prompt-review.mjs
 
   build:
-    # Never skipped on main: `pages` publishes from its artifact.
+    # Never skipped on main: the `pages` workflow publishes the `dist-app` artifact this job uploads.
     #
     # THE STEPS ARE GATED, NOT THE JOB — the `test` job's lesson, applied to every required check. A job
     # skipped by a job-level `if` can fail to report a status at all, and the PR then sits BLOCKED with every
@@ -560,49 +628,25 @@ jobs:
           name: window-ml-extension
           path: dist/
       # The hosted client (dist-app/): the same standalone client, with a manifest, icons and a service worker, so a
-      # phone can put it on its home screen and open it offline. It is uploaded on every run as a Pages artifact, and
-      # published by the job below only from main.
+      # phone can put it on its home screen and open it offline. It is uploaded on every run as the `dist-app`
+      # artifact; the separate `pages` workflow (pages.yml) downloads it and publishes it, only after a main run's
+      # tests go green, because a job inside this workflow is cancelled by the pending-request rule of its concurrency
+      # group when a newer main commit arrives while runners are scarce.
       - if: env.ON_MAIN == 'true' || env.CODE == 'true'
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
+          name: dist-app
           path: dist-app/
-
-  # THE HOSTED CLIENT, on GitHub Pages. This is how a device that cannot run the packaged app gets one — an iPad, where
-  # Apple gives a free signing certificate seven days and no more, and any desktop browser. It is the same client the
-  # phone app runs in its WebView, so there is no second implementation to drift.
-  #
-  # It serves no secrets and holds none: the keys are made in the browser that installs it and never leave it, and the
-  # page is inert until someone pairs it with a hub. What it is, therefore, is a static copy of open-source code at a
-  # stable address, which is what Pages is for.
-  pages:
-    needs: build
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      pages: write
-      id-token: write
-    # One deployment at a time, and never cancelled: two commits landing on main together would otherwise race to
-    # publish, and the loser could be the newer one.
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - id: deploy
-        uses: actions/deploy-pages@v5
 
   # End-to-end: load the BUILT extension in a real Chromium (Playwright) and drive the actual pipeline
   # (background loop → tool delegation → page) against a scripted fake-LLM — deterministic, no Ollama.
   # Kept minimal on purpose (real browsers are slow); only behaviour that genuinely needs a browser
   # lives here (see CLAUDE.md "End-to-end tests"). Everything else is in the fast `test` job above.
-  # SHARDED across three jobs, each with the config's three workers: the suite is ~30 minutes of test time, and
+  # SHARDED across four jobs, each with the config's three workers: the suite is ~94 minutes of worker time, and
   # one job took ~11 minutes of wall time on every PR. Playwright splits by TEST (fullyParallel), so the two
   # heavy specs (resource-panel, bench-dock) spread across shards instead of pinning one; a spec pinned with
   # `mode: "default"` stays whole on one shard. `fail-fast: false` so one red shard does not cancel the others'
-  # report — the failures you need to read may be in all three.
+  # report — the failures you need to read may be in all four.
   # THE COMPONENT GALLERY renders every component and custom entry (scripts/gallery.mjs check). A broken @gallery
   # example or custom entry FAILS the job; a component that does not render from its inferred props is a warning,
   # annotated on the components this PR touched (docs/spec/COMPONENT_GALLERY.md, "The check").
@@ -634,11 +678,11 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 70
-    name: e2e (${{ matrix.shard }}/3)
+    name: e2e (${{ matrix.shard }}/4)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
@@ -666,8 +710,8 @@ jobs:
         run: npm run fetch-pyodide
       # The pinned hub release, for the specs that pair a client to this browser through a real `wmlhub`
       # (chat-pairing, remote-stream). Without it they SKIP, and they did on every run: the `hub` job fetches the
-      # binary but runs `npm test`, not Playwright. Cached by the pin, exactly as the `hub` job caches it, and checked
-      # the same way, so a broken download is a red step rather than a green run of skipped tests.
+      # binary, but runs the node test suite, not Playwright. Cached by the pin, exactly as the `hub` job caches it,
+      # and checked the same way, so a broken download is a red step rather than a green run of skipped tests.
       - name: Cache the hub binary
         id: hubcache
         uses: actions/cache@v6
@@ -682,18 +726,24 @@ jobs:
       # headless now (full Chromium in --headless=new); xvfb stays as a safety net for anything that asks
       # for a window (the narrated demos, E2E_HEADFUL=1) so such a run fails on its assertion, not on DISPLAY.
       - name: Run E2E
-        run: xvfb-run -a npm run test:e2e -- --shard=${{ matrix.shard }}/3
-      # What a failing test SAW: Playwright's error-context snapshot of the page, its trace and screenshots. Without it
-      # a failure that only reproduces on CI is guesswork (the addresses test failed #235 three times and passed on
-      # this Mac every time). `gh run download <run> -n e2e-results-<shard>` fetches it.
+        run: xvfb-run -a npm run test:e2e -- --shard=${{ matrix.shard }}/4
+      # What a failing test SAW: Playwright's error-context snapshot of the page, its trace and screenshots, and the
+      # fake-LLM request log fake-log.mjs attaches (every chat request's body and arrival time, and the script step
+      # it took) to any test that failed or passed on retry. Uploaded on a flaky-pass run too, where the shard is
+      # green: `always()` with no files found ignored, so a clean shard uploads nothing. Without it a failure that
+      # only reproduces on CI is guesswork (the addresses test failed #235 three times and passed on this Mac every
+      # time). `gh run download <run> -n e2e-results-<shard>` fetches it.
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: always()
         with:
           name: e2e-results-${{ matrix.shard }}
-          path: test-results/
+          path: |
+            test-results/
+            !test-results/.last-run.json
+          if-no-files-found: ignore
           retention-days: 7
 
-  # ONE `e2e` status for the three shards, so a PR still has a single e2e check to read (and to require). It
+  # ONE `e2e` status for the four shards, so a PR still has a single e2e check to read (and to require). It
   # ALWAYS runs and reports under its own name — the `build` job's step-gating rule — and the STEP decides:
   # `always()` so a red shard cannot skip the gate, the code check so a docs-only change does not demand shards.
   e2e:
@@ -795,6 +845,10 @@ jobs:
       - if: env.PHONE == 'true'
         run: npm ci
         working-directory: mobile
+      # Drafts must stay out of the OS's backups (docs/spec/DRAFTS.md, "OS backups"): the app.json key and the rules
+      # expo-secure-store ships, which only exclude AsyncStorage while they include nothing but `sharedpref`.
+      - if: env.PHONE == 'true'
+        run: node mobile/scripts/check-backup.mjs
       # The page the WebView loads: `sync-embed` writes it into a generated module the app imports, so without it the
       # bundle is of a different app than the one that ships.
       - if: env.PHONE == 'true'
@@ -807,9 +861,97 @@ jobs:
              --bundle-output "$RUNNER_TEMP/android.bundle" --assets-dest "$RUNNER_TEMP/android-assets"
         working-directory: mobile
 
+  # Two jobs, not one: the debug build answers "does it package" on every PR, and the release build + rolling publish
+  # only run on main and on demand. Serial in one job, the release build was the long pole of a main run (assembleDebug
+  # 367 s + assembleRelease 488 s + ~110 s setup = 978 s); split, both run after the same `mobile-bundle` and the
+  # longest chain is the release build (~10-11 min). The setup is duplicated because running it twice in parallel is
+  # cheaper than making the debug check wait for the release build.
   mobile-android:
     needs: [changes, mobile-bundle]
     if: needs.changes.outputs.native == 'true' && needs.mobile-bundle.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      # 17 is the JDK React Native's gradle plugin targets; a newer default breaks the build before it compiles.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      # `packages: ""` because the action's DEFAULT list still names `tools`, which Google removed — the job dies on
+      # "Failed to find package 'tools'" before it has built anything. The runner image already ships an Android SDK;
+      # all this step has to do is point the environment at it, and gradle resolves the rest from the project.
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ""
+      # THE TWO NDKS GRADLE DOWNLOADS ON EVERY RUN. The runner image does not ship either version, and on 2026-12-18
+      # the ~664 MB download from Google's SDK repository arrived truncated for ~35 min, reddening three main runs with
+      # a ZipException before any build started. Kept separately from Gradle's cache: the SDK installs them under
+      # /usr/local/lib/android/sdk/ndk, outside ~/.gradle. Same key in android-flows.yml, which builds the same two.
+      # Retire a bad entry by bumping the `-v1` suffix.
+      - name: Cache the NDKs Gradle installs
+        uses: actions/cache@v6
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/27.1.12297006
+            /usr/local/lib/android/sdk/ndk/27.0.12077973
+          key: ndk-Linux-27.1.12297006-27.0.12077973-v1
+      # A cached tree missing source.properties is not an NDK: remove it so Gradle installs it as it does on a miss.
+      - name: Drop an incomplete restored NDK
+        run: |
+          for v in 27.1.12297006 27.0.12077973; do
+            d="/usr/local/lib/android/sdk/ndk/$v"
+            if [ -d "$d" ] && [ ! -f "$d/source.properties" ]; then
+              echo "removing incomplete restored NDK $v"
+              sudo rm -rf "$d"
+            fi
+          done
+      - run: npm ci
+      - run: npm ci
+        working-directory: mobile
+      # The page the WebView loads, built and synced in: without it the app compiles around an empty generated file.
+      - run: node scripts/build-web.mjs
+      - run: node mobile/scripts/sync-embed.mjs
+      # GRADLE'S DOWNLOADS, kept between runs, as in android-flows.yml (the reasoning is there). Its own key prefix:
+      # this job builds every ABI in debug and `mobile-android-release` builds arm64 in release, so their caches hold
+      # different transforms, and a hit on the other job's key would restore it and never save what this one adds.
+      - name: Cache Gradle's downloads
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-apk-debug-${{ runner.os }}-${{ hashFiles('mobile/package-lock.json', 'mobile/app.json') }}
+          restore-keys: gradle-apk-debug-${{ runner.os }}-
+      - name: Generate the native project
+        run: npx expo prebuild --platform android --no-install
+        working-directory: mobile
+      # Debug, and every ABI the project lists: this answers "does it package", and a release build's minification and
+      # single-ABI trim are what `scripts/android.mjs install` does on a machine with a device to put it on.
+      - name: Assemble the debug APK
+        run: ./gradlew assembleDebug --no-daemon
+        working-directory: mobile/android
+      - uses: actions/upload-artifact@v7
+        with:
+          name: window-ml-android-debug
+          path: mobile/android/app/build/outputs/apk/debug/*.apk
+
+  # The phone build people actually install: a debug APK expects Metro to be serving the JS, so it is a packaging
+  # check and nothing you can put on a phone. This one has the JS bundled in, minified, and trimmed to arm64-v8a —
+  # every phone made in the last decade, and a quarter of the native build. It is signed with the standard Android
+  # DEBUG key that `expo prebuild` writes, which is all a sideload needs; the consequence is that it cannot replace
+  # an install under this id signed with any other key, which has to be uninstalled first.
+  #
+  # Only on main and on demand: it adds minutes a PR does not need, since what a PR needs answered is whether the app
+  # still packages, which the debug build above already answers. Split from `mobile-android` so the two builds run in
+  # parallel instead of one after the other.
+  mobile-android-release:
+    needs: [changes, mobile-bundle]
+    if: needs.changes.outputs.native == 'true' && needs.mobile-bundle.result == 'success' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # To re-point the rolling `android-latest` release at the APK this job just built. Every other job here reads.
@@ -832,6 +974,28 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: ""
+      # THE TWO NDKS GRADLE DOWNLOADS ON EVERY RUN. The runner image does not ship either version, and on 2026-12-18
+      # the ~664 MB download from Google's SDK repository arrived truncated for ~35 min, reddening three main runs with
+      # a ZipException before any build started. Kept separately from Gradle's cache: the SDK installs them under
+      # /usr/local/lib/android/sdk/ndk, outside ~/.gradle. Same key in android-flows.yml, which builds the same two.
+      # Retire a bad entry by bumping the `-v1` suffix.
+      - name: Cache the NDKs Gradle installs
+        uses: actions/cache@v6
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/27.1.12297006
+            /usr/local/lib/android/sdk/ndk/27.0.12077973
+          key: ndk-Linux-27.1.12297006-27.0.12077973-v1
+      # A cached tree missing source.properties is not an NDK: remove it so Gradle installs it as it does on a miss.
+      - name: Drop an incomplete restored NDK
+        run: |
+          for v in 27.1.12297006 27.0.12077973; do
+            d="/usr/local/lib/android/sdk/ndk/$v"
+            if [ -d "$d" ] && [ ! -f "$d/source.properties" ]; then
+              echo "removing incomplete restored NDK $v"
+              sudo rm -rf "$d"
+            fi
+          done
       - run: npm ci
       - run: npm ci
         working-directory: mobile
@@ -839,39 +1003,47 @@ jobs:
       - run: node scripts/build-web.mjs
       - run: node mobile/scripts/sync-embed.mjs
       # GRADLE'S DOWNLOADS, kept between runs, as in android-flows.yml (the reasoning is there). Its own key prefix:
-      # this job builds every ABI in debug and the flows build x86_64 in release, so their caches hold different
-      # transforms, and a hit on the other job's key would restore it and never save what this one adds.
+      # this job builds arm64 in release and `mobile-android` builds every ABI in debug, so their caches hold
+      # different transforms, and a hit on the other job's key would restore it and never save what this one adds.
       - name: Cache Gradle's downloads
         uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-apk-${{ runner.os }}-${{ hashFiles('mobile/package-lock.json', 'mobile/app.json') }}
-          restore-keys: gradle-apk-${{ runner.os }}-
+          key: gradle-apk-release-${{ runner.os }}-${{ hashFiles('mobile/package-lock.json', 'mobile/app.json') }}
+          restore-keys: gradle-apk-release-${{ runner.os }}-
       - name: Generate the native project
         run: npx expo prebuild --platform android --no-install
         working-directory: mobile
-      # Debug, and every ABI the project lists: this answers "does it package", and a release build's minification and
-      # single-ABI trim are what `scripts/android.mjs install` does on a machine with a device to put it on.
-      - name: Assemble the debug APK
-        run: ./gradlew assembleDebug --no-daemon
-        working-directory: mobile/android
-      - uses: actions/upload-artifact@v7
-        with:
-          name: window-ml-android-debug
-          path: mobile/android/app/build/outputs/apk/debug/*.apk
-      # A debug APK expects Metro to be serving the JS, so it is a packaging check and nothing you can put on a phone.
-      # The one you can is this: the JS bundled in, minified, and trimmed to arm64-v8a — every phone made in the last
-      # decade, and a quarter of the native build. It is signed with the standard Android DEBUG key that `expo
-      # prebuild` writes, which is all a sideload needs; the consequence is that it cannot replace an install under
-      # this id signed with any other key, which has to be uninstalled first.
-      #
-      # Only on main and on demand: it adds minutes to a job every PR pays for, and what a PR needs answered is
-      # whether the app still packages, which the debug build above already answers.
       - name: Assemble the release APK
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
-        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+        run: |
+          set -uo pipefail
+          out="$(mktemp)"
+          for attempt in 1 2 3; do
+            rc=0
+            ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a 2>&1 | tee "$out" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "assembleRelease attempt $attempt: succeeded"
+              exit 0
+            fi
+            if ! grep -q 'status code 429' "$out"; then
+              echo "assembleRelease attempt $attempt: failed (exit $rc), no 429 in output; not retrying"
+              exit "$rc"
+            fi
+            echo "assembleRelease attempt $attempt: failed with status code 429 (exit $rc)"
+            # Two observed 429 windows on main outlasted 60 s + 240 s (both still 429 about 5m44s after the first
+            # failure; its upper bound is unknown), so space the retries wider. One job, so no jitter.
+            if [ "$attempt" -eq 1 ]; then
+              echo "waiting 360 s before attempt 2"
+              sleep 360
+            elif [ "$attempt" -eq 2 ]; then
+              echo "waiting 600 s before attempt 3"
+              sleep 600
+            fi
+          done
+          echo "assembleRelease: all 3 attempts failed with status code 429"
+          exit 1
         working-directory: mobile/android
       # Published as a RELEASE ASSET, not a build artifact: an artifact is a zip behind a GitHub login, and a phone
       # downloading it with one tap is the whole point. One rolling tag, deleted and remade so it points at the commit
@@ -892,10 +1064,22 @@ jobs:
           arm64-v8a only.
           EOF
           )"
-          # One rolling tag, deleted and remade so it points at the commit the APK was actually built from. A second
-          # main run can land between the delete and the create (or the delete's tag cleanup can 404 because the
-          # release went away mid-call), and that used to redden the whole run on a publish race: 1 of 8 main runs
-          # died with `cleaning up draft failed: HTTP 404`. Retry the cycle once rather than blaming the push.
+          # Only the current tip of main publishes: a rerun of an older run raced the newer run's publish on
+          # 2026-12-18 and could have moved android-latest backwards. If main's tip cannot be read, publish as
+          # before; if it moved past this commit, say so and leave the publish to the newer run.
+          tip="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" || tip=""
+          if [ -z "$tip" ]; then
+            echo "could not read main's tip; publishing $GITHUB_SHA as before"
+          elif [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "main is at $tip; not publishing $GITHUB_SHA"
+            exit 0
+          fi
+          # One rolling tag, deleted and remade so it points at the commit the APK was actually built from. The tip
+          # guard stops an older run or rerun from racing the newer one, but leaves the release at the older commit
+          # if the newer run fails, which is truthful. A second main run can still land between the delete and the
+          # create (or the delete's tag cleanup can 404 because the release went away mid-call), and that used to
+          # redden the whole run on a publish race: 1 of 8 main runs died with `cleaning up draft failed: HTTP 404`.
+          # Retry the cycle once rather than blaming the push.
           publish() {
             gh release delete android-latest --yes --cleanup-tag || true
             gh release create android-latest window-ml.apk --prerelease --target "$GITHUB_SHA" \
@@ -904,8 +1088,8 @@ jobs:
           publish || publish
 
   # iOS needs a macOS runner, which is an order of magnitude dearer per minute, and the thing it catches is a
-  # packaging break rather than a behaviour one. So it runs nightly and on demand rather than on every PR, the same
-  # bargain the real-model job makes: the cost is a break found within a day instead of within a push.
+  # packaging break rather than a behaviour one. So it runs nightly and on demand rather than on every PR: the
+  # cost is a break found within a day instead of within a push.
   mobile-ios:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: macos-latest
@@ -933,16 +1117,19 @@ jobs:
         working-directory: mobile/ios
 
   # Non-blocking sanity check against a REAL, free, OpenAI-shaped model (default: Groq). NOT a gate — a real
-  # model is non-deterministic + rate-limited, so it runs only on demand / nightly and never fails the
+  # model is non-deterministic + rate-limited, so it runs only on demand and never fails the
   # pipeline (continue-on-error). Enabled by the repo SECRET `GROQ_API_KEY_FREE` (a free Groq API key);
   # override endpoint/model with repo VARIABLES `E2E_REAL_BACKEND` / `E2E_REAL_MODEL` for any other
   # OpenAI-compatible provider. Without the secret the job self-skips. (GitHub Models was the natural fit but
   # is being retired — verified: its API now 410s a "retirement brownout".)
+  # PAUSED from the nightly schedule on 2026-12-21: Groq answered HTTP 400 `tool_use_failed` (a tool call to
+  # `search`, which is not in request.tools), and the @real-ok sanity test failed on the 12-17, 12-18 and
+  # 12-21 schedules. Add `|| github.event_name == 'schedule'` to the `if:` to put it back on the nightly run.
   e2e-real-model:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     continue-on-error: true
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    if: github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6

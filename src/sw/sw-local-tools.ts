@@ -13,6 +13,7 @@ import { descriptorFor } from "../tools/render-descriptor";
 import { envelopeFrom } from "../agent/run-delegation";
 import { countDocsStreak, executeTool, toolContext } from "../tools/tool-exec";
 import { listServerTools } from "./sw-llm";
+import { cutSnapshot, maskSource } from "./sw-scrub";
 import { workerMl } from "./worker-ml";
 import { dropAnswer } from "./worker-answer";
 import { dropVisionMemory } from "./worker-vision";
@@ -39,6 +40,19 @@ export function registerLocalTools(runId: string, tools: MlTool[], facts: { mode
 /** The texts of the tools registered to run here for `runId` (the test hook's view of what executes). */
 export function localToolTexts(runId: string): { name: string; description: string; parameters: unknown }[] {
     return Object.values(localToolsets.get(runId)?.byName ?? {}).map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
+}
+
+/**
+ * The remote tool this run's worker registered for one callable, by its `remote` identity (never by its display name),
+ * or undefined when the run was not given it: the run's own set, which `ml.dynamicTools` is held to (sw-ml-dynamic.ts).
+ * @param runId the run
+ * @param bundle the bundle's id
+ * @param fn the function's name
+ */
+export function localRemoteTool(runId: string, bundle: string, fn: string): MlTool | undefined {
+    const set = localToolsets.get(runId);
+    if (!set) return undefined;
+    return Object.values(set.byName).find((t) => t.remote?.toolId === bundle && t.remote.fn === fn);
 }
 
 /** Forget a run's local tools, when the run is deleted. */
@@ -85,17 +99,28 @@ export function runsInWorker(p: StartRunPayload, name: string | undefined): bool
  * @returns its descriptors, the worker's tools' texts in place
  */
 export function workerFacing(runId: string, p: StartRunPayload): StartRunPayload["tools"] {
-    const built = workerToolTexts(runId, p.tools.filter((t) => !t.remote).map((t) => t.name));
-    if (!built.length) return p.tools;
-    const ours = new Set(built.map((t) => t.name));
-    // The stored descriptors stand in for the rest: the chain reads which tools the set holds (agent_api_docs, exec).
-    const rest = p.tools.filter((t) => !ours.has(t.name)) as unknown as MlTool[];
-    const shown = modelFacing([...built, ...rest], { unattended: !!p.unattended, autoRO: !!p.autoApproveReadonly, autoPy: !!p.autoApprovePython, toolTokens: !!p.toolTokens });
-    const byName = new Map(shown.filter((t) => ours.has(t.name)).map((t) => [t.name, t]));
+    const byName = workerTexts(runId, p);
+    if (!byName.size) return p.tools;
     return p.tools.map((t) => {
         const w = byName.get(t.name);
         return w ? { ...t, description: w.description, parameters: w.parameters } : t;
     });
+}
+
+/**
+ * The text a run the worker drives reads for each of its worker tools the worker builds (`workerFacing`), by name.
+ * @param runId the run
+ * @param p its payload
+ * @returns name → the description and parameters the model reads; a worker tool the worker builds none of is absent
+ */
+export function workerTexts(runId: string, p: StartRunPayload): Map<string, { description: string; parameters: MlTool["parameters"] }> {
+    const built = workerToolTexts(runId, p.tools.filter((t) => !t.remote).map((t) => t.name));
+    if (!built.length) return new Map();
+    const ours = new Set(built.map((t) => t.name));
+    // The stored descriptors stand in for the rest: the chain reads which tools the set holds (agent_api_docs, exec).
+    const rest = p.tools.filter((t) => !ours.has(t.name)) as unknown as MlTool[];
+    const shown = modelFacing([...built, ...rest], { unattended: !!p.unattended, autoRO: !!p.autoApproveReadonly, autoPy: !!p.autoApprovePython, toolTokens: !!p.toolTokens });
+    return new Map(shown.filter((t) => ours.has(t.name)).map((t) => [t.name, { description: t.description, parameters: t.parameters }]));
 }
 
 /** Count a call the worker runs outside the run's local tools (`look`, worker-look.ts) towards agent_api_docs's
@@ -129,7 +154,10 @@ export async function runLocalTool(send: ToolSend, onStream?: (text: string, ts?
     if (send.renderOnly) return { result: "", renderIn: descriptorFor(tool, { result: "" }, args).in };
     if (send.precheck) return { result: "", precheckFailed: false };   // a remote tool has no doomed-action precheck
     if (send.readonlyTry) return { result: "", readonly: false };     // only `exec` has a read-only try
-    const ctx = toolContext(set.byName, set.model, null, set.driverSees, set.visionModel);
+    // Its clips cut where they split no secret (`ToolContext.cut`): the worker's hook masks what they keep, and a value a
+    // clip split would leave its prefix behind. Its pipe reads the text masked (`ToolContext.mask`, fetch_url's `pipe`).
+    const cut = await cutSnapshot();
+    const ctx = { ...toolContext(set.byName, set.model, null, set.driverSees, set.visionModel), ...(cut ? { cut } : {}), mask: maskSource };
     const before = workerSpend(send.runId);
     const env = envelopeFrom(tool, args, await executeTool(tool, args, ctx, onStream));
     // What its own model calls spent (fetch_url's reader), as the page reports a delegated tool's: the delta.

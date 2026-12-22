@@ -2,7 +2,7 @@
 // what the `answer` tool and `ml.answer` put in it, what the model is echoed, and what the person is handed when the turn
 // ends. Written against the page-side answer set before it moved to the worker (docs/spec/SITE_ACCESS.md, slice 2
 // part 2), so the same assertions hold across the move.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, watchRunEvents } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

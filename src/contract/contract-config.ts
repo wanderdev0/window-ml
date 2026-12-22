@@ -175,6 +175,21 @@ export interface MlConfig {
     electricityOffPeakHours: string;
     /** Whether all of Saturday and Sunday are off-peak. */
     electricityOffPeakWeekends: boolean;
+    /** Which shape a call's electricity price takes: "flat", "two-rate", "dynamic" (each hour at its day-ahead spot
+     *  price, from the price service's spot source), or "auto" (the default, and a config without the key): two-rate
+     *  when `electricityOffPeakPerKwh` is above 0, else flat, as before the setting existed. */
+    electricityMode: "auto" | "flat" | "two-rate" | "dynamic";
+    /** Dynamic mode: the bidding zone the box's price service serves, as a label on each call's record. The box decides
+     *  which zone it serves; the extension cannot check this. "" (the default) is unset: dynamic mode prices nothing. */
+    electricityZone: string;
+    /** Dynamic mode: the contract's IANA time zone, whose clock hours are priced. "" (the default) is this device's zone.
+     *  A zone this browser does not know prices nothing, never on the device's clock. */
+    electricityTz: string;
+    /** Dynamic mode: the per-kWh surcharges added to the spot price, before VAT. Any finite number; 0 by default. */
+    electricityAddersPerKwh: number;
+    /** Dynamic mode: the VAT rate, as a FRACTION (0.2 is 20 %); the Settings field shows a percent. A stored value
+     *  outside 0 <= vat < 1 prices nothing and writes one housekeeping line. */
+    electricityVat: number;
     /** Small "utility" model for cheap side tasks (e.g. session-title summaries).
      *  Empty → fall back to the main `model`. numCtx/forceCpu apply only when set. */
     utilityModel: string;
@@ -237,6 +252,9 @@ export interface MlConfig {
      *  its execution log, the watches you shared) inside a read-only `exec` of a run the extension hosts, and its system
      *  prompt says so, with `ml.current`'s shape. Off: no `ml.current` at all, and no word of it in the prompt. */
     selfIntrospection: boolean;
+    /** Default OFF; an experiment (docs/spec/FUNCTION_SURFACE.md). On, a run the extension builds does not offer the
+     *  page-survey tools while read-only surveys run without asking: the model surveys the page from `exec` instead. */
+    functionSurface: boolean;
     /** Default ON. The worker replaces every registered secret value, and the extension's own saved API key, in what the
      *  PERSON sends (a typed message, a paste, an attached file's text) with `[REDACTED:<NAME>]` before the model reads it
      *  or the session stores it. Off: what you send reaches the model as typed. A run cannot change it, a page cannot read it. */
@@ -360,6 +378,11 @@ export const DEFAULT_CONFIG: MlConfig = {
     electricityOffPeakPerKwh: 0,
     electricityOffPeakHours: "23-7",
     electricityOffPeakWeekends: true,
+    electricityMode: "auto",
+    electricityZone: "",
+    electricityTz: "",
+    electricityAddersPerKwh: 0,
+    electricityVat: 0,
     utilityModel: "",
     utilityNumCtx: 4096,
     utilityForceCpu: false,
@@ -372,6 +395,7 @@ export const DEFAULT_CONFIG: MlConfig = {
     autoApproveSelfSource: true,        // default on: an uncredentialed read of the agent's OWN repo source is free
     agentSeesFocus: true,               // default on: chat_metadata says where the user is, when it is not the agent's tab
     selfIntrospection: true,            // default on: the agent reads its own run as `ml.current`, and is told so
+    functionSurface: false,             // default off: an experiment, the survey tools leave the offer for code in exec
     scrubPersonInput: true,             // default on: registered secrets in what the person sends become [REDACTED:<NAME>]
     valueStoreBudgetMB: 1024,           // capped at half the browser's quota for the extension
     shellEnabled: false,                // default off: no program runs until the person turns ml.sh on and names a folder
@@ -434,6 +458,11 @@ export const SETTING_PLACES: Readonly<Partial<Record<keyof MlConfig, SettingPlac
     electricityOffPeakHours: { tab: "appearance", section: "spend" },
     electricityOffPeakWeekends: { tab: "appearance", section: "spend" },
     electricityCurrency: { tab: "appearance", section: "spend" },
+    electricityMode: { tab: "appearance", section: "spend" },
+    electricityZone: { tab: "appearance", section: "spend" },
+    electricityTz: { tab: "appearance", section: "spend" },
+    electricityAddersPerKwh: { tab: "appearance", section: "spend" },
+    electricityVat: { tab: "appearance", section: "spend" },
     sessionArchive: { tab: "appearance", section: "storage" },
     cardCorner: { tab: "appearance", section: "agenthud" },
     agentHud: { tab: "appearance", section: "agenthud" },
@@ -442,6 +471,7 @@ export const SETTING_PLACES: Readonly<Partial<Record<keyof MlConfig, SettingPlac
     commanderServerTools: { tab: "advanced", section: "servertools" },
     serverToolsOff: { tab: "advanced", section: "servertools" },
     autoApproveReadonly: { tab: "advanced", section: "javascript" },
+    functionSurface: { tab: "advanced", section: "javascript" },
     labelMatch: { tab: "advanced", section: "pointers" },
     valueStoreBudgetMB: { tab: "advanced", section: "pointers" },
     autoApprovePython: { tab: "advanced", section: "python" },
@@ -490,9 +520,6 @@ export function defaultExecWorld(stored: unknown): ExecWorld {
     return stored === "page" || stored === "isolated" ? stored : BUILD_DEFAULT_WORLD;
 }
 
-/** First qwen2.5vl on a server model list (7b → 3b → any qwen*vl) — the grounding
- *  model auto-detect used when the field is blank. "" if none present. Pure; shared
- *  by the settings UI and ml.agent so they resolve the same effective model. */
 /** A loaded context window as a compact label: 262144 → "256K", 8192 → "8K", 900 → "900".
  *  Powers of two land exact; anything else keeps one decimal (49152 → "48K", 40000 → "39.1K").
  *  Shared by the sidebar VRAM rows and the popup readout so both read the same. Pure. */
@@ -554,7 +581,7 @@ export function publicConfig(config: MlConfig, pageApprovalAllowed: boolean): Ml
  * `MlConfig.agentStartPage` overrides it, and a client naming its own URL overrides them both — this is only the
  * answer when nobody gave one. The page is published from `dist-app/` by CI and is linked from nowhere.
  */
-export const AGENT_START_PAGE = "https://parawanderer.github.io/window-ml/agent-start.html";
+export const AGENT_START_PAGE = "https://wanderdev0.github.io/window-ml/agent-start.html";
 
 /** What `ml.requestAccess` resolves to. A refusal names why; nothing is ever thrown. */
 export type AccessAnswer =

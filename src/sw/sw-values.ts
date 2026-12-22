@@ -9,6 +9,7 @@
 import { ValueStore, ValueTooLarge, ValueMissing, type ValueFormat, type ValueRow } from "../pointers/value-store";
 import type { StoredReadPlan } from "../table/table-plan";
 import { cachedStoredColumns } from "../table/table-decode-cache";
+import { fakeValue, type FakedForm } from "../secret-fake";
 import type { FetchedBody } from "./sw-fetch";
 import { recordHousekeeping } from "./sw-housekeeping";
 import { DEFAULT_CONFIG } from "../contract/contract-config";
@@ -17,7 +18,7 @@ import { defineJob } from "../job-registry";
 
 defineState({
     id: "run.values", scope: "session", realm: "worker", audience: "model", lostOn: [],
-    describe: "Large values the run holds in the value store (whole fetched tables and fetched text bodies past their preview): size, format, where each came from, and whether another session holds it too.",
+    describe: "Large values the run holds in the value store (whole fetched tables, fetched text bodies past their preview, and fetched JSON bodies): size, format, where each came from, and whether another session holds it too.",
     read: async ({ runId }) => {
         if (!runId) return undefined;
         const rows = ((await values()?.rows().catch(() => [])) ?? []).filter((r) => r.sessions.includes(runId));
@@ -70,10 +71,14 @@ export async function storeFetchedBody(body: FetchedBody, source: string): Promi
 /**
  * Store the whole of a text capture the model is shown only a preview of (fetch_url past its 4,000 characters), and return
  * its key (docs/spec/POINTER_VALUES.md, slice 9). The same store, budget and refusal as a fetched table's body.
+ * A text kept as JSON (`json`) is stored only when it parses as JSON, so a pointer typed JSON by it names a value that
+ * is one; any other answers undefined, as a refusal does.
  * @param text the whole text the preview was cut from
  * @param source where it came from (the URL), for the housekeeping log and an eviction's message
+ * @param o `json`: keep it only if it parses as JSON
  */
-export function storeText(text: string, source: string): Promise<string | undefined> {
+export function storeText(text: string, source: string, o?: { json?: boolean }): Promise<string | undefined> {
+    if (o?.json) try { JSON.parse(text); } catch { return Promise.resolve(undefined); }
     return storeFetchedBody({ bytes: text, format: "text" }, source);
 }
 
@@ -167,14 +172,22 @@ export async function valueHolders(key: string): Promise<string[] | null> {
 }
 
 /** Named columns of a stored table, every row up to the plan's limit, from the worker's decode of the bytes as stored
- *  (decoded on the first read, `table-decode-cache.ts`). The store is asked first on every read, so a value that is gone
- *  throws the store's ValueMissing (with its reason) even while its decode is cached; the decoder's error for an
- *  unknown column or an oversized read. */
-export async function readStoredColumns(key: string, names: string[], opts: { delimiter?: string; headerless?: boolean }, plan: StoredReadPlan = {}): Promise<{ rowCount: number; columns: Record<string, unknown[]> }> {
+ *  (decoded on the first read, `table-decode-cache.ts`), as code reads them: each registered value in a cell replaced
+ *  by the session's fake (ruling 133). The decode is cached as stored; the fake is made on each read. The store is asked
+ *  first on every read, so a value that is gone throws the store's ValueMissing (with its reason) even while its decode
+ *  is cached; the decoder's error for an unknown column or an oversized read.
+ *  @param forms the reading run's session's forms with their fakes (`sessionFakeForms`), or null when they could not be
+ *    read, and then nothing is read */
+export async function readStoredColumns(key: string, names: string[], opts: { delimiter?: string; headerless?: boolean }, forms: readonly FakedForm[] | null, plan: StoredReadPlan = {}): Promise<{ rowCount: number; columns: Record<string, unknown[]> }> {
+    if (!forms) throw new Error("the registered secrets could not be read, so this read is withheld.");
     const s = values();
     if (!s) throw new Error("there is no value store in this context");
     const { row, blob } = await s.get(key);
-    return cachedStoredColumns(row.blob ?? row.key, () => blob.arrayBuffer(), row.format, names, opts, plan);
+    const read = await cachedStoredColumns(row.blob ?? row.key, () => blob.arrayBuffer(), row.format, names, opts, plan);
+    // The column names are the caller's own, so only the cells are faked: a list per column, never an object's keys.
+    const columns: Record<string, unknown[]> = {};
+    for (const [name, cells] of Object.entries(read.columns)) columns[name] = fakeValue(cells, forms);
+    return { rowCount: read.rowCount, columns };
 }
 
 /** A session is gone: release what it held, except the rows named in `keep`. */

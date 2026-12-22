@@ -371,7 +371,11 @@ function interfaceToSchema(name, iface, ctx) {
     const required = [];
     for (const m of membersOf(name, iface, ctx)) {
         const node = typeToSchema(m.type, ctx);
-        properties[m.name] = m.doc ? { description: m.doc, ...node } : node;
+        // An inlined @unstable alias brings the note as its own `description`; spreading it after the field's
+        // JSDoc overwrote that JSDoc. Join the two, the field's own first.
+        const { description: note, ...rest } = node;
+        const description = [m.doc, note].filter(Boolean).join(" ");
+        properties[m.name] = description ? { description, ...rest } : node;
         if (!m.optional) required.push(m.name);
     }
     const unstable = ctx.unstable.has(name);
@@ -559,7 +563,7 @@ export function buildSchema(key = "export") {
     const file = spec.source.replace(/^src\//, "");
     const doc = {
         $schema: "https://json-schema.org/draft/2020-12/schema",
-        $id: `https://raw.githubusercontent.com/parawanderer/window-ml/main/${spec.out}`,
+        $id: `https://raw.githubusercontent.com/wanderdev0/window-ml/main/${spec.out}`,
         title: spec.title,
         description: spec.closed
             ? `${spec.blurb}. GENERATED from ${file} by scripts/gen-export-schema.mjs — do not edit by hand. The TypeScript file is normative for the fields and the validator in it is the authority for what is accepted; this schema is the editor's view of both (hints, and the rules JSON Schema can state).`

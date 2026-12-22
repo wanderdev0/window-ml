@@ -8,11 +8,13 @@
 // own arguments, and a malformed one skips the verify with a fixed note. The CDP ring-backs (a click or a type the
 // worker did through the debugger, a navigate's destination) build their request here, with no page involved.
 
+import { SURVEY_HINTS, offerOf, spaced } from "../tools/survey-hints";
 import type { PageToolEnvelope, RenderDescriptor, SubcallUsage, ToolContext, ToolFeedback, ToolResult, VerifyRequest } from "../contract";
 import { captureVerify, captureVerifyElement } from "../tools/builtin-tools";
 import { GEO_MAX, TEXT_CAPS } from "./geometry-check";
 import { onWorkerHost, workerVisionHost, type WorkerVisionHostOpts } from "./worker-vision-host";
 import { ensureRunState, spendDelta, workerSpend } from "./worker-tools";
+import { maskThenCut } from "./sw-secret-registry";
 
 /** The note for a request the worker would not read. Never says what was wrong: that is the page's to learn. */
 export const VERIFY_REFUSED = "\n\n(The page's request for the verify was malformed, so no verify was taken. Look at the page to see the result.)";
@@ -47,7 +49,7 @@ const indexOf = (args: Record<string, unknown>): number => (Number.isInteger(arg
  * The verify a page asked for after one of its tool calls, rebuilt, or null when the call may not have one or the
  * request is malformed. Only a click, type or wait the model asked to verify may have one, of the kind that tool makes;
  * an element is the call's own selector and index (the page names no other element), with no backtick, control or
- * format character and at most 1000 long, as geometry-check holds a selector; its line is folded and cut to 200; every
+ * format character and at most 1000 long, as geometry-check holds a selector; its line has its registered values masked, then is folded and cut to 200, never inside a marker; every
  * coordinate is finite and clamped; any other field is dropped.
  * @param raw the page's `verifyRequest`
  * @param call the tool call it answers: its name and the model's arguments
@@ -73,7 +75,7 @@ export function checkVerifyRequest(raw: unknown, call: { name: string; args: Rec
         const index = r.index === undefined ? 0 : r.index;
         if (index !== indexOf(call.args)) no();
         if (r.line !== undefined && typeof r.line !== "string") no();
-        const line = typeof r.line === "string" ? r.line.replace(CONTROL, " ").slice(0, TEXT_CAPS.line) : undefined;
+        const line = typeof r.line === "string" ? maskThenCut(r.line, (s) => s.replace(CONTROL, " "), TEXT_CAPS.line) : undefined;
         return { kind: "element", selector: selector as string, ...(index ? { index: index as number } : {}), ...(line ? { line } : {}), ...(r.center !== undefined ? { center: point(r.center) } : {}) };
     } catch (e) { if (e instanceof Malformed) return null; throw e; }
 }
@@ -97,13 +99,13 @@ export type WorkerVerify = VerifyRequest | { kind: "focus" };
  * @param documentId the document the action ran in (null: none known, no verify)
  * @param req what to picture
  * @param verb the action, in the verify's sentences
- * @param vision whether the driver sees, and its reader
+ * @param vision whether the driver sees, and its reader; `hasTool`, the run's offer, words the hints that name a tool
  * @param tabUrl the tab's URL, for the run's worker state
  * @param opts the host's test seams
  * @returns what to add to the tool's result
  */
 export async function workerVerify(runId: string, tabId: number, documentId: string | null | undefined, req: WorkerVerify, verb: string,
-    vision: { driverSees: boolean; visionModel: string | null }, tabUrl: () => string, opts: WorkerVisionHostOpts = {}): Promise<VerifyOutcome> {
+    vision: { driverSees: boolean; visionModel: string | null; hasTool?: (name: string) => boolean }, tabUrl: () => string, opts: WorkerVisionHostOpts = {}): Promise<VerifyOutcome> {
     if (!documentId) return { content: NO_DOCUMENT };
     ensureRunState(runId, tabId, tabUrl);
     const before = workerSpend(runId);
@@ -113,8 +115,8 @@ export async function workerVerify(runId: string, tabId: number, documentId: str
     let captureError: string | null = null;
     const capture = host.capture;
     host.capture = () => capture().catch((e) => { captureError ??= String((e as Error)?.message || e); throw e; });
-    // The bodies read only these two facts of a context.
-    const ctx = { driverSees: vision.driverSees, visionModel: vision.visionModel } as ToolContext;
+    // The bodies read only these facts of a context.
+    const ctx = { driverSees: vision.driverSees, visionModel: vision.visionModel, ...(vision.hasTool ? { hasTool: vision.hasTool } : {}) } as ToolContext;
     const r = await onWorkerHost(host, async () => {
         if (req.kind === "viewport") return captureVerify(host, ctx, null, verb);
         if (req.kind === "area") return captureVerify(host, ctx, req.center, verb, !!req.mutated);
@@ -125,7 +127,7 @@ export async function workerVerify(runId: string, tabId: number, documentId: str
         // The whole field, else (it can't be shot) the area where it was before the action, as the page's own type does.
         const v = await captureVerifyElement(host, ctx, req.selector, verb, req.line !== undefined ? `the field ${req.line}` : undefined, req.index ?? 0);
         if (v.content || v.image || v.feedback) return v;
-        return req.center ? captureVerify(host, ctx, req.center, verb, true) : { content: " Re-run look/findByText to see the result." };
+        return req.center ? captureVerify(host, ctx, req.center, verb, true) : { content: spaced(SURVEY_HINTS.resee("the result", offerOf(ctx))) };
     }).catch((): Partial<ToolResult> => ({}));
     const subUsage = spendDelta(before, workerSpend(runId));
     if (typeof r === "string") return { content: `\n\n(No verify: ${r})`, ...(subUsage ? { subUsage } : {}) };

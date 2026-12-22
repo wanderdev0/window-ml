@@ -91,6 +91,29 @@ test("a plain backup leaves the API key out unless asked, and reports that it di
     assert.ok(Buffer.from(w.slots.get("out")).toString("latin1").includes("sk-secret"));
 });
 
+// The drafts spec (docs/spec/DRAFTS.md, "A draft never leaves the device"): a draft, a held send and an `ml-drafts`
+// entry are in no backup. They live in the page's localStorage and IndexedDB, which the sequence never reads; the row
+// also puts copies under the same names in the storage areas it DOES read, so a key-name rule cannot be what keeps them out.
+test("a backup carries no draft, no held send and no ml-drafts entry, even with their keys in the storage it reads", async () => {
+    const DRAFT = "draft-text-0f3a", HELD = "held-send-text-9c1e", IMG = "data:image/png;base64,ZHJhZnQtaW1hZ2UtN2Iy";
+    const page = new Map([["wml-draft:local:live0001", DRAFT], ["wml-sending:local:live0001", JSON.stringify([{ id: "p:1", text: HELD }])]]);
+    let pageReads = 0;
+    const before = globalThis.localStorage;
+    globalThis.localStorage = { getItem: (k) => { pageReads++; return page.get(k) ?? null; }, setItem: (k, v) => page.set(k, String(v)), removeItem: (k) => page.delete(k), key: (i) => [...page.keys()][i] ?? null, get length() { pageReads++; return page.size; } };
+    try {
+        const w = fakeWorker(null);
+        const st = fakeStorage({ ...DEFAULT_CONFIG, model: "control-model-5d2" }, { "wml-draft:local:live0001": DRAFT, "wml-sending:local:live0001": [{ id: "p:1", text: HELD }], "ml-drafts": { "img:local:live0001": [IMG] } });
+        const r = await createBackup(deps(w, st, [row("live0001", 500)]), { form: "plain", includeApiKey: true });
+        assert.equal(r.sessions, 1, "the session the draft belongs to is in the backup");
+        const text = Buffer.from(w.slots.get("out")).toString("latin1");
+        assert.ok(text.includes("control-model-5d2"), "control: a setting the backup does carry is readable in the file");
+        for (const needle of [DRAFT, HELD, "ZHJhZnQtaW1hZ2UtN2Iy", "wml-draft:", "wml-sending:", "ml-drafts"]) assert.ok(!text.includes(needle), `${needle} is not in the file`);
+        assert.equal(pageReads, 0, "the sequence never reads the page's localStorage");
+    } finally {
+        if (before === undefined) delete globalThis.localStorage; else globalThis.localStorage = before;
+    }
+});
+
 test("an encrypted file never holds the API key or a transcript in the clear", async () => {
     const w = fakeWorker((await createKeyring("pw", CHEAP)).keyring);
     const st = fakeStorage({ ...DEFAULT_CONFIG, apiKey: "sk-secret-xyz" });

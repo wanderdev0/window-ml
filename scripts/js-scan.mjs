@@ -142,6 +142,49 @@ function readString(text, i) {
     return { value: out, end: text.length, interpolated, head };   // unterminated: take what there is
 }
 
+/**
+ * Top-level keys an object literal named `name` (`const NAME = { … }`) lists more than once, in source order.
+ * An object literal silently keeps the last duplicate, so the earlier one is dead and the runtime object cannot
+ * show it; reading the SOURCE is the only way to refuse it. Comments, strings and regexes go through `scan`, so a
+ * colon or comma in prose cannot be read as a key.
+ * @param {string} source the JavaScript source text
+ * @param {string} name the declared constant's name (e.g. "GENRES")
+ * @returns {string[]} each repeated key once, or [] when every top-level key is unique or the literal is not found
+ */
+export function duplicateObjectKeys(source, name) {
+    const { code, strings } = scan(source);
+    const decl = new RegExp(`\\b(?:const|let|var)\\s+${name}\\s*=\\s*\\{`).exec(code);
+    if (!decl) return [];
+    let i = decl.index + decl[0].length;
+    let depth = 1;
+    let expectKey = true;
+    const counts = new Map();
+    const add = (k) => counts.set(k, (counts.get(k) ?? 0) + 1);
+    while (i < code.length && depth > 0) {
+        const ch = code[i];
+        if (ch === "\0") {
+            const end = code.indexOf("\0", i + 1);
+            const value = strings[Number(code.slice(i + 1, end))]?.value;
+            if (expectKey && depth === 1) { if (value != null) add(value); expectKey = false; }
+            i = end < 0 ? code.length : end + 1;
+            continue;
+        }
+        if (ch === "{" || ch === "[" || ch === "(") { depth++; i++; continue; }
+        if (ch === "}" || ch === "]" || ch === ")") { depth--; i++; continue; }
+        if (ch === ",") { if (depth === 1) expectKey = true; i++; continue; }
+        if (expectKey && depth === 1) {
+            if (/\s/.test(ch)) { i++; continue; }
+            const word = /^[A-Za-z_$][\w$]*/.exec(code.slice(i));
+            if (word) { add(word[0]); i += word[0].length; }
+            else i++;
+            expectKey = false;
+            continue;
+        }
+        i++;
+    }
+    return [...counts].filter(([, n]) => n > 1).map(([k]) => k);
+}
+
 /** The index a sentinel names, for a `\0<n>\0` found in scanned code. */
 export const markIndex = (s) => Number(s.replace(/\0/g, ""));
 

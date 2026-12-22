@@ -6,7 +6,7 @@
 // The worker side goes through the test-only `__mlWorkerCropForTest` (background.ts), since nothing in the extension
 // crops in the worker yet. The page side is `cropDataUrl` bundled from the checked-out source with esbuild, the way the
 // bench builds its page: no page script of the extension exposes it.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { buildSync } from "esbuild";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

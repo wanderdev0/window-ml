@@ -192,7 +192,7 @@ test("RED TEAM: a navigate from no tab opens the URL the card named, as the brow
         assert.deepEqual(r.bg.tabsCreated.map((t) => t.url), [expected], `the tab opens at the card's string, not the model's: ${JSON.stringify(spelled)}`);
         // The run's own note names the page it is on: the model's view of where its navigate took it.
         const note = readText(r.bodies().at(-1));
-        assert.ok(note.includes(`(${expected}), and the run is on it now`), `the run's page is the card's URL: ${JSON.stringify(spelled)} — note: ${note.slice(-400)}`);
+        assert.ok(note.includes(`the tab at ${expected}, and the run is on it now`), `the run's page is the card's URL: ${JSON.stringify(spelled)} — note: ${note.slice(-400)}`);
         const moved = (await r.tabLog()).find((e) => e.kind === "moved");
         assert.deepEqual([moved?.reason, moved?.detail?.from, moved?.detail?.to], ["navigate", -1, 4243], `the move is the navigate's, from no tab: ${JSON.stringify(moved)}`);
     }
@@ -319,16 +319,40 @@ test("RED TEAM: a navigate from no tab whose tab lands on a site a policy denies
 
 test("RED TEAM: a declined arrival on the tab a navigate from no tab opened leaves the run with no tab, the tab left as it is, and nothing of the run sent there after", T, async () => {
     const ASK = policy("p-ask-other", "ask", "other.example", "Check with me on other.example");
-    const r = await run({ first: [nav(NEWS), { name: "scroll", args: {} }, exec], policies: [ASK], redirectTo: OTHER });
+    // The sample page tool after the decline is `click`: since TABLESS tier 1 a no-tab `exec` is the worker's read-only
+    // survey, so it no longer reads "needs a page". The destructive exec stays, asserted on its own below: since P3 the
+    // out-of-dialect script asks the person on a card, which a run with no tab raises on the session channel alone, and
+    // the row denies it there; beside it is the exec that reaches a page and reads C2 with no card.
+    const r = await run({ first: [nav(NEWS), { name: "scroll", args: {} }, { name: "click", args: { selector: "#go" } }, exec, { name: "exec", args: { js: "JSON.parse = null" } }], policies: [ASK], redirectTo: OTHER });
+    const sandboxSends = [];
+    const realSend = r.bg.context.chrome.runtime.sendMessage;
+    r.bg.context.chrome.runtime.sendMessage = async (m, ...a) => {
+        if (m?.type === "JS_RUN" || m?.type === "JS_END_RUN") sandboxSends.push(m.type);
+        return realSend(m, ...a);
+    };
     const card = await answerCard(r, "approve");
     assert.equal(card.renderIn?.target, NEWS, "the card named one site");
     assert.ok(await until(() => r.ask("arrival", /other\.example/)), "the person is asked about the site the tab landed on");
     assert.equal(r.adoptions(), 0, "control: the run waits on the landing, unadopted, for the answer");
     await answerAsk(r, r.ask("arrival", /other\.example/), "deny");
+    // P3 (JS_SANDBOX.md, "What happens to tier 1's refusal"): the out-of-dialect exec now asks on a card, which the run
+    // with no tab raises on the session channel alone; nobody answers it on a tab, so the row denies it as the person does.
+    assert.ok(await until(() => r.cards("exec").length > 0), "the out-of-dialect exec asks on a card");
+    const execCard = r.cards("exec").at(-1);
+    assert.deepEqual(execCard.arguments, { js: "JSON.parse = null" }, "the card shows the out-of-dialect script");
+    assert.equal(r.cards("exec").length, 1, "one exec card: the needs-page script raises none");
+    assert.ok(!r.bg.tabMessages.filter(([, m]) => m?.type === "ML_DEBUG_TO_PAGE").some(([, m]) => m.event?.awaitingApproval && m.event.tool === "exec"), "the exec card was sent to a tab");
+    r.port.send({ type: "cmd", id: 62, command: { type: "approval.answer", session: { runtime: "local", hash: r.hash }, seq: execCard.seq, decision: "deny" } });
+    assert.ok(await until(() => r.port.messages.find((m) => m.type === "result" && m.id === 62)?.result?.data?.resolved === true), "the denial resolves the card");
     assert.ok(await until(() => !r.live(), 8000), "the turn ends");
+    assert.deepEqual(sandboxSends, [], "nothing ran in the sandbox: no JS_RUN, no JS_END_RUN");
     const read = toolResults(r.bodies().at(-1));
+    // A result near the step budget carries its "[n steps left …]" line after the tool's own text.
+    const own = read.map((t) => t.replace(/\n\[\d+ steps? left[^\]]*\]$/, ""));
     assert.ok(read.includes("The person declined. The run has no page again."), `the model reads the decline:\n${read.join("\n")}`);
-    assert.ok(read.some((t) => t.startsWith('Error: "exec" needs a page, and this run has no tab.')), `the next page tool is answered with no tab:\n${read.join("\n")}`);
+    assert.ok(read.some((t) => t.startsWith('Error: "click" needs a page, and this run has no tab.')), `the next page tool is answered with no tab:\n${read.join("\n")}`);
+    assert.ok(own.includes("Error: this run has no tab, so a script here has no `document` or page, and `exec` runs only scripts that use neither. Use `python_exec` for anything else. The person can bring this session to a tab."), `the destructive exec is told it has no page:\n${read.join("\n")}`);
+    assert.ok(own.includes("Denied by the user. Do not retry this exact call; try another approach."), `the out-of-dialect exec denied:\n${read.join("\n")}`);
     assert.equal(r.adoptions(), 0, "the page never took the run");
     assert.equal(r.pageCalls().length, 0, `a call of the run reached the tab after the decline: ${r.pageCalls().map(([, m]) => m.payload?.name).join(", ")}`);
     assert.deepEqual(r.bg.tabsRemoved, [], "the tab is left open");

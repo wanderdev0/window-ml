@@ -12,7 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { IconBack, IconCheck, IconChevron } from "../sidebar/icons";
 import { useDismiss } from "../sidebar/use-dismiss";
-import { useNarrow } from "./narrow";
+import { useLayout } from "./narrow";
 
 /** One row. A toggle (`on` given) says its state with a tick rather than by changing its words. `detail` is a quiet
  *  word at the right — WHICH thing the row acts on, where the label alone would not say. It is the slot the theme
@@ -24,14 +24,15 @@ export function MenuItem({ icon, label, detail, note, on, radio, sub, off, onPic
     note?: string; on?: boolean;
     /** one of several exclusive choices: `menuitemradio`, ticked while `on` (a theme, say) */
     radio?: { on: boolean };
-    /** drawn as a child of an open `MenuGroup`: `i` is its place in the stagger, `open` whether it can be reached */
-    sub?: { i: number; open: boolean };
+    /** drawn as a child of an open `MenuGroup`: `open` is whether it can be reached (its tab order). The group's sheet
+     *  arrives as one piece, so a row has no place in a stagger. */
+    sub?: { open: boolean };
     /** cannot be used from here. `aria-disabled` rather than `disabled`, so it keeps its place in the tab order and
      *  a reader still hears the row and its reason instead of meeting a hole where an option used to be. */
     off?: boolean; onPick: () => void }) {
     return (
         <button class={`chat-menu-item${sub ? " chat-menu-sub" : ""}${off ? " off" : ""}`} role={radio ? "menuitemradio" : on === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={radio ? radio.on : on}
-            {...(sub ? { style: `--i:${sub.i}`, tabIndex: sub.open ? 0 : -1 } : {})} aria-disabled={off || undefined}
+            {...(sub ? { tabIndex: sub.open ? 0 : -1 } : {})} aria-disabled={off || undefined}
             aria-label={detail ? `${label} — ${detail}` : undefined} onClick={off ? undefined : onPick}>
             {/* A child row carries no glyph: its group's own row above it already said what these are, and an icon
                 there pushed the label 30px past every other child's. */}
@@ -82,7 +83,8 @@ const FLY_GAP = 4, FLY_EDGE = 8;
  */
 export function MenuGroup({ icon, label, detail, children }: { icon: ComponentChildren; label: string; detail?: string;
     children: (open: boolean) => ComponentChildren }) {
-    const narrow = useNarrow();
+    // The slide-over replaces the flyout on a touch screen only: a narrow window with a mouse keeps the flyout beside the sheet.
+    const narrow = useLayout() === "phone";
     const isOpen = flyoutOpen.value === label;
     const row = useRef<HTMLButtonElement>(null);
     const host = useRef<HTMLDivElement | null>(null);
@@ -133,7 +135,7 @@ export function MenuGroup({ icon, label, detail, children }: { icon: ComponentCh
         // 7px = the sheet's padding and border, so the first ROW (not the sheet's edge) lines up with this one.
         const top = Math.max(FLY_EDGE, Math.min(rr.top - 7, vh - h - FLY_EDGE));
         el.style.left = `${left}px`; el.style.top = `${top}px`;
-        el.style.setProperty("--fly-dx", side === "right" ? "-6px" : "6px");
+        el.style.setProperty("--fly-dx", side === "right" ? "-14px" : "14px");
         el.dataset.side = side;
         if (focusFirst.current) { focusFirst.current = false; el.querySelector<HTMLElement>("button")?.focus(); }
     });
@@ -197,11 +199,12 @@ export function MenuGroup({ icon, label, detail, children }: { icon: ComponentCh
 }
 
 /** A device's rows under its name, as a labelled group: the name is a small header that cannot be focused or picked,
- *  and the group's `aria-label` is how each row below still says WHICH device it acts on. */
-export function MenuSection({ name, children }: { name: string; children: ComponentChildren }) {
+ *  and the group's `aria-label` is how each row below still says WHICH device it acts on. `headless` leaves the visible
+ *  header out (one device only, so the name tells the eye nothing) and keeps the label for a screen reader. */
+export function MenuSection({ name, headless, children }: { name: string; headless?: boolean; children: ComponentChildren }) {
     return (
         <div class="chat-menu-section" role="group" aria-label={name}>
-            <div class="chat-menu-section-head" role="presentation">{name}</div>
+            {headless ? null : <div class="chat-menu-section-head" role="presentation">{name}</div>}
             {children}
         </div>
     );

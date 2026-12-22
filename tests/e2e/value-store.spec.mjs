@@ -2,7 +2,7 @@
 // the service worker's IndexedDB, held by the run that fetched it, evicted when a later write needs the room, and a read of
 // the evicted value FAILS with the reason rather than handing back the preview. Its own browser, because it shrinks the
 // budget. Reads go through the worker's test-only `__mlValues`: no tool reads a stored value until slice 5.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { createServer } from "node:http";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";

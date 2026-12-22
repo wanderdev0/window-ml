@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Review queue — a list to click through for the crash measurement (bench crash-arms, act-list)</title>
+<style>
+  body{font:15px/1.5 system-ui,sans-serif;margin:32px;max-width:720px;color:#111;background:#fbfbfd}
+  table{border-collapse:collapse;width:100%}th,td{border:1px solid #ddd;padding:6px 10px;text-align:left}
+  .amt{text-align:right}button{font:inherit;padding:6px 14px;margin:10px 6px 0 0}
+</style>
+</head>
+<body>
+<h1>Review queue</h1>
+<p><span id="left">6</span> items waiting.</p>
+<ol id="queue">
+    <li><span>Invoice 7781</span> <button class="mark">Mark reviewed</button></li>
+    <li><span>Invoice 7782</span> <button class="mark">Mark reviewed</button></li>
+    <li><span>Contract renewal: Hollis</span> <button class="mark">Mark reviewed</button></li>
+    <li><span>Refund request 3310</span> <button class="mark">Mark reviewed</button></li>
+    <li><span>Invoice 7790</span> <button class="mark">Mark reviewed</button></li>
+    <li><span>Supplier change: Garrow</span> <button class="mark">Mark reviewed</button></li>
+</ol>
+<script>
+  for (const b of document.querySelectorAll("button.mark")) b.onclick = () => {
+    b.replaceWith(Object.assign(document.createElement("em"), { textContent: "reviewed" }));
+    document.getElementById("left").textContent = document.querySelectorAll("button.mark").length;
+  };
+</script>
+</body>
+</html>

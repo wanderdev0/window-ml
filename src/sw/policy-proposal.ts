@@ -10,7 +10,7 @@ import { evalPolicy, type PolicyEffect } from "../readonly-exec";
 import { POLICY_STEPS } from "../readonly-exec/policy-realm";
 import { policyLiterals, type PolicyLiterals } from "../readonly-exec/policy-literals";
 import { actFacts, fetchFacts, navigateFacts, type ActRecord } from "./sw-policies";
-import { CONFIG_ENUMS, SETTING_CLASSES, configTypeOk, domainAllows, modelWritable, settingDecl, settingWidens, type SettingDecl, type SettingDomain } from "../setting-class";
+import { CONFIG_ENUMS, SETTING_CLASSES, configTypeOk, domainAllows, knownTimeZones, modelWritable, settingDecl, settingTakes, settingWidens, type SettingDecl, type SettingDomain } from "../setting-class";
 import { DEFAULT_CONFIG, modelFilterAllows, type MlConfig } from "../contract/contract-config";
 import { SETTING_TEXT } from "../setting-text";
 import { settingFacts } from "./sw-change-setting";
@@ -378,9 +378,10 @@ function literalValues(key: string, decl: SettingDecl, all: PolicyLiterals | nul
 /**
  * The values tried for an ordinary key: `to` over its declared domain (every value where that is finite and small), and
  * `from` over every value for an exact key, else the current value and random ones.
- * @returns the values, whether they are a sample, or null when the key cannot be measured
+ * @returns the values, whether they are a sample, the whole list the rule's named strings are matched against where `to`
+ *   is drawn from it (`pool`), or null when the key cannot be measured
  */
-function ordinaryValues(key: string, d: SettingDomain, current: unknown, deps: SettingMeasureDeps): { from: unknown[]; to: unknown[]; sampled: boolean } | null {
+function ordinaryValues(key: string, d: SettingDomain, current: unknown, deps: SettingMeasureDeps): { from: unknown[]; to: unknown[]; sampled: boolean; pool?: readonly unknown[] } | null {
     const n = SETTING_RANDOM_SAMPLES;
     const sampleFrom = (pool: readonly unknown[]): unknown[] => uniqJson([current, ...drawn(pool, n)]);
     switch (d.kind) {
@@ -391,16 +392,27 @@ function ordinaryValues(key: string, d: SettingDomain, current: unknown, deps: S
                 const all = Array.from({ length: d.max - d.min + 1 }, (_, i) => d.min + i);
                 return { from: sampleFrom(all), to: all, sampled: true };
             }
-            const span = d.max !== undefined ? d.max - d.min : 1_000_000;
+            const top = d.max ?? d.below;
+            const span = top !== undefined ? top - d.min : 1_000_000;
             const rand = (): number[] => randoms(n, 1_000_000).map((r) => d.integer ? d.min + (r % (Math.floor(span) + 1)) : d.min + (r / 1_000_000) * span);
             const dflt = (DEFAULT_CONFIG as unknown as Record<string, unknown>)[key];
-            const to = uniqJson([d.min, ...(d.max !== undefined ? [d.max] : []), dflt, ...rand()]).filter((v) => domainAllows(d, v) === true);
+            const to = uniqJson([d.min, ...(top !== undefined ? [top] : []), dflt, ...rand()]).filter((v) => domainAllows(d, v) === true);
             return { from: uniqJson([current, ...rand()]), to, sampled: true };
         }
         case "hours": return { from: sampleFrom(ALL_HOURS), to: [...ALL_HOURS], sampled: true };
         case "currency": {
             const all = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("currency") : [];
             return { from: sampleFrom(all), to: all, sampled: true };
+        }
+        case "timezone": {
+            // `to` is sampled too: every zone (about 420) as `to` cost half the measure's baseline for one key. A zone
+            // the rule names, or one starting, ending with or holding a string it names, is still tried (`pool`).
+            const all = ["", ...knownTimeZones()];
+            return { from: sampleFrom(all), to: uniqJson(["", "UTC", ...drawn(all, n)]), sampled: true, pool: all };
+        }
+        case "zone-code": {
+            const codes = randoms(n, 36 ** 3).map((r) => r.toString(36).toUpperCase());
+            return { from: uniqJson([current, ...codes]), to: uniqJson(["", ...codes]), sampled: true };
         }
         case "model": {
             if (!deps.modelIds) return null;
@@ -450,7 +462,7 @@ export function measureSettingBreadth(p: PolicyProposal, deps: SettingMeasureDep
         // The rule's own constants join the values tried, as `from` and `to` both: a value it names is never left to a draw.
         // Each named value is paired with the base values, never with another named one, so the cost grows with the
         // named values, not with their square.
-        const named = base ? uniqJson(literalValues(key, decl, lits, base.to)) : [];
+        const named = base ? uniqJson(literalValues(key, decl, lits, ("pool" in base && base.pool) || base.to)) : [];
         const vals = base;
         const pairs: [unknown, unknown][] = [];
         if (base) {
@@ -583,25 +595,6 @@ export function measureSettingRows(rows: readonly PolicyProposal[], deps: Settin
         measures.push(b);
     }
     return { measures };
-}
-
-/** What a key takes, in words, from its declaration: generated, so a new setting or domain needs no sentence here. */
-export function settingTakes(key: string): string {
-    const decl = settingDecl(key);
-    const d = (DEFAULT_CONFIG as unknown as Record<string, unknown>)[key];
-    if (decl?.class === "ordinary") {
-        const m = decl.domain;
-        switch (m.kind) {
-            case "boolean": return "true or false";
-            case "enum": return `one of ${m.words.map((w) => JSON.stringify(w)).join(", ")}`;
-            case "number": return `${m.integer ? "a whole number" : "a number"} ${m.max !== undefined ? `from ${m.min} to ${m.max}` : `of ${m.min} or more`}`;
-            case "hours": return `a span of hours like "23-7"`;
-            case "currency": return "a currency code like \"EUR\"";
-            case "model": return "a model id the server lists";
-        }
-    }
-    if (Object.prototype.hasOwnProperty.call(CONFIG_ENUMS, key)) return `one of ${CONFIG_ENUMS[key].map((w) => JSON.stringify(w)).join(", ")}`;
-    return Array.isArray(d) ? "a list of strings" : `a ${typeof d}`;
 }
 
 /**

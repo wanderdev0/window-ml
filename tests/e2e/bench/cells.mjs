@@ -3,7 +3,7 @@
 // Pure: no browser, no disk. That is what lets `--dry` print the exact matrix before an hours-long sweep
 // commits to it, and lets the expansion be unit-tested rather than trusted.
 
-import { createHash } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 
 /** Filesystem- and table-safe form of a dimension value or task id. */
 export const slug = (v) => String(v).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "x";
@@ -51,6 +51,8 @@ export function expandCells(spec, { only = [], skip = [], repeats } = {}) {
         let effects = {};
         if (typeof spec.apply === "function") effects = spec.apply(combo) || {};
         for (const task of spec.tasks) {
+            // `omit` leaves a (combination, task) pair out of the matrix (a sweep whose arm runs on one task only).
+            if (spec.omit?.(combo, task)) continue;
             for (let repeat = 0; repeat < n; repeat++) {
                 const cell = { combo, task, repeat, effects };
                 if (selected(cell, only, skip)) cells.push(cell);
@@ -110,7 +112,9 @@ export function runConfig(cell, env, dir, extra = {}) {
     return {
         task: t.task,
         followup: t.followup || "",
-        start: t.start || "/step3",
+        // `startParams` (an effect) adds a cell's query parameters to the task's route: a page drawn per cell. A task with
+        // no tab has no route unless it names one, which runOnce then refuses.
+        ...(t.noTab && t.start == null ? {} : { start: e.startParams ? `${t.start || "/step3"}${(t.start || "").includes("?") ? "&" : "?"}${new URLSearchParams(Object.entries(e.startParams).map(([k, v]) => [k, String(v)]))}` : (t.start || "/step3") }),
         tools: e.tools !== undefined ? e.tools : (t.tools ?? null),
         python: e.python ?? !!t.python,
         toolTokens: e.toolTokens ?? !!t.toolTokens,
@@ -122,6 +126,15 @@ export function runConfig(cell, env, dir, extra = {}) {
         surface: cellSurface(cell),
         sharedWatches: t.sharedWatches ?? [], watchNotes: t.watchNotes ?? {},
         ...(t.shell ? { shell: t.shell } : {}),
+        ...(t.noTab ? { noTab: true } : {}),
+        ...(t.files ? { files: t.files } : {}),
+        ...(t.secrets ? { secrets: t.secrets } : {}),
+        ...(t.agentFiles ? { agentFiles: t.agentFiles } : {}),
+        ...(t.policies ? { policies: t.policies } : {}),
+        // The crash measurement: the arm is read from the cell's define, so run-once can refuse a build that is not it.
+        ...(t.crashAt != null ? { crashAt: t.crashAt, crashHint: e.defines?.__CRASH_ERROR_HINT__ === JSON.stringify("on") } : {}),
+        ...(t.maxSteps != null ? { maxSteps: t.maxSteps } : {}),
+        ...((e.display ?? t.display) ? { display: e.display ?? t.display } : {}),
         backend: backend && isLocal(env.localModels, backend.model) ? { ...backend, agentStepMaxTokens: BENCH_STEP_MAX_TOKENS } : backend,
         dist: env.dist ?? null,
         artDir: dir,
@@ -160,8 +173,11 @@ export function cellKey(cell, fingerprint) {
             script: cell.task.script ? String(cell.task.script) : null,
             agentOptions: cell.task.agentOptions ?? null,
             // Only when set, so adding these fields left every cache written before them valid.
-            ...Object.fromEntries(["asks", "surface", "sharedWatches", "watchNotes", "incognito", "shell"]
+            ...Object.fromEntries(["asks", "surface", "sharedWatches", "watchNotes", "incognito", "shell", "display", "crashAt", "maxSteps", "noTab", "policies"]
                 .filter((k) => cell.task[k] != null).map((k) => [k, cell.task[k]])),
+            ...(cell.task.files ? { files: cell.task.files.map((f) => ({ name: f.name, type: f.type, sha: createHash("sha256").update(f.text).digest("hex") })) } : {}),
+            ...(cell.task.agentFiles ? { agentFiles: Object.fromEntries(Object.entries(cell.task.agentFiles).map(([k, v]) => [k, createHash("sha256").update(v).digest("hex")])) } : {}),
+            ...(cell.task.secrets ? { secrets: cell.task.secrets.map((e) => ({ name: e.name, sha: createHash("sha256").update(e.value).digest("hex") })) } : {}),
         },
     });
     return createHash("sha256").update(material).digest("hex").slice(0, 16);
@@ -180,3 +196,109 @@ export function buildGroups(cells) {
     }
     return [...groups.values()];
 }
+
+/**
+ * The cells in INTERLEAVED order over one dimension (`spec.interleave`, the arm of a confirmatory sweep): the other
+ * dimensions keep their declaration order (a sitting selects one model), and within them the cells go repeat by repeat,
+ * task by task, every value of `key` side by side. The value that comes first rotates with (repeat + task), so no arm
+ * always runs first in its block: a drift over a sitting (the box warming, a server restarted half way) falls on every
+ * arm alike instead of on whichever ran last. Pure and deterministic, so `--dry` prints the order the sweep runs.
+ * @param {object[]} cells as expandCells returns them
+ * @param {string} key the dimension to interleave
+ */
+export function interleave(cells, key, seed) {
+    if (!cells.length) return cells;
+    if (key === "random") return interleaveRandom(cells, seed);
+    if (!(key in cells[0].combo)) throw new Error(`interleave: no dimension "${key}" in the spec`);
+    const values = [...new Set(cells.map((c) => c.combo[key]))];
+    const tasks = [...new Set(cells.map((c) => c.task.id))];
+    const rest = (c) => JSON.stringify(Object.entries(c.combo).filter(([k]) => k !== key));
+    const groups = [...new Set(cells.map(rest))];
+    const rank = (c) => {
+        const t = tasks.indexOf(c.task.id), v = values.indexOf(c.combo[key]);
+        return [groups.indexOf(rest(c)), c.repeat, t, (v - (c.repeat + t) % values.length + values.length) % values.length];
+    };
+    const cmp = (a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
+    return [...cells].sort(cmp);
+}
+
+/** A seeded PRNG (mulberry32): `() => [0, 1)`. */
+export function prng(seed) {
+    let a = seed >>> 0;
+    return () => {
+        a = (a + 0x6D2B79F5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+/** A sitting's seed, drawn once from the system's entropy: a 31-bit integer. */
+export const drawSeed = () => randomInt(2 ** 31);
+
+/** A cell's block: the cells that share its repeat and its combination outside the arm dimension (a model's repeat). */
+const blockOf = (c, armKey) => JSON.stringify([Object.entries(c.combo).filter(([k]) => k !== armKey), c.repeat]);
+
+/**
+ * The cells in a SEEDED RANDOM order (`spec.interleave: "random"`, the secrets-exposure sweep): the blocks stay in order
+ * (the non-arm dimensions, a model, one after another; within it repeat 0, 1, 2 …), and within each block (one repeat:
+ * every arm x task cell once) the cells run in an order drawn from a PRNG seeded by (seed, block). Seeding per block, not
+ * with one stream, keeps a block's order the same under `--only` and on a resume. Pure and deterministic given the seed,
+ * so `--dry --seed N` prints the order a sitting with that seed runs. The arm dimension is `arm` when the spec has one,
+ * else the whole combination is one block per repeat.
+ * @param {object[]} cells as expandCells returns them
+ * @param {number} seed the sitting's seed
+ */
+export function interleaveRandom(cells, seed) {
+    if (!Number.isInteger(seed)) throw new Error("interleave: random needs the sitting's integer seed");
+    const armKey = "arm";
+    const ids = [...new Set(cells.map((c) => blockOf(c, armKey)))];
+    const groups = [...new Set(cells.map((c) => JSON.stringify(Object.entries(c.combo).filter(([k]) => k !== armKey))))];
+    const blocks = ids.map((id) => ({ id, cells: cells.filter((c) => blockOf(c, armKey) === id) }));
+    blocks.sort((a, b) => groups.indexOf(JSON.stringify(Object.entries(a.cells[0].combo).filter(([k]) => k !== armKey))) - groups.indexOf(JSON.stringify(Object.entries(b.cells[0].combo).filter(([k]) => k !== armKey))) || a.cells[0].repeat - b.cells[0].repeat);
+    const out = [];
+    for (const b of blocks) {
+        const rnd = prng(parseInt(createHash("sha256").update(`${seed}:${b.id}`).digest("hex").slice(0, 8), 16));
+        const a = [...b.cells];   // Fisher-Yates over the block in canonical (declaration) order
+        for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+        out.push(...a);
+    }
+    return out;
+}
+
+/** Where each cell of an ordered list sits: its block (the repeat), its 0-based place in the block, and its 0-based place
+ *  in the whole list (a sitting). */
+export function positionsOf(cells) {
+    const seen = new Map();
+    const armKey = "arm";
+    return cells.map((c, index) => {
+        const id = blockOf(c, armKey), posInBlock = seen.get(id) ?? 0;
+        seen.set(id, posInBlock + 1);
+        return { block: c.repeat, posInBlock, posInSitting: index };
+    });
+}
+
+/**
+ * Whether a cell runs (again), from its attempts so far under one cache key, in the order run (`{ ok, failure }`, the
+ * failure a failureClass): a cell with a completed attempt is done; a TRANSPORT failure (the server or the network, which
+ * measured nothing about the model) never counts toward a limit unless `policy.transport` sets one; any other failure (a
+ * harness timeout, an error) counts, and once there are more than `policy.other` of them the cell is FINAL, failed. With
+ * no policy (a spec without `reruns`) a failed cell runs again on the next invocation and never within one, as before.
+ * @param {{ ok: boolean, failure: string|null }[]} attempts
+ * @param {{ transport?: number, other?: number } | null | undefined} policy
+ * @returns {{ run: boolean, why: "new" | "done" | "rerun" | "exhausted" }}
+ */
+export function rerunDecision(attempts, policy) {
+    if (!attempts.length) return { run: true, why: "new" };
+    if (attempts.some((a) => a.ok)) return { run: false, why: "done" };
+    if (!policy) return { run: false, why: "rerun" };
+    const transport = attempts.filter((a) => a.failure === "transport").length;
+    const other = attempts.length - transport;
+    if (other > (policy.other ?? 0) || transport > (policy.transport ?? Infinity)) return { run: false, why: "exhausted" };
+    return { run: true, why: "rerun" };
+}
+
+/** How long to wait before rerunning after `n` transport failures in a row (30 s doubling, at most 10 minutes): a
+ *  server that is down for an hour is asked about a dozen times, not every few seconds. */
+export const transportWaitMs = (n) => Math.min(30_000 * 2 ** Math.max(0, n - 1), 600_000);

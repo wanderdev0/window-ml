@@ -9,6 +9,7 @@
  * `docs/spec/PROGRAMMATIC_EXPORT.md`.
  */
 
+import { pythonResumeText } from "../../python/ns-reset";
 import type { Session, Turn, AgentStep } from "../store";
 import { turnsRun } from "../store";
 import type { TokenUsage } from "../../contract/contract-chat";
@@ -19,6 +20,7 @@ import type {
 } from "../../export-schema";
 import { EXPORT_SCHEMA_VERSION, schemaUrl } from "../../export-schema";
 import type { StepAsk } from "../../contract";
+import type { ExportedAsk } from "../../export-schema";
 
 /** What an export writes for the facts of an ask still waiting for the person. */
 export const ASK_FACTS_WAITING = { withheld: "the ask is waiting for the person; its facts are exported once it is answered" };
@@ -30,8 +32,9 @@ export const ASK_FACTS_WAITING = { withheld: "the ask is waiting for the person;
  * @param asks the step's asks
  * @returns the asks, each waiting one without its facts
  */
-export function exportedAsks(asks: readonly StepAsk[]): StepAsk[] {
-    return asks.map((a) => (a.state === "pending" ? { ...a, facts: { ...ASK_FACTS_WAITING } } : a));
+export function exportedAsks(asks: readonly StepAsk[]): ExportedAsk[] {
+    // `site` is for the step card alone (AskSite): in neither export, whatever the ask's state.
+    return asks.map(({ site: _site, ...a }) => (a.state === "pending" ? { ...a, facts: { ...ASK_FACTS_WAITING } } : a));
 }
 import { eventsFrom } from "../resource/model-stats";
 import type { ResourceEvent } from "../../resource/resource-timeline";
@@ -86,12 +89,16 @@ function stepToJson(st: AgentStep): ExportStep {
         streamMarks: st.streamMarks,
         redactions: st.redactions?.length ? st.redactions : undefined,
         strippedInside: st.strippedInside && Object.keys(st.strippedInside).length ? st.strippedInside : undefined,
+        edits: st.edits?.files.length ? st.edits : undefined,
+        views: st.views?.length ? st.views : undefined,
         token: st.token,
 
         approval: st.approval,
         grants: st.grants?.length ? st.grants : undefined,
         askWhy: st.askWhy,
         reused: st.reused?.length ? st.reused : undefined,
+        resumeResult: st.resumeResult ? true : undefined,
+        neverStarted: st.neverStarted?.length ? st.neverStarted : undefined,
         asks: st.asks?.length ? exportedAsks(st.asks) : undefined,
         shCalls: st.shCalls?.length ? st.shCalls : undefined,
         cell: st.cell,
@@ -209,7 +216,7 @@ function agentMessages(s: Session): ExportMessage[] {
         pos: x.atStep || 0, ts: x.ts, isSay: true,
         msg: compact<ExportMessage>({
             role: "user" as const, text: x.text, at: iso(x.ts) || new Date(0).toISOString(),
-            atStep: x.atStep, images: x.images?.length ? x.images : undefined, display: x.display, task: x.task,
+            atStep: x.atStep, images: x.images?.length ? x.images : undefined, display: x.display, task: x.task, notice: x.notice,
         }),
     }));
     const answers = (s.answers || []).map(a => ({
@@ -245,27 +252,58 @@ function agentMessages(s: Session): ExportMessage[] {
     return msgs;
 }
 
-/** Sum a run's own model calls, keeping a per-model breakdown so a sweep can attribute
- *  cost when a run used several (a driver plus a utility reader). */
+/** Sum a run's own model calls and its delegated sub-calls, keeping a per-model breakdown of both so a sweep can
+ *  attribute cost when a run used several (a driver plus a utility reader). */
 function totals(s: Session, steps: ExportStep[], msgs: ExportMessage[]): ExportTotals {
     const byModel = new Map<string, ExportModelUsage>();
     let tokensIn = 0, tokensOut = 0, subcallTokens = 0;
 
-    const add = (model: string | undefined, u: TokenUsage | undefined) => {
+    // Every figure here is read from stored data (a restore, the archive), so it is read defensively: a count is a
+    // finite number >= 0 or 0 (never a string concatenated in), capped at MAX_SAFE_INTEGER, and every sum is clamped
+    // there too (`plus`), so no total is Infinity (which serialises as null) or an inexact integer. A model that is
+    // not a non-empty string is "(unknown)" (the sort's localeCompare needs strings), and a row whose calls and tokens
+    // would all be zero is not made.
+    const count = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.min(x, Number.MAX_SAFE_INTEGER) : 0);
+    const plus = (a: number, b: number): number => Math.min(a + b, Number.MAX_SAFE_INTEGER);
+    const tally = (model: unknown, calls: number, inTok: number, outTok: number) => {
+        const key = typeof model === "string" && model ? model : "(unknown)";
+        const e = byModel.get(key);
+        if (!e && !calls && !inTok && !outTok) return;
+        const row = e || { model: key, calls: 0, tokensIn: 0, tokensOut: 0 };
+        row.calls = plus(row.calls, calls);
+        row.tokensIn = plus(row.tokensIn, inTok);
+        row.tokensOut = plus(row.tokensOut, outTok);
+        byModel.set(key, row);
+    };
+    const add = (model: unknown, u: TokenUsage | undefined) => {
         if (!u) return;
-        tokensIn += u.promptTokens || 0;
-        tokensOut += u.completionTokens || 0;
-        const key = model || "(unknown)";
-        const e = byModel.get(key) || { model: key, calls: 0, tokensIn: 0, tokensOut: 0 };
-        e.calls++;
-        e.tokensIn += u.promptTokens || 0;
-        e.tokensOut += u.completionTokens || 0;
-        byModel.set(key, e);
+        const p = count(u.promptTokens), c = count(u.completionTokens);
+        tokensIn = plus(tokensIn, p);
+        tokensOut = plus(tokensOut, c);
+        tally(model, 1, p, c);
+    };
+    // A step's sub-calls by the model each went to; what its byModel does not name (a record from before it
+    // existed) goes to "(unknown)", so the rows still sum to tokensIn + tokensOut + subcallTokens. A byModel that is
+    // not an array is absent, an entry that is not an object with a string model is skipped, and entries that name
+    // more than the aggregate are not believed: the whole sub-call goes to "(unknown)".
+    const addSub = (sub: NonNullable<ExportStep["subUsage"]>) => {
+        const p = count(sub.prompt), c = count(sub.completion), n = count(sub.calls);
+        subcallTokens = plus(subcallTokens, plus(p, c));
+        const named = (Array.isArray(sub.byModel) ? (sub.byModel as unknown[]) : [])
+            .filter((m): m is { model: string; prompt?: unknown; completion?: unknown; calls?: unknown } =>
+                !!m && typeof m === "object" && typeof (m as { model?: unknown }).model === "string")
+            .map((m) => ({ model: m.model, p: count(m.prompt), c: count(m.completion), n: count(m.calls) }));
+        // Plain `+`, not `plus`: the comparison with the aggregate must see the true sum, which past 2^53 is a float
+        // that still compares greater, never one clamped back to the aggregate and believed.
+        const sumP = named.reduce((t, m) => t + m.p, 0), sumC = named.reduce((t, m) => t + m.c, 0), sumN = named.reduce((t, m) => t + m.n, 0);
+        if (sumP > p || sumC > c || sumN > n) { tally(undefined, n, p, c); return; }
+        for (const m of named) tally(m.model, m.n, m.p, m.c);
+        if (p - sumP > 0 || c - sumC > 0) tally(undefined, n - sumN, p - sumP, c - sumC);
     };
 
     for (const st of steps) {
         add(s.model ?? undefined, st.usage);
-        if (st.subUsage) subcallTokens += (st.subUsage.prompt || 0) + (st.subUsage.completion || 0);
+        if (st.subUsage) addSub(st.subUsage);
     }
     // A chat session has no steps; its usage rides the assistant messages.
     if (!steps.length) for (const m of msgs) if (m.role === "assistant") add(m.model, m.usage);
@@ -387,8 +425,11 @@ export function sessionToJson(s: Session, prov?: ExportProvenance | string): Exp
                 url: r.url || undefined, fromUrl: r.fromUrl || undefined,
                 at: iso(r.ts) || new Date(0).toISOString(), afterMs: r.afterMs, dropped: [...r.dropped],
                 kept: r.kept?.length ? [...r.kept] : undefined,
+                python: r.python ? pythonResumeText(r.python) : undefined,
             }))
             : undefined,
+        // A detached task's asks: on the session, as held (one per id, the latest), the mark at the detach step left to the reader.
+        taskAsks: s.taskAsks?.length ? exportedAsks(s.taskAsks) : undefined,
     });
 
     const build = buildOf(p);

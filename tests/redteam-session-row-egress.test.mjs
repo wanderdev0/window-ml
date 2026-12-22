@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { loadBackground, jsonResponse } = require("./helpers");
+const { loadBackground, jsonResponse, pageKey } = require("./helpers");
 const { rowForEgress } = await import("../src/session/session-row-scrub.ts");
 const { registrySubs } = await import("../src/secret-registry.ts");
 
@@ -27,6 +27,8 @@ const MARK = "[REDACTED:API_TOKEN]";
 const FRONT = VALUE.slice(0, 8);
 const leaks = (v) => JSON.stringify(v ?? null).includes(VALUE) || JSON.stringify(v ?? null).includes(FRONT);
 const holds = (v, what) => JSON.stringify(v ?? null).includes(what);
+/** The key the worker files a page of site.example's own session under (the origin's namespace). */
+const K = (hash) => pageKey("https://site.example", hash);
 const T = { timeout: 30000 };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 40) => { for (let i = 0; i < n; i++) await tick(); };
@@ -61,18 +63,18 @@ test("RED TEAM (#2008): the Settings storage report's largest-session titles cro
     const { IDBFactory } = await import("fake-indexeddb");
     const bg = loadBackground({ config, indexedDB: new IDBFactory(), local: REG });
     await settle();
-    bg.context.__mlKeepSessionForTest("abcd0020");
+    bg.context.__mlKeepSessionForTest(K("abcd0020"));
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("abcd0020", `log in with ${VALUE}`) }, tab(9, "https://site.example/"));
     void bg.send({ type: "ML_DEBUG_EVENT", event: result("abcd0020") }, tab(9, "https://site.example/"));
     await settle();
     // The person's own title, saved with the row: the title is made by them, so it holds whatever they typed.
     const page = openPage(bg);
-    const renamed = await page.cmd({ type: "session.rename", session: { runtime: "local", hash: "abcd0020" }, title: `see ${VALUE} now` });
+    const renamed = await page.cmd({ type: "session.rename", session: { runtime: "local", hash: K("abcd0020") }, title: `see ${VALUE} now` });
     assert.ok(holds(renamed, "see "), `positive control: the rename was accepted, got ${JSON.stringify(renamed)}`);
     await settle();
     const report = await bg.send({ type: "STORAGE_HISTORY" }, EXT);
     assert.ok(report && !report.error, `positive control: the Settings Storage section is answered, got ${JSON.stringify(report)}`);
-    const mine = (report.data?.largest ?? []).filter((r) => r.hash === "abcd0020");
+    const mine = (report.data?.largest ?? []).filter((r) => r.hash === K("abcd0020"));
     assert.equal(mine.length, 1, `positive control: the saved session is among the largest, got ${JSON.stringify(report.data?.largest)}`);
     assert.equal(leaks(report.data), false, `the report hands a client the registered value: ${JSON.stringify(report.data?.largest)}`);
     assert.equal(mine[0].title, `see ${MARK} now`, `the title is the person's, with the marker where the value was: ${JSON.stringify(mine[0])}`);
@@ -89,11 +91,11 @@ test("RED TEAM (#2008): a page that attaches before the registry's first read is
     const bg = loadBackground({ config, local: REG });
     // The page attaches in the worker's first moments: the snapshot may be withheld, and must never carry the value.
     const page = openPage(bg);
-    bg.context.__mlKeepSessionForTest("abcd0021");
+    bg.context.__mlKeepSessionForTest(K("abcd0021"));
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("abcd0021", `log in with ${VALUE}`) }, tab(9, `https://site.example/?key=${VALUE}`));
     await settle(80);
     assert.equal(leaks(page.port.messages), false, `a message to the page holds the value: ${JSON.stringify(page.port.messages).slice(0, 600)}`);
-    const rows = page.port.messages.filter((m) => m.type === "index").flatMap((m) => m.update.type === "snapshot" ? m.update.sessions : m.update.type === "upsert" ? [m.update.session] : []).filter((s) => s.id?.hash === "abcd0021");
+    const rows = page.port.messages.filter((m) => m.type === "index").flatMap((m) => m.update.type === "snapshot" ? m.update.sessions : m.update.type === "upsert" ? [m.update.session] : []).filter((s) => s.id?.hash === K("abcd0021"));
     assert.ok(rows.length, "positive control: the row itself was sent (a withheld window is re-sent once the registry is read)");
     assert.equal(rows.at(-1).task, `log in with ${MARK}`, `the row the page holds, once scrubbed: ${JSON.stringify(rows.at(-1))}`);
     assert.ok(!holds(rows.at(-1).page, VALUE), "the page URL is scrubbed with the task");
@@ -109,12 +111,12 @@ test("RED TEAM (#2008): a search cannot confirm a guessed value, whole or in par
     await settle();
     for (const query of [VALUE, FRONT, `with ${FRONT}`]) {
         const found = await page.cmd({ type: "sessions.search", runtime: "local", query });
-        assert.equal(holds(found, "abcd0022"), false, `the query ${JSON.stringify(query)} found the session: ${JSON.stringify(found)}`);
+        assert.equal(holds(found, K("abcd0022")), false, `the query ${JSON.stringify(query)} found the session: ${JSON.stringify(found)}`);
         assert.equal(leaks(found), false, `the answer holds the value: ${JSON.stringify(found)}`);
     }
     // Positive control: the words around the value still match, and the snippet a page gets is scrubbed.
     const byWords = await page.cmd({ type: "sessions.search", runtime: "local", query: "log in" });
-    assert.ok(holds(byWords, "abcd0022"), `positive control: the session is found by its own words, got ${JSON.stringify(byWords)}`);
+    assert.ok(holds(byWords, K("abcd0022")), `positive control: the session is found by its own words, got ${JSON.stringify(byWords)}`);
     assert.equal(leaks(byWords), false, `the snippet holds the value: ${JSON.stringify(byWords)}`);
     assert.ok(holds(byWords, MARK), `the snippet holds the marker: ${JSON.stringify(byWords)}`);
 });
@@ -124,7 +126,7 @@ test("RED TEAM (#2008): a search cannot confirm a guessed value, whole or in par
 test("RED TEAM (#2008): a page that opens the sessions port is disconnected and gets no row", T, async () => {
     const bg = loadBackground({ config, local: REG });
     await settle();
-    bg.context.__mlKeepSessionForTest("abcd0023");
+    bg.context.__mlKeepSessionForTest(K("abcd0023"));
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("abcd0023", `log in with ${VALUE}`) }, tab(9, "https://site.example/"));
     await settle();
     const pageOrigin = bg.connect("ml-sessions", { url: "https://site.example/", tab: { id: 9, url: "https://site.example/" } });
@@ -135,7 +137,7 @@ test("RED TEAM (#2008): a page that opens the sessions port is disconnected and 
     // Positive control: the same worker answers an extension page, so the port and the index are alive.
     const page = openPage(bg);
     await settle();
-    assert.ok(holds(page.port.messages, "abcd0023"), `positive control: an extension page is served, got ${JSON.stringify(page.port.messages).slice(0, 300)}`);
+    assert.ok(holds(page.port.messages, K("abcd0023")), `positive control: an extension page is served, got ${JSON.stringify(page.port.messages).slice(0, 300)}`);
     assert.equal(leaks(page.port.messages), false, "the extension page's rows hold no value either");
 });
 
@@ -151,13 +153,13 @@ test("RED TEAM (#2008): side.call asks for a person-set title and is handed the 
     const bg = loadBackground({ config: { ...config, utilityModel: "tiny" }, local: REG });
     await settle();
     const page = openPage(bg);
-    bg.context.__mlKeepSessionForTest("abcd0024");
+    bg.context.__mlKeepSessionForTest(K("abcd0024"));
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("abcd0024", "log in") }, tab(9, "https://site.example/"));
     await settle();
     // The person's own name for the session, typed with the value in it.
-    const renamed = await page.cmd({ type: "session.rename", session: { runtime: "local", hash: "abcd0024" }, title: `see ${VALUE} now` });
+    const renamed = await page.cmd({ type: "session.rename", session: { runtime: "local", hash: K("abcd0024") }, title: `see ${VALUE} now` });
     assert.ok(holds(renamed, "see "), `positive control: the rename was accepted, got ${JSON.stringify(renamed)}`);
-    const asked = await page.cmd({ type: "side.call", runtime: "local", purpose: "title", session: { runtime: "local", hash: "abcd0024" }, messages: [{ role: "user", content: "name this" }], maxTokens: 32 });
+    const asked = await page.cmd({ type: "side.call", runtime: "local", purpose: "title", session: { runtime: "local", hash: K("abcd0024") }, messages: [{ role: "user", content: "name this" }], maxTokens: 32 });
     assert.ok(holds(asked, "see "), `positive control: the ask was answered with the session's title, got ${JSON.stringify(asked)}`);
     assert.equal(leaks(asked), false, `side.call hands the caller the person's title raw: ${JSON.stringify(asked)}`);
     assert.ok(holds(asked, MARK), `the person's words survive with the value as its marker: ${JSON.stringify(asked)}`);
@@ -170,15 +172,15 @@ test("RED TEAM (#2008): a title the model made from a task before the value was 
     });
     await settle();
     const page = openPage(bg);
-    bg.context.__mlKeepSessionForTest("abcd0025");
+    bg.context.__mlKeepSessionForTest(K("abcd0025"));
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("abcd0025", `log in with ${VALUE}`) }, tab(9, "https://site.example/"));
     await settle();
-    const made = await bg.send({ type: "SESSION_TITLE", payload: { hash: "abcd0025", messages: [{ role: "user", content: `name this: log in with ${VALUE}` }] } }, EXT);
+    const made = await bg.send({ type: "SESSION_TITLE", payload: { hash: K("abcd0025"), messages: [{ role: "user", content: `name this: log in with ${VALUE}` }] } }, EXT);
     assert.ok(holds(made, "Log in"), `positive control: a title was made from the task, got ${JSON.stringify(made)}`);
     // The value is registered AFTER the title was stored: the index keeps the title raw and scrubs it at each exit.
     bg.setLocal(REG);
     await settle();
-    const asked = await page.cmd({ type: "side.call", runtime: "local", purpose: "title", session: { runtime: "local", hash: "abcd0025" }, messages: [{ role: "user", content: "name this" }], maxTokens: 32 });
+    const asked = await page.cmd({ type: "side.call", runtime: "local", purpose: "title", session: { runtime: "local", hash: K("abcd0025") }, messages: [{ role: "user", content: "name this" }], maxTokens: 32 });
     assert.ok(holds(asked, "Log in"), `positive control: the stored title was handed back, got ${JSON.stringify(asked)}`);
     assert.equal(leaks(asked), false, `side.call hands out the title stored before the registration: ${JSON.stringify(asked)}`);
     assert.ok(holds(asked, MARK), `the title's own words survive, the value as its marker: ${JSON.stringify(asked)}`);

@@ -6,6 +6,7 @@
 
 import { DIR_PAGE_MAX } from "./ranged-reader";
 import type { DirPage, FilesChannel } from "../python/files-reader";
+import { inMount } from "./mount-path";
 
 /** The most bytes of JSON one page's entries may take: what fits a sealed hub message with room for the envelope. */
 export const FILES_LIST_PAGE_BYTES = 256 * 1024;
@@ -23,6 +24,8 @@ export interface FilesListEntry {
     realName?: string;
     hiddenBy?: string;
     unhide?: "remove" | "show";
+    /** on a handle folder under `attached/` holding exactly one entry, a file: that file, with no `only` of its own */
+    only?: Omit<FilesListEntry, "only">;
 }
 
 /** One page: its entries, the cursor of the next, and at the root how many files the session holds. */
@@ -44,12 +47,6 @@ export interface FilesListDeps {
     attachedCount: (session: string) => Promise<number>;
     /** How many files the session's runs made (AgentFiles.stats); a rejection leaves `agent` out of the count. */
     agentCount?: (session: string) => Promise<number>;
-}
-
-/** Is `p` a path inside the mount: "" or segments with no empty, `.` or `..` one, no leading or trailing slash, no NUL. */
-function inMount(p: unknown): p is string {
-    if (typeof p !== "string" || p.length > 4096 || p.includes("\0")) return false;
-    return p === "" || p.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
 }
 
 /** The reader's refusal as the command's: the codes `opendir` can answer, each to a sentence. */
@@ -99,7 +96,19 @@ export function filesListServer(deps: FilesListDeps) {
                 const detail = opts.detail === true;
                 try { page = await ch.opendir(path, { limit, ...(cursor !== undefined ? { cursor } : {}), ...(detail ? { detail } : {}) }); }
                 catch (e) { return refusal((e as { code?: unknown })?.code); }
-                const entries: FilesListEntry[] = page.entries.map((e) => ({ name: e.name, kind: e.kind, size: e.size, mtimeMs: e.mtimeMs, hidden: e.hidden, readonly: e.readonly, ...(detail ? detailOf(e) : {}) }));
+                const row = (e: DirPage["entries"][number]): FilesListEntry => ({ name: e.name, kind: e.kind, size: e.size, mtimeMs: e.mtimeMs, hidden: e.hidden, readonly: e.readonly, ...(detail ? detailOf(e) : {}) });
+                const entries: FilesListEntry[] = page.entries.map(row);
+                // A handle folder holds one file by construction (the loader makes each `<handle>/`, a cell cannot), so a
+                // listing of `attached/` carries it and the browser draws one row. Read through the same reader by the
+                // shown name: a name two folders share is refused there, and that folder is drawn as a folder.
+                if (path === "attached") {
+                    for (const [i, e] of page.entries.entries()) {
+                        if (e.kind !== "dir") continue;
+                        let inner;
+                        try { inner = await ch.opendir(`attached/${e.name}`, { limit: 2, ...(detail ? { detail } : {}) }); } catch { continue; }
+                        if (inner.entries.length === 1 && inner.next === undefined && inner.entries[0].kind === "file") entries[i].only = row(inner.entries[0]);
+                    }
+                }
                 // A page past the byte bound is listed again shorter: the reader's cursor is opaque, so the server
                 // never cuts a page itself. A name is at most 255 characters, so 500 rows fit and this is a guard.
                 if (JSON.stringify(entries).length > FILES_LIST_PAGE_BYTES && limit > 1) {

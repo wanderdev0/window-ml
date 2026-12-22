@@ -7,10 +7,13 @@ import { sessionMap, rev, config, sidebarOpen, backendError, unreachableIfNothin
 import type { Session, Status, Turn, AgentStep } from "./store";
 import { backgroundOf, type MlDebugEvent, type SiteRunEvent } from "../contract/contract-debug";
 import { WORKER_ONLY_KINDS } from "../event-admission";
+import { foldTaskAsk } from "../task-asks";
 import { isBackendUnreachable } from "../contract/contract-server";
 import { services } from "./services";
 import { truncate, lastUser, rollupStatus } from "./format";
 import { cleanTitle, titleMessages } from "../session/session-title";
+import { stepReopens } from "../session/run-seal";
+import { resetsResultKey, resultKey } from "../session/result-key";
 
 // The highest (cumulative) step number seen so far — the position a say()/answer arriving NOW belongs at,
 // so the chat log interleaves user messages + answers with the turn step-groups in order.
@@ -163,6 +166,14 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         s.lastTs = Math.max(s.lastTs, ev.ts); rev.value++;
         return;
     }
+    if (ev.kind === "agent-crashed") {
+        // The worker's word that the run's tab crashed (or, `crashed: false`, that it is no longer so). Only the worker
+        // may say it: `WORKER_ONLY_KINDS` keeps a page's copy from ever reaching this reducer (shell and worker both ask).
+        if (!s) return;
+        if (ev.crashed && typeof ev.tabId === "number") s.crashed = { tabId: ev.tabId }; else delete s.crashed;
+        s.lastTs = Math.max(s.lastTs, ev.ts); rev.value++;
+        return;
+    }
     if (!s) { queueOrphan(key, ev as unknown as MlDebugEvent); return; }
     if (ev.kind === "agent-site") s.site = ev.site;
     else if (ev.kind === "agent-person") s.person = true;
@@ -174,6 +185,16 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         // A detached call's result, as the model read it: on the turn's list of says so it is drawn in order, as the
         // task's. It starts nothing: the run was already running when the inbox carried it.
         s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), seen: true, task: ev.task, taskEnd: { status: ev.status, ms: ev.ms, code: ev.code ?? null } }];
+    } else if (ev.kind === "agent-notice-say") {
+        // A line the worker said to the model, as the model read it: drawn in order with the says, as the worker's. Its replay
+        // (a cross-page run's buffer) is the same line, drawn once.
+        if ((s.says || []).some((x) => x.notice !== undefined && x.ts === ev.ts && x.text === ev.text)) return;
+        s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), seen: true, notice: typeof ev.source === "string" ? ev.source : "" }];
+    } else if (ev.kind === "agent-task-ask") {
+        // One state of a detached task's ask: held on the session, one per ask id, through the fold every reader shares
+        // (task-asks.ts). Never on a step: the mark at the detach step is derived when drawn.
+        const held = new Map((s.taskAsks ?? []).map((a) => [a.id, a]));
+        if (foldTaskAsk(held, ev.ask)) s.taskAsks = [...held.values()];
     } else if (ev.kind === "agent-tasks") {
         // A live notice of the run's task counts: replaces what was held, and null clears it. Not part of the history.
         const b = ev.background;
@@ -195,8 +216,13 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
     // session's key becomes `runtime:hash`: hashes are unique only within a runtime, and every map keyed by a
     // session (steps, asides, decided gates, summaries) then keeps two runtimes apart without knowing about them.
     const key = runtime ? `${runtime}:${input.session.hash}` : input.session.hash;
+    // What a later result belongs to has begun: the last result's key no longer stands, on the same events as the
+    // session index's (result-key.ts), so a later turn's identical answer is admitted by both (#2527).
+    if (resetsResultKey(input as { kind: string })) { const r = sessionMap.get(key); if (r) delete r.lastResultKey; }
     if (WORKER_ONLY_KINDS.has(input.kind as SiteRunEvent["kind"])) { onSiteRunEvent(input as SiteRunEvent, key, runtime); return; }
     const ev = input as MlDebugEvent;
+    // A new turn's first sign of life (or a resume) ends what a crash said: the run is going again.
+    if (ev.kind === "agent" || ev.kind === "agent-step" || ev.kind === "session-resumed") { const c = sessionMap.get(key); if (c?.crashed) { delete c.crashed; rev.value++; } }
     // --- ml.agent runs (own session kind) ---
     if (ev.kind === "agent") {
         const prev = sessionMap.get(key);
@@ -243,7 +269,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         }
         // `ts` is kept because a step is a point on the machine's TIMELINE as well as a row in a transcript: the
         // resource panel's event lane places it against what memory was doing at that moment.
-        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, redactions: ev.redactions, strippedInside: ev.strippedInside, cell: ev.cell, ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback, argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, reused: ev.reused, asks: ev.asks };
+        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, redactions: ev.redactions, strippedInside: ev.strippedInside, ...(ev.edits ? { edits: ev.edits } : {}), cell: ev.cell, ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback, argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, reused: ev.reused, asks: ev.asks, ...(ev.resumeResult ? { resumeResult: true as const } : {}), ...(ev.neverStarted?.length ? { neverStarted: ev.neverStarted } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}), ...(ev.approvalOnComputer ? { approvalOnComputer: true as const } : {}), ...(Array.isArray(ev.views) && ev.views.length ? { views: ev.views } : {}), ...(typeof ev.viewCopy === "string" ? { viewCopy: ev.viewCopy } : {}), ...(typeof ev.viewCopyChars === "number" ? { viewCopyChars: ev.viewCopyChars } : {}) };
         const steps = s.steps || [];
         // A step with no `seq` (a thought) cannot be patched, so the same one delivered twice (a replay into an app that
         // already has it, which a page can trigger at will) would show twice. It is the same row if it is the same step at
@@ -267,7 +293,9 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
                 // from a surface that does not know them) keeps what the row has.
                 asks: step.asks ?? steps[i].asks,
                 // Why the call asked is said once, on the pending START; the DONE keeps it.
-                askWhy: step.askWhy ?? steps[i].askWhy }
+                askWhy: step.askWhy ?? steps[i].askWhy,
+                // The resume's result for a cut call carries no call of its own: the row keeps the START's.
+                ...(ev.resumeResult ? { arguments: step.arguments ?? steps[i].arguments, thought: step.thought ?? steps[i].thought, reasoning: step.reasoning ?? steps[i].reasoning } : {}) }
             : step;
         if (batching) {
             // Into the batch's own copy, so the array a reader is holding is never the one being grown.
@@ -290,7 +318,11 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         // in-flight tool can fan a late START for the NEXT step (step > endedStep) whose DONE never arrives (the
         // run already ended), which used to flip the finished run back to "running" forever — the "task's done
         // but the sidebar still says running" bug. A real resumed turn always follows with a DONE that unseals.
-        if (!s.ended || (!ev.pending && (ev.step || 0) > (s.endedStep ?? -1))) { s.status = "pending"; s.ended = false; }
+        // The run's OWN late step is not a new turn either: one stamped before the result that sealed it (stepReopens).
+        if (stepReopens({ ended: !!s.ended, endedStep: s.endedStep ?? -1, endedTs: s.endedTs }, ev)) { s.status = "pending"; s.ended = false; }
+        // The stream as it was last WRITTEN, for the hold that keeps it on screen: its last piece and this step can be reduced
+        // before the page draws again, and the hold would otherwise keep the stream it last drew.
+        if (s.liveStream?.calls?.length) s.liveLast = s.liveStream;
         s.liveStream = undefined; s.liveTurn = undefined;   // a real step landed → the live preview + in-flight turn are superseded by it
         s.lastTs = ev.ts; rev.value++; return;
     }
@@ -299,6 +331,14 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         // that was half of the "completed but stuck running, no answer" bug) and apply it when the start drains.
         const s = sessionMap.get(key);
         if (!s) { queueOrphan(key, ev); return; }
+        // The other copy of a turn's end already drawn: a page-started turn a crash ended is told by its caller AND by the
+        // worker, which cannot tell whether the caller died (#2527). The first one admitted is the one shown; the index
+        // admits by the same key. A later turn's result re-opens nothing first on every path (a Retry with no say), so
+        // it is told apart by the key, not by `ended`; and the key alone decides, as the index's does, so a live stream
+        // that re-opens the session between the two copies does not let the second one in here only.
+        const rkey = resultKey(ev);
+        if (s.lastResultKey === rkey) return;
+        s.lastResultKey = rkey;
         const status: Status = (ev.error || ev.hitCap || ev.cancelled) ? "err" : "ok";
         // Seal against the run's OWN final step count (ev.steps), not just the steps that have ARRIVED. On a
         // re-adopted page the result can beat the replayed steps here, so maxSessionStep is 0 — sealing at that
@@ -327,7 +367,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         // row under a completed run. (The after-result ordering is handled by the seal in agent-step.)
         if ((s.steps || []).some(st => st.pending)) s.steps = (s.steps || []).map(st => st.pending ? { ...st, pending: false, awaitingApproval: false } : st);
         // Seal the turn (see agent-step): a later straggler/replayed step ≤ endStep can't re-open "running".
-        s.ended = true; s.endedStep = endStep; s.liveStream = undefined; s.liveTurn = undefined;
+        s.ended = true; s.endedStep = endStep; s.endedTs = ev.ts; s.liveStream = undefined; s.liveTurn = undefined;
         rev.value++; return;
     }
     // A handle raised the step cap mid-run (a.maxSteps = N) → the "STEP x/N" display re-renders live.
@@ -365,7 +405,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         // shows during a follow-up run (harmless for a mid-run steer, which is already pending). `seen` starts
         // from the drained-id set, so a "seen" event that raced ahead of this bubble already counts.
         const seen = !!(ev.sayId && steerSeen.has(ev.sayId));
-        s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), images: ev.images, id: ev.sayId, seen, ...(ev.display ? { display: ev.display } : {}) }];
+        s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), images: ev.images, id: ev.sayId, seen, ...(ev.display ? { display: ev.display } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}) }];
         s.siteWait = undefined;
         s.status = "pending"; s.ended = false; s.lastTs = ev.ts; rev.value++;
         return;
@@ -388,6 +428,12 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
     if (ev.kind === "agent-stream") {
         const s = sessionMap.get(key);
         if (!s) return;
+        // A straggler from the turn that already ended re-opens nothing: it would strand the session on running, and the
+        // index does not re-open on it either. Its stamp decides (at or before the end's), not its step: the final
+        // answer's own stream comes a step above the end, and a stream stamped after the end is new whatever its step.
+        // Only with no end stamp does the step decide, as for a step (run-seal.ts).
+        if (s.ended && (s.endedTs != null ? ev.ts <= s.endedTs : (ev.step || 0) <= (s.endedStep ?? -1))) return;
+        s.liveLast = undefined;
         s.liveStream = { step: ev.step, localStep: ev.localStep, reasoning: ev.reasoning, content: ev.content, ...(ev.tokens != null ? { tokens: ev.tokens } : {}), ...(ev.reasoningTokens != null ? { reasoningTokens: ev.reasoningTokens } : {}), ...(ev.elided ? { elided: ev.elided } : {}), ...(ev.calls?.length ? { calls: ev.calls } : {}) };
         s.status = "pending"; s.ended = false; s.lastTs = ev.ts; rev.value++;
         return;
@@ -415,7 +461,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         // Both sides can report one resume, and events repeat around a reconnect: a second note for the same id is
         // the same resume, and two would be two dividers.
         if ((s.resumes ?? []).some((r) => r.id === ev.id)) return;
-        s.resumes = [...(s.resumes ?? []), { id: ev.id, ts: ev.ts, ...(ev.url ? { url: ev.url } : {}), ...(ev.fromUrl ? { fromUrl: ev.fromUrl } : {}), afterMs: ev.afterMs, dropped: ev.dropped, ...(ev.kept?.length ? { kept: ev.kept } : {}) }];
+        s.resumes = [...(s.resumes ?? []), { id: ev.id, ts: ev.ts, ...(ev.url ? { url: ev.url } : {}), ...(ev.fromUrl ? { fromUrl: ev.fromUrl } : {}), afterMs: ev.afterMs, dropped: ev.dropped, ...(ev.kept?.length ? { kept: ev.kept } : {}), ...(ev.python ? { python: ev.python } : {}) }];
         s.lastTs = Math.max(s.lastTs, ev.ts);
         // `pageUrl` is the page the run STARTED on, which is what the export's schema promises and what the index's
         // row says (both first-wins). Moving it here made the JSON say the resume page with the original page's
@@ -548,7 +594,7 @@ export function buildRunBlocks(run: Session): RunTaskBlock[] | null {
     // the block PROMPT must index the CONTINUATIONS — indexing all says shifts every message into the wrong
     // (previous) block the moment a steer exists. Steers render INLINE with the turns, at their step.
     const continuations = says.filter(s => !s.id);
-    const turns = groupTurns(run.steps || []).filter(t => t.thought || t.reasoning || t.tools.length);
+    const turns = groupTurns(run.steps || []).filter(t => t.thought || t.reasoning || t.tools.length || t.neverStarted?.length);
     const blocks: RunTaskBlock[] = [];
     let prev = -Infinity;
     for (let i = 0; i < answers.length; i++) {
@@ -595,6 +641,7 @@ export function maybeGenerateTitles(): void {
 // `localStep` is the PER-TURN step shown in the pill — maxSteps is a per-turn budget, so a follow-up run
 // counts 1/N again, not 18/20. (Falls back to `step` for a pre-localStep event.)
 export interface AgentTurnGroup { step: number; localStep: number; thought?: string; /** when the thought was said (its step's stamp) */ thoughtTs?: number; reasoning?: string | null; /** COUNTED thinking tokens, from the turn's usage */ reasoningTokens?: number; tools: AgentStep[];
+    /** Calls of a cut reply that never started, from a step of its own (no `tool`); the ones on a call's step ride that step. */ neverStarted?: string[];
     /** Set only by `foldStreaks`, which splits a turn that said something from the calls it made: "prose" is what it said (and its thinking), "tools" the calls. */
     half?: "prose" | "tools"; }
 /** Split a run's steps into TURNS — one model call and the tool calls it decided on all share a `step`.
@@ -609,6 +656,7 @@ export function groupTurns(steps: AgentStep[]): AgentTurnGroup[] {
         if (st.reasoning != null) t.reasoning = st.reasoning;
         if (st.usage?.reasoningTokens != null) t.reasoningTokens = st.usage.reasoningTokens;
         if (st.tool) t.tools.push(st);
+        else if (st.neverStarted?.length) t.neverStarted = [...(t.neverStarted ?? []), ...st.neverStarted];
     }
     return order.map(s => byStep.get(s)!);
 }

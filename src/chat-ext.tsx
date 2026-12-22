@@ -4,6 +4,7 @@
 // It lives OUT here rather than in `src/chat/` because it is the one file of the chat page that knows about
 // `chrome`: everything under `src/chat/` must build for a phone, and `scripts/build-web.mjs` fails on a `chrome.*`
 // reference to keep it that way. The same reason `sidebar/services-ext.ts` sits beside the seam it fills.
+import { cancelTask, listTasks, taskTail, THIS_BROWSER_RUNTIME } from "./sidebar/task-feed-client";
 import { installConsoleMl } from "./chat-console";   // first: it sets the page channel's world before anything opens it
 import { useNarrow } from "./chat/narrow";
 import { HousekeepingView } from "./sidebar/housekeeping-log";
@@ -22,6 +23,8 @@ import { webPlatform, type ClientPlatform } from "./chat/platform";
 import { extensionPairing } from "./pairing/extension-pairing";
 import { SESSIONS_PORT } from "./session/session-server";
 import { installServices } from "./sidebar/services";
+import { askReloadCrashed } from "./sidebar/services-ext";
+import { requestFileGoTo } from "./sidebar/transcript/file-goto";
 import { applyCodePrefs, initThemeStyle } from "./sidebar/prefs";
 import { installMermaid } from "./mermaid/mermaid-client";
 import { installTooltipLayer } from "./sidebar/tooltip-layer";
@@ -34,7 +37,7 @@ import { BACKEND_HEALTH_MS, connectResourceStream, fetchModels, loadedAt, pollBa
 import { PythonBench } from "./sidebar/vram-bench";
 import type { RuntimeId } from "./session/session-host";
 import { BACKUP_BLOCK_ID, BACKUP_TAB, Settings, searchSettings, showSettingsSection } from "./sidebar/settings/settings";
-import { addressHash } from "./sidebar/links";
+import { openChatAddress } from "./chat-open-address";
 import { config, psError, holdScope, RESWIN_KEY } from "./sidebar/store";
 import { panelStorage } from "./sidebar/resource/chart-interaction";
 import { residentNow } from "./sidebar/resource/panel-facts";
@@ -169,6 +172,7 @@ const extras: ChatExtras = {
 // One port for the page's life, reconnected by `LocalHost` itself: an MV3 worker is evicted when idle, which drops
 // every port, and the host re-requests the index and resumes each subscription from its last delivered position.
 const host = new LocalHost(() => chrome.runtime.connect({ name: SESSIONS_PORT }));
+host.onOpenFile = requestFileGoTo;   // opened at a file from the DevTools panel or the sidebar: the files panel takes it, as from a click here
 const store = new ChatStore(host);
 host.runtimes((list) => {
     localRuntimes.clear();
@@ -185,14 +189,13 @@ installServices(hostServices(store, extensionPlatform, {
     }),
     // The worker that scrubs is this browser's, so only a local runtime's draft is scanned; a hub device's send ignores "send as is".
     scanTurn: (runtime, texts) => (localRuntimes.has(runtime) ? askScan(texts) : Promise.resolve(null)),
+    // The background-task list (CHAT_PAGE.md, "Background tasks"): this browser's worker's task table, and Stop on a click.
+    tasks: { runtime: THIS_BROWSER_RUNTIME, list: listTasks, cancel: cancelTask, tail: taskTail },
+    // The crash line's Reload: only this browser's worker holds the tab, and it serves the chat page as its tab's top document (sw-crash-reload.ts).
+    crashReload: { here: (runtime) => localRuntimes.has(runtime), send: askReloadCrashed },
     findSetting: (query) => { searchSettings(query); settingsTab.value = "extension"; mainView.value = "settings"; },
-    // A `window-ml:` link sets this page's hash in place, which the router reads like any other address (LINKS.md).
-    // The same address twice changes nothing, so it is read again by hand.
-    openAddress: (route) => {
-        const hash = addressHash(route);
-        if (location.hash === hash) dispatchEvent(new HashChangeEvent("hashchange"));
-        else location.hash = hash;
-    },
+    // A `window-ml:` link sets this page's hash in place (chat-open-address.ts).
+    openAddress: (route) => openChatAddress(route),
 }));
 initThemeStyle();
 installMermaid(document);   // ```mermaid fences in model text become diagrams (mermaid-client.ts)

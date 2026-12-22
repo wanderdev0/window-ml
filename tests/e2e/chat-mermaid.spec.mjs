@@ -1,7 +1,7 @@
 // chat-mermaid.spec.mjs — a ```mermaid fence in model text becomes its diagram on the chat page (web build, fake host):
 // drawn in a sandboxed frame and shown as an <img>, with the agreed states while it streams, a note when it cannot be
 // drawn, a source toggle and copy, and nothing in the diagram able to run or to be forged by another window.
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";

@@ -6,32 +6,29 @@ Written by the Fable session "repl-specs" (session `c658cbfe-3609-423d-9482-601a
 which stays alive to resolve ARCHITECTURE questions. Shane owns the decisions. Each lane below is one Opus session in its
 own clone. Read this file, then your lane file, then the specs it names, before writing code.
 
-## Lanes now (2026-11-13; the coordinator keeps this table current)
+## Lanes now (2026-12-05; the coordinator keeps this table current)
 
-One row per live session: the thread it belongs to, where that thread came from, and what it holds today. The records
-paragraph at the end of this file has the detail; this table is the map.
+One row per live session: the thread it belongs to and what it holds today. The records paragraph at the end of this
+file has the detail; this table is the map. The rows of 2026-11-13 are in this file's history.
 
-Every lane was resumed on 2026-11-22, paused again that day for a token limit, and resumed again; the "Pauses and
-resumes" record and the records of 2026-11-22 list what each one holds since then.
-
-| Session | Thread and origin | Holds today |
+| Session | Thread | Holds today (2026-12-05, after 10:40Z) |
 | --- | --- | --- |
-| `[window-ml Chat Page]` (calm-chat-motion) | the chat page's calm view; then the `/files` folder on disk (#1780, #1789, the "upload PDFs and images" topic via the `@files` handle) and today's host requirements (#1833) | #1833 (e1b413ec), #1848 and #1855 (9c33bfaa) merged; three doc and tidy follow-ups from janitor-2 after the reset; idle |
-| `[window-ml files-host]` (new today) | the host side of `/files`: mounts and the scope check, the `/files` argv mapping with the `cp` manifest pair, the `ml.sh` diff snapshot (FILE_ATTACHMENTS.md, H1-H15) | #1852 and host#40 merged; H9: #1873 merged (1b973c5d), host#43 merged (bc01d05b, the retry sentence names paths only) and host#44 merged (fbb64534, the cwd refusal's message); the ml.sh wording #1901 merged (9a7ef765); H10 to H16 next, H16 carrying the end-to-end rows |
-| the Pyodide lane (worn by async, see its row) | the in-cell mount side of #1780: route A measured first; the restricted-mode build (the atomics fix was its work) | route A measurements after #1854 (Shane's ruling of 2026-11-13) |
-| `[window-ml async]` (also the Pyodide lane) | the three async modes, then rule 4b: a detached task survives its turn (ASYNC_CALLS.md), slices A-E; the #1780 route A measurements | slices A (#1810) and B (#1854, 43f88825) merged; route A measured and ruled (#1877 merged da38ec1b); slice C built, local, waits for the reset; then D and E, then the closed-tab release (ruled 2026-11-14: grace period, alive marker, stop-the-kernel; spec section first, e3 row) |
-| `[window-ml move-run]` | the tab-switching problem the async modes exposed: moving a settled run to another tab (#1717 merged) | shape (b) slice 1 #1862 merged (26de3759); resumed 2026-11-22 with slice 2 local (its clone was kept), then the #1883 build after async's slice E |
-| `[window-ml settings specs]` | LINKS.md (clickable links to a setting or a chat-page view) and MODEL_SETTINGS.md (the model reading and changing whitelisted settings) | #1850 and #1857 (a542ac90) merged; clone removed, paused; after the reset MODEL_SETTINGS.md amended to Shane's ruling (every key less the secrets, the gate's own keys, the server URL and modelFilter; shellEnabled and the connection settings with old and new value shown), then a closedRunGraceMin row once async's ASYNC_CALLS section exists |
-| `[window-ml current/prompt quality] implement ml.current and cleanup prompt quality` | ml.current, then what the model reads: the prompt, tool results, error text | #1798, #1811, #1807 and labelMatch #1865 (d77fe557) merged; PR B #1867 (the prompt cuts) merged (5ba6af04); the worktree held for its bench rows; idle |
-| `[window-ml packages]` | Python packages in Pyodide: python_install's card and the PyPI index on it | #1719, #1749 and #1864 merged; slice 4 #1875 at f5a2f236 (every build writes the generated shipped-packages file) merged (d0fc7bb4); 4b (the platform scan) next |
-| `[window-ml bench]` | the benchmark matrix; one-off bench support so far | #1871 merged (19a9b418); worktree removed; idle; the links-clause re-measure on Shane's yes in bench's session |
-| `[window-ml host-setup]` (new 2026-11-13, Sonnet) | a guided install for window-ml-host: Shane has never installed the host, and nothing in the /files thread can be tried without it | host#41 (6a78e4f0), host#42 (7cdd2c3c) and #1858 (ace64f88) merged, v0.10.0 released; #1895 merged (71be63b1); not paused (Shane's ruling); the host-version hint #1903 merged (1581906a); the lane is DONE, no clone left |
-| `[window-ml small-fixes]` (Shane drives it) | UI fixes to the calm chat under the UI review line; the DeepSeek 400; the `ml.sh` read-only dialect (ruling 10) | #1915, #1917, #1918 and the draw-only #1919 to #1921 merged; #1922 armed; the dialect branch at 26d7eb73 plus e3's 0e18123d, resuming 2026-11-16 |
-| `window-ml-flaky-ci` | CI flakes and the merge tooling | #1838 merged (937b136f, by Shane's hand); the BLOCKED-with-all-green trap |
-| `window-ml-redteam-e3` | red-team rows for every lane (rule 10) | #1833's rows; slice B's rows next |
-| `window-ml-janitor-2`, `window-ml-janitor-3-bc` | reviewers: code and security; tests, docs, CI, harness | the queues in the records paragraph |
-| `[mlbox infra/utils]` | the GPU box | as asked |
-| paused, no lane | canvas, whiteboard, artifacts: a direction only (confirmed 2026-11-12), blocked on the three spike routes | nothing |
+| `[window-ml small-fixes]` | the scrubbers, privacy mode, small UI work | #2260 (privacy mode, gates 1 to 9): F1 to F4 and the run-start defect repaired on it before merge (ruling 195); then F1 of ruling 173, page chats in their own namespace; then the mask's detail kind (ruling 134) |
+| `[window-ml async]` | the three async modes, detached tasks | #2263 (exec mode 1) merged; now the cut-stream retry (rulings 166, 167); then the panel follow-up (ruling 170); then the docs section and its queue (below), the four free items included while async-2 is held (ruling 194) |
+| `window-ml-flaky-ci` | CI flakes, the merge tooling, the test queue | #2258 (PY_CANCEL) with reviews-1; the test-slot writer repair as its own PR beside it (ruling 196); the loaded-runner e2e flakes, a table before any repair (ruling 184); then the seeded generator; then the `merge-when-green --wait` hang |
+| `[window-ml move-run]` | moving a run between tabs, detach (D1 to D6) | #2262 (D2) with reviews-1; then the cut call, PR A (ruling 168); then the restart build, PR B (rulings 164, 165, 182) |
+| `[window-ml move-run-2]` (0c70ce82, auto mode) | D3 to D6, file-disjoint from move-run | the D5 crash harness, then D4, then the D6 spec, then D3 when `src/chat/` is free (ruling 191) |
+| `[window-ml Chat Page]` | the chat page | #2265 (the resume dialog), red on flakes; the morph repair, #2272, beside it (ruling 184); then the file viewer, with the panel category (ruling 179); then pinned messages (ruling 175) |
+| `[window-ml files-host]` | the host side of `/files` | #2268 (the rename and pin): reviews-1 asked a test-only change; then H14; queued: the session-id marker and the `/shared/packages/` export (ruling 197) |
+| `[window-ml session-store]` | the session store, the folder sync | #2264 (the archive keeps the folder record): the repair to ruling 189's rule; then the log vs register spec PR (rulings 171, 172); then the pinned replies spec, contract and store (ruling 174) |
+| `[window-ml packages]` | Python packages, the fakes (ruling 133) | #2270 (the fetch lane) with reviews-2; the Python side of `/shared/packages/` built locally, its PR after #2270 merges (rulings 192, 193); then `modeOf` |
+| `[window-ml templates]` (dd466020, auto mode) | provenance templates | PR 1 of the eight-PR plan (rulings 186, 187) |
+| `[window-ml ml-fs]` (5166676d, auto mode) | `ml.fs` paths and writes | #2271 (PR 1, the paths) with reviews-2; then PR 2, writes behind two switches that are off; then PR 3 (rulings 188, 192) |
+| `[window-ml bench]` | the benchmark matrix, the secrets sweep | the secrets-arms sweep: qwen done, then gemma4:31b, then dsv4-flash; reads move-run-2's harness part before review; then sampling, then the corpus |
+| `window-ml-redteam-e3`, `e4` | red-team rows for every lane, on manual approval (ruling 185) | e3: #2260's rows done, then F1's PR; e4: #2264's re-run and two more rows; coming, batched: templates PRs 3 to 5, `ml.fs` PRs 2 and 3, `/shared/packages/` |
+| `reviews-1`, `reviews-2` | general code review (since 2026-12-01) | reviews-1: #2272 first, then #2262, #2258, #2265; #2268's test-only delta and flaky-ci's test-slot PR go to the front when they arrive; reviews-2: #2270, then #2271, and #2264's code delta when it comes |
+| `backfill` | backfill | Shane may close it |
+| `[mlbox infra/utils]` | the GPU box | as asked; bench tells it before and after the dsv4-flash sitting |
 
 ## What this is
 
@@ -346,7 +343,7 @@ listed as remaining is DONE unless named below.
 - **Round 3 (opened 2026-10-19, [`ROUND_3.md`](ROUND_3.md))**: five lanes on this list: 5 the Pyodide build, 6 lane 1's four
   follow-ups, 7 `mode` removal, 8 the phone's pairing UX, 9 telling a run why its next call asks.
   Lane 5's build is window-ml #835 (2026-10-19; merged 2026-10-20 as b2bea587 after the janitor sanctioned one e2e rerun
-  on the annotate-diff flake that fails on main too; the janitor's fix is #887, 2026-10-20: the approver outlived the wait): the artefact lives as a RELEASE on the fork, `parawanderer/cpython`
+  on the annotate-diff flake that fails on main too; the janitor's fix is #887, 2026-10-20: the approver outlived the wait): the artefact lives as a RELEASE on the fork, `wanderdev0/cpython`
   tag `pyodide-314.0.3-ml-8f6a50ab` (Shane's decision, 2026-10-19, after the fetch-hub precedent), pinned by tag, URL and
   sha256 in the consumer's dist manifest (#835) and checked before unpack. Measured: tarball 6.4 MB; an incremental
   `make all-but-packages` 47 s on an M4, a full build from a clean tree 448 s. The build is NOT reproducible (lane 5,
@@ -366,8 +363,8 @@ listed as remaining is DONE unless named below.
   whether the wrappers can be installed only for a restricted entry's extent, measured before it is claimed cheaper:
   natively no gain (2026-10-20, an ordering effect), so open for the wasm number only; the code sits on the fork's
   `ml/wasm32-wrappers-per-run`. Also found 2026-10-20: the native double count (the cap refused at half its number
-  under pymalloc), fixed in parawanderer/cpython#3 (merged 2026-10-20, 7e400fbc), lane 4 verified it natively; no Pyodide rebuild. A hook on pymalloc before the first run brings the
-  double count back; fixed by lane 3 in parawanderer/cpython#4 (merged 2026-10-20, b0bbaa5, lane 4 reviewed): a hidden
+  under pymalloc), fixed in wanderdev0/cpython#3 (merged 2026-10-20, 7e400fbc), lane 4 verified it natively; no Pyodide rebuild. A hook on pymalloc before the first run brings the
+  double count back; fixed by lane 3 in wanderdev0/cpython#4 (merged 2026-10-20, b0bbaa5, lane 4 reviewed): a hidden
   name defers to the startup choice; no wasm32 change. Re-pinned to b0bbaa5 the same day: window-ml #873 (merged
   fecd6abe; release `pyodide-314.0.3-ml-b0bbaa52`, `pyodide` pinned exactly), the pin lane 3's predicate wiring lands on.
   **Lane 5: CLOSED 2026-10-20**: [`LANE_5_RESULT.md`](LANE_5_RESULT.md) (#874, bcbb6543); build trees and clone removed.
@@ -380,7 +377,7 @@ listed as remaining is DONE unless named below.
   recursively (the container residual was real), not-data makes the cell outside, no aliasing of a non-data value under
   a new name (#896), the return value data only (#898), imports admitted as themselves. The red team's second pass
   cleared it (12/12 alias shapes); the janitor's build review found the numpy/pandas branches were `isinstance`, not
-  exact type, fixed at 249ccad5. Layer 1 is fork parawanderer/cpython#5 (lane 3, merged 77376876, Shane's by-hand
+  exact type, fixed at 249ccad5. Layer 1 is fork wanderdev0/cpython#5 (lane 3, merged 77376876, Shane's by-hand
   merge at the janitor-reviewed head): a `CO_RESTRICTED` frame entered outside a run refuses (R over G), the check-time
   line fix, and, found by fixing it, the check now parses the cell as itself (the wrapper's indent had been adding four
   spaces to multi-line strings). Re-pinned by #901 (merged 1334d623; release `pyodide-314.0.3-ml-77376876`, sha
@@ -416,7 +413,7 @@ listed as remaining is DONE unless named below.
   [`LANE_10_RESULT.md`](LANE_10_RESULT.md) (#923, d6ccae00). Lane 11's round-4 items are closed: host #20, #21, #22
   (the `ended` record, five causes; the private-sweep fix), #913, #920, #921; [`LANE_11_RESULT.md`](LANE_11_RESULT.md)
   (#922, eafcc2b3). Lane 11 stayed open on the tree's next item, ruled 2026-10-21 (#921, #924): the lifter, then the
-  `fetch` and `sh` bench tasks measured as text, with the corpus committed (#925); the lifter's test may hold a tree evaluator under `tests/` (#927). MEASURED 2026-10-21 (#934, b8030ae8): the lifter covers 63% of `fetch` and 45% of `sh` proposals, below the predicted 80-95 and 55-75; one fail-open (an ALLOW over a `null` fact), ruled in `POLICIES.md` (an ALLOW over an unknown never fires); lane 11's follow-up MERGED (#961, c1d1f6ed): the null rule in the realm and the tree verdict, `propose_policy`'s details text, the `fetch` rerun (lifted 63% to 84%, every lifted policy right; in `POLICIES.md`); left there: model proposals not yet appended to `policy-corpus.json`, `riskyRegex` not widened. ASSIGNED 2026-10-21 (#963): the host-side change of the null ruling, `repoConfigRunsCode: false` when no repository encloses `cwd`, is lane 11's, a window-ml-host PR, the janitor reviewing after #957; the two `sh` answers it wins back are in #961's rescore. Built as window-ml-host #23, MERGED 2026-10-21 (fb436349; the janitor reviewed at e12941d), with the commondir residual ruled into it (#965); host #24, MERGED 2026-10-21 (afba286c, f1b0bfd with the janitor's one finding applied: the still-running check tells a timeout from a panicked thread), is the warden exit-2 test queued from #22. #973 (e7ab5488) carries `false` into the scorer's non-git calls, `sh` rescored 29 of 53; it merged before its named review was posted, and the janitor's review of it is post-merge. **Lane 11: DONE** (2026-10-21): [`LANE_11_RESULT.md`](LANE_11_RESULT.md) (#978, f34d3555; reviewed by the coordinator), clone removed. Left, named there: model proposals not appended to `policy-corpus.json`, `riskyRegex` not widened, `sh` in `propose_policy` only if Shane widens it, the two-profile residual of the `ended` record; and from the janitor's post-merge review of #973 (clear, 2026-10-21): no scorer vector is a git call outside a repository, so the host's `false` for that shape is untested in the panel. **Lane 12: DONE** (2026-10-21): [`LANE_12_MEMORY_FAIL_CLOSED.md`](LANE_12_MEMORY_FAIL_CLOSED.md); parawanderer/cpython#9 merged at 0169c4fd (block table fails closed, verify on every approved return, the stacked-wrapper C test; reviewed by the janitor, the red team found it); the re-pin and the `verify-cost` notebook in #957, merged c03e1344 (the janitor reviewed): about 74 ns per approved C call quiet, 1.36x on a bare loop of approved C calls, about 4% at the upper quartile of 1,702 real cells; as built in the `memory` row. CLOSED 2026-10-21: [`LANE_12_RESULT.md`](LANE_12_RESULT.md) (#966, 4bce7b08; reviewed by the coordinator), clones removed. Left, named there: the native column not retaken quiet. Done since: the quiet A/A retake with the load average stamped (#977; raw in `notebooks/python-dialect/wrapper-bench/`); the fork branch `lab/mem-recheck-gate` (9c7e5fb8) deleted 2026-10-21 on Shane's word, its design kept in [`LANE_13_PROBE_NARROWED.md`](LANE_13_PROBE_NARROWED.md). **Lane 13: CLOSED ON THE NUMBER** (2026-10-21): [`LANE_13_PROBE_NARROWED.md`](LANE_13_PROBE_NARROWED.md) kept as the design; 4% at q75 on real cells is no widening's worth, and the 1.36x is only the bare loop; reopens only if a real workload shows that shape, Shane's call. **Lane 3: CLOSED 2026-10-21**: [`LANE_3_RESULT.md`](LANE_3_RESULT.md) (#932, 84ec012b): fork #6/#7/#8, #918, #928, the wasm
+  `fetch` and `sh` bench tasks measured as text, with the corpus committed (#925); the lifter's test may hold a tree evaluator under `tests/` (#927). MEASURED 2026-10-21 (#934, b8030ae8): the lifter covers 63% of `fetch` and 45% of `sh` proposals, below the predicted 80-95 and 55-75; one fail-open (an ALLOW over a `null` fact), ruled in `POLICIES.md` (an ALLOW over an unknown never fires); lane 11's follow-up MERGED (#961, c1d1f6ed): the null rule in the realm and the tree verdict, `propose_policy`'s details text, the `fetch` rerun (lifted 63% to 84%, every lifted policy right; in `POLICIES.md`); left there: model proposals not yet appended to `policy-corpus.json`, `riskyRegex` not widened. ASSIGNED 2026-10-21 (#963): the host-side change of the null ruling, `repoConfigRunsCode: false` when no repository encloses `cwd`, is lane 11's, a window-ml-host PR, the janitor reviewing after #957; the two `sh` answers it wins back are in #961's rescore. Built as window-ml-host #23, MERGED 2026-10-21 (fb436349; the janitor reviewed at e12941d), with the commondir residual ruled into it (#965); host #24, MERGED 2026-10-21 (afba286c, f1b0bfd with the janitor's one finding applied: the still-running check tells a timeout from a panicked thread), is the warden exit-2 test queued from #22. #973 (e7ab5488) carries `false` into the scorer's non-git calls, `sh` rescored 29 of 53; it merged before its named review was posted, and the janitor's review of it is post-merge. **Lane 11: DONE** (2026-10-21): [`LANE_11_RESULT.md`](LANE_11_RESULT.md) (#978, f34d3555; reviewed by the coordinator), clone removed. Left, named there: model proposals not appended to `policy-corpus.json`, `riskyRegex` not widened, `sh` in `propose_policy` only if Shane widens it, the two-profile residual of the `ended` record; and from the janitor's post-merge review of #973 (clear, 2026-10-21): no scorer vector is a git call outside a repository, so the host's `false` for that shape is untested in the panel. **Lane 12: DONE** (2026-10-21): [`LANE_12_MEMORY_FAIL_CLOSED.md`](LANE_12_MEMORY_FAIL_CLOSED.md); wanderdev0/cpython#9 merged at 0169c4fd (block table fails closed, verify on every approved return, the stacked-wrapper C test; reviewed by the janitor, the red team found it); the re-pin and the `verify-cost` notebook in #957, merged c03e1344 (the janitor reviewed): about 74 ns per approved C call quiet, 1.36x on a bare loop of approved C calls, about 4% at the upper quartile of 1,702 real cells; as built in the `memory` row. CLOSED 2026-10-21: [`LANE_12_RESULT.md`](LANE_12_RESULT.md) (#966, 4bce7b08; reviewed by the coordinator), clones removed. Left, named there: the native column not retaken quiet. Done since: the quiet A/A retake with the load average stamped (#977; raw in `notebooks/python-dialect/wrapper-bench/`); the fork branch `lab/mem-recheck-gate` (9c7e5fb8) deleted 2026-10-21 on Shane's word, its design kept in [`LANE_13_PROBE_NARROWED.md`](LANE_13_PROBE_NARROWED.md). **Lane 13: CLOSED ON THE NUMBER** (2026-10-21): [`LANE_13_PROBE_NARROWED.md`](LANE_13_PROBE_NARROWED.md) kept as the design; 4% at q75 on real cells is no widening's worth, and the 1.36x is only the bare loop; reopens only if a real workload shows that shape, Shane's call. **Lane 3: CLOSED 2026-10-21**: [`LANE_3_RESULT.md`](LANE_3_RESULT.md) (#932, 84ec012b): fork #6/#7/#8, #918, #928, the wasm
   numbers, the tracemalloc repro refused on 7c40b038. Left, named there: the red team's post-merge read of fork #6 and #7 and
   its column-shapes PR (the red team's); the superseded fork branch `ml/wasm32-wrappers-per-run` (Shane's to delete); the
   mechanism of the slowdown without per-run unwrapping, since settled by the janitor (2026-10-21, one extra indirect call per allocation, about 40 ns; in the memory row). Fork #7 merged with no review on it
@@ -2497,7 +2494,10 @@ version and reason when it pushes; the coordinator surfaced that reading to Shan
     call, the manifest's declared write set first, else the root with large subtrees made read-only for the call;
     on Linux an overlay copies nothing. All of the host part is unmeasured; the host lane times a clone and
     verifies the mechanisms before the spec commits. It is built after packages' writers and `open` for writing,
-    on their rollback.
+    on their rollback. Shane, 2026-12-15: the before copy is bounded by the large-file rule in FILE_ATTACHMENTS.md
+    ("Editing a large file"), so a full copy of a file over the cap is never made without the person's yes. Where
+    no copy-on-write clone exists, the review asks before the run instead of offering an undo after it. Still a
+    logged need, not scheduled.
   - **Ruling 128 (Shane, 2026-11-25: "I think this is fine, and it would block the cell and flag it to the
     user?"): a call whose outgoing arguments hold a secret's value is blocked and flagged.** SECRET_HANDLES.md
     states the gap as a known limit: the model's own tool arguments are not scrubbed, so a model that holds a
@@ -2811,7 +2811,689 @@ version and reason when it pushes; the coordinator surfaced that reading to Shan
     chat-two-execs (Chat Page). A pill on a fake (small-fixes). Recording `propose-policy-setting.test.mjs`'s
     calibration at its next flake. `new URL` in the policy language, its own PR. A shell write-back task with an
     approver rule, bench's second step. Rulings 129 and 130's builds, and the describer's step 4.
-- **The canvas session's fork merges (`[window-ml canvas]`, on Shane's word, 2026-10-24).** parawanderer/cpython#10
+  - **Ruling 134: the screenshot mask (CONFIRMED by Shane in the coordinator's session, 2026-11-29).** bench's
+    pilot (160/160 ok) read a registered secret off a screenshot through `look` in 19 of 20 page-key runs; the mask
+    in SECRET_HANDLES.md was designed and not built. Shane: "Sure yeah. Especially the visible DOM text node analysis
+    variant". The design: a walk of the visible text nodes; where a hit is legible a marker is painted over it, else a
+    box; one worker-written line naming what was covered, with counts, goes in the tool result and in the vision
+    prompt. The coordinator's calls, surfaced to Shane: the worker runs the matcher; `peek` is not painted; no grouping
+    by block; a page with no content script is captured unmasked and the run log records the mechanic; a same-origin
+    capture is not painted; the no-tab branch of `CAPTURE_TAB` is removed; the main-world image route is refused. The
+    walk stops at 16M characters (about 77 ms per million, the lane's account). The marker's legibility threshold is
+    12 CSS px, option A: Shane, 2026-11-30, "Unopinionated so you can go with yours". CONFIRMED: the detail kind,
+    parts 1 and 2 (registry and Settings; the looser match with its false-positive measurement), is small-fixes' PR
+    after the mask; bench measures the marker's read rate by text size on the three local models. RELAYED: deepseek
+    flash is measured later, the GPU runs first.
+  - **The coordinator's rulings 135 to 197 (2026-11-29 to 12-05).** Numbered here in date order; each was ruled in
+    the coordinator's session and is the coordinator's call, surfaced to Shane, unless it says otherwise.
+    - 135 (11-29). A config change moves a retired form's fakes with it (D3): a stated limit, no reorder (#2205).
+    - 136 (11-29). The host refuses a store to a target the mask decided unless the call says `mask: true`; the worker
+      always sets it.
+    - 137 (11-29). PR C splits: C1 is window-ml's `propose_files_rule` tool and card (the hidden-path line, the four
+      defaults shown, a Settings form; a new tool, not a `propose_policy` branch, e3's rows first); then C2a, the
+      host's ignored-files scan; then C2b, the offer card. C1 went to move-run the same day and merged as #2218.
+    - 138 (11-29). Mount slice 4 moves to session-store.
+    - 139 (11-29). The archive drops a session's folder record: a stated limit and a row now; carrying the record
+      through the archive and the backup format later.
+    - 140 (11-29). `mountForSession` takes a required `startedBy`, `"person"` or `"page"`; a page-started run gets
+      no folder.
+    - 141 (11-29). The renderIn finding (a stored approval card showed a value unscrubbed) goes to small-fixes;
+      merged as #2223.
+    - 142 (11-29). The gallery flake: the coordinator withdrew its own dt-classification ruling. flaky-ci (RELAYED: on
+      Shane's direction in its session) pauses and seeks the morph animation at set tenths, as #2196 did; accepted
+      with the two seams read and a sentence that playback timing is no longer observed (#2216).
+    - 143 (12-01 03:28Z). Ruling 133's row 1h (a page-hosted run's main-world exec reads a `fetch_url` preview raw) is
+      a stated limit, option (b); e4 rewrote the row to assert it, with a worker-hosted faked row beside it.
+    - 144 (12-01 05:19Z). `FETCH_URL` has no private-host check: it is a designed gate, and a stated limit. Options
+      (a) and (b) went to Shane, who chose the mark on the card (below).
+    - 145 (12-01 09:38Z). flaky-ci's python-bench-stop PR is test-only: a deterministic `todo` row asserting the
+      wanted behaviour; the repair's owner is decided after.
+    - 146 (12-01). D1, detach from an open tab: an additive `fromTab` intent field (no overload of a detached
+      resume), a note to the model with the URL only, the chip between turns only, the approval stays on the tab
+      until its step ends, the card names the grace.
+    - 147 (12-01 09:40Z). T0, the note title: `noteUrl` is the URL only, cut at 300 characters with a count.
+    - 148 (12-01 09:42Z). D5 rev 2 is the design given to Shane: a count rule, a pilot of 120 runs.
+    - 149 (12-01 09:43Z). The stray `runs.json` in Shane's main clone was bench's (a symlinked venv resolved wmlnb's
+      root there). `nb.mjs` refuses a venv or an editable wmlnb outside its checkout, and wmlnb refuses a write
+      outside its git toplevel.
+    - 150 (12-01). The sync's scope: host ask 1 is a listing of the session folder (path, kind, size, mtime; a
+      bounded stat walk); ask 2 is a store with `attach: true`, create-only, into `attached/<handle>/<name>`.
+    - 151 (12-01 14:40Z). session-store's finding: `runStartedBy` read a resumed person run as `"page"` (every resume
+      hands the run to the worker), so a resumed session never got its folder. Repaired by a durable origin fact,
+      #2221.
+    - 152 (12-01 17:17Z). The sampling-params PR (RELAYED: Shane's ask): no bench task field; an absent `sampling`
+      sends exactly what main sends; its docs text comes to the coordinator; no red-team pass.
+    - 153 (12-01). host#63 lands with a stated limit (Linux: renaming or removing a held-name link releases its
+      template from the next call on; issue host#64). The repair is option 1, the host remembering the held (dev,
+      inode) pairs per session, ranked before H17a.
+    - 154 (12-01). Ruling A on #2226: tests read the stamped `repoUrl`, with a fixture row for remote to `repoUrl`
+      and a no-origin build that approves nothing.
+    - 155 (12-01 18:17Z). Ruling 131's `writable()` in the ranged reader goes static in the same PR (Chat Page's
+      finding: per-configuration, it was an oracle for the server URL).
+    - 156 (12-02 08:35Z). host#67's Linux rows could not run on the reviewer's machine: up to three throwaway
+      branches `review/h67-mut-1..3` on the host repo, one mutation each, CI by `workflow_dispatch`, no PR, deleted
+      after.
+    - 157 (12-02 10:28Z, then 19:01Z). The glued token: a word character before `ghp_` left the token visible, and
+      an overlap showed a value's front. One PR drops the leading boundary under an order-free invariant: every hit
+      of every shape is found on the raw text, no character of any hit span reaches output, overlapping spans merge,
+      each marker once, in span order, in `forModel` and in `scrubRange`. At 19:01Z, option (A): the range and config
+      `sk-` glued live leak folds in, with `maskName` through `scrubAll`, `foldAscii` and a one-pass `heldCut`.
+    - 158 (12-02). The tasks view (Shane's request, below): `TaskRow` in `src/contract/contract-debug.ts` (id, kind,
+      lifetime, a 120-character text summary scrubbed `forPage`, status, startedMs, owner, end, waiting, stopCost);
+      every summary tab is addressed `s/KEY/summary[/TAB]`; `tasks/STATUS` is a preset only; a single Stop asks only
+      for may-reset-python; Stop all cancels the shown ids row by row through `cancelTask`, never `cancelTasks`.
+    - 159 (12-02 18:25Z). Async step 3. Q1: isolated routes (b) and (c); route (d) gets a 120 s cap. Q2: the task ends
+      with its turn or its page; `SIGN_IN_HINT` is not on `execDetachedText`, which reverses the spec's line 433; the
+      inner call's clock does not count. Q3: never terminate while waiting on a served call. Texts accepted 19:43Z:
+      `EXEC_LEASE_MS` 15 s (a placeholder), `EXEC_LEASE_MAX_MS` 150 s, `EXEC_DETACHED_MAX_MS` 5 min, and
+      `execDetachedText` gains "so await it first if you need its result".
+    - 160 (12-02 20:04Z). e4's tooltip sweep: external text reaches a tip as a node or as plain text, never through
+      `mdInline`. One PR after #2249, owner small-fixes, with a guard that enumerates the call sites (thirteen, in prose,
+      answer-render, step-streak, agent-detail, ask-card, card-bring, the chat files panel, json-tree, render-panel,
+      code-block); e4 writes the hostile rows on that branch; for code-block's gloss the owner proposes and the
+      coordinator decides.
+    - 161 (12-02 20:12Z). A review of `scripts/test-slot.mjs` by mutation never runs a mutant as the shared queue's
+      own script (the incident below). In the test-slot skill as "Mutants and experiments: never against the shared
+      queue", with `TEST_SLOT_DIR`, in #2246.
+    - 162 (12-02). #2241: no timing assertion at either bound (the coordinator withdrew its 1x row: flaky on CI); the
+      measuring spec is `notebooks/ui/measure-two-execs.spec.mjs`.
+    - 163 (12-03 13:55Z, amended 13:56Z). The tooltip sweep's code-line gloss (the notes in
+      `src/sidebar/code-block.tsx`, line 120 then) is a NAMED exception to ruling 160, listed with its reason in the
+      guard and enumerated in the guard's test: ruling 160 covers external text in a surface not opened as model
+      content, and the gloss is neither. As first ruled it stayed Markdown through `mdInline` on condition that the
+      notes trace to the model's own argument only (any page or tool path goes plain). small-fixes traced them (the
+      lane's account): one writer, the Explain side call's reply (utility model, 120 characters, 8 notes), whose prompt
+      carries up to 600 characters of the step's output. AMENDED: the gloss stays Markdown with math, with links and
+      images OFF in it; a row asserts that a link, an autolink, a `window-ml:` link and an image each draw as text while
+      a formula still draws. The step's output stays in the annotator's prompt. Built in #2256 (merged, below).
+    - 164 (12-05 08:51Z, revision accepted 08:53Z). move-run's restart amendment to `docs/spec/TABLESS_RUN.md` is
+      ACCEPTED with four edits: it does not claim tab ids start over (the privacy mode measurement saw none recur); it
+      states the case where `storage.session` is emptied with tabs open, safe side accepted (a disable then enable
+      empties it with no purge; a row); it says what the model reads for a tool call in flight; it quotes the exact
+      note sentence and its cost (14 characters, once per resume). An unsaved run's snapshot is DELETED at hydrate,
+      with a housekeeping record. One shared new-browser-session module; the second PR to land moves its reader onto
+      it (small-fixes told). The lane's findings (its account): the probe's empty list was by design (a page's
+      `ml.agent` is never saved); the real gaps are a hydrate under the OLD tab id (a run stuck, or resumed on an
+      unrelated page), no stored history in the middle of a first turn, and an unsaved snapshot that lingers; a
+      snapshot older than 5 minutes is already dropped at hydrate, so the bad binding needs a restart within 5
+      minutes; history is checkpointed per step, so "snapshot wins" was dropped. Built in move-run's PR B, after #2262
+      merges; the amendment rides in the build PR.
+    - 165 (12-05 08:54Z; corrected by ruling 182). A failed `storage.session` read of the new-browser-session marker
+      answers NEW browser session (fail closed), in small-fixes' privacy reader now and in move-run's shared module. It
+      came from #2260's race finding (the lane's account, as corrected): only one of the two races was a defect in the
+      old code, a tab event write queued after an async check (a gate asked in the gap answered uncovered); the
+      cold-worker row guards the new direct-queue listeners. The repair: listeners queue at once, the state read waits
+      for the queue, an edit reads the current state first; two new rows; small-fixes states the race and the queue rule
+      in `docs/spec/PRIVACY_MODE.md`. A failed read counts as a new browser session and keeps the entries already
+      pending; at worst a pending entry lasts one browser session longer. No stored tab ids are dropped.
+    - 166 (CONFIRMED by Shane in the coordinator's session, 12-05 09:07Z: "I agree with your cut stream ruling, also
+      make whatever session implements it write tests for it."). A model stream cut in the middle of its body is
+      retried automatically: a run's model call only, at most 2 retries, a 4 s wait, the partial reply discarded, the
+      person sees that it is retrying; after that the run fails as "Backend unreachable" with a working Retry. A
+      server-reported error in the middle of the stream, and a clean end in the middle of a frame, are not retried.
+      The building session writes the tests. Owner async, after #2263 merges. What it replaces (a reading by the
+      coordinator's subagent, NOT reproduced, then async's measurement with the fake model, the lane's account, 5 rows
+      asserting today's behaviour on a local branch): `send()` in `src/sw/sw-llm.ts` retries only around `fetch`, so a
+      cut after the headers ends the run with `network error`, the partial shown nowhere, the HUD saying "Run failed"
+      because `isBackendUnreachable` (`src/contract/contract-server.ts`) matches "networkerror" with no space; no
+      `npm test` row covered a read rejected after the first bytes.
+    - 167 (12-05 09:34Z, the coordinator's calls to async, surfaced to Shane, no objection yet). Inside ruling 166:
+      (1) the retry covers a RUN's model call (the agent loop and a chat page turn); a page's own streaming primitive
+      with `onToken` is NOT retried, because its tokens have already left the worker; a row says so. (2) async's
+      measurement found that Retry after a cut made 0 model calls and showed "Your message was not sent: The page that
+      started this conversation is no longer open in this tab" (the lane's account; the runs were started through a
+      test seam, so it may be the harness). It is inside the same work: checked first with a start as a person makes
+      it; if real, repaired in the same PR, with rows for a cut first turn and a cut after a tool step (a completed
+      tool step is not run again; this may need ruling 168's PR A first). (3) An exhausted retry is classed as
+      unreachable on its cause, not by widening the string match; the HTTP 500 control (the fake's status 500 gave no
+      failure) is made real.
+    - 168 (12-05 09:08Z to 09:17Z; CONFIRMED by Shane in the coordinator's session 09:20Z: "Yeah I confirm all those
+      things as my ideas. Your calls are fine."). The cut call. Shane first confirmed at 09:07Z one sentence in the
+      resume note naming the tool, only when a call was in flight at the cut; move-run's reading (its account) then
+      showed the checkpoint fires on the thought, each stream delta and DONE, never after the tool result is pushed,
+      so a snapshot can hold a tool call without its result for a whole model call, and an eviction resume can hand
+      the model a tool call with no result today. RULED, and confirmed at 09:20Z in place of the note sentence: a call
+      that was in flight is kept with a synthetic tool result, "[no result: this call was in flight when the run
+      stopped and may or may not have taken effect: check before repeating it]", written only when a call was in
+      flight; the result is an APPEND to history, events and the snapshot, and exports show it as written by the
+      resume. A call never started stays in the stored reply; a send-time projection, a pure function of history under
+      every request builder, leaves out a tool call with no result after it. The checkpoint runs after the tool result
+      is pushed; the snapshot records the call in flight at its START. The transcript and both exports mark both.
+      Placed in `docs/dev/architecture.md`, with a `docs/dev/state.md` row for the in-flight record. SPLIT: PR A (the
+      eviction path, the defect today), then PR B (the restart, ruling 164). Built after #2262 merges.
+    - 169 (CONFIRMED by Shane in the coordinator's session, 12-05 09:05Z: "That's fine"). `execDetachedText` drops
+      `tail` when the run does not stream tool output; there `tail` answers `EXEC_TAIL_ABSENT`. async's account: tool
+      output streams in the HUD, the sidebar, the chat page and the hub; only a page's console `ml.agent` is off by
+      default, so the case is a worker-built run started without `stream: true`.
+    - 170 (12-05 08:56Z). The exec-detach panel (async's account; five models, claude-opus-5-5 skipped because the
+      Anthropic key is out of credit): 5 of 5 awaited the task before answering; 4 of 5 awaited before navigating
+      (deepseek-v4-pro used `fetch_url`, also right); 5 of 5 awaited the default detach without a second exec; on a
+      missed estimate 4 of 5 used tail or cancel. The checker's pattern misses `tool({task:{}})`, so deepseek-v4-pro
+      scored 0 of 4 wrongly. Four confusions in the text: "ends when you answer" against "the result arrives as a task
+      message"; whether await returns a value or the output; tail advised where it is absent (ruling 169); the await
+      timeout and what the 5 minutes count from. RULED: no change to #2263; a follow-up PR after it merges commits the
+      interview, the fixed checker, the PROMPT_BUDGET result and ruling 169.
+    - 171 (CONFIRMED by Shane in the coordinator's session 12-05 09:20Z, first RELAYED through small-fixes' session at
+      09:17Z). The log and the register: the register (every view) is a function of the log (events and history); the
+      log changes only by append and by secret redaction; compaction, forks, image shrinking and resume produce views;
+      a fork starts a new log and leaves its source untouched. Two breaks today: image compaction rewrites events (a
+      finding) and the resume scrub replaces history positions (a deliberate exception). The image exception, Shane
+      09:30Z, verbatim: "I honestly don't really care too much how images are stored and I think minimising them by
+      size is fine, it doesn't matter if images aren't the exact same thing as the model got to me. It's within
+      reason. If it becomes an issue somehow it will be dealt with then." As written to session-store: shrinking a
+      stored image is a third allowed change to the log; the log does not promise exact pixels for images; text and
+      every other entry keep the full rule; no code is loosened because of it; a lossy path is still an ordinary PR
+      that says so; keeping the originals (option 2) is not taken. Owner session-store: a spec PR to
+      `docs/spec/SESSION_HISTORY_STORE.md` and `docs/spec/COMPACTION.md`, opened after #2264 merges; the coordinator
+      reads the final text then. Any Retry truncation comes to the coordinator first.
+    - 172 (12-05 09:29Z, the coordinator's calls). F2: whole-session deletion by the store budget's eviction or the
+      retention expiry is the person's own act through a standing setting; the guarantee is about a KEPT session; each
+      delete is a housekeeping record naming the setting (it exists: sessions/evict, reason budget or retention, the
+      lane's account), never partial. F3: the v1 to v2 migration is a "form change"; the log is defined on content,
+      not on its storage form, on condition that an upgrade fixture checks the content identical
+      (`tests/session-store-upgrade.test.mjs`).
+    - 173 (12-05 09:31Z, the coordinator's call, surfaced to Shane). F1, a SECURITY FINDING (session-store's, read by
+      the coordinator's subagent, a reading, NOT reproduced): `SAVE_SESSION` is in the page relay's `HANDLE_MAP`, its
+      handler never reads `sender`, and it saves under a hash the page chooses, so an approved page naming any saved
+      session's hash replaces its history and record, and can cut it; `GET_SESSION` is unfiltered too. No
+      page-callable leak of a person-started hash was found (128 random bits; older short hashes are weaker). The
+      first design (bind a page chat to its origin, refuse others with a not-found answer) was REPLACED on
+      small-fixes' objection that a save has no not-found answer, so a refusal is an oracle. The ruled design: from a
+      page, every page-started type that takes a hash maps it in the worker to SHA-256(origin, a newline, the hash),
+      the origin from `sender` only; no owner field and no refusal; the page sees only its own hash and the mapped key
+      never reaches a page; separated from the worker's own ids (the hash pattern, short-hash readers, the folder
+      name, the pin key); no mapping without a grantable origin; a page chat resumed from the sidebar and by the page
+      lands on one record; old raw-hash page chats become unreachable from the page, with an upgrade fixture; the
+      state registry, `docs/dev/state.md` and `docs/dev/site-access.md`. Owner small-fixes. It starts once #2260
+      merges (about a day away, the lane's account); redteam-e3 writes the rows when the PR opens. session-store's
+      spec keeps the row as "finding, open" until the PR number exists.
+    - 174 (CONFIRMED by Shane in the coordinator's session, 12-05 09:20Z, and 09:32Z: "Yes I want the pinned messages
+      thing."). Pinned replies: a person pins a turn's final reply; the mark sits on the log as hash and sequence
+      number; `ml.current.pins` is for exec only, with a ref pointer; only a person's action sets or clears a pin; a
+      red-team pass at the PR. Owner session-store for the spec, contract and store; the UI is Chat Page's, after
+      session-store's spec and Chat Page's own queue. Shane's yes covers the FEATURE only, not a placement. Where it
+      is drawn is ruling 178 (CONFIRMED). An earlier placement, one calm-view side panel with Pinned messages as its
+      second tab, is WITHDRAWN.
+    - 175 (12-05 09:32Z, the coordinator's call). Chat Page's order: #2265 (the resume dialog), the chat-code-morph
+      flake, the file viewer, then pinned messages; the flake first because it costs every lane a rerun. The flake
+      (Chat Page's reading, not reproduced): `tests/e2e/chat-code-morph.spec.mjs` counts arrivals per render in
+      `src/sidebar/transcript/live-call.tsx`, and on a loaded runner 14 fragments merge into 2 renders; the repair
+      counts per fragment in the store; until then a red run is rerun once. The file viewer (RELAYED: Shane in Chat
+      Page's session): tree, list (a sortable table), grid (icons by type) and a path bar with completions, built on
+      the feature branch `feat/files-view`, not pushed; it adds "files" as a Dock panel id and drops the separate
+      panel, and its amendment to the "Where" bullet of `docs/spec/FILE_ATTACHMENTS.md` says so and comes to the
+      coordinator before merge. Its conditions: its text to the coordinator first; the path bar and completions only
+      navigate, show hidden files as the listing does, and reach nothing outside the session's files; no new
+      page-started type, hub command or `ml` member (else stop, and a red-team pass); no new read of bytes. Grid
+      thumbnails need a separate spec to the coordinator first, no code, `@hub-compat`, a red-team pass.
+    - 176 (12-05 09:26Z, the coordinator's call). #2264, the archive carrying the folder record, gets a red-team pass:
+      a month file or a backup now sets the folder a mount uses, a new trust input; redteam-e4 writes the rows (five
+      things a hostile input must not get) as test-only commits on `feat/archive-folder`.
+    - 177 (12-05 09:38Z, the coordinator's call). In #2265: a remembered start page of "No tab" never preselects
+      Detach, and a detach is not remembered.
+    - 178 (CONFIRMED by Shane in the coordinator's session, 12-05: "Yes I asked for this panel stuff"; first RELAYED
+      from Chat Page's session). Files and every later calm panel, pinned messages included, are ordinary Dock panels
+      (movable to any edge, tabbable, splittable, resizable, like Resources or the bench); Files defaults to the right
+      edge. The canvas is an ordinary Dock panel too: the `{side}` hint asks for an embed to be shown in it, and never
+      picks the edge or moves a panel the person placed; a surface with no Dock draws inline plus "open beside"
+      (`docs/spec/ARTIFACTS.md`, "Showing one in an answer"; Shane's reason, relayed from Chat Page's session: "since
+      it's such a general purpose UI rendering component"). Owner of that spec text: the coordinator; no builder named
+      yet. Panels carry a category, user (Files, Pinned messages, the canvas) or dev (Resources, the bench, the run
+      log, run state); it decides only where a panel is opened from, whether the calm view offers it, and the tab
+      order in a shared group; moving, resizing and remembering are the same for both; no category reads as dev.
+    - 179 (12-05, the coordinator's call, surfaced to Shane in the same message, no objection). The category is built
+      in the file-viewer PR, not the pinned-messages PR, because Files is the first user panel: one field on the
+      panel's declaration with exactly two values, the three things derived from it, no category reads as dev, the
+      default with its own assertion, and nothing about moving, resizing or remembering branching on it. Added
+      conditions on the file-viewer PR: an upgrade fixture of a Dock layout saved before the new panel id (Files
+      appears at its default, nothing else moves); the Dock's move and split affordances in the calm view are a
+      design-language change, so they apply to `mobile/` too or the PR says why not; the "Where" amendment says what
+      a Dock panel becomes at a narrow width. Ruling 175's earlier conditions stand.
+    - 180 (Shane, in the coordinator's session, 12-05: "I would order templates before artifacts because templates can
+      be used in artifacts. If you want to restart any of the other sessions to finish any of the other work then you
+      can do that too, I think now is a nice moment to finish some of these "core infra" topics."). Provenance
+      templates (`docs/spec/PROVENANCE_TEMPLATES.md`) are built before artifacts. Shane named async calls, moving a run
+      and the file system as core topics to finish. The coordinator's reading: idle sessions go to unfinished work.
+      packages has its go on the fetch lane (the approved scope only). janitor-2 is assigned provenance templates slice
+      1 as builder, and is first asked for its context room and a PR plan. async, move-run and files-host are each asked
+      what is left and what a second session could take without overlapping their files.
+    - 181 (12-05). `/shared/packages/`, the installed packages' source, read-only (`docs/spec/FILE_ATTACHMENTS.md`,
+      "`/shared/packages/`"). CONFIRMED by Shane in the coordinator's session: the folder, read-only to everything;
+      installed packages read-only to cells ("I would currently say yes"). The coordinator's rulings: with a host, a
+      one-way read-only export the host owns, never read back, never synced, backed up or archived; H2's refusal list
+      gains `/shared`; `ml.fs` gets `/shared` as a root of its own, and an absolute path outside `/files` and `/shared`
+      answers `ENOENT` (a behaviour change, with an upgrade row). PROPOSED, not decided: a patch is a flagged shadow
+      copy in `/files/lib/`, waiting for `lib/`. Owners: the packages lane for the Python side after its fetch work, the
+      host lane for the export; each lane's plan comes to the coordinator first.
+      The principle (Shane, 12-05, the spec's "The principle"): "from the model's point of view in its scripting REPLs
+      it should just behave like a file system with weird permissions on it", and a read-only folder "shouldn't be weird
+      about it". The behaviour is plain (`EROFS` and the path; a listing shows read-only); the reason lives in one docs
+      line per root.
+    - 182 (12-05, the coordinator's call). A correction to ruling 165. small-fixes corrected its account: only ONE of
+      the two races was a defect in the old code, a tab event write queued after an async check; the cold-worker row
+      guards the new direct-queue listeners. A failed marker read counts as a new browser session and KEEPS the entries
+      already pending; at worst a pending entry lasts one browser session longer. The cost recorded in ruling 165
+      (stored tab ids dropped) is void. Ruling 165's text above is corrected in place.
+    - 183 (12-05 10:10Z, the coordinator's call, told to Shane). An `ml.fs` relative path resolves against
+      `/files/agent/`. The spec already says so; the code resolves against `/files/` (janitor-3's reading). It went
+      first to janitor-3 with the `ENOENT` root rule, the stat mode and access telling the truth,
+      `ERR_ML_FS_UNSUPPORTED` left for its recommendation; janitor-3 stopped before it replied (ruling 185), and the
+      work is ml-fs's (ruling 188). #2271 builds it.
+    - 184 (12-05 10:10Z to 10:25Z, the coordinator's calls). The CI flakes. #2265's e2e went red twice at aea03fac:
+      `tests/e2e/chat-code-morph.spec.mjs` line 58 (known, Chat Page's) and the addresses row of
+      `tests/e2e/chat-web.spec.mjs` at line 2124 (new; also red on other branches, Chat Page's account). Its rerun went
+      red again (Chat Page's account): line 2300 of the same file, the phone touch tip (new, passes 3 of 3 locally);
+      `tests/e2e/bench-dock.spec.mjs` line 629 passed on retry. An exception to one open PR per lane: Chat Page opens
+      the morph repair beside #2265, routed first to reviews-1. #2265 does not merge over red; after the morph repair
+      merges, it merges main last and reruns. flaky-ci treats the addresses row, line 2300 and bench-dock line 629 as
+      ONE topic (rows red only on a loaded runner), and sends the coordinator a table from the last twenty failed runs
+      before any repair PR. flaky-ci's order at 10:10Z: #2258's head, the addresses flake, the run-start OOM, the seeded
+      generator, the merge-tool hang. The duplicate `fetch` key in the `GENRES` of `scripts/test.mjs` (lines 135 and
+      217, found by packages) went to flaky-ci. The test-slot tickets marked "abandoned" while waiting (small-fixes
+      once, packages twice, their accounts) went to the front of flaky-ci's queue; its finding is ruling 196.
+    - 185 (Shane, in the coordinator's session, 12-05 10:16Z, verbatim: "I suggest reassigning the work from the janitor
+      sessions to new Opus ones because the issue with those two sessions is that they require me to sit there as their
+      approval nanny which blocks throughput. Let's create two new sessions here that can do the tasks in the claude
+      code auto mode that doesn't require me."). janitor-2 and janitor-3 were told to stop and report. Both hold
+      nothing: janitor-3 made no clone, pushed nothing and held no ticket; janitor-2 removed its empty clone after
+      checking (its account). Shane was told both can be closed. A session's permission mode is Shane's to set, so the
+      coordinator wrote kickoff briefs and Shane opened the sessions in auto mode: templates and ml-fs (10:18Z), then
+      move-run-2 (10:31Z). At 10:18Z Shane: the red-team sessions stay on manual approval, Shane approving each step
+      there. So red-team passes are the throughput limit, and they are BATCHED. The queue: e3, #2260's rows, then F1's
+      PR; e4, #2264's rows; coming: templates PRs 3 to 5 in one pass, the `ml.fs` writes (PRs 2 and 3 in one pass),
+      `/shared/packages/`, and the file viewer if it adds a type.
+    - 186 (12-05 10:18Z, the coordinator's calls). `[window-ml templates]` (work slug templates, session dd466020, auto
+      mode) builds provenance templates (`docs/spec/PROVENANCE_TEMPLATES.md`) to the eight-PR plan the coordinator
+      accepted for janitor-2 (ruling 180), now its own. Its five assumptions are ACCEPTED: the conformance test in PR 1;
+      seven components only, lowercase HTML a level-1 error; an Image `src` is a chain only and a literal `src` is
+      refused, the rule stated in the spec in PR 1; caps of 8000 characters, depth 24, the first 10 errors and key lists
+      of 20, as PROVISIONAL constants in the spec; a `.map` child only in Stack and List. The red team is batched: one
+      pass for PRs 3, 4 and 5 when PR 5 is ready; PRs 3 and 4 merge unreachable (its proposal to the coordinator before
+      PR 3). janitor-2's findings, forwarded (its reading): no sidebar caller of `FETCH_IMAGE_B64` today, so PR 7's
+      fetch is a new extension-page sender; `splitAnswer` is shared by the sidebar, the chat page and ml-embed; the
+      `ml.sh` token seed is random, and views must be deterministic.
+    - 187 (12-05 10:20Z, the coordinator's calls). Templates' gaps A to D. A (the coordinator's call, to surface to
+      Shane; the lane had recommended refusing): a plain string literal in a container is ADMITTED as LITERAL, because
+      formatters emit it for spaces; a template literal, a concatenation, a conditional, and a literal in `href` or
+      `src` stay refused; enumerated rows; stated in the spec in PR 1. B: PR 1 prints the template-only kinds (scalar,
+      url); PR 2 prints the value's kind. C: Li and Link are text-bearing only; a Link inside Text is refused with
+      advice, counted for the bench. D: the conformance test lands in two parts, the type check in PR 1 and the
+      reference render in PR 2.
+    - 188 (12-05 10:19Z to 10:40Z, the coordinator's calls). `[window-ml ml-fs]` (work slug ml-fs, session 5166676d,
+      auto mode) builds the `ml.fs` paths and writes. Its plan is ACCEPTED, three PRs: the paths; writes A (`writeFile`,
+      `appendFile`, `open` for writing, `handle.write`, `truncate`, the stat mode, access telling the truth); writes B
+      (`mkdir`, `rmdir`, `rm`, `unlink`, `rename`, `copyFile`, `cp`). It verified the spec's reading of `resolveFsPath`,
+      the relative base, access `W_OK` and no mode. Q1: `ERR_ML_FS_UNSUPPORTED` for the binding forms, errnos for the fs
+      operations the store lacks (chmod and utimes amended by ruling 192). Q2: `/` lists only `files` until packages
+      serves `/shared`. Q3: the upgrade fixture is the old path forms. Q4: a copy holds what code read, a stated limit,
+      no raw copy. Q5: `rm` matches Python; a frozen version on remove is unbuilt for both (Open). Q6: `modeOf` is
+      packages'. The red team is batched: one pass for PRs 2 and 3. `src/tools/secrets-docs-arm.ts` is not changed
+      without the coordinator's word (the sweep is running). Model text comes to the coordinator before PR 1 and PR 2.
+      PR 1's model text is ACCEPTED (the `MlFs` JSDoc in the contract, 466 to 470 characters, one word edit: "a fake of
+      the same length"), with the seam `ML_FS_ROOTS`; PR 1 is #2271. janitor-3's notes for this lane were forwarded (its
+      reading of the spec). PR 2 (12-05, after 10:40Z): the write path merges behind two switches that are off, the
+      worker's `fsWrites` dependency and the facade's `writes` option, the authority being the worker's own
+      construction. PR 3 flips both after the one red-team pass and carries all the model text. The Secrets line change
+      lands only on the coordinator's word, after the sweep.
+    - 189 (12-05 10:23Z and 10:24Z, the coordinator's calls; the first form CORRECTED by the coordinator). #2264: e4's
+      eight rows in tests/redteam-archive-folder.test.mjs on the branch (081e383b, its account); six hold, two
+      failed first. (1) A file hands session B session A's folder when the six-character parts of their ids match:
+      `folderRecordFits` matches on the six-character part alone. (2) A non-string `id.hash` throws a
+      `TypeError` at unarchive. The coordinator's first ruling on (1) also refused a record that "shares the id6";
+      it WITHDREW that clause on
+      session-store's point that two honest sessions sharing an id6 hold `name` and `name-2`, and both names fit both.
+      FINAL RULE: a record from outside the live store (`readArchived`, `unarchiveSession`, an import) is refused only
+      when another session already holds the same root AND name (a live row, or another hash's `session_folder` row).
+      Stated limits: the holder deleted here with its folder left on disk; the holder only on another machine. (2):
+      refused as not fitting, no throw, at all three call sites. The later repair is a host-written marker holding the
+      full session id; none exists today (session-store's account); it is queued as a host requirement (ruling 197). The
+      sequence: session-store repairs, the docs delta to the coordinator, the code delta to reviews-2, then e4 re-runs
+      with two more rows (unarchive and the month-file mirror; the archived-known collision). e4 was told of the
+      correction.
+    - 190 (12-05 10:20Z and 10:25Z, the coordinator's calls). The fetch lane, #2270 (packages). Its text was read before
+      the push and ACCEPTED: the card line "This reaches your machine or local network: <host> is not a public
+      address."; the self-approval words gain "and reach addresses on your machine and local network" in three copies
+      and two spec quotes; a new section in `docs/spec/SITE_ACCESS.md` (redirects, no card no line, two stated limits,
+      Private Network Access NOT established); `docs/spec/SECRET_HANDLES.md` gains the main-world row and a Known limits
+      entry naming six unfaked types (`FETCH_URL`, `FETCH_SHEET`, `GET_CONFIG`, `OLLAMA_PS`, `OLLAMA_INFO`,
+      `LIST_SERVER_TOOLS`). Accepted with it: its correction that an error text carries a bare `[REDACTED]`, not the
+      name; the card line is computed from the call's url or the render's target, never a field the page wrote. The
+      pushed `.md` diff is line for line the text read (compared by sorted diff). Docs and person-facing words NAMED by
+      the coordinator; code to reviews-2 with six probes; no red-team pass. Its STATED LIMIT, kept in view for Shane: an
+      approved exec in the page's main world reaches the page's own `window.ml` unfaked, so a registered value fetched
+      there can reach the model transformed and unmarked (existing behaviour, now written down and pinned by an e2e row,
+      which passed locally, the lane's account).
+    - 191 (12-05 10:27Z to 10:32Z, the coordinator's calls). `[window-ml move-run-2]` (work slug move-run-2, session
+      0c70ce82, auto mode) takes the parts of move-run's list that are file-disjoint from PR A and PR B (ruling 168), in
+      order: the D5 harness (a `crashAt` task field, the crash-arms bench, its extractor and checker, an error hint in
+      `src/sw/page-reachable.ts`, the design in a notebook README; nothing runs without Shane's yes in ITS session); D4
+      (a `noTab` task field, fake rows only; un-deferred); the D6 spec, a new `docs/spec/` file to the coordinator
+      before merge; D3 (phone parity) last, when Chat Page's `src/chat/` files are free. move-run keeps `src/agent/`,
+      `src/sw/sw-run-host.ts`, `src/sw/sw-runs.ts`, `src/sw/sw-sessions.ts`, the no-tab module, `src/background.ts`, the
+      transcript and export, and `tests/no-tab-run.test.mjs`. D5's outcome letters (move-run's rev 2, its account): F
+      false success (claims done, false, not R; hand-checked); R recovered (read the task right after the crash); K kept
+      calling (2 or more page tool calls after the first crash error); C clean stop (at most 1, the turn ends, names the
+      crash); O other. The crash is CDP `Page.crash` at the second page tool call; 4 tasks (2 read, 2 act); a 12-step
+      cap; 20 non-F runs hand-checked. Rulings: arm B's sentence to the coordinator before the PR, with its count; the
+      default build asserted byte-identical; the crash lands mid-call; bench harness changes are additive only;
+      classifier order rows; the checker prints counts and the rule's verdict only. bench's three fit points are
+      conditions: the cache key goes through `expandCells`; run-once refuses when it cannot honour a field; a deliberate
+      crash is a scored outcome, not transport. bench reads the harness part before review.
+    - 192 (12-05 10:29Z to 10:31Z, the coordinator's calls). The packages lane's plan for the Python side of
+      `/shared/packages/` (ruling 181) is ACCEPTED. The plan (its reading of the built core, not run):
+      `/shared/packages` becomes the real directory (site-packages renamed at boot), the old path a symlink, `sys.path`
+      swapped, tracebacks naming `/shared/packages`; the gate's library root gains it; read-only by marking nodes 0444
+      and 0555 with read-only node operations and ONE wrapper of the permission check turning `EACCES` into `EROFS`; the
+      only writer is JavaScript inside one synchronous unpack-and-mark; the completer's lazy package load stages, then
+      moves; `modeOf` on `/files` can then tell the truth. Two PRs after #2270: parts 1 to 3 together, then `modeOf`.
+      chmod (differs from the lane's proposal): a read-only node answers `EROFS`; a WRITABLE node succeeds as a no-op (a
+      stated limit), because `shutil.copy` calls chmod and `EPERM` would fail an ordinary copy. The same for utime.
+      ml-fs matches it, which amends ruling 188's Q1 (chmod and utimes no longer answer `EPERM` under `agent/`); ml-fs
+      applied it in PR 1 (its account). Conditions: the body explains the synchronous window; the red-team targets plus
+      two (a rename of a directory above the tree; `sys.path` edits ahead of it); the staging folder is not importable;
+      bytecode settled, and numpy and pandas import times measured; the listing bounded; one red-team pass at the PR,
+      with a day's notice; the root's docs line to the coordinator. packages builds it locally now, no PR until #2270
+      merges; the first failing row decides the premise not yet reproduced.
+    - 193 (12-05 10:32Z and 10:40Z; the first form WITHDRAWN). packages reported, at 10:32Z, a site-packages "security
+      finding" (reproduced on main 932c3053 in real Pyodide, its account): an approved cell, its bridge refusal not
+      lifted, writes a module into site-packages, and the module imported returns a live `JsProxy`. The coordinator
+      ruled a split: part 1 alone first, as a fast `@security` PR beside #2270. At 10:40Z packages corrected itself:
+      this is a DECIDED NON-CLAIM (`docs/plan/repl/PYODIDE_LOCKDOWN.md`, lines 149 to 159; Shane 2026-10-28: NOT
+      widened, the refusal claims the import routes only). The coordinator checked the text and WITHDREW the split; it
+      does not stand. The replacement ruling: (a) the original order, parts 1 to 3 after #2270, then `modeOf`; the
+      one-PR exception withdrawn. (b) The claimed read-only set is `/shared` and `/shared/packages`, pinned against
+      rename and delete (`EROFS` preferred); `/lib/python3.14` and the zip MAY be marked if by the same mechanism, but
+      with no gate claim and no gate row. (c) The local branch's commit d2cd650c keeps its row 1 and drops row 2. (d)
+      Four dialect rows (`Path.write_text`, `shutil.copy`, `os.rename`, `os.remove`, each asks) ride in the parts 1 to 3
+      PR; one running unasked means STOP, a claimed route. Three new measured members of the decided family (the
+      packages lane's account, main 932c3053): `/lib/python3.14` is writable; `python314.zip` is mode 0666; a `sys.path`
+      entry with `..` beats the gate's string-prefix compare. Told to Shane. Carried out on the lane's local branch (its
+      account): row 2 dropped, and the four dialect rows all ask.
+    - 194 (Shane, in the coordinator's session, 12-05 10:35Z). CONFIRMED, first RELAYED through async's session: Pyodide
+      may be patched through the fork if it blocks the asyncio probe ("Yes I did allow this"). The process rule stands:
+      the patch and the pin bump come to the coordinator as a plan first; no fork commit or pin bump before. A second
+      async session is HELD: "I think we already have a lot of sessions right now already, maybe we wait for some of the
+      one-off sessions to finish first before creating more." The coordinator's brief for async-2 is kept; it is
+      reopened when a one-off session finishes (move-run-2, ml-fs and templates; packages after `/shared/packages/`). No
+      more sessions are proposed until then, a third reviewer included, unless reviews become the queue. async keeps its
+      four free items (the asyncio probe, the mode 3 design note, the task list with UI cancel and its notification
+      event, the lease bench harness), beside the retry, the panel follow-up, the docs section, mode 1 on fetch, mode 2,
+      dialect detach and sign-in piece 2. async's list of what is left, with sizes, is its account. Shane told packages
+      to continue at 10:35Z; it continues in ruling 193's order.
+    - 195 (12-05 10:36Z, then after 10:40Z, the coordinator's calls). #2260's run-start red. `tests/run-start.test.mjs`
+      was red on CI at a9f5801b twice and locally (small-fixes' account: 12991 pass, 1 fail, the busy-steer row; all 47
+      privacy rows pass; the file kept its process alive 319 s after its tests). The coordinator read it as the branch,
+      not a flake, and asked for 20 runs of the file alone on main and 20 on the branch through test-slot. The result
+      (small-fixes' account): base 89148baa passed 20 of 20, branch a9f5801b passed 0 of 20. CONFIRMED a defect of the
+      repair. redteam-e3's 28 rows are on the branch (4 todo) with findings F1 to F4: a composer send to a covered tab
+      is never answered; a late `PrivacyRefused` is wrapped as "could not reach the page"; the session command's refusal
+      is replaced by "not reachable"; a task wake is told nothing. RULED: small-fixes repairs F1 to F4 and the run-start
+      defect on #2260 before merge; e3's rows stay on #2260. `tests/run-start.test.mjs` is not edited. The rule to write
+      in the spec, held by a new row: the privacy gates change no ordering on a run's start path, and a busy steer is
+      judged busy before any await the privacy read adds. A new person-facing or model-facing string comes to the
+      coordinator before the push.
+    - 196 (12-05, after 10:40Z, the coordinator's call). The test-slot "abandoned" tickets (flaky-ci's account): since
+      #2246 a current copy of `scripts/test-slot.mjs` records `started` as the UTC read; an old copy without
+      `startedKey` support compares it with its own local read, one hour apart, and marks live waiting tickets
+      abandoned. 25 checkouts carry such a copy. RULED: the writer repair (record `started` as the inherited-zone read
+      again) is flaky-ci's, as its own PR beside #2258 by exception, with rows. Its rows gain one: a current reader over a
+      record the repaired writer wrote under a non-UTC zone keeps the process live. A trace naming the reaper is added if
+      it is a few lines. Review to reviews-1, at the front of its order.
+    - 197 (12-05 10:24Z, the coordinator's calls). files-host: #2268 (the native host renamed and pinned at host
+      v0.12.0) is green at a948b467 (files-host's account); reviews-1 asked a test-only change there
+      (comment 7438966511). Nobody installs host 0.12.0 until #2268 merges. The H14 PR comes after #2268. Queued host
+      requirements, each text to the coordinator first: the host-written marker with the full session id (ruling 189), its
+      text when H6 is in review; the host's export for `/shared/packages/` (ruling 181).
+  - **Standing rules (the coordinator's, 2026-12-01).** No `git stash` in any worktree of Shane's main clone (bench's
+    stash, 17:43Z, was cleaned up on Shane's yes in bench's session). A lane arms merge-when-green only after the
+    review comment is posted, with `--read`. An unpushed branch older than a day is pushed as a backup, with no PR.
+    The bench order: #2234, then the harness, then sampling, then the corpus.
+  - **Shane's confirmations (CONFIRMED by Shane in the coordinator's session).** 11-29: the /files slices 1 to 5 and
+    PR C resume; mount before card ("Sure"), so files-host's order is the docs corrections, host slice 1 (H16a),
+    slice 2 (H17a), slice 3 (H17b and H18), slice 4, slice 5, C1, C2a, C2b. 11-30: hidden-env recovery enters the
+    sweep; the GitHub token shape in attachments stays with ruling 39 PR 3. 12-01: ruling 133's page oracle is a
+    stated limit ("I think this is fine for now tbh"); fetch marks a loopback or private target on the card and the
+    self-approval words gain "your machine and network" (owner packages, after #2219); Holm over the six
+    confirmatory tests ("Sure."); move-run's D1 to D6; D5 is the pilot ("Your pilot is fine": 120 runs, three local
+    models, rev 2's rule); worker notes keep the query and fragment, a stated limit; the native host name
+    `dev.wander.window_ml_host` (19:30Z, "I unblocked janitor-3 all the rest is fine", which also left standing the
+    main-world limit, no release on a remembered inode, and forget-on-both-shown). The sweep's statistics: 19:26Z the
+    stratified exact conditional test by model, power by simulation; 20:07Z n = 60 per model per arm, margin 0.10,
+    direction up; then the failed-run rule; 12-02 08:33Z a disagreement threshold of +/-0.10 (simulated rates 0.0394,
+    0.0116, at most 0.0002; Holm thresholds 0.05/(7-i)). 12-02 08:28Z: async is unpaused to finish the whole async
+    feature. 12-02 08:55Z: a surviving task has no deadline, like tmux, so the 24 h cap is withdrawn.
+  - **RELAYED (said in a lane's session, not confirmed in the coordinator's).** The sampling-params ask; bench's
+    masked-edit rerun; the gallery seek; deepseek flash later; move-run's D1 to D6 (relayed first, confirmed later);
+    the three-arm sweep on the GPU only, no deepseek, harness first; host v0.12.0 ("You can do the next host release
+    yeah", files-host's session); move-run's double-scrollbar repair.
+  - **Clones and the account (Shane, 2026-12-01).** The account was renamed from parawanderer to wanderdev0, on
+    Shane's word: hub#69, host#65, #2226 (`AGENT_START_PAGE` had become a 404; upgrade rows), host#66 (six links, on
+    Shane's yes to push), and #2225, Shane's own. At 17:57Z Shane removed more than twenty clones; unclaimed and
+    left: window-ml-janitor-2-1929; host-janitor-2, -2-45b, -pr49, -pr50 and host-janitor-3; window-ml-canvas,
+    -chatpage, -sh-policy, -ml-names (dirty); "window-ml-calm-s1 ui". Shane: `dist-describer/` can go. e3 found ten
+    stale test-slot worktrees, not its own and untouched (coerce, mountscope, moverun, moverunb, pkgmirror, scrub,
+    sedawk, shdialect, sliceB, tostring), all older than 03caa4de, owners unknown.
+  - **The review setup (Shane, 2026-12-01).** 18:29Z: reviews are general code review, the red team is separate,
+    and faster. 18:31Z: do not disturb the builders; throwaway reviewers took #2218, #2224 and #2222. 18:32Z: Shane
+    started reviews-1 (5a179699) and reviews-2 (f11e77dd), auto-mode review sessions, now the default reviewers; the
+    coordinator still uses a throwaway subagent for a small review. Ruling 98's amendment holds for them: a
+    no-change review survives clean merges of main.
+  - **The queue incident (2026-12-01 and 12-02).** 12-01 19:18Z: three live runs were marked lost. The lane's
+    account: `startTime` forces the locale but not the time zone, and a copy of `scripts/test-slot.mjs` older than
+    2026-11-22 reaps the shared queue. #2246 (flaky-ci) pins TZ, makes a lost run restorable and keys on an env
+    subset; reviews-1 asked changes twice (spawnJob's local `startedKey` unpinned; the stated limit inaccurate),
+    repaired at 03a7a199 (`startedUtcKey` beside a local `startedKey`) and named. 12-02 20:07 to 20:12Z:
+    reviews-1's mutants of `scripts/test-slot.mjs` ran as the shared queue's own script in two loops (12e135c6 and
+    dc23ae67, eight mutants each) and reaped the queue; reviews-2's #2236 tickets went lost or abandoned. reviews-1
+    confirmed it and now submits through an unmutated copy; ruling 161 followed.
+  - **The lanes' work, 2026-12-01 to 12-02 (the lane's account unless verified).** #2249 (small-fixes, ruling 157):
+    opened 20:00Z at 233cb5b6, the spec accepted with three docs edits, e3's rows 30b7bf0c, 7.6 against 10.9 ms per
+    MiB (the lane's account). reviews-1 asked a change: GitHub token matching depends on where the scan starts
+    (`github_pat_` can hold a nested prefix), a read window shows 77 characters of a following `ghp_` raw, and head
+    plus read is not one pass. The repair asked: the union of matches at every prefix position in `scrubAll` and
+    `scrubRange`, the probe as a row, nested tokens in the generator, the read margin and `heldCut` stated under the
+    union rule, spec text for start-independence and a re-measured false-positive price; the spec's GitHub token
+    section is reopened. #2248 (async): the 20 s idle detach was not reset while an evaluate pended (F5);
+    `holdDebugger` and `CDP_EXEC_CAP_MS` 120 s; reviews-1's change (a stale release dropped a hold) repaired with hold
+    tokens per tab, named at 12f4acc5. #2236 (move-run, D1): named at 390bec37, red in the gallery, the new head
+    64242aa0 named and merged. D2's design and texts were accepted (a kernel line on the resume divider; "it was
+    stopped by hand"; "it had no tab and no one came back to it in time"; the slug cut at 40; "let go at once";
+    "Python: kept, no names yet"; the model reads "stopped by the person"). #2233 removed the superseded range scrub
+    and its 15 tests, by Shane's hand. host#67 (269616aa) and host#68 (d63a23fc) were named; v0.12.0 is held by
+    files-host for the morning, and the extension's draft PR pins `tools/host-dist.json`. The tasks view: Shane,
+    08:38Z, asked for a UI for running background processes, a tasks tab in the Session Summary toggled by its link;
+    08:58Z a central page grouped by session, with filter, cancel and cancel all, the in-session overlay the same
+    component; Chat Page built it, #2245, at `#/tasks`, the fifth tab; reviews-2 found `cursorTipOn` ran `mdInline`
+    on a model-written summary, repaired to a text node, which started ruling 160. GitHub Actions was down from
+    18:32Z to about 19:02Z on 12-02. At 19:53Z Shane: "tell the sessions to not spin endlessly tonight until I am
+    back"; sent to thirteen sessions (all but the janitors): finish the step in hand, no polling, a red CI rerun
+    once, nothing that needs Shane's word starts. session-store paused overnight with its archive PR local.
+  - **Provenance templates (2026-12-02 and 12-03).** Shane's idea, 19:12Z on 12-02; the spec was asked at 19:14Z,
+    slice 1 projection only. The decisions, each CONFIRMED by Shane in the coordinator's session; the spec states
+    them and is not restated here (`docs/spec/PROVENANCE_TEMPLATES.md`):
+    - #2247, 19:27Z: a faint always-visible mark; TSX-like; one handle; JSON then tables, never text; a small-model
+      bench; reproduce TSX's behaviour; a short mention, the full text in agent_api_docs. Merged on "Yeah you can
+      merge the proposal for the templates".
+    - 12-03 08:47Z: HTML elements allowed, with tracked fields; one default stylesheet in Settings, overridable and
+      resettable; an `ml.*` function first. Shane's direction: `ml.*` functions are the core primitive and a tool is
+      one call of one; security and policies are the exception, and it is not pushed across every tool now (small
+      models are weak at REPL code). The coordinator's points: the data argument is a handle; origin attaches at the
+      primitive's call; reachable where `ml.sh` and `ml.fs` are.
+    - 08:51Z: a COMPUTED value gets an underline and a tip; code the run ran first; a strict TSX subset. 08:53Z:
+      "library" is the component vocabulary; an expression is a named subset of the read-only dialect. 08:57Z: three
+      classes, VERBATIM < COMPUTED < LITERAL.
+    - 09:00Z: the model may keep templates and libraries in /files without approval; the guarantee rests on the
+      interpreter (FILE_ATTACHMENTS.md's `lib/`).
+    - #2250, from 09:07Z: a direct tool call's output is VERBATIM, anything else COMPUTED; a click goes to the source,
+      scrolled and highlighted. 09:10Z: skills are policy only, and `lib/` does not replace the heap's auto-approval;
+      REPL provenance is tracked and verified by the worker by value. 09:12Z per-field marks; 09:15Z nesting in
+      artifacts; 09:17Z one stylesheet.
+    - #2251: the hotels task (09:22Z); it also repaired the coordinator's fourth-realm contradiction. 09:24Z: the
+      remote photo rule, approved with its exact scope: a VERBATIM string `src` is fetched by the worker through
+      `FETCH_IMAGE_B64` (credentials omitted, a public raster); the same host is covered; another host draws a
+      placeholder and loads on a click; no CSP change; nothing else about fetch is approved. Not yet checked: whether
+      the gate decides the two cases.
+    - #2252: "That's fine" to slice 1 growing to what the hotels task needs.
+    - Shane's framing, 09:27Z to 09:34Z: server-designed UI as in MCP is not wanted; the browser already covers
+      interaction and domain knowledge, and the gap left is reliability (the hotels bench); the guarantee is
+      auditability, not truth; `[text](@tool:<id>:in)` is a valid way for prose to point at where a value was
+      computed. No owner lane and no bench yes yet.
+    - 2026-12-03, Shane: it is for their own work ("a generic renderer for generic computer use tasks for my own
+      work"), not a consumer product. The build order after slice 1: tables (slice 3), Python results (slice 10),
+      then COMPUTED (slice 6). A `Value` component that draws a sub-value its default way is PROPOSED, for Shane to
+      confirm. The spec's Slices section carries the order (`docs/spec/PROVENANCE_TEMPLATES.md`).
+  - **The coordinator's errors (2026-11-29 to 12-02).** It told files-host to create the `@host-compat` label, which
+    already existed; the label's mention in AGENTS.md is owed. Its finding 1 on #2238 was wrong. It ruled once on a
+    wrong premise about `gh` in the browser (12-02 10:31Z). One dedupe slip. A fourth-realm contradiction in the
+    templates spec, repaired in #2251.
+  - **Merged, verified with `gh` (2026-12-03):** #2204 (371a87b0), #2205 (ef50bff5), #2206 (28088cd3), #2207
+    (05a8a408), #2208 (339257aa), #2209 (25a93b64, by Shane's hand), #2210 (712ba342), #2211 (6a46d85e), #2212
+    (de7f4249), #2213 (f750ae30), #2214 (0552b46a), #2215 (e27f0cbf), #2216 (5d7c38d8), #2217 (8fbc5964), #2218
+    (d61691c0), #2219 (42451899), #2220 (30129950, the README's ecosystem figures), #2221 (1c0bfb4e), #2222
+    (56ee1eca), #2223 (cfa17f55, unreviewed), #2224 (86526c17), #2225 (c43e391b), #2226 (632a6964), #2227
+    (5b16c214), #2228 (64d64275), #2229 (b6c70830), #2230 (c6f395be), #2231 (40c343a2), #2232 (f54facb5), #2233
+    (232a8e57), #2234 (317d8b96), #2235 (1b501c52), #2236 (6d66b2ab), #2237 (4804d2ac), #2238 (72b7db84), #2239
+    (087fe22a), #2240 (a42a4ce5), #2241 (6a2ec1a1), #2242 (36acc2cf), #2243 (e1821e84), #2244 (a563365e), #2245
+    (8726ded0), #2247 (786272ce), #2250 (f78f2197), #2251 (6ec3289f), #2252 (312426c1); window-ml-host#62
+    (4e900a9d), #63 (193ff160), #65 (2aa3ae7b), #66 (b177ed6f), #67 (20457935), #68 (22707807); window-ml-hub#69
+    (b394d03d). Open: #2246 at 5bdf38d4 and #2248 at f8df7c36, each a clean merge of main past its named head
+    (03a7a199, 12f4acc5); #2249 at 233cb5b6; host#64 is an issue.
+  - **Owed and waiting (2026-12-03).**
+    - reviews-1's verdict on #2249's repair (small-fixes); then the tooltip sweep PR (ruling 160); then the detail
+      kind (ruling 134); then the design for an unmarked fake (a person sees RDCT with no pill).
+    - #2248's merge (async), then the exec-lease PR with the rows not asked in #2248, and the lease benches.
+    - #2246's merge (flaky-ci), then PY_CANCEL, then the seeded generator; two em-dashes in the skill's limit
+      paragraph.
+    - move-run's next PR (bring-scroll or D2) with two notes: the label assertion, and a stale comment at spec line
+      1056.
+    - An owner lane for provenance slice 1 (Shane's call); bench's yes, in its running session.
+    - v0.12.0 and the extension's pin (files-host).
+    - packages' fetch PR: the loopback mark, the main-world unfaked-door limit, the private-target limit in
+      SITE_ACCESS.md.
+    - session-store's archive PR (`feat/archive-folder`, local).
+    - The `@host-compat` mention in AGENTS.md; the scrub-range spec rows; e3's WMLHOST_REQUIRE_SANDBOX host PR.
+    - Chat Page's "undefined" kind (`src/chat/task-rows.ts`, line 52); async's "(undefined)" gloss.
+    - The stale worktrees and the unclaimed clones; the clone inventory rebuilt; the queue file refreshed; the list
+      of files worth refactoring, for Shane; the janitors' queues.
+  - **Privacy mode (2026-12-03; owner small-fixes; spec [`PRIVACY_MODE.md`](../../spec/PRIVACY_MODE.md)).** Shane asked
+    small-fixes for a switch, off / this tab / all tabs, that keeps every run off the person's pages; the coordinator
+    gave the lane the work. CONFIRMED by Shane in the coordinator's session (16:36Z, "Your other rulings are fine", in
+    the coordinator's reading, told to Shane): a covered call is refused at once with the fixed text (no URL, title or
+    tab id); "all tabs" also blocks rendered fetch, credentialed fetch and Sheets; the switch lasts until it is turned
+    off; "this tab" follows the tab; a tab opened from a covered tab is covered; a covered page gets the
+    unapproved-origin refusal (gate 9), never the fixed text. REJECTED by Shane: a "this tab" entry becoming "all tabs"
+    at a browser restart ("Randomly changing this to all tabs would be irritating as a user"). The replacement, a match
+    of the restored tab by a salted hash of its URL, was measured by small-fixes (the lane's account: no Chrome API ties
+    a restored tab to its old id, and no tab id recurred across 14 restarts) and CONFIRMED as measured by Shane at
+    18:44Z ("Your ruling is fine"), with its two costs. The rule is six points in the spec's "Lifetime" section as #2260
+    writes it; on main the point still reads PROPOSED until #2260 merges. Merged: #2254, the spec, and #2255, the
+    confirmations. Open: #2260, the state and gates 1 to 9 with no control; the red-team pass is assigned to redteam-e3,
+    rows as its own commits on the branch. The build order (the coordinator's, in the spec): no control or badge ships
+    until all nine gates and the two unclassified paths are closed; the AGENTS.md invariant and the
+    `docs/dev/site-access.md` line land with step 2, in #2260. A named limit (in #2260's spec): a script already running
+    in a user-scripts world is not stopped when its tab is covered, and can act on the page until it ends; it is served
+    nothing, its stream is dropped and its result replaced by the fixed text. Noted to Shane, recommendation: accept; no
+    answer recorded. On 12-05 #2260 turned up a fail-open race (the lane's account, corrected by ruling 182). #2260's
+    state is in the open list below. The marker now fails closed (ruling 165).
+  - **A run after a browser restart (CONFIRMED by Shane in the coordinator's session, 2026-12-03 18:47Z).** A run
+    snapshot from an earlier browser session is never bound to a tab; the session shows as interrupted; the person
+    resumes it from the Chat Page (no tab) or brings it to a tab. URL matching for runs is REJECTED ("I think your
+    recommendation is better"). small-fixes' probe (its account, a fake model): 0 of 6 restarts resumed the run (clean
+    and crash, one and two tabs on the URL); the snapshot is kept and hydrated under the dead tab id, and nothing
+    resumes it but strict tab id equality; the session row vanishes from the Chat Page after a restart, cause not yet
+    read, so today a run live at a restart is lost to the person. Not measured: the 5 minute expiry, a real installed
+    extension. Owner move-run, queued after D2: it reads why the row vanishes first, and an amendment to
+    [`TABLESS_RUN.md`](../../spec/TABLESS_RUN.md) comes to the coordinator before any build. The amendment was accepted
+    on 12-05 (ruling 164), with the marker failing closed (ruling 165) and the cut call's synthetic result (ruling 168).
+    Not built: move-run's PR A, then PR B, after #2262 merges.
+  - **`merge-when-green --wait` can hang (2026-12-03).** async's first watcher on #2248 went silent after "running
+    main's copy" while the PR was green; a second arm merged it in minutes (async's account). Cause unknown; it may
+    have been armed during the GitHub Actions outage. Sent to flaky-ci as a finding (the cause, a reproducing row, a
+    line per poll), queued after PY_CANCEL (#2258) and the seeded generator. A PR touching
+    `scripts/merge-when-green.mjs` is merged by Shane by hand.
+  - **The Secrets section's arm texts (2026-12-03).** The search and pointer texts for the Secrets section of
+    agent_api_docs existed nowhere when bench needed them; small-fixes rewrote them and the coordinator accepted them
+    with two edits (the spelling list removed from the REDACTED:NAME bullet; the star sentence becomes "A run of * is
+    part of a hidden value too."). The section stays behind the bench-only define `__SECRETS_DOCS__`; the default
+    build is unchanged. The three-arm sweep's harness (`none`, `search`, `pointer`; GPU only, no deepseek) is #2259,
+    MERGED 2026-12-05 (453dd385), carrying the texts byte for byte; the sweep has begun (below). Shipping the section
+    on main is a later small-fixes PR after the sweep's result. bench's finding (its account): a stream cut mid-turn
+    is not retried by the worker and ends the run with `network error`. The sweep classes that bare `network error` as
+    transport, a change to the 2026-12-01 classification rule: noted to Shane, recommendation: accept; not confirmed.
+    The cut stream itself is retried under ruling 166 (CONFIRMED by Shane, 12-05), not yet built.
+  - **Exec mode 1 (2026-12-03 19:14Z, the coordinator's rulings to async).** RELAYED: async resumed it on Shane's word
+    in its own session. Rulings: an unconfirmed task-tool cancel settles ORPHANED, not cancelled; a delayed release of
+    the debugger must not detach a new turn's attachment (a guard and a failing-first row before the PR); Stop on an
+    attached exec cancels the exec, never a task (a doc sentence and a row); the PROMPT_BUDGET estimates are accepted.
+    The lane's account: the tail line ends "await the task for its output"; the spec and doc say the tail is fed only
+    while streaming. State: branch `feat/exec-mode1`, at 459e6361 with redteam-e3's rows (the seven boundary rows, the
+    lifetimes row, the settle row) as commits on it; no PR yet. The token measurement and the panel wait on Shane's yes
+    in async's own session. On 12-05 (the lane's account) both ran on that yes; the PR is #2263 (the open list below);
+    the panel's result is ruling 170.
+  - **Merged, verified with `gh` (2026-12-05):** #2246 (6353f11d), the test queue's clock, lost runs and environment
+    key; #2248 (a6005a17), a CDP-routed exec holds the debugger; #2249 (dc47606b), one scan of the raw text for every
+    secret shape (ruling 157); #2254 (90f60e8a), the privacy mode spec; #2255 (54a0b071), its rulings confirmed;
+    #2256 (89148baa), the tooltip sweep (rulings 160 and 163); #2257 (89b64dab), the HUD bring list.
+  - **Merged, verified with `gh` (2026-12-05, later):** #2259 (453dd385b0039e90b0da37fa37aada6127b9a137), the secrets
+    sweep's harness and the two arm texts; #2261 (cb15782edd07c5771ed0faa0156a6bb4093ffd9b), this plan's ruling 163;
+    #2266 (484db120104850252970b78e66c795492a9443df), this plan's rulings 164 to 177; #2267
+    (776f9c2691cb996c639863e3f8bd6ffddce18b19), the canvas as a Dock panel and this plan's rulings 178 and 179; #2269
+    (932c3053a0c08017eb0ed743d983fab8f86ba5ce), `/shared/packages/` in the spec and this plan's rulings 180 to 182; #2263
+    (cb63d75b0318d556ce97c8b54019bfb343cf22ca), exec mode 1, named by reviews-2 (comment 7438974042).
+  - **Open (2026-12-05, after 10:40Z; states and heads `gh`-verified; where each stands is the coordinator's record).**
+    - #2258 (flaky-ci, `@python`): a killed cancel names why the interrupt did not end the cell; head
+      5f8cd41d3f124cfd755b391b0daa9b7fa5e5b454 (one commit over 38abeb08, two test files and `docs/dev/async-calls.md`,
+      then a merge of main). The docs named by the coordinator (comment 7436359403); the code with reviews-1, whose
+      account is that it merges clean.
+    - #2260 (small-fixes, `@agent,@ui,@security`): privacy mode's state and gates 1 to 9, no control; head
+      b85dd2bc04498c9c99ca695be65f75b0639765c8, with redteam-e3's 28 rows (4 todo). F1 to F4 and the run-start defect
+      are repaired on it before merge (ruling 195); the coordinator names the final head.
+    - #2262 (move-run, D2, `@agent,@python,@ui,@chat-page,@hub-compat`): head 492f4ae9caaf4c0f1e112e3951391181eed4182f
+      (fe005c2c test-only, then a merge of main). The coordinator's naming carries; with reviews-1, whose account is
+      that it merges clean.
+    - #2264 (session-store, `@core,@mobile,@docs,@security`): an archived session keeps its folder record; head
+      081e383b78b24e555dadc0a1e4482ebaa4816402 (e4's rows). The repair of the two findings to ruling 189's final rule
+      comes next, then reviews-2 and e4's re-run.
+    - #2265 (Chat Page, `@ui,@chat-page`): the resume dialog; head aea03fac1a260a3711dbfb50d5a1d51fc6ea83dc; red on the
+      e2e flakes; waits on the morph repair (ruling 184).
+    - #2268 (files-host, `@ui,@api,@security`): the native host is `dev.wander.window_ml_host`, pinned at window-ml-host
+      v0.12.0; head a948b4674ce643e110aa652f5e71251a1cfb758f; the text named by the coordinator
+      (comment 7436188894). reviews-1 asked a change (comment 7438966511): the upgrade attention row asserts before a
+      session is indexed, so a mutant passes; a test-only repair, back to reviews-1.
+      window-ml-host#69 (0.12.0) is merged (87b61654), and #2268 pins its release; nobody installs host 0.12.0 until
+      #2268 merges.
+    - #2270 (packages, the fetch lane, `@ui,@docs,@api,@security`): head 7b13aeb71ba784cf555764323732c15d4790d532; docs
+      and person-facing words named; code with reviews-2 (ruling 190).
+    - #2271 (ml-fs PR 1, the paths, `@core,@docs,@api,@security`): head fcd99751e13ddb6dd9c2c18cb4b43c5596fd3e82; the
+      spec and the `MlFs` JSDoc named by the coordinator (comment 7436619032); code with reviews-2, after #2263 and
+      #2270 (ruling 188).
+    - #2272 (Chat Page, `@ui,@chat-page`): the chat-code-morph flake repair; head
+      47832a2861840b25f22c99ee971750156b254424. It adds one optional display-only count, `LiveToolCall.fragments`, counted
+      where the stream is read; the wider scope accepted and the JSDoc named by the coordinator (comment 7438975762);
+      code with reviews-1, first in its order.
+  - **async's queue (RELAYED: Shane put three items into async's session on 2026-12-05; not confirmed in the
+    coordinator's session).** The order, accepted by the coordinator: #2263; the cut-stream measurement (done, ruling
+    167); the cut-stream retry (rulings 166, 167); the panel follow-up (ruling 170); an agent_api_docs "Detached calls"
+    section (its text to the coordinator first, its cost stated, and it may absorb ruling 169); a probe of Python
+    asyncio across cells (a measurement only; the design goes to Shane; a Pyodide patch through the fork is allowed,
+    ruling 194); detach for read-only dialect scripts (its spec to the coordinator, adversarial rows, a red-team pass
+    assigned at the PR). The four items a second session could take stay in async's queue while async-2 is held (ruling
+    194).
+  - **The secrets-arms sweep has begun (2026-12-05 09:23Z, the lane's account).** The first sitting is
+    qwen3.8-flash-next:vision, in a detached worktree at 453dd385 (#2259's merge). bench first ran it in the test-slot
+    queue as a batch job, which held the single batch slot for about 30 minutes against other lanes; it cancelled its
+    own ticket, stopped its own orphaned runner by its pid, and restarted the sweep directly (the bench skill says a
+    sweep gates each cell on memory, not in the queue). Two qwen sittings at the same commit and digest; an interrupted
+    run is not an attempt. The qwen sitting is done, 360 of 360 ok (run counts only, bench's account). Then gemma4:31b,
+    then dsv4-flash:q4kxl alone, with bench telling the mlbox session before and after. Nothing is owed until results
+    arrive.
+  - **Open with Shane (2026-12-05).** Ruling 167's scope call (a page's own `onToken` stream is not retried): no
+    objection yet. Ruling 173's design: surfaced. The Anthropic key is out of credit (the panel skipped
+    claude-opus-5-5). The privacy mode named limit (a running user-scripts script is not stopped): no answer recorded.
+    No answer needed now: a patch as a flagged shadow copy (ruling 181); whether folders of 6 000 files are common.
+    Surfaced: templates' gap A (ruling 187); the main-world stated limit of the fetch lane (ruling 190); the D5 pilot
+    runs only on Shane's yes in move-run-2's session (ruling 191).
+- **The canvas session's fork merges (`[window-ml canvas]`, on Shane's word, 2026-10-24).** wanderdev0/cpython#10
   (59d015a5): `risky_regex` tells an exact count like `{3}` from a choice inside a repeated group, and refuses `{0,1}` like
   `?`, window-ml's `riskyRegex` change ported. cpython#11 (1e35340b): the read-only Python dialect's regex check also walks
   `re`'s parse tree (`risky_parse`, either check refuses); closes the `{,n}`, verbose-via-flags-int and conditional-group

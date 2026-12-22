@@ -5,8 +5,10 @@
 // crosses back. An answer is rebuilt from own data properties into fresh plain objects, so nothing the member returned
 // (a function, a proxy, a class instance, a getter) reaches the client: only its data does.
 
-import type { MlWireAnswer, MlWireErrorCode, MlWirePointer, MlWireRequest, WireRealm } from "../contract";
+import type { AskSite, MlWireAnswer, MlWireErrorCode, MlWirePointer, MlWireRequest, WireRealm } from "../contract";
+import { askSiteOf } from "../ask-site";
 import { STEP_BUDGET } from "../readonly-exec/limits";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 /** A per-call decision on a gated member: run it, refuse it, or ask the person and wait for `decided`. */
 export type WireGateDecision = { allow: true } | { deny: string } | { ask: string; decided: Promise<boolean> };
@@ -14,6 +16,9 @@ export type WireGateDecision = { allow: true } | { deny: string } | { ask: strin
 /** One member a client may call: its function over the copied arguments, and, for a gated member, the gate. */
 export interface WireMember {
     run: (...args: unknown[]) => unknown;
+    /** `run` for a call that came with the site it was made at (display only, `AskSite`): a member that can raise an ask
+     *  puts it on the ask. The site is checked here, and a call with none (or a bad one) uses `run`. */
+    at?: (site: AskSite, ...args: unknown[]) => unknown;
     gate?: (args: readonly unknown[]) => Promise<WireGateDecision>;
 }
 
@@ -111,9 +116,7 @@ export function toWire(v: unknown, depth = 0, seen: Set<object> = new Set(), wra
     const tag = Object.prototype.toString.call(v);
     if (tag === "[object ArrayBuffer]" || ArrayBuffer.isView(v)) {
         const bytes = ArrayBuffer.isView(v) ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : new Uint8Array(v as ArrayBuffer);
-        let bin = "";
-        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-        return { $bytes: btoa(bin) };
+        return { $bytes: bytesToB64(bytes) };
     }
     seen.add(v);
     try {
@@ -176,19 +179,20 @@ async function fail(seq: number, code: MlWireErrorCode, message: string, scrub: 
     return { seq, error: { code, message: await scrub(message), ...(task !== undefined ? { task } : {}) } };
 }
 
-/** Run a member and turn its result, or its throw, into the answer. */
-async function answerOf(seq: number, name: string, member: WireMember, args: unknown[], scrub: (s: string) => Promise<string>): Promise<MlWireAnswer> {
+/** Run a member and turn its result, or its throw, into the answer: its value or pointer through `fake` (ruling 133),
+ *  whose throw fails the call, so nothing it could not mask crosses. */
+async function answerOf(seq: number, name: string, member: WireMember, args: unknown[], scrub: (s: string) => Promise<string>, fake: WireServeContext["fake"], site?: AskSite): Promise<MlWireAnswer> {
     let result: unknown;
     try {
-        result = await member.run(...args);
+        result = await (site && member.at ? member.at(site, ...args) : member.run(...args));
     } catch (e) {
         if (e instanceof WireError) return fail(seq, e.code, e.message, scrub, e.task);
         return fail(seq, "Failed", `ml.${name}: ${(e as Error)?.message || String(e)}`, scrub);
     }
     const p = result && typeof result === "object" ? (result as { [POINTER]?: MlWirePointer })[POINTER] : undefined;
-    if (p) return { seq, pointer: { ...p } };
     try {
-        return { seq, value: toWire(result) };
+        if (p) return { seq, pointer: fake ? fake({ ...p }) as MlWirePointer : { ...p } };
+        return { seq, value: fake ? fake(toWire(result)) : toWire(result) };
     } catch (e) {
         return fail(seq, (e as WireError).code ?? "Failed", `ml.${name}: ${(e as Error).message}`, scrub);
     }
@@ -234,6 +238,10 @@ export interface WireServeContext {
     argsMeter?: WireArgsMeter;
     /** Scrub an error's text before it crosses (sw-scrub.ts `forPage` in the worker). */
     scrub: (text: string) => Promise<string>;
+    /** Every answer's value or pointer, in wire form, with each registered value replaced by the session's fake
+     *  (ruling 133; secret-fake.ts `fakeValue`), the first answer and the one after an `ask` alike. A throw fails the
+     *  call with its message. Absent: the answer crosses as the member gave it. */
+    fake?: (v: unknown) => unknown;
     /** Told the member of each call that names one the client has, for the cell's recorded facts (CELL_FACTS.md). It
      *  only counts: nothing it does changes the answer. */
     onCall?: (name: string) => void;
@@ -279,10 +287,11 @@ export async function serveWireCall(req: Partial<MlWireRequest> | null | undefin
     }
     ctx.onCall?.(name);
     const member = ctx.members[name];
-    if (!member.gate) return answerOf(seq, name, member, args, ctx.scrub);
+    const site = askSiteOf(req.site);
+    if (!member.gate) return answerOf(seq, name, member, args, ctx.scrub, ctx.fake, site);
     let decision: WireGateDecision;
     try { decision = await member.gate(args); } catch (e) { return fail(seq, "Denied", `ml.${name}: ${(e as Error)?.message || String(e)}`, ctx.scrub); }
-    if ("allow" in decision) return answerOf(seq, name, member, args, ctx.scrub);
+    if ("allow" in decision) return answerOf(seq, name, member, args, ctx.scrub, ctx.fake, site);
     if ("deny" in decision) return fail(seq, "Denied", `ml.${name}: ${decision.deny}`, ctx.scrub);
     // The call waits on the person; the client suspends on it, and the answer follows when they decide. A card unanswered
     // past the cap fails the call, and an approval that lands after the client closed (the cell ended, the worker
@@ -292,7 +301,7 @@ export async function serveWireCall(req: Partial<MlWireRequest> | null | undefin
     void Promise.race([decision.decided, timedOut]).then(
         (ok) => ok === "timeout" ? fail(seq, "Denied", `ml.${name}: the card went unanswered`, ctx.scrub)
             : !ctx.isOpen() ? null
-            : ok ? answerOf(seq, name, member, args, ctx.scrub) : fail(seq, "Denied", `ml.${name}: the person declined`, ctx.scrub),
+            : ok ? answerOf(seq, name, member, args, ctx.scrub, ctx.fake, site) : fail(seq, "Denied", `ml.${name}: the person declined`, ctx.scrub),
         (e) => fail(seq, "Denied", `ml.${name}: ${(e as Error)?.message || String(e)}`, ctx.scrub),
     ).then((a) => { clearTimeout(timer); if (a && ctx.isOpen()) ctx.later(a); });
     return { seq, ask: { card: decision.ask } };
@@ -303,6 +312,10 @@ export async function serveWireCall(req: Partial<MlWireRequest> | null | undefin
  *  becomes a wire client, and that kind arrives with every fact (tab, frame 0, document, world) REQUIRED, since a client
  *  opened without one would match any document on the tab. */
 export type WireFrom = { kind: "offscreen" };
+
+/** A call from a detached task's code: the task the worker marked its client with ({@link markWireTask}), and when the
+ *  call reached the worker (epoch ms, the worker's clock). */
+export type CallTask = { id: string; arrivedAt: number };
 
 /** One open client: who may speak for it, the run it is for, its realm, and the page its `config()` describes. */
 export interface WireClient {
@@ -322,9 +335,29 @@ export interface WireClient {
     /** A page-started cell's tables, read by the page before it ran and checked by the worker (sw-ml-table.ts), by
      *  `hoistKey`. Absent for a run's cell, which reads at call time. */
     tables?: ReadonlyMap<string, import("../python/table-answer").HoistedAnswer>;
+    /** When the code's realm kills it, and its whole limit: a nested ask from it ends before then (sw-asks.ts). Absent:
+     *  nothing kills it on a clock the worker knows. */
+    deadline?: { at: number; limitMs: number };
+    /** Whether {@link anchorDeadline} has moved `deadline` to the cell's start: it moves once. */
+    anchored?: boolean;
+    /** The detached task its code now runs as, set by the worker at the detach ({@link markWireTask}) and never by a
+     *  message: a nested ask from a marked client is that task's ask (sw-asks.ts `AskRequest.task`), not its step's. The
+     *  client is one cell's and closes when the cell returns, so the mark ends with it. */
+    task?: string;
 }
 
 const clients = new Map<string, WireClient>();   // state: plumbing — one in-flight cell each
+
+/**
+ * The key a client's fakes are derived under: its run's session, or `page:<handle>` for a client with no run, a
+ * namespace no session hash takes, so a page's fakes are its own (ruling 133, "The fake").
+ * @param client the client
+ * @param handle its handle
+ * @returns the key
+ */
+export function fakeKeyOf(client: Pick<WireClient, "run">, handle: string): string {
+    return client.run ?? `page:${handle}`;
+}
 
 /** The open client a handle names, or undefined: unknown, or closed when its code finished. */
 export const wireClient = (handle: string): WireClient | undefined => clients.get(handle);
@@ -336,11 +369,44 @@ export const wireClient = (handle: string): WireClient | undefined => clients.ge
  *   starts with a whole {@link STEP_BUDGET}.
  * @returns the handle, and `close` to call when the code has finished: later calls on the handle are refused
  */
-export function openWireClient(c: { from: WireFrom; run: string | null; realm: WireRealm; tabUrl?: () => string; step?: WireClient["step"]; tables?: WireClient["tables"] }): { handle: string; close: () => void; calls: () => { member: string; calls: number }[] } {
+export function openWireClient(c: { from: WireFrom; run: string | null; realm: WireRealm; tabUrl?: () => string; step?: WireClient["step"]; tables?: WireClient["tables"]; deadline?: WireClient["deadline"] }): { handle: string; close: () => void; calls: () => { member: string; calls: number }[] } {
     const handle = `mlw-${crypto.randomUUID()}`;
     const calls = new Map<string, number>();
-    clients.set(handle, { from: c.from, run: c.run, realm: c.realm, tabUrl: c.tabUrl ?? (() => ""), ...(c.run && c.step ? { step: { seq: c.step.seq, local: { ...c.step.local } } } : {}), budget: { left: STEP_BUDGET }, calls, ...(!c.run && c.tables ? { tables: c.tables } : {}) });
+    clients.set(handle, { from: c.from, run: c.run, realm: c.realm, tabUrl: c.tabUrl ?? (() => ""), ...(c.run && c.step ? { step: { seq: c.step.seq, local: { ...c.step.local } } } : {}), budget: { left: STEP_BUDGET }, calls, ...(!c.run && c.tables ? { tables: c.tables } : {}), ...(c.deadline ? { deadline: { ...c.deadline } } : {}) });
     return { handle, close: () => { clients.delete(handle); }, calls: () => [...calls].map(([member, n]) => ({ member, calls: n })) };
+}
+
+/**
+ * Mark an open client as the code of a detached task: its later nested asks are that task's. Called only by the worker's
+ * own detach (a leased cell becoming a task), never for anything a message says; a client is marked once.
+ * @param handle the client the detached cell's calls carry
+ * @param task the task's id, as `detachTask` made it
+ * @returns whether it was marked: false for an unknown or closed handle, or one already marked
+ */
+export function markWireTask(handle: string, task: string): boolean {
+    const c = clients.get(handle);
+    if (!c || c.task !== undefined) return false;
+    c.task = task;
+    return true;
+}
+
+/**
+ * Move an open client's ask deadline from its open to its code's start, once. The worker counts a cell's deadline from
+ * when it opens the client, before the sandbox boots, so until the start is known an ask ends early (by up to the start
+ * bound) but never late. The offscreen document stamps the start before it sets the kill timer, on the same machine's
+ * clock; the deadline becomes the earlier of that stamp and now, plus the limit, so it never passes the kill.
+ * @param handle the client the document named
+ * @param startedAt the document's stamp of the cell's start, in ms
+ * @param now the worker's clock at receipt
+ * @returns whether the deadline moved: false for an unknown or closed handle, a client with no deadline, a second start,
+ *   or a stamp that is not a finite number
+ */
+export function anchorDeadline(handle: string, startedAt: unknown, now = Date.now()): boolean {
+    const c = clients.get(handle);
+    if (!c?.deadline || c.anchored || typeof startedAt !== "number" || !Number.isFinite(startedAt)) return false;
+    c.anchored = true;
+    c.deadline = { at: Math.min(startedAt, now) + c.deadline.limitMs, limitMs: c.deadline.limitMs };
+    return true;
 }
 
 /**

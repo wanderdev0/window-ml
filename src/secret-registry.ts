@@ -1,6 +1,6 @@
 // secret-registry.ts — the values the person registered as secret (a name and a value each) and the pure matching over them: the forms a value is written in, the scrub of a text, of bytes and of a read range, and how much of a cut text's end to hold back.
 
-import type { SecretSub } from "./secret-scrub";
+import { foldCase, githubTokenSpans, GITHUB_TOKEN_FRONT, GITHUB_TOKEN_MAX, GITHUB_TOKEN_PUT, SHOWN_MARKERS, type SecretSub } from "./secret-scrub";
 
 /** One registered secret: the NAME written into model-facing text in its place, and the value that is never shown. */
 export interface RegistryEntry { name: string; value: string }
@@ -17,6 +17,22 @@ export const REGISTRY_MIN_VALUE = 8;
 /** The most characters a value may have: the margins and the base64 forms grow with it. */
 export const REGISTRY_MAX_VALUE = 512;
 
+/** The longest form {@link valueForms} builds from a value {@link entryRefusal} admits ({@link REGISTRY_MAX_VALUE} code
+ *  points): its percent-encoding, twelve characters for each code point four UTF-8 bytes long. The floor of a clip's
+ *  window ({@link scrubClip}), so the window does not depend on what is registered. */
+export const REGISTRY_FORM_MAX = 12 * REGISTRY_MAX_VALUE;
+
+/**
+ * W for a clip: one less than the floor or, when longer, the longest thing any matcher matches now ({@link margin}: a
+ * config field, or a stored entry over the cap, which {@link registrySubs} does not recheck).
+ * @param subs the registered forms
+ * @param secrets the config fields' forms
+ * @returns W
+ */
+function clipW(subs: readonly RegistrySub[], secrets: readonly SecretSub[]): number {
+    return Math.max(REGISTRY_FORM_MAX, margin(subs, secrets)) - 1;
+}
+
 /** What a name looks like: it is written into model-facing text, so it is held to a plain slug. */
 export const REGISTRY_NAME = /^[A-Z0-9_]{1,40}$/;
 
@@ -28,6 +44,22 @@ const MARKER = /\[REDACTED:[A-Z0-9_]{1,40}\]/y;
 
 /** The marker's opening, for the byte scan. */
 const MARKER_OPEN = "[REDACTED:";
+
+/**
+ * Where to cut a text already masked so it keeps at most `n` characters and no `[REDACTED:<NAME>]` marker is cut
+ * inside: `n`, or the start of the marker that straddles it (which is dropped whole).
+ * @param text the masked text
+ * @param n the most characters kept
+ * @returns the cut, at most `n`; the text's length when it already fits
+ */
+export function markerCut(text: string, n: number): number {
+    if (text.length <= n) return text.length;
+    const open = text.lastIndexOf(MARKER_OPEN, n - 1);
+    if (open < 0) return n;
+    MARKER.lastIndex = open;
+    const m = MARKER.exec(text);
+    return m && open + m[0].length > n ? open : n;
+}
 
 /**
  * Why an entry may not be added, or null when it may. An entry with the SAME NAME replaces the old one, so it is never
@@ -75,7 +107,8 @@ function base64Forms(value: string): string[] {
 
 /**
  * Every form a value is matched in: as written, JSON-escaped (with and without `\/`), percent-encoded, base64 (both
- * alphabets, three alignments) and shell-escaped (single-quoted and backslash style).
+ * alphabets, three alignments), shell-escaped (single-quoted and backslash style) and, for a value holding a double
+ * quote, with each double quote doubled.
  * @param value the secret
  * @returns the distinct forms, the value itself first
  */
@@ -83,6 +116,8 @@ export function valueForms(value: string): string[] {
     const json = JSON.stringify(value).slice(1, -1);
     const forms = [value, json, json.replace(/\//g, "\\/"), encodeURIComponent(value), ...base64Forms(value)];
     forms.push(value.replace(/'/g, "'\\''"), value.replace(/[^A-Za-z0-9_./:@%+,=-]/gu, "\\$&"));
+    // Last, so every earlier form keeps its place: a fake is derived from a form's index (secret-fake.ts `namedForms`).
+    if (value.includes('"')) forms.push(value.replace(/"/g, '""'));
     return [...new Set(forms)].filter((f) => f.length > 0);
 }
 
@@ -154,28 +189,235 @@ export function findSpans(text: string, subs: readonly RegistrySub[]): (SpanHit 
  *  length of what was cut, which differs with the form matched. */
 export type RedactionCut = [start: number, name: string];
 
+/** One hit of any shape on the RAW text: where, its marker, the registered name ("" for a token or a config field), and
+ *  its rank when two hits cover the same span (0 a GitHub token, 1 a config field, 2 a registered form: the order the
+ *  scrub once ran them in, so an equal span reads as it always did). */
+interface ShapeHit { start: number; end: number; put: string; name: string; rank: number; loose?: true }
+
+/** A marker an earlier scrub wrote, as a hit must not start inside one: a registry marker, bare or named, and each fixed put. */
+const WRITTEN = new RegExp([/\[REDACTED(?::[A-Z0-9_]{1,40})?\]/.source, ...SHOWN_MARKERS.filter((m) => m !== "[REDACTED").map((m) => m.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))].join("|"), "g");
+
 /**
- * A text with every registered form replaced by its marker.
+ * Every hit of every shape in a text, found on the text as given (never on another shape's output), overlapping hits
+ * included: each GitHub token by its shape, each config field's form, each registered form at every place it occurs. A
+ * hit that starts inside a marker already written is not one, so a second scrub adds nothing.
+ * @param text the raw text
+ * @param secrets the config fields' forms (`secretsOf`), or none
+ * @param subs the registered forms (`registrySubs`)
+ * @param tokens whether to match the GitHub token's shape
+ * @returns the hits, unordered: the token's and the config's (`other`), and the registered forms' (`registered`), apart
+ *  so one scan serves both the model's text and the person's key ({@link scrubBoth})
+ */
+function hitsApart(text: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens: boolean, loose = false): { other: ShapeHit[]; registered: ShapeHit[] } {
+    const written: [number, number][] = [...text.matchAll(WRITTEN)].map((m) => [m.index, m.index + m[0].length]);
+    // The markers are found left to right and never overlap: the last one starting before `i` is the only one that can hold it.
+    const inMarker = (i: number): boolean => {
+        let lo = 0, hi = written.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (written[mid][0] < i) lo = mid + 1; else hi = mid; }
+        return lo > 0 && i < written[lo - 1][1];
+    };
+    const hits: ShapeHit[] = [];
+    // One hit per run of token characters, matched at every offset: where a scan starts cannot change it (githubTokenSpans).
+    if (tokens) for (const [start, end] of githubTokenSpans(text)) hits.push({ start, end, put: GITHUB_TOKEN_PUT, name: "", rank: 0 });
+    let folded: string | undefined;
+    const every = (find: string, ci: boolean | undefined, push: (i: number) => void): void => {
+        if (!find) return;
+        // Folded with every offset kept (`toLowerCase` alone makes "İ" two code units and moves every later hit).
+        const hay = ci ? (folded ??= foldCase(text)) : text, needle = ci ? foldCase(find) : find;
+        for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) if (!inMarker(i)) push(i);
+    };
+    for (const c of secrets) every(c.find, c.ci, (i) => hits.push({ start: i, end: i + c.find.length, put: c.put, name: "", rank: 1 }));
+    const registered: ShapeHit[] = [];
+    for (const r of subs) every(r.find, false, (i) => registered.push({ start: i, end: i + r.find.length, put: r.put, name: r.name, rank: 2 }));
+    if (loose) registered.push(...looseHits(text, subs));
+    return { other: hits, registered };
+}
+
+/**
+ * Whether a UTF-16 code unit is whitespace as JS `\s` reads it: what the whitespace-tolerant match ignores.
+ * @param c the code unit
+ * @returns whether it is whitespace
+ */
+function isSpace(c: number): boolean {
+    if (c < 128) return c === 32 || (c >= 9 && c <= 13);
+    return c === 0xa0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000 || c === 0xfeff;
+}
+
+/**
+ * The whitespace-tolerant match: each registered form's whitespace-free core, at least {@link REGISTRY_MIN_VALUE}
+ * characters, found in the text with its whitespace ignored. A hit runs from the first matched character to the last
+ * (whitespace outside it is kept), and one that overlaps a marker already written is not one. Found by one
+ * `indexOf` scan per core over the text with its whitespace taken out, mapped back to the text's offsets.
+ * @param text the raw text
+ * @param subs the registered forms (`registrySubs`)
+ * @returns the hits, each marked `loose`
+ */
+function looseHits(text: string, subs: readonly RegistrySub[]): ShapeHit[] {
+    const cores = new Map<string, RegistrySub>();
+    for (const s of subs) {
+        const core = s.find.replace(/\s/g, "");
+        if (core.length >= REGISTRY_MIN_VALUE && !cores.has(core)) cores.set(core, s);
+    }
+    if (!cores.size) return [];
+    // The projection: the text's non-whitespace code units in order, and where each stands in the text.
+    const codes = new Uint16Array(text.length), at = new Int32Array(text.length);
+    let n = 0;
+    for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); if (!isSpace(c)) { codes[n] = c; at[n++] = i; } }
+    let proj = "";
+    for (let k = 0; k < n; k += 8192) proj += String.fromCharCode(...codes.subarray(k, Math.min(n, k + 8192)));
+    // The markers already written (WRITTEN, the list the scrub writes from, some with spaces inside), found on the text
+    // and mapped to the projection: a hit that overlaps one at all is not one.
+    const lowerBound = (x: number): number => { let lo = 0, hi = n; while (lo < hi) { const mid = (lo + hi) >> 1; if (at[mid] < x) lo = mid + 1; else hi = mid; } return lo; };
+    const written: [number, number][] = [...text.matchAll(WRITTEN)].map((m) => [lowerBound(m.index), lowerBound(m.index + m[0].length)]);
+    const overlapsMarker = (i: number, j: number): boolean => {
+        // The first marker ending after i, and whether it starts before j (markers are disjoint and in order).
+        let lo = 0, hi = written.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (written[mid][1] <= i) lo = mid + 1; else hi = mid; }
+        return lo < written.length && written[lo][0] < j;
+    };
+    const hits: ShapeHit[] = [];
+    for (const [core, s] of cores) {
+        for (let i = proj.indexOf(core); i >= 0; i = proj.indexOf(core, i + 1)) {
+            if (!overlapsMarker(i, i + core.length)) hits.push({ start: at[i], end: at[i + core.length - 1] + 1, put: s.put, name: s.name, rank: 2, loose: true });
+        }
+    }
+    return hits;
+}
+
+/**
+ * How many merged spans only the whitespace-tolerant match found: those no exact hit starts in.
+ * @param merged from {@link mergeHits}
+ * @param hits the hits merged
+ * @returns the count
+ */
+function spreadOf(merged: readonly Merged[], hits: readonly ShapeHit[]): number {
+    const starts = hits.filter((h) => !h.loose).map((h) => h.start).sort((a, b) => a - b);
+    let spread = 0;
+    for (const g of merged) {
+        let lo = 0, hi = starts.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (starts[mid] < g.start) lo = mid + 1; else hi = mid; }
+        if (lo === starts.length || starts[lo] >= g.end) spread++;
+    }
+    return spread;
+}
+
+/**
+ * Every hit of every shape in a text, as {@link hitsApart} finds them, in one list.
+ * @param text the raw text
+ * @param secrets the config fields' forms, or none
+ * @param subs the registered forms
+ * @param tokens whether to match the GitHub token's shape
+ * @returns the hits, unordered
+ */
+function shapeHits(text: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens: boolean, loose = false): ShapeHit[] {
+    const { other, registered } = hitsApart(text, secrets, subs, tokens, loose);
+    return other.concat(registered);
+}
+
+/** A run of overlapping hits, merged: its span, and the markers it writes in span order. */
+interface Merged { start: number; end: number; writes: ShapeHit[] }
+
+/**
+ * Hits merged where they overlap. A merged span writes the marker of each hit no other hit in it wholly covers (of
+ * hits with one span, the lowest rank's), each marker once, in span order: no character of any hit is left, and a
+ * value inside another is not named apart from it.
+ * @param hits from {@link shapeHits}
+ * @returns the merged spans, left to right
+ */
+function mergeHits(hits: ShapeHit[]): Merged[] {
+    // One pass, sorted by start, the longer first, the lower rank first: a hit is covered exactly when a hit before it in
+    // its run ends at or after its end (that hit starts no later, so it holds it; with one span, it ranks first).
+    const sorted = [...hits].sort((a, b) => a.start - b.start || b.end - a.end || a.rank - b.rank);
+    const out: Merged[] = [];
+    let cur: Merged | null = null;
+    let puts = new Set<string>();
+    for (const h of sorted) {
+        if (!cur || h.start >= cur.end) {
+            cur = { start: h.start, end: h.end, writes: [h] };
+            puts = new Set([h.put]);
+            out.push(cur);
+            continue;
+        }
+        if (h.end > cur.end) {
+            if (!puts.has(h.put)) { cur.writes.push(h); puts.add(h.put); }
+            cur.end = h.end;
+        }
+    }
+    return out;
+}
+
+/**
+ * A text with every hit of every shape replaced, found on the RAW text and merged where hits overlap (SECRET_HANDLES.md,
+ * "One scan"): each registered form, each config field's form, and the GitHub token by its shape. No character inside
+ * any hit reaches the result.
+ * @param text the text
+ * @param secrets the config fields' forms (`secretsOf`), or none
+ * @param subs from `registrySubs`
+ * @param tokens whether to match the GitHub token's shape (default yes)
+ * @param loose whether the registered forms also take the whitespace-tolerant match (a text read from the page)
+ * @returns the text, how many merged spans named each registered name, how many wrote the token's marker, and where
+ *  each named marker landed in the returned text
+ */
+export function scrubAll(text: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens = true, loose = false): Scrubbed {
+    const hits = shapeHits(text, secrets, subs, tokens, loose), merged = mergeHits(hits), r = writeMerged(text, merged);
+    const spread = loose ? spreadOf(merged, hits) : 0;
+    return spread ? { ...r, spread } : r;
+}
+
+/** What {@link scrubAll} returns: the text, the merged spans each registered name wrote, the token markers, the cuts,
+ *  and `spread`, the cuts the whitespace-tolerant match found (absent when none). */
+export interface Scrubbed { text: string; counts: Record<string, number>; tokens: number; cuts: RedactionCut[]; spread?: number }
+
+/**
+ * A text with its merged spans replaced: each span's markers in order, the counts and the cuts.
+ * @param text the raw text
+ * @param merged from {@link mergeHits}
+ * @returns as {@link scrubAll}
+ */
+function writeMerged(text: string, merged: readonly Merged[]): Scrubbed {
+    const counts: Record<string, number> = {};
+    const cuts: RedactionCut[] = [];
+    if (!merged.length) return { text, counts, tokens: 0, cuts };
+    let out = "", pos = 0, tokenCount = 0;
+    for (const g of merged) {
+        out += text.slice(pos, g.start);
+        for (const w of g.writes) {
+            if (w.name && w.put === `[REDACTED:${w.name}]`) cuts.push([out.length, w.name]);
+            out += w.put;
+            if (w.name) counts[w.name] = (counts[w.name] ?? 0) + 1; else if (w.rank === 0) tokenCount++;
+        }
+        pos = g.end;
+    }
+    return { text: out + text.slice(pos), counts, tokens: tokenCount, cuts };
+}
+
+/**
+ * A text with every registered form replaced by its marker: {@link scrubAll} with the registry alone, so registered
+ * forms that overlap merge as every shape does.
  * @param text the text
  * @param subs from `registrySubs`
+ * @param loose whether the forms also take the whitespace-tolerant match
  * @returns the text, how many matches each name had, and where each marker landed in the returned text (named
  *  markers only: a bare `[REDACTED]` names nothing to draw)
  */
-export function scrubRegistry(text: string, subs: readonly RegistrySub[]): { text: string; counts: Record<string, number>; cuts: RedactionCut[] } {
-    const counts: Record<string, number> = {};
-    const cuts: RedactionCut[] = [];
-    const hits = findHits(text, subs);
-    if (!hits.length) return { text, counts, cuts };
-    let out = "";
-    let pos = 0;
-    for (const h of hits) {
-        out += text.slice(pos, h.start);
-        if (h.put === `[REDACTED:${h.name}]`) cuts.push([out.length, h.name]);
-        out += h.put;
-        pos = h.end;
-        counts[h.name] = (counts[h.name] ?? 0) + 1;
-    }
-    return { text: out + text.slice(pos), counts, cuts };
+export function scrubRegistry(text: string, subs: readonly RegistrySub[], loose = false): { text: string; counts: Record<string, number>; cuts: RedactionCut[] } {
+    const r = scrubAll(text, [], subs, false, loose);
+    return { text: r.text, counts: r.counts, cuts: r.cuts };
+}
+
+/**
+ * The model's text and the person's key of one raw text from ONE scan of it: {@link scrubAll} with the config, the
+ * registry and the token's shape, and {@link scrubRegistry} with the registry alone, each exactly as those return. The
+ * registered forms are found once and serve both.
+ * @param text the raw text
+ * @param secrets the config fields' forms (`secretsOf`)
+ * @param subs from `registrySubs`
+ * @returns `model` as scrubAll(text, secrets, subs), `person` as scrubRegistry(text, subs)
+ */
+export function scrubBoth(text: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[]): { model: Scrubbed; person: { text: string; counts: Record<string, number>; cuts: RedactionCut[] } } {
+    const { other, registered } = hitsApart(text, secrets, subs, true);
+    const p = writeMerged(text, mergeHits(registered));
+    return { model: writeMerged(text, mergeHits(other.concat(registered))), person: { text: p.text, counts: p.counts, cuts: p.cuts } };
 }
 
 /**
@@ -231,6 +473,24 @@ export function shiftCuts(cuts: readonly RedactionCut[] | undefined, by: number)
 }
 
 /**
+ * How many markers of each name a text shows that was built from a masked source (a pipe's output), each at most what
+ * the mask took from the source: a stage that repeats a marker does not raise the count. A forged marker of a name the
+ * mask did not take is never counted; one beside a real value of the same name is (a stated limit: the count does not
+ * follow which marker is the mask's through the pipe).
+ * @param text the piped text
+ * @param took the names and counts the mask took from the source
+ * @returns the names shown, each with a count above zero; a name with no marker left is absent
+ */
+export function shownCounts(text: string, took: Record<string, number>): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [name, n] of Object.entries(took)) {
+        const seen = text.split(`[REDACTED:${name}]`).length - 1;
+        if (seen > 0 && n > 0) out[name] = Math.min(seen, n);
+    }
+    return out;
+}
+
+/**
  * The line a scrub adds to a result: how many secrets were redacted and whose, never a value.
  * @param counts from a scrub
  * @returns `1 secret redacted (NAME)` or `3 secrets redacted (A, B)`, empty when nothing matched
@@ -259,12 +519,62 @@ export function heldTail(text: string, subs: readonly RegistrySub[]): number {
 }
 
 /**
- * How far a read range must be widened on each side to see every match that overlaps it.
+ * Where a cut head's RAW text stops: before a suffix that begins a registered form, a config field's form or a GitHub
+ * token (`heldTail`, `tokenTail`, read on the raw text, where no marker hides a prefix), before a GitHub token that
+ * reaches the end (it may go on), and before any hit of any shape the cut would split. The head is then scrubbed whole,
+ * and a read from the cut finds every hit it starts. With nothing held the cut is the text's end.
+ * @param raw the head's text, decoded, as the program printed it
+ * @param secrets the config fields' forms (`secretsOf`)
  * @param subs from `registrySubs`
- * @returns the longest form's length, 0 when there are none
+ * @returns the cut, in UTF-16 code units of `raw`
  */
-export function margin(subs: readonly RegistrySub[]): number {
-    return subs.reduce((n, s) => Math.max(n, s.find.length), 0);
+export function heldCut(raw: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[]): number {
+    // A config field's form is held as a registered one is (its case-insensitive forms compared lower-cased).
+    const lower = foldCase(raw);
+    const config = (m: number): boolean => secrets.some((c) => c.find.length > m && (c.ci ? foldCase(c.find).startsWith(lower.slice(lower.length - m)) : c.find.startsWith(raw.slice(raw.length - m))));
+    let configHeld = 0;
+    for (let m = Math.min(secrets.reduce((n, c) => Math.max(n, c.find.length), 0) - 1, raw.length); m > 0; m--) if (config(m)) { configHeld = m; break; }
+    let cut = raw.length - Math.max(heldTail(raw, subs), tokenTail(raw), configHeld);
+    const hits = shapeHits(raw, secrets, subs, true);
+    // A token that reaches the end may go on past it (its body is greedy up to 255): held whole, it is matched once, in
+    // the read, as the whole output matches it.
+    for (const h of hits) if (h.rank === 0 && h.end === raw.length) cut = Math.min(cut, h.start);
+    return cutPastHits(cut, hits);
+}
+
+/**
+ * A cut moved back until no hit straddles it: the least point at or before `cut` that no hit has strictly inside. One
+ * pass from the right: a hit the cut moved past starts later than every hit not yet seen, so no hit already seen can
+ * straddle the new cut. A text that is one merged span from its start comes back 0, in linear time after the sort.
+ * @param cut where the cut stands
+ * @param hits the hits, in any order (not changed)
+ * @returns the cut
+ */
+export function cutPastHits(cut: number, hits: readonly { start: number; end: number }[]): number {
+    for (const h of [...hits].sort((a, b) => b.start - a.start)) if (h.start < cut && cut < h.end) cut = h.start;
+    return cut;
+}
+
+/**
+ * How many characters at the end of a text to hold back because they begin a GitHub token's body: a match
+ * (`githubTokenSpans`) needs 36 characters after `gh?_` (22 after `github_pat_`), so a cut inside a token's body leaves a front the shape
+ * never matches. A body already that long is a match, not a front; the most held is `ghp_` and 35 characters (39).
+ * @param text the text so far: the raw text for a cut head (`heldCut`)
+ * @returns the length of the token front at the end, 0 when none
+ */
+export function tokenTail(text: string): number {
+    return GITHUB_TOKEN_FRONT.exec(text)?.[0].length ?? 0;
+}
+
+/**
+ * How far a read range must be widened on each side to see every match that overlaps it: a registered form, a config
+ * field's form, or a GitHub token, which `scrubRange` matches by shape.
+ * @param subs from `registrySubs`
+ * @param secrets the config fields' forms (`secretsOf`), or none
+ * @returns the longest form's length, and never less than the longest GitHub token
+ */
+export function margin(subs: readonly RegistrySub[], secrets: readonly SecretSub[] = []): number {
+    return [...subs, ...secrets].reduce((n, s) => Math.max(n, s.find.length), GITHUB_TOKEN_MAX);
 }
 
 /**
@@ -315,30 +625,146 @@ export function scrubBytes(bytes: Uint8Array, subs: readonly RegistrySub[]): { b
 }
 
 /**
- * The slice [from, to) of a text fetched with a margin on both sides, scrubbed: matches are found in the whole window,
- * and one that overlaps the slice becomes its marker (once, its outside part dropped), so a cut never shows a prefix.
+ * The slice [from, to) of a text fetched with a margin on both sides, scrubbed: every hit is found in the whole window
+ * and merged where hits overlap, as {@link scrubAll} does, and a merged span that overlaps the slice writes the markers
+ * of its hits that overlap the slice (once each, its outside part dropped), so a cut never shows a prefix. A GitHub token is matched by its shape the same way
+ * and counted apart, in `tokens`: it has no registered name. The window must be widened by `margin`, so a hit the slice
+ * cuts is still whole in it.
  * @param window the fetched text
  * @param from the start of the wanted slice, in the window
  * @param to the end of the wanted slice, exclusive
  * @param subs from `registrySubs`
- * @returns the slice and the counts of the matches that overlap it
+ * @param secrets the config fields' forms (`secretsOf`), or none: matched in the same scan, so a token that takes a
+ *  config form's first characters never leaves the rest of it to a later scrub that no longer sees it whole
+ * @returns the slice, how many merged spans overlapping it named each registered name, and how many wrote the token's
  */
-export function scrubRange(window: string, from: number, to: number, subs: readonly RegistrySub[]): { text: string; counts: Record<string, number> } {
+export function scrubRange(window: string, from: number, to: number, subs: readonly RegistrySub[], secrets: readonly SecretSub[] = []): { text: string; counts: Record<string, number>; tokens: number } {
     const lo = Math.max(0, from);
     const hi = Math.min(window.length, to);
     const counts: Record<string, number> = {};
     let out = "";
     let pos = lo;
-    for (const h of findHits(window, subs)) {
-        if (h.end <= lo) continue;
-        if (h.start >= hi) break;
-        if (h.start > pos) out += window.slice(pos, h.start);
-        out += h.put;
-        pos = Math.max(pos, h.end);
-        counts[h.name] = (counts[h.name] ?? 0) + 1;
+    let tokenCount = 0;
+    for (const g of mergeHits(shapeHits(window, secrets, subs, true))) {
+        if (g.end <= lo) continue;
+        if (g.start >= hi) break;
+        if (g.start > pos) out += window.slice(pos, g.start);
+        // Only the markers of hits that overlap the slice: one wholly before it was written by whatever showed that part, and
+        // the span's characters in the slice all lie in a written hit (a covered hit lies inside the hit that covers it).
+        for (const w of g.writes) {
+            if (w.end <= lo || w.start >= hi) continue;
+            out += w.put;
+            if (w.name) counts[w.name] = (counts[w.name] ?? 0) + 1; else tokenCount++;
+        }
+        pos = Math.max(pos, g.end);
     }
     if (pos < hi) out += window.slice(pos, hi);
-    return { text: out, counts };
+    return { text: out, counts, tokens: tokenCount };
+}
+
+/** A clip of a text {@link scrubClip} made: the kept text, scrubbed, and where it came from in the raw text. */
+export interface ScrubClip {
+    /** what is kept, scrubbed, at most the clip's length */
+    text: string;
+    /** the raw span the kept text covers, [from, to): a clip note counts `to - from` of `whole` */
+    from: number;
+    to: number;
+    /** the raw text's length */
+    whole: number;
+    /** the raw window the scrub read, [start, end): bounded by the clip and W, never the whole of a long text */
+    read: [number, number];
+    /** how many kept merged spans named each registered name: the record names only what the kept text shows */
+    counts: Record<string, number>;
+    /** how many kept spans wrote the GitHub token's marker */
+    tokens: number;
+    /** where each named marker landed in `text` */
+    cuts: RedactionCut[];
+}
+
+/**
+ * A head or tail clip of `n` characters, scrubbed, that never leaves a fragment of a secret and never reads past a
+ * window around its cut, however long the text (the clip-before-scrub plan, slice A).
+ *
+ * W is one less than {@link REGISTRY_FORM_MAX}, or than the longest thing any matcher matches when that is longer
+ * ({@link margin}: a config field's form, known only now; a stored entry over the cap): never less than any match, and
+ * the same whatever an admitted value is (`clipW`). Whether
+ * a character is in a hit is decided by at most W characters after it, and, for a token, the 265 before it: so hits are
+ * found on a window W past the cut (a head) or W before it (a tail, which reads the lookbehind too), and are the hits the
+ * whole text has wherever they could reach the cut.
+ *
+ * Head: the cut D = min(n, M) moves back to the start of any merged hit group holding it, raw[0, D) is scrubbed, and
+ * the result is cut again at `n` scrubbed characters, before any group whose markers would cross it: a marker can be
+ * longer than its value. Nothing past D is read into the kept text, so a marker shorter than its value pulls nothing
+ * forward. Tail: the mirror, keeping raw[S, M).
+ * @param raw the text as the tool wrote it
+ * @param n the clip, in characters of the kept (scrubbed) text
+ * @param side which end is kept
+ * @param secrets the config fields' forms (`secretsOf`), or none (the person's key keeps them)
+ * @param subs the registered forms (`registrySubs`), from the same read as `secrets`
+ * @param tokens whether to match the GitHub token's shape
+ * @param loose whether the registered forms also take the whitespace-tolerant match: its hit can be longer than its
+ *  form, so W bounds nothing and the whole text is read
+ * @returns the kept text and its raw span
+ */
+export function scrubClip(raw: string, n: number, side: "head" | "tail", secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens = true, loose = false): ScrubClip {
+    const M = raw.length, W = clipW(subs, secrets), cap = Math.max(0, Math.floor(n));
+    const lo = loose || side === "head" ? 0 : Math.max(0, M - cap - W), hi = loose || side !== "head" ? M : Math.min(M, cap + W);
+    const groups = mergeHits(shapeHits(raw.slice(lo, hi), secrets, subs, tokens, loose)).map((g) => ({ ...g, start: g.start + lo, end: g.end + lo }));
+    // The raw span to scrub, moved off any group that holds its cut: dropped whole, never shown in part.
+    let a = 0, b = M;
+    if (side === "head") b = cutPastHits(Math.min(cap, M), groups);
+    else { a = Math.max(0, M - cap); for (const g of groups) if (g.start < a && a < g.end) a = g.end; }
+    // The span as pieces: raw text, or one group's markers, each with its raw span.
+    const pieces: { start: number; end: number; text: string; group?: Merged }[] = [];
+    let pos = a;
+    for (const g of groups) {
+        if (g.end <= a || g.start >= b) continue;
+        if (g.start > pos) pieces.push({ start: pos, end: g.start, text: raw.slice(pos, g.start) });
+        pieces.push({ start: g.start, end: g.end, text: g.writes.map((w) => w.put).join(""), group: g });
+        pos = g.end;
+    }
+    if (pos < b) pieces.push({ start: pos, end: b, text: raw.slice(pos, b) });
+    // The second cut, at `n` scrubbed characters: raw text is cut where it stands, a group is kept whole or not at all.
+    const kept: typeof pieces = [];
+    let room = cap;
+    for (const p of side === "head" ? pieces : [...pieces].reverse()) {
+        if (p.text.length <= room) { kept.push(p); room -= p.text.length; continue; }
+        if (!p.group && room > 0) kept.push(side === "head" ? { start: p.start, end: p.start + room, text: p.text.slice(0, room) } : { start: p.end - room, end: p.end, text: p.text.slice(p.text.length - room) });
+        break;
+    }
+    if (side === "tail") kept.reverse();
+    const counts: Record<string, number> = {};
+    const cuts: RedactionCut[] = [];
+    let text = "", tokenCount = 0;
+    for (const p of kept) {
+        if (!p.group) { text += p.text; continue; }
+        for (const w of p.group.writes) {
+            if (w.name && w.put === `[REDACTED:${w.name}]`) cuts.push([text.length, w.name]);
+            text += w.put;
+            if (w.name) counts[w.name] = (counts[w.name] ?? 0) + 1; else if (w.rank === 0) tokenCount++;
+        }
+    }
+    const from = kept.length ? kept[0].start : side === "head" ? 0 : M, to = kept.length ? kept[kept.length - 1].end : from;
+    return { text, from, to, whole: M, read: [lo, hi], counts, tokens: tokenCount, cuts };
+}
+
+/**
+ * The head and the tail of one text, each a {@link scrubClip}; when their windows meet, the whole text scrubbed once
+ * ({@link scrubAll}), which the caller clips as it did before (no value is then cut in part: every hit is whole).
+ * @param raw the text
+ * @param head the head's clip
+ * @param tail the tail's clip
+ * @param secrets the config fields' forms, or none
+ * @param subs the registered forms, from the same read
+ * @returns both ends, or the whole text scrubbed
+ */
+export function scrubClipEnds(raw: string, head: number, tail: number, secrets: readonly SecretSub[], subs: readonly RegistrySub[]): { head: ScrubClip; tail: ScrubClip } | { whole: ScrubClip } {
+    const W = clipW(subs, secrets);
+    if (raw.length <= head + tail + 2 * W) {
+        const r = scrubAll(raw, secrets, subs);
+        return { whole: { text: r.text, from: 0, to: raw.length, whole: raw.length, read: [0, raw.length], counts: r.counts, tokens: r.tokens, cuts: r.cuts } };
+    }
+    return { head: scrubClip(raw, head, "head", secrets, subs), tail: scrubClip(raw, tail, "tail", secrets, subs) };
 }
 
 /**

@@ -12,7 +12,7 @@
 import { useEffect, useRef } from "react";
 import * as Notifications from "expo-notifications";
 import { AppState, Platform } from "react-native";
-import { NOTIFY_WHAT, approvalAlert, approvalCounts, type ApprovalAlert, type Reminder } from "../../src/chat/reminders";
+import { NOTIFY_WHAT, noticeStep, type ApprovalAlert, type NoticeCounts, type Reminder } from "../../src/chat/reminders";
 
 /** The one channel Android needs before anything can be posted to it. Named for what it is about rather than for the
  *  app, because this is a row in the phone's own settings and "window.ml" there says nothing. */
@@ -107,7 +107,8 @@ export async function syncReminders(plan: readonly Reminder[]): Promise<void> {
     } catch { /* the app works without notifications; it just goes quiet */ }
 }
 
-/** Post an approval's one line now. `approvalAlert` has already decided that this phone is not being looked at. */
+/** Post an approval's, or a finished task's, one line now. `approvalAlert` or `taskAlert` has already decided that this
+ *  phone is not being looked at. */
 export async function postApprovalAlert(alert: ApprovalAlert): Promise<void> {
     try {
         if ((await notifyState()) !== "granted") return;
@@ -134,7 +135,7 @@ export function setAppBadge(n: number): void {
 }
 
 /**
- * Keep the icon's count and the approval line current, from what the page has already reported.
+ * Keep the icon's count, the approval line and the finished-task line current, from what the page has already reported.
  *
  * The approval half only reaches someone while this app is RUNNING, foreground or just behind something else. With
  * it killed there is nothing here to notice an approval and nothing to post one: that is the gap a real push would
@@ -145,20 +146,19 @@ export function setAppBadge(n: number): void {
  * certificate is not this phone's.
  */
 export function useNotices(
-    sessions: readonly { id: { runtime: string; hash: string }; pendingApprovals: number }[],
+    sessions: readonly { id: { runtime: string; hash: string }; pendingApprovals: number; background?: { waiting: number; stopped?: number } }[],
     count: number,
     demo: boolean,
 ): void {
     useEffect(() => { if (!demo) setAppBadge(count); }, [count, demo]);
-    const before = useRef<Map<string, number> | null>(null);
+    const before = useRef<NoticeCounts | null>(null);
     useEffect(() => {
-        const now = approvalCounts(sessions.map((s) => [`${s.id.runtime}:${s.id.hash}`, s] as const));
-        const prev = before.current;
-        before.current = now;
-        // The first report is the BASELINE, never news: an app opened with approvals already waiting would otherwise
-        // announce them, and the screen that just opened is where they are all listed.
-        if (!prev || demo) return;
-        const alert = approvalAlert(prev, now, AppState.currentState === "active");
-        if (alert) void postApprovalAlert(alert);
+        const entries = sessions.map((s) => [`${s.id.runtime}:${s.id.hash}`, s] as const);
+        // The first report is the baseline, never news (`noticeStep`). The demo world keeps its baseline and posts nothing.
+        const step = noticeStep(before.current, entries, AppState.currentState === "active");
+        before.current = step.counts;
+        if (demo) return;
+        if (step.approval) void postApprovalAlert(step.approval);
+        if (step.task) void postApprovalAlert(step.task);
     }, [sessions, demo]);
 }

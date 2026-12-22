@@ -15,6 +15,7 @@
 // token-store LRU drops it. Dropping the pointers in the turn's finally emptied them between turns, which is the
 // exact failure the session-scoped store was introduced to fix.
 
+import type { InFlightCall } from "../agent/cut-call";
 import { dropLocalTools } from "./sw-local-tools";
 import { bgRunResumable, pushReplay } from "../contract/contract-run";
 import { moveTabKey } from "./tab-replaced";
@@ -33,6 +34,7 @@ import { releaseShOutputs } from "./sw-shell-call";
 import { forgetArrivalRun } from "./nav-arrival";
 import { isExtensionSender } from "./sw-site-access";
 import { isNoTab, NO_TAB } from "./no-tab";
+import { browserSession, sessionToken, sessionTokenNow } from "./browser-session";
 
 // Design A: the AbortController for each live background run, keyed by runId, so a CANCEL_RUN message
 // (the HUD's "Cancel agent run") stops the loop at the next boundary AND kills a slow in-flight model
@@ -107,7 +109,14 @@ export function startingOwnedBy(runId: unknown, tabId: number | undefined): bool
 // finish-then-follow-up flow); an evicted run reports an actionable error and the caller starts fresh.
 // `moved`: the note a move between turns left for the model (move-run.ts), taken by the next turn's first call;
 // `leftTabs`: the tabs the person moved it off, so a message from one is told where the session went.
-export const bgRuns = new Map<string, { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; moved?: string; leftTabs?: number[] }>();
+export const bgRuns = new Map<string, { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; moved?: string; leftTabs?: number[]; inFlight?: InFlightCall; restarted?: boolean }>();
+/**
+ * Whether a run offers a tool by name, as its payload lists it: the settled run's, or during its first turn the live one's.
+ * @param runId the run
+ * @param name the tool
+ */
+export const runOffersTool = (runId: string, name: string): boolean =>
+    !!(bgRuns.get(runId)?.p ?? turnByRun.get(runId)?.().payload)?.tools.some((t) => t.name === name);
 /**
  * What a rebuilt `bgRuns` entry keeps of the one it replaces: the tabs the person moved the run off (move-run.ts), which
  * a turn's snapshot, a durable checkpoint and a resume onto the run's own tab would otherwise drop.
@@ -157,22 +166,51 @@ export function makeWorkerRun(runId: string): void {
 
 /**
  * Whether a run is one the worker started for the person, with an id the worker minted (sw-run-start.ts `shortHash`):
- * built by the worker and never handed to it from a page. A run a page started, or handed over from one, keeps the id
- * the page chose. Read after the restore (`hydrationDone`), so an evicted worker does not read a hand-over as absent.
+ * its stored payload's `startedBy`, written once where the id was minted and carried as stored by every hand-over,
+ * resume, adoption and restore. Neither `builtBy` (a hand-over rewrites it) nor the hand-over list (a resume adds to it,
+ * and an entry can be lost) says who started a run. Read after the restore (`hydrationDone`), so an evicted worker's
+ * runs are back in `bgRuns` first.
  * @param runId the run
- * @returns `"person"` for such a run, `"page"` for every other id, a run this worker does not know included
+ * @returns `"person"` for such a run, `"page"` for every other id: a page's run, a run stored before `startedBy`
+ *   existed, a run still starting, and a run this worker does not hold
  */
 export async function runStartedBy(runId: string): Promise<"person" | "page"> {
     await hydrationDone;
-    return isWorkerRun(runId) && !handedToWorker.has(runId) ? "person" : "page";
+    return isWorkerRun(runId) && bgRuns.get(runId)?.p.startedBy === "person" ? "person" : "page";
 }
+defineState({
+    id: "run.started-by", scope: "run", realm: "worker", audience: "human", lostOn: [],
+    describe: "Who started the run: \"person\" when the worker minted its id for the person, written once then; absent for a page's run, a hand-over from one, and a run stored before the field existed. Kept on the run's snapshot and the saved session's payload.",
+    read: ({ runId }) => (runId ? bgRuns.get(runId)?.p.startedBy : undefined),
+});
+
+/**
+ * Whether the worker assembled a run with the `functionSurface` setting on: its payload's `functionSurface`, written once
+ * at assembly (sw-run-start.ts) and carried as stored by every turn, resume and restore. The settled run's payload, or
+ * during its first turn the live one's. Anything but true reads as off: a run stored before the field existed, and a
+ * run this worker does not hold.
+ * @param runId the run
+ */
+export const runBuiltWithFunctionSurface = (runId: string): boolean =>
+    (bgRuns.get(runId)?.p ?? turnByRun.get(runId)?.().payload)?.functionSurface === true;
+defineState({
+    id: "run.function-surface", scope: "run", realm: "worker", audience: "model", lostOn: [],
+    describe: "Whether the function-surface setting was on when the worker assembled the run: ml.dynamicTools exists for it only while this holds and the setting is still on. Kept on the run's snapshot and the saved session's payload.",
+    read: ({ runId }) => (runId ? runBuiltWithFunctionSurface(runId) || undefined : undefined),
+});
 
 /** TEST-ONLY (`__mlEvictForTest`): forget the hand-overs held in memory, as an eviction does; storage keeps them. */
 export function dropHandedMemoryForTest(): void { handedToWorker.clear(); }
 
 /** The tools only a run the worker built offers: they ask the person to store or change something the model drafted
- *  (a policy, a program manifest, a Python package, a setting change), so a page's run never becomes a way to ask for one. */
-export const WORKER_ONLY_TOOLS: ReadonlySet<unknown> = new Set(["propose_policy", "propose_manifest", "python_install", "change_setting"]);
+ *  (a policy, a program manifest, a hiding rule, a Python package, a setting change), so a page's run never becomes a way to ask for one. */
+export const WORKER_ONLY_TOOLS: ReadonlySet<unknown> = new Set(["propose_policy", "propose_manifest", "propose_files_rule", "python_install", "change_setting"]);
+
+/** Builtin names a page-built run cannot use, so a site's own tool of that name is dropped from the run: offered, it could
+ *  only refuse, costing the model turns and telling it something false, and the extension's own details for the name
+ *  (TOOL_DETAILS, `agent_api_docs`) would be served for the site's tool. `compile_view` compiles against the worker's
+ *  values, which only a run the worker built holds (PROVENANCE_TEMPLATES.md, slice 1). */
+export const PAGE_RUN_UNUSABLE_BUILTINS: ReadonlySet<unknown> = new Set(["compile_view"]);
 
 /** A run's tools without the {@link WORKER_ONLY_TOOLS}: what a page-built run keeps when it is handed to the worker, in
  *  every copy of it that is stored (here, and `storedP` in sw-run-host.ts). */
@@ -251,20 +289,47 @@ export function withoutWorkerSession<T extends { hint?: { session?: unknown } | 
 // ~30s idle) can rehydrate an in-flight run instead of losing it. Storage holds ONLY running runs — deleted
 // the moment a run settles; the in-memory bgRuns above additionally keeps COMPLETED runs for a follow-up
 // RESUME (still eviction-bound, as before). Snapshot shape == a bgRuns entry.
-type BgRunSnap = { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; leftTabs?: number[]; version?: string; ts?: number };
+// `inFlight`: the call the run was on when this snapshot was written (cut-call.ts), set as it starts to run (past its gate) and gone from the next
+// write, which comes once its result is in `messages`. Read once, by the resume that repairs the history after a cut.
+// `restarted`: the run was live on a tab when the browser restarted (browser-session.ts): held with no tab since, and its next
+// turn is told so (no-tab.ts `resumedNoTabNote`).
+// `browser`: the token of the browser session that wrote it (browser-session.ts): a snapshot naming a tab, stamped by any
+// other session or by none, is restored with no tab. Stamped at the write, stripped at the restore, never in memory.
+type BgRunSnap = { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; leftTabs?: number[]; version?: string; ts?: number; inFlight?: InFlightCall; restarted?: boolean; browser?: string };
 
 const BGRUN_KEY = (runId: string): string => `ml_bgrun_${runId}`;
+defineState({
+    id: "browser.sessionToken", scope: "browser", realm: "worker", audience: "never", lostOn: ["browser-restart"],
+    describe: "A random token naming this browser session (browser-session.ts), stamped on a stored run's tab id so an id from another browser session is void.",
+});
+defineState({
+    id: "run.in-flight", scope: "run", realm: "worker", audience: "model", lostOn: ["turn-end"],
+    describe: "The tool call the run was on when its snapshot was last written (the tool's name only), so a resume after the worker stopped mid-call tells the model that call may or may not have taken effect.",
+    read: ({ runId }) => (runId ? bgRuns.get(runId)?.inFlight?.tool : undefined),
+});
 
 // This extension build's version — stamped on every snapshot so a snapshot written by a PREVIOUS version
 // (a reload/update happened) is recognised and invalidated on hydrate rather than silently resumed.
 const EXT_VERSION: string = (() => { try { return chrome.runtime?.getManifest?.().version || ""; } catch { return ""; } })();
 
 /** Snapshot a live run to storage so a worker evicted mid-run can resume it: called before the first step and
- *  after each one. The in-memory maps are the fast path; this is what makes an interrupted run resumable. */
-export const persistRun = (runId: string, snap: BgRunSnap): void => {
+ *  after each one. The in-memory maps are the fast path; this is what makes an interrupted run resumable. Returns the
+ *  write, for what must wait until the snapshot is stored (none with no storage). */
+export const persistRun = (runId: string, snap: BgRunSnap): Promise<void> | undefined => {
     // Stamp version + a fresh timestamp on every write so hydrate can tell a live (evicted-seconds-ago) run
-    // from a zombie (bgRunResumable), and reject a cross-version snapshot outright.
-    try { void chrome.storage?.local?.set({ [BGRUN_KEY(runId)]: { ...snap, version: EXT_VERSION, ts: Date.now() } }); } catch { /* storage unavailable */ }
+    // from a zombie (bgRunResumable), and reject a cross-version snapshot outright; and the browser session's token, so a
+    // tab id it names is never restored in another browser session. Taken now; written once the token is known (the same
+    // promise for every write, so the writes keep their order); at once when it is known, as every write after the worker's
+    // restore is.
+    const taken = { ...snap, version: EXT_VERSION, ts: Date.now() };
+    try {
+        const storage = chrome.storage?.local;
+        if (!storage) return;
+        const known = sessionTokenNow();
+        if (known) return storage.set({ [BGRUN_KEY(runId)]: { ...taken, browser: known } }).catch(() => { /* storage unavailable */ });
+        return sessionToken().then((token) => storage.set({ [BGRUN_KEY(runId)]: { ...taken, browser: token } })).catch(() => { /* storage unavailable */ });
+    } catch { /* storage unavailable */ }
+    return undefined;
 };
 
 /**
@@ -359,16 +424,34 @@ defineState({
  *  rather than lost. Awaited through `hydrationDone` by anything that would otherwise read an empty map. */
 export async function hydratePersistedRuns(): Promise<void> {
     try {
+        // A new browser session (TABLESS_RUN.md, "A run live when the browser restarted"): tab ids start over, so a snapshot
+        // naming one is never bound to the tab that holds that id now. Asked before storage is read, as the session index asks.
+        const [{ fresh }, token] = await Promise.all([browserSession(), sessionToken()]);
         const all = await chrome.storage.local.get(null);
         for (const [k, v] of Object.entries(all)) {
             if (!k.startsWith("ml_bgrun_") || !v) continue;
-            const snap = v as BgRunSnap;
+            // The stamp is read here and goes no further: no snapshot in memory carries it.
+            const { browser, ...snap } = v as BgRunSnap;
             const runId = snap.p?.runId;
             if (!runId || typeof snap.tabId !== "number" || bgRuns.has(runId)) continue;
             // Invalidate a snapshot from a different extension version (reload/update) or a stale one (zombie):
             // delete the storage key and never resume it. Un-stamped legacy snapshots fail the version check
             // here too — the self-heal for zombies written before this guard existed.
             if (!bgRunResumable(snap, EXT_VERSION, Date.now())) { deleteRun(runId); continue; }
+            // A tab id in a new browser session, or written in another one or by none (a lost write-back, a snapshot from
+            // before the stamp):
+            // tab ids start over at a restart, so it is never bound to the tab that holds that id now, nor are the tabs it
+            // left (`leftTabs`) its own.
+            if (!isNoTab(snap.tabId) && (fresh || browser !== token)) {
+                // Held with no tab, tracked against none and not in `hydratedRuns`, so no page's CONTENT_READY re-adopts or
+                // resumes it: only the person continues it. Stored so, with its own `ts`, so a later eviction in this browser
+                // session restores it with no tab too and the stale rule still counts from its last checkpoint.
+                const held = { ...snap, tabId: NO_TAB, restarted: true };
+                delete held.leftTabs;
+                bgRuns.set(runId, held);
+                void Promise.resolve(chrome.storage.local.set({ [k]: held })).catch(() => undefined);
+                continue;
+            }
             bgRuns.set(runId, snap);
             hydratedRuns.add(runId);
             if (snap.p.crossPage !== false) trackRun(snap.tabId, runId, snap.p.rebuild);
@@ -395,7 +478,7 @@ export const hydrationDone: Promise<void> = (typeof chrome !== "undefined" && ch
 // Per-run steering inbox (a.say() mid-run): the SW-side twin of the page loop's control.inbox. INJECT_MESSAGE
 // pushes here (only the owning tab may); the run's loop drains it at each step boundary (deps.drainInbox).
 // Present only while a run is live (set at start, deleted in finally).
-export const runInboxes = new Map<string, { tabId: number; queue: { id?: string; text: string; origin?: import("../contract/contract-run").PromptOrigin; images?: string[]; /** A detached call's result (sw-tasks.ts), not a person's message: only sw-tasks.ts sets it. */ task?: string; /** That result's stored whole, cut from its text, and its length. */ value?: string; chars?: number }[] }>();
+export const runInboxes = new Map<string, { tabId: number; queue: { id?: string; text: string; origin?: import("../contract/contract-run").PromptOrigin; images?: string[]; /** A detached call's result (sw-tasks.ts), not a person's message: only sw-tasks.ts sets it. */ task?: string; /** That result's stored whole, cut from its text, and its length. */ value?: string; chars?: number; /** "json" when that whole was kept as JSON (fetch_url's textKind). */ kind?: "json"; /** A line the worker says, no one's message: "files" is the discarded writes' line, set only by sw-files-lost.ts. */ notice?: "files"; /** The parked entries that line names, which leave storage when a step reads it. */ lost?: import("./sw-files-lost").LostEntry[] }[] }>();
 defineState({
     id: "run.mailbox", scope: "run", realm: "worker", audience: "human", lostOn: ["worker-eviction", "turn-end"],
     describe: "Messages sent to the run that it has not read yet; it reads them at its next step.",
@@ -557,7 +640,7 @@ export const releaseRunTab = (tabId: number, runId: string): void => {
 
 // Pointer resolvers for background-hosted runs, keyed by runId — handed over by the loop at start (tokenSink)
 // so a page-side tool's `ml.dereference` can read THIS run's captured outputs. Deleted when the run ends.
-export const derefByRun = new Map<string, (ref: string, pipe?: string | string[], limits?: import("../pointers/text-pipe").PipeLimits) => DerefRead>();
+export const derefByRun = new Map<string, import("./worker-readonly-ml").RunDeref>();
 /** The pointer reads sent with a run's in-flight approved `exec` (named-reads.ts): a stored table's columns are read
  *  for that call only when its key is among them (VALUE_COLUMNS). Set and cleared around the one call. */
 export const execReads = new Map<string, import("../pointers/named-reads").PreRead[]>();   // state: plumbing
@@ -566,6 +649,12 @@ export const execReads = new Map<string, import("../pointers/named-reads").PreRe
  *  state inspector read while a turn runs. A per-TURN closure like `derefByRun`, dropped with it in `untrackRun`;
  *  between turns `run.messages` reads the history `bgRuns` kept instead. */
 export const contextByRun = new Map<string, (extra?: { model?: string | null; log?: readonly import("../log/run-log").RunLogEvent[] }) => CurrentSnapshot>();
+
+/** The live turn's step numbers per background-hosted run: for one of its calls' OFFSET seq, the cumulative `step` its
+ *  step event carries (the transcript's reveal key) and the per-turn `localStep` the person sees. What a call detached in
+ *  this turn is stamped with ({@link import("./sw-tasks").detachTask}); a seq of another turn reads undefined. Set beside
+ *  the turn's hosted asks and dropped at the turn's end. */
+export const stepsByRun = new Map<string, (seq: number) => { step: number; localStep: number } | undefined>();   // state: plumbing
 
 /** What the live TURN holds that lives only in `hostRun`'s closure: what it was asked, and what it was allowed this
  *  turn without asking again. Set at the turn's start and dropped with it in `untrackRun`, like `contextByRun`. */
@@ -754,6 +843,21 @@ export const rekeyRunInbox = (runId: string, to: number): boolean => {
 export const senderOwnsRun = (sender: chrome.runtime.MessageSender, runId: string): boolean => sender.tab
     ? sender.tab.id === runInboxes.get(runId)?.tabId
     : isExtensionSender(sender) && (chrome.runtime.id == null || sender.id === chrome.runtime.id);
+
+/**
+ * Whether a tab may answer for a run between its turns, when no inbox names its tab: the tab the run's record is on.
+ * The record's tab is the worker's own word: a browser restart files the run under {@link NO_TAB} (`hydratePersistedRuns`),
+ * a closed tab does too (`detachTabRuns`), and a move rewrites it; a run with no tab is answered by the extension's pages alone.
+ * @param sender the message's sender
+ * @param runId the run the message names
+ */
+export const senderHostsRunBetweenTurns = (sender: chrome.runtime.MessageSender, runId: unknown): boolean => {
+    // Redundant today: whenever an inbox and a record both exist they name one tab (a live move rekeys the inbox and calls
+    // `placeOnTab` together, move-run.ts; onReplaced and a tab's close move both), so `senderOwnsRun` already decides.
+    if (!sender.tab || typeof runId !== "string" || runInboxes.has(runId)) return false;
+    const tabId = bgRuns.get(runId)?.tabId;
+    return tabId !== undefined && !isNoTab(tabId) && tabId === sender.tab.id;
+};
 
 /** A tab Chrome has handed a NEW id (`chrome.tabs.onReplaced` — a discard restored, a prerender swapped in):
  *  move everything this module files under the old one, or the run it is hosting is orphaned under an id nothing

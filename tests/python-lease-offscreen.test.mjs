@@ -24,7 +24,8 @@ globalThis.Worker = FakeWorker;
 // Timers of a minute or more (the idle reap, the detached ceiling) must not hold this process open.
 const realSetTimeout = globalThis.setTimeout;
 const longTimers = [];
-globalThis.setTimeout = (fn, ms, ...rest) => { const t = realSetTimeout(fn, ms, ...rest); if (ms >= 60_000) { t.unref(); longTimers.push(ms); } return t; };
+const armed = [];   // every timer set, with the clock when it was set: a kill timer's arming time is read from here
+globalThis.setTimeout = (fn, ms, ...rest) => { armed.push({ ms, at: Date.now() }); const t = realSetTimeout(fn, ms, ...rest); if (ms >= 60_000) { t.unref(); longTimers.push(ms); } return t; };
 globalThis.chrome = {
     runtime: {
         id: "test",
@@ -33,7 +34,7 @@ globalThis.chrome = {
         sendMessage: (m) => { sentToWorker.push(m); return Promise.resolve(undefined); },
     },
 };
-const { CELL_STOP_KILLED } = await import("../src/offscreen.ts");
+const { CELL_STOP_KILLED, CELL_STOP_SWALLOWED, CELL_STOP_NO_CHANNEL } = await import("../src/offscreen.ts");
 const { HELD_RESULTS_MAX, HELD_RESULT_MS } = await import("../src/python/py-held-results.ts");
 const { PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS, PY_TAIL_RING_CHARS } = await import("../src/python/py-lease.ts");
 
@@ -95,6 +96,59 @@ test("a cell id is honoured only from the service worker, for the run's own prin
     other.w.reply({ id: other.post.id, ok: true, stdout: "" });
 });
 
+// --- the start re-anchors the cell's ask deadline (sw-asks.ts): told for the service worker's wire only ---
+
+/** Post a cell with `wire` from `sender` and play its start; the PY_STARTED messages sent, and the clock around the start. */
+async function startWith({ wire, sender = SW, extra = {} }) {
+    const posted = new Map(workers.map((w) => [w, w.posts.length]));
+    const before = sentToWorker.length;
+    void send({ type: "PY_RUN", code: "x", hardened: true, tables: null, principal: `run:${wire.run}`, wire, ...extra }, sender);
+    await tick();
+    const w = workers.find((x) => x.posts.some((p, i) => i >= (posted.get(x) ?? 0) && typeof p.id === "number"));
+    const post = w.posts.filter((p) => typeof p.id === "number").at(-1);
+    const armedBefore = armed.length;
+    const t0 = Date.now();
+    w.reply({ id: post.id, started: true });
+    const t1 = Date.now();
+    await tick();
+    const starts = sentToWorker.slice(before).filter((m) => m.type === "PY_STARTED");
+    return { starts, t0, t1, kills: armed.slice(armedBefore), done: () => w.reply({ id: post.id, ok: true, stdout: "" }) };
+}
+
+test("an unleased cell with the service worker's wire tells its start: the client and the stamp, read before its 15 s kill is armed", async () => {
+    const wire = { client: `mlw-a${++n}`, run: `r${n}` };
+    const { starts, t0, t1, kills, done } = await startWith({ wire });
+    assert.equal(starts.length, 1);
+    assert.deepEqual(Object.keys(starts[0]).sort(), ["client", "startedAt", "type"], "no cell: nothing is leased");
+    assert.equal(starts[0].client, wire.client);
+    assert.ok(starts[0].startedAt >= t0 && starts[0].startedAt <= t1);
+    const kill = kills.find((k) => k.ms === 15_000);
+    assert.ok(kill, "the 15 s kill was armed at the start");
+    assert.ok(starts[0].startedAt <= kill.at, "the stamp is never after the kill's arming: a deadline from it is never late");
+    done();
+});
+
+test("a leased cell's start carries its cell id, its client and the stamp, read before the cap's kill is armed", async () => {
+    const before = sentToWorker.length;
+    const armedBefore = armed.length;
+    const { cell, post, w } = await leased();
+    const [m] = sentToWorker.slice(before).filter((x) => x.type === "PY_STARTED");
+    assert.equal(m.cell, cell);
+    assert.equal(m.client, `c${n}`);
+    const kill = armed.slice(armedBefore).find((k) => k.ms === PY_DETACHED_MAX_MS);
+    assert.ok(kill && m.startedAt <= kill.at);
+    w.reply({ id: post.id, ok: true, stdout: "" });
+});
+
+test("a content script's cell with a wire, or a cell with none, tells no client's start", async () => {
+    const fromTab = await startWith({ wire: { client: `mlw-t${++n}`, run: `r${n}` }, sender: PAGE });
+    assert.equal(fromTab.starts.some((m) => "client" in m), false, "a content script's stamp moves no deadline");
+    fromTab.done();
+    const bench = await startWith({ wire: { client: `mlw-b${++n}`, run: `r${n}` }, extra: { noTimeout: true } });
+    assert.equal(bench.starts.length, 0, "no kill on a clock, nothing to anchor");
+    bench.done();
+});
+
 // --- the tail ---
 
 test("PY_TAIL answers the cell's kept output, bounded, and running:false once it ended", async () => {
@@ -124,14 +178,97 @@ test("PY_CANCEL interrupts the cell; a cell that answers in time is not killed a
     assert.equal(w.terminated, false);
 });
 
-test("PY_CANCEL kills the sandbox when the interrupt does not land in time, and says killed", async () => {
+test("PY_CANCEL kills the sandbox when the interrupt does not land in time, and says killed, with the interpreter never having looked", async () => {
     const { cell, w, answer } = await leased();
     const cancel = send({ type: "PY_CANCEL", cell });
-    assert.deepEqual(await cancel, { how: "killed" });
+    assert.deepEqual(await cancel, { how: "killed", why: "unread" }, "the flag still held 2 at kill time: a C call held the thread");
     assert.equal(w.terminated, true);
     const a = await answer;
     assert.equal(a.error, CELL_STOP_KILLED);
+    assert.match(a.error, /inside a C function/);
     assert.equal(a.stopped, "restarted");
+});
+
+test("a cell whose script handles SIGINT itself still ends at the backstop, and the message names the swallowed interrupt, not a C function", async () => {
+    const { cell, w, answer } = await leased();
+    const cancel = send({ type: "PY_CANCEL", cell });
+    await tick();
+    assert.equal(Atomics.load(w.flag, 0), 2, "SIGINT written into the cell's worker");
+    Atomics.store(w.flag, 0, 0);   // the interpreter read it at its next periodic check: the helper zeroes before it decides
+    assert.deepEqual(await cancel, { how: "killed", why: "kept-running" }, "read and the cell still running: the flag cannot say what swallowed it");
+    assert.equal(w.terminated, true);
+    const a = await answer;
+    assert.equal(a.stopped, "restarted");
+    assert.equal(a.error, CELL_STOP_SWALLOWED);
+    assert.match(a.error, /names are lost/, "the cost stays stated");
+    assert.match(a.error, /caught KeyboardInterrupt, or handles SIGINT itself/, `the message names both causes the flag allows: ${a.error}`);
+    assert.doesNotMatch(a.error, /inside a C function|C call held/, `a swallowed stop is not blamed on a C call: ${a.error}`);
+});
+
+// THE COMMONER SHAPE OF `kept-running`: the KeyboardInterrupt WAS raised, and the cell caught it and kept going (`except:`
+// in a loop, in model-written code). At the flag it is identical to a SIGINT handler that returned — read to 0 with the
+// cell still running — so the text names both and picks neither.
+test("a cell that caught the KeyboardInterrupt and looped is killed the same way, and the text names the catch too", async () => {
+    const { cell, post, w, answer } = await leased();
+    const cancel = send({ type: "PY_CANCEL", cell });
+    await tick();
+    assert.equal(Atomics.load(w.flag, 0), 2, "SIGINT written into the cell's worker");
+    Atomics.store(w.flag, 0, 0);   // the interpreter read it: KeyboardInterrupt raised, the cell's `except:` took it
+    w.reply({ id: post.id, partial: true, chunk: "still looping\n", ts: 1 });   // and it is still running
+    assert.deepEqual(await cancel, { how: "killed", why: "kept-running" }, "read, and the cell is alive past the bound");
+    assert.equal(w.terminated, true);
+    const a = await answer;
+    assert.equal(a.stopped, "restarted");
+    assert.equal(a.error, CELL_STOP_SWALLOWED);
+    assert.match(a.error, /caught KeyboardInterrupt/, `the message names the catch: ${a.error}`);
+    assert.match(a.error, /handles SIGINT itself/, "and the cause the flag cannot rule out");
+    assert.doesNotMatch(a.error, /inside a C function|C call held/, `a caught interrupt is not blamed on a C call: ${a.error}`);
+});
+
+// THE ENDING THAT LOOKS LIKE `kept-running`: the cell finished on its own with the SIGINT still pending, so its
+// `endInterrupt` cleared the SIGINT slot (read as "the interpreter took it") and noted the ending in the second slot
+// first. The kill timer must read that note and kill nothing: the result is on its way, and the cancel says ended.
+test("a cell that ended at the bound without taking the interrupt is not killed: the cancel says ended and its result is kept", async () => {
+    const { cell, post, w, answer } = await leased();
+    const cancel = send({ type: "PY_CANCEL", cell });
+    await tick();
+    assert.equal(Atomics.load(w.flag, 0), 2, "SIGINT written into the cell's worker");
+    Atomics.store(w.flag, 1, 1);   // `endInterrupt`: the run ended with that stop never taken
+    Atomics.store(w.flag, 0, 0);
+    // Bounded: a kill timer that never answers must fail this row, not hold the file to its timeout (a mutant that
+    // returns on "ended" without resolving the cancel showed as the 3000 s file timeout before this bound).
+    const late = sleep(PY_INTERRUPT_KILL_MS + 2000).then(() => { throw new Error("the kill timer never answered the cancel"); });
+    late.catch(() => { /* the cancel won: nothing to report */ });
+    assert.deepEqual(await Promise.race([cancel, late]), { how: "ended" }, "the cell had ended; there was nothing to kill");
+    assert.equal(w.terminated, false, "the result on its way is not thrown away");
+    w.reply({ id: post.id, ok: true, stdout: "finished\n" });
+    const a = await answer;
+    assert.equal(a.ok, true);
+    assert.equal(a.stdout, "finished\n");
+    assert.equal(a.stopped, undefined, "no kill, so no stop mark");
+});
+
+test("a note from a run that already ended does not excuse the NEXT stop: writing the interrupt clears the second slot", async () => {
+    const { cell, w, answer } = await leased();
+    Atomics.store(w.flag, 1, 1);   // the previous run ended with its stop never taken
+    const cancel = send({ type: "PY_CANCEL", cell });
+    assert.deepEqual(await cancel, { how: "killed", why: "unread" }, "this cell never looked at its own SIGINT: still 2");
+    assert.equal(w.terminated, true);
+    const a = await answer;
+    assert.match(a.error, /inside a C function/, `and the cause is this kill's, not the old note: ${a.error}`);
+});
+
+test("a cell with no interrupt channel is killed at once, and its answer says there was no channel to read", async () => {
+    // A world without SharedArrayBuffer: no interrupt buffer is created for the worker or posted to it.
+    const Real = globalThis.SharedArrayBuffer;
+    globalThis.SharedArrayBuffer = undefined;
+    let cell, w, answer;
+    try { ({ cell, w, answer } = await leased()); } finally { globalThis.SharedArrayBuffer = Real; }
+    assert.equal(w.posts.some((p) => p.interruptBuffer), false, "nothing to write an interrupt into");
+    assert.deepEqual(await send({ type: "PY_CANCEL", cell }), { how: "killed", why: "no-channel" });
+    assert.equal(w.terminated, true);
+    const a = await answer;
+    assert.equal(a.error, CELL_STOP_NO_CHANNEL);
 });
 
 test("PY_CANCEL before the cell started interrupts it as it starts", async () => {

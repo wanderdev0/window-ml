@@ -5,10 +5,9 @@
 // the fork changes no ABI. `--core <tarball>` installs a locally built tarball instead of downloading
 // `artefact.url`. An artefact with no sha256 yet is skipped (build.mjs then falls back to the stock npm core). Output dir is gitignored; run `npm run fetch-pyodide` once after
 // clone (build.mjs copies these + the core into dist/pyodide/). No runtime network after.
-import { mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { installCore } from "./fetch-pyodide-core.mjs";
 
 const require = createRequire(import.meta.url);
 const dist = JSON.parse(await readFile(new URL("../tools/pyodide-dist.json", import.meta.url), "utf8"));
@@ -39,20 +38,18 @@ const CORE_OUT = "pyodide-core";
 const coreArg = process.argv.indexOf("--core");
 const art = dist.artefact;
 if (coreArg > 0 || art.sha256) {
-    const buf = coreArg > 0 ? await readFile(process.argv[coreArg + 1]) : Buffer.from(await (async () => {
-        const r = await fetch(art.url);
-        if (!r.ok) throw new Error(`${art.url}: HTTP ${r.status}`);
-        return r.arrayBuffer();
-    })());
-    const sha = createHash("sha256").update(buf).digest("hex");
-    if (art.sha256 && sha !== art.sha256) throw new Error(`core tarball sha256 ${sha} ≠ pinned ${art.sha256}`);
-    await rm(CORE_OUT, { recursive: true, force: true });
-    await mkdir(CORE_OUT, { recursive: true });
-    await writeFile(`${CORE_OUT}/.tarball.tgz`, buf);
-    execFileSync("tar", ["-xzf", `${CORE_OUT}/.tarball.tgz`, "-C", CORE_OUT]);
-    await rm(`${CORE_OUT}/.tarball.tgz`);
-    await writeFile(`${CORE_OUT}/.pin`, `${art.name} ${sha}\n`);
-    console.log(`Core ${art.name} (${(buf.length / 1e6).toFixed(1)} MB, sha256 ${sha.slice(0, 12)}…) → ${CORE_OUT}/`);
+    // A `pyodide-core` symlink to a folder other clones share is kept when it holds the pin and otherwise replaced
+    // by a clone-local folder, never fetched through (fetch-pyodide-core.mjs).
+    await installCore(CORE_OUT, {
+        name: art.name,
+        pinnedSha: art.sha256,
+        obtain: async () => {
+            if (coreArg > 0) return readFile(process.argv[coreArg + 1]);
+            const r = await fetch(art.url);
+            if (!r.ok) throw new Error(`${art.url}: HTTP ${r.status}`);
+            return Buffer.from(await r.arrayBuffer());
+        },
+    });
 } else {
     console.warn(`⚠ no artefact.sha256 in tools/pyodide-dist.json yet — skipping the restricted core; build.mjs uses the stock npm core.`);
 }

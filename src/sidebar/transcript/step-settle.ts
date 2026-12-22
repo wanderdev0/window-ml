@@ -6,6 +6,7 @@
 // event that makes it ask for approval. Grouping on that beat put the whole turn into a group for one render and took it out again.
 
 import type { AgentStep } from "../store";
+import { stepNeedsPerson } from "../step-needs-person";
 
 /** How long, in ms, a step that has just started is left alone: the event that says it is waiting for approval follows its start. */
 export const STEP_YOUNG_MS = 300;
@@ -23,9 +24,6 @@ export function noteStreamed(hash: string, step: number): void {
     streamed.add(`${hash}:${step}`);
 }
 
-/** Whether the person is needed for the step right now: its own gate, or a command inside it. */
-const asks = (st: AgentStep): boolean => (!!st.awaitingApproval && !!st.pending) || !!st.asks?.some((a) => a.state === "pending");
-
 /**
  * Notes what a run's steps are doing, once per render. A step first seen already settled has been settled for as long as it has
  * been there (a transcript opened later): it is not made to wait. Returns how many ms until the next step is let go, 0 for none.
@@ -37,7 +35,7 @@ export function noteSteps(hash: string, steps: readonly AgentStep[], now = Date.
         if (!st.tool || st.seq == null) continue;
         const key = `${hash}:${st.seq}`;
         const run = !!st.pending;
-        const gated = asks(st);
+        const gated = stepNeedsPerson(st);
         const was = seen.get(key);
         if (!was) seen.set(key, { run, gated, at: run ? now : 0, streamed: streamed.has(`${hash}:${st.step}`) });
         else if (was.run !== run) { was.run = run; was.at = now; was.gated ||= gated; }
