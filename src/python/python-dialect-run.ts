@@ -1,5 +1,7 @@
 // python-dialect-run.ts — the Python a cell runs INSIDE the read-only dialect: the fork's gate, the readiness probe and the allow tables' load.
 
+import { CALLERS_SETUP } from "./python-dialect-callers";
+
 /**
  * The cell INSIDE the read-only dialect (docs/spec/PYTHON_DIALECT.md, "Membership replaces `mode`"): checked and run by
  * the fork's `restricted.run_cell` in a COPY of the namespace that holds none of the wrapper's names. A refusal (a node,
@@ -146,6 +148,11 @@ def _ml_inside_run(_src, _g):
     import builtins as _bi, _restricted as _r, restricted as _rs
     _keep = lambda _k: not _k.startswith("_") and not hasattr(_bi, _k)
     _ns = {_k: _v for _k, _v in _g.items() if not _k.startswith("_")}
+    # A name that is a refused builtin, or holds a callable the gate would not judge, asks before anything runs.
+    _why = _rs._ml_names(_ml_trailing_return(_src), _ns, frozenset(${JSON.stringify(nodes)}))
+    if _why:
+        _ml_not_in_dialect = _why
+        return None
     # Decimal arithmetic sets the thread context's sticky flags (Inexact, Rounded) from C, a write the ownership check
     # never sees, so a later cell would read what an inside cell computed. The context's flags and traps are put back
     # as they were, whatever the run did; its other fields an inside cell cannot set (the context is never owned).
@@ -376,7 +383,7 @@ export const FILE_READ_STEPS = 512;
  * leaves every cell outside (it asks).
  * @param files the dialect's data files by name (whitelist.json, manifest-*.json)
  */
-export const dialectSetup = (files: Record<string, string>): string => /* python */ `
+export const dialectSetup = (files: Record<string, string>): string => /* python */ `${CALLERS_SETUP}
 def _ml_dialect_setup(_files):
     import importlib.util, json, os
     if importlib.util.find_spec("_restricted") is None or importlib.util.find_spec("restricted") is None:
@@ -396,6 +403,7 @@ def _ml_dialect_setup(_files):
     if "_ml_ctx_slot" not in sys.modules:
         sys.modules["_ml_ctx_slot"] = types.ModuleType("_ml_ctx_slot")
         sys.modules["_ml_ctx_slot"].saved = None
+    _ml_callers_before(_restricted, restricted)
     _done = restricted.load_manifests(_dir)
     sys.modules.setdefault("_ml_libraries", types.SimpleNamespace(pins={})).admitted = _done["modules"]
     return (_ml_stdlib(_restricted, restricted, json.loads(_files["manifest-stdlib.json"]))
@@ -403,7 +411,9 @@ def _ml_dialect_setup(_files):
             or _ml_buffer_args(_restricted, restricted)
             or _ml_out_args(_restricted, restricted)
             or _ml_read_csv_inside(_restricted, restricted, _done)
-            or _ml_os_reads(_restricted, restricted, _done["modules"]))
+            or _ml_os_reads(_restricted, restricted, _done["modules"])
+            or _ml_callers_after(_restricted, restricted, {**_done["modules"], **${JSON.stringify(DIALECT_OS_READS)}},
+                                 json.loads(_files["whitelist.json"])["refused_builtins"]))
 
 def _ml_stdlib(_restricted, restricted, _man):
     # load_manifests admits READING each name manifest-stdlib.json lists (allow_module) but registers no call, so a
@@ -787,6 +797,9 @@ def _ml_library_load(_libs, _nodes, _reserved):
             return "its source does not match its sha256 pin"
         try:
             restricted.check(_src, _nodes)
+            _why = restricted._ml_names(_src, {}, frozenset(_nodes))
+            if _why:
+                raise _restricted.NotInDialect(_why)
             _code = restricted.mark(compile(_src, "<library " + _name + ">", "exec"))
             _ns = {"__name__": _name}
             _restricted.run(_code, _ns, restricted.DEFAULT_BUDGET)

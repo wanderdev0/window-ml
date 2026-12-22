@@ -1,0 +1,303 @@
+// python-dialect-callers.test.mjs — a builtin that calls its argument takes only the cell's own functions and a fixed list; a refused builtin asks at the name.
+//
+// The gate judges the calls a cell's own code makes. A call made from C (map over its argument, sorted's key) is not one of
+// them, so what a cell may hand to such a caller is judged when the caller is called (src/python/python-dialect-callers.ts).
+// Every row runs on a fresh kernel's namespace, cold and again warm, and asserts that nothing happened before the cell
+// asked. Self-SKIPS without the fork core in dist/pyodide, as python-dialect-inside.test.mjs does.
+import { test, before } from "node:test";
+import assert from "node:assert";
+import path from "node:path";
+import fs from "node:fs";
+import { wrapUserSetup, wrapUserScript } from "../src/python/python-runtime.ts";
+import { dialectSetup, DIALECT_OUT_ARGS, DIALECT_OS_READS } from "../src/python/python-dialect-run.ts";
+import { DIALECT_CALLERS, DIALECT_CALLABLE_ARGS, DIALECT_PANDAS_CALLERS } from "../src/python/python-dialect-callers.ts";
+import { makeFilesMount, FILES_AT } from "../src/python/files-mount.ts";
+import { ML_FACADE } from "../src/python/ml-facade.ts";
+
+const PYODIDE_DIR = path.resolve(import.meta.dirname, "../dist/pyodide");
+const DATA_DIR = path.resolve(import.meta.dirname, "../notebooks/python-dialect/data");
+const FILES = Object.fromEntries(["whitelist.json", "manifest-stdlib.json", "manifest-numpy.json", "manifest-pandas.json", "manifest-pil.json"]
+    .map((f) => [f, fs.readFileSync(path.join(DATA_DIR, f), "utf8")]));
+const MAN = Object.fromEntries(Object.entries(FILES).map(([f, t]) => [f.replace(/^manifest-|\.json$/g, ""), JSON.parse(t)]));
+const NODES = MAN.whitelist.nodes;
+const hasPyodide = fs.existsSync(path.join(PYODIDE_DIR, "pyodide.mjs"));
+
+let py = null, host = null;
+let skip = hasPyodide ? false : "no dist/pyodide — run `npm run fetch-pyodide` to enable";
+
+before(async () => {
+    if (!hasPyodide) return;
+    const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
+    py = await loadPyodide({ indexURL: PYODIDE_DIR });
+    if (py.runPython(`import importlib.util; importlib.util.find_spec("_restricted") is None`)) { skip = "dist/pyodide is the stock core, not the restricted-mode fork"; return; }
+    await py.loadPackage(["numpy", "pandas", "pillow"]);
+    assert.strictEqual(String(await py.runPythonAsync(dialectSetup(FILES))), "");
+    host = py.globals.get("dict")();
+}, { timeout: 240000 });
+
+const KEEP = "/tmp/ml-callers-keep", NEW = "/tmp/ml-callers-new";
+const read = (ns, k) => { const v = ns.get(k); return v === undefined || v === null ? "" : String(v); };
+
+/** One cell inside the dialect, twice in one namespace (cold, then warm), after an optional approved cell. The world is an
+ *  array, a frame and a list the cell did not make, and a file; `changed` says whether either run altered any of it. */
+async function inside(code, full = "", after = null) {
+    const ns = py.globals.get("dict")();
+    await py.runPythonAsync(wrapUserSetup(false, "run"), { globals: ns });
+    py.runPython(`import os\nopen(${JSON.stringify(KEEP)}, "w").write("keep")\nif os.path.exists(${JSON.stringify(NEW)}): os.remove(${JSON.stringify(NEW)})\nos.environ.pop("ML_CALLERS", None)`, { globals: host });
+    py.runPython(`import numpy as np, pandas as pd\nb = np.array([9., 8.])\ndf = pd.DataFrame({"c": [1., 2.]})\nL = [1]`, { globals: ns });
+    const world = () => py.runPython(`(lambda os: repr((__import__("io").open(${JSON.stringify(KEEP)}).read() if os.path.exists(${JSON.stringify(KEEP)}) else None, os.path.exists(${JSON.stringify(NEW)}), b.tolist(), df.to_dict(), L)))(__import__("os"))`, { globals: ns });
+    if (full) {
+        await py.runPythonAsync(wrapUserScript(full, "run"), { globals: ns });
+        assert.strictEqual(read(ns, "_err"), "", "the approved cell itself runs");
+    }
+    const at = world();
+    const runs = [];
+    for (let i = 0; i < 2; i++) {
+        for (const k of ["_ml_not_in_dialect", "_err", "_json_result"]) ns.set(k, undefined);
+        await py.runPythonAsync(wrapUserScript(code, "run", { nodes: NODES }), { globals: ns });
+        runs.push({ refused: read(ns, "_ml_not_in_dialect"), error: read(ns, "_err"), value: read(ns, "_json_result"), changed: world() !== at });
+    }
+    if (after) return py.runPython(after, { globals: ns });
+    return runs;
+}
+
+/** The cell asks, both times, for `why`, and nothing of the world changed. */
+async function asks(t, code, why, full) {
+    if (skip) return t.skip(skip);
+    for (const r of await inside(code, full)) {
+        assert.match(r.refused, why, JSON.stringify(r));
+        assert.strictEqual(r.changed, false, "nothing happens before it asks");
+    }
+}
+/** The cell runs, both times, to `value`. */
+async function runs(t, code, value, full) {
+    if (skip) return t.skip(skip);
+    for (const r of await inside(code, full)) assert.deepStrictEqual([r.refused, r.error, JSON.parse(r.value || "null")], ["", "", value]);
+}
+
+// --- a refused builtin asks at the name ---
+
+for (const name of MAN.whitelist.refused_builtins.filter((n) => !n.startsWith("__"))) {
+    test(`the name ${name} asks, called, handed over or only read`, { timeout: 60000 }, async (t) => {
+        const why = new RegExp(`the name ${name} \\(line 1\\)`);
+        await asks(t, `list(map(${name}, ['${NEW}'], ['w']))`, why);
+        await asks(t, `sorted(['${NEW}'], key=${name})`, why);
+        await asks(t, `${name}('${NEW}', 'w')`, why);
+        await asks(t, `x = ${name}`, why);
+        await asks(t, `x = ${name}\n${name} = 3`, why);
+        await asks(t, `(lambda: ${name})()`, why);
+    });
+}
+test("a name the cell gave its own value is its own", { timeout: 60000 }, async (t) => {
+    await runs(t, "input = 3\ninput + 1", 4);
+    await runs(t, "def f(vars):\n    return vars\nf(2)", 2);
+    await runs(t, "[open for open in [1, 2]]", [1, 2]);
+    await runs(t, "input + 1", 4, "input = 3");
+});
+test("a name bound only on some paths, or deleted, still asks", { timeout: 60000 }, async (t) => {
+    await asks(t, "for open in []:\n    pass\nx = open", /the name open/);
+    await asks(t, "open = 3\ndel open\nx = open", /the name open/);
+    if (skip) return;
+    for (const [code, full] of [["del open\nx = open", "open = 3"], ["if L[0] == 2:\n    open = 3\nx = open"]]) for (const r of await inside(code, full)) assert.match(r.error, /UnboundLocalError/, "a cell's own local, never the builtin");
+});
+
+// --- a caller takes the cell's own functions and the fixed list ---
+
+const OTHERS = [["a numpy ufunc", "np.abs"], ["a numpy function", "np.sum"], ["a module function", "os.listdir"], ["a method of a value", "'a'.join"], ["a builtin that calls its argument", "map"], ["a builtin with its own check", "range"], ["a class maker", "type"]];
+for (const [name, at] of DIALECT_CALLERS) {
+    const call = (f) => at === 0 ? `list(${name}(${f}, [1, 2]))` : `${name}([1, 2], key=${f})`;
+    test(`${name} asks for any other callable`, { timeout: 60000 }, async (t) => {
+        for (const [, f] of OTHERS) await asks(t, `import numpy as np\nimport os\n${call(f)}\n1`, new RegExp(`${name}\\(\\) is handed a callable`));
+    });
+    test(`${name} asks through * and **`, { timeout: 60000 }, async (t) => {
+        const spread = at === 0 ? `(lambda a: list(${name}(*a)))([np.abs, [1]])` : `(lambda k: ${name}([1], **k))({'key': np.abs})`;
+        await asks(t, `import numpy as np\n${spread}\n1`, new RegExp(`${name}\\(\\) is handed a callable`));
+    });
+    test(`${name} runs the cell's own function and one from the list`, { timeout: 60000 }, async (t) => {
+        if (skip) return t.skip(skip);
+        for (const f of ["lambda x: x", "str"]) for (const r of await inside(`${call(f)}\n1`)) assert.deepStrictEqual([r.refused, r.error], ["", ""]);
+    });
+}
+test("a function an approved cell wrote is not the cell's own", { timeout: 60000 }, async (t) => {
+    await asks(t, "list(map(f, [1]))", /map\(\) is handed a callable/, "def f(x):\n    return x");
+    await runs(t, "f(1)", 1, "def f(x):\n    return x");
+});
+test("every entry of the fixed list is a builtin the gate admits, does not call its argument, and runs through map", { timeout: 60000 }, async (t) => {
+    const arg = { chr: "65", ord: "'a'" };
+    for (const [n, why] of Object.entries(DIALECT_CALLABLE_ARGS)) {
+        assert.ok(why.length > 5, `${n} has a reason`);
+        assert.ok(!MAN.whitelist.refused_builtins.includes(n) && !DIALECT_CALLERS.some(([c]) => c === n), n);
+        if (skip) continue;
+        const x = arg[n] ?? (["abs", "int", "float", "round"].includes(n) ? "1" : "[1]");
+        for (const r of await inside(`len(list(map(${n}, [${x}])))`)) assert.deepStrictEqual([r.refused, r.error, r.value], ["", "", "1"], n);
+        // A function in the argument is never called: the call errors or keeps it, and L is as it was.
+        for (const r of await inside(`def f(*a):\n    return 1 // 0\nlen(list(map(${n}, [[f]])))`)) assert.ok(!/ZeroDivision/.test(r.error), n);
+    }
+    if (skip) t.skip(skip);
+});
+
+// --- list.sort ---
+
+test("xs.sort runs called directly, and judges its key", { timeout: 60000 }, async (t) => {
+    await runs(t, "xs = [2, 1]\nxs.sort()\nxs", [1, 2]);
+    await runs(t, "xs = [2, 1]\nxs.sort(key=lambda x: -x, reverse=True)\nxs", [1, 2]);
+    await asks(t, "import numpy as np\nxs = [2, 1]\nxs.sort(key=np.abs)\nxs", /sort\(\) is handed a callable/);
+});
+test(".sort as a value, or called with * or **, asks", { timeout: 60000 }, async (t) => {
+    for (const code of ["xs = [1]\nf = xs.sort", "xs = [1]\nk = {}\nxs.sort(**k)", "xs = [1]\na = []\nxs.sort(*a)", "xs = [1]\n[xs.sort][0]()", "xs = [1]\ng = lambda: xs.sort"])
+        await asks(t, code, /\.sort read other than to call it/);
+    await asks(t, "h([1])", /the name h, which holds a function that reads \.sort/, "def h(l):\n    k = {'key': abs}\n    l.sort(**k)");
+});
+
+// --- a listed callable with an out parameter, handed to map ---
+
+for (const [mod, name] of [...DIALECT_OUT_ARGS, ...MAN.numpy.functions.filter((f) => !DIALECT_OUT_ARGS.some(([, n]) => n === f)).map((f) => ["numpy", f])]) {
+    test(`map over ${mod}.${name} asks and the array is unchanged`, { timeout: 60000 }, async (t) => {
+        for (const args of ["[M], [b]", "[M], [0], [b]", "[M], [0], [None], [b]"])
+            await asks(t, `import numpy as np\nM = np.array([[1., 2.], [3., 4.]])\nx = list(map(np.${name}, ${args}))`, /map\(\) is handed a callable/);
+    });
+}
+for (const m of ["any", "max", "mean", "min", "sum", "round", "fill", "copy", "astype", "tolist"]) {
+    test(`map over an array's ${m} asks and the array is unchanged`, { timeout: 60000 }, async (t) => {
+        await asks(t, `import numpy as np\nM = np.array([[1., 2.], [3., 4.]])\nx = list(map(M.${m}, [0], [None], [b]))`, /not in dialect/);
+        await asks(t, `x = list(map(f, [0.]))`, /the name f, which holds the builtin/, `f = b.${m}`);
+    });
+}
+
+// --- pandas members and os.walk ---
+
+/** Every listed pandas callable: the ones that call an argument (or build with a class), each with a call given `F`. */
+const CALLS_ARG = {
+    apply: "df.apply(F)", map: "df['c'].map(F)", pipe: "df.pipe(F)", assign: "df.assign(d=F)", get: "df.get(F)", groupby: "df.groupby(F)",
+    rename: "df.rename(columns=F)", sort_values: "df.sort_values('c', key=F)", to_dict: "df.to_dict(into=F)", to_string: "df.to_string(formatters=[F])",
+    agg: "df.agg([F])", aggregate: "df.aggregate({'c': F})", transform: "df.transform(F)", applymap: "df.pipe(F)",
+};
+/** The listed pandas and numpy names that call no argument. A new listed name is put here only after its source was read. */
+const CALLS_NOTHING = new Set([
+    "DataFrame", "api.types.is_numeric_dtype", "compat.StringIO", "concat", "io.common.StringIO", "read_html", "to_numeric",
+    "any", "astype", "columns", "copy", "drop", "dropna", "eq", "fillna", "head", "idxmax", "index", "info", "isin", "isna", "isnull", "items", "join",
+    "keys", "max", "mean", "notna", "replace", "reset_index", "round", "select_dtypes", "shape", "sum", "to_numpy", "unstack", "update", "value_counts", "values",
+    "iloc", "tolist", "unique", "append", "groups",
+    "abs", "argwhere", "array", "bool_", "complex128", "complex64", "float16", "float32", "float64", "int16", "int32", "int64", "int8", "rint",
+    "uint16", "uint32", "uint64", "uint8", "where",
+]);
+const ELSEWHERE = { read_csv: "its own check takes no callable (python-read-csv-inside.test.mjs)" };
+const STDLIB_CALLS_NOTHING = new Set(["PIL.Image.open", "csv.DictReader", "csv.reader", "decimal.Decimal", "decimal.getcontext", "io.BytesIO", "io.StringIO",
+    "math.fsum", "random.choice", "re.compile", "re.findall", "re.search", "Decimal.max", "Decimal.quantize", "FrameLocalsProxy.keys", "Image.fromarray", "Image.open", "Image.save"]);
+/** The kinds load_manifests registers nothing for, so every read of them asks. */
+const UNREGISTERED = ["str", "dt"];
+
+test("every listed callable that calls an argument carries the check; a new listed name fails here", () => {
+    for (const m of ["numpy", "pandas"]) {
+        const names = [...MAN[m].functions, ...Object.entries(MAN[m].kinds).filter(([k]) => !UNREGISTERED.includes(k)).flatMap(([, ns]) => ns)];
+        for (const n of new Set(names)) assert.ok(CALLS_NOTHING.has(n) !== (DIALECT_PANDAS_CALLERS.includes(n) || n in ELSEWHERE), `${m} ${n}: does it call an argument?`);
+    }
+    const std = [...Object.entries(MAN.stdlib.modules).flatMap(([m, ns]) => ns.filter((n) => !n.startsWith("ROUND_")).map((n) => `${m}.${n}`)),
+        ...[MAN.stdlib, MAN.pil].flatMap((x) => Object.entries(x.kinds).flatMap(([k, ns]) => ns.map((n) => `${k}.${n}`))), ...MAN.pil.functions];
+    for (const n of std) assert.ok(STDLIB_CALLS_NOTHING.has(n), `${n}: does it call an argument?`);
+    assert.deepStrictEqual(Object.keys(CALLS_ARG).sort(), [...DIALECT_PANDAS_CALLERS].sort());
+});
+test("an os name that takes a callable has a check", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const found = JSON.parse(py.runPython(`import inspect, json, os, posixpath, glob, pathlib
+_r = []
+for _m, _ns in json.loads(${JSON.stringify(JSON.stringify(DIALECT_OS_READS))}).items():
+    _o = {"os": os, "os.path": posixpath, "glob": glob, "pathlib": pathlib}[_m]
+    for _n in _ns:
+        try: _p = list(inspect.signature(getattr(_o, _n)).parameters)
+        except (TypeError, ValueError): continue
+        if any(_x in ("onerror", "on_error", "key", "func", "function", "callback") for _x in _p): _r.append(_m + "." + _n)
+json.dumps(_r)`, { globals: py.globals.get("dict")() }));
+    // Two take a parameter called key and call nothing with it: an environment variable's name.
+    assert.deepStrictEqual(found, ["os.getenv", "os.walk"]);
+    await asks(t, "import os\nimport numpy as np\nx = [p for p in os.walk('/none', onerror=np.abs)]", /walk\(\) is handed a callable/);
+    await asks(t, "import os\nimport numpy as np\nx = [p for p in os.walk('/none', True, np.abs)]", /walk\(\) is handed a callable/);
+    await runs(t, "import os\n[1 for p in os.walk('/none', onerror=lambda e: 1)]", []);
+});
+for (const [name, call] of Object.entries(CALLS_ARG)) {
+    test(`pandas ${name} asks for a callable that is not the cell's own, a class included`, { timeout: 60000 }, async (t) => {
+        await asks(t, `import numpy as np\nx = ${call.replace("F", "np.abs")}`, new RegExp(`${{ applymap: "pipe", agg: "aggregate" }[name] ?? name}\\(\\) is handed a callable`));
+        await asks(t, `x = ${call.replace("F", "C")}`, /is handed a callable/, "from io import FileIO as C");
+        await asks(t, `x = ${call.replace("F", "P")}`, /is handed a callable|which holds the builtin partial/, "import functools\nP = functools.partial(max, 1)");
+    });
+}
+test("pandas callers run the cell's own functions and the fixed list", { timeout: 60000 }, async (t) => {
+    await runs(t, "df['c'].map(str).tolist()", ["1.0", "2.0"]);
+    await runs(t, "df['c'].apply(lambda x: x + 1).tolist()", [2, 3]);
+    await runs(t, "df.assign(d=lambda f: f['c'] * 2)['d'].tolist()", [2, 4]);
+    await runs(t, "df.rename(columns=lambda c: c + '1').shape[1]", 1);
+    await runs(t, "df.to_dict(into=dict)", { c: { 0: 1, 1: 2 } });
+    await runs(t, "df['c'].astype(int).tolist()", [1, 2]);
+});
+
+// --- a name an approved cell left that holds a callable the gate would not judge ---
+
+const LEFT = [
+    ["an array's method", "f = b.fill", ["f(0.)", "x = f", "[f][0](0.)", "(lambda: f(0.))()"]],
+    ["a method in a list", "f = [b.fill]", ["f[0](0.)"]],
+    ["a method in a dict", "f = {'k': [b.fill]}", ["f['k'][0](0.)"]],
+    ["a method in an object array", "f = np.array([b.fill], dtype=object)", ["f[0](0.)"]],
+    ["a method in a series", "f = pd.Series([b.fill])", ["f.iloc[0](0.)"]],
+    ["a method in a frame", "f = pd.DataFrame({'a': [b.fill]})", ["f['a'].iloc[0](0.)"]],
+    ["a method read off its class", "f = np.ndarray.fill", ["f(b, 0.)"]],
+    ["a list's append", "f = L.append", ["f(1)"]],
+    ["a special method", "f = b.__setitem__", ["f(0, 1.)"]],
+    ["a file builtin", "f = open", [`f('${NEW}', 'w')`]],
+    ["a module function", "from os import remove as f", [`f('${KEEP}')`, `list(map(f, ['${KEEP}']))`, `max(['${KEEP}'], key=f)`]],
+    ["a map over a builtin", `f = map(open, ['${NEW}'], ['w'])`, ["list(f)", "[1 for x in f]", "next(f)"]],
+    ["a filter", `import os\nf = filter(os.remove, ['${KEEP}'])`, ["list(f)"]],
+    ["an iterator that calls", `import functools\nf = iter(functools.partial(open, '${NEW}', 'w'), 1)`, ["next(f)"]],
+    ["an itertools iterator", `import itertools\nf = itertools.starmap(open, [('${NEW}', 'w')])`, ["list(f)"]],
+    ["a defaultdict's factory", `import collections, functools\nf = collections.defaultdict(functools.partial(open, '${NEW}', 'w'))`, ["f['a']"]],
+    ["a function that names one", "g = b.fill\ndef f():\n    g(0.)", ["f()"]],
+    ["a function that closes over one", "def mk(g):\n    return lambda: g(0.)\nf = mk(b.fill)", ["f()"]],
+    ["a default that is one", "def f(g=b.fill):\n    g(0.)", ["f()"]],
+    ["a class whose length is one", "import os\nclass C:\n    __len__ = b.fill\nf = C()", ["len(f)"]],
+];
+for (const [label, full, cells] of LEFT) {
+    test(`it asks at the name: ${label}`, { timeout: 60000 }, async (t) => {
+        for (const code of cells) await asks(t, code, /the name f, which holds /, full);
+    });
+}
+test("such a name asks only when it is read, and an admitted import does not", { timeout: 60000 }, async (t) => {
+    await runs(t, "1 + 1", 2, "f = b.fill\nfrom os import remove");
+    await runs(t, "f = 2\nf + 1", 3, "f = b.fill");
+    await runs(t, "fsum([1, 2])", 3, "from math import fsum");
+    await runs(t, "f(2)", 3, "def g(x):\n    return x + 1\ndef f(x):\n    return g(x)");
+});
+test("a function an approved cell wrote hands nothing on", { timeout: 60000 }, async (t) => {
+    await asks(t, `h('${NEW}')`, /map\(\) is handed a callable/, "def h(p):\n    return list(map(open, [p], ['w']))");
+    await asks(t, `h('${NEW}')`, /sorted\(\) is handed a callable/, "def h(p):\n    return sorted([p], key=open)");
+});
+test("type() with three arguments asks", { timeout: 60000 }, async (t) => {
+    await asks(t, "x = 1 if type('A', (), {}) else 2", /type\(\) with more than one argument/);
+    await runs(t, "type(3) is int", true);
+});
+
+// --- the mounted folder and the ml facade ---
+
+test("nothing reaches the mounted folder or the ml wire before the cell asks", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const calls = [];
+    const call = (op) => {
+        calls.push(op);
+        if (op === "stat") return { kind: "file", size: 4, mtimeMs: 0, hidden: false, readonly: false };
+        throw new Error("not served: " + op);
+    };
+    makeFilesMount({ FS: py.FS, ERRNO_CODES: py.ERRNO_CODES, call, data: new Uint8Array(16), Interrupted: class extends Error {}, chargeListing: undefined }).remount();
+    try {
+        const at = `${FILES_AT}/a.txt`;
+        for (const [code, full] of [[`list(map(open, ['${at}'], ['w']))`], [`sorted(['${at}'], key=open)`], [`list(map(f, ['${at}']))`, "from os import remove as f"],
+            [`list(map(f, ['${at}'], ['w']))`, "f = open"], [`list(f)`, `f = map(open, ['${at}'], ['w'])`], [`df['c'].apply(f)`, "from io import FileIO as f"]]) {
+            calls.length = 0;
+            await asks(t, code, /not in dialect/, full);
+            assert.deepStrictEqual(calls, [], code);
+        }
+    } finally { py.FS.unmount(FILES_AT); }
+    const make = `import json, base64, types\n_sent = []\ndef _send(*a, **k):\n    _sent.append(1)\n    raise RuntimeError("sent")\n${ML_FACADE}\nml, MlError = _ml_make(_send, types.SimpleNamespace(loads=json.loads, dumps=json.dumps, b64encode=base64.b64encode, b64decode=base64.b64decode))\ndel _ml_make`;
+    for (const [code, why, left] of [["list(map(ml.fetch, ['x']))", /attribute 'fetch'/, ""], ["sorted(['x'], key=ml.exec)", /attribute 'exec'/, ""], ["list(map(ml, ['x']))", /map\(\) is handed a callable/, ""],
+        ["list(map(f, ['x']))", /not in dialect/, "\nf = ml.fetch"], ["df['c'].apply(f)", /not in dialect/, "\nf = ml.fetch"], ["f('x')", /not in dialect/, "\nf = ml.fetch"]]) {
+        await asks(t, code, why, make + left);
+        assert.strictEqual(await inside(code, make + left, "len(_sent)"), 0, `${code} sends nothing`);
+    }
+});

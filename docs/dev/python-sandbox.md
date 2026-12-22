@@ -293,6 +293,17 @@ worker drives with `autoApprovePython` on:
    argument that can write is not listed at all (`UNLISTED` in make-corpus-count.py, `ndarray.round`): a checker on a
    C method does not survive a `*` or `**` call, which reaches the gate as the bound builtin rather than the descriptor
    its tables key on. `tests/python-dialect-out-args.test.mjs` enumerates both.
+   **A builtin that calls its argument takes only the cell's own functions and a fixed list; a refused builtin asks at
+   the name** (`python-dialect-callers.ts`). The gate judges the calls a cell's own code makes, and a call made from C
+   (`map` over its argument, `sorted`'s key) is not one of them, so the caller is judged instead: `map`, `filter`,
+   `sorted`, `min`, `max` and `list.sort` (`DIALECT_CALLERS`), the pandas methods that call an argument
+   (`DIALECT_PANDAS_CALLERS`, classes included) and `os.walk`'s `onerror`. The fixed list is `DIALECT_CALLABLE_ARGS`,
+   matched by identity, each entry with its reason; a function an approved cell wrote, a bound method and a partial are
+   not on it. Before the cell starts, `_ml_names` reads its compiled code and asks for a refused builtin it names (a name
+   the cell certainly bound first is its own), for `.sort` read as a value or called with `*` or `**` (the bound method
+   carries no check), and for a name an earlier cell left that holds a C method, an unadmitted builtin or an iterator that
+   calls one, at any depth. Of 5,777 corpus cells, none leaves such a name and one hands a caller anything else
+   (`map(Decimal, …)`). `tests/python-dialect-callers.test.mjs` fails when a manifest gains a name it has not classified.
    **The fork's `load_manifests` admits reading each standard-library name but registers no call**, so `decimal.Decimal`,
    `io.StringIO` or `csv.reader` was refused inside although `manifest-stdlib.json` lists it. `_ml_stdlib` registers
    each listed callable from its row (lifted; fresh when the row returns fresh), its kind's listed methods, and a listed
