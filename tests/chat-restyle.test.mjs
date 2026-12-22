@@ -1,7 +1,7 @@
 // chat-restyle.test.mjs — no stylesheet anchors a `:has()` on an element whose subtree is the page, the transcript or a
 // code block. Such a rule is re-matched on every insert, remove and class write under its anchor and restyles all of it;
 // on the calm chat page that was most of the style recalc while a run streamed (notebooks/ui/chat-restyle.ipynb). The
-// components set a class instead (`start-field`, `has-corner`, `has-corner-files`, `has-waiting`, `finding`).
+// components set a class instead (`start-field`, `has-corner`, `has-waiting`, `finding`).
 "use strict";
 import { test } from "node:test";
 import assert from "node:assert/strict";
