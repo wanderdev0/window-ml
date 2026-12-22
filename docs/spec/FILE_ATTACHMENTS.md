@@ -1298,8 +1298,8 @@ RULED 2026-11-17 (Shane's idea, the details the coordinator's calls, in the coor
 #### The browser over a folder on disk (item 8's slice)
 
 PROPOSED (2026-12-21; the plan ruled by the coordinator the same day, its Q1 to Q8 and seven limits). BUILT the same
-day, the change hint the day after ("As built", at the end of this section). It specs item 8's two halves, the listing and
-the change hint, plus thumbnails and previews of a file in such a folder.
+day, the change hint the day after ("As built", at the end of this section). It specs item 8's two halves, the listing
+and the change hint, plus thumbnails and previews of a file in such a folder.
 It adds no host call and changes no host protocol: every call below is in window-ml-host's PROTOCOL.md, "Mounts". The
 panel is the chat page's (#2599); this section is what the runtime asks the host for and what it answers the panel.
 
@@ -1374,7 +1374,8 @@ to the hiding rules (`src/background.ts:1897`). It is never sent at the end of a
   per session in 250 ms, after the window ends, whatever the calls changed.
 - Only a call that started sends it. One refused, never approved, or cancelled before its start sends nothing; one that
   ran and failed, or was cancelled while running, sends it, since what it wrote before then is on disk.
-- The event is its type and its session on every route, a hub subscriber's included: no path, root token or program name.
+- The event is its type and its session on every route, a hub subscriber's included: no path, root token or program
+  name.
 - Why no `dirs`: they are shown paths of `files` only. A mount-qualified form is a session-contract change, left for
   a later slice. "No dirs" already means every open one, so an older client reads it correctly.
 - The named cost of item 8 stands. A change made outside an `ml.sh` call, or while no client is connected, is seen

@@ -176,18 +176,18 @@ wrapped in a `SessionEventEnvelope`: `v`, the global `session` id, an `epoch` an
 - **`files-changed` is a live hint on the subscription, beside `gone`, never an event**: `{ type: "files-changed",
   session, dirs? }`, with no cursor, never kept in the session's history, backfill or export, so a client that was not
   connected lists on open. Sent at most once per commit (a cell's or tool step's `commitTx`), attach, or hiding-rule
-  change, coalesced, never once per file. The end of an `ml.sh` call, or a committed `ml.sh.put`, that could have changed a
-  folder on disk the session listed sends it too, with no `dirs`, at most once in 250 ms. A hiding-rule change sends it with no `dirs`, after the offscreen reader has
-  dropped its lists (`FILES_HIDE_CHANGED`), to the watchers of each session whose resolved hiding rules changed: a
-  session rule reaches that session's, a global rule that of every session listed since the browser started (the worker
-  keeps what it compares against across an eviction, for the 256 most recently listed), and a page that resumes a
-  subscription is sent the hint once. Over a hub it carries the session alone. Known limit: a browser restart clears
-  what the worker compares against, and a hub client, connected to the hub throughout, does not list again when the
-  runtime comes back, so its open tree may show a stale hidden or shown mark until it next lists. `dirs` holds at most 16 shown paths; absent means every open directory. It carries no names below
+  change, coalesced, never once per file. The end of an `ml.sh` call, or a committed `ml.sh.put`, that could have
+  changed a folder on disk the session listed sends it too, with no `dirs`, at most once in 250 ms. A hiding-rule change
+  sends it with no `dirs`, after the offscreen reader has dropped its lists (`FILES_HIDE_CHANGED`), to the watchers of
+  each session whose resolved hiding rules changed: a session rule reaches that session's, a global rule that of every
+  session listed since the browser started (the worker keeps what it compares against across an eviction, for the 256
+  most recently listed), and a page that resumes a subscription is sent the hint once. Over a hub it carries the session
+  alone. Known limit: a browser restart clears what the worker compares against, and a hub client, connected to the hub
+  throughout, does not list again when the runtime comes back, so its open tree may show a stale hidden or shown mark
+  until it next lists. `dirs` holds at most 16 shown paths; absent means every open directory. It carries no names below
   `dirs`, no counts and no bytes. Over a hub it rides the sealed body as `gone` and `reset` do (`encodeStreamFrame`),
   since `dirs` holds paths: the hub never reads it, and a hint its ring replays costs only a re-list. Additive: a client
   that does not know the type ignores it and loses nothing but freshness.
-
 - **`omitted`: what the runtime left out of an event so it fits one hub message.** The hub closes a connection that
   sends a payload over its limit, and one screenshot step can be larger, so over a hub every event, live and in a
   `session.backfill` page, goes through one rule (`fitEvent`, `src/session/fit-event.ts`) at one budget (the hub's
