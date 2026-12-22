@@ -4748,6 +4748,29 @@ test("the session header's two lines of text start at the same left edge: phone,
     }
 });
 
+test("the time under a short message of yours is one line, below the bubble and inside the page: desktop and phone", async () => {
+    for (const [label, viewport, touch] of [["desktop", DESKTOP, false], ["compact", { width: 460, height: 900 }, false], ["phone", PHONE, true]]) {
+        const { page, errors } = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`, null, touch);
+        await page.evaluate((key) => {
+            const f = globalThis.__chatFake, q = f.held.get(key).log[0].event;
+            f.emit(key, { ...q, id: "short-1", ts: Date.now(), session: { ...q.session, turn: 1 }, request: { ...q.request, messages: [{ role: "user", content: "Ok?" }] } });
+        }, CHAT);
+        const bubble = page.locator(".msg.user", { hasText: "Ok?" });
+        await bubble.locator(".mrow .time").waitFor();
+        const m = await bubble.evaluate((el) => {
+            const range = document.createRange();
+            range.selectNodeContents(el.querySelector(".mrow .time"));
+            const t = range.getBoundingClientRect(), lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+            return { lines: lines.size, timeTop: t.top, timeLeft: t.left, bubbleBottom: el.getBoundingClientRect().bottom };
+        });
+        expect(m.lines, `${label}: ${JSON.stringify(m)}`).toBe(1);
+        expect(m.timeTop, `${label}: the time starts under the bubble`).toBeGreaterThanOrEqual(m.bubbleBottom);
+        expect(m.timeLeft, `${label}: the time is inside the page`).toBeGreaterThanOrEqual(0);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
 test("files panel, grid: every tile's icon box is the same height and every name the same distance from its tile's top, whatever its thumbnail state", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
     const f = (name, n, o = {}) => ({ name, size: 20000 + n * 777, mtimeMs: 1795100000000 + n * 1000, ...o });

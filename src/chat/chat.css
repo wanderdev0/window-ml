@@ -433,8 +433,9 @@ html, body, #root { height: 100%; }
    bubble's own words (it must not eat a click meant for the text); moved out from under them it covers nothing, and
    leaving it transparent meant the pointer crossing the timestamp — a third of the row — counted as leaving, so the
    copy and edit buttons beside it went out. The gap under the bubble is the row's own breathing room: at -1.35em it
-   sat against the words it belongs to. */
-.chat.calm .msg.user .mrow { top: auto; bottom: -1.55em; right: 6px; margin: 0; opacity: .6; pointer-events: auto; }
+   sat against the words it belongs to. Its width is its own (`max-content`): held to the bubble's, a short message
+   wrapped the time and pushed it up over the words. */
+.chat.calm .msg.user .mrow { top: auto; bottom: -1.55em; right: 6px; width: max-content; margin: 0; opacity: .6; pointer-events: auto; }
 .chat.calm .msg.user .utext { line-height: 1.55; }
 /* Your images line up under your bubble, on your side, at its width. */
 .chat.calm .sent-tiles { justify-content: flex-end; margin: -6px 0 16px auto; max-width: min(84%, 34rem); }
