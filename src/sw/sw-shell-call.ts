@@ -16,7 +16,7 @@ import type { TokenStore } from "../pointers/token-pipe";
 import { bytesOf, HostError, hostTakesEnvelope, READ_CHUNK, type HostClient, type HostPutFacts, type HostEnvelope, type HostFacts, type HostStream } from "../shell/host-protocol";
 import { credentialFor, envelopeFor, isShipped, factsFlavour, flavourReplan, envelopeMismatch, envelopeText, manifestFor, manifestsFor, parseShRun, planSpawn, protectedChangesText, shFacts, shOut, shOutcome, shResult, wireCodeOf, REVEALS_CAUSE, revealsAllowOf, revealsListed, ShRefused, SH_HEAD_BYTES, SH_HOST_TIMEOUT_MS, SH_LEASE_MS, type ShFacts, type ShOut, type ShResult, type ShRunRequest, utf8CutTail } from "../shell/sh-call";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
-import { detachedCapMs, detachTask, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, wakeLead, wakesOnFinish, type TailAnswer, type TaskOutcome } from "./sw-tasks";
+import { detachedCapMs, detachTask, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, taskCallEnded, taskEndedRefusal, wakeLead, wakesOnFinish, type TailAnswer, type TaskOutcome } from "./sw-tasks";
 import { toolToken } from "../util";
 import { defineState } from "../state-registry";
 import { binaryKind } from "./body-read";
@@ -426,6 +426,8 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                 const again = judgeCall(ctx.runId, "sh", asPolicyFacts(f), f.placement);
                 if (again.decision === "deny") { await discard(); return refuse("Denied", `ml.sh: ${denyText(again.by)}`); }
                 if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh: the run was cancelled"); }
+                // Its task ended or was cancelled while the call was judged: nothing starts.
+                if (taskOver(ctx)) { await discard(); return refuse("Denied", taskEndedRefusal("ml.sh")); }
                 // Listening BEFORE the start: a cancel that lands while the host is starting it still reaches it (finding C).
                 const onAbort = () => { void h.client.cancel(id).catch(() => { /* not started yet, or already done */ }); };
                 ctx.signal.addEventListener("abort", onAbort);
@@ -547,6 +549,14 @@ export async function revealsAllowList(): Promise<readonly string[]> {
 }
 
 /**
+ * Whether the call is a task's whose end came while the call was judged: then nothing of it starts or is written.
+ * @param ctx the call
+ */
+function taskOver(ctx: Pick<ShCallContext, "runId" | "task">): boolean {
+    return ctx.task !== undefined && taskCallEnded(ctx.runId, ctx.task.id);
+}
+
+/**
  * The version the program reports, for a manifest written against a version range (the coordinator's ruling): an
  * ordinary call of the manifest's own version args, effects empty, judged like any other; free only under the OS
  * sandbox, so on the plain host it is never raised (and the version stays unread). Refused outright for a program
@@ -559,7 +569,7 @@ export async function revealsAllowList(): Promise<readonly string[]> {
  *  (ruling 31), so it starts only once the program is listed
  * @returns the version, null when it was not read, or null too for a manifest that reads none
  */
-export async function versionOf(ctx: Pick<ShCallContext, "runId" | "seq" | "signal">, h: ShellHost, facts: HostFacts, manifests?: readonly ProgramManifest[], revealsAllow: readonly string[] = []): Promise<string | null> {
+export async function versionOf(ctx: Pick<ShCallContext, "runId" | "seq" | "signal" | "task">, h: ShellHost, facts: HostFacts, manifests?: readonly ProgramManifest[], revealsAllow: readonly string[] = []): Promise<string | null> {
     const m = manifestFor(facts.argv, undefined, manifests);
     // A flavoured manifest reads its gnu probe, and only when nothing cheaper told the flavour (an in-root program, a
     // file of another name, the macOS system program: flavourOf); any other manifest reads its version range's.
@@ -574,8 +584,8 @@ export async function versionOf(ctx: Pick<ShCallContext, "runId" | "seq" | "sign
     if (facts.placement !== "host-sandbox") { log("not-sandboxed"); return null; }
     if (!fp) { log("no-fingerprint"); return null; }
     if (versions.has(fp)) return versions.get(fp) ?? null;
-    // Nothing starts after a cancel, the probe included (finding B).
-    if (ctx.signal.aborted) return null;
+    // Nothing starts after a cancel, the probe included (finding B), nor for a task that ended.
+    if (ctx.signal.aborted || taskOver(ctx)) return null;
     const probe = await spawnBound(h, ctx.runId, { argv: [facts.program.path, ...spec.args], cwd: facts.cwd.path, mode: "host", timeoutMs: PROBE_TIMEOUT_MS, owner: ownerOf(ctx) });
     const drop = () => h.client.discard(probe.id).catch(() => { /* gone */ });
     // The same file the call resolved, under the same enforcer: otherwise its answer is not this program's.
@@ -588,7 +598,7 @@ export async function versionOf(ctx: Pick<ShCallContext, "runId" | "seq" | "sign
     const j = judgeCall(ctx.runId, "sh", asPolicyFacts(judged), "host-sandbox");
     // Only an allow starts it: a store not loaded yet, an `ask` policy or no answer would need a card, which a probe never raises.
     if (j.decision !== "allow") { await drop(); log(j.decision === "deny" ? "denied" : "would-ask"); return null; }
-    if (ctx.signal.aborted) { await drop(); return null; }
+    if (ctx.signal.aborted || taskOver(ctx)) { await drop(); return null; }
     let version: string | null = null;
     try {
         // The probe's envelope derives from what was judged, as every start's does: a probe never runs under the floor
@@ -820,9 +830,11 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
             try {
                 for (let at = 0; at < bytes.length; at += READ_CHUNK) {
                     if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh.put: the run was cancelled; nothing was written"); }
+                    if (taskOver(ctx)) { await discard(); return refuse("Denied", `${taskEndedRefusal("ml.sh.put")}; nothing was written`); }
                     await h.client.write(facts.id, at, { $bytes: bytesToB64(bytes.subarray(at, at + READ_CHUNK)) });
                 }
                 if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh.put: the run was cancelled; nothing was written"); }
+                if (taskOver(ctx)) { await discard(); return refuse("Denied", `${taskEndedRefusal("ml.sh.put")}; nothing was written`); }
             } catch (e) { await discard(); return failure(e); }
             let done;
             // A commit consumes the put whatever its outcome: nothing to discard after it.

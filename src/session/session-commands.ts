@@ -5,6 +5,7 @@
 //
 // Pure over its dependencies (`CommandDeps`), which sw-sessions.ts and background.ts fill in with the real ones, so
 // every command's decisions are tested in Node without a browser (tests/session-commands.test.mjs).
+import { MOUNT_SENTENCE, type PanelMounts } from "./files-mounts";
 import type { NeutralMessage } from "../contract/contract-chat";
 import { MAX_CONTINUE_STEPS } from "../agent/step-budget";
 import { AGENT_START_PAGE } from "../contract/contract-config";
@@ -16,19 +17,27 @@ import { PlacementRefused } from "../privacy-placement";
 import { bytesToB64 } from "../contract/bytes-b64";
 import { clientUiOf } from "../agent/current-client";
 import type { SessionHistory } from "./session-store";
-import type { Command, CommandError, CommandFrom, CommandResult, CommandType, FilesListing, ListedSession, ModelChoice, SessionId, SessionSummary, StorageReport, TabGroupInfo, TabInfo } from "./session-host";
+import type { Command, CommandError, CommandFrom, CommandResult, CommandType, FilesListing, FilesMountRoot, ListedSession, ModelChoice, SessionId, SessionSummary, StorageReport, TabGroupInfo, TabInfo } from "./session-host";
 import type { SessionIndex } from "./session-index";
 import { capTitle } from "./session-title";
 import { fitEvent, hubEventBudget, jsonBytes } from "./fit-event";
 import { withoutStepEdits } from "./step-edits";
+import { withHubPageAsks } from "../page-ask";
 import { approvalKey } from "../approval-key";
 import { ImagesRefused, VISION_UNKNOWN_REFUSAL } from "../image-gate";
 import { holdsShownMarker } from "../secret-scrub";
 import { imageHeader } from "./image-header";
-import { isFilePath } from "./mount-path";
+import { inMount, isFilePath } from "./mount-path";
 import { thumbRefusal, THUMB_SENTENCE, type FilesThumbAnswer } from "./files-thumb-serve";
+import { isPreviewMax, previewRefusal, type FilesPreviewAnswer } from "./files-preview-serve";
+import { PREVIEW_SENTENCE } from "./files-preview";
 import { handedOn } from "./send-dedupe";
 import { PAGE_KEY_PREFIX } from "./page-session-key";
+import { FILE_PREVIEW_MAX } from "./session-host";
+
+/** Whether a command is a person's own (ruling B): this browser's pages or a hub device, never a run, `ml.fs`, a tool or
+ *  a page. Only a person's command reaches a folder on disk. */
+const personOf = (from: CommandFrom | undefined): boolean => from?.via === "this browser" || from?.via === "hub";
 
 
 /** What `session.unarchive` answers when a live session already holds the archived one's id: nothing was moved. */
@@ -157,6 +166,13 @@ export interface CommandDeps {
     /** a small picture of one image file of a session's `/files/`, drawn in the offscreen document
      *  (files-thumb-serve.ts); the command's own failure with its fixed sentence, or the picture */
     thumbnailFile?(hash: string, path: string): Promise<FilesThumbAnswer>;
+    /** the read-only panel mounts over the `ml.sh` roots (files-mounts.ts): a `files.list`, `files.thumbnail` or
+     *  `files.preview` naming a root's token goes here, and a person's roots listing gets its `mounts` from it */
+    panelMounts?: PanelMounts;
+    /** the start of one file of a session's `/files/`, at most `max` bytes (already clamped to `FILE_PREVIEW_MAX`), read
+     *  in the offscreen document through the model's reader (files-preview-serve.ts); the preview, or the command's own
+     *  failure with its fixed sentence */
+    previewFile?(hash: string, path: string, max: number): Promise<FilesPreviewAnswer>;
     /** name a session (a capped, non-empty title), or with null return it to a generated title */
     renameSession(hash: string, title: string | null): void;
     /** every event this runtime still holds for a session, oldest first; empty when it holds none */
@@ -474,7 +490,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             let first = Math.max(base, end - limit);
             let events = all.slice(first - base, end - base);
             // A step's `edits` (the person's diff rows) never cross to a hub, on either branch below; a local reader keeps them.
-            if (from?.via === "hub") events = events.map(withoutStepEdits);
+            if (from?.via === "hub") events = events.map((e) => withHubPageAsks(withoutStepEdits(e)));
             // OVER A HUB, the page is cut by BYTES as well: a page of screenshots is tens of megabytes, and an answer
             // over the hub's limit would be refused whole. Each event is fitted to the live stream's budget, so its
             // copy here is the one the live stream sent; then whole events are packed, newest first, until the next
@@ -966,26 +982,53 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         "files.list": async (c, from) => {
             const s = session(c);
             if (s.error) return s.error;
-            if (!deps.listFiles) return fail("unsupported", "this runtime lists no files");
-            if (c.mount !== undefined && c.mount !== "files") return fail("unsupported", "the only mount listed is files");
-            if (typeof c.path !== "string") return fail("invalid", "path is a directory under /files/, \"\" for the root");
+            const onMount = c.mount !== undefined && c.mount !== "files";
+            // A mount token is a person's (ruling B): anything else naming one is refused before the mounts layer sees it.
+            if (onMount && (!personOf(from) || typeof c.mount !== "string")) return fail("invalid", MOUNT_SENTENCE.unknown);
+            if (!onMount && !deps.listFiles) return fail("unsupported", "this runtime lists no files");
+            if (onMount && !deps.panelMounts) return fail("invalid", MOUNT_SENTENCE.unknown);
+            if (typeof c.path !== "string" || (onMount && !inMount(c.path))) return fail("invalid", "path is a directory under /files/, \"\" for the root");
             if (c.cursor !== undefined && typeof c.cursor !== "string") return fail("invalid", "the cursor is one this runtime gave");
             if (c.limit !== undefined && (typeof c.limit !== "number" || !Number.isInteger(c.limit) || c.limit < 1 || c.limit > 500)) return fail("invalid", "limit is a whole number from 1 to 500");
             let r;
             // The stored names and the deciding rules go to this browser's own pages only, never to a hub device: the
             // sender decides, never a field of the command (SESSION_CONTRACT.md, `files.list`).
             const detail = from.via === "this browser";
-            try { r = await deps.listFiles(s.id.hash, c.path, { ...(c.cursor !== undefined ? { cursor: c.cursor } : {}), ...(c.limit !== undefined ? { limit: c.limit } : {}), ...(detail ? { detail } : {}) }); }
+            const opts = { ...(c.cursor !== undefined ? { cursor: c.cursor } : {}), ...(c.limit !== undefined ? { limit: c.limit } : {}), ...(detail ? { detail } : {}) };
+            if (onMount) {
+                try { r = await deps.panelMounts!.list(s.id.hash, c.mount as string, c.path, opts); }
+                catch { return fail("unavailable", MOUNT_SENTENCE.unavailable); }
+                if (!r || typeof r !== "object") return fail("unavailable", MOUNT_SENTENCE.unavailable);
+                return "ok" in r ? ok(r.ok) : fail(r.fail, r.message);
+            }
+            try { r = await deps.listFiles!(s.id.hash, c.path, opts); }
             catch { return fail("unavailable", "the session's files could not be read"); }
             if (!r || typeof r !== "object") return fail("unavailable", "the session's files could not be read");
-            return "ok" in r ? ok(r.ok) : fail(r.fail, r.message);
+            if (!("ok" in r)) return fail(r.fail, r.message);
+            // The roots of the person's folders on disk, at the root of `files`, to a person's command only (ruling B).
+            if (c.path === "" && c.cursor === undefined && personOf(from) && deps.panelMounts) {
+                let mounts: FilesMountRoot[] | undefined;
+                try { mounts = await deps.panelMounts.roots(s.id.hash); } catch { mounts = undefined; }
+                if (Array.isArray(mounts) && mounts.length) return ok({ ...r.ok, mounts: mounts.map((m) => ({ token: m.token, name: m.name })) });
+            }
+            return ok(r.ok);
         },
 
-        "files.thumbnail": async (c) => {
+        "files.thumbnail": async (c, from) => {
             const s = session(c);
             if (s.error) return s.error;
+            if (c.mount !== undefined && c.mount !== "files") {
+                if (!personOf(from) || !deps.panelMounts || typeof c.mount !== "string") return fail("invalid", MOUNT_SENTENCE.unknown);
+                // A mount's bytes are drawn only for the device that holds the folder.
+                if (from.via !== "this browser") return fail("unsupported", PREVIEW_SENTENCE.hub);
+                if (!isFilePath(c.path)) return fail("invalid", THUMB_SENTENCE.path);
+                let m;
+                try { m = await deps.panelMounts.thumbnail(s.id.hash, c.mount, c.path); }
+                catch { return fail("unavailable", THUMB_SENTENCE.unavailable); }
+                if (!m || typeof m !== "object") return fail("unavailable", THUMB_SENTENCE.unavailable);
+                return "ok" in m ? ok(m.ok) : fail(m.fail, m.message);
+            }
             if (!deps.thumbnailFile) return fail("unsupported", THUMB_SENTENCE.noRuntime);
-            if (c.mount !== undefined && c.mount !== "files") return fail("unsupported", THUMB_SENTENCE.mount);
             if (!isFilePath(c.path)) return fail("invalid", THUMB_SENTENCE.path);
             // PRIVACY MODE does not cover a thumbnail, and there is no gate (ruled 2026-12-14, FILE_THUMBNAILS.md): it is
             // the person viewing their own session's files, with no run and no tab, as `files.list` is.
@@ -996,6 +1039,40 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if ("ok" in r) return ok(r.ok);
             // Only a sentence this command may carry reaches a client, whatever the server said.
             const refused = thumbRefusal(r.fail, r.message);
+            return fail(refused.fail, refused.message);
+        },
+
+        "files.preview": async (c, from) => {
+            // A hub device is never shown a file's bytes: the sender decides, never a field of the command, and it is
+            // refused before anything is looked up or read (FILE_ATTACHMENTS.md, "The preview").
+            if (from.via !== "this browser") return fail("unsupported", PREVIEW_SENTENCE.hub);
+            const s = session(c);
+            if (s.error) return s.error;
+            if (c.mount !== undefined) {
+                // A root's file, by the token a person's roots listing gave (files-mounts.ts); `files` is the shelf by
+                // name only, which this command reads without `mount`.
+                if (c.mount === "files") return fail("unsupported", PREVIEW_SENTENCE.noRuntime);
+                if (!personOf(from) || !deps.panelMounts || typeof c.mount !== "string") return fail("invalid", MOUNT_SENTENCE.unknown);
+                if (!isFilePath(c.path)) return fail("invalid", PREVIEW_SENTENCE.path);
+                if (!isPreviewMax(c.max)) return fail("invalid", PREVIEW_SENTENCE.max);
+                let m;
+                try { m = await deps.panelMounts.preview(s.id.hash, c.mount, c.path, Math.min(c.max ?? FILE_PREVIEW_MAX, FILE_PREVIEW_MAX)); }
+                catch { return fail("unavailable", PREVIEW_SENTENCE.unavailable); }
+                if (!m || typeof m !== "object") return fail("unavailable", PREVIEW_SENTENCE.unavailable);
+                return "ok" in m ? ok(m.ok) : fail(m.fail, m.message);
+            }
+            if (!deps.previewFile) return fail("unsupported", PREVIEW_SENTENCE.noRuntime);
+            if (!isFilePath(c.path)) return fail("invalid", PREVIEW_SENTENCE.path);
+            if (!isPreviewMax(c.max)) return fail("invalid", PREVIEW_SENTENCE.max);
+            // PRIVACY MODE does not cover a preview, and there is no gate (ruled 2026-12-21): it is the person viewing their
+            // own session's files, with no run and no tab, as `files.list` and `files.thumbnail` are.
+            let r: FilesPreviewAnswer;
+            try { r = await deps.previewFile(s.id.hash, c.path, Math.min(c.max ?? FILE_PREVIEW_MAX, FILE_PREVIEW_MAX)); }
+            catch { return fail("unavailable", PREVIEW_SENTENCE.unavailable); }
+            if (!r || typeof r !== "object") return fail("unavailable", PREVIEW_SENTENCE.unavailable);
+            if ("ok" in r) return ok(r.ok);
+            // Only a sentence this command may carry reaches a client, whatever the server said.
+            const refused = previewRefusal(r.fail, r.message);
             return fail(refused.fail, refused.message);
         },
 

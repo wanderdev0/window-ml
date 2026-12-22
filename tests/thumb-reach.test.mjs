@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { SessionIndex } from "../src/session/session-index.ts";
 import { createCommandHandler } from "../src/session/session-commands.ts";
 import { THUMB_SENTENCE } from "../src/session/files-thumb-serve.ts";
+import { MOUNT_SENTENCE } from "../src/session/files-mounts.ts";
 import { HANDLE_MAP } from "../src/page-relay.ts";
 
 const listeners = [];
@@ -30,7 +31,7 @@ function world() {
     const index = new SessionIndex({ runtime: "local", spawn: "w1" });
     index.ingest(startEvent(HASH), { tabId: 1, trusted: true });
     const asked = [];
-    const deps = new Proxy({ runtime: "local", index, ownsRuntime: undefined }, {
+    const deps = new Proxy({ runtime: "local", index, ownsRuntime: undefined, panelMounts: undefined }, {
         get(t, k) {
             if (typeof k !== "string" || k in t) return t[k];
             return async (...a) => { asked.push([k, ...a]); return { fail: "not-found", message: "no such file" }; };
@@ -40,18 +41,18 @@ function world() {
 }
 const thumb = (over = {}) => ({ type: "files.thumbnail", session: { runtime: "local", hash: HASH }, path: "agent/x.png", ...over });
 
-test("files.thumbnail: a mount other than files, or one that is not a string, is unsupported with the mount sentence and reads nothing", async () => {
+test("files.thumbnail: a mount other than files that the runtime never gave, or one that is not a string, is invalid as an unknown folder and reads nothing", async () => {
     for (const mount of ["agent", 7, null, {}, ["files"]]) {
         const { run, asked } = world();
         const r = await run(thumb({ mount }));
-        assert.deepEqual([r.ok, r.error?.code, r.error?.message], [false, "unsupported", THUMB_SENTENCE.mount], `mount ${JSON.stringify(mount)}`);
+        assert.deepEqual([r.ok, r.error?.code, r.error?.message], [false, "invalid", MOUNT_SENTENCE.unknown], `mount ${JSON.stringify(mount)}`);
         assert.deepEqual(asked, [], "no server is asked");
     }
     // positive control: the files mount, and an absent one, are not refused as a mount
     for (const over of [{ mount: "files" }, {}]) {
         const { run, asked } = world();
         const r = await run(thumb(over));
-        assert.notEqual(r.error?.message, THUMB_SENTENCE.mount);
+        assert.notEqual(r.error?.message, MOUNT_SENTENCE.unknown);
         assert.ok(asked.length > 0, "the server was asked");
     }
 });

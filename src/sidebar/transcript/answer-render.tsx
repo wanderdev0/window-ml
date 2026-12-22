@@ -4,7 +4,7 @@
 import { withoutModelNotes } from "./model-notes";
 import { ViewDrawn, ViewFallback } from "./view-drawn";
 import { codeOf } from "./summaries";
-import { drawViewEmbed, findViewRecord, stepOrigin, viewNotInSession, viewPastCap, type EmbedDraw } from "../../view/view-embed";
+import { drawViewEmbed, findViewRecord, stepOrigin, viewNotInSession, viewPastCap, viewTooLargeToDraw, type EmbedDraw } from "../../view/view-embed";
 import { VIEW_EMBEDS_PER_ANSWER } from "../../view/view-node";
 import type { ComponentChildren } from "preact";
 import { h } from "preact";
@@ -226,7 +226,9 @@ function TokenRef({ seg, run, scope, standalone, viewAt }: { seg: Extract<Answer
         const saved = viewSavedCopy(step);
         const rec = (viewAt ?? 0) < VIEW_EMBEDS_PER_ANSWER ? findViewRecord(run.steps ?? [], hash, seg.view) : null;
         const out: EmbedDraw = (viewAt ?? 0) >= VIEW_EMBEDS_PER_ANSWER ? { why: viewPastCap(seg.view) }
-            : rec ? drawViewEmbed(rec, seg.view, saved, stepOrigin(step)) : { why: viewNotInSession(seg.view) };
+            : !rec ? { why: viewNotInSession(seg.view) }
+            : typeof step.viewCopyChars === "number" && typeof step.viewCopy !== "string" ? { why: viewTooLargeToDraw(seg.view, step.viewCopyChars) }
+            : drawViewEmbed(rec, seg.view, saved, stepOrigin(step));
         if ("drawn" in out) return <TokBlock node={<ViewDrawn drawn={out.drawn} frame={`view of @tool:${seg.id} · ${name}`} source={{ code: codeOf(step)?.text, jump: (seq) => scrollToStepSeq(seq, run.hash) }} />} label={label} tip={provenance} name={name} onJump={jump} />;
         return <TokBlock node={<>{node}<ViewFallback why={out.why} /></>} label={label} tip={provenance} name={name} onJump={jump} />;
     }
@@ -241,14 +243,17 @@ function TokenRef({ seg, run, scope, standalone, viewAt }: { seg: Extract<Answer
 }
 
 /**
- * The text a `| view:` embed checks and draws a view against: the fuller Out copy the step's pointer holds
- * ({@link fullerOutCopy}, kept up to UI_OUT_CAP and scrubbed as the cell's is) where it is longer than the result,
- * else the result, either without the notes written to the model alone ({@link withoutModelNotes}): the same text the
- * view was compiled over.
+ * The text a `| view:` embed checks and draws a view against: the step's view copy where the worker wrote one
+ * (`AgentStep.viewCopy`: a fetched JSON body without its "Fetched" line, a piped dereference's reduction without its
+ * header), which is the text the view's pointer holds; else the fuller Out copy the step's pointer holds
+ * ({@link fullerOutCopy}, kept up to UI_OUT_CAP and scrubbed as the cell's is) where it is longer than the result, else
+ * the result, either without the notes written to the model alone ({@link withoutModelNotes}): the same text the view
+ * was compiled over. A step saved before the view copy existed has none, and draws as it did then.
  * @param {AgentStep} step The cited step.
  * @returns {string} The saved copy.
  */
 export function viewSavedCopy(step: AgentStep): string {
+    if (typeof step.viewCopy === "string") return step.viewCopy;
     const d = step.renderOut;
     const full = fullerOutCopy(d);
     return withoutModelNotes(full !== undefined && full.length > (step.result ?? "").length ? full : (step.result ?? ""));

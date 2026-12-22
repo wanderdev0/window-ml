@@ -69,3 +69,6 @@ export function rowOf(d: DirState, e: FileListEntry, open: boolean, parentReadon
     }
     return { entry: e, parentReadonly, stored };
 }
+
+/** Whether a row opens the file overlay: a file the listing does not mark hidden, whose shown name no other entry of its folder shares. */
+export const canPreview = (e: FileListEntry, shared: boolean): boolean => e.kind === "file" && !e.hidden && !shared;
