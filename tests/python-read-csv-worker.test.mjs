@@ -4,6 +4,7 @@
 // installed the loader redirect, so the setup must register the `pd.read_csv` a cell reaches; a hidden file under
 // /files is listed by the mount but refused at open, so an inside read raises the full path's PermissionError; and the
 // frame stays the run's, owned, for its later inside cells. The path and keyword rules are python-read-csv-inside's.
+// Last, one fact of the worker's run path that has nothing to do with CSV: every cell runs in its own decimal context.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert";
@@ -142,5 +143,20 @@ test("ADVERSARIAL: a path outside /files asks in the worker too, and so does a U
     for (const src of ["/home/pyodide/x.csv", "/lib/python314.zip", "http://127.0.0.1/sales.csv", "file:///files/attached/h1/sales.csv"]) {
         const r = await inside(`import pandas as pd\npd.read_csv(${JSON.stringify(src)})`);
         assert.ok(r.asked, `${src}: ${JSON.stringify(r)}`);
+    }
+});
+
+// --- the decimal context, through the worker's own run path: each cell has its own ---
+
+test("a decimal context an approved cell left is not a later cell's own, so naming it asks and leaves it unchanged", T, async () => {
+    // The first cell of a run, and one after an inside cell that used decimal: the worker gives no cell another's context.
+    for (const [run, before] of [["ctx1", null], ["ctx2", "import decimal\nx = decimal.Decimal(1) / 3"]]) {
+        if (before) assert.deepStrictEqual((await inside(before, run)).asked, null);
+        await ok("import decimal\nfrom decimal import Decimal\nc = decimal.getcontext()\nshown = str(c)", run);
+        for (const src of ["1 if c is None else 2", "Decimal('bad', c)", "max(Decimal(1), Decimal(2), c)"]) {
+            const r = await inside(src, run);
+            assert.match(r.asked ?? "", /the name c, which holds a decimal context/, `${run} ${src}: ${JSON.stringify(r)}`);
+        }
+        assert.equal(await ok("import decimal\nprint(c is decimal.getcontext(), str(c) == shown)", run), "False True", run);
     }
 });
