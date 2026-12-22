@@ -154,7 +154,7 @@ export function RunLogView({ run }: { run: string | null }) {
                                     : ""}
                             </div>
                         )
-                            : <OutputCell text fill>
+                            : <OutputCell text fill tail>
                                 {/* `counts` is over EVERY record, not the shown ones, so the colours are the
                                     same whether or not a subsystem is filtered out. */}
                                 <TimedOutput text={text} marks={marks}

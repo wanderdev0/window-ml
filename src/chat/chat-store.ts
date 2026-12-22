@@ -98,7 +98,7 @@ export class ChatStore {
      */
     private readonly deferred = new Map<SessionKey, { feed: SessionFeed; epoch: string; from: number; pages: { pos?: number; event: MlDebugEvent }[][] }>();
     /** How many files each session holds, as the root `files.list` last said (`count`); absent until asked, and after a
-     *  runtime that answered `unsupported`: the files button is drawn only for a session with an entry. */
+     *  runtime that answered `unsupported`: the session menu offers Files only for a session with an entry. */
     private readonly _filesCount = signal<ReadonlyMap<SessionKey, NonNullable<FilesListing["count"]>>>(new Map());
     /** Sessions whose root count is being asked now, and those that changed again meanwhile (asked once more after). */
     private readonly countAsking = new Map<SessionKey, boolean>();
@@ -512,6 +512,15 @@ export class ChatStore {
         const id = parseSessionKey(key);
         if (!id) return { ok: false, error: { code: "not-found", message: "no such session" } };
         return this.send({ type: "files.thumbnail", session: id, path }, { quiet: true });
+    }
+
+    /** The start of one text or binary file under a session's `/files/` (`files.preview`), no `max`: the runtime's own bound
+     *  applies. Quiet: the overlay says what went wrong in the runtime's fixed sentence. The answer is the caller's to hold
+     *  in memory and drop; this store keeps none of it. */
+    async filePreview(key: SessionKey, path: string): Promise<CommandResult<"files.preview">> {
+        const id = parseSessionKey(key);
+        if (!id) return { ok: false, error: { code: "not-found", message: "no such session" } };
+        return this.send({ type: "files.preview", session: id, path }, { quiet: true });
     }
 
     /** Ask the root for the count alone (one entry's worth). Asks that overlap run once more after, never in parallel. */

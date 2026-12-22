@@ -204,7 +204,7 @@ the job's own work, and the arithmetic is written beside the caps in tests.yml. 
 | `build` | that `dist/` still builds, and uploads a loadable extension |
 | `e2e (N/4)` | the built extension in a real Chromium — navigation, the SW lifecycle, layout, anything jsdom cannot represent. One quarter of the suite each (`--shard=N/4`); read the failing SHARD's log, not the `e2e` job's |
 | `e2e` | the four shards' verdict in one check: red if any shard was not green. Its own log only says which result it saw |
-| `e2e-real-model` | non-blocking, on demand / nightly only — a free hosted model, never a gate |
+| `e2e-real-model` | non-blocking, on demand only (paused from nightly 2026-12-21) — a free hosted model, never a gate |
 
 ## When an e2e shard fails: read what the page showed
 

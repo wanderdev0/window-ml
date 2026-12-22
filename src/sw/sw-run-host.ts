@@ -38,7 +38,7 @@ import { type MlConfig, modelFilterAllows, defaultExecWorld } from "../contract/
 import { workerPageContext } from "../agent/site-instructions";
 import { asOurBuiltins, builtinTexts, ourToolTexts, toolsRemovedLine } from "./builtin-texts";
 import { type RequestHint, hintSession, HASH_RE } from "../contract/contract-run";
-import { externalSheetIds, clipOut, isCurrentPage } from "../dom/dom";
+import { externalSheetIds, clipOut, clipValue, isCurrentPage } from "../dom/dom";
 import { sealedDescribe } from "../tools/tools";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
 import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission, releaseDebugger, releaseDebuggerAfter } from "./sw-cdp";
@@ -63,7 +63,7 @@ import { filesLostDrained, filesLostHeld, filesLostKept, openFilesLost } from ".
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execExpectMs, leaseExec, withExecLease } from "./sw-exec-task";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
 import { routeExec, execNames, namesDynamicTools, surveyMayEnterPage, withoutWorld, worldCardNote, type ExecRoute } from "./exec-routing";
-import { outputCapPrecheck } from "../contract/contract-pointers";
+import { outputCapPrecheck, resolveOutputCap } from "../contract/contract-pointers";
 import { pageWorldRefusal, withExecWorld } from "../tools/tool-details";
 import { answerFor, answerShapeFor, applyAnswerOps, resetAnswer, setAnswerSelector } from "./worker-answer";
 import { finalizeAnswer, type AnswerShapeItem } from "../pointers/answer-set";
@@ -120,10 +120,6 @@ import { inTabOrder, WORKER_RUN_REFUSED } from "./page-session-map";
 import { tabNow, topFrame } from "./top-frame";
 import { fetchKey } from "../fetch-canon";
 import { cellCodeOf } from "../ask-site";
-
-// The model-facing cap cdpEval clips its console to (exec's default per-slot cap) — the UI keeps far more, so
-// `seen` marks where the model's copy stopped, exactly like the main-world exec path.
-const CDP_EXEC_CAP = 500;
 
 /** How long a page's START_RUN or RESUME_RUN waits for the worker to restore its runs before it is refused. */
 export const RESTORE_WAIT_MS = 10_000;
@@ -301,10 +297,9 @@ function wholeDerefFor(runId: string): IsoDeps["deref"] {
 
 /**
  * The values a run holds, for a view compile (sw-view-compile.ts): its own pointers by exact id, the stored values under
- * its claim, and its session's registered-secret forms.
+ * its claim, and its session's registered-secret forms. A text past `UI_OUT_CAP` is refused, for the tool and for a cell.
  * @param {string} runId The run.
- * @param {boolean} [forTool] For `compile_view`: a tool's name is a handle for its latest output, and a text past
- *   `UI_OUT_CAP` is refused.
+ * @param {boolean} [forTool] For `compile_view`: a tool's name is a handle for its latest output.
  * @returns {HeldValues} What `compileView` reads through.
  */
 function runHeldValues(runId: string, forTool?: boolean): HeldValues {
@@ -1532,7 +1527,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             }
             if (!env) return declined("the worker did not run it");
             recordRunLog(runId, { subsystem: "routing", kind: "python-inside", reason: "in-dialect", detail: { tool: "python_exec" } });
-            return { result: env.result || "", renderIn: env.renderIn, renderOut: env.renderOut, feedback: env.feedback, image: env.image, imageLabel: env.imageLabel, images: env.images, ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}) } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.edits ? { edits: env.edits } : {}) };
+            return { result: env.result || "", renderIn: env.renderIn, renderOut: env.renderOut, feedback: env.feedback, image: env.image, imageLabel: env.imageLabel, images: env.images, ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof env.viewCopy === "string" ? { viewCopy: env.viewCopy } : {}), ...(typeof env.viewCopyChars === "number" ? { viewCopyChars: env.viewCopyChars } : {}) } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.edits ? { edits: env.edits } : {}) };
         };
         // What a run with no tab is offered that its exec texts may name (no-tab.ts `NoTabExecOffer`): `ml.sh` only when the
         // run was offered it at its start (the prompt's own condition), and `python_exec` only when its tools hold it.
@@ -1940,6 +1935,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // Each clip of the console cuts off any value it would split; the step's hook masks the model's text, `forStored` the render.
                             const cut = await cutSnapshot();
                             const out = await runIsolatedExec({
+                                maxChars: (args as { maxChars?: unknown }).maxChars,
                                 ...(cut ? { cut } : {}),
                                 tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, documentId: docNow, sh: !!sh, fs: !!fsCall, view: !!view, dynamicTools: !!dyn,
                                 // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh, ml.fs and ml.view.
@@ -2266,7 +2262,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // navigate, and the approved code must not run, with a user gesture, on whatever document is next.
                             const cdpDoc = execDoc ?? sentTo;
                             if (!cdpDoc) return { result: `${env.result || ""}\n\nThe exec was not run through the debugger: could not tell which page the tab holds now. Run it again.`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const r = await cdpEval(tabId, cdpDoc, approvedSource, onStream);
+                            const r = await cdpEval(tabId, cdpDoc, approvedSource, onStream, (args as { maxChars?: unknown }).maxChars);
                             if ("ok" in r) {
                                 // Rebuild the Out cell from the CDP run's own console/value. `env.renderOut` is
                                 // the page's CSP-BLOCKED render (an exec-out carrying that error), so forwarding
@@ -2276,11 +2272,15 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                 const stdout = r.dropped ? `${kept}\n${ceilingNote(r.dropped)}` : kept;   // past the ceiling, its last line says so
                                 // The panel's clips cut where they split no secret, as the console's clip in `cdpEval` did.
                                 const cut = (await cutSnapshot()) ?? undefined;
-                                const seen = kept.length > CDP_EXEC_CAP && cut ? cut(kept, CDP_EXEC_CAP, "head") : Math.min(kept.length, CDP_EXEC_CAP);
+                                // The cap `cdpEval` cut the model's copy at, so the panel marks where that copy ended.
+                                const { cap } = resolveOutputCap("exec", (args as { maxChars?: unknown }).maxChars);
+                                const seen = kept.length > cap && cut ? cut(kept, cap, "head") : Math.min(kept.length, cap);
+                                const v = clipValue(r.value, cap, UI_OUT_CAP, cut);
                                 // The main-world fallback never detaches either: an estimate it was given is said to be ignored.
                                 const ignored = byWorker() && execExpectMs((args as { expect_ms?: unknown }).expect_ms) !== null ? `\n\n${EXEC_EXPECT_IGNORED_NOTE}` : "";
                                 return { result: r.text + ignored, renderIn: env.renderIn, ...(r.redactions ? { redactions: r.redactions } : {}), ...(r.scrubbed ? { scrubbed: r.scrubbed } : {}),
-                                    renderOut: { type: "exec-out", stdout: clipHeadTail(stdout, UI_OUT_CAP, panelHead(CDP_EXEC_CAP), cut), ...(stdout.length > UI_OUT_CAP ? { capture: clipOut(stdout, UI_OUT_CAP, cut) } : {}), seen, value: r.value } };
+                                    // No console, no `stdout`: an empty one would stand before `value` as the copy the pointer keeps (`fullerOutCopy`).
+                                    renderOut: { type: "exec-out", ...(stdout ? { stdout: clipHeadTail(stdout, UI_OUT_CAP, panelHead(cap), cut), seen } : {}), ...(stdout.length > UI_OUT_CAP ? { capture: clipOut(stdout, UI_OUT_CAP, cut) } : {}), value: v.ui, ...(v.seen != null ? { valueSeen: v.seen } : {}) } };
                             }
                             // An error the page's world shaped (the script threw in it) carries the page-world heading like a result does.
                             const failure = `${env.result || ""}\n\n${r.error}`;
@@ -2301,7 +2301,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         // The page already computed the rendered In/Out slots (descriptorFor) — forward them so
                         // the sidebar shows the rich view. `image` rides along for INLINE VISION (native look):
                         // the loop injects it into the model's next turn (pushToolImages).
-                        return { result: (env?.result || `Error: the page returned nothing for tool "${name}".`) + (execNote ? `\n\n${execNote}` : ""), renderIn: env?.renderIn, renderOut: env?.renderOut, feedback: env?.feedback, image: env?.image, imageLabel: env?.imageLabel, images: env?.images, remoteMs: env?.remoteMs, ...(env && workerEnvelopes.has(env) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}) } : {}), ...(env && workerEnvelopes.has(env) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}), ...(env && workerEnvelopes.has(env) && env.edits ? { edits: env.edits } : {}) };
+                        return { result: (env?.result || `Error: the page returned nothing for tool "${name}".`) + (execNote ? `\n\n${execNote}` : ""), renderIn: env?.renderIn, renderOut: env?.renderOut, feedback: env?.feedback, image: env?.image, imageLabel: env?.imageLabel, images: env?.images, remoteMs: env?.remoteMs, ...(env && workerEnvelopes.has(env) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof env.viewCopy === "string" ? { viewCopy: env.viewCopy } : {}), ...(typeof env.viewCopyChars === "number" ? { viewCopyChars: env.viewCopyChars } : {}) } : {}), ...(env && workerEnvelopes.has(env) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}), ...(env && workerEnvelopes.has(env) && env.edits ? { edits: env.edits } : {}) };
                     } finally {
                         dropCallGrants(tabId, callKey);   // grants were for THIS approved call's sub-ops only; another run's call on the tab keeps its own
                         if (pyInWorker) { noteCell(call?.seq, pyNote(takePyFacts(runId))); grantRunPython(runId, null); }

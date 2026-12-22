@@ -12,6 +12,7 @@ import { languageOrText } from "../format";
 import { useRawView } from "../raw-view";
 import { CardDeck, cursorTipPlain } from "../ui-kit";
 import { extOf, renderFile } from "./file-renderers";
+import { services } from "../services";
 import { RawToggle } from "./user-text";
 import { fileGoToHere, hasGoToModifier, isMacPlatform, modHeld, requestFileGoTo, watchModifier } from "./file-goto";
 
@@ -41,12 +42,14 @@ function EditFile({ f, hash }: { f: StepEdits["files"][number]; hash?: string })
     // and puts a block back on rendered when it is entered (useRawView).
     const view = useMemo(() => (f.rows?.length ? renderFile(extOf(f.path), { form: "rows", rows: f.rows, head: f.head }) : null), [f]);
     const [raw, setRaw] = useRawView();   // rendered by default when the file's type draws a view
-    // The "go to" gesture exists only where the chat page answers it, and only for a step of a known session.
-    const goto = fileGoToHere.value && !!hash;
+    // The "go to" gesture, for a step of a known session: the chat page's own files panel answers it, and the DevTools panel
+    // and the overlay sidebar, which have none, open the chat page at the file.
+    const here = fileGoToHere.value, away = here ? null : services().openChatAtFile;
+    const goto = !!hash && (here || !!away);
     useEffect(() => { if (goto) watchModifier(); }, [goto]);
-    const go = (e: Event) => { e.preventDefault(); e.stopPropagation(); requestFileGoTo(hash!, f.path); };
+    const go = (e: Event) => { e.preventDefault(); e.stopPropagation(); (away ?? requestFileGoTo)(hash!, f.path); };
     const key = isMacPlatform() ? "\u2318-click" : "Ctrl-click";
-    const tip = <>/files/{f.path}<span class="tt-note">{goto ? `${key} or Enter: open in the files panel` : "Open this session in the chat page to see the file in its files panel."}</span></>;
+    const tip = <>/files/{f.path}<span class="tt-note">{goto ? `${key} or Enter: open in the ${here ? "" : "chat page's "}files panel` : "Open this session in the chat page to see the file in its files panel."}</span></>;
     const lines = f.rows?.length ? <DiffLines rows={f.rows} lang={langOf(f.path)} class="stedits-diff" /> : null;
     return (
         <div class="stedits-file">
@@ -73,7 +76,7 @@ function EditFile({ f, hash }: { f: StepEdits["files"][number]; hash?: string })
  * @param defaultOpen start opened (the gallery shows the files)
  * @param defaultCards start as cards, when the step has no view kept (the gallery)
  * @param viewKey the step's key (stepKey), under which its list or cards and its card are kept; none keeps nothing
- * @param hash the step's session hash; with it, on the chat page, a file name opens in the files panel (Cmd or Ctrl-click, Enter)
+ * @param hash the step's session hash; with it, a file name opens in the chat page's files panel (Cmd or Ctrl-click, Enter)
  */
 export function StepEditsRow({ edits, defaultOpen = false, defaultCards = false, viewKey, hash }: {
     edits?: StepEdits; defaultOpen?: boolean; defaultCards?: boolean; viewKey?: string; hash?: string;

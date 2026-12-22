@@ -166,6 +166,10 @@ export interface SidebarServices {
      *  panel's own view, or on the HUD card the chat page at that view. Null or absent where this surface can open
      *  neither, and then such a link renders as its label. */
     openAddress?: ((route: import("../link-address").PanelRoute) => void) | null;
+    /** Open the chat page at a file of a session, by the session's hash and the path under `/files/`: the person's
+     *  Cmd or Ctrl-click on an edits row's file name, in the DevTools panel or the overlay sidebar. Absent where the
+     *  surface cannot open it, and on the chat page itself, whose own files panel answers (file-goto.ts). */
+    openChatAtFile?: ((hash: string, path: string) => void) | null;
     /** The background tasks of {@link SidebarServices.tasksRuntime}, every session's, as the worker's task table answers
      *  (docs/spec/CHAT_PAGE.md, "Background tasks"). Absent where nothing reaches a task table: the list then says the
      *  runtime does not report tasks, and nothing polls. */
@@ -204,6 +208,10 @@ export interface SidebarServices {
      * where the host cannot page: the extension panel holds a run's whole log already.
      */
     loadEarlier: ((session: string) => Promise<{ more: boolean }>) | null;
+    /** Whether an older page of a session's events can still be loaded (`loadEarlier` would fetch one), read without
+     *  subscribing to anything: a `msg:-N` link whose count outruns what is loaded is drawn only while this is true. Absent
+     *  where nothing pages. */
+    earlierMore?: (session: string) => boolean;
     /** Every row of a STORED table (a render's `value` key; docs/spec/POINTER_VALUES.md), as column arrays, for the table
      *  view's whole-table summary and copy. Rejects with the store's reason when the value is gone. `null` where this host
      *  cannot reach a value store: the view then works over its preview and says so. */

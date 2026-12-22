@@ -42,9 +42,31 @@ html, body, #root { height: 100%; }
     grid-template-rows: minmax(0, 1fr);
 }
 .chat.narrow { grid-template-columns: minmax(0, 1fr); }
+/* THREE LAYOUTS (narrow.ts `useLayout`): `.narrow` is one pane at a time (compact and phone both carry it) and holds the geometry;
+   `.phone` is a touch screen's chrome on top of it (touch-sized targets, no keyboard hints); `.compact` is a narrow window
+   with a mouse or trackpad, which keeps the desktop's sizes and its popover menus. */
 .chat-list, .chat-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .chat-list { border-right: 1px solid var(--border); background: var(--bg); }
 .chat.narrow .chat-list { border-right: none; }
+/* THE SESSION DRAWER (sessions-drawer.tsx, compact only): the list over the open chat, from the left, with a scrim behind
+   it. Absolute inside `.chat`, so it takes no grid cell. Above the docks (30) and below every menu (40+). It clears the
+   status bar like every header does. No slide under reduced motion. */
+.chat-drawer-layer { position: absolute; inset: 0; z-index: 35; }
+.chat-scrim { position: absolute; inset: 0; background: rgb(0 0 0 / .4); animation: chat-scrim-in .2s ease both; }
+.chat-drawer { position: absolute; top: 0; bottom: 0; left: 0; width: min(320px, 85vw); display: flex; flex-direction: column;
+    padding-top: env(safe-area-inset-top); background: var(--bg); border-right: 1px solid var(--border); box-shadow: 4px 0 24px rgb(0 0 0 / .25);
+    animation: chat-drawer-in .2s cubic-bezier(.2, .7, .3, 1) both; }
+.chat-drawer > .chat-list { flex: 1 1 auto; width: 100%; min-height: 0; border-right: none; }
+.chat-drawer-layer.closing .chat-scrim { animation: chat-scrim-out .2s ease both; }
+.chat-drawer-layer.closing .chat-drawer { animation: chat-drawer-out .2s ease both; }
+@keyframes chat-scrim-in { from { opacity: 0; } }
+@keyframes chat-scrim-out { to { opacity: 0; } }
+@keyframes chat-drawer-in { from { transform: translateX(-100%); } }
+@keyframes chat-drawer-out { to { transform: translateX(-100%); } }
+@media (prefers-reduced-motion: reduce) {
+    .chat-scrim, .chat-drawer { animation: none; }
+    .chat-drawer-layer.closing { display: none; }
+}
 .chat-pick { margin: auto; }
 
 /* A runtime's heading in the list: a dot for reachable, its name, and what this device may do there. */
@@ -294,6 +316,7 @@ html, body, #root { height: 100%; }
 /* The web adapter's full-size image. */
 .chat-lightbox { position: fixed; inset: 0; background: rgb(0 0 0 / .85); display: flex; align-items: center; justify-content: center; z-index: 60; cursor: zoom-out; }
 .chat-lightbox img { max-width: 96vw; max-height: 96vh; object-fit: contain; }
+.chat-overlay-pic { display: contents; }
 
 /* STARTING A SESSION: the list header's `+` and the form behind it (src/chat/new-session.tsx). The form takes the
    main pane on a wide screen and the whole width on a phone, so it is the same component either way. */
@@ -316,19 +339,24 @@ html, body, #root { height: 100%; }
 /* A narrow header's icons (the ⋮ beside the round back button) match it at any pointer: a mouse on a narrow window
    saw a 22px ⋮ beside a 36px back. */
 @media not (pointer: coarse) { .chat.narrow .chat-head .hbtn { min-width: 36px; min-height: 36px; border-radius: 50%; } }
+/* A DESKTOP WINDOW'S HEADER (wide, and compact: a narrow window with a mouse) is as tall as its two text lines plus a
+   little air, not the phone's 52px bar with 8-10px above and below: the title block's 1.5 line height and the bar's
+   padding made it ~61px, taller than the 36px buttons in it need. The phone keeps its bar, which is a touch target. */
+.chat:not(.phone) .chat-head { padding-top: 4px; padding-bottom: 4px; min-height: 0; }
+.chat:not(.phone) .chat-head-title { line-height: 1.3; }
 /* 44px is the touch minimum (Apple's 44pt), not a two-line row's height: at 56 a title-only row kept a second line's
    worth of empty space under it. A row with two lines grows to fit them. */
-.chat.narrow .chat-row { padding: 10px 12px; min-height: 44px; }
+.chat.phone .chat-row { padding: 10px 12px; min-height: 44px; }
 .chat.narrow .chat-transcript { padding: 8px 10px; --pt: 8px; --pb: 8px; }
 /* The step pill sits over a turn's first line, which a panel's wide first line leaves room for and a phone's does not:
    floated, the text and the step row flow around it instead of under it. */
 .chat.narrow .aturn-head { position: static; float: right; margin: 0 -2px 2px 6px; }
 .chat.narrow .composer { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
-.chat.narrow .cbtn { min-width: 40px; min-height: 40px; }
-.chat.narrow .appr-btn { min-height: 40px; }
-.chat.narrow .chat-start.hbtn { min-width: 40px; min-height: 40px; }
-.chat.narrow .chat-new-field > select,
-.chat.narrow .chat-new-field > input { min-height: 44px; }
+.chat.phone .cbtn { min-width: 40px; min-height: 40px; }
+.chat.phone .appr-btn { min-height: 40px; }
+.chat.phone .chat-start.hbtn { min-width: 40px; min-height: 40px; }
+.chat.phone .chat-new-field > select,
+.chat.phone .chat-new-field > input { min-height: 44px; }
 
 /* ============================ THE LIST PANE, SHOWN OR HIDDEN ============================
    Gemini's move, and it is the right one for a page whose body is prose: the list is navigation, and navigation you
@@ -405,8 +433,9 @@ html, body, #root { height: 100%; }
    bubble's own words (it must not eat a click meant for the text); moved out from under them it covers nothing, and
    leaving it transparent meant the pointer crossing the timestamp — a third of the row — counted as leaving, so the
    copy and edit buttons beside it went out. The gap under the bubble is the row's own breathing room: at -1.35em it
-   sat against the words it belongs to. */
-.chat.calm .msg.user .mrow { top: auto; bottom: -1.55em; right: 6px; margin: 0; opacity: .6; pointer-events: auto; }
+   sat against the words it belongs to. Its width is its own (`max-content`): held to the bubble's, a short message
+   wrapped the time and pushed it up over the words. */
+.chat.calm .msg.user .mrow { top: auto; bottom: -1.55em; right: 6px; width: max-content; margin: 0; opacity: .6; pointer-events: auto; }
 .chat.calm .msg.user .utext { line-height: 1.55; }
 /* Your images line up under your bubble, on your side, at its width. */
 .chat.calm .sent-tiles { justify-content: flex-end; margin: -6px 0 16px auto; max-width: min(84%, 34rem); }
@@ -666,6 +695,20 @@ button.chat-page-go:hover { color: var(--fg); }
 .chat-pagepick { color: var(--fg-faint); max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .85em; align-self: center; }
 button.chat-pagepick-go { font: inherit; font-size: .85em; background: none; border: none; padding: 0 4px; cursor: pointer; }
 button.chat-pagepick-go:hover { color: var(--fg); }
+/* IN THE SUB-LINE (session-where.tsx), where the pick now lives: a line of text, so the header's size and no 44px box (a finger gets a hidden area
+   instead, below), and the line WRAPS rather than clipping, or at 390px "Work laptop · flights.example · page: none ▾" lost its pick behind an
+   ellipsis, where nothing could reach it. Each chip stays whole. */
+.chat-head-sub { white-space: normal; overflow: visible; }
+.chat-head-sub .chat-page, .chat-head-sub .chat-pagepick { white-space: nowrap; }
+/* ONE PIECE OF THE SUB-LINE (session-where.tsx): the device, the page chip or the page pick, kept whole, with the dot that precedes it inside it, so a wrap breaks before a dot and never leaves one at a line's end. */
+.chat-where-part { white-space: nowrap; }
+/* A compact header's model sits at the right of the title: it keeps its name up to a share of the bar, and the title column gives way. */
+.chat.compact .chat-head > .chat-head-model { flex: 0 0 auto; max-width: 40%; }
+.chat-head-sub .chat-pagepick, .chat-lede-sub .chat-pagepick { font-size: 1em; align-self: auto; }
+button.chat-pagepick-go:is(.chat-head-sub *, .chat-lede-sub *) { padding: 0 2px; min-height: 0; position: relative; text-decoration: underline dotted; text-underline-offset: 3px; }
+@media (pointer: coarse) {
+    button.chat-pagepick-go:is(.chat-head-sub *, .chat-lede-sub *)::after { content: ""; position: absolute; inset: -11px -6px; }
+}
 .chat-pagepick-wait { max-width: none; }
 /* NARROW: the visible text is the short form, and the full sentence stays the accessible name (`aria-label`). */
 @media (max-width: 480px) {
@@ -1182,6 +1225,22 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 }
 .chat-lightbox-bar .hbtn { color: var(--fg); min-width: 34px; min-height: 34px; }
 
+/* THE FILE OVERLAY (src/chat/file-preview.tsx) on the same backdrop as the image: a bar across the top with the file's NAME at
+   the left and its controls at the right, one line under it when a read stopped short, then the body, which scrolls. */
+.chat-lightbox.chat-overlay-named { background: rgb(0 0 0 / .62); backdrop-filter: blur(6px); flex-direction: column; align-items: stretch; justify-content: flex-start; cursor: default; }
+.chat-overlay-bar { display: flex; align-items: center; gap: 12px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; background: var(--panel); border-bottom: 1px solid var(--border); flex: none; }
+.chat-overlay-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--fg); }
+.chat-overlay-ctl { display: flex; align-items: center; gap: 10px; flex: none; }
+.chat-overlay-ctl .hbtn { color: var(--fg); min-width: 34px; min-height: 34px; }
+.chat-overlay-notice { flex: none; padding: 6px 14px; font-size: .88em; color: var(--fg-dim); background: color-mix(in srgb, var(--panel) 80%, transparent); }
+.chat-overlay-body { flex: 0 1 auto; align-self: center; box-sizing: border-box; max-width: min(1100px, calc(100vw - 64px)); min-height: 0; overflow: auto; margin: 16px 32px 24px; padding: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; color: var(--fg); }
+.chat-preview-note { margin: 4px 2px; color: var(--fg-dim); overflow-wrap: anywhere; }
+.chat-preview-lines { margin: 0; white-space: pre; font-family: ui-monospace, monospace; }
+.chat-preview-rendered { overflow: auto; }
+.chat-preview-seg { background: var(--bg); }
+.chat-preview-seg .chat-seg-opt { display: inline-flex; align-items: center; padding: 6px 10px; }
+.chat-preview-seg .chat-seg-opt.on { background: var(--panel-2); }
+
 /* ROOM. Everything above is about what is on the page; this is about how tightly it is packed. A transcript read
    at arm's length wants more air between one thing and the next than a panel docked beside a page does, and the
    step rows were the worst of it — a run read as a dense block rather than as a sequence of things that happened. */
@@ -1309,7 +1368,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 
 /* The send hint goes at a phone's width: there Enter makes a line and the button sends, so a line explaining the
    keyboard is advice about a keyboard that is not there. */
-.chat.narrow .chint { display: none; }
+.chat.phone .chint { display: none; }
 
 /* THE RULE ABOUT WHAT HIDES. Anything you go LOOKING for stays put; only what belongs to a thing you are reading
    arrives with the pointer. The reply's copy and the composer's counters are the first kind — quiet, but there —
@@ -1417,7 +1476,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .sg-more { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; opacity: 0; transition: opacity .15s ease; }
 .tp-group-wrap:hover .sg-more, .tp-group-wrap:focus-within .sg-more, .sg-more.on { opacity: 1; }
 @media (hover: none), (pointer: coarse) { .sg-more { opacity: .7; } }
-.chat.narrow .sg-more { opacity: .7; }
+.chat.phone .sg-more { opacity: .7; }
 /* The badge a FOLDED session group wears on its header for a running or unread session inside. */
 .sg-attn { display: inline-flex; align-items: center; gap: 4px; margin-left: -2px; font-size: 11px; color: var(--fg-dim); }
 .sg-attn i { width: 7px; height: 7px; border-radius: 50%; background: var(--gc); animation: sg-pulse 1.6s ease-in-out infinite; }
@@ -1469,7 +1528,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
     .chat-row-wrap .chat-row .time { display: none; }
 }
 .chat.narrow .chat-row-wrap .chat-row { padding-right: 44px; }
-.chat.narrow .chat-row-more { opacity: .7; }
+.chat.phone .chat-row-more { opacity: .7; }
 
 /** The row menu, placed fixed from its button (row-menu.tsx), so a scrolling, clipping list cannot cut it off. Its
  *  look is `.chat-menu`, shared with the gear's. */
@@ -1926,7 +1985,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
     transition: opacity .4s cubic-bezier(.4, 0, .2, 1), transform .4s cubic-bezier(.4, 0, .2, 1), visibility 0s .4s;
 }
 @media (prefers-reduced-motion: reduce) { .chat-start-hint.retired { transition: none; } }
-.chat.narrow .chat-start-hint { display: none; }
+.chat.phone .chat-start-hint { display: none; }
 
 /* The top of a transcript that does not reach its start (`EarlierEdge`): a quiet line that loads earlier events as it
    scrolls into view, or says why it cannot. Never styled like `.chat-truncated`, which says they are gone. */
@@ -2181,6 +2240,8 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* Not even on hover: a heading that grows a surface under the pointer is a heading pretending to be a button in a
    bar where the real buttons are round. The caret is what says it opens, and it is enough. */
 .tp-pill.chat-head-model:hover .tp-pill-text { color: var(--fg); }
+/* On the phone the model is the bar's first line: pulled left by its own 4px padding, its text starts where the line under it does. */
+.chat.phone .chat-head-title .tp-pill.chat-head-model { margin-left: -4px; }
 
 /* SOMETHING WAITING ON YOU IS THE ACCENT, not the warning yellow the panel uses (`--notice`, sidebar.css).
    TRYING THIS OUT — the phone app draws the same idea in the same accent, and the two surfaces showing one state in
@@ -2564,10 +2625,6 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
    and is the only part that is ours; removing it leaves the base row unchanged. Colours are the page's own tokens, so
    the calm view's light and dark both apply; `mobile/` reads the same tokens and needs nothing new. */
 .chat-more-corner { display: flex; align-items: center; gap: 4px; }
-/* The header button (files-panel.tsx) is an `.hbtn`: a round icon button like the ⋮ beside it, sized by the same header rules, so its
-   hover is a circle. It was a pill of its own (padding and a 15-18px radius), which drew an oval on hover once the count left it. */
-/* The approval bar clears the corner it shares with this button, as it clears the ⋮ alone. */
-.chat-main.has-corner-files > .chat-waiting { padding-right: 132px; }
 
 /* The files panel (files-panel.tsx): a Dock panel (dock.tsx) holding a session's /files/: a path bar, then a tree, a list or a
    grid of rows (name, size, time) with window.ml's marks (hidden, read-only, the name the model sees) after the name. The
@@ -2638,6 +2695,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-more:hover { color: var(--fg); }
 /* A row's hide and show menu: the `⋮` beside the row, shown with the pointer or the focus (always on a touch screen), and
    its sheet placed fixed from the button's rect, as the session row's is, because the panel scrolls and clips. */
+.fp-row.fp-file[tabindex="0"] { cursor: pointer; }
+.fp-row.fp-file[tabindex="0"]:hover, .fp-row.fp-file[tabindex="0"]:focus-visible { background: var(--panel-2); outline: none; }
 .fp-row-wrap { display: flex; align-items: center; min-width: 0; }
 .fp-row-wrap > .fp-row { flex: 1 1 auto; }
 /* The list: one folder as a table, the header sorting by its column. */
@@ -2649,7 +2708,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-sort-mark { font-size: .7em; margin-left: 4px; }
 .fp-lrow > td { padding: 3px 6px; vertical-align: middle; }
 .fp-lrow.fp-dir:not(.fp-shared) { cursor: pointer; }
-.fp-lrow.fp-dir:not(.fp-shared):hover, .fp-lrow:focus-visible { background: var(--panel-2); outline: none; }
+.fp-lrow.fp-file[tabindex="0"] { cursor: pointer; }
+.fp-lrow.fp-dir:not(.fp-shared):hover, .fp-lrow.fp-file[tabindex="0"]:hover, .fp-lrow:focus-visible { background: var(--panel-2); outline: none; }
 .fp-lname { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 14em; }
 .fp-lrow > .fp-size, .fp-lrow > .fp-time, .fp-lkind { white-space: nowrap; }
 .fp-lkind { color: var(--fg-faint); font-size: .86em; }
@@ -2660,7 +2720,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-tilewrap { position: relative; min-width: 0; }
 .fp-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; box-sizing: border-box; padding: 10px 6px 8px; border: none; border-radius: 8px; background: none; color: var(--fg); font: inherit; font-size: .88em; text-align: center; min-width: 0; }
 .fp-tile.fp-dir:not(.fp-shared) { cursor: pointer; }
-.fp-tile.fp-dir:not(.fp-shared):hover { background: var(--panel-2); }
+.fp-tile.fp-dir:not(.fp-shared):hover, button.fp-tile.fp-file:hover { background: var(--panel-2); }
+button.fp-tile.fp-file { cursor: pointer; }
 .fp-tile .fp-name { flex: 0 0 auto; max-width: 100%; text-align: center; }
 /* Every tile's icon box is the same 64 px, the kind icon centred in it, whatever the tile's state (a folder, a file never asked for, a thumbnail drawn, pending, refused or failed), so names line up across a row and a picture arriving moves nothing. */
 .fp-tile-icon { display: inline-flex; position: relative; width: 64px; height: 64px; align-items: center; justify-content: center; color: var(--fg-faint); }

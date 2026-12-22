@@ -13,6 +13,7 @@ for (const k of ["window", "document", "navigator", "HTMLElement", "Node", "Even
 const { h, render } = createRequire(import.meta.url)("preact");
 const { StepEditsRow, STEP_EDITS_VIEWS_MAX } = await import("../src/sidebar/transcript/step-edits-row.tsx");
 const { fileGoTo, fileGoToHere, modHeld } = await import("../src/sidebar/transcript/file-goto.ts");
+const { installServices, services } = await import("../src/sidebar/services.ts");
 const { cursorTip } = await import("../src/sidebar/ui-kit.tsx");
 const { ToolStep } = await import("../src/sidebar/transcript/agent-detail.tsx");
 
@@ -252,4 +253,33 @@ test("the name is drawn as a link only while the modifier is held and the gestur
     fileGoToHere.value = false; await flush();
     assert.ok(!nameOf(root, "agent/a.py").classList.contains("stedits-link"), "no gesture, no link");
     reset(); render(null, root);
+});
+
+// --- a surface with no files panel of its own: the DevTools panel and the overlay sidebar ---
+
+test("with no chat page mounted, the service gets the hash and path; the chat page's own panel wins where it is mounted", async () => {
+    reset();
+    const before = services(), asked = [];
+    installServices({ ...before, openChatAtFile: (hash, path) => asked.push([hash, path]) });
+    try {
+        let root = await openedWith({ hash: "local:aaaa0001" });
+        const name = nameOf(root, "agent/a.py");
+        assert.match(tipText(name), /or Enter: open in the chat page's files panel$/);
+        click(name);
+        assert.deepEqual(asked, [], "a plain click opens nothing");
+        modClick(name); press(nameOf(root, "agent/b.bin"), "Enter");
+        assert.deepEqual(asked, [["local:aaaa0001", "agent/a.py"], ["local:aaaa0001", "agent/b.bin"]]);
+        assert.equal(fileGoTo.value, null, "no request is left here for a panel that is not");
+        render(null, root);
+        root = await openedWith({});   // no hash
+        modClick(nameOf(root, "agent/a.py"));
+        assert.equal(asked.length, 2, "no session, no gesture");
+        render(null, root);
+        fileGoToHere.value = true;
+        root = await openedWith({ hash: "aaaa0001" });
+        modClick(nameOf(root, "agent/a.py"));
+        assert.equal(asked.length, 2);
+        assert.equal(fileGoTo.value?.path, "agent/a.py");
+        render(null, root);
+    } finally { installServices(before); reset(); }
 });

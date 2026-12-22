@@ -516,7 +516,7 @@ thing. The parts:
   are tagged **`@real-ok`**, and a `beforeEach` SKIPS every other test in the file when
   `E2E_BACKEND` is set: the rest script an exact turn sequence and read `fake.calls()` back, so
   they cannot mean anything against a real model — and without the skip they dereferenced a null
-  `fake` and failed, which reads as a product bug in the nightly real-model job. Tag a new test
+  `fake` and failed, which reads as a product bug in the real-model job. Tag a new test
   `@real-ok` only if it guards its fake usage (`if (fake) …`) and asserts on the run's own result.
 - **The self-tools** (details and gotchas: `docs/dev/e2e-harness.md`; each has a skill in `.claude/skills/`):
   `observe.mjs` drives ONE agent run and writes `run.md`/`run.json`/screenshots — how a model debugs the
@@ -630,8 +630,9 @@ thing. The parts:
 
 **CI (`.github/workflows/tests.yml`):** two Playwright jobs. `e2e` is the **deterministic gate**
 (fake-LLM, every push/PR, under `xvfb`). `e2e-real-model` is a **non-blocking** sanity check
-(`continue-on-error`, `workflow_dispatch` + nightly) that runs **only the `@real-ok` tests** (everything
-else scripts the model, so it skips or tests something a real model has no bearing on) against a free
+(`continue-on-error`, `workflow_dispatch` only; paused from the nightly schedule 2026-12-21) that runs
+**only the `@real-ok` tests** (everything else scripts the model, so it skips or tests something a real
+model has no bearing on) against a free
 hosted OpenAI-shaped model —
 default **Groq**, enabled by the repo secret `GROQ_API_KEY_FREE`, overridable via repo variables
 `E2E_REAL_BACKEND`/`E2E_REAL_MODEL`; it self-skips without the secret. Hard-won findings: a real model on this job produced a Groq

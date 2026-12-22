@@ -173,6 +173,7 @@ test("at most four requests are out at once, and the tiles after them are asked 
 
 test("a file hidden after its picture was drawn goes back to its icon at the next listing, before any request", async () => {
     await setup([file("a.png")]);
+    await until(() => state("a.png") === "drawn");   // the tile's effect runs on a timer: wait for it, not a fixed time
     assert.equal(state("a.png"), "drawn");
     const before = asked().length;
     host.setFiles(KEY, [{ name: "agent", children: [file("a.png", { hidden: true })] }]);
@@ -208,6 +209,7 @@ test("a renamed file is asked for under its new path", async () => {
     await setup([file("a.png")]);
     host.setFiles(KEY, [{ name: "agent", children: [file("b.png")] }]);
     await relist();
+    await until(() => state("b.png") === "drawn");   // the tile's effect runs on a timer: wait for it, not a fixed time
     assert.equal(state("b.png"), "drawn");
     assert.deepEqual(asked(), ["agent/a.png", "agent/b.png"]);
 });
@@ -216,11 +218,13 @@ test("a file whose size or time moved is asked for again, one that did not is no
     await setup([file("a.png"), file("b.png")]);
     host.setFiles(KEY, [{ name: "agent", children: [file("a.png", { size: 999 }), file("b.png")] }]);
     await relist();
+    await until(() => asked().length >= 3);   // the tile's effect runs on a timer: wait for it, not a fixed time
     assert.deepEqual(asked().sort(), ["agent/a.png", "agent/a.png", "agent/b.png"]);
 });
 
 test("only the grid asks: the list and the tree draw no picture and send no command", async () => {
     await setup([file("a.png")]);
+    await until(() => state("a.png") === "drawn");   // the tile's effect runs on a timer: wait for it, not a fixed time, so the count below is final
     const n = asked().length;
     setFilesMode("list"); await flush(20);
     assert.equal(root.querySelector("img.fp-thumb"), null);
@@ -242,6 +246,7 @@ test("a handle folder's one image file is asked for under the handle folder's pa
     assert.ok(go, "the root is shown: " + root.textContent.slice(0, 200));
     go.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
     await frame(); await flush(30);
+    await until(() => state("photo.png") === "drawn");   // the tile's effect runs on a timer: wait for it, not a fixed time
     assert.deepEqual(asked(), ["attached/3fa91c2/photo.png"]);
     assert.equal(state("photo.png"), "drawn");
     assert.ok(tile("photo.png").querySelector("img.fp-thumb"));

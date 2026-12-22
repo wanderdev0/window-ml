@@ -1,5 +1,5 @@
 // files-panel.test.mjs — the files panel (src/chat/files-panel.tsx) over the client store and the fake host: when a folder is
-// asked for, what a row shows, what a `files-changed` hint re-lists, and what the header button says. The panel is a
+// asked for, what a row shows, what a `files-changed` hint re-lists, and what the session menu's Files row says. The panel is a
 // plain file tree first; the annotations (hidden, the model's name) are checked as a layer on top of it
 // (docs/spec/FILE_ATTACHMENTS.md, "The files panel" and "The file browser shows the mounts").
 import { test, before, beforeEach } from "node:test";
@@ -21,9 +21,9 @@ const frame = () => new Promise((r) => setTimeout(r, 60));
 // `flush` ticks (~1 ms each) is a race against that frame. Polls, with a cap, so a miss fails on its own assertion.
 async function until(done, cap = 400) { for (let i = 0; i < cap && !done(); i++) await flush(1); }
 
-let FilesPanel, FilesButton, filesOpen, loadFilesOpen, setFilesOpen, FILES_OPEN_KEY, cursorTip, filesMode, FILES_MODE_KEY, fileKindOf, parsePath;
+let FilesPanel, filesLabel, filesButtonShown, filesOpen, loadFilesOpen, setFilesOpen, FILES_OPEN_KEY, cursorTip, filesMode, FILES_MODE_KEY, fileKindOf, parsePath;
 before(async () => {
-    ({ FilesPanel, FilesButton, filesOpen, loadFilesOpen, setFilesOpen, FILES_OPEN_KEY } = await import("../src/chat/files-panel.tsx"));
+    ({ FilesPanel, filesLabel, filesButtonShown, filesOpen, loadFilesOpen, setFilesOpen, FILES_OPEN_KEY } = await import("../src/chat/files-panel.tsx"));
     ({ cursorTip } = await import("../src/sidebar/ui-kit.tsx"));
     ({ filesMode, FILES_MODE_KEY } = await import("../src/chat/files-panel.tsx"));
     ({ fileKindOf } = await import("../src/chat/files-kinds.tsx"));
@@ -84,53 +84,41 @@ test("open state survives a reload: the remembered key is read back, and a chang
     assert.equal(filesOpen.value, false);
 });
 
-test("the button draws no number; an attach moves the count in its label and does not open the panel", async () => {
+const countText = () => filesLabel(store.filesCount.value.get(KEY)).text;
+
+test("an attach moves the count the Files row says and does not open the panel", async () => {
     await setup(TREE);
     loadFilesOpen(prefs());
-    render(h(FilesButton, { store, sessionKey: KEY }), root);
-    await flush();
-    const btn = () => root.querySelector(".chat-files-btn");
-    assert.equal(btn().textContent, "", "no number is drawn on the button");
-    assert.equal(btn().getAttribute("aria-label"), "4 files");
+    await until(() => filesButtonShown(store, KEY));
+    assert.equal(countText(), "4 files");
     host.setFiles(KEY, [TREE[0].children ? dir("attached", [...TREE[0].children, file("new.txt")]) : TREE[0], TREE[1]]);
     store.filesChanged(KEY);
-    await flush();
-    assert.equal(btn().getAttribute("aria-label"), "5 files", "the count moved");
-    assert.equal(btn().textContent, "");
+    await until(() => countText() === "5 files");
+    assert.equal(countText(), "5 files", "the count moved");
     assert.equal(filesOpen.value, false, "and the panel stayed shut");
-    assert.equal(root.querySelector(".chat-files-btn").getAttribute("aria-expanded"), "false");
 });
 
-// --- the header button: with the agent's count absent it never presents `attached` as the total ---
+// --- the Files row: with the agent's count absent it never presents `attached` as the total ---
 
-const hover = (el) => { for (const t of ["pointermove", "PointerMove"]) el.dispatchEvent(new dom.window.Event(t, { bubbles: true })); };
-
-test("with `agent` absent the button's name and tip say \"N attached files\"; with it, the total", async () => {
+test("with `agent` absent the row's detail says \"N attached files\"; with it, the total", async () => {
     await setup(TREE);
     host.filesCountsAgent = false;
     await store.refreshFilesCount(KEY);
-    render(h(FilesButton, { store, sessionKey: KEY }), root);
-    await flush();
-    const btn = root.querySelector(".chat-files-btn");
-    assert.equal(btn.getAttribute("aria-label"), "4 attached files");
-    cursorTip.value = null;
-    hover(btn);
-    assert.equal(cursorTip.value?.text, "4 attached files");
+    assert.equal(countText(), "4 attached files");
     host.filesCountsAgent = true;
     host.setFiles(KEY, [TREE[0], dir("agent", [file("out.json"), file("o2.json")])]);
     await store.refreshFilesCount(KEY);
-    await flush();
-    assert.equal(root.querySelector(".chat-files-btn").getAttribute("aria-label"), "6 files", "4 attached and 2 made by runs");
+    assert.equal(countText(), "6 files", "4 attached and 2 made by runs");
 });
 
-test("a runtime that does not list files has no button", async () => {
+test("a runtime that does not list files offers no Files row", async () => {
     await setup(TREE);
     host.filesListed = false;
     await store.refreshFilesCount(KEY);
-    render(h(FilesButton, { store, sessionKey: KEY }), root);
-    await flush();
-    assert.equal(root.querySelector(".chat-files-btn"), null);
+    assert.equal(filesButtonShown(store, KEY), false);
 });
+
+const hover = (el) => { for (const t of ["pointermove", "PointerMove"]) el.dispatchEvent(new dom.window.Event(t, { bubbles: true })); };
 
 // --- listing: lazy, paged ---
 
@@ -850,6 +838,7 @@ test("in the tree, Back opens the way to its folder again after a collapse", asy
 // --- an edits row's "go to": the panel opens the file's folder and marks the file ---
 
 const GOTO_TREE = [dir("agent", [dir("a", [dir("b", [file("c.csv"), file("twin"), file("twin")])]), file("top.txt")])];
+const { GO_TO_SENTENCE } = await import("../src/chat/files-rows.tsx");
 const goToSignal = async () => await import("../src/sidebar/transcript/file-goto.ts");
 const marked = () => [...root.querySelectorAll(".fp-target")];
 const sayings = () => root.querySelector(".fp-path-err")?.textContent;
@@ -896,7 +885,7 @@ test("a name the folder does not list marks nothing and says so, as text", async
     await mountPanel();
     requestFileGoTo("aaaa0001", "agent/a/b/<b>gone.csv");
     await until(() => sayings());
-    assert.equal(sayings(), "No file named <b>gone.csv is listed here.");
+    assert.equal(sayings(), GO_TO_SENTENCE.missing("<b>gone.csv"));
     assert.equal(root.querySelector(".fp-path-err b"), null, "drawn as text, never as markup");
     assert.equal(marked().length, 0);
 });
@@ -907,7 +896,7 @@ test("a name two entries share marks nothing and says so", async () => {
     await mountPanel();
     requestFileGoTo("aaaa0001", "agent/a/b/twin");
     await until(() => sayings());
-    assert.equal(sayings(), "Two files share the name twin; open the folder to choose.");
+    assert.equal(sayings(), GO_TO_SENTENCE.shared("twin"));
     assert.equal(marked().length, 0);
 });
 

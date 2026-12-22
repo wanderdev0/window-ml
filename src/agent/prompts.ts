@@ -84,6 +84,16 @@ export const LINKS_CLAUSE =
         ? ""
         : " To point the person at one of the extension's settings, link it as " +
           "`[label](window-ml:setting/<key>)`; `agent_api_docs` lists the keys.";
+declare const __ML_MSG_LINKS_SENTENCE__: string | undefined;
+/** How the model learns it may link one of its own earlier answers (LINKS.md, "Slice 3"): `msg:-N` is the Nth final
+ *  message before the one that holds the link, in the run's own session. Its own constant, after LINKS_CLAUSE, so each
+ *  is measurable alone; in every default prompt, since it needs no keys from `agent_api_docs`. On unless a bench build
+ *  says `--define __ML_MSG_LINKS_SENTENCE__='"off"'`. Agent runs only: a chat has no prompt of ours. */
+export const MSG_LINKS_CLAUSE =
+    typeof __ML_MSG_LINKS_SENTENCE__ === "string" && __ML_MSG_LINKS_SENTENCE__ === "off"
+        ? ""
+        : " To point back at an earlier answer of yours in this session, link it as `[label](msg:-N)`: `msg:-1` is " +
+          "your answer before this one.";
 /** SELF-INTROSPECTION (`selfIntrospection`, default on): the model may read its own run as `ml.current`. Added only
  *  where a survey can actually reach it (read-only exec auto-approved, a run the extension hosts), and stripped from a
  *  page-hosted run's prompt (`withoutCurrentClause`). `docs` is whether `agent_api_docs` is in the toolset.

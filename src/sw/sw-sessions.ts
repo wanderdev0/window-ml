@@ -6,6 +6,9 @@ import { forgetFilesLost } from "./sw-files-lost";
 import { addFilesRule, removeFilesRule } from "./sw-files-hide";
 import { listSessionFiles } from "./sw-files-list";
 import { thumbnailSessionFile } from "./sw-files-thumb";
+import { hintMountsTouched, panelMounts } from "./sw-files-mounts";
+import { setOnCallEnd } from "./sw-shell-call";
+import { previewSessionFile } from "./sw-files-preview";
 import { restoreChatRecord } from "../session/chat-record";
 import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policies";
 import { HASH_RE, hintSession, type SentFile } from "../contract/contract-run";
@@ -35,6 +38,7 @@ import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
 import { bgRuns, deleteRun, hydrationDone, isWorkerRun, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
 import { detachRun, moveRun, setOnDetached, setOnPlaced } from "./move-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
+import { attachChatPort } from "./sw-open-chat";
 import { isExtensionSender } from "./sw-site-access";
 import { fileChunks } from "./sw-file-chunks";
 import { fetchLLM, streamLLM, streamAgentTurn, getConfig, listAvailableModels, modelCapabilities, modelCapabilitiesBatch, residentContextLength } from "./sw-llm";
@@ -171,7 +175,7 @@ function localRuntime(): RuntimeInfo {
         // backend behind it); `pythonBench` is MEASURED, because a checkout without the wheels builds a bundle whose
         // bench would fail at run time. `localSettings`: this browser's pages may edit its settings, which only the
         // extension's own pages can (a phone over the hub reports the capability and holds nothing to edit with).
-        capabilities: { chat: true, agent: true, tabs: true, highlight: true, screenshots: true, sideCalls: utilityModelSet, persistence: !!sessionStore, resourcePanel: true, pythonBench: pythonBundled, localSettings: true, switchModel: true, detached: true, detachedResume: true, detachTab: true, releaseGraceMin, attachFiles: true, attachPdf: true, listFiles: true, fileThumbnails: true, ...archiveCapability(), ...blankStartCapability(), ...shellCapabilities(), ...(attentionCodes().length ? { attention: attentionCodes() } : {}) },
+        capabilities: { chat: true, agent: true, tabs: true, highlight: true, screenshots: true, sideCalls: utilityModelSet, persistence: !!sessionStore, resourcePanel: true, pythonBench: pythonBundled, localSettings: true, switchModel: true, detached: true, detachedResume: true, detachTab: true, releaseGraceMin, attachFiles: true, attachPdf: true, listFiles: true, fileThumbnails: true, filePreview: true, ...archiveCapability(), ...blankStartCapability(), ...shellCapabilities(), ...(attentionCodes().length ? { attention: attentionCodes() } : {}) },
         // This browser's own pages hold every scope.
         grants: [{ scope: "view" }, { scope: "drive" }, { scope: "approve" }, { scope: "screen" }],
     };
@@ -487,6 +491,8 @@ export function configureSessionCommands(run: RunDeps): void {
         removeFilesRule,
         listFiles: listSessionFiles,
         thumbnailFile: thumbnailSessionFile,
+        panelMounts,
+        previewFile: (hash, path, max) => previewSessionFile(hash, path, max),
         renameSession,
         ...(sessionStore ? { storageReport } : {}),
         listModels: async () => {
@@ -889,6 +895,8 @@ export const sessionServer = new SessionServer(new SessionIndex({ runtime: local
     command: runCommand,
     // Every row leaves through the latch and the by-value scrub.
     row: shownRow,
+    // A session's folder-on-disk mounts are held only while a page looks at it.
+    unwatched: (hash) => { void panelMounts.release(hash); },
     ...(sessionStore ? {
         stored: readKept,
         // Only a kept session's events are stored, so only they have a position `session.backfill` can page from.
@@ -1471,6 +1479,8 @@ void sessionsLoaded.finally(() => {
 export function sessionPageGone(tabId: number, opts: { closed: boolean; noTab?: readonly string[] }): void {
     afterTabEvents(tabId, () => { for (const row of sessionServer.pageGone(tabId, opts)) if (row.saved) sessionStore?.putSummary(row); });
 }
+// The end of an `ml.sh` call reaches a files panel that lists a folder on disk (FILE_ATTACHMENTS.md, "The change hint").
+setOnCallEnd((hash, end) => hintMountsTouched(hash, end, (h) => sessionServer.filesChanged(h)));
 // A run detached from its tab (move-run.ts `detachRun`): its row stops naming the tab, saved as a closed tab's is.
 setOnDetached((hash) => { const row = sessionServer.leftTab(hash); if (row?.saved) sessionStore?.putSummary(row); });
 setOnPlaced((hash, tabId, page) => { const row = sessionServer.onTab(hash, tabId, page); if (row?.saved) sessionStore?.putSummary(row); });
@@ -1619,6 +1629,7 @@ export function serveSessionsPort(port: chrome.runtime.Port): void {
         return;
     }
     sessionServer.attach(port);
+    attachChatPort(port);   // the file a chat page was opened at, if one is held for its tab
     refreshBackendAttention();
 }
 
