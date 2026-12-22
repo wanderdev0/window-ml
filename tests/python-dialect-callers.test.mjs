@@ -87,6 +87,10 @@ for (const name of MAN.whitelist.refused_builtins.filter((n) => !n.startsWith("_
         await asks(t, `(lambda: ${name})()`, why);
     });
 }
+test("__import__, the one refused builtin with underscores, asks too, called, handed over or only read", { timeout: 60000 }, async (t) => {
+    assert.deepStrictEqual(MAN.whitelist.refused_builtins.filter((n) => n.startsWith("__")), ["__import__"], "a new one needs its own rows");
+    for (const code of ["__import__('os')", "list(map(__import__, ['os']))", "sorted(['os'], key=__import__)", "x = __import__", "(lambda: __import__)()"]) await asks(t, code, /__import__/);
+});
 test("a name the cell gave its own value is its own", { timeout: 60000 }, async (t) => {
     await runs(t, "input = 3\ninput + 1", 4);
     await runs(t, "def f(vars):\n    return vars\nf(2)", 2);

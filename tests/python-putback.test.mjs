@@ -132,7 +132,7 @@ os.environ.update(ADDED="a", CHANGED="new")
 os.environ.pop("DROPPED")`;
 /** The two refusals: a call the gate refuses at run time, and a binding that is not data. */
 const PATHS = {
-    refused: { src: `${WRITES}\n"".format`, from: "except (_r.NotInDialect, SystemError)" },
+    refused: { src: `${WRITES}\nmap(Decimal, [1])`, from: "except (_r.NotInDialect, SystemError)" },
     notData: { src: `${WRITES}\nf = len`, from: "_imp = _ml_imported(_src)" },
 };
 
