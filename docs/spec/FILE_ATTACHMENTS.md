@@ -557,7 +557,7 @@ The files a session holds, in one place, in the CALM view.
   then it is movable, resizable and tabbable like any other: the tab bar is its header and its close, and the layout
   (where it sits, the edge's size, a split) is remembered per device. Later calm panels (pinned messages, a canvas) are
   Dock panels too. A panel has a category, `kind: "user" | "dev"` (absent is `dev`), that decides only where its opener
-  lives (a user panel opens from the session, as Files does from its header button), whether the calm view offers that
+  lives (a user panel opens from the session, as Files does from its `⋮` menu), whether the calm view offers that
   opener (a user panel always; a dev panel as it does today) and the order of tabs in a shared group (user panels
   before dev ones, applied where a panel joins a group, never by re-sorting a stored layout). Moving, resizing and
   remembering do not read it.
@@ -575,7 +575,7 @@ The files a session holds, in one place, in the CALM view.
   the list and the grid it sets the folder. It only NAVIGATES: no row action is reachable by typing, a hidden folder
   completes with its mark and nothing of what is inside is read, and nothing outside the session's files completes or
   opens (a leading `/`, `~`, `\`, an empty segment, `.` and `..` are refused with the same message and send no listing).
-- **Getting rid of it.** Closed until opened, from a header button carrying the session's file count. It never opens
+- **Getting rid of it.** Closed until opened, from the Files row of the session's `⋮` menu, which carries the file count. It never opens
   itself: attaching a file moves the count, not the panel. Whether it is open is remembered per device (UI state,
   marked as such in the state registry), and a close button sits in its header.
 - **Narrow screens.** The Dock draws every open panel as ONE full-screen region over the whole page, with their tabs
@@ -1731,7 +1731,7 @@ outside text) gains one line saying what the gesture does. Double-click is not u
 
 **What it does, by surface.**
 
-- The chat page: opens the files panel if closed (as its header button does: the panel still never opens by itself),
+- The chat page: opens the files panel if closed (as the session menu's Files row does: the panel still never opens by itself),
   moves it to the file's folder and selects the file's row, then shows the preview beside or under the row. The panel's
   location is lifted out of `FilesPanel`'s local state into a one-shot "go to" signal the panel consumes and answers
   with its existing `go`, so there is one reveal, not two.
