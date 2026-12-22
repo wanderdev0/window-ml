@@ -508,7 +508,7 @@ test("RED TEAM sh proposal: a rule naming an argument position or count past the
     assert.equal(allPolicies(await r.policies()).length, 0, "a refused proposal stored a policy");
 });
 
-test("RED TEAM sh proposal: the probe judge refuses a written source that is not the tree's, a breadth that leaves out an admitted path or flag, and a dropped flag warning", T, () => {
+test("RED TEAM sh proposal: the probe judge refuses a written source that is not the tree's, a breadth that leaves out or drops a program, path or flag, and a dropped flag warning", T, () => {
     const tree = lift('(c) => c.argv[0] === "git" && c.argv[1] === "status"');
     const source = renderPredicate(tree, "sh");
     const breadth = deriveBreadth(tree, SHIPPED_MANIFESTS);
@@ -520,6 +520,23 @@ test("RED TEAM sh proposal: the probe judge refuses a written source that is not
     const other = lift('(c) => c.argv[0] === "git" && c.argv[1] === "diff"');
     const tampered = judgeProbes(tree, renderPredicate(other, "sh"), "allow", breadth);
     assert.ok(tampered && "disagree" in tampered, `a source writing a different rule was accepted: ${JSON.stringify(tampered)}`);
+    // A breadth that leaves out a program the rule names is refused by the probes built from the rule's own constants:
+    // the only program dropped, or its path.
+    const emptied = { other: false, values: [], prefixes: [] };
+    assert.deepEqual(judgeProbes(tree, source, "allow", { ...breadth, program: emptied }), { disagree: "flag" }, "a breadth with its program emptied was not refused");
+    const two = lift('(c) => c.argv[0] === "git" || c.argv[0] === "rm"');
+    const twoSource = renderPredicate(two, "sh");
+    const twoBreadth = deriveBreadth(two, SHIPPED_MANIFESTS);
+    assert.equal(twoBreadth.overCap, false, "control: the two-program rule derives");
+    assert.equal(judgeProbes(two, twoSource, "allow", twoBreadth), undefined, "positive control: the two-program rule agrees with its own breadth");
+    const one = { ...twoBreadth, program: { ...twoBreadth.program, values: twoBreadth.program.values.filter((v) => v !== "rm") } };
+    assert.deepEqual(judgeProbes(two, twoSource, "allow", one), { disagree: "program" }, "a breadth that dropped one of the rule's two programs was not refused");
+    const byPath = lift('(c) => c.argv[0] === "git" && c.program.path === "/usr/bin/git"');
+    const pathSource = renderPredicate(byPath, "sh");
+    const pathBreadth = deriveBreadth(byPath, SHIPPED_MANIFESTS);
+    assert.equal(pathBreadth.overCap, false, "control: the program-path rule derives");
+    assert.equal(judgeProbes(byPath, pathSource, "allow", pathBreadth), undefined, "positive control: the program-path rule agrees with its own breadth");
+    assert.deepEqual(judgeProbes(byPath, pathSource, "allow", { ...pathBreadth, programPath: emptied }), { disagree: "flag" }, "a breadth with its program path emptied was not refused");
     // On a rule that admits any git call: a breadth that leaves out a path outside the root is refused on that path probe,
     // and one that drops the warnings of flags the rule admits is refused on a flag probe.
     const anyGit = lift('(c) => c.argv[0] === "git"');
