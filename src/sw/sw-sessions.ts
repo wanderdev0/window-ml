@@ -6,7 +6,8 @@ import { forgetFilesLost } from "./sw-files-lost";
 import { addFilesRule, removeFilesRule } from "./sw-files-hide";
 import { listSessionFiles } from "./sw-files-list";
 import { thumbnailSessionFile } from "./sw-files-thumb";
-import { panelMounts } from "./sw-files-mounts";
+import { hintMountsTouched, panelMounts } from "./sw-files-mounts";
+import { setOnCallEnd } from "./sw-shell-call";
 import { previewSessionFile } from "./sw-files-preview";
 import { restoreChatRecord } from "../session/chat-record";
 import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policies";
@@ -1477,6 +1478,8 @@ void sessionsLoaded.finally(() => {
 export function sessionPageGone(tabId: number, opts: { closed: boolean; noTab?: readonly string[] }): void {
     afterTabEvents(tabId, () => { for (const row of sessionServer.pageGone(tabId, opts)) if (row.saved) sessionStore?.putSummary(row); });
 }
+// The end of an `ml.sh` call reaches a files panel that lists a folder on disk (FILE_ATTACHMENTS.md, "The change hint").
+setOnCallEnd((hash, end) => hintMountsTouched(hash, end, (h) => sessionServer.filesChanged(h)));
 // A run detached from its tab (move-run.ts `detachRun`): its row stops naming the tab, saved as a closed tab's is.
 setOnDetached((hash) => { const row = sessionServer.leftTab(hash); if (row?.saved) sessionStore?.putSummary(row); });
 setOnPlaced((hash, tabId, page) => { const row = sessionServer.onTab(hash, tabId, page); if (row?.saved) sessionStore?.putSummary(row); });

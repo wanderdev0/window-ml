@@ -176,7 +176,8 @@ wrapped in a `SessionEventEnvelope`: `v`, the global `session` id, an `epoch` an
 - **`files-changed` is a live hint on the subscription, beside `gone`, never an event**: `{ type: "files-changed",
   session, dirs? }`, with no cursor, never kept in the session's history, backfill or export, so a client that was not
   connected lists on open. Sent at most once per commit (a cell's or tool step's `commitTx`), attach, or hiding-rule
-  change, coalesced, never once per file. A hiding-rule change sends it with no `dirs`, after the offscreen reader has
+  change, coalesced, never once per file. The end of an `ml.sh` call, or a committed `ml.sh.put`, that could have changed a
+  folder on disk the session listed sends it too, with no `dirs`, at most once in 250 ms. A hiding-rule change sends it with no `dirs`, after the offscreen reader has
   dropped its lists (`FILES_HIDE_CHANGED`), to the watchers of each session whose resolved hiding rules changed: a
   session rule reaches that session's, a global rule that of every session listed since the browser started (the worker
   keeps what it compares against across an eviction, for the 256 most recently listed), and a page that resumes a

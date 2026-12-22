@@ -14,7 +14,7 @@ import type { EffectsData } from "../effects";
 import type { ShCallSpan, ShUnasked } from "../contract";
 import type { TokenStore } from "../pointers/token-pipe";
 import { bytesOf, HostError, hostTakesEnvelope, READ_CHUNK, type HostClient, type HostPutFacts, type HostEnvelope, type HostFacts, type HostStream } from "../shell/host-protocol";
-import { credentialFor, envelopeFor, isShipped, factsFlavour, flavourReplan, envelopeMismatch, envelopeText, manifestFor, manifestsFor, parseShRun, planSpawn, protectedChangesText, shFacts, shOut, shOutcome, shResult, wireCodeOf, REVEALS_CAUSE, revealsAllowOf, revealsListed, ShRefused, SH_HEAD_BYTES, SH_HOST_TIMEOUT_MS, SH_LEASE_MS, type ShFacts, type ShOut, type ShResult, type ShRunRequest, utf8CutTail } from "../shell/sh-call";
+import { credentialFor, envelopeFor, isShipped, factsFlavour, flavourReplan, envelopeMismatch, envelopeText, manifestFor, manifestsFor, parseShRun, planSpawn, protectedChangesText, shFacts, shOut, shOutcome, shResult, wireCodeOf, REVEALS_CAUSE, revealsAllowOf, revealsListed, ShRefused, SH_HEAD_BYTES, SH_HOST_TIMEOUT_MS, SH_LEASE_MS, type ShFacts, type ShOut, type ShPlan, type ShResult, type ShRunRequest, utf8CutTail } from "../shell/sh-call";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
 import { detachedCapMs, detachTask, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, taskCallEnded, taskEndedRefusal, wakeLead, wakesOnFinish, type TailAnswer, type TaskOutcome } from "./sw-tasks";
 import { toolToken } from "../util";
@@ -69,6 +69,33 @@ export type ShAnswer = { ok: unknown }
     | { error: string; code: "Refused" | "Denied" | "BadRequest" | "TooLarge" | "SecretHandle" | "Failed" }
     /** The call outran its lease and runs on as task `task`: the script's await throws, and the result arrives later. */
     | { error: string; code: "Detached"; task: string };
+
+/** Where a call that ran could have changed files, as the host resolved it: what decides whether a files panel lists again. */
+export interface ShCallEnd {
+    /** The directories the call acted in: its cwd and, for a git call, its repository (`git -C <dir>` acts there). */
+    dirs: string[];
+    /** The paths it was given to write (`role: "write"`), or the file a put landed. */
+    writes: string[];
+}
+
+let onCallEnd: ((runId: string, end: ShCallEnd) => void) | null = null;   // state: plumbing — the files panel's change hint, bound once at worker start
+/** Bind what the end of a started `ml.sh` call, or a committed `ml.sh.put`, tells the files panel (sw-sessions.ts). */
+export function setOnCallEnd(f: ((runId: string, end: ShCallEnd) => void) | null): void { onCallEnd = f; }
+
+/** Tell the files panel a call ended. A failure there is never the call's. */
+function tellCallEnd(runId: string, end: ShCallEnd): void {
+    try { onCallEnd?.(runId, end); } catch { /* a hint: the next listing shows the change */ }
+}
+
+/** Where a call could have written, from the host's facts and the roles the plan gave its path arguments. */
+function callEndOf(plan: ShPlan, facts: HostFacts): ShCallEnd {
+    const written = new Set((plan.spawn.pathArgs ?? []).filter((p) => p.role === "write").map((p) => p.arg));
+    return {
+        dirs: [facts.cwd.path, ...(facts.repo ? [facts.repo.root] : [])],
+        // A write to a symlink's name changes the link's own folder, while `path` is its target's.
+        writes: facts.paths.filter((p) => written.has(p.arg)).flatMap((p) => [p.path, ...(p.link ? [p.link] : [])]),
+    };
+}
 
 /** How many outputs the host keeps for one run before the oldest is released (its pointer then holds its head only). */
 export const SH_HELD_PER_RUN = 32;
@@ -441,6 +468,7 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                 // An undescribed call's operands, read around it: what a draft that later calls it a reader is checked
                 // against, since its evidence run under `write: none` cannot see a write the program swallows.
                 const before = f.described ? undefined : await readOperands(h, ctx.runId, facts);
+                let ran = false;
                 try {
                     try { await h.client.start(id, asked); }
                     catch (e) {
@@ -457,12 +485,17 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                             detail: { seq: ctx.seq, path: was?.path ?? "", approved: was?.sha256 ?? "unreadable", now: now?.sha256 ?? "unreadable" } });
                         return refuse("Denied", `ml.sh: ${was?.path ?? "the script"} changed between approval and start (sha256 ${was?.sha256 ?? "unreadable"} approved, now ${now?.sha256 ?? "unreadable"}): not run`);
                     }
+                    ran = true;
                     noteRan(ctx.runId, facts);
                     if (ctx.signal.aborted) onAbort();
                     started(h, id, () => ctx.signal.removeEventListener("abort", onAbort));
                     done = await h.client.waitDone(id);
                     if (before) noteOperands(ctx.runId, id, before, await readOperands(h, ctx.runId, facts));
-                } finally { ctx.signal.removeEventListener("abort", onAbort); }
+                } finally {
+                    ctx.signal.removeEventListener("abort", onAbort);
+                    // However it ended (killed, or the host gone mid-call): what it wrote before then is on disk.
+                    if (ran) tellCallEnd(ctx.runId, callEndOf(plan, facts));
+                }
                 break;
             }
             const stdout = await keep(ctx, h, done.stdout, f);
@@ -840,6 +873,7 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
             // A commit consumes the put whatever its outcome: nothing to discard after it.
             try { done = await h.client.commit(facts.id, facts.exists && v.by === "person"); }
             catch (e) { return e instanceof HostError ? refuse("Refused", putRefusalText(e.code, e.message, facts.rel)) : failure(e); }
+            tellCallEnd(ctx.runId, { dirs: [], writes: [facts.path] });
             const replaced = facts.exists;
             recordRunLog(ctx.runId, { subsystem: "shell", kind: "put", reason: v.by === "person" ? "person" : v.by === "builtin" ? "builtin" : "policy",
                 ms: Date.now() - startedMs, detail: { seq: ctx.seq, path: done.rel, size: done.size, ...(replaced ? { replaced: true } : {}) } });

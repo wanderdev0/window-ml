@@ -1298,7 +1298,7 @@ RULED 2026-11-17 (Shane's idea, the details the coordinator's calls, in the coor
 #### The browser over a folder on disk (item 8's slice)
 
 PROPOSED (2026-12-21; the plan ruled by the coordinator the same day, its Q1 to Q8 and seven limits). BUILT the same
-day except the change hint ("As built", at the end of this section). It specs item 8's two halves, the listing and
+day, the change hint the day after ("As built", at the end of this section). It specs item 8's two halves, the listing and
 the change hint, plus thumbnails and previews of a file in such a folder.
 It adds no host call and changes no host protocol: every call below is in window-ml-host's PROTOCOL.md, "Mounts". The
 panel is the chat page's (#2599); this section is what the runtime asks the host for and what it answers the panel.
@@ -1469,8 +1469,15 @@ the text above, this is what the code does:
   disconnect or an `unsub`), and the session's panel mounts are released then.
 - **The shelf half never reads a folder through the host.** A path in `files` with no `mount` is the shelf's, and no
   code path turns it into a host `mount`, `stat`, `list` or `fetch`.
-- **Not built: the change hint** ("The change hint", above). `PanelMounts.touches(hash, cwd, writePaths)` answers
-  whether a call reached a listed root, but no `ml.sh` call asks it yet, so a change is seen at the next listing.
+- **The change hint, as built.** `sw-shell-call.ts` reports the end of every call that started, however it ended: done,
+  killed, or the host gone mid-call; a detached call at its real end. `PanelMounts.touches` compares it with the roots
+  the session listed, and the session server sends `files-changed` with no `dirs`. It counts the call's cwd, the
+  repository a git call acts in (`git -C <dir>`, whose argument is a read), each `role: "write"` path, and the file an
+  `ml.sh.put` landed. A root counts from its listing until the panel is released, also after the mount cap let its
+  host mount go. A hint waits 250 ms and covers every call of the session that ends meanwhile, so a
+  script of many calls does not list the open folders once per call.
+- **Named cost of the hint.** A program with no manifest that writes by an absolute path outside its cwd sends no hint:
+  its arguments have no roles. The change is seen at the next listing. A worker restart forgets every listed root.
 
 #### A `python_install` candidate worker
 

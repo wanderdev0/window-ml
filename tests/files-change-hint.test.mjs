@@ -1,0 +1,265 @@
+// files-change-hint.test.mjs — the files panel's change hint for a folder on disk: the end of a started `ml.sh` call
+// (sw-shell-call.ts) reaches the session that listed a root the call could have changed (sw-files-mounts.ts), once per
+// window, driven against the fake native host with the worker's modules imported directly.
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import "fake-indexeddb/auto";
+import { fakeNativeHost } from "./fake-native-host.mjs";
+import { wireCall, wireRun } from "./ml-wire-harness.mjs";
+
+const T = { timeout: 20000 };
+const sync = { shellEnabled: true, shellRoots: ["/w/p0"], shellSandbox: true, shellPath: [], chatUrl: "http://host/api/chat/completions", apiKey: "sk-test" };
+let native = null;
+const sessionStore = {};
+globalThis.chrome = {
+    runtime: {
+        id: "ext-id", lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => p,
+        connectNative: (name) => {
+            const onMsg = [], onDisc = [];
+            let closed = false;
+            const close = (why) => { if (closed) return; closed = true; setTimeout(() => { globalThis.chrome.runtime.lastError = { message: why }; for (const f of onDisc) f(); globalThis.chrome.runtime.lastError = undefined; }, 0); };
+            const end = { send: (m) => { if (!closed) setTimeout(() => { for (const f of onMsg) f(JSON.parse(JSON.stringify(m))); }, 0); }, close };
+            const receive = native ? native(name, end) : null;
+            if (!receive) close("Specified native messaging host not found.");
+            return { name, postMessage: (m) => { if (closed) throw new Error("disconnected"); receive?.(JSON.parse(JSON.stringify(m))); }, disconnect: () => { closed = true; },
+                onMessage: { addListener: (f) => onMsg.push(f) }, onDisconnect: { addListener: (f) => onDisc.push(f) } };
+        },
+    },
+    storage: {
+        local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+        sync: { get: async (d) => { return { ...(d ?? {}), ...sync }; }, set: async () => {} },
+        // In memory, so the execution log (sw-run-log.ts) can be read back.
+        session: {
+            get: async (k) => { const keys = typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(k ?? sessionStore); return Object.fromEntries(keys.filter((x) => x in sessionStore).map((x) => [x, sessionStore[x]])); },
+            set: async (o) => { Object.assign(sessionStore, JSON.parse(JSON.stringify(o))); }, remove: async (k) => { for (const x of [k].flat()) delete sessionStore[x]; },
+        },
+        onChanged: { addListener() {} },
+    },
+};
+const { shPut, shRun, setOnCallEnd } = await import("../src/sw/sw-shell-call.ts");
+const { panelMounts, hintMountsTouched, MOUNT_HINT_MS } = await import("../src/sw/sw-files-mounts.ts");
+const { storeHeld } = await import("../src/sw/sw-values.ts");
+const { addGlobalPolicy, removePolicy } = await import("../src/sw/sw-policies.ts");
+const { TokenStore } = await import("../src/pointers/token-pipe.ts");
+const { runInboxes } = await import("../src/sw/sw-runs.ts");
+const { openTasks, endTasks } = await import("../src/sw/sw-tasks.ts");
+
+let n = 0;
+/**
+ * A host over two fresh roots that also answers the mount calls. `hold` keeps each `done` until `finish()`.
+ * @param opts the fake host's options, `hold`, and `commitError`, the code a put's commit is refused with
+ */
+function world({ hold = false, commitError, ...opts } = {}) {
+    const a = `/w/a${++n}`, b = `/w/b${n}`, held = [];
+    const host = fakeNativeHost(opts);
+    let end;
+    native = (name, e) => {
+        end = e;
+        const hello = new Set();
+        const recv = host.onNative(name, { close: e.close, send: (m) => {
+            if (hold && m?.event === "done") { held.push(m); return; }
+            e.send(hello.has(m.seq) ? { ...m, value: { ...m.value, mounts: true, put: { max: 1024 } } } : m);
+        } });
+        return recv && ((m) => {
+            if (m.call === "hello") hello.add(m.seq);
+            if (m.call === "mount") return e.send({ seq: m.seq, value: { id: `m:${m.args.path}`, path: m.args.path, root: m.args.path, mode: "ro", uploads: null } });
+            if (m.call === "unmount") return e.send({ seq: m.seq, value: {} });
+            if (m.call === "list") return e.send({ seq: m.seq, value: { entries: [], total: 0, more: false } });
+            if (m.call === "put") return e.send({ seq: m.seq, value: { id: "p1", path: `${a}/in/${m.args.path}`, root: a, rel: `in/${m.args.path}`, exists: false, existingSize: null, size: m.args.size, tilde: [], expiresInMs: 60000 } });
+            if (m.call === "write") return e.send({ seq: m.seq, value: { id: "p1", received: 3 } });
+            if (m.call === "commit") return e.send(commitError ? { seq: m.seq, error: { code: commitError, message: "refused" } } : { seq: m.seq, value: { id: "p1", path: `${a}/in/x.txt`, rel: "in/x.txt", size: 3, sha256: "0" } });
+            recv(m);
+        });
+    };
+    sync.shellRoots = [a, b];
+    return { host, a, b, finish: () => { for (const m of held.splice(0)) end.send(m); }, held, exit: () => end.close("host exited") };
+}
+const ctxFor = (runId, extra = {}) => ({ runId, seq: 3, local: { step: 1, seq: 3 }, signal: new AbortController().signal, tokens: new TokenStore(), ...extra });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (f, ms = 5000) => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) throw new Error("timed out waiting"); await sleep(5); } };
+/** List the root at `index` as the panel does when a person opens it. */
+async function open(hash, index) {
+    const roots = await panelMounts.roots(hash);
+    const r = await panelMounts.list(hash, roots[index].token, "", {});
+    assert.ok("ok" in r, JSON.stringify(r));
+}
+
+let ends = [], hints = [];
+beforeEach(() => {
+    ends = []; hints = [];
+    // As sw-sessions.ts binds it, with the session server's `filesChanged` recorded.
+    setOnCallEnd((hash, end) => { ends.push({ hash, ...end }); hintMountsTouched(hash, end, (h) => hints.push(h)); });
+});
+const settled = () => sleep(MOUNT_HINT_MS + 60);
+
+// --- which calls hint, and whom ---
+
+test("a call whose cwd is in a listed root hints that session once; another session that listed the same root hears nothing", T, async () => {
+    world();
+    await open("hint-a", 0); await open("hint-other", 0);
+    const r = await shRun(ctxFor("hint-a"), [["ls"]]);
+    assert.ok("ok" in r, JSON.stringify(r));
+    await settled();
+    assert.deepEqual(hints, ["hint-a"]);
+});
+
+test("no hint: roots given but never listed, only another root listed, or the panel released", T, async () => {
+    const { a, b } = world();
+    await panelMounts.roots("quiet-1");
+    await open("quiet-2", 1);
+    await open("quiet-3", 0); await panelMounts.release("quiet-3");
+    for (const h of ["quiet-1", "quiet-2", "quiet-3"]) assert.ok("ok" in await shRun(ctxFor(h), [["ls"]]));
+    await settled();
+    assert.deepEqual(ends.map((e) => e.dirs), [[a], [a], [a]], "positive control: every call reported its end");
+    assert.deepEqual(hints, []);
+    // The second session's root is hinted by a call that runs there.
+    assert.ok("ok" in await shRun(ctxFor("quiet-2"), [["ls"], { cwd: b }]));
+    await settled();
+    assert.deepEqual(hints, ["quiet-2"]);
+});
+
+test("a call that never starts reports no end", T, async () => {
+    world({ refuse: { start: "Internal" } });
+    await open("nostart", 0);
+    const r = await shRun(ctxFor("nostart"), [["ls"]]);
+    assert.ok("error" in r, JSON.stringify(r));
+    await settled();
+    assert.deepEqual([ends, hints], [[], []]);
+});
+
+// --- when: at the real end, however it ends ---
+
+test("a detached call hints at its end, not at its detach", T, async () => {
+    const w = world({ hold: true });
+    await open("detached", 0);
+    runInboxes.set("detached", { tabId: 7, queue: [] }); openTasks("detached", () => {});
+    const r = await shRun(ctxFor("detached"), [["ls"], { expectMs: 40 }]);
+    assert.equal(r.code, "Detached", JSON.stringify(r));
+    await settled();
+    assert.deepEqual([ends.length, hints], [0, []]);
+    w.finish();
+    await until(() => hints.length);
+    assert.deepEqual(hints, ["detached"]);
+    await endTasks("detached");
+});
+
+test("a host that goes away mid-call still hints: what the call wrote before then is on disk", T, async () => {
+    const w = world({ hold: true });
+    await open("gone", 0);
+    const p = shRun(ctxFor("gone"), [["ls"]]);
+    await until(() => w.held.length);
+    w.exit();
+    assert.ok("error" in await p);
+    await settled();
+    assert.deepEqual(hints, ["gone"]);
+});
+
+test("many calls inside one window are one hint, and a call after it is another", T, async () => {
+    world();
+    await open("burst", 0);
+    const hint = (h) => hints.push(h), end = { dirs: [sync.shellRoots[0]], writes: [] };
+    for (let i = 0; i < 20; i++) hintMountsTouched("burst", end, hint);
+    assert.deepEqual(hints, [], "it waits out the window, so the last call's change is on disk when the panel lists");
+    await settled();
+    assert.deepEqual(hints, ["burst"]);
+    hintMountsTouched("burst", end, hint);
+    await settled();
+    assert.deepEqual(hints, ["burst", "burst"]);
+});
+
+test("a hook that throws never fails the call", T, async () => {
+    world();
+    setOnCallEnd(() => { throw new Error("hint broke"); });
+    assert.ok("ok" in await shRun(ctxFor("throws"), [["ls"]]));
+});
+
+// --- where: what a call's end names ---
+
+test("the end names the cwd, the repository `git -C` acts in, and the paths given to write with a symlink's own place", T, async () => {
+    const w = world({ facts: (args) => ({
+        argv: args.argv, program: { path: `/usr/bin/${args.argv[0]}`, inRoot: false, fingerprint: "1:2:3:4" },
+        cwd: { path: args.cwd, inRoot: true }, env: { set: [], secrets: [], free: true },
+        repo: args.argv[0] === "git" ? { root: "/w/other-repo", reasons: [] } : null, repoConfigRunsCode: args.argv[0] === "git" ? false : null,
+        paths: (args.pathArgs ?? []).map((p) => ({ arg: p.arg, given: args.argv[p.arg], path: `/real/${args.argv[p.arg]}`, link: `/links/${args.argv[p.arg]}`, inRoot: true, secret: false, exists: true })),
+        effects: "unknown", mode: "host", sandboxed: true, placement: "host-sandbox",
+    }) });
+    const allow = addGlobalPolicy({ consumer: "sh", effect: "allow", source: "() => true", label: "test: every call" });
+    try {
+        for (const argv of [["cp", "src.txt", "dst.txt"], ["git", "-C", "/w/other-repo", "status"]]) assert.ok("ok" in await shRun(ctxFor("where"), [argv]), argv.join(" "));
+    } finally { removePolicy(allow.id); }
+    assert.deepEqual(ends, [
+        { hash: "where", dirs: [w.a], writes: ["/real/dst.txt", "/links/dst.txt"] },
+        { hash: "where", dirs: [w.a, "/w/other-repo"], writes: [] },
+    ]);
+});
+
+test("touches: a root holds itself and what is under it, never a sibling that shares its prefix, and counts after the mount cap lets its mount go", T, async () => {
+    const { a } = world();
+    await open("under", 0);
+    const t = (dirs, writes = []) => panelMounts.touches("under", dirs, writes);
+    assert.deepEqual([t([a]), t([`${a}/sub`]), t([], [`${a}/x.txt`])], [true, true, true]);
+    assert.deepEqual([t([`${a}-old`]), t([], [`${a}x`]), t(["/w"]), t([])], [false, false, false, false]);
+    assert.equal(panelMounts.touches("never-listed", [a], []), false, "a session that listed nothing hears nothing of another's folder");
+    for (const rec of panelMounts.tokens.values()) if (rec.hash === "under") rec.mount = undefined;
+    assert.equal(t([`${a}/sub`]), true);
+});
+
+test("ml.sh.put: a committed put hints for the file it landed; one whose commit is refused reports no end", T, async () => {
+    const put = async (hash) => {
+        const row = await storeHeld(new Blob(["abc"]), "bytes", "x.txt", hash);
+        const file = { name: "x.txt", type: "text/plain", bytes: 3, sha256: "0", data: row.key };
+        return shPut(ctxFor(hash, { origin: () => ({}), tokens: { files: { resolve: () => ({ file }) } } }), ["@file:aaaaaa", "x.txt"]);
+    };
+    const { a } = world();
+    await open("put-ok", 0);
+    const r = await put("put-ok");
+    assert.ok("ok" in r, JSON.stringify(r));
+    await settled();
+    assert.deepEqual([ends, hints], [[{ hash: "put-ok", dirs: [], writes: [`${a}/in/x.txt`] }], ["put-ok"]]);
+
+    world({ commitError: "Exists" });
+    await open("put-no", 0);
+    assert.ok("error" in await put("put-no"));
+    await settled();
+    assert.deepEqual([ends.length, hints], [1, ["put-ok"]]);
+});
+
+// --- the built worker: from a cell's call to the page that shows the folder ---
+
+test("the built worker: a cell's ml.sh.run sends the page that listed the root one files-changed with no dirs", T, async () => {
+    world();
+    let heard, before, r, failed;
+    await wireRun(async (wire, bg) => { try {
+        // The offscreen document, played for the shelf's own listing.
+        const send = bg.context.chrome.runtime.sendMessage;
+        bg.context.chrome.runtime.sendMessage = async (msg, ...rest) => (msg?.type === "FILES_LIST" ? { ok: { entries: [], count: { attached: 0, agent: 0 } } } : send(msg, ...rest));
+        const port = bg.connect("ml-sessions", { url: "chrome-extension://test/sidebar/chat.html" });
+        const hash = wire.run, session = { runtime: "local", hash };
+        let id = 0;
+        const cmd = async (command) => {
+            const mine = ++id;
+            port.send({ type: "cmd", id: mine, command });
+            const got = () => port.messages.find((m) => m.type === "result" && m.id === mine);
+            await until(got);
+            return JSON.parse(JSON.stringify(got().result));
+        };
+        const hints = () => port.messages.filter((m) => m.type === "stream" && m.message?.type === "files-changed").map((m) => JSON.parse(JSON.stringify(m.message)));
+        port.send({ type: "events", sub: 1, hash });
+        const top = await cmd({ type: "files.list", session, path: "" });
+        const mount = top.data?.mounts?.[0]?.token;
+        assert.ok(mount, JSON.stringify(top));
+        r = await wireCall(bg, wire, "sh.run", [["ls"]]);
+        await settled();
+        before = hints();
+        const listed = await cmd({ type: "files.list", session, path: "", mount });
+        assert.equal(listed.ok, true, JSON.stringify(listed));
+        r = await wireCall(bg, wire, "sh.run", [["ls"]]);
+        await settled();
+        heard = hints();
+    } catch (e) { failed = e; } }, { calls: [{ name: "python_exec", args: { code: "await ml.sh.run(['ls'])" } }], configExtra: { shellEnabled: true, shellRoots: sync.shellRoots }, onNative: (n, e) => native(n, e) });
+    assert.ifError(failed);
+    assert.equal(r?.value?.ok, true, JSON.stringify(r));
+    assert.deepEqual(before, [], "a root that was only offered is not one the page shows");
+    assert.equal(heard.length, 1, JSON.stringify(heard));
+    assert.deepEqual(Object.keys(heard[0]).sort(), ["session", "type"]);
+});
