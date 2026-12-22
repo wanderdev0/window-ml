@@ -410,6 +410,32 @@ test("with the option absent, clicking the text, with or without a modifier, doe
 
 // --- streaming ---
 
+test("mid-run prose: the form in an agent's streaming bubble is a button whose click only scrolls, and the settled prose shows it as text", async () => {
+    scrolled.length = 0; opened.length = 0;
+    installServices({ ...BASE, earlierMore: () => false, loadEarlier: null, stillLive: () => true });
+    reset("ap");
+    const session = { hash: "ap", turn: 1 }, prose = "As in [the first](msg:-1), looking again.";
+    feed([agentStart("ap"), agentResult("ap", "first answer", T0 + 10), agentSay("ap", "again", T0 + 20, "s1"),
+        { kind: "agent-stream", id: "ap", ts: T0 + 30, save: false, session, step: 1, content: prose }]);
+    const m = mount("ap");
+    try {
+        assert.ok(await until(() => m.root.querySelector(".msg.streaming button.md-msg")), "a button while the step streams");
+        const btn = m.root.querySelector(".msg.streaming button.md-msg");
+        assert.equal(btn.hasAttribute("href") || !!btn.closest("a"), false);
+        const at = dom.window.location.href;
+        for (const init of [{}, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) btn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
+        btn.dispatchEvent(new dom.window.MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+        assert.ok(await until(() => scrolled.filter((el) => el.hasAttribute("data-final")).length >= 4), "each click scrolls");
+        assert.deepEqual([...new Set(pulsed().filter(Boolean))], [`ap/a${T0 + 10}`], "to the first answer");
+        assert.deepEqual(opened, [], "window.open untouched");
+        assert.equal(dom.window.location.href, at, "location untouched");
+        feed([{ kind: "agent-step", id: "ap", ts: T0 + 40, save: false, session, step: 1, seq: 1, thought: prose, tool: "read_page", arguments: {}, result: "ok" }]);
+        assert.ok(await until(() => m.root.querySelector(".aturn-prose")), "the step settled");
+        assert.match(m.root.querySelector(".aturn-prose").textContent, /\[the first\]\(msg:-1\)/);
+        assert.equal(m.root.querySelector("button.md-msg"), null, "and nothing draws it as a link");
+    } finally { m.stop(); }
+});
+
 test("a reply fed token by token is text until its closing parenthesis, then a button whose target never changes", async () => {
     installServices({ ...BASE, earlierMore: () => false, loadEarlier: null });
     reset("cs");

@@ -257,9 +257,9 @@ and a hub's backfill, so a session counts the same events wherever it is read.
 events do not move, so a reply that is still streaming and a reply read a year later name the same answer. While a
 reply streams, the form is text until its closing `)` arrives.
 
-**Where it is drawn.** Only in an assistant's free message (a chat reply, an agent's answer or its prose) inside the
-transcript body of that message's own session: the renderer is given the option only there, as it is given the
-`window-ml:` one (threat 4 above). In a `>` quote inside that message, in inline code, and everywhere else a message's
+**Where it is drawn.** Only in an assistant's free message (a chat reply or an agent's answer) inside the transcript
+body of that message's own session: the renderer is given the option only there, as it is given the `window-ml:` one
+(threat 4 above). Prose beside an agent's steps keeps the form as text, as it does a `window-ml:` link. In a `>` quote inside that message, in inline code, and everywhere else a message's
 text is drawn (a user message, a page's text, a tool's arguments or output, a session list's preview, a title, a
 notification, the task feed, the event lane, a tooltip), it stays the text it was written as. The label is drawn as
 text: no link, `window-ml:` button or image inside it.
@@ -288,6 +288,8 @@ defines `__ML_MSG_LINKS_SENTENCE__` as `"off"`. The wording is the coordinator's
 - Chat models are not told the form in this slice: a chat has no system prompt of ours. A chat reply that writes the
   form anyway is drawn the same way.
 - An older reply that happens to contain the form is drawn as a link by a build with this slice.
+- While a run streams, its prose and its answer share one bubble, so a form in mid-run prose can draw as a link and
+  become text when the step settles. A click on it in that window only scrolls.
 
 ## Tests
 
