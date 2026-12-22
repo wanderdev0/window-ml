@@ -65,11 +65,33 @@ test("inside JSON the class is written as escapes, which parse to the same value
     }
     const differ = [];
     for (let n = 0; n <= 0x10ffff; n++) {
-        if (n >= 0xd800 && n <= 0xdfff) continue;
         const c = String.fromCodePoint(n);
         if ((sec.visibleControls(c) !== c) !== (sec.visibleEscapes(c) !== c)) differ.push(hex(c));
     }
     assert.deepEqual(differ, []);
+});
+
+test("a lone surrogate is shown in both forms, and half of a pair is never made by a cut", () => {
+    for (const c of ["\ud83d", "\ude42"]) {
+        const args = { [`x${c}y`]: `p${c}q` }, esc = `\\u${c.charCodeAt(0).toString(16)}`;
+        assert.equal(sec.visibleControls(`a${c}b`), `a⟨U+${hex(c)}⟩b`);
+        drawn(h(D.RawArgs, { args }), (root) => {
+            const text = root.querySelector(".jt-args").textContent;
+            assert.ok(text.includes(`"x${esc}y"`) && text.includes(`"p${esc}q"`), text);
+            assert.deepEqual(JSON.parse(text), args);
+        });
+    }
+    assert.equal(sec.visibleControls("🙂"), "🙂", "a whole pair is one character");
+    for (let n = 40; n < 64; n++) drawn(h(ApprovalBody, { st: step({ k: "z".repeat(n) + "🙂🙂🙂" }), hash: "aaaa1111", goal: "" }), (root) => assert.equal(root.querySelector(".action-body .ctl-mark"), null, `cut near ${n}`));
+});
+
+test("a character above U+FFFF is two escapes in the args tree, and the drawn text parses back", () => {
+    const args = { "k\u{e0041}": "v\u{e0041}" };
+    drawn(h(D.RawArgs, { args }), (root) => {
+        const text = root.querySelector(".jt-args").textContent;
+        assert.ok(text.includes('"k\\udb40\\udc41"'), text);
+        assert.deepEqual(JSON.parse(text), args);
+    });
 });
 
 // --- the args tree, at every depth ---
@@ -230,7 +252,7 @@ test("a site's quote and its waiting prompt show the class and keep their lines"
     }
 });
 
-test("a site's reason for asking is held with the class shown", () => {
+test("a site's reason for asking is stored with the class written out as text, so there a marker is not an element of its own", () => {
     const reasonOf = (reason) => site.askAccess({ v: site.REQUESTS_SCHEMA, entries: [] }, { always: [], session: [], denied: [], agents: {}, selfApprove: [] }, { reason },
         { origin: "https://a.example", domain: "a.example", gesture: true, sitesMayAsk: true, openedByAgent: false, now: 1_000_000 }).created.reason;
     for (const c of CLASS) assert.equal(reasonOf(`a${c}b`), `a${mark(c)}b`, hex(c));
@@ -239,9 +261,18 @@ test("a site's reason for asking is held with the class shown", () => {
 // --- the warning reads keys and nested values ---
 
 test("the warning covers the class in keys and values at every depth, and counts each once", () => {
-    for (const [place, build] of TREE_PLACES) for (const c of CLASS)
+    for (const [place, build] of TREE_PLACES) for (const c of CLASS.filter((c) => c !== "\ufe0f"))
         assert.match(sec.suspiciousArgsWarning(build(`x${c}y`)), /^⚠ WARNING: 1 hidden\/suspicious character/, `${place}, ${hex(c)}`);
     assert.match(sec.suspiciousArgsWarning({ "a\u202e": { "b\u200b": ["\u0085"] } }), /WARNING: 3 .*RIGHT-TO-LEFT OVERRIDE, ZERO WIDTH SPACE, CONTROL CHARACTER/);
+});
+
+test("an emoji's variation selector alone draws no warning, and is still shown; with a hidden character beside it the warning counts that one", () => {
+    for (const s of ["\u2764\ufe0f", "\u2764\ufe0e"]) {
+        assert.equal(sec.suspiciousArgsWarning({ [s]: [s] }), "");
+        assert.notEqual(sec.visibleControls(s), s);
+        assert.match(sec.suspiciousArgsWarning({ k: `${s}\u202e` }), /WARNING: 1 .*RIGHT-TO-LEFT OVERRIDE/);
+    }
+    assert.match(sec.suspiciousArgsWarning({ k: "a\u200db" }), /WARNING: 1 .*ZERO WIDTH JOINER/);
 });
 
 test("clean arguments, and arguments that hold themselves, draw no warning", () => {
