@@ -303,15 +303,17 @@ Every string a person reads, as literals for the coordinator (`<name>`, `<n>` an
 
 The model-facing inbox lines, for the coordinator's prompt review:
 
-- `[files: the person deleted <path>.]` and, for a folder, `[files: the person deleted the folder <path> and everything in it.]`
-- `[files: the person renamed <from> to <to>.]` (a move too)
-- Several changes before the run's next step are one line, in the order they happened: `[files: the person made <n> changes:
-  deleted <path>; deleted the folder <path> and everything in it; renamed <from> to <to>; and <m> more.]`. At most 10 are
-  named (`PERSON_CHANGES_NAMED_MAX`), `<n>` is the true count, and the last part is absent when all are named.
+- `[files: the person deleted '/files/agent/a.csv'.]` and, for a folder,
+  `[files: the person deleted the folder '/files/agent/out' and everything in it.]`
+- `[files: the person renamed '/files/agent/a.csv' to '/files/agent/b.csv'.]` (a move too)
+- Several changes before the run's next step are one line, in the order they happened:
+  `[files: the person made 3 changes: deleted '/files/agent/a.csv'; deleted the folder '/files/agent/out' and everything in it; renamed '/files/agent/b.csv' to '/files/agent/c.csv'.]`.
+  At most 10 are named (`PERSON_CHANGES_NAMED_MAX`) and the number is the true count: with 14
+  changes the line ends `; and 4 more.]`.
 
-A path is written as `/files/…` by the names the run's own listing shows, a hidden file's included, quoted by `quotedPath`
-at 120 characters at most; the whole line is at most 2,700 characters (`PERSON_CHANGES_LINE_MAX`). It gives no reason and
-does not say what was hidden.
+A path is written as `/files/…` by the names the run's own listing shows, a hidden file's included, in single quotes by
+`quotedPath` at 120 characters at most; the whole line is at most 2,700 characters
+(`PERSON_CHANGES_LINE_MAX`). It gives no reason and does not say what was hidden.
 
 ## Red-team properties
 
