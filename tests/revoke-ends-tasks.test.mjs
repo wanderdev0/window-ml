@@ -635,6 +635,21 @@ test("Stop between an exec call's dispatch and its script: nothing is sent to th
     } finally { await run.bg.context.__mlCancelAllRunsForTest(); }
 });
 
+test("Stop between an exec call's dispatch and its lease, while its route is decided: nothing is sent to the tab", T, async () => {
+    const debuggerCalls = [];
+    const run = await stoppedRun({ name: "exec", args: { js: "return await ml.sh.run([\"ls\"])", expect_ms: 30 } }, {
+        config: { autoApproveReadonly: false },
+        hook: (bg, stop) => stopAt(bg.context.chrome.tabs, "get", (stack) => stack.includes("execRoute") && stack.includes("againIfHandedOver"), stop),
+        wire: () => ({ onDebuggerCommand: (method) => { debuggerCalls.push(method); return undefined; } }),
+    });
+    try {
+        assert.ok(run.sent(), "control: the Stop landed there");
+        assert.deepEqual(debuggerCalls, [], "nothing was sent through the debugger");
+        assert.equal(run.bg.tabMessages.filter((a) => a[1]?.type === "RUN_TOOL_IN_PAGE" && a[1].payload?.name === "exec" && !a[1].payload.precheck && !a[1].payload.renderOnly && !a[1].payload.geometry).length, 0, "nor to the page");
+        await noTask(run);
+    } finally { await run.bg.context.__mlCancelAllRunsForTest(); }
+});
+
 test("Stop between a fetch_url call's dispatch and its request: no request leaves", T, async () => {
     const run = await stoppedRun({ name: "fetch_url", args: { url: OTHER, expect_ms: 30 } }, {
         hook: (bg, stop) => stopAt(bg.context.chrome.storage.sync, "get", (stack) => stack.includes("runLocalTool") && stack.includes("cutSnapshot"), stop),
