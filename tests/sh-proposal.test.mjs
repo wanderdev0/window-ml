@@ -372,6 +372,7 @@ test("a rule with an invisible, control or line-separator character in a constan
 
 const PROBES = await import("../src/sw/sh-probes.ts");
 const { SHIPPED_MANIFESTS } = await import("../src/shell/sh-call.ts");
+const SHIPPED_DESCRIBE = await import("../src/shell/program-manifest.ts");
 const { effectSet } = await import("../src/effects.ts");
 /** A rule as checkShRule has it when its probes are judged. */
 const ruleOf = (when) => {
@@ -418,6 +419,36 @@ test("a probe the tree admits that the derivation said it cannot admit refuses t
     assert.equal(SHP.probeShRule(two, "allow"), undefined);
     const narrowed = { ...two.breadth, args: [{ index: 1, admitted: { values: ["log"], prefixes: [], other: false } }] };
     assert.equal(SHP.probeShRule({ ...two, breadth: narrowed }, "allow")?.log.kind, "derive-disagree");
+});
+test("a flag probe speaks for the level describeCall reads its flag at: a dropped warning is found whether the subcommand is pinned or open, and git's own -c is never claimed for git log -c", () => {
+    const { describePre } = SHIPPED_DESCRIBE;
+    const G = 'c.argv[0] === "git"', own = (w) => w.flag !== undefined && w.under.length === 0, log = (w) => w.flag !== undefined && w.under.join(" ") === "log";
+    // [rule, the warnings to drop in turn, whether git's own options are among what it derives]
+    for (const [when, which, open] of [
+        [`(c) => ${G} && c.argv[1] === "log"`, log, false],
+        [`(c) => ${G} && ["log", "push"].includes(c.argv[1])`, log, false],
+        [`(c) => ${G} && c.argv[1] !== "push"`, own, true],
+        [`(c) => ${G} && !c.argv[1].startsWith("pu")`, own, true],
+        [`(c) => ${G} && (c.argv[1] === "log" || c.argv[1].startsWith("-"))`, own, true],
+    ]) {
+        const r = ruleOf(when), ws = r.breadth.warnings;
+        assert.equal(SHP.probeShRule(r, "allow"), undefined, `control: ${when}`);
+        assert.equal(ws.some(own), open, `control: ${when}`);
+        const drops = ws.filter(which);
+        assert.ok(drops.length >= 3, `control: ${when}: ${drops.length} warnings to drop`);
+        for (const w of drops) {
+            const got = SHP.probeShRule({ ...r, breadth: { ...r.breadth, warnings: ws.filter((x) => x !== w) } }, "allow");
+            assert.equal(got?.log.detail.probe, "flag", `${when}: ${JSON.stringify(w)}`);
+        }
+        let claimed = 0;
+        for (const p of PROBES.shProbes(r.tree, r.breadth)) {
+            if (!p.flag || !holds(r.tree, p.facts)) continue;
+            claimed++;
+            const i = p.facts.argv.findIndex((x, k) => k > p.flag.under.length && x.startsWith(p.flag.flag));
+            assert.deepEqual(describePre(p.facts.argv.slice(0, i), SHIPPED_MANIFESTS.git).description.subcommand, p.flag.under, p.facts.argv.join(" "));
+        }
+        assert.ok(claimed > 3, `control: ${when}: ${claimed} admitted probes carry a flag`);
+    }
 });
 test("the programs probed are the rule's own, so a derivation that leaves one out is found", () => {
     const none = { values: [], prefixes: [], other: false };

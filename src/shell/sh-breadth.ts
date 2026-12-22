@@ -288,14 +288,29 @@ function positionsFrom(named: ReadonlySet<number>, start: number): number[] {
 }
 
 /**
+ * Whether the tree fixes the word at `start`, the first a command level reads, to that level's own subcommands: every
+ * value it may hold there is one of them, non-empty and no option. `describeCall` then reads that word as the
+ * subcommand, so no option of the level and no later subcommand is in any admitted call. Tried are the tree's string
+ * constants on any field, each also extended, a fresh value and the empty one; an atom over every element decides none
+ * of them, so a tree that has only such an atom here fixes nothing.
+ */
+function fixesSubcommand(tree: PolicyTree, cmd: CommandSpec, base: Env, start: number): boolean {
+    const consts = stringConstants(tree);
+    const held = [...consts, ...consts.map((c) => c + FRESH), FRESH, ""].filter((v) => may(tree, fix(base, [[["argv", start], v]])));
+    return held.length > 0 && held.every((v) => v !== "" && !v.startsWith("-") && Object.hasOwn(cmd.subcommands ?? {}, v));
+}
+
+/**
  * The warnings for one admitted program's flags, walking the subcommands the tree may admit. Each level is read as
  * describeCall reads it: through `flavoured`, once for each flavour the manifest may run as (an overlay's flags are
  * flags too), with its options from `start` on (argv[2] under an interpreted script's manifest) and its subcommand at
- * any position from there, since options before a subcommand belong to the level above (`git -C /w diff`).
+ * any position from there, since options before a subcommand belong to the level above (`git -C /w diff`). A level
+ * whose first word the tree fixes to its subcommands ({@link fixesSubcommand}) has no options and no other position.
  */
 function flagWarnings(tree: PolicyTree, m: ProgramManifest, cmd: CommandSpec, under: string[], base: Env, start: number, named: ReadonlySet<number>, out: BreadthWarning[]): void {
-    const at = positionsFrom(named, start);
-    const levels = m.flavours ? ([undefined, "gnu", "bsd"] as const).map((f) => flavoured(cmd, m, f)) : [cmd];
+    const fixed = fixesSubcommand(tree, cmd, base, start);
+    const at = fixed ? [start] : positionsFrom(named, start);
+    const levels = fixed ? [] : m.flavours ? ([undefined, "gnu", "bsd"] as const).map((f) => flavoured(cmd, m, f)) : [cmd];
     for (const level of levels) {
         const tokens: [string, FlagSpec | PrimarySpec][] = [...Object.entries(level.flags ?? {}), ...Object.entries(level.primaries ?? {})];
         for (const [flag, spec] of tokens) {

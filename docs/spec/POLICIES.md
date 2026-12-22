@@ -555,7 +555,9 @@ order; then how many of the run's judged calls it matches (a count, never a call
 for the rule, the sentence, and the predicate as code. The model's `when` text is not on the card; the
 step's raw view shows it, under a line saying it is what the model sent and not the rule put to the person. Everything that came
 from the rule is drawn as plain text, and no warning is dropped for length. The breadth may overstate what the rule
-admits and never understates it. For an `allow` that errs toward caution; for a `deny` or an `ask` it means the rule may
+admits and never understates it. Where every value the rule admits as the first word a program or subcommand reads is one
+of its own subcommands, the lines leave out that level's own options and its other subcommands, which no admitted call can
+use: this never drops an effect of an admitted call. For an `allow` that errs toward caution; for a `deny` or an `ask` it means the rule may
 stop fewer calls than the lines read, and the sentence and the predicate are exact.
 
 **How a measured breadth is probed** (lane 2's red team, 2026-10-15, and the ruling on it). The worker runs the proposal

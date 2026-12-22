@@ -307,6 +307,7 @@ test("every way a rule leaves the word after the program open keeps the warnings
         "a list where one value is none": `${G} && ["log", "lg"].includes(c.argv[1])`,
         "a negated atom": `${G} && !(${LOG})`,
         "a disjoined atom": `${G} && (${LOG} || c.cwd.inRoot)`,
+        "a value unlike every constant": `${G} && (${LOG} || (!c.argv[1].startsWith("git") && !c.argv[1].startsWith("log")))`,
         "an element test in place of the position": `${G} && c.argv.some((a) => a.startsWith("log"))`,
         "an element test beside it": `${G} && (${LOG} || c.argv.every((a) => !a.startsWith("--force")))`,
         "the subcommand pinned after an option": `${G} && c.argv[1] === "-C" && c.argv[3] === "log"`,
@@ -329,11 +330,18 @@ test("a name a manifest lists as a subcommand but the call grammar reads as an o
     for (const v of ["-x", "", "toString"]) assert.deepEqual(of(v), ["runner --run"], JSON.stringify(v));
 });
 
+test("a pinned subcommand leaves out the level's own options also when a constant later in the call leaves their clusters undecided", () => {
+    const m = { ...SHIPPED_MANIFESTS.git, command: { effects: [], noPaths: true, clusters: true, flags: { "-r": { effects: ["runs-code"] } }, subcommands: { ok: { effects: [], noPaths: true, flags: {} } } } };
+    const of = (word) => flagList(`(c) => c.argv[0] === "git" && ${word} && c.argv[2] !== "-abc"`, { git: m });
+    assert.deepEqual(of('c.argv[1] === "ok"'), []);
+    assert.deepEqual(of('c.argv[1].startsWith("ok")'), ["runner -r"], "control: the same constant with the word open");
+});
+
 test("no effect describeCall reads in a call a pinned rule admits is missing from its warnings: every subcommand and flag of every shipped manifest", () => {
     const { describePre, inRange } = SHIPPED_DESCRIBE;
     const WRITES = new Set(["write", "write-names"]);
     const failures = [];
-    let checked = 0, found = 0;
+    let checked = 0, found = 0, skipped = 0;
     for (const m of Object.values(SHIPPED_MANIFESTS)) {
         if (!m.command.subcommands) continue;
         const version = ["2.55.0"].find((v) => inRange(v, m.version.range));
@@ -347,6 +355,8 @@ test("no effect describeCall reads in a call a pinned rule admits is missing fro
             return { under: d.subcommand, runner: +d.runner + n((t) => t === "runs-code"), writes: n((t) => WRITES.has(t)) + d.pathArgs.filter((p) => p.role === "write").length, network: n((t) => typeof t === "object" && "network" in t),
                 "path-flag": d.pathArgs.length + (d.dirArg !== null ? 1 : 0) + d.why.filter((w) => /'s (path|directory) /.test(w)).length };
         };
+        /** Whether describeCall says the call's last word, a flag, lacks its value. */
+        const missesValue = (argv) => describePre(argv, m, { version }).description.why.some((w) => / needs a value$/.test(w));
         const nodes = [];
         (function walk(cmd, under) { nodes.push({ cmd, under }); for (const [n, s] of Object.entries(cmd.subcommands ?? {})) walk(s, [...under, n]); })(m.command, []);
         // Every flag of every level, in every spelling, once each.
@@ -360,6 +370,9 @@ test("no effect describeCall reads in a call a pinned rule admits is missing fro
             const later = Object.keys(m.command.subcommands).find((n) => n !== under[0]);
             for (const s of forms.values()) for (const [before, after] of [[[], []], [[], ["x"]], [[later], []]]) {
                 const bare = [m.program, ...under, ...before, ...after], argv = [m.program, ...under, ...before, ...s, ...after];
+                // A flag spelled with its value as the next argument (`-p v`), at a level where the same name takes none: "v" is
+                // an operand there, and what it adds is the "Paths" line's, not the flag's. The flag's own spelling is tried too.
+                if (s.length > 1 && !missesValue([...bare.slice(0, bare.length - after.length), s[0]])) { skipped++; continue; }
                 const r = reads(argv), base = reads(bare);
                 if (!r) continue;
                 const kinds = ["runner", "writes", "network", "path-flag"].filter((k) => r[k] > base[k]);
@@ -376,7 +389,7 @@ test("no effect describeCall reads in a call a pinned rule admits is missing fro
             }
         }
     }
-    assert.ok(found > 100 && checked > 300, `control: ${found} calls with an effect, ${checked} checks`);
+    assert.ok(found > 100 && checked > 300 && skipped > 0, `control: ${found} calls with an effect, ${checked} checks, ${skipped} skipped`);
     assert.deepEqual(failures.slice(0, 20), []);
 });
 

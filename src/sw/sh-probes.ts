@@ -238,9 +238,15 @@ function callFacts(d: Draft, argv: string[], m: ProgramManifest): TreeFacts {
     return shFacts({ ...host, argv, paths: [...host.paths, ...named] }, version, { roots: [root] }) as unknown as TreeFacts;
 }
 
+/** Whether a token put in the call at `i` comes after a deeper subcommand than the level it was written for: `git log -c`
+ *  is read as an option of `log`, so it says nothing of git's own `-c`. Read as describeCall reads the words before it. */
+const pastItsLevel = (argv: readonly string[], i: number, under: readonly string[], m: ProgramManifest): boolean =>
+    describeCall(argv.slice(0, i), m).subcommand.length > under.length;
+
 /**
  * One probe for each flag, primary and subcommand of a manifest: the first call the tree admits of the few it is tried
- * in, or the plainest when it admits none of them. A tree fixes the shape of a call more often than the flag in it, so
+ * in, or the plainest when it admits none of them. A call that carries the flag past its own level is the choice only
+ * when no other is admitted, and is then judged on everything but the flag. A tree fixes the shape of a call more often than the flag in it, so
  * the place that worked last is tried first, and each token starts its search where the one before it stopped.
  */
 function* tokenProbes(tree: PolicyTree, bases: readonly Draft[], m: ProgramManifest): Generator<ShProbe> {
@@ -254,13 +260,16 @@ function* tokenProbes(tree: PolicyTree, bases: readonly Draft[], m: ProgramManif
         const tries: Place[] = [...(s.good ? [s.good] : []), s.places[0]];
         for (let i = 0; tries.length < PLACES_TRIED && i < s.places.length; i++) tries.push(s.places[(s.next + i) % s.places.length]);
         s.next = (s.next + PLACES_TRIED - 2) % s.places.length;
-        let plain: TreeFacts | undefined, hit: TreeFacts | undefined;
+        let plain: TreeFacts | undefined, hit: TreeFacts | undefined, past: TreeFacts | undefined;
         for (const p of tries) {
-            const facts = callFacts(bases[p.base], placed(bases[p.base].host.argv, t.under, formsOf[p.base][p.form], p), m);
+            const argv = placed(bases[p.base].host.argv, t.under, formsOf[p.base][p.form], p);
+            const facts = callFacts(bases[p.base], argv, m);
             if (p === s.places[0]) plain = facts;
-            if (admits(tree, facts)) { hit = facts; s.good = p; break; }
+            if (!admits(tree, facts)) continue;
+            if (flag && pastItsLevel(argv, 1 + t.under.length + p.at, t.under, m)) { past ??= facts; continue; }
+            hit = facts; s.good = p; break;
         }
-        yield { kind: "flag", facts: hit ?? plain!, ...(flag ? { flag } : {}) };
+        yield { kind: "flag", facts: hit ?? past ?? plain!, ...(flag && (hit || !past) ? { flag } : {}) };
     }
 }
 
