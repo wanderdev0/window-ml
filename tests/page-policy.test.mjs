@@ -30,7 +30,7 @@ const P = await import("../src/sw/sw-policies.ts");
 await P.policiesReady;
 const V = await import("../src/sw/policy-valid.ts");
 const PP = await import("../src/sw/policy-proposal.ts");
-const { settingFacts } = await import("../src/sw/sw-change-setting.ts");
+const { settingFacts } = await import("../src/sw/sw-policies.ts");
 const RC = await import("../src/sw/run-payload-check.ts");
 const R = await import("../src/policy-refusal.ts");
 const D = await import("../src/sw/page-descriptor.ts");

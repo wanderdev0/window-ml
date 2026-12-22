@@ -283,7 +283,9 @@ reached the tab's ledger for a worker-hosted run. The remember button never help
 - **The effective view** (`sessionPolicies(hash)`, `removeFromSession`; rows in `sw-policy-view.ts`, pure) answers `POLICIES`
   `{ op: "session", hash }` and `{ op: "removeChecked", hash, id, confirm? }`. A row's `wins`, `overrides` and `removal` are computed
   from strictness (the same order `judgeCall` applies), never from the layer; `tests/policy-effective-view.test.mjs` enumerates
-  every pair of layers and effects against `judgeCall`, with the default asserted on its own. A new consumer adds NO case to the
+  every pair of layers and effects against `judgeCall`. The default row is outside that order: every stored row beats it, and its
+  effect is the built-in default's answer to a probe call (`DEFAULT_ROWS`, held against `judgeCall` for every consumer in
+  `tests/policy-default-row.test.mjs`). A new consumer gives `DEFAULT_ROWS` its row (the type demands it) and adds NO case to the
   read: it registers a removal class if the effect default (an allow narrows, a deny or an ask widens) is wrong for it
   (`registerRemovalClass`) and its order if its judge is not "strictest wins" (`registerPrecedence`). The spec: POLICIES.md, "The effective view".
 - **A card already showing is judged again** on every change (`onPoliciesChanged` → `rejudgePending`, `sw-consent.ts`).

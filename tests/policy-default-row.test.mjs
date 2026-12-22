@@ -10,7 +10,7 @@ globalThis.chrome = { storage: { local: { get: async () => ({}), set: async () =
 const P = await import("../src/sw/sw-policies.ts");
 const V = await import("../src/sw/policy-valid.ts");
 const { DEFAULT_ROW_ID } = await import("../src/sw/sw-policy-view.ts");
-const { settingFacts } = await import("../src/sw/sw-change-setting.ts");
+const { settingFacts } = await import("../src/sw/sw-policies.ts");
 const { runBackgroundAgent } = await import("../src/agent/agent-host.ts");
 await P.policiesReady;
 

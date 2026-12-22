@@ -281,6 +281,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
             // session) call ALWAYS gates — never auto-approved, never remembered. An UNCREDENTIALED url (a raw
             // GET, or an INCOGNITO rendered load — no session, lower risk) already approved this session
             // auto-approves; a new one gates once, then is remembered.
+            // Each branch here that lets a call run is named in the fetch default row's words (`DEFAULT_ROWS`, sw-policies.ts): add one, name it there.
             if (name === "fetch_url") {
                 const url = String((args as { url?: unknown }).url ?? "");
                 // A POLICY first: a `deny` wins over every free tier below, as it wins over any `allow`.
