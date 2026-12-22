@@ -298,13 +298,14 @@ function wholeDerefFor(runId: string): IsoDeps["deref"] {
 
 /**
  * The values a run holds, for a view compile (sw-view-compile.ts): its own pointers by exact id, the stored values under
- * its claim, and its session's registered-secret forms. A text past `UI_OUT_CAP` is refused, for the tool and for a cell.
+ * its claim, its session's registered-secret forms, and the scrub a view's name is checked against. A text past
+ * `UI_OUT_CAP` is refused, for the tool and for a cell.
  * @param {string} runId The run.
  * @param {boolean} [forTool] For `compile_view`: a tool's name is a handle for its latest output.
  * @returns {HeldValues} What `compileView` reads through.
  */
 function runHeldValues(runId: string, forTool?: boolean): HeldValues {
-    return heldValues(sessionTokens(runId), (key) => readStoredText(key, runId), () => sessionFakeForms(runId), forTool);
+    return { ...heldValues(sessionTokens(runId), (key) => readStoredText(key, runId), () => sessionFakeForms(runId), forTool), scrub: scrubForModel };
 }
 
 // LIVE tool-output streaming on the BACKGROUND path: the in-flight delegated tool's onStream, keyed by runId.
@@ -1845,7 +1846,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         // The step's saved record of the view, for the sidebar's `| view:` embed (ViewRecord): written here only.
                         let record: Promise<import("../contract").ViewRecord | null> = Promise.resolve(null);
                         try {
-                            const result = await compileViewTool(defineTool, { compile: async (t, h) => { const r = await compileView(t, h, mint, held); record = viewRecordOf(r, t, "handle" in r ? r.handle : h, 0, scrubForModel); return r; } }).run(args) as string;
+                            const result = await compileViewTool(defineTool, { compile: async (t, h, name) => { const r = await compileView(t, h, mint, held, name); record = viewRecordOf(r, t, "handle" in r ? r.handle : h, 0, scrubForModel, name); return r; } }).run(args) as string;
                             const v = await record;
                             return { result, ...(v ? { views: [v] } : {}) };
                         }
@@ -1909,9 +1910,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // Each view the cell compiles is recorded on the step (ViewRecord), by this host only.
                             const viewRecords: Promise<import("../contract").ViewRecord | null>[] = [];
                             const viewCall = execNames(js).view && call ? viewCallFor({ runHash: runId, seq: seqBase + call.seq }, runHeldValues(runId),
-                                (r, t, h, k) => { viewRecords.push(viewRecordOf(r, t, h, k, scrubForModel)); }) : undefined;
-                            const view = viewCall ? async (template: string, handle: string): Promise<IsoAnswer> => {
-                                try { return { ok: await viewCall(template, handle) }; }
+                                (r, t, h, k, name) => { viewRecords.push(viewRecordOf(r, t, h, k, scrubForModel, name)); }) : undefined;
+                            const view = viewCall ? async (template: string, handle: string, name?: string | false): Promise<IsoAnswer> => {
+                                try { return { ok: await viewCall(template, handle, name) }; }
                                 catch (e) { return { error: (await forPage({ error: (e as Error)?.message || String(e) })).error }; }
                             } : undefined;
                             // What the worker serves the script reaches it faked (ruling 133): its stored columns and settings.
