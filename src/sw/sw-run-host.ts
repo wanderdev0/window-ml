@@ -1847,7 +1847,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         // The step's saved record of the view, for the sidebar's `| view:` embed (ViewRecord): written here only.
                         let record: Promise<import("../contract").ViewRecord | null> = Promise.resolve(null);
                         try {
-                            const result = await compileViewTool(defineTool, { compile: async (t, h) => { const r = await compileView(t, h, mint, held); record = viewRecordOf(r, t, "handle" in r ? r.handle : h, 0, scrubForModel); return r; } }).run(args) as string;
+                            const result = await compileViewTool(defineTool, { compile: async (t, h, name) => { const r = await compileView(t, h, mint, held, name); record = viewRecordOf(r, t, "handle" in r ? r.handle : h, 0, scrubForModel); return r; } }).run(args) as string;
                             const v = await record;
                             return { result, ...(v ? { views: [v] } : {}) };
                         }
@@ -1912,8 +1912,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const viewRecords: Promise<import("../contract").ViewRecord | null>[] = [];
                             const viewCall = execNames(js).view && call ? viewCallFor({ runHash: runId, seq: seqBase + call.seq }, runHeldValues(runId),
                                 (r, t, h, k) => { viewRecords.push(viewRecordOf(r, t, h, k, scrubForModel)); }) : undefined;
-                            const view = viewCall ? async (template: string, handle: string): Promise<IsoAnswer> => {
-                                try { return { ok: await viewCall(template, handle) }; }
+                            const view = viewCall ? async (template: string, handle: string, name?: string | false): Promise<IsoAnswer> => {
+                                try { return { ok: await viewCall(template, handle, name) }; }
                                 catch (e) { return { error: (await forPage({ error: (e as Error)?.message || String(e) })).error }; }
                             } : undefined;
                             // What the worker serves the script reaches it faked (ruling 133): its stored columns and settings.
