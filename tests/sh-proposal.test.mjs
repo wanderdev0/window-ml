@@ -373,6 +373,7 @@ test("a rule with an invisible, control or line-separator character in a constan
 const PROBES = await import("../src/sw/sh-probes.ts");
 const { SHIPPED_MANIFESTS } = await import("../src/shell/sh-call.ts");
 const SHIPPED_DESCRIBE = await import("../src/shell/program-manifest.ts");
+const { DEEP_MANIFESTS } = await import("./fixtures/deep-manifest.mjs");
 const { effectSet } = await import("../src/effects.ts");
 /** A rule as checkShRule has it when its probes are judged. */
 const ruleOf = (when) => {
@@ -466,39 +467,29 @@ test("a rule that does not pin the subcommand has a probe credited to its own le
         assert.deepEqual(Object.fromEntries(Object.entries(got).map(([u, s]) => [u, s.size]).sort()), Object.fromEntries(Object.entries(want).sort()), when);
     }
 });
-/** Run `body` with flags lent to a shipped manifest's command, each `[command, flag, spec]`, and give back what was there. */
-const withFlags = (lent, body) => {
-    const before = lent.map(([cmd, flag]) => [cmd, flag, Object.hasOwn(cmd.flags, flag), cmd.flags[flag]]);
-    try { for (const [cmd, flag, spec] of lent) cmd.flags[flag] = spec; return body(); }
-    finally { for (const [cmd, flag, had, was] of before) { if (had) cmd.flags[flag] = was; else delete cmd.flags[flag]; } }
-};
-test("a spelling two levels share is judged as what describeCall says it is after the subcommand: log's own effect is on the card, and a card without it is refused", () => {
-    const git = SHIPPED_MANIFESTS.git.command, log = git.subcommands.log;
-    const LOG = '(c) => c.argv[0] === "git" && c.argv[1] === "log"', had = log.flags["-c"];
-    assert.ok(git.flags["-c"].runner || git.flags["-c"].effects?.includes("runs-code"), "control: git's own -c runs a program");
-    // No shipped subcommand shares a spelling with git and has an effect of its own there, so the row lends log one.
-    withFlags([[log, "-c", { effects: ["write"] }]], () => {
-        const r = ruleOf(LOG), of = r.breadth.warnings.filter((w) => w.flag === "-c");
-        assert.deepEqual(of.map((w) => `${w.kind} ${w.under.join(" ")}`), ["writes log"], "log's meaning, and not git's");
-        assert.equal(SHP.probeShRule(r, "allow"), undefined, "control: the true derivation agrees");
-        const short = { ...r, breadth: { ...r.breadth, warnings: r.breadth.warnings.filter((w) => w.flag !== "-c") } };
-        assert.equal(SHP.probeShRule(short, "allow")?.log.detail.probe, "flag", "log -c left out is found");
-    });
-    assert.equal(log.flags["-c"], had, "control: the manifest is as it was");
+/** A rule over the made-up three-level program, and the judge's answer to it with `breadth` in place of its own. */
+const deepRule = (rest) => { const tree = LIFT.liftPolicy(`(c) => c.argv[0] === "deep" && ${rest}`, "sh").tree; return { tree, source: TREE.renderPredicate(tree, "sh"), breadth: deriveBreadth(tree, DEEP_MANIFESTS) }; };
+const deepJudge = (r, drop = () => false) => PROBES.judgeProbes(r.tree, r.source, "allow", { ...r.breadth, warnings: r.breadth.warnings.filter((w) => !drop(w)) }, DEEP_MANIFESTS);
+test("a spelling two levels share is judged as what describeCall says it is after the subcommand: the lower level's effect is on the card, and a card without it is refused", () => {
+    // `-s` runs a program for `deep` and writes for `deep a`; `-t` reaches the network for `deep a` and runs a program for `deep a x`.
+    for (const [rest, flag, line] of [['c.argv[1] === "a"', "-s", "writes a"], ['c.argv[1] === "a" && c.argv[2] === "x"', "-t", "runner a x"]]) {
+        const r = deepRule(rest), own = (w) => w.flag === flag;
+        assert.deepEqual(r.breadth.warnings.filter(own).map((w) => `${w.kind} ${w.under.join(" ")}`).filter((l) => !/ [a-z] [a-z]$/.test(l) || l === line), [line], "the lower level's meaning, and not the upper's");
+        assert.equal(deepJudge(r), undefined, "control: the true derivation agrees");
+        assert.deepEqual(deepJudge(r, (w) => own(w) && `${w.kind} ${w.under.join(" ")}` === line), { disagree: "flag" }, `${line} ${flag} left out is found`);
+    }
 });
 test("the judge finds a nested level's dropped option when the word after it is open, and asks for none when it is pinned", () => {
-    const gh = SHIPPED_MANIFESTS.gh.command, mid = (w) => w.flag === "--mid";
-    withFlags([[gh.subcommands.pr, "--mid", { effects: ["runs-code"] }]], () => {
-        const pinned = ruleOf('(c) => c.argv[0] === "gh" && c.argv[1] === "pr" && c.argv[2] === "view"');
-        assert.equal(pinned.breadth.warnings.some(mid), false);
-        assert.equal(SHP.probeShRule(pinned, "allow"), undefined);
-        for (const rest of ['c.argv[1] === "pr"', 'c.argv[1] === "pr" && c.argv[2].startsWith("--")', 'c.argv[1] === "pr" && c.argv[3] === "view"']) {
-            const r = ruleOf(`(c) => c.argv[0] === "gh" && ${rest}`);
-            assert.equal(r.breadth.warnings.some(mid), true, rest);
-            assert.equal(SHP.probeShRule(r, "allow"), undefined, `control: ${rest}`);
-            assert.equal(SHP.probeShRule({ ...r, breadth: { ...r.breadth, warnings: r.breadth.warnings.filter((w) => !mid(w)) } }, "allow")?.log.detail.probe, "flag", rest);
-        }
-    });
+    const mid = (w) => w.flag === "--e1";
+    const pinned = deepRule('c.argv[1] === "a" && c.argv[2] === "x"');
+    assert.equal(pinned.breadth.warnings.some(mid), false);
+    assert.equal(deepJudge(pinned), undefined);
+    for (const rest of ['c.argv[1] === "a"', 'c.argv[1] === "a" && c.argv[2].startsWith("--")', 'c.argv[1] === "a" && c.argv[3] === "x"']) {
+        const r = deepRule(rest);
+        assert.equal(r.breadth.warnings.some(mid), true, rest);
+        assert.equal(deepJudge(r), undefined, `control: ${rest}`);
+        assert.deepEqual(deepJudge(r, mid), { disagree: "flag" }, rest);
+    }
 });
 test("the programs probed are the rule's own, so a derivation that leaves one out is found", () => {
     const none = { values: [], prefixes: [], other: false };

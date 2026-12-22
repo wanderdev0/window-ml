@@ -133,7 +133,7 @@ export type ShRule = { tree: PolicyTree; source: string; breadth: Extract<ShBrea
  */
 export function probeShRule(r: ShRule, effect: PolicyEffect): { error: string; log: ShRefusalLog } | undefined {
     const { atoms } = r.breadth;
-    const j = judgeProbes(r.tree, r.source, effect, r.breadth);
+    const j = judgeProbes(r.tree, r.source, effect, r.breadth, SHIPPED_MANIFESTS);
     if (!j) return undefined;
     return { error: SH_REFUSAL_BREADTH, log: "overCap" in j ? { kind: "over-cap", detail: { atoms } } : { kind: "derive-disagree", detail: { probe: j.disagree, atoms } } };
 }

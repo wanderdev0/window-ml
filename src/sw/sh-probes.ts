@@ -32,6 +32,8 @@ type ProbeFlag = { program: string; under: string[]; flag: string; spec: FlagSpe
 /** One synthetic call: its facts, and the flag it carries when it is a flag probe for one. */
 export type ShProbe = { kind: ShProbeKind; facts: TreeFacts; flag?: ProbeFlag };
 
+/** The manifests a rule is derived and probed over, by program. */
+type Manifests = Readonly<Record<string, ProgramManifest>>;
 /** The derived breadth of a tree within the caps. */
 type Breadth = Extract<ShBreadth, { overCap: false }>;
 
@@ -94,10 +96,10 @@ const copy = (d: Draft): Draft => structuredClone(d);
 const factsOf = (d: Draft): TreeFacts => shFacts(d.host, d.version, { roots: [rootOf(d)] }) as unknown as TreeFacts;
 
 /** A version the program's manifest describes (the lowest of its range), so a probe's effects are the manifest's and not `unknown`. */
-const describedVersion = (program: string): string | null => /^>=(\S+)/.exec(candidateManifests(program)[0]?.version?.range ?? "")?.[1] ?? null;
+const describedVersion = (program: string, manifests: Manifests): string | null => /^>=(\S+)/.exec(candidateManifests(program, Object.values(manifests))[0]?.version?.range ?? "")?.[1] ?? null;
 
 /** The call one way of satisfying the tree describes, for `program`; undefined when it names an argument no real call has. */
-function draftFor(way: readonly Literal[], program: string): Draft | undefined {
+function draftFor(way: readonly Literal[], program: string, manifests: Manifests): Draft | undefined {
     const root = `/${randomLabel()}/${randomLabel()}`;
     const base = program.split("/").pop() || program;
     const host: HostFacts = {
@@ -105,7 +107,7 @@ function draftFor(way: readonly Literal[], program: string): Draft | undefined {
         env: { set: [], secrets: [], free: true }, repo: null, repoConfigRunsCode: false, paths: [], effects: "unknown",
         mode: "host", sandboxed: true, placement: "host-sandbox", expiresInMs: 0,
     };
-    const d: Draft = { host, version: describedVersion(program) };
+    const d: Draft = { host, version: describedVersion(program, manifests) };
     const at = new Map<number, string>([[0, program]]);
     const extra: string[] = [], pathSets: Literal[][] = [], each: Literal[] = [];
     let count: number | undefined;
@@ -167,11 +169,11 @@ function pathWith(d: Draft, lits: readonly Literal[]): HostPathFact {
 }
 
 /** The base calls for one program: those the tree admits, or the first it does not when it admits none it was given. */
-function basesFor(tree: PolicyTree, all: readonly Literal[][], program: string): Draft[] {
-    const drafts = all.map((w) => draftFor(w, program)).filter((d): d is Draft => d !== undefined);
+function basesFor(tree: PolicyTree, all: readonly Literal[][], program: string, manifests: Manifests): Draft[] {
+    const drafts = all.map((w) => draftFor(w, program, manifests)).filter((d): d is Draft => d !== undefined);
     const good = drafts.filter((d) => admits(tree, factsOf(d)));
     if (good.length) return good.slice(0, BASES_MAX);
-    return drafts.length ? drafts.slice(0, 1) : [draftFor([], program)!];
+    return drafts.length ? drafts.slice(0, 1) : [draftFor([], program, manifests)!];
 }
 
 // --- the probes ---
@@ -322,10 +324,10 @@ function* contextProbes(base: Draft): Generator<ShProbe> {
 }
 
 /** The probes that vary which program runs: every other shipped one, one no manifest knows, and the same name elsewhere. */
-function* programProbes(base: Draft): Generator<ShProbe> {
+function* programProbes(base: Draft, manifests: Manifests): Generator<ShProbe> {
     const vary = (f: (h: HostFacts) => void): ShProbe => { const d = copy(base); f(d.host); return { kind: "program", facts: factsOf(d) }; };
     const name = base.host.argv[0].split("/").pop()!;
-    for (const other of [...Object.keys(SHIPPED_MANIFESTS).filter((p) => p !== name), randomLabel()])
+    for (const other of [...Object.keys(manifests).filter((p) => p !== name), randomLabel()])
         yield vary((h) => { h.argv[0] = other; h.program = { path: `/usr/bin/${other}`, inRoot: false }; });
     yield vary((h) => { h.program = { path: `/${randomLabel()}/${name}`, inRoot: false }; });
     yield vary((h) => { h.program = { path: `${h.cwd.path}/${randomLabel()}/${name}`, inRoot: true }; });
@@ -356,13 +358,14 @@ function programsOf(t: PolicyTree, out = new Set<string>()): Set<string> {
  * describe, and last the puts. Random names are drawn afresh each time, so no rule can name what it has to miss.
  * @param tree the lifted rule
  * @param breadth what was derived of it, read only for the programs it admits
+ * @param manifests the manifests it was derived over (default: the shipped ones)
  */
-export function* shProbes(tree: PolicyTree, breadth: Breadth): Generator<ShProbe> {
+export function* shProbes(tree: PolicyTree, breadth: Breadth, manifests: Manifests = SHIPPED_MANIFESTS): Generator<ShProbe> {
     const all = ways(tree, true);
     for (const program of new Set([...programsOf(tree), ...breadth.program.values, ...breadth.programPath.values])) {
-        const bases = basesFor(tree, all, program);
-        for (const m of candidateManifests(program)) yield* tokenProbes(tree, bases, m);
-        yield* programProbes(bases[0]);
+        const bases = basesFor(tree, all, program, manifests);
+        for (const m of candidateManifests(program, Object.values(manifests))) yield* tokenProbes(tree, bases, m);
+        yield* programProbes(bases[0], manifests);
         for (const b of bases) { yield* pathProbes(tree, b); yield* contextProbes(b); }
     }
     yield* putProbes();
@@ -403,13 +406,14 @@ export function deniedByBreadth(b: Breadth, facts: TreeFacts, flag?: ProbeFlag):
  * @param source the source written from it, which is what will be stored
  * @param effect the rule's effect
  * @param breadth what was derived of it
+ * @param manifests the manifests it was derived over (default: the shipped ones)
  * @returns nothing when every probe agrees; else that the probes passed the cap, or the kind of the first that does not
  */
-export function judgeProbes(tree: PolicyTree, source: string, effect: PolicyEffect, breadth: Breadth): { overCap: true } | { disagree: ShProbeKind } | undefined {
+export function judgeProbes(tree: PolicyTree, source: string, effect: PolicyEffect, breadth: Breadth, manifests: Manifests = SHIPPED_MANIFESTS): { overCap: true } | { disagree: ShProbeKind } | undefined {
     let n = 0;
     const held: ShProbe[] = [];
     // Counted before any is judged in the realm: a rule past the cap is refused, never judged on the first 2,048.
-    for (const p of shProbes(tree, breadth)) { if (++n > SH_PROBE_CAP) return { overCap: true }; held.push(p); }
+    for (const p of shProbes(tree, breadth, manifests)) { if (++n > SH_PROBE_CAP) return { overCap: true }; held.push(p); }
     for (const { kind, facts, flag } of held) {
         if (admits(tree, facts) && deniedByBreadth(breadth, facts, flag)) return { disagree: kind };
         const r = evalPolicy(source, facts as Record<string, unknown>, effect);

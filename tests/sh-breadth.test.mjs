@@ -11,6 +11,7 @@ const { deriveBreadth, programPin, BREADTH_ATOM_CAP } = await import("../src/she
 const { SHIPPED_MANIFESTS } = await import("../src/shell/sh-call.ts");
 const { putFacts } = await import("../src/shell/sh-put.ts");
 const SHIPPED_DESCRIBE = await import("../src/shell/program-manifest.ts");
+const { DEEP, DEEP_MANIFESTS } = await import("./fixtures/deep-manifest.mjs");
 const { cells, asView } = await import("./fixtures/policy-tree-cells.mjs");
 
 const corpus = JSON.parse(fs.readFileSync(new URL("./fixtures/policy-corpus.json", import.meta.url), "utf8"));
@@ -330,44 +331,92 @@ test("a name a manifest lists as a subcommand but the call grammar reads as an o
     for (const v of ["-x", "", "toString"]) assert.deepEqual(of(v), ["runner --run"], JSON.stringify(v));
 });
 
-test("the shorter list holds at a nested level: gh pr view leaves out pr's options, and a rule that leaves the word after pr open keeps them", () => {
-    // No option of gh or gh pr is worth a warning in the shipped manifest, so the row gives each level one.
-    const gh = structuredClone(SHIPPED_MANIFESTS.gh), run = { effects: ["runs-code"] };
-    gh.command.flags["--top"] = run; gh.command.subcommands.pr.flags["--mid"] = run; gh.command.subcommands.pr.subcommands.view.flags["--leaf"] = run;
-    const of = (rest) => flagList(`(c) => c.argv[0] === "gh" && ${rest}`, { gh });
-    const TOP = "runner --top", MID = "runner pr/--mid", LEAF = "runner pr/view/--leaf";
-    assert.deepEqual(of('c.argv[1] === "pr" && c.argv[2] === "view"'), [LEAF]);
+test("the shorter list holds at a nested level: a pinned `a x` leaves out a's options, and a rule that leaves the word after a open keeps them", () => {
+    const of = (rest) => flagList(`(c) => c.argv[0] === "deep" && ${rest}`, DEEP_MANIFESTS);
+    const TOP = "runner --e0", MID = "writes a/--e1", LEAF = "network a/x/--e2";
+    assert.deepEqual(of('c.argv[1] === "a" && c.argv[2] === "x"'), [LEAF, "runner a/x/-t"]);
     for (const [name, rest] of Object.entries({
-        "pr's position not pinned": 'c.argv[1] === "pr"',
-        "a word between pr and the pinned one": 'c.argv[1] === "pr" && c.argv[3] === "view"',
-        "a prefix after pr": 'c.argv[1] === "pr" && c.argv[2].startsWith("vi")',
-        "a word that is no subcommand of pr": 'c.argv[1] === "pr" && ["view", "rerun"].includes(c.argv[2])',
+        "a's position not pinned": 'c.argv[1] === "a"',
+        "a word between a and the pinned one": 'c.argv[1] === "a" && c.argv[3] === "x"',
+        "a prefix after a": 'c.argv[1] === "a" && c.argv[2].startsWith("x")',
+        "a word that is no subcommand of a": 'c.argv[1] === "a" && ["x", "z"].includes(c.argv[2])',
     })) {
         const got = of(rest);
         assert.ok(got.includes(MID) && got.includes(LEAF), `${name}: ${got.join(", ")}`);
-        assert.ok(!got.includes(TOP), `${name}: gh's own level is pinned`);
+        assert.ok(!got.includes(TOP), `${name}: the program's own level is pinned`);
     }
-    const open = of('c.argv[2] === "view"');
-    assert.ok([TOP, MID, LEAF].every((w) => open.includes(w)), "the word after gh open: every level's");
+    const open = of('c.argv[2] === "x"');
+    assert.ok([TOP, MID, LEAF].every((w) => open.includes(w)), "the word after the program open: every level's");
 });
 
 test("a subcommand after an option's value keeps its own options though the word a rule pins is a subcommand of it", () => {
-    const run = { effects: ["runs-code"] };
-    const gh = structuredClone(SHIPPED_MANIFESTS.gh);
-    gh.command.flags["--opt"] = { value: true }; gh.command.subcommands.pr.flags["--mid"] = run;
     const { describePre } = SHIPPED_DESCRIBE;
     for (const [rule, argv] of [
-        ['c.argv[2] === "view"', ["gh", "--opt", "view", "pr", "--mid"]],
-        ['c.argv[2] === "view" && c.argv[4] === "view"', ["gh", "--opt", "view", "--opt", "view", "pr", "--mid"]],
-        ['c.argv[2] === "view" && c.argv[3] === "pr"', ["gh", "--opt", "view", "pr", "--mid"]],
+        ['c.argv[2] === "x"', ["deep", "--v0", "x", "a", "--e1"]],
+        ['c.argv[2] === "x" && c.argv[4] === "x"', ["deep", "--v0", "x", "--v0", "x", "a", "--e1"]],
+        ['c.argv[2] === "x" && c.argv[3] === "a"', ["deep", "--v0", "x", "a", "--e1"]],
     ]) {
-        const src = `(c) => c.argv[0] === "gh" && ${rule}`;
+        const src = `(c) => c.argv[0] === "deep" && ${rule}`;
         assert.ok(treeVerdict(lift(src), callView(argv), ROOT, "allow"), `control: ${rule} admits ${argv.join(" ")}`);
-        const d = describePre(argv, gh, { version: "2.80.0" });
-        assert.deepEqual(d.description.subcommand, ["pr"], `control: ${argv.join(" ")} is read as gh pr`);
-        assert.ok(d.terms.some((t) => t.term === "runs-code"), "control: and --mid as pr's own option");
-        assert.ok(flagList(src, { gh }).includes("runner pr/--mid"), rule);
+        const d = describePre(argv, DEEP, { version: "1.0.0" });
+        assert.deepEqual(d.description.subcommand, ["a"], `control: ${argv.join(" ")} is read as deep a`);
+        assert.ok(d.terms.some((t) => t.term === "write"), "control: and --e1 as a's own option");
+        assert.ok(flagList(src, DEEP_MANIFESTS).includes("writes a/--e1"), rule);
     }
+});
+
+test("no effect of any call of up to five words the made-up three-level program admits is missing from the card of a rule that admits it, over every rule shape", () => {
+    const { describePre, validateManifest } = SHIPPED_DESCRIBE;
+    assert.deepEqual(validateManifest(DEEP), [], "control: the manifest is one a person could register");
+    const names = new Set(), walk = (c) => { Object.keys(c.flags).forEach((f) => names.add(f)); for (const [n, s] of Object.entries(c.subcommands ?? {})) { names.add(n); walk(s); } };
+    walk(DEEP.command);
+    const words = [...names, "w"], WORDS = 5;
+    // Every call describeCall reads to the end, with the lines each of its flags owes: what a call gains with the flag last.
+    const calls = [];
+    const readOf = (argv) => { const { description: d, terms } = describePre(argv, DEEP, { version: "1.0.0" }); return { why: d.why, under: d.subcommand, terms: terms.map((t) => (typeof t.term === "object" ? "network" : t.term === "runs-code" ? "runner" : t.term === "write" ? "writes" : t.term)) }; };
+    (function grow(argv, was, owed) {
+        for (const w of argv.length > WORDS ? [] : words) {
+            const next = [...argv, w], r = readOf(next);
+            // A last flag still waiting for its value is no call yet; any other gap ends the branch: its effects are unknown.
+            const waits = r.why.length > 0 && r.why.every((x) => / needs a value$/.test(x));
+            if (r.why.length && !waits) continue;
+            // An unfinished call's terms are not read, so they are not counted either.
+            if (waits) { grow(next, was, owed); continue; }
+            const gained = r.terms.slice(was);
+            const mine = gained.length ? [...owed, ...gained.map((k) => `${k} ${[...r.under, w].join("/")}`)] : owed;
+            if (mine.length) calls.push({ argv: next, view: callView(next), owed: mine });
+            grow(next, r.terms.length, mine);
+        }
+    })(["deep"], 0, []);
+    const lines = new Set(calls.flatMap((c) => c.owed));
+    assert.ok(calls.length > 5000 && lines.size === 2 + 2 * 3 + 4 * 2, `control: ${calls.length} calls with an effect, owing ${[...lines].join(", ")}`);
+    // Each of the first four words: open, pinned to a word of the first or the second level, to an option, and each way out.
+    const at = (k) => [null, `c.argv[${k}] === "a"`, `c.argv[${k}] === "x"`, `c.argv[${k}] === "--v0"`, `c.argv[${k}] !== "a"`, `c.argv[${k}].startsWith("x")`, `["a", "x"].includes(c.argv[${k}])`];
+    const rules = [];
+    for (const p of at(1)) for (const q of at(2)) for (const r of at(3)) for (const s of at(4)) rules.push([p, q, r, s].filter(Boolean));
+    const more = ['["a", ""].includes(c.argv[1])', '["a", "--v0"].includes(c.argv[1])', '["a", "b"].includes(c.argv[1])', '!(c.argv[1] === "a")', '(c.argv[1] === "a" || c.argv[2] === "x")', '(c.argv[1] === "a" || c.cwd.inRoot)',
+        '(c.argv[1] === "a" || (!c.argv[1].startsWith("deep") && !c.argv[1].startsWith("a")))', 'c.argv.some((v) => v.startsWith("x"))', 'c.argv.every((v) => !v.startsWith("--p"))', 'c.argv[5] === "x"'];
+    for (const m of more) { rules.push([m]); for (const q of at(2).slice(1)) rules.push([m, q]); }
+    for (const n of [4, 5, 6]) for (const p of at(1)) for (const q of at(2)) for (const r of at(3)) rules.push([p, q, r, `c.argv.length === ${n}`].filter(Boolean));
+    // A rule reads a word only by equality with, or a prefix from, the strings the rules name: two calls whose words answer
+    // all of those alike get the same verdict from every rule, so one call of each kind is asked for each line it owes.
+    const named = [...new Set(rules.flat().flatMap((x) => [...x.matchAll(/"([^"]*)"/g)].map((m) => m[1])))];
+    const kindOf = new Map(words.map((w) => [w, named.map((n) => (w === n ? "=" : w.startsWith(n) ? "<" : ".")).join("")]));
+    const owing = new Map([...lines].map((l) => [l, new Map()]));
+    for (const c of calls) { const kind = c.argv.slice(1).map((w) => kindOf.get(w)).join(" "); for (const l of c.owed) if (!owing.get(l).has(kind)) owing.get(l).set(kind, c); }
+    const failures = [];
+    let short = 0, checked = 0;
+    for (const parts of rules) {
+        const src = `(c) => ${['c.argv[0] === "deep"', ...parts].join(" && ")}`, tree = lift(src);
+        const has = new Set(flagList(src, DEEP_MANIFESTS)), missing = new Set([...lines].filter((l) => !has.has(l)));
+        if (!missing.size) continue;
+        short++;
+        // Only a call owing a line the card lacks can be one the card understates.
+        const asked = new Map([...missing].flatMap((l) => [...owing.get(l)]));
+        for (const c of asked.values()) { checked++; if (treeVerdict(tree, c.view, ROOT, "allow")) { failures.push(`${src}: ${c.argv.join(" ")} owes ${c.owed.join(", ")}`); break; } }
+    }
+    assert.ok(short > 500 && checked > 100000, `control: ${rules.length} rules, ${short} with a shorter card, ${checked} calls asked`);
+    assert.deepEqual(failures.slice(0, 20), []);
 });
 
 test("a pinned subcommand leaves out the level's own options also when a constant later in the call leaves their clusters undecided", () => {
