@@ -188,6 +188,7 @@ wrapped in a `SessionEventEnvelope`: `v`, the global `session` id, an `epoch` an
   `dirs`, no counts and no bytes. Over a hub it rides the sealed body as `gone` and `reset` do (`encodeStreamFrame`),
   since `dirs` holds paths: the hub never reads it, and a hint its ring replays costs only a re-list. Additive: a client
   that does not know the type ignores it and loses nothing but freshness.
+
 - **`omitted`: what the runtime left out of an event so it fits one hub message.** The hub closes a connection that
   sends a payload over its limit, and one screenshot step can be larger, so over a hub every event, live and in a
   `session.backfill` page, goes through one rule (`fitEvent`, `src/session/fit-event.ts`) at one budget (the hub's
