@@ -143,9 +143,9 @@ export type RenderDescriptor = (
     // `rules`: a proposal of several policy rules, one entry per rule, so a renderer may draw each as its own section
     // (effect, code, measured note). `text` and `note` still carry the whole proposal as one block — the raw view,
     // the export and a renderer that ignores `rules` read those, and they name each rule by its own `// Rule i of n: <effect>` line.
-    // `notSent`: `text` is a rule written from what the model sent, not the model's text, and it is what the person
-    // approves; the panel says so above the raw view, which stands in its place.
-    | { type: "code"; text: string; lang?: string; format?: boolean; note?: string; marks?: { start: number; end: number; from: string }[]; revision?: CodeRevision; rules?: { effect: string; source: string; note: string }[]; notSent?: true }
+    // `rawNote`: a line the panel draws above the raw view, for a descriptor whose `text` is not what the model sent (a
+    // rule written from it, which is what the person approves), so the raw view is not read as that text.
+    | { type: "code"; text: string; lang?: string; format?: boolean; note?: string; marks?: { start: number; end: number; from: string }[]; revision?: CodeRevision; rules?: { effect: string; source: string; note: string }[]; rawNote?: string }
     // `null` is a real cell: a numeric column's blanks become null (pandas NaN) when a table is cast, and
     // RenderTable has always drawn them as empty — this type was simply narrower than both.
     // `rowCount` is the SOURCE's row count when `rows` is only a PREFIX of it (a fetched CSV caps what it

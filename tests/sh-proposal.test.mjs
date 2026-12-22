@@ -174,10 +174,18 @@ test("with the shell, the consumer enum holds sh, the description its sh clause,
     assert.equal(p.consumer, undefined, "the one-rule form names no consumer field, as on main");
     assert.deepEqual(p.rules.items.properties.consumer.enum, ["fetch", "act", "setting", "sh"]);
     assert.match(t.description, /"sh": ml\.sh calls, put to the person only when the rule lifts/);
+    assert.match(p.when.description, /Use === only\. Sh: .*\.includes and \.startsWith\.$/, "the sh forms stand after the rule for the other consumers");
     for (const f of ["argv", "program.path", "cwd", "paths"]) assert.ok(p.when.description.includes(f), f);
     const text = JSON.stringify([t.description, t.parameters]);
     assert.ok(!/ {2}/.test(text), "no run of two spaces");
     assert.ok(text.length < 1360, `${text.length} characters`);
+});
+
+test("the answer to an approved sh rule names ml.sh calls, for each effect", async () => {
+    const say = (effect) => proposePolicyTool((d) => d, { check: () => ({ proposals: [{ consumer: "sh", effect, label: "Run git", source: "" }] }), added: (q) => q.label }, { shell: true }).run({});
+    assert.equal(await say("allow"), 'Added for this run: "Run git". Matching ml.sh calls are now run without asking.');
+    assert.equal(await say("deny"), 'Added for this run: "Run git". Matching ml.sh calls are now refused without asking.');
+    assert.equal(await say("ask"), 'Added for this run: "Run git". Matching ml.sh calls now always ask the person.');
 });
 
 test("in a run without the shell, an sh proposal is refused with the sentence that names the run's consumers", () => {
@@ -775,7 +783,8 @@ test("the model's own text of a rule is drawn only as its arguments: labelled as
         };
         marked(preview, "the preview");
         assert.ok(holders().length > 0 && holders().every((e) => preview.contains(e)), holders().map((e) => e.outerHTML.slice(0, 120)).join("\n"));
-        const SENT = "What the model sent. This is not the rule you are approving.";
+        const SENT = CARD.SH_CARD.raw;
+        assert.ok(SENT);
         assert.ok(!io.textContent.includes(SENT), "the derived view does not carry the raw view's line");
         const raw = [...io.querySelectorAll(".rr-toggle button")].find((b) => b.textContent === "raw");
         assert.match(raw.parentElement.querySelector(".tt-pop").textContent, /^Exactly what the model sent/);

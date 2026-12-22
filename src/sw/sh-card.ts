@@ -35,6 +35,8 @@ export const SH_CARD = {
     outside: `a path outside your ${folders}`, secret: "a secret file",
     unannotated: "no manifest describes this program, so what it can do is unknown",
     label: "The model calls this rule",
+    /** Over the step's raw view, which stands in the card's place and outlives the answer: true before it and after it. */
+    raw: "What the model sent. This is not the rule put to you for approval.",
 } as const;
 
 /** Values one line lists before "and N more". */
@@ -166,7 +168,7 @@ export function shCardNote(p: PolicyProposal, record: ShCallRecord): string {
  */
 export function proposalRender(proposals: readonly PolicyProposal[], noteOf: (p: PolicyProposal, i: number) => string): RenderDescriptor {
     const notes = proposals.map(noteOf), n = proposals.length;
-    const sent = proposals.some((q) => q.consumer === "sh") ? { notSent: true as const } : {};
+    const sent = proposals.some((q) => q.consumer === "sh") ? { rawNote: SH_CARD.raw } : {};
     if (n === 1) return { type: "code", text: proposals[0].source, lang: "javascript", format: true, note: notes[0], ...sent };
     return { type: "code", text: proposals.map((q, i) => `// Rule ${i + 1} of ${n}: ${q.effect}\n${q.source}`).join("\n\n"), lang: "javascript",
         note: notes.map((t, i) => `Rule ${i + 1} of ${n}. ${t}`).join("\n\n"),

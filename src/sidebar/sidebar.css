@@ -2112,7 +2112,7 @@ html[data-focus] .r-py-sec.focus-fold:not(.touched):not([open]) > summary::after
 /* Shared tool OUTPUT CELL (python_exec / exec / any future tool): capped height → scrolls, with a drag grip.
    Jupyter's output area — tall output can't bury the transcript, and tail-follow keeps the newest line in view. */
 .r-outcell { position: relative; }
-/* The line over the raw view of a proposed rule: what the model sent is not the rule being approved. */
+/* The line over the raw view of a proposed rule: what the model sent is not the rule put to the person. */
 .io-sent { font-size: .85em; color: var(--fg); margin: 0 0 4px; }
 /* ONE SURFACE FOR A RAW PAYLOAD, whichever slot it is in and whatever shape it takes. The Out's raw view is a
    `Code` block, which paints its own box; the In's raw view is a tree of arguments, which painted none — so the

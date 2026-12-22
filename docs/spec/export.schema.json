@@ -1405,9 +1405,8 @@
                     "additionalProperties": true
                   }
                 },
-                "notSent": {
-                  "type": "boolean",
-                  "const": true
+                "rawNote": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -2173,9 +2172,8 @@
                     "additionalProperties": true
                   }
                 },
-                "notSent": {
-                  "type": "boolean",
-                  "const": true
+                "rawNote": {
+                  "type": "string"
                 }
               },
               "required": [

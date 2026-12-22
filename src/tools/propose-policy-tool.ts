@@ -46,8 +46,8 @@ export function proposePolicyTool(define: typeof defineTool, deps?: ProposePolic
                     type: "string",
                     description: "A read-only JS predicate over the call, e.g. (c) => c.host === \"docs.python.org\". " +
                         "Fields: url, host, method, credentials, rendered, interactive (a navigate). Act: url, host, action, element.tag, element.href, element.name. Setting: key, from, to, class, widens. " +
-                        (sh ? "Sh: argv (name argv[0]), program.path, cwd, paths. " : "") +
-                        "Use === only.",
+                        "Use === only." +
+                        (sh ? " Sh: argv (name argv[0]), program.path, cwd, paths; also [\"a\",\"b\"].includes and .startsWith." : ""),
                 },
                 label: { type: "string", description: "One short sentence the person reads, e.g. \"Read docs.python.org\"." },
                 rules: {
@@ -75,8 +75,8 @@ export function proposePolicyTool(define: typeof defineTool, deps?: ProposePolic
             const kept = rows.map((q, i) => (stored[i] === q.label ? "" : ` (the run already held the rule "${stored[i]}", so "${q.label}" was not kept)`));
             if (rows.length > 1) return `Added for this run: ${rows.map((q, i) => `${q.effect} "${stored[i]}"${kept[i]}`).join("; ")}. A deny beats an allow.`;
             const q = rows[0];
-            const what = q.consumer === "act" ? "click and type calls" : q.consumer === "setting" ? "change_setting calls" : "fetch_url calls";
-            const done = q.consumer === "act" ? "made" : q.consumer === "setting" ? "made for ordinary settings (a guarded one still asks)" : "fetched";
+            const what = q.consumer === "act" ? "click and type calls" : q.consumer === "setting" ? "change_setting calls" : q.consumer === "sh" ? "ml.sh calls" : "fetch_url calls";
+            const done = q.consumer === "act" ? "made" : q.consumer === "setting" ? "made for ordinary settings (a guarded one still asks)" : q.consumer === "sh" ? "run" : "fetched";
             return `Added for this run: "${stored[0]}"${kept[0]}. ${q.effect === "ask" ? `Matching ${what} now always ask the person.` : `Matching ${what} are now ${q.effect === "allow" ? done : "refused"} without asking.`}`;
         },
     });
