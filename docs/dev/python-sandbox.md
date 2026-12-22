@@ -301,8 +301,8 @@ worker drives with `autoApprovePython` on:
    not on it. Before the cell starts, `_ml_names` reads its compiled code and asks for a refused builtin it names (a name
    the cell certainly bound first is its own), for `.sort` read as a value or called with `*` or `**` (the bound method
    carries no check), and for a name an earlier cell left that holds a C method, an unadmitted builtin or an iterator that
-   calls one, at any depth. Of 5,777 corpus cells, none leaves such a name and one hands a caller anything else
-   (`map(Decimal, …)`). `tests/python-dialect-callers.test.mjs` fails when a manifest gains a name it has not classified.
+   calls one, at any depth. That read uses what a value stores, never a pandas method, which an approved cell can
+   replace. `tests/python-dialect-callers.test.mjs` fails when a manifest gains a name it has not classified.
    **The fork's `load_manifests` admits reading each standard-library name but registers no call**, so `decimal.Decimal`,
    `io.StringIO` or `csv.reader` was refused inside although `manifest-stdlib.json` lists it. `_ml_stdlib` registers
    each listed callable from its row (lifted; fresh when the row returns fresh), its kind's listed methods, and a listed
