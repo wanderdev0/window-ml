@@ -4883,6 +4883,10 @@ test("files panel selection: click, double click, Cmd and Shift click and the ke
         await at("b.txt").click();
         await expect(bar).toHaveText("1 selected");
         expect(await places(), `${view}: no row moved or resized when the bar appeared`).toEqual(before);
+        if (view === "List view") {
+            const off = await at("b.txt").evaluate((r) => { const mid = (s) => { const b = r.querySelector(s).getBoundingClientRect(); return (b.top + b.bottom) / 2; }; return Math.abs(mid(".fp-name") - mid(".fp-size")); });
+            expect(off, "the name is level with the other columns").toBeLessThanOrEqual(1);
+        }
         await at("e.txt").click({ modifiers: [mod] });
         await expect.poll(selected).toEqual(["b.txt", "e.txt"]);
         await at("c.txt").click();

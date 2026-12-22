@@ -132,12 +132,12 @@ export function ListView({ d, path, readonly = false, onOpen, onMore, menuFor, t
                                 data-sel={it.sel} aria-selected={selected.has(it.sel)} tabIndex={0} aria-disabled={it.dir && it.shared ? "true" : undefined}
                                 {...(it.dir && it.shared ? cursorTipOn("Two entries share this name") : {})}
                                 {...opensWith(open)}>
-                                <td class="fp-lname">
+                                <td><div class="fp-lname">
                                     <span class="fp-kind" aria-hidden="true"><KindIcon kind={fileKindOf(it.entry)} /></span>
                                     <span class="fp-name" {...cursorTipPlain(label, { delayMs: 500, onlyIf: truncated })}>{label}</span>
                                     {it.handle != null ? <span class="fp-handle" {...cursorTipPlain(`In attached/${it.handle}/`)}>{it.handle}</span> : null}
                                     <RowNotes entry={it.entry} parentReadonly={it.parentReadonly} />
-                                </td>
+                                </div></td>
                                 <td class="fp-size">{it.dir ? "" : formatBytes(it.entry.size)}</td>
                                 <td class="fp-time" {...cursorTipPlain(it.entry.mtimeMs ? fullStamp(it.entry.mtimeMs) : "No time")}>{it.entry.mtimeMs ? shortStamp(it.entry.mtimeMs) : "—"}</td>
                                 <td class="fp-lkind">{KIND_LABEL[fileKindOf(it.entry)]}</td>
