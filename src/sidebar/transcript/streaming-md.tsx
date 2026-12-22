@@ -11,7 +11,8 @@
 
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { markdown } from "../format";
-import { linkTipFor, onAddressClick } from "../links";
+import { linkTipFor } from "../links";
+import { linkClick, msgOpt, type MsgLinker } from "./msg-links";
 import { cssDurationMs } from "../use-close";
 import { closeStreaming } from "./stream-close";
 import { splitAnswer } from "../../pointers/answer-tokens";
@@ -118,12 +119,12 @@ export const continuesLiveAnswer = (hash: string | undefined, now = Date.now()):
 /** A reply's Markdown, drawn as it streams in. `live` is whether text arriving now is arriving in front of the reader:
  *  false once the reply has settled, so a redraw (unfolding it, say) shows it at once. A surface opts in with
  *  `--word-fade-ms`; one that sets none draws each update in one frame, as before. */
-export function StreamingMd({ content, live }: { content: string; live: boolean }) {
+export function StreamingMd({ content, live, msg }: { content: string; live: boolean; msg?: MsgLinker }) {
     const ref = useRef<HTMLDivElement>(null);
     // state: ui (which word of THIS bubble appeared when; dies with the bubble, and a redraw then shows it at once)
     const starts = useRef<number[]>([]);
     const { md, restore } = setAsideTokens(live ? closeStreaming(content) : content);
-    const html = restore(markdown(md, { math: true, addr: linkTipFor }));
+    const html = restore(markdown(md, { math: true, addr: linkTipFor, msg: msgOpt(msg) }));
     useLayoutEffect(() => {
         const el = ref.current;
         if (!el) return;
@@ -133,5 +134,5 @@ export function StreamingMd({ content, live }: { content: string; live: boolean 
     }, [html, live]);
     // `md-live`: a ```mermaid fence that closes in here closes in front of the reader, so it is drawn with its states
     // (mermaid-client.ts); anywhere else it simply appears drawn.
-    return <div class={live ? "md md-live" : "md"} ref={ref} onClick={onAddressClick} />;
+    return <div class={live ? "md md-live" : "md"} ref={ref} onClick={linkClick(msg)} />;
 }

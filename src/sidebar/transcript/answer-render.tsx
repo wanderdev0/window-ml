@@ -17,7 +17,8 @@ import type { AnswerSegment } from "../../pointers/answer-tokens";
 import type { Session, AgentStep } from "../store";
 import { focusMode } from "../store";
 import { pretty, markdown, inlineMarkdown } from "../format";
-import { linkTipFor, onAddressClick } from "../links";
+import { linkTipFor } from "../links";
+import { linkClick, msgOpt, type MsgLinker } from "./msg-links";
 import { reveal } from "./transcript-window";
 import { IconChevron, IconEye, IconCheck, IconJumpUp } from "../icons";
 import { ClickableImg, SheetChip, cursorTipOn, cursorTipPlain } from "../ui-kit";
@@ -331,9 +332,9 @@ function TokBlock({ node, label, tip, name, onJump }: { node: ComponentChildren;
  *  @gallery embedded code revising {"text": "The script:\n\n![the revised script](@tool:abcdef5:in)\n\nThat is all.", "run": {"hash": "g3", "steps": [{"seq": 1, "step": 1, "tool": "exec", "token": "9d3822f", "result": "1", "renderIn": {"type": "code", "lang": "javascript", "text": "const n = 1;\nreturn n;"}}, {"seq": 2, "step": 2, "tool": "exec", "token": "abcdef5", "result": "2", "renderIn": {"type": "code", "lang": "javascript", "text": "const n = 1 + 1;\nreturn n;", "revision": {"ref":"9d3822f","tool":"exec","seq":1,"label":"the timeline survey","before":"const n = 1;\nreturn n;","claim":"Counts both lists."}}}]}}
  *  @gallery embedded code {"text": "The script:\n\n![the script that counted](@tool:abcdef5:in)\n\nThat is all.", "run": {"hash": "g2", "steps": [{"seq": 1, "step": 1, "tool": "python_exec", "token": "abcdef5", "result": "42", "renderIn": {"type": "python-in", "mode": "script", "code": "q = [1, 2, 3]\nreturn sum(q) * 7"}}]}}
  */
-export function AnswerBody({ text, run, cls = "card-answer", scope }: { text: string; run: Session; cls?: string; scope?: readonly AgentStep[] }) {
-    const mdHtml = (t: string) => ({ __html: markdown(t, { math: true, addr: linkTipFor }) });
-    if (!hasTokens(text, aliasOf(run))) return <div class={`${cls} md`} onClick={onAddressClick} dangerouslySetInnerHTML={mdHtml(text)} />;
+export function AnswerBody({ text, run, cls = "card-answer", scope, msg }: { text: string; run: Session; cls?: string; scope?: readonly AgentStep[]; msg?: MsgLinker }) {
+    const mdHtml = (t: string) => ({ __html: markdown(t, { math: true, addr: linkTipFor, msg: msgOpt(msg) }) });
+    if (!hasTokens(text, aliasOf(run))) return <div class={`${cls} md`} onClick={linkClick(msg)} dangerouslySetInnerHTML={mdHtml(text)} />;
     const segs = splitAnswer(text, aliasOf(run));
     // A citation is STANDALONE (a display block) when it sits ALONE on its own source line — only whitespace
     // between it and a newline/boundary on each side. A citation that SHARES its line with prose
@@ -361,7 +362,7 @@ export function AnswerBody({ text, run, cls = "card-answer", scope }: { text: st
         toks.push({ seg, standalone: standaloneAt(i), ...(seg.view ? { viewAt: views++ } : {}) });
         src += `${toks.length - 1}`;
     });
-    return <div class={`${cls} md answer-rendered`} onClick={onAddressClick}>{hydrateAnswer(markdown(src, { math: true, addr: linkTipFor }), toks, run, scope)}</div>;
+    return <div class={`${cls} md answer-rendered`} onClick={linkClick(msg)}>{hydrateAnswer(markdown(src, { math: true, addr: linkTipFor, msg: msgOpt(msg) }), toks, run, scope)}</div>;
 }
 
 // Splice real <TokenRef> components into rendered answer markdown at the sentinel positions its tokens left

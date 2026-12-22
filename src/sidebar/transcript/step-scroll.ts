@@ -24,7 +24,7 @@ export const STEP_JUMP_EVENT = "ml-step-jump";
 export const STEP_GONE_EVENT = "ml-step-gone";
 
 /** Say that the step a citation named is no longer anywhere: not drawn, not loaded, and not in the session's history. */
-function announceGone(): void {
+export function announceGone(): void {
     try { document.dispatchEvent(new CustomEvent(STEP_GONE_EVENT)); } catch { /* no DOM */ }
 }
 
