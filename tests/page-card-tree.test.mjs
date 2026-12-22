@@ -148,6 +148,16 @@ test("a collapsed node shows how many entries it hides, and drops the count when
     });
 });
 
+test("a collapsed object's preview writes out the control and format characters of the keys it names", async () => {
+    await withCard({ outer: { "a\u202Eb\u200Bc\u0007d\u2028e": 1 } }, async (card) => {
+        click(toggle(card));
+        await until(() => treeOf(card), "the tree");
+        const preview = card.querySelector(".page-ask-args .jt-preview").textContent;
+        for (const esc of ["\\u202E", "\\u200B", "\\u0007", "\\u2028"]) assert.ok(preview.toUpperCase().includes(esc.toUpperCase()), `${esc} in ${JSON.stringify(preview)}`);
+        assert.ok(!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(preview), "none of them raw");
+    });
+});
+
 test("the tree sits in the frame the text view's code block has", async () => {
     await withCard({ one: 1 }, async (card) => {
         assert.ok(card.querySelector(".page-ask-args > .page-ask-json .code .hljs"), "the text's frame");
