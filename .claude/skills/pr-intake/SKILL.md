@@ -72,8 +72,9 @@ report pasted. A reviewer refuses a head sent without a report.
 First review: the intake report names the reviewer to ask and prints the message to send. Send that message to that
 reviewer; its yes assigns the review. On a no, run `node scripts/review-load.mjs --exclude <name>` and ask the next one.
 Ask the desk only when the report says `ask the desk`, or every reviewer said no. The pick is advice: a reviewer close
-to its compaction point says no. A head with a flag other than the verdict, CI, the posts after the naming or
-hand-merge files gets `review: not yet, clear first: <the flag names>` and no message. A re-review goes to the reviewer who asked for the change. A reviewer ends every turn
+to its compaction point says no. A head that is not open, has a closing keyword, a deleted test, a conflict with
+main or a missing footer gets `review: not yet, clear first: <the flag names>` and no message. A re-review goes to the
+reviewer who asked for the change. A reviewer ends every turn
 with one chat line, `REVIEW-QUEUE: active #n; waiting #n` (or `REVIEW-QUEUE: none`); the script reads that line and
 nothing else of the session. Not picked by the script: a PR the desk holds (the desk names its reviewer), a PR in the
 host, hub or fork repositories and a spec-only, notebook-only or docs-only PR (the coordinator).

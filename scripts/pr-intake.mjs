@@ -562,8 +562,10 @@ export function withDestinations(checks) {
 /** A file whose change the coordinator reads, not a reviewer, when a PR holds nothing else: docs, specs, notebooks. */
 const forCoordinator = (f) => f.startsWith("docs/") || f.endsWith(".md") || f.startsWith("notebooks/");
 
-/** The flags a head may carry and still go to a first reviewer; any other one is cleared first. */
-const OPEN_AT_FIRST_REVIEW = new Set(["verdict", "posts after the naming", "CI", "hand-merge files"]);
+/** The flags cleared before a first review, besides a `state` flag on a PR that is not open; no other flag holds one. */
+const HOLDS_FIRST_REVIEW = new Set(["closing keywords", "deleted tests", "conflict with main", "footer"]);
+/** Whether this check keeps a head from a first reviewer. */
+const holdsFirstReview = (c) => c.level === "flag" && (c.name === "state" ? /not OPEN/.test(c.detail) : HOLDS_FIRST_REVIEW.has(c.name));
 
 /**
  * Who to ask for a FIRST review, or null when the head needs none (it has a verdict, so a re-review goes to the reviewer
@@ -576,7 +578,7 @@ const OPEN_AT_FIRST_REVIEW = new Set(["verdict", "posts after the naming", "CI",
 export function firstReview(r, { repo, files, load = () => pickReviewer() }) {
     const v = r.checks.find((c) => c.name === "verdict");
     if (!v || v.level !== "flag" || v.atHead !== undefined) return null;
-    const held = r.checks.filter((c) => c.level === "flag" && !OPEN_AT_FIRST_REVIEW.has(c.name)).map((c) => c.name);
+    const held = r.checks.filter(holdsFirstReview).map((c) => c.name);
     if (held.length) return { note: `not yet, clear first: ${held.join(", ")}` };
     if (repo !== DEFAULT_REPO) return { note: "no pick for another repository: the coordinator names the reviewer" };
     if (files.length && files.every(forCoordinator)) return { note: "no pick for a docs, spec or notebook PR: it goes to the coordinator" };

@@ -838,11 +838,11 @@ test("a re-review gets no pick, and another repository or a docs or notebook PR 
 });
 
 /** `firstReview` over a real report of a PR with no verdict, its pick always found: a PR field, file list or CI run may differ. */
-function firstOf({ prOver = {}, files = ["src/a.ts"], status = "modified", conclusion = "success" } = {}) {
+function firstOf({ prOver = {}, files = ["src/a.ts"], status = "modified", conclusion = "success", commitChecks = [] } = {}) {
     const pr = { number: 9, state: "OPEN", headRefOid: H, headRefName: "x", title: "feat: x", labels: [{ name: "@core" }], mergeStateStatus: "CLEAN", body: "text\n<!-- agent-post: x -->", ...prOver };
     const ci = m.judgeCi([run(1, "tests", "completed", conclusion)], { 1: [{ name: "unit", status: "completed", conclusion }] }, []);
     const changed = files.map((filename) => ({ filename, status, additions: 1, deletions: 0 }));
-    const checks = m.buildChecks(pr, [{ sha: H, parents: 1, message: "feat: x" }], changed, [], ci, { commitChecks: [], clean: {}, ofMain: {} });
+    const checks = m.buildChecks(pr, [{ sha: H, parents: 1, message: "feat: x" }], changed, [], ci, { commitChecks, clean: {}, ofMain: {} });
     const review = m.firstReview({ pr: 9, checks, armLine: "ARM" }, { repo: R, files, load: found({ pick: "reviews-2" }) });
     return { checks, review };
 }
@@ -872,6 +872,33 @@ test("red CI alone does not hold the first review", () => {
     const { checks, review } = firstOf({ conclusion: "failure" });
     assert.deepEqual(flagsOf(checks), ["verdict", "CI"]);
     assert.equal(review.pick, "reviews-2");
+});
+
+test("a conflict with main holds the first review", () => {
+    assert.deepEqual(firstOf({ commitChecks: [flagged("conflict with main")] }).review, { note: "not yet, clear first: conflict with main" });
+});
+
+test("a missing footer holds the first review", () => {
+    assert.deepEqual(firstOf({ prOver: { body: "text" } }).review, { note: "not yet, clear first: footer" });
+});
+
+test("the commits, removed-test-lines, red-team and test-hook notices do not hold the first review", () => {
+    const notices = ["commits", "removed test lines", "red-team files", "test hooks"];
+    const { checks, review } = firstOf({ commitChecks: notices.map((n) => flagged(n)) });
+    assert.deepEqual(flagsOf(checks), [...notices, "verdict"]);
+    assert.equal(review.pick, "reviews-2");
+    assert.match(review.message, /^Can you take the first review of #9 now\?/);
+});
+
+test("a state flag on an open PR, here a missing topic label, does not hold the first review", () => {
+    const { checks, review } = firstOf({ prOver: { labels: [] } });
+    assert.deepEqual(flagsOf(checks), ["state", "verdict"]);
+    assert.equal(review.pick, "reviews-2");
+});
+
+test("posts after the naming alone do not hold the first review", () => {
+    const checks = [...REVIEW_CHECKS, flagged("posts after the naming")];
+    assert.equal(m.firstReview({ ...REPORT, checks }, { repo: R, files: ["src/a.ts"], load: found({ pick: "reviews-2" }) }).pick, "reviews-2");
 });
 
 test("the message sent to the reviewer points at no line below it", () => {
