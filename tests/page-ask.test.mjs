@@ -166,8 +166,8 @@ test("page-written arguments in the full view stay text: the rows carry them as 
     assert.ok(args.full.includes("<img src=x"), "kept as the page wrote it, not rewritten into markup");
     const fs = await import("node:fs");
     const src = fs.readFileSync(new URL("../src/sidebar/transcript/page-ask-card.tsx", import.meta.url), "utf8");
-    assert.match(src, /<ArgsBlock text=\{l\.full\} \/>/);
-    assert.match(src, /<ArgsBlock text=\{l\.shown\} \/>/);
+    assert.match(src, /<ArgsBlock text=\{l\.full\} /);
+    assert.match(src, /<ArgsBlock text=\{l\.shown\} /);
     assert.match(src, /<CodeBlock text=\{text\}/, "the shared block, with the text as given");
     assert.ok(!/<Code[ >]/.test(src), "never the linking Code");
 });
