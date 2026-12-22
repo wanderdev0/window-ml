@@ -840,8 +840,9 @@ export function effectsText(e: EffectsData): string {
 export const SH_HEAD_BYTES = 65536;
 
 /** One stream of a finished call, as the script gets it: a pointer to the whole (held by the host, read by range), and
- *  its head as text. `complete`: the head is all of it. */
-export interface ShOut { token: string | null; size: number; truncated: boolean; sha256: string; text: string; complete: boolean; error?: string }
+ *  its head as text, last. `complete`: the head is all of it. The host's hash of the stream stays in the worker
+ *  (sw-shell-call.ts `streamSha`). */
+export interface ShOut { token: string | null; size: number; truncated: boolean; complete: boolean; error?: string; text: string }
 
 /** What `ml.sh.run` returns. `ok` holds when the program exited with a code its manifest calls an answer (grep's 1)
  *  and was not killed; a non-zero exit is a value, never a throw. */
@@ -851,18 +852,16 @@ export interface ShResult {
     ok: boolean;
     timedOut: boolean;
     cancelled: boolean;
+    /** `"oom"`: the call passed its memory bound (`memoryBound`, bytes) and the host killed it. */
+    killed?: "oom";
+    error?: string;
     durationMs: number;
     ran: HostPlacement;
-    stdout: ShOut;
-    stderr: ShOut;
-    error?: string;
     /** Who let it run: a policy (its label), the built-in default (`builtin`), or the person (`person`). */
     approvedBy?: string;
     /** How long the call waited for the person, when it did: a reading taken after the wait is not simultaneous with
      *  one taken before. */
     waitedMs?: number;
-    /** `"oom"`: the call passed its memory bound (`memoryBound`, bytes) and the host killed it. */
-    killed?: "oom";
     /** The highest physical footprint the host measured, in bytes (absent from a host older than 0.3.0). */
     peakFootprint?: number;
     memoryBound?: number;
@@ -877,11 +876,15 @@ export interface ShResult {
     protectedChanged: HostProtectedChange[] | null;
     /** The host cut `protectedChanged` at its bound; absent = the list is complete. */
     protectedChangedTruncated?: true;
+    /** How many more than {@link SH_HIDDEN_SHOWN} were held; absent when the list is complete. */
+    hiddenSecretsMore?: number;
     /** The files at the roots' tops the sandbox held unreadable for this call, at most {@link SH_HIDDEN_SHOWN}; absent
      *  when none (or from an older host). */
     hiddenSecrets?: string[];
-    /** How many more than {@link SH_HIDDEN_SHOWN} were held; absent when the list is complete. */
-    hiddenSecretsMore?: number;
+    /** The streams come last: a caller that cuts the serialised result (exec's cap on what the model reads) cuts output,
+     *  which has a pointer, before any fact. A new field goes above them. */
+    stdout: ShOut;
+    stderr: ShOut;
 }
 
 /** How many held files an `ml.sh.run` answer lists; the rest are a count (`hiddenSecretsMore`). */
@@ -943,9 +946,9 @@ export function headText(bytes: Uint8Array, size: number): { text: string; compl
  * @param head the head's bytes, read from the host
  */
 export function shOut(s: HostStream, token: string | null, head: Uint8Array): ShOut {
-    if ("error" in s) return { token: null, size: 0, truncated: false, sha256: "", text: "", complete: false, error: s.error };
+    if ("error" in s) return { token: null, size: 0, truncated: false, complete: false, error: s.error, text: "" };
     const t = headText(head, s.size);
-    return { token, size: s.size, truncated: s.truncated, sha256: s.sha256, text: t.text, complete: t.complete && !s.truncated };
+    return { token, size: s.size, truncated: s.truncated, complete: t.complete && !s.truncated, text: t.text };
 }
 
 /**
@@ -955,23 +958,27 @@ export function shOut(s: HostStream, token: string | null, head: Uint8Array): Sh
  * @param description the manifest's description, or null
  * @param out the two streams, already shaped
  * @param asked the envelope sent on `start`, or undefined when none was (today's floor)
+ * @param allowed who let it run (`by`), and how long the call waited for the person when it did
+ * @returns the result, every fact before the two streams
  */
-export function shResult(done: HostDone, facts: Pick<ShFacts, "placement"> & Partial<Pick<ShFacts, "hiddenSecrets">>, description: CallDescription | null, out: { stdout: ShOut; stderr: ShOut }, asked?: HostEnvelope): ShResult {
+export function shResult(done: HostDone, facts: Pick<ShFacts, "placement"> & Partial<Pick<ShFacts, "hiddenSecrets">>, description: CallDescription | null, out: { stdout: ShOut; stderr: ShOut }, asked?: HostEnvelope, allowed?: { by: string; waitedMs?: number }): ShResult {
     const okCodes = description?.okCodes ?? [0];
     const ok = !done.error && !done.killed && !done.timedOut && !done.cancelled && done.code !== null && okCodes.includes(done.code);
     const changed = protectedChangedOf(done.protectedChanged);
     return {
-        code: done.code, signal: done.signal, ok, timedOut: done.timedOut, cancelled: done.cancelled, durationMs: done.durationMs,
-        ran: facts.placement, stdout: out.stdout, stderr: out.stderr,
-        envelope: done.envelope ?? null,
-        ...(asked !== undefined ? { asked } : {}),
-        protectedChanged: changed, ...(changed !== null && done.protectedChangedTruncated === true ? { protectedChangedTruncated: true as const } : {}),
-        ...(facts.hiddenSecrets?.length ? { hiddenSecrets: facts.hiddenSecrets.slice(0, SH_HIDDEN_SHOWN), ...(facts.hiddenSecrets.length > SH_HIDDEN_SHOWN ? { hiddenSecretsMore: facts.hiddenSecrets.length - SH_HIDDEN_SHOWN } : {}) } : {}),
-        ...(done.error ? { error: `${done.error.code}: ${done.error.message}` } : {}),
-        ...(done.killed === "oom" ? { killed: "oom" as const, error: `killed: past its memory bound of ${done.memoryBound ?? "?"} bytes` } : {}),
+        code: done.code, signal: done.signal, ok, timedOut: done.timedOut, cancelled: done.cancelled,
+        ...(done.killed === "oom" ? { killed: "oom" as const, error: `killed: past its memory bound of ${done.memoryBound ?? "?"} bytes` } : done.error ? { error: `${done.error.code}: ${done.error.message}` } : {}),
+        durationMs: done.durationMs, ran: facts.placement,
+        ...(allowed ? { approvedBy: allowed.by, ...(allowed.waitedMs !== undefined ? { waitedMs: allowed.waitedMs } : {}) } : {}),
         ...(typeof done.peakFootprint === "number" ? { peakFootprint: done.peakFootprint } : {}),
         ...(typeof done.memoryBound === "number" ? { memoryBound: done.memoryBound } : {}),
         ...(typeof done.cpuMs === "number" ? { cpuMs: done.cpuMs } : {}),
+        ...(asked !== undefined ? { asked } : {}),
+        envelope: done.envelope ?? null,
+        // The lists last among the facts: they can be long, and a long one can pass exec's cap by itself.
+        protectedChanged: changed, ...(changed !== null && done.protectedChangedTruncated === true ? { protectedChangedTruncated: true as const } : {}),
+        ...(facts.hiddenSecrets?.length ? { ...(facts.hiddenSecrets.length > SH_HIDDEN_SHOWN ? { hiddenSecretsMore: facts.hiddenSecrets.length - SH_HIDDEN_SHOWN } : {}), hiddenSecrets: facts.hiddenSecrets.slice(0, SH_HIDDEN_SHOWN) } : {}),
+        stdout: out.stdout, stderr: out.stderr,
     };
 }
 

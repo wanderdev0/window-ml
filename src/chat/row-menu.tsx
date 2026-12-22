@@ -8,7 +8,7 @@
 import { signal } from "@preact/signals";
 import { useEffect, useRef, useState, useLayoutEffect } from "preact/hooks";
 import type { ArchiveCapability, RuntimeInfo, SessionId, SessionKey, SessionSummary } from "../session/session-host";
-import { IconCamera, IconCompose, IconCopy, IconExport, IconInfo, IconMore, IconPin, IconTrash } from "../sidebar/icons";
+import { IconCamera, IconCompose, IconCopy, IconExport, IconFile, IconInfo, IconMore, IconPin, IconTrash } from "../sidebar/icons";
 import { summaryFor, summaryTab } from "./session-summary";
 import { truncate } from "../sidebar/format";
 import type { ChatStore } from "./chat-store";
@@ -76,7 +76,7 @@ async function setPin(store: ChatStore, s: SessionSummary, rt: RuntimeInfo, on: 
  * `onExport` is the one honest difference and the phone draws the same one: a chat is written out of the transcript
  * the page is holding, so it can only be offered where the session is OPEN. Everything else works from either place.
  */
-export function SessionActions({ store, s, rt, title, onExport, onPicked, withGroups }: {
+export function SessionActions({ store, s, rt, title, onExport, onPicked, withGroups, files }: {
     store: ChatStore; s: SessionSummary; rt: RuntimeInfo; title: string;
     /** present only on the open session, where there is a transcript to write out */
     onExport?: () => void;
@@ -84,6 +84,8 @@ export function SessionActions({ store, s, rt, title, onExport, onPicked, withGr
     onPicked: () => void;
     /** offer "Add to group…" and "Remove from group": only where the page mounts the group dialog (the chat page) */
     withGroups?: boolean;
+    /** present only on the open session, and only where the runtime has said it holds files: the row that opens and closes the files panel, with the count as its detail */
+    files?: { detail: string; toggle: () => void };
 }) {
     const key: SessionKey = `${s.id.runtime}:${s.id.hash}`;
     const peek = usePeek(store, s.id, rt, key, s);
@@ -94,6 +96,7 @@ export function SessionActions({ store, s, rt, title, onExport, onPicked, withGr
     return (
         <>
             <MenuItem icon={<IconInfo />} label="Summary" onPick={act(() => { summaryTab.value = "summary"; summaryFor.value = key; })} />
+            {files ? <MenuItem icon={<IconFile />} label="Files" detail={files.detail} onPick={act(files.toggle)} /> : null}
             <MenuItem icon={<IconPin />} label={pinnedNow ? "Unpin" : "Pin to the top"} onPick={act(() => void setPin(store, s, rt, !pinnedNow))} />
             {withGroups ? <GroupRows sessionKey={key} onOpen={() => setPage("groups")} onPicked={onPicked} /> : null}
             {mayRename(rt) ? <MenuItem icon={<IconCompose />} label="Rename…" onPick={act(() => { renaming.value = { s, rt, title }; })} /> : null}

@@ -46,13 +46,12 @@ import { SearchPage } from "./search-page";
 import { SettingsPage, settingsAnchor, settingsPlace, settingsTab } from "./settings-page";
 import { addressWrite, parseRoute } from "./route";
 import { DockFrame, type DockPanel } from "./dock";
-import { categoryOf } from "./dock-layout";
 import type { ChatExtras } from "./extras";
 import { clientUi, lightboxSrc, type ClientPlatform } from "./platform";
 import { tabFocus } from "./page-chip";
 import { sessionWhere } from "./session-where";
 import { fileGoTo, fileGoToHere } from "../sidebar/transcript/file-goto";
-import { FilesButton, filesButtonShown, FilesPanel, filesOpen, loadFilesOpen, setFilesOpen } from "./files-panel";
+import { filesButtonShown, filesLabel, FilesPanel, filesOpen, loadFilesOpen, setFilesOpen } from "./files-panel";
 import { SessionList } from "./session-list";
 import { OverlayShell } from "./overlay-shell";
 import { FilePreviewOverlay } from "./file-preview";
@@ -204,6 +203,9 @@ function SessionMenu({ store, s, rt, title, sessionKey, partial, floating }: {
     const open = () => { const r = btn.current!.getBoundingClientRect(); setAt({ top: r.bottom + 6, right: Math.max(8, innerWidth - r.right) }); };
     const act = (f: () => void) => () => { setAt(null); f(); };
     const { at: shown, closing } = useDismissAt(at);
+    // The files panel's door: a row, where it was a header button. Offered exactly where the button was (the runtime has given the session a file count).
+    const files = sessionKey && filesButtonShown(store, sessionKey)
+        ? { detail: filesLabel(store.filesCount.value.get(sessionKey)!).text, toggle: () => setFilesOpen(!filesOpen.value) } : undefined;
     return (
         <>
             <button ref={btn} class={`hbtn chat-head-more${floating ? " chat-more-float" : ""}`} aria-label="Session options" aria-haspopup="menu" aria-expanded={!!at}
@@ -214,7 +216,7 @@ function SessionMenu({ store, s, rt, title, sessionKey, partial, floating }: {
                     {/* CALM VIEW IS NOT HERE. It is how the whole page reads, not something done to this session, and
                         it already lives in the gear's menu — where it was duplicated behind a condition on the window's
                         width, so whether the item existed depended on how wide the window was. */}
-                    {s && rt ? <SessionActions store={store} s={s} rt={rt} title={title || "Session"} withGroups onPicked={() => setAt(null)}
+                    {s && rt ? <SessionActions store={store} s={s} rt={rt} title={title || "Session"} withGroups onPicked={() => setAt(null)} files={files}
                         onExport={sessionKey ? () => (exportingChat.value = { key: sessionKey, title: title || "Session", partial, store }) : undefined} /> : null}
                 </div>
             ) : null}
@@ -509,15 +511,14 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     // WHAT SHARES THE TOP-RIGHT CORNER, as classes on this element rather than `:has()` rules on it: a `:has` anchored
     // here is re-matched on every insert under it and restyles the whole transcript (docs/dev/chat-page.md, Traps).
     const corner = bare && !native;
-    const cornerFiles = corner && categoryOf("user").calmOpener === true && filesButtonShown(store, sessionKey);
     const waitingBar = !native && waiting && (gateAway || !calm.value);
     return (
-        <main class={`chat-main${corner ? " has-corner" : ""}${cornerFiles ? " has-corner-files" : ""}${waitingBar ? " has-waiting" : ""}`} data-rev={r} data-session={sessionKey}>
+        <main class={`chat-main${corner ? " has-corner" : ""}${waitingBar ? " has-waiting" : ""}`} data-rev={r} data-session={sessionKey}>
             {/* WIDE CALM HAS NO HEADER BAND to hang this off, and that is deliberate — but the session's own options
                 still need a door, or the calm view (the default) is the one with no way to export what is in it. A
                 single ⋮ in the corner is the least the page can put back and still answer "and this session?". */}
             {corner
-                ? <div class="chat-more-corner"><FilesButton store={store} sessionKey={sessionKey} /><SessionMenu store={store} s={summary} rt={rt} title={title} sessionKey={sessionKey} partial={partial} floating /></div>
+                ? <div class="chat-more-corner"><SessionMenu store={store} s={summary} rt={rt} title={title} sessionKey={sessionKey} partial={partial} floating /></div>
                 : null}
             {bare
                 ? null
@@ -537,10 +538,9 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
                     </span>
                     <span class="sp" />
                     {!phone && !modelBelow && summary?.model && rt ? <ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} /> : null}
-                    {narrow ? <><FilesButton store={store} sessionKey={sessionKey} /><SessionMenu store={store} s={summary} rt={rt} title={summary?.model ? title : undefined} sessionKey={sessionKey} partial={partial} /></>
+                    {narrow ? <><SessionMenu store={store} s={summary} rt={rt} title={summary?.model ? title : undefined} sessionKey={sessionKey} partial={partial} /></>
                         : <>
                             <DeviceViews extras={extras} rt={rt} />
-                            <FilesButton store={store} sessionKey={sessionKey} />
                             <ViewToggle />
                             {id ? <Hash hash={id.hash} /> : null}
                             {/* IN-CHAT options, beside (not inside) the page-wide ones: looking at this session's

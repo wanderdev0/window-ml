@@ -120,17 +120,16 @@ export interface MlSh {
      * @param opts `cwd` (default: the first workspace folder, so usually leave it out; absolute, or relative to that folder), `env` (variables to add; most make the
      *   call ask), `timeoutMs` (the host kills it then; default 120 s), `expectMs` (how long you expect it to take) */
     run(argv: string[], opts?: { cwd?: string; env?: Record<string, string>; timeoutMs?: number; expectMs?: number }): Promise<{
-        code: number | null; signal: string | null; ok: boolean; timedOut: boolean; cancelled: boolean; durationMs: number;
-        ran: "host-sandbox" | "host-plain" | "container";
-        stdout: { token: string | null; size: number; truncated: boolean; text: string; complete: boolean };
-        stderr: { token: string | null; size: number; truncated: boolean; text: string; complete: boolean };
-        approvedBy?: string; waitedMs?: number; error?: string;
-        killed?: "oom"; peakFootprint?: number; memoryBound?: number; cpuMs?: number;
-        envelope: { write: "today" | "roots" | "none"; exec: "any" | "program-only" } | null;
+        code: number | null; signal: string | null; ok: boolean; timedOut: boolean; cancelled: boolean;
+        killed?: "oom"; error?: string; durationMs: number; ran: "host-sandbox" | "host-plain" | "container";
+        approvedBy?: string; waitedMs?: number; peakFootprint?: number; memoryBound?: number; cpuMs?: number;
         asked?: { write: "roots" | "none"; exec: "any" | "program-only" };
+        envelope: { write: "today" | "roots" | "none"; exec: "any" | "program-only" } | null;
         protectedChanged: { root: string; name: string; change: "created" | "modified" | "removed" }[] | null;
         protectedChangedTruncated?: true;
-        hiddenSecrets?: string[]; hiddenSecretsMore?: number;
+        hiddenSecretsMore?: number; hiddenSecrets?: string[];
+        stdout: { token: string | null; size: number; truncated: boolean; complete: boolean; error?: string; text: string };
+        stderr: { token: string | null; size: number; truncated: boolean; complete: boolean; error?: string; text: string };
     }>;
     /** Read a range of an output past its head (`complete` false), by its `token`, until the agent run that made it
      *  ends (not the program's lifetime; also gone if the host restarts or evicts it, or the extension's worker

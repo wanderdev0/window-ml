@@ -290,13 +290,15 @@ export class PanelMounts {
         for (const rec of [...this.tokens.values()]) if (rec.hash === hash) this.drop(rec, true);
     }
 
-    /** At the end of an `ml.sh` call: whether the session listed a root holding `cwd` or a `role: "write"` operand, so
-     *  one `files-changed` with no `dirs` is due. */
-    touches(hash: string, cwd: string, writePaths: readonly string[]): boolean {
+    /** At the end of an `ml.sh` call: whether the session listed a root holding a directory the call acted in or a path
+     *  it was given to write, so a `files-changed` with no `dirs` is due. */
+    touches(hash: string, dirs: readonly string[], writePaths: readonly string[]): boolean {
         const under = (root: string, p: string) => p === root || p.startsWith(root.endsWith("/") ? root : `${root}/`);
         for (const rec of this.tokens.values()) {
-            if (rec.hash !== hash || !rec.mount) continue;
-            if (under(rec.mount.path, cwd) || writePaths.some((p) => under(rec.mount!.path, p))) return true;
+            if (rec.hash !== hash || !rec.lastListed) continue;
+            // A root whose mount the cap let go is still on the person's screen, so it counts by the root's own path.
+            const root = rec.mount?.path ?? rec.root;
+            if ([...dirs, ...writePaths].some((p) => under(root, p))) return true;
         }
         return false;
     }
