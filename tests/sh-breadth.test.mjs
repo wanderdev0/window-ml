@@ -282,6 +282,104 @@ test("a program pinned twice, by name and by path, gets each warning once", () =
     assert.deepEqual(keys, [...new Set(keys)]);
 });
 
+// --- the subcommand the tree pins ---
+
+/** The warnings that name a flag, as "kind under/flag", sorted. */
+const flagList = (src, manifests = SHIPPED_MANIFESTS) => deriveBreadth(lift(src), manifests).warnings.filter((w) => w.flag !== undefined).map((w) => `${w.kind} ${[...w.under, w.flag].join("/")}`).sort();
+
+test("a rule that pins the word after the program to a subcommand warns of that subcommand's flags alone", () => {
+    const LOG = ["path-flag log/--output", "path-flag log/-O", "runner log/--ext-diff", "runner log/--show-signature", "runner log/--textconv", "writes log/--output"];
+    assert.deepEqual(flagList('(c) => c.argv[0] === "git" && c.argv[1] === "log"'), LOG);
+    assert.deepEqual(flagList('(c) => c.program.path === "/usr/bin/git" && c.argv[1] === "log"'), LOG);
+    const two = flagList('(c) => c.argv[0] === "git" && ["log", "push"].includes(c.argv[1])');
+    assert.deepEqual([...new Set(two.map((w) => w.split(" ")[1].split("/")[0]))], ["log", "push"], "two pinned subcommands: the flags of both and of no other");
+});
+
+test("every way a rule leaves the word after the program open keeps the warnings of the program's own options and of a later subcommand", () => {
+    const G = 'c.argv[0] === "git"', LOG = 'c.argv[1] === "log"';
+    const open = {
+        "nothing said": `${G}`,
+        "a prefix": `${G} && c.argv[1].startsWith("log")`,
+        "another value": `${G} && c.argv[1] !== "status"`,
+        "an empty constant": `${G} && ["log", ""].includes(c.argv[1])`,
+        "a constant beginning with -": `${G} && ["log", "-C"].includes(c.argv[1])`,
+        "a constant that is no subcommand": `${G} && c.argv[1] === "lg"`,
+        "a list where one value is none": `${G} && ["log", "lg"].includes(c.argv[1])`,
+        "a negated atom": `${G} && !(${LOG})`,
+        "a disjoined atom": `${G} && (${LOG} || c.cwd.inRoot)`,
+        "an element test in place of the position": `${G} && c.argv.some((a) => a.startsWith("log"))`,
+        "an element test beside it": `${G} && (${LOG} || c.argv.every((a) => !a.startsWith("--force")))`,
+        "the subcommand pinned after an option": `${G} && c.argv[1] === "-C" && c.argv[3] === "log"`,
+    };
+    for (const [name, body] of Object.entries(open)) {
+        const got = flagList(`(c) => ${body}`);
+        assert.ok(got.includes("runner -c") || got.includes("path-flag -C"), `${name}: the program's own options`);
+        assert.ok(got.some((w) => w.includes(" push/")) || /argv\[3\]/.test(body), `${name}: a later subcommand`);
+    }
+    // `git -C /w log`: the option's level and log's both.
+    const c = flagList(`(c) => ${open["the subcommand pinned after an option"]}`);
+    assert.ok(c.includes("path-flag -C") && c.includes("runner log/--ext-diff"), c.join(", "));
+});
+
+test("a name a manifest lists as a subcommand but the call grammar reads as an option, or as nothing, pins none", () => {
+    const run = { effects: ["runs-code"] };
+    const m = { ...SHIPPED_MANIFESTS.git, command: { effects: [], noPaths: true, flags: { "--run": run }, subcommands: { "-x": { effects: [], noPaths: true, flags: {} }, "": { effects: [], noPaths: true, flags: {} }, ok: { effects: [], noPaths: true, flags: {} } } } };
+    const of = (v) => flagList(`(c) => c.argv[0] === "git" && ["ok", ${JSON.stringify(v)}].includes(c.argv[1])`, { git: m });
+    assert.deepEqual(of("ok"), [], "control: a real one pins");
+    for (const v of ["-x", "", "toString"]) assert.deepEqual(of(v), ["runner --run"], JSON.stringify(v));
+});
+
+test("no effect describeCall reads in a call a pinned rule admits is missing from its warnings: every subcommand and flag of every shipped manifest", () => {
+    const { describePre, inRange } = SHIPPED_DESCRIBE;
+    const WRITES = new Set(["write", "write-names"]);
+    const failures = [];
+    let checked = 0, found = 0;
+    for (const m of Object.values(SHIPPED_MANIFESTS)) {
+        if (!m.command.subcommands) continue;
+        const version = ["2.55.0"].find((v) => inRange(v, m.version.range));
+        assert.ok(version, `control: ${m.program} has a version to describe`);
+        /** What the oracle reads in a call, as the kinds a warning may have. */
+        const reads = (argv) => {
+            const { description: d, terms } = describePre(argv, m, { version });
+            const n = (f) => terms.filter((t) => f(t.term)).length;
+            // A flag its level does not declare: the call's effects are unknown, and what follows it is no flag's value.
+            if (d.why.some((w) => /^flag .* is not in the manifest$/.test(w))) return null;
+            return { under: d.subcommand, runner: +d.runner + n((t) => t === "runs-code"), writes: n((t) => WRITES.has(t)) + d.pathArgs.filter((p) => p.role === "write").length, network: n((t) => typeof t === "object" && "network" in t),
+                "path-flag": d.pathArgs.length + (d.dirArg !== null ? 1 : 0) + d.why.filter((w) => /'s (path|directory) /.test(w)).length };
+        };
+        const nodes = [];
+        (function walk(cmd, under) { nodes.push({ cmd, under }); for (const [n, s] of Object.entries(cmd.subcommands ?? {})) walk(s, [...under, n]); })(m.command, []);
+        // Every flag of every level, in every spelling, once each.
+        const forms = new Map();
+        for (const { cmd } of nodes) for (const [flag, spec] of Object.entries(cmd.flags ?? {})) for (const s of grammarSpellings(cmd, flag, spec)) forms.set(JSON.stringify(s), s);
+        for (const { under } of nodes.slice(1)) {
+            // Pinned whole, pinned at the first level only, and the first level pinned to a list of every subcommand.
+            const at = under.map((u, i) => `c.argv[${i + 1}] === ${JSON.stringify(u)}`);
+            const srcs = [at.join(" && "), at[0], `${JSON.stringify(Object.keys(m.command.subcommands))}.includes(c.argv[1])`];
+            const rules = [...new Set(srcs)].map((s) => { const src = `(c) => c.argv[0] === ${JSON.stringify(m.program)} && ${s}`; const tree = lift(src); return { src, tree, b: deriveBreadth(tree, { [m.program]: m }) }; });
+            const later = Object.keys(m.command.subcommands).find((n) => n !== under[0]);
+            for (const s of forms.values()) for (const [before, after] of [[[], []], [[], ["x"]], [[later], []]]) {
+                const bare = [m.program, ...under, ...before, ...after], argv = [m.program, ...under, ...before, ...s, ...after];
+                const r = reads(argv), base = reads(bare);
+                if (!r) continue;
+                const kinds = ["runner", "writes", "network", "path-flag"].filter((k) => r[k] > base[k]);
+                if (!kinds.length) continue;
+                found++;
+                const names = [s[0].split("=")[0], ...[...s[0].slice(1)].map((ch) => `-${ch}`)];
+                for (const { src, tree, b } of rules) {
+                    if (!treeVerdict(tree, callView(argv), ROOT, "allow")) { failures.push(`${src} does not admit ${argv.join(" ")}`); continue; }
+                    for (const k of kinds) {
+                        checked++;
+                        if (!b.warnings.some((w) => w.kind === k && names.includes(w.flag) && w.under.join(" ") === r.under.join(" "))) failures.push(`${src}: ${argv.join(" ")} ${k} under ${r.under.join(" ")}`);
+                    }
+                }
+            }
+        }
+    }
+    assert.ok(found > 100 && checked > 300, `control: ${found} calls with an effect, ${checked} checks`);
+    assert.deepEqual(failures.slice(0, 20), []);
+});
+
 // --- the cap and the cost ---
 
 test("past the atom cap nothing is derived", () => {
