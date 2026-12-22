@@ -5,7 +5,7 @@ import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
 
-let h, render, sec, doc, win, D, ApprovalBody, PageAskFacts, SiteQuote, SiteWaitPrompt, JsonNode, site;
+let h, render, sec, V, CodeBlock, services, doc, win, D, ApprovalBody, PageAskFacts, SiteQuote, SiteWaitPrompt, JsonNode, site;
 
 before(async () => {
     const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true });
@@ -19,6 +19,9 @@ before(async () => {
     ({ h, render } = require_("preact"));
     sec = await import("../src/agent/security.ts");
     site = await import("../src/site-requests.ts");
+    V = await import("../src/sidebar/visible-text.tsx");
+    ({ CodeBlock } = await import("../src/sidebar/code-block.tsx"));
+    services = await import("../src/sidebar/services.ts");
     D = await import("../src/sidebar/transcript/agent-detail.tsx");
     ({ JsonNode } = await import("../src/sidebar/transcript/json-tree.tsx"));
     ({ ApprovalBody } = await import("../src/sidebar/card/card-approval.tsx"));
@@ -122,6 +125,15 @@ test("a key the schema describes, and one it does not name, show the class", () 
     });
 });
 
+test("a long string shows the class while it is cut", () => {
+    drawn(h(JsonNode, { v: { k: `x\u202ey${"z".repeat(300)}` }, visible: true, defaultOpen: true }), (root) => {
+        const text = root.querySelector(".jt-string").textContent;
+        assert.ok(root.querySelector(".jt-more"), "the string is cut");
+        assert.ok(text.includes("x\\u202ey"), text);
+        assert.deepEqual(rawIn(text), []);
+    });
+});
+
 test("two keys that differ only in a character of the class draw as two different keys", () => {
     drawn(h(D.RawArgs, { args: { ab: 1, "a\u200bb": 2, "a\u202eb": 3 } }), (root) => {
         const keys = [...root.querySelectorAll(".jt-key-text")].map((k) => k.textContent);
@@ -182,7 +194,44 @@ test("the off-mode card's inline JSON shows the class in keys and values", () =>
         });
 });
 
+// --- a code block ---
+
+test("a numbered code block shows the class on every line, as one without numbers does", () => {
+    for (const lineNumbers of [false, true])
+        drawn(h(CodeBlock, { text: "a\u202eb\nc\u200bd", lang: "text", visible: "prose", lineNumbers }), (root) => {
+            const lines = lineNumbers ? [...root.querySelectorAll(".lcode")].map((l) => l.textContent) : root.querySelector("code").textContent.split("\n");
+            assert.deepEqual(lines, ["a⟨U+202E⟩b", "c⟨U+200B⟩d"]);
+            assert.equal(root.querySelectorAll(".ctl-mark").length, 2);
+        });
+});
+
+test("a link in a code block stays a link right after a marked character, numbered or not; an address that holds one is no link", () => {
+    const links = { step: () => ({ seq: 1, tip: "" }), open() {}, jump() {}, tip: () => ({}) };
+    const text = '["\u200bhttps://a.example/x?q=1",\n"\u200b@tool:abc1234", "https://b.example/\u200bz"]';
+    for (const lineNumbers of [false, true])
+        drawn(h(CodeBlock, { text, lang: "json", links, visible: "json", lineNumbers }), (root) => {
+            const anchors = [...root.querySelectorAll("a.out-link")];
+            assert.deepEqual(anchors.map((a) => [a.getAttribute("href") ?? a.dataset.ptr, a.textContent]), [["https://a.example/x?q=1", "https://a.example/x?q=1"], ["abc1234", "@tool:abc1234"]]);
+            assert.deepEqual([...root.querySelectorAll(".ctl-mark")].map((m) => m.textContent), ["\\u200b", "\\u200b", "\\u200b"]);
+        });
+});
+
+test("visibleHtml marks the text between the tags and leaves every tag as it was", () => {
+    assert.equal(V.visibleHtml('<a data-raw="x\u202ey">x\u202ey</a>'), '<a data-raw="x\u202ey">x<span class="ctl-mark">⟨U+202E⟩</span>y</a>');
+});
+
 // --- the sentence of an approval ---
+
+test("a click on the sentence's link opens the exact address", () => {
+    const was = services.services(), opened = [];
+    services.installServices({ ...was, openLink: (u) => { opened.push(u); } });
+    try {
+        const url = "https://a.example/x\u200by";
+        drawn(h(ApprovalBody, { st: step({}, { tool: "fetch_url", renderIn: { type: "action", verb: "fetch", target: url } }), hash: "r1", goal: "" }), (root) =>
+            root.querySelector("a.action-link").dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true })));
+        assert.deepEqual(opened, [url]);
+    } finally { services.installServices(was); }
+});
 
 test("the approval sentence shows the class in every part of it, and its link keeps the exact address", () => {
     for (const c of CLASS) {
