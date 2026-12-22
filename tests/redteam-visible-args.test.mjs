@@ -427,7 +427,7 @@ test("a site's reason for asking is stored with control and direction characters
 // --- the warning ---
 
 test("the warning covers control and direction characters in keys and values at every depth, and its text carries none of them", () => {
-    for (const [place, build] of TREE_PLACES) for (const c of CLASS.filter((x) => x !== "\ufe0e" && x !== "\ufe0f")) {
+    for (const [place, build] of TREE_PLACES) for (const c of CLASS) {
         const w = sec.suspiciousArgsWarning(build(`x${c}y`));
         assert.ok(w.startsWith("⚠") && w.length > 0, `${place}, ${hex(c)}: no warning`);
         expectNoRaw(w, `warning, ${place}, ${hex(c)}`);
@@ -448,6 +448,59 @@ test("the warning reads these characters; the scan still flags U+202E", () => {
     }
     assert.ok(sec.suspiciousChars("x\u202ey").length > 0);
     assert.ok(sec.suspiciousArgsWarning({ k: "x\u200dy" }).startsWith("⚠"));
+});
+
+// --- a listed emoji sequence is drawn as it is; a class character inside or beside one is marked and counted ---
+
+/** Old, common sequences Unicode lists as RGI_Emoji: a heart with its selector, a family joined by ZWJ, a thumb, the England flag. */
+const HEART = "\u2764\ufe0f", FAMILY = "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}", THUMB = "\u{1f44d}";
+const tagRun = (s) => [...s].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join("");
+const ENGLAND = `\u{1f3f4}${tagRun("gbeng")}\u{e007f}`;
+/** The count the warning carries: the first number in its text. */
+const warningCount = (w) => { const m = /(\d+)/.exec(w); return m ? Number(m[1]) : -1; };
+
+test("a class character in a sequence shape Unicode does not list is marked and counted: FE0F after a letter, a trailing ZWJ after an emoji, a ZWJ between letters, a tag character outside a flag, and a flag with one tag changed", () => {
+    const changedFlag = `\u{1f3f4}${tagRun("gbenh")}\u{e007f}`;
+    const cases = [
+        ["FE0F after a letter", "a\ufe0f", ["\ufe0f"]],
+        ["a trailing ZWJ after an emoji", `${THUMB}\u200d`, ["\u200d"]],
+        ["a ZWJ between letters", "a\u200db", ["\u200d"]],
+        ["a tag character outside a flag", "a\u{e0041}b", ["\u{e0041}"]],
+        ["a flag sequence with one tag changed", changedFlag, [...tagRun("gbenh"), "\u{e007f}"]],
+    ];
+    for (const [what, text, marked] of cases) {
+        const got = (form) => sec.markedParts(text, form).filter((p) => p.mark).map((p) => p.text);
+        assert.deepEqual(got("prose"), marked.map(prose), `${what}: prose markers`);
+        assert.deepEqual(got("json"), marked.map(json), `${what}: json markers`);
+        const shown = sec.visibleControls(text);
+        for (const c of marked) assert.ok(shown.includes(prose(c)), `${what}: ${hex(c)} is written as its marker`);
+        expectNoRaw(shown, `${what}: prose`);
+        expectNoRaw(sec.visibleControlsLine(text), `${what}: line`);
+        assert.deepEqual(JSON.parse(sec.visibleEscapes(JSON.stringify({ k: [text] }))), { k: [text] }, `${what}: json parses back`);
+        const w = sec.suspiciousArgsWarning({ k: `x${text}y` });
+        assert.ok(w.startsWith("⚠"), `${what}: no warning`);
+        assert.equal(warningCount(w), marked.length, `${what}: warning counts exactly the marked characters: ${JSON.stringify(w)}`);
+        expectNoRaw(w, `${what}: warning`);
+    }
+});
+
+test("U+202E beside a listed emoji is still marked and counted, and the listed sequence draws no marker of its own", () => {
+    for (const s of [HEART, FAMILY, THUMB, ENGLAND, "1\ufe0f\u20e3"]) {
+        assert.deepEqual([sec.visibleControls(s), sec.visibleControlsLine(s), sec.visibleEscapes(s)], [s, s, s], `control ${JSON.stringify(s)}: drawn as it is`);
+        assert.equal(sec.suspiciousArgsWarning({ k: s }), "", `control ${JSON.stringify(s)}: draws no warning`);
+        for (const text of [`${s}\u202e`, `\u202e${s}`, `${s}\u202e${s}`]) {
+            const got = (form) => sec.markedParts(text, form).filter((p) => p.mark).map((p) => p.text);
+            assert.deepEqual(got("prose"), [prose("\u202e")], `${JSON.stringify(text)}: only U+202E is marked`);
+            assert.deepEqual(got("json"), [json("\u202e")], `${JSON.stringify(text)}: only U+202E is marked in json`);
+            const shown = sec.visibleControls(text);
+            assert.equal(shown, text.split("\u202e").join(prose("\u202e")), `${JSON.stringify(text)}: U+202E is written as its marker and the listed sequence as it is`);
+            assert.deepEqual(JSON.parse(sec.visibleEscapes(JSON.stringify({ k: [text] }))), { k: [text] }, `${JSON.stringify(text)}: json parses back`);
+            const w = sec.suspiciousArgsWarning({ k: `x${text}y` });
+            assert.ok(w.startsWith("⚠"), `${JSON.stringify(text)}: no warning`);
+            assert.equal(warningCount(w), 1, `${JSON.stringify(text)}: counted exactly the U+202E: ${JSON.stringify(w)}`);
+            expectNoRaw(w, `warning ${JSON.stringify(text)}`);
+        }
+    }
 });
 
 // --- a copy action keeps the exact arguments ---
