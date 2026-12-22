@@ -1229,7 +1229,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-overlay-notice { flex: none; padding: 6px 14px; font-size: .88em; color: var(--fg-dim); background: color-mix(in srgb, var(--panel) 80%, transparent); }
 .chat-overlay-body { flex: 0 1 auto; align-self: center; box-sizing: border-box; max-width: min(1100px, calc(100vw - 64px)); min-height: 0; overflow: auto; margin: 16px 32px 24px; padding: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; color: var(--fg); }
 .chat-preview-note { margin: 4px 2px; color: var(--fg-dim); overflow-wrap: anywhere; }
-.chat-preview-lines { margin: 0; white-space: pre; font-family: ui-monospace, monospace; }
+.chat-preview-lines { margin: 0; white-space: pre; font-family: var(--mono); }
 .chat-preview-rendered { overflow: auto; }
 .chat-preview-seg { background: var(--bg); }
 .chat-preview-seg .chat-seg-opt { display: inline-flex; align-items: center; padding: 6px 10px; }
@@ -2407,7 +2407,7 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 @media (pointer: coarse) { .astreak-head .tri { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .astreak-head .tri { transition: none; } }
 /* The tool's NAME in the same mono the step rows use, so a folded run reads as the rows it replaced. */
-.astreak-tool { font-family: var(--mono, ui-monospace, monospace); font-weight: 700; color: var(--fg); }
+.astreak-tool { font-family: var(--mono); font-weight: 700; color: var(--fg); }
 .astreak-n { color: var(--fg-faint); font-variant-numeric: tabular-nums; }
 /* SEVERAL TOOLS cannot name themselves in the mono slot, so the count leads and the names follow it. The count is
    the brighter of the two: "how much work is behind this row" is the question the row is answering. */
@@ -2415,7 +2415,7 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 /* THE HEAD STAYS ON ONE LINE: the tool list is what gives way (it truncates, and says the whole list on hover when it did), so the
    count, the failure count and the time never wrap beside a long list. */
 .astreak-head > :not(.astreak-tools) { flex: none; white-space: nowrap; }
-.astreak-tools { color: var(--fg-faint); font-family: var(--mono, ui-monospace, monospace); font-size: .88em;
+.astreak-tools { color: var(--fg-faint); font-family: var(--mono); font-size: .88em;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* STILL GROWING. In "group all" the newest call joins a row that is already closed, so without a word here the
    only sign of a run in progress is a number changing. Same breathing the live step rail uses, not a new one. */

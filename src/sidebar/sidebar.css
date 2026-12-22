@@ -3,6 +3,8 @@
 :root {
     color-scheme: dark;   /* themes native UI (scrollbars) to match the panel */
     --fs: 12px;   /* base content font-size; the settings panel overrides it inline for scaling */
+    /* THE code font stack, whole. Chromium does not resolve `ui-monospace`, so a shorter one ends at its own default. */
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
     --bg: #1e1f24; --panel: #27272a; --panel-2: #3f3f46; --panel-2-hover: #52525b;
     --user-bg: #141519;   /* your messages: SUNKEN below --bg so they stand out (Claude-Code inset look) */
     --border: #3f3f46; --fg: #e4e4e7; --fg-dim: #a1a1aa; --fg-faint: #71717a;
@@ -40,7 +42,7 @@
 * { box-sizing: border-box; }
 /* The panel's code face for every code element. The browser's own sheet gives code/pre/kbd/samp `monospace`, which
    is another face and beats what they would inherit. `:where` has no specificity, so any rule naming a font wins. */
-:where(code, pre, kbd, samp) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+:where(code, pre, kbd, samp) { font-family: var(--mono); }
 html, body { height: 100%; margin: 0; }
 /* Hard backstop: the sidebar page itself can never scroll horizontally, whatever
    a tool result throws at it (a wide child scrolls inside its own box instead). */
@@ -538,7 +540,7 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .rc-chip-warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 /* A note is prose ABOUT the block, not a fact in it — no border, and set apart. */
 .rc-tip-note { color: var(--fg-faint); font-size: 0.92em; }
-.rc-tip-event code { font-family: var(--mono, ui-monospace, monospace); font-size: 0.95em;
+.rc-tip-event code { font-family: var(--mono); font-size: 0.95em;
                      padding: 0 3px; background: var(--panel-2); border-radius: 3px; }
 /* Phases are separated by their rule; the name/duration pair is the line itself. */
 .rc-tip-event .rc-tip-name { font-weight: 600; }
@@ -1012,7 +1014,7 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
 .el-pill { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; margin-bottom: 6px; padding: 1px 6px 1px 8px;
   line-height: 1.5; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); font-size: 0.85em; cursor: default; }
 /* The pill's hover tip: the role and selector, then the first lines of what was captured. */
-.el-tip code { font-family: var(--mono, ui-monospace, monospace); font-size: 0.92em; }
+.el-tip code { font-family: var(--mono); font-size: 0.92em; }
 .el-tip-text { margin-top: 4px; color: var(--fg-dim); }
 .el-pill-ic { flex: 0 0 auto; font-size: 0.9em; }
 .el-pill-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-dim); }
@@ -1043,7 +1045,7 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
   border: 1px solid var(--border); border-radius: 999px; background: var(--panel); font-size: 0.85em; color: var(--fg-dim); }
 .tchip.on { border-color: var(--accent); }
 /* The value's registry name on its chip, cut with an ellipsis when long; never the value. */
-.tchip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono, ui-monospace, monospace); font-size: 0.95em; }
+.tchip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 0.95em; }
 /* The control on a chip, and on a file's chip with a count: text, so it needs no name of its own, and the panel's tip says what it does. */
 .tchip-as { flex: 0 0 auto; padding: 0 6px; border: none; border-radius: 999px; background: transparent; color: var(--fg-faint);
   font: inherit; font-size: 0.95em; cursor: pointer; white-space: nowrap; }
@@ -1549,7 +1551,7 @@ html[data-calm] .appr-note svg { color: inherit; }
 .stedits-head { font-weight: 600; color: var(--fg-dim); }
 .stedits-list { display: flex; flex-direction: column; gap: 8px; padding: 6px 0 2px; }
 .stedits-name { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
-.stedits-path { font-family: var(--mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+.stedits-path { font-family: var(--mono); overflow-wrap: anywhere; }
 .stedits-link { text-decoration: underline; cursor: pointer; color: var(--accent); }
 .stedits-note { color: var(--fg-faint); }
 .stedits-diff { margin: 4px 0 0; max-height: 24em; overflow: auto; }
@@ -1802,7 +1804,7 @@ details.io[open] > summary .io-preview { display: none; }
 .r-df-table .r-td-nan { color: var(--fg-faint); font-style: italic; }
 /* The index gutter: sticky on the left too, dimmed, monospace — like Jupyter's row numbers. */
 .r-df-table .r-df-idx { position: sticky; left: 0; background: var(--panel); color: var(--fg-faint);
-  text-align: right; font: 0.9em ui-monospace, monospace; border-right: 1px solid var(--border); z-index: 1; }
+  text-align: right; font: 0.9em var(--mono); border-right: 1px solid var(--border); z-index: 1; }
 .r-df-table thead .r-df-idx { z-index: 2; background: var(--panel-2); }
 .r-elements { display: flex; flex-direction: column; gap: 2px; }
 .r-el { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; border-radius: 4px; padding: 1px 4px; margin: 0 -4px; cursor: default; }
@@ -2489,7 +2491,7 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
    so a stripped secret is seen at a glance; a button where this surface can open Secrets. */
 .utext-mark { padding: 0 6px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 999px;
   background: color-mix(in srgb, var(--accent) 14%, var(--panel)); color: var(--fg);
-  font-family: var(--mono, ui-monospace, monospace); font-size: 0.85em; line-height: inherit; cursor: default; }
+  font-family: var(--mono); font-size: 0.85em; line-height: inherit; cursor: default; }
 .utext-mark-open { cursor: pointer; margin: 0; vertical-align: baseline; }
 .utext-mark-open:hover, .utext-mark-open:focus-visible { background: color-mix(in srgb, var(--accent) 26%, var(--panel)); }
 /* The line under a step's Out naming the secrets the scrub took out of what its script read (`StrippedInside`). */
@@ -3539,7 +3541,7 @@ html[data-focus] .action-verb { font-weight: 500; }
 .answer-rendered .tok-anno.tt { display: block; }
 /* A hallucinated / unresolvable token — visible, never silent. */
 .tok-unresolved { display: inline-block; padding: 0 5px; border: 1px dashed var(--err);
-    color: var(--err); border-radius: 3px; font-size: 0.85em; font-family: ui-monospace, monospace; cursor: help; }
+    color: var(--err); border-radius: 3px; font-size: 0.85em; font-family: var(--mono); cursor: help; }
 /* A traceback, rendered. The deepest USER frame is where it failed; the ones above are the call path, and
    an `<exec>` frame is the prelude's own call site — dimmed rather than dropped, because the raw view has to
    stay recoverable and quietly deleting a line of what the model received is what the raw-view rule forbids. */
@@ -3723,7 +3725,7 @@ code .expanded:hover { background: color-mix(in srgb, var(--cite) 12%, transpare
    line's normal inline flow and break the code's alignment; this keeps it plain inline text that happens to
    carry a tooltip. */
 .tt.tt-code { display: inline; }
-.tt-layer code { font-family: var(--mono, ui-monospace, monospace); font-size: 0.95em; }
+.tt-layer code { font-family: var(--mono); font-size: 0.95em; }
 
 /* A step outside the lineage hovered in the event lane. The lane dims its own bars the same way, so the two
    surfaces pick out the same work together rather than each highlighting on its own terms. */
@@ -3782,7 +3784,7 @@ html[data-lane-focus="answer"] .msg.asst { opacity: 1; }
     border: 1px solid var(--border); border-radius: 999px; }
 /* No ground of its own: in prose `.md code` paints an inline-code grey and padding, which made the same chip draw
    differently inline than in a step. */
-.tok-chip code { font-family: var(--mono, ui-monospace, monospace); font-size: 1em; color: var(--fg-dim); background: none; padding: 0; }
+.tok-chip code { font-family: var(--mono); font-size: 1em; color: var(--fg-dim); background: none; padding: 0; }
 /* A fixed-size glyph rather than a hover-only word: the chip is right-aligned, so anything that changes its
    width on hover slides the pointer text sideways under the cursor that just arrived at it. The copy and
    check icons share a box, so the confirmation does not move it either. */
@@ -3869,7 +3871,7 @@ html[data-lane-focus="answer"] .msg.asst { opacity: 1; }
 .rstate-member > .jt-row > :is(.jt-preview, .jt-val, .rstate-none),
 .rstate-member > .jt-node > .jt-row:first-child > :is(.jt-preview, .jt-val) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rstate-member.rstate-empty { opacity: 0.6; }
-.rstate-key { font-family: var(--mono, monospace); font-weight: 600; cursor: help; margin-right: 6px; flex-shrink: 0; }
+.rstate-key { font-family: var(--mono); font-weight: 600; cursor: help; margin-right: 6px; flex-shrink: 0; }
 /* The `inspector.` root of a member the model does not read: dimmed, so the part that is the model's path stands out. */
 .rstate-root { font-weight: 400; color: var(--fg-faint); }
 /* What sits at the end of a member's line: who sees it, whose word it is, and copy. */
@@ -3891,7 +3893,7 @@ html[data-lane-focus="answer"] .msg.asst { opacity: 1; }
 .rstate-tip-sect > .rc-tip-line > :last-child { text-align: right; }
 .rstate-tip-k { color: var(--fg-faint); white-space: nowrap; }
 /* The member's path, as code: monospace on a chip of its own, the way a path reads in prose. */
-.rstate-tip code { font-family: var(--mono, ui-monospace, monospace); font-size: 0.95em; overflow-wrap: anywhere;
+.rstate-tip code { font-family: var(--mono); font-size: 0.95em; overflow-wrap: anywhere;
     padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, var(--fg) 10%, transparent); }
 /* A watch's expression: the same weight as a member's name, since it is one. */
 .rstate-watch-key { font-weight: 600; }
@@ -4020,7 +4022,7 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
 
 /* The session a block belongs to, in the all-sessions view. Monospace because it is an id you might match
    against the header's hash, not a word. */
-.rc-chip-hash { font-family: var(--mono, ui-monospace, monospace); letter-spacing: .02em; }
+.rc-chip-hash { font-family: var(--mono); letter-spacing: .02em; }
 
 /* The curation filter. Full width, because what you type into it is a name that may be long. */
 .srv-find { margin: 6px 0 0; }
@@ -4038,7 +4040,7 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
     border: 1px solid var(--border); border-radius: 6px; background: var(--panel); font-size: .92em; }
 .embed-call.err { border-color: color-mix(in srgb, var(--err) 45%, transparent); }
 /* The arguments that left the machine, monospaced — the half a reader checks first. */
-.embed-in { color: var(--fg); font-family: var(--mono, ui-monospace, monospace); }
+.embed-in { color: var(--fg); font-family: var(--mono); }
 /* The direction mark between the call and its result. Faint: it is punctuation, not a reading. */
 .embed-arrow { color: var(--fg-faint); }
 /* What came back. Wraps anywhere, since a remote result has no line structure we control. */
@@ -4353,7 +4355,7 @@ pre.code.dlines > code.hljs { display: block; }
 .bench-env-list li { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; font-size: 0.88em; }
 .bench-env-pv { color: var(--fg-faint); font-variant-numeric: tabular-nums; margin-left: auto; }
 /** A kept variable's value on the bench's variables tab: one line, plain text, cut with an ellipsis where the row runs out; the type stays at the right edge. */
-.bench-env-val { font-family: var(--mono, monospace); min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, currentColor 75%, transparent); }
+.bench-env-val { font-family: var(--mono); min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, currentColor 75%, transparent); }
 .bench-env-val + .bench-env-pv { flex: none; }
 .bench-env-err { color: var(--err); font-size: 0.88em; }
 /* Said plainly rather than drawn as a control that does nothing — an affordance that silently no-ops is
@@ -4992,18 +4994,18 @@ html[data-calm] .task-say > .task-dev, html[data-focus] .task-say > .task-dev { 
 /* A package row's version, size and source: dim, kept on one line each. */
 .pkg-version, .pkg-size, .pkg-source { color: var(--fg-dim); white-space: nowrap; }
 /* A package row's wheel file name, monospaced and wrapped anywhere rather than cut. */
-.pkg-file { font-family: var(--mono, ui-monospace, monospace); font-size: .9em; overflow-wrap: anywhere; }
+.pkg-file { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
 /* The hash, never truncated: wraps rather than ellipsis, so every digit is on screen. */
-.pkg-sha { grid-column: 1 / -1; font-family: var(--mono, ui-monospace, monospace); font-size: .85em; color: var(--fg-dim); overflow-wrap: anywhere; }
+.pkg-sha { grid-column: 1 / -1; font-family: var(--mono); font-size: .85em; color: var(--fg-dim); overflow-wrap: anywhere; }
 /* The characters a field hid (a control, bidi or invisible one), listed beside it as `\u{XXXX}`. */
-.pkg-escaped { margin-left: 4px; padding: 0 3px; border-radius: 3px; font-family: var(--mono, ui-monospace, monospace); font-size: .85em;
+.pkg-escaped { margin-left: 4px; padding: 0 3px; border-radius: 3px; font-family: var(--mono); font-size: .85em;
     color: var(--warn); outline: 1px solid var(--warn); }
 /* The download total, and the packages the sandbox already has. */
 .pkg-total, .pkg-loaded { color: var(--fg-dim); }
 /* One already-loaded package's name, escaped like every other field of the card. */
 .pkg-loaded-name { color: inherit; }
 /* A refused card: why the package cannot be installed, and the reason's code under it. */
-.pkg-refused .pkg-reason { font-family: var(--mono, ui-monospace, monospace); font-size: .85em; color: var(--fg-dim); }
+.pkg-refused .pkg-reason { font-family: var(--mono); font-size: .85em; color: var(--fg-dim); }
 
 /* `.hc`: a trigger that opens a hover card (hover-card.tsx); `.hc-on` while it is open, which lights a JSON tree string
    in the theme's own colours (a wash of the text colour, so it reads in every theme). `.hc-card` is the card: fixed, so no
@@ -5031,16 +5033,16 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .setcard-val { display: grid; grid-template-columns: 3.5em 1fr; gap: 2px 8px; }
 .setcard-val-label { color: var(--fg-dim); }
 .setcard-val-lines { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.setcard-line { font-family: var(--mono, ui-monospace, monospace); font-size: .9em; overflow-wrap: anywhere; white-space: pre-wrap; }
+.setcard-line { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; white-space: pre-wrap; }
 .setcard-why-text { overflow-wrap: anywhere; }
 
 /* propose_files_rule's card (card/files-rule-card-view.tsx): the rule in full, every path listed, nothing scrolled away. */
 .frcard { display: flex; flex-direction: column; gap: 6px; font-size: .92em; line-height: 1.4; }
 .frcard-head { font-weight: 600; }
 .frcard-reason-text, .frcard-path { overflow-wrap: anywhere; }
-.frcard-rule { margin: 0; font-family: var(--mono, ui-monospace, monospace); font-size: .9em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.frcard-rule { margin: 0; font-family: var(--mono); font-size: .9em; white-space: pre-wrap; overflow-wrap: anywhere; }
 .frcard-line { color: var(--fg-dim); }
-.frcard-paths { margin: 0; padding-left: 1.2em; font-family: var(--mono, ui-monospace, monospace); font-size: .9em; }
+.frcard-paths { margin: 0; padding-left: 1.2em; font-family: var(--mono); font-size: .9em; }
 
 /* ----------------------------- the one menu look ------------------------------
    Here rather than in chat.css because the sidebar draws it too: the detail view's per-session menu holds the same
@@ -5096,7 +5098,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .sum-close { flex: none; width: 32px; height: 32px; margin: -6px -8px 0 0; }
 .sum-close svg { width: 20px; height: 20px; }
 /* `.sum-hash`: the session's id under its title on the summary page, dim and monospace, with its copy button beside it. */
-.sum-hash { display: flex; align-items: center; gap: 4px; color: var(--fg-faint); font-family: var(--mono, ui-monospace, monospace); font-size: .85em; }
+.sum-hash { display: flex; align-items: center; gap: 4px; color: var(--fg-faint); font-family: var(--mono); font-size: .85em; }
 .sum-hash .icon-btn { font-family: inherit; }
 /* `.sum-go`: a summary line's value that is also a way to it (the Tab line, which brings that tab to the front): the
    value's own text, underlined on hover, not a button's look. */
@@ -5160,7 +5162,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-row { display: flex; align-items: center; gap: 10px; padding: 7px 4px; border-bottom: 1px solid var(--border); min-width: 0; }
 .task-row:last-child { border-bottom: none; }
 /* The tool a background task runs (ml.sh, python_exec, exec, fetch), its lifetime in the tip. */
-.task-tool { flex: 0 0 auto; font-family: var(--mono, ui-monospace, monospace); font-size: .9em; color: var(--fg-dim); }
+.task-tool { flex: 0 0 auto; font-family: var(--mono); font-size: .9em; color: var(--fg-dim); }
 /* A background task's one-line summary, model-written, cut to one line with the whole in its tip. */
 .task-sum { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A background task's status word, start time, elapsed time and owning run. */
@@ -5188,7 +5190,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 /* The "Output" heading of a task's detail. */
 .task-detail-h { margin: 2px 0 0; font-size: .85em; font-weight: 600; color: var(--fg-dim); }
 /* A task's output as typed: preformatted monospace in a scrollable box with a height cap. */
-.task-out { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; background: var(--panel-2); border-radius: 6px; font-family: var(--mono, ui-monospace, monospace); font-size: .85em; white-space: pre; }
+.task-out { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; background: var(--panel-2); border-radius: 6px; font-family: var(--mono); font-size: .85em; white-space: pre; }
 /* The output box when it holds a sentence (reading, absent, could not read) instead of the task's text: wraps, dimmed. */
 .task-out-note { white-space: normal; font-family: inherit; color: var(--fg-dim); max-height: none; }
 /* The tasks pill in the composer's tools row: the shared pill's look, restated so a surface without chat.css still draws it. */
