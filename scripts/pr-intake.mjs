@@ -514,6 +514,7 @@ export function prDiffArgs(baseRef, headRef, dir) {
 export const DESTINATIONS = ["reviewer", "flaky-ci", "desk", "coordinator", "lane"];
 
 const CONFLICT_NOTE = "a code conflict edit is read by the reviewer who named the PR";
+const FIRST_REVIEW_NOTE = "first review: see the `review` line below";
 
 /**
  * THE ROUTING TABLE: which session each flag of the report goes to, by the check's name (the pr-intake skill's "Who a head
@@ -522,7 +523,7 @@ const CONFLICT_NOTE = "a code conflict edit is read by the reviewer who named th
  */
 export const FLAG_DESTINATIONS = {
     // no verdict at all: a first review; a change asked at the head: the lane repairs; a verdict at an older head: a re-review.
-    "verdict": (c) => c.atHead === undefined ? { to: "reviewer", note: "first review: see the `review` line below" }
+    "verdict": (c) => c.atHead === undefined ? { to: "reviewer", note: FIRST_REVIEW_NOTE }
         : c.state === "change asked" && c.atHead ? { to: "lane", note: "repair, then back to the reviewer who asked" }
         : { to: "reviewer", note: "re-review by the reviewer who asked; a clean merge of main needs none" },
     "CI": { to: "flaky-ci" },
@@ -561,6 +562,9 @@ export function withDestinations(checks) {
 /** A file whose change the coordinator reads, not a reviewer, when a PR holds nothing else: docs, specs, notebooks. */
 const forCoordinator = (f) => f.startsWith("docs/") || f.endsWith(".md") || f.startsWith("notebooks/");
 
+/** The flags a head may carry and still go to a first reviewer; any other one is cleared first. */
+const OPEN_AT_FIRST_REVIEW = new Set(["verdict", "posts after the naming", "CI", "hand-merge files"]);
+
 /**
  * Who to ask for a FIRST review, or null when the head needs none (it has a verdict, so a re-review goes to the reviewer
  * who asked). `note` is set when nobody is named; else `pick` and `message`, the whole message to send.
@@ -572,13 +576,16 @@ const forCoordinator = (f) => f.startsWith("docs/") || f.endsWith(".md") || f.st
 export function firstReview(r, { repo, files, load = () => pickReviewer() }) {
     const v = r.checks.find((c) => c.name === "verdict");
     if (!v || v.level !== "flag" || v.atHead !== undefined) return null;
+    const held = r.checks.filter((c) => c.level === "flag" && !OPEN_AT_FIRST_REVIEW.has(c.name)).map((c) => c.name);
+    if (held.length) return { note: `not yet, clear first: ${held.join(", ")}` };
     if (repo !== DEFAULT_REPO) return { note: "no pick for another repository: the coordinator names the reviewer" };
     if (files.length && files.every(forCoordinator)) return { note: "no pick for a docs, spec or notebook PR: it goes to the coordinator" };
     const found = load();
     if (found.ask) return { note: `ask the desk for a reviewer (${found.ask})` };
     const message = [
         `Can you take the first review of #${r.pr} now? Answer yes or no.`,
-        renderReport(r.checks, r.armLine),
+        // the pasted copy has no `review` line under it to point at
+        renderReport(r.checks, r.armLine).replace(FIRST_REVIEW_NOTE, "first review"),
         "End every turn with: REVIEW-QUEUE: active #n; waiting #n",
     ].join("\n");
     return { pick: found.pick, stale: found.stale, message };

@@ -80,6 +80,43 @@ test("an unread peer message counts as one active and marks the line stale", () 
     assert.match(m.renderLoad(r), /STALE: 1 message\(s\) after it\npick: reviews-1 \(ask first, its line is stale\)$/);
 });
 
+test("a peer message that arrived during a turn, under `attachment.origin`, is unread too", () => {
+    const queued = { type: "attachment", timestamp: at(5), attachment: { type: "queued_command", origin: { kind: "peer" } } };
+    const r = m.pickReviewer(fixture([["s1", 1, [queue("none", "none", 10), queued]]], [["s1", 1]]));
+    assert.deepEqual([row(r, "reviews-1").unread, r.stale], [1, true]);
+});
+
+test("unread messages add to the load in the ranking", () => {
+    const r = m.pickReviewer(fixture([
+        ["s1", 1, [queue("none", "none", 10), peer(5), peer(4), peer(3)]],
+        ["s2", 2, [queue("#1", "none", 10), peer(5)]],
+    ], [["s1", 1], ["s2", 2]]));
+    assert.equal(r.pick, "reviews-2");
+});
+
+test("of two sessions of one name the newest line wins, whichever file is read first", () => {
+    for (const [first, second] of [[30, 5], [5, 30]]) {
+        const r = m.pickReviewer(fixture([
+            ["a", 1, [queue(`#${first}`, "none", first)]],
+            ["b", 1, [queue(`#${second}`, "none", second)]],
+        ], [["a", 1]]));
+        assert.deepEqual(row(r, "reviews-1").active, ["#5"]);
+    }
+});
+
+test("text before a tool call is not a finished reply and leaves the line fresh", () => {
+    const midTurn = say("The REVIEW-QUEUE line comes after this run.", 5);
+    midTurn.message.stop_reason = "tool_use";
+    const r = m.pickReviewer(fixture([["s1", 1, [queue("none", "none", 10), midTurn]]], [["s1", 1]]));
+    assert.deepEqual([row(r, "reviews-1").missed, r.stale], [0, false]);
+});
+
+test("a subagent's records are not the reviewer's", () => {
+    const sub = { isSidechain: true };
+    const r = m.pickReviewer(fixture([["s1", 1, [queue("none", "none", 10), say("REVIEW-QUEUE: active #9; waiting none", 3, sub), say("Done.", 2, sub)]]], [["s1", 1]]));
+    assert.deepEqual([row(r, "reviews-1").active, row(r, "reviews-1").stale], [[], false]);
+});
+
 test("a finished reply without a line marks the line stale, and a fresh line ranks before a stale one", () => {
     const r = m.pickReviewer(fixture([
         ["s1", 1, [queue("none", "none", 10), say("Looked at it.", 5)]],
