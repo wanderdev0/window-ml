@@ -58,7 +58,8 @@ let offersShut = false;   // state: plumbing
  * @returns what the page's `ml.offerTools` resolves with, or the check's sentence
  */
 function holdOffer(tools: unknown): { result: { offered: number } } | { error: string } {
-    const why = offerToolsError(tools);
+    // A frame inside a page has no `ml.offerTools` and the worker never reads it; a request it posts by hand holds nothing.
+    const why = window.top !== window ? "only a tab's top document can offer tools" : offerToolsError(tools);
     if (why) { offeredTools = []; offerId = ""; return { error: why }; }
     offeredTools = (tools as Record<string, unknown>[]).map((t) => Object.fromEntries(OFFER_HELD.filter((k) => t[k] !== undefined).map((k) => [k, t[k]])));
     offerId = offeredTools.length ? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}` : "";

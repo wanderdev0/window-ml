@@ -173,7 +173,10 @@ export async function pageToolCall(ctx: DynamicCallCtx, name: string, args: Reco
             // The document moved under the send: say what became of the place first, then that its offer is gone.
             const at = await samePlace(runId, host, name, held.origin);
             if (undelivered === undefined || at !== documentId) throw drop(runId, name, held.origin, "offer");
-        } else await coveredSince(runId, host);
+        } else {
+            await coveredSince(runId, host);
+            await dropIfMoved(runId, host, name, held.origin, documentId);
+        }
     } catch (e) {
         await ended({ error: (e as Error)?.message || String(e) });
         throw e;
@@ -189,6 +192,18 @@ export async function pageToolCall(ctx: DynamicCallCtx, name: string, args: Reco
     await ended({ chars: text.length });
     ctx.charge(text.length);
     return text;
+}
+
+/**
+ * Drop the run's page tools when the tab holds another document than the one that just answered, so the next call is
+ * refused with nothing asked. The answer itself stands: it is the offering document's own.
+ */
+async function dropIfMoved(runId: string, host: PageToolHost, name: string, origin: string, documentId: string): Promise<void> {
+    const frame = await topFrame(host.tabId());
+    if (frame?.documentId === documentId || !pageToolsOf(runId)) return;
+    let now: string | undefined;
+    try { now = frame?.url ? new URL(frame.url).origin : undefined; } catch { /* no origin */ }
+    drop(runId, name, origin, now !== undefined && now !== origin ? "origin" : "offer");
 }
 
 /** Refuse an answer that arrived from a tab the person has covered since the send. */

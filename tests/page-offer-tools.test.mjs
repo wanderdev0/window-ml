@@ -12,6 +12,8 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground, loadPageWorld } = require("./helpers");
+/** What a browser sets in a tab's top document: only that document may offer. */
+const TOP = "window.top = window; window.self = window;";
 const { offerToolsError, RUN_PAYLOAD_LIMITS: L } = await import("../src/sw/run-payload-check.ts");
 const { MAX_DETAIL_STRING } = await import("../src/log/housekeeping.ts");
 
@@ -91,7 +93,7 @@ test("a __proto__ key under arrays nested to the depth bound gives a check text 
 
 /** The page world with its gate open, `ml.offerTools` called from the page. */
 async function offered(tools) {
-    const w = loadPageWorld({ onRuntimeMessage: () => ({ data: null }) });
+    const w = loadPageWorld({ onRuntimeMessage: () => ({ data: null }), beforeInjected: TOP });
     await flush();
     const answer = await w.ml.offerTools(tools);
     const read = await w.fireRuntimeMessage({ type: "PAGE_TOOLS_READ" });
@@ -135,7 +137,7 @@ test("control: a post nested 50,000 levels deep never leaves the page: its own s
 });
 
 test("a direct OFFER_TOOLS_REQUEST of every refused shape is refused with a check text, clears what was held, and the next offer is still answered", T, async () => {
-    const w = loadPageWorld({ onRuntimeMessage: () => ({ data: null }) });
+    const w = loadPageWorld({ onRuntimeMessage: () => ({ data: null }), beforeInjected: TOP });
     await flush();
     const answers = [];
     w.fromContent((e) => { if (e?.data?.type === "OFFER_TOOLS_RESPONSE") answers.push(e.data); });
@@ -156,7 +158,7 @@ test("a direct OFFER_TOOLS_REQUEST of every refused shape is refused with a chec
 });
 
 test("once the worker hides the page, what it held is dropped and a later offer, by ml.offerTools or posted directly, is not answered", T, async () => {
-    const w = loadPageWorld({ onRuntimeMessage: () => ({ data: null }) });
+    const w = loadPageWorld({ onRuntimeMessage: () => ({ data: null }), beforeInjected: TOP });
     await flush();
     const answers = [];
     w.fromContent((e) => { if (e?.data?.type === "OFFER_TOOLS_RESPONSE") answers.push(e.data); });
