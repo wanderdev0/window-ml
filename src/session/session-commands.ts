@@ -31,6 +31,7 @@ import { inMount, isFilePath } from "./mount-path";
 import { thumbRefusal, THUMB_SENTENCE, type FilesThumbAnswer } from "./files-thumb-serve";
 import { isPreviewMax, previewRefusal, type FilesPreviewAnswer } from "./files-preview-serve";
 import { PREVIEW_SENTENCE } from "./files-preview";
+import { MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer } from "./files-manage";
 import { handedOn } from "./send-dedupe";
 import { PAGE_KEY_PREFIX } from "./page-session-key";
 import { FILE_PREVIEW_MAX } from "./session-host";
@@ -173,6 +174,10 @@ export interface CommandDeps {
      *  in the offscreen document through the model's reader (files-preview-serve.ts); the preview, or the command's own
      *  failure with its fixed sentence */
     previewFile?(hash: string, path: string, max: number): Promise<FilesPreviewAnswer>;
+    /** delete one file or folder under a session's `agent/` in one transaction, for the person (files-manage.ts) */
+    deleteFile?(hash: string, path: string): Promise<ManageAnswer<FilesDeleted>>;
+    /** rename or move one file or folder under a session's `agent/`, never onto an existing one, for the person */
+    renameFile?(hash: string, from: string, to: string): Promise<ManageAnswer<Record<string, never>>>;
     /** name a session (a capped, non-empty title), or with null return it to a generated title */
     renameSession(hash: string, title: string | null): void;
     /** every event this runtime still holds for a session, oldest first; empty when it holds none */
@@ -1075,6 +1080,10 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const refused = previewRefusal(r.fail, r.message);
             return fail(refused.fail, refused.message);
         },
+
+        // Declared, not built: both refuse everyone until their handlers land.
+        "files.delete": async () => fail("unsupported", MANAGE_SENTENCE.noRuntime),
+        "files.rename": async () => fail("unsupported", MANAGE_SENTENCE.noRuntime),
 
         "tab.focus": async (c) => {
             const bad = ownRuntime(c);

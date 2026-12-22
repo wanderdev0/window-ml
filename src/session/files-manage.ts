@@ -1,0 +1,25 @@
+// files-manage.ts — the fixed sentences and answer shapes of the person's file commands, `files.delete` and `files.rename` (docs/spec/FILE_MANAGE.md).
+
+/** Every refusal `files.delete` and `files.rename` may carry: fixed text, never a path, a name or a reader's own words. */
+export const MANAGE_SENTENCE = {
+    hub: "This runtime manages files only from this browser.",
+    noRuntime: "this runtime changes no files",
+    path: "path is a file or folder under /files/agent/, written without a leading slash",
+    missing: "no such file or folder",
+    /** the no-replace refusal: a file, an empty folder or a folder with files is already at the new path */
+    taken: "something is already at the new path",
+    noFolder: "no such folder in this session's files",
+    inside: "a folder cannot be moved into itself",
+    hidden: "Show this file before you rename it: the rule that hides it would not follow the new name.",
+    reserved: "That name is reserved.",
+    shared: "That name could be read as another file's.",
+    changed: "the files changed while this ran; nothing was changed by it",
+    unavailable: "The session's files could not be changed.",
+} as const;
+
+/** A failure kind the two commands answer with. */
+export type ManageFail = "invalid" | "not-found" | "conflict" | "forbidden" | "unsupported" | "unavailable";
+/** What a delete removed: files and folders, the named one included, and how many of the files were hidden. */
+export interface FilesDeleted { files: number; folders: number; hidden: number }
+/** An answer: what the command did, or its failure kind with its fixed sentence. */
+export type ManageAnswer<T> = { ok: T } | { fail: ManageFail; message: string };
