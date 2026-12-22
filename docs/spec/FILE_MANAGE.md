@@ -1,6 +1,7 @@
 # Spec: the person's file actions in the files panel
 
-**Status: proposed, not built (2026-12-20).** Nothing here is built, and no code starts until Shane says build. This is
+**Status: being built, on Shane's word (2026-12-22), in slices.** Built: `files.delete` and `files.rename` under `agent/`,
+with the live run's line; nothing in the panel sends either yet. Proposed: the rest, `files.read` included. This is
 the slice that [`FILE_ATTACHMENTS.md`](FILE_ATTACHMENTS.md) names in "The person deletes or moves a file" and "The files
 panel and a storage page": delete, rename, move and download from the files panel, on the `/files/` shelf. The panel
 itself, its listing (`files.list`) and its one menu item today (Hide or Show, `policy.files`) are that spec's, as built.
@@ -73,7 +74,9 @@ Three session-contract commands (`SESSION_CONTRACT.md`, "Commands"), answered by
   for a handle folder (FILE_ATTACHMENTS.md, panel rule 9), so the person never meets the handle to delete a file.
 - `files.rename { session, from, to }`: rename and move are one command, since a move is a rename to another folder.
   Both paths under `agent/`; `to` must not exist (no overwrite, no merge of folders); the folder `to` lands in must
-  exist. One `rename` op, so no bytes are copied, whatever the file's size.
+  exist. One `rename` op, so no bytes are copied, whatever the file's size. The op carries `noReplace`, asked inside the
+  store's transaction, so a file or folder that appears at `to` a moment before the commit still refuses it. The option is
+  off for every other caller: `ml.fs` and Python replace a file or an empty folder, as before.
 - `files.read { session, path, offset, length }`: a range of a file's bytes for Download, at most 512 KiB a call (the
   shelf's chunk size), base64 in the answer. The page reads the file range by range and writes each to the save target
   (`showSaveFilePicker`'s stream where the platform has it; else it assembles one Blob, which holds the file once in the
@@ -105,8 +108,9 @@ nothing by itself, except a rename: a hide rule matches stored paths and does no
 hidden file would come out shown. Hence:
 
 - Delete of a hidden file, or of a folder holding one, is allowed. The confirm says how many hidden files it removes.
-  The handler passes the store a predicate that answers "not hidden" for the `unlink` and `rmdir` ops of this one
-  commit only; every other commit keeps the reader's predicate.
+  This one commit carries `removeHidden`, which lets its `unlink` and `rmdir` ops take a hidden node; any other op in it is
+  still asked of the reader's predicate, and no other commit carries the option. The predicate itself stays the reader's,
+  so a hidden file's bytes are not kept as an open cell's "before" copy either.
 - Rename or move of a hidden file, of a folder holding one, or onto a hidden path, is refused at the call and again at
   the commit (EACCES), as `ml.fs.rename` is: "Show this file before you rename it: the rule that hides it would not
   follow the new name."
@@ -299,8 +303,15 @@ Every string a person reads, as literals for the coordinator (`<name>`, `<n>` an
 
 The model-facing inbox lines, for the coordinator's prompt review:
 
-- `The person deleted <path>.` and, for a folder, `The person deleted the folder <path> and everything in it.`
-- `The person renamed <from> to <to>.`
+- `[files: the person deleted <path>.]` and, for a folder, `[files: the person deleted the folder <path> and everything in it.]`
+- `[files: the person renamed <from> to <to>.]` (a move too)
+- Several changes before the run's next step are one line, in the order they happened: `[files: the person made <n> changes:
+  deleted <path>; deleted the folder <path> and everything in it; renamed <from> to <to>; and <m> more.]`. At most 10 are
+  named (`PERSON_CHANGES_NAMED_MAX`), `<n>` is the true count, and the last part is absent when all are named.
+
+A path is written as `/files/…` by the names the run's own listing shows, a hidden file's included, quoted by `quotedPath`
+at 120 characters at most; the whole line is at most 2,700 characters (`PERSON_CHANGES_LINE_MAX`). It gives no reason and
+does not say what was hidden.
 
 ## Red-team properties
 

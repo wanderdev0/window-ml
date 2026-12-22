@@ -483,7 +483,8 @@ export class RangedReader {
                 const seen = await reader.deps.hiddenAt!(s).catch(() => () => true);
                 live("rm");
                 if (session !== s) throw fsError("EBADF", "rm", undefined, "no session");
-                await agent.commit(s, ops, { hidden: (q) => seen(`agent/${q}`), removeHidden: true });
+                const storeHidden = (p: string): boolean => seen(`agent/${p}`);
+                await agent.commit(s, ops, { hidden: storeHidden, removeHidden: true });
                 return gone;
             };
             const raced = (e: unknown) => e instanceof AgentFilesError;

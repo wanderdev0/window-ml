@@ -31,7 +31,7 @@ import { inMount, isFilePath } from "./mount-path";
 import { thumbRefusal, THUMB_SENTENCE, type FilesThumbAnswer } from "./files-thumb-serve";
 import { isPreviewMax, previewRefusal, type FilesPreviewAnswer } from "./files-preview-serve";
 import { PREVIEW_SENTENCE } from "./files-preview";
-import { MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer } from "./files-manage";
+import { isAgentPath, MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer } from "./files-manage";
 import { handedOn } from "./send-dedupe";
 import { PAGE_KEY_PREFIX } from "./page-session-key";
 import { FILE_PREVIEW_MAX } from "./session-host";
@@ -1081,9 +1081,28 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             return fail(refused.fail, refused.message);
         },
 
-        // Declared, not built: both refuse everyone until their handlers land.
-        "files.delete": async () => fail("unsupported", MANAGE_SENTENCE.noRuntime),
-        "files.rename": async () => fail("unsupported", MANAGE_SENTENCE.noRuntime),
+        // The person's own delete and rename (FILE_MANAGE.md, "Who may send them"): this browser's pages only, refused to a
+        // hub sender at any scope before anything is looked up. PRIVACY MODE covers neither: no run and no tab is in them.
+        "files.delete": async (c, from) => {
+            if (from.via !== "this browser") return fail("unsupported", MANAGE_SENTENCE.hub);
+            const s = session(c);
+            if (s.error) return s.error;
+            if (!deps.deleteFile) return fail("unsupported", MANAGE_SENTENCE.noRuntime);
+            if (!isAgentPath(c.path)) return fail("invalid", MANAGE_SENTENCE.path);
+            const r = await deps.deleteFile(s.id.hash, c.path).catch(() => null);
+            if (!r) return fail("unavailable", MANAGE_SENTENCE.unavailable);
+            return "ok" in r ? ok(r.ok) : fail(r.fail, r.message);
+        },
+        "files.rename": async (c, from) => {
+            if (from.via !== "this browser") return fail("unsupported", MANAGE_SENTENCE.hub);
+            const s = session(c);
+            if (s.error) return s.error;
+            if (!deps.renameFile) return fail("unsupported", MANAGE_SENTENCE.noRuntime);
+            if (!isAgentPath(c.from) || !isAgentPath(c.to)) return fail("invalid", MANAGE_SENTENCE.path);
+            const r = await deps.renameFile(s.id.hash, c.from, c.to).catch(() => null);
+            if (!r) return fail("unavailable", MANAGE_SENTENCE.unavailable);
+            return "ok" in r ? ok(r.ok) : fail(r.fail, r.message);
+        },
 
         "tab.focus": async (c) => {
             const bad = ownRuntime(c);

@@ -1,5 +1,7 @@
 // files-manage.ts — the fixed sentences and answer shapes of the person's file commands, `files.delete` and `files.rename` (docs/spec/FILE_MANAGE.md).
 
+import { isFilePath } from "./mount-path";
+
 /** Every refusal `files.delete` and `files.rename` may carry: fixed text, never a path, a name or a reader's own words. */
 export const MANAGE_SENTENCE = {
     hub: "This runtime manages files only from this browser.",
@@ -23,3 +25,8 @@ export type ManageFail = "invalid" | "not-found" | "conflict" | "forbidden" | "u
 export interface FilesDeleted { files: number; folders: number; hidden: number }
 /** An answer: what the command did, or its failure kind with its fixed sentence. */
 export type ManageAnswer<T> = { ok: T } | { fail: ManageFail; message: string };
+
+/** Is `p` a path the person may change: a file or folder under `agent/`, never `agent/` itself. */
+export function isAgentPath(p: unknown): p is string {
+    return isFilePath(p) && p.startsWith("agent/");
+}

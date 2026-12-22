@@ -6,8 +6,7 @@
 // refusal is one of MANAGE_SENTENCE's fixed sentences: a reader's own message carries the path, so none is passed on.
 // A write is not timed out: an answer given before it landed would be wrong about the files.
 
-import { MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer, type ManageFail } from "./files-manage";
-import { isFilePath } from "./mount-path";
+import { isAgentPath, MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer, type ManageFail } from "./files-manage";
 import type { FsError } from "../python/files-reader";
 import type { PersonChannel } from "./ranged-reader";
 
@@ -28,11 +27,6 @@ export type PersonChange =
 /** An answer with the change it made, for the worker; only the answer part goes on to the page. `told` is absent when the
  *  change landed and its shown names could not be had: it is then told to nobody, never by a stored name. */
 export type ManageServed<T> = { ok: T; told?: PersonChange } | Extract<ManageAnswer<T>, { fail: unknown }>;
-
-/** Is `p` a path the person may change: a file or folder under `agent/`, never `agent/` itself. */
-export function isAgentPath(p: unknown): p is string {
-    return isFilePath(p) && p.startsWith("agent/");
-}
 
 const refuse = (fail: ManageFail, message: string) => ({ fail, message });
 
