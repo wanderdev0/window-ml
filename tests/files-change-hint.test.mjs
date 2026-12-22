@@ -367,9 +367,11 @@ test("the built worker: a cell's ml.sh.run sends the page that listed the root o
         before = hints();
         const listed = await cmd({ type: "files.list", session, path: "", mount });
         assert.equal(listed.ok, true, JSON.stringify(listed));
+        // Set before the wait: with no hint sent, the run ends before `until` times out, and `heard` stays undefined.
+        want = [{ type: "files-changed", session }];
         r = await wireCall(bg, wire, "sh.run", [["ls"]]);
         await until(() => hints().length);
-        heard = hints(); want = [{ type: "files-changed", session }];
+        heard = hints();
     } catch (e) { failed = e; } }, { calls: [{ name: "python_exec", args: { code: "await ml.sh.run(['ls'])" } }], configExtra: { shellEnabled: true, shellRoots: sync.shellRoots }, onNative: (n, e) => native(n, e) });
     assert.ifError(failed);
     assert.equal(r?.value?.ok, true, JSON.stringify(r));
