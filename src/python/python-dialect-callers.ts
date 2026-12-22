@@ -12,7 +12,7 @@ export const DIALECT_CALLERS: [string, number | null, string | null][] = [
 
 /** The builtins a cell may hand to a caller, each with why it is safe there: matched by identity, and none calls an
  *  argument or a method a cell could supply (a cell makes no class). A builtin that itself calls an argument (map, sorted)
- *  is never here, nor one whose own call carries a check (range), since a call made from C skips that check. */
+ *  is never here, nor one whose own call carries a check (range). */
 export const DIALECT_CALLABLE_ARGS: Record<string, string> = {
     abs: "a new number", bool: "a truth value", chr: "a new one-character string", float: "a new number",
     frozenset: "a new set of the items", int: "a new number", len: "a count", list: "a new list of the items",

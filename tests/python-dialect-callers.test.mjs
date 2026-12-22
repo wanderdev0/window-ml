@@ -1,7 +1,6 @@
 // python-dialect-callers.test.mjs — a builtin that calls its argument takes only the cell's own functions and a fixed list; a refused builtin asks at the name.
 //
-// The gate judges the calls a cell's own code makes. A call made from C (map over its argument, sorted's key) is not one of
-// them, so what a cell may hand to such a caller is judged when the caller is called (src/python/python-dialect-callers.ts).
+// What a cell may hand to a caller is judged when the caller is called (src/python/python-dialect-callers.ts).
 // Every row runs on a fresh kernel's namespace, cold and again warm, and asserts that nothing happened before the cell
 // asked. Self-SKIPS without the fork core in dist/pyodide, as python-dialect-inside.test.mjs does.
 import { test, before } from "node:test";
