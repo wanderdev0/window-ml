@@ -45,7 +45,7 @@ import { INTERACTIVE_SEL, roleOf, accessibleName, placeholderText, ariaState, ha
 import { pageContext, agentState } from "../util";
 import { resolveOutputCap, outputCapPrecheck, OUTPUT_CAP } from "../contract/contract-pointers";
 import { UI_OUT_CAP } from "../contract/contract-chat";
-import { clipHeadTail, panelHead, boundedLines, ceilingNote, pageWorldResult, CONSOLE_FORWARDS } from "../agent/output-clip";
+import { clipHeadTail, panelHead, boundedLines, ceilingNote, clampedNote, pageWorldResult, CONSOLE_FORWARDS } from "../agent/output-clip";
 import { answerCall, type AnswerArgs, type AnswerSelection } from "../pointers/answer-set";
 
 import { apiDocsTool, pageDocsSource } from "./api-docs-tool";
@@ -655,7 +655,7 @@ export const makeDomTools = (defineTool: (tool?: Partial<MlTool>) => MlTool, ver
                 // A call past the ceiling says so AFTER the clip, where the model reads it, and in the panel's last line.
                 const overNote = capture.dropped ? ceilingNote(capture.dropped) : "";
                 const logged = logs.length ? `console:\n${clipOut(logs.join("\n"), cap)}${overNote ? `\n${overNote}` : ""}` : "";
-                const clampNote = clamped ? `\n\n(output limit clamped to ${cap} chars — the hard ceiling.)` : "";
+                const clampNote = clamped ? `\n\n${clampedNote(cap)}` : "";
                 const withLogs = (value: string) => (logged ? `${logged}\n\nvalue: ${value}` : value) + clampNote;
                 // The whole result of code that ran in the page's world carries the heading (output-clip.ts): the value went
                 // through the page's own JSON.stringify and an error's text is whatever the page threw.

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { execFileSync } from "node:child_process";
-import { runOn } from "./isolated-harness.mjs";
+import { returnedValue, runOn } from "./isolated-harness.mjs";
 import { fakeNativeHost } from "./fake-native-host.mjs";
 
 globalThis.chrome = {
@@ -255,7 +255,8 @@ const row = (id, consumer, effect, source) => ({ id, scope: "global", consumer, 
 const ALLOW_SH = row("pol-allow-sh", "sh", "allow", "(c) => true");
 const HIDE_SECRET = row("pol-hide-secret", "files", "hide", "/w/proj/secret.txt");
 const runs = (argv) => () => `(async () => { try { return JSON.stringify(await ml.sh.run(${JSON.stringify(argv)})); } catch (e) { return JSON.stringify({ threw: e.message, code: e.code }); } })()`;
-const valueOf = (result) => { const m = /^value: (.*)$/m.exec(result) ?? /^(\{.*\})$/m.exec(result); assert.ok(m, `no value in: ${result}`); return JSON.parse(m[1]); };
+/** The returned value: the step's panel copy (the model's is cut at exec's cap), else the result the model read. */
+const valueOf = (result) => { const whole = returnedValue(result); if (whole !== undefined) return JSON.parse(whole); const m = /^value: (.*)$/m.exec(result) ?? /^(\{.*\})$/m.exec(result); assert.ok(m, `no value in: ${result}`); return JSON.parse(m[1]); };
 
 /** A fake host that takes the list and answers `paths[].hiddenBy` from it, as the real one does (last match decides). */
 function hidingHost() {

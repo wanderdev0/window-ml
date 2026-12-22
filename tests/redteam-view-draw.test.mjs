@@ -714,33 +714,59 @@ test("5.1 12000 bound: compile_view refuses an output past UI_OUT_CAP with viewT
     assert.ok(!String(text.r.results[0]).includes("longer than a view draws"), "kind is named first");
 });
 
-test("5.2 ml.view.compile is unbounded at this head (holding only until slice 3 replaces the bound): a real run compiles over UI_OUT_CAP and mints its view", HT, async () => {
+test("5.2 the 12000 bound holds on ml.view.compile too: heldValues is bounded with or without the tool-alias flag, a value over UI_OUT_CAP answers viewTooLong with no view recorded, and a value at or under the cap compiles", HT, async () => {
     const store = new TokenStore();
     store.note({ id: OUT, tool: "fetch_url", kind: "json", t: 0, step: 1, out: pad(UI_OUT_CAP + 1) });
     const held3 = heldValues(store, async () => "", NO_FORMS);
-    assert.equal(held3.bounded, undefined);
+    assert.equal(held3.bounded, true, "heldValues is bounded without the tool-alias flag");
+    assert.equal(held3.latestOf, undefined, "the 4th arg alone adds the tool-name alias");
     const r = await viewCallFor({ runHash: RUN, seq: 4 }, held3)(TPL_TEXT, `@tool:${OUT}`);
-    assert.ok(compiled(r), "ml.view.compile's held values are unbounded");
-    assert.equal(r.handle, `@tool:${OUT}`);
-    assert.equal(r.view, viewId({ runHash: RUN, seq: 4, n: 0 }, TPL_TEXT, r.handle));
+    assert.ok(!compiled(r), "ml.view.compile refuses a value over UI_OUT_CAP");
+    assert.equal(r.errors[0].text, viewTooLong(`@tool:${OUT}`));
+    assert.ok(!("view" in r), "no view minted");
     const held4 = heldValues(store, async () => "", NO_FORMS, true);
+    assert.equal(held4.bounded, true, "heldValues is bounded with the tool-alias flag");
+    assert.equal(typeof held4.latestOf, "function", "the 4th arg adds the tool-name alias");
     const r4 = await compileView(TPL_TEXT, `@tool:${OUT}`, { runHash: RUN, seq: 4, n: 0 }, held4);
     assert.ok(!compiled(r4));
     assert.equal(r4.errors[0].text, viewTooLong(`@tool:${OUT}`));
-    const hm = new Map();
-    const DATA = "https://data.example/unbounded.json";
-    const run = await withOffer(true, () => runOn("userScripts", [
-        (id) => `const r = await ml.view.compile(${JSON.stringify(TPL_TEXT)}, ${JSON.stringify("@tool:" + id)}); return JSON.stringify(r);`,
-    ], {
-        fetches: [{ url: DATA, token: "v" }], bodies: { [DATA]: pad(UI_OUT_CAP + 1) }, types: { [DATA]: "application/json" },
-        onStep: capture(hm),
-    }));
-    const fetchEv = heardOf(hm).find((e) => e.tool === "fetch_url");
-    assert.ok(fetchEv?.token);
-    const out = answerOf(run.results[0]);
-    assert.ok(compiled(out), JSON.stringify(out));
-    assert.equal(out.handle, `@tool:${fetchEv.token}`);
-    assert.match(out.view, /^@view:[0-9a-f]{7}$/);
+    // control: a value at the cap compiles through ml.view.compile's own call
+    const atStore = new TokenStore();
+    atStore.note({ id: OUT, tool: "fetch_url", kind: "json", t: 0, step: 1, out: pad(UI_OUT_CAP) });
+    const at = await viewCallFor({ runHash: RUN, seq: 4 }, heldValues(atStore, async () => "", NO_FORMS))(TPL_TEXT, `@tool:${OUT}`);
+    assert.ok(compiled(at), JSON.stringify(at));
+    assert.equal(at.handle, `@tool:${OUT}`);
+    // A real run's pointer text is the fetched body wrapped in the fetch step's own lines ("Fetched …"), so the body is
+    // padded a little under UI_OUT_CAP to keep the whole pointer text at or under it: this control is UNDER the cap.
+    // a real run: a fetch over UI_OUT_CAP then ml.view.compile in the script answers viewTooLong and records no view
+    const runWith = (body) => {
+        const hm = new Map();
+        const DATA = "https://data.example/bounded-view.json";
+        const post = async (text) => {
+            hm.clear();
+            const run = await withOffer(true, () => runOn("userScripts", [
+                (id) => `const r = await ml.view.compile(${JSON.stringify(TPL_TEXT)}, ${JSON.stringify("@tool:" + id)}); return JSON.stringify(r);`,
+            ], {
+                fetches: [{ url: DATA, token: "v" }], bodies: { [DATA]: text }, types: { [DATA]: "application/json" },
+                onStep: capture(hm),
+            }));
+            const fetchEv = heardOf(hm).find((e) => e.tool === "fetch_url");
+            const execEv = heardOf(hm).find((e) => e.tool === "exec");
+            return { run, fetchEv, execEv, out: answerOf(run.results[0]) };
+        };
+        return post(body);
+    };
+    const over = await runWith(pad(UI_OUT_CAP + 1));
+    assert.ok(over.fetchEv?.token && over.execEv, "the fetch and the exec were steps of the run");
+    assert.ok(!compiled(over.out), JSON.stringify(over.out));
+    assert.equal(over.out.errors[0].text, viewTooLong(`@tool:${over.fetchEv.token}`));
+    assert.ok(!("view" in over.out), "no view id in the answer");
+    assert.ok(!String(over.run.results[0]).includes("@view:"), "no view id minted");
+    assert.ok(!over.execEv.views?.length, `no view recorded on the step: ${JSON.stringify(over.execEv.views)}`);
+    const underCap = await runWith(pad(UI_OUT_CAP - 20));
+    assert.ok(compiled(underCap.out), JSON.stringify(underCap.out));
+    assert.equal(underCap.out.handle, `@tool:${underCap.fetchEv.token}`);
+    assert.equal(underCap.execEv.views?.[0]?.view, underCap.out.view, "under the cap the compiled view is recorded on the step");
 });
 
 // --- (6) agent_api_docs names a held tool asked for as a member ---

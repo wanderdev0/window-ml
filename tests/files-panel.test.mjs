@@ -838,6 +838,7 @@ test("in the tree, Back opens the way to its folder again after a collapse", asy
 // --- an edits row's "go to": the panel opens the file's folder and marks the file ---
 
 const GOTO_TREE = [dir("agent", [dir("a", [dir("b", [file("c.csv"), file("twin"), file("twin")])]), file("top.txt")])];
+const { GO_TO_SENTENCE } = await import("../src/chat/files-rows.tsx");
 const goToSignal = async () => await import("../src/sidebar/transcript/file-goto.ts");
 const marked = () => [...root.querySelectorAll(".fp-target")];
 const sayings = () => root.querySelector(".fp-path-err")?.textContent;
@@ -884,7 +885,7 @@ test("a name the folder does not list marks nothing and says so, as text", async
     await mountPanel();
     requestFileGoTo("aaaa0001", "agent/a/b/<b>gone.csv");
     await until(() => sayings());
-    assert.equal(sayings(), "No file named <b>gone.csv is listed here.");
+    assert.equal(sayings(), GO_TO_SENTENCE.missing("<b>gone.csv"));
     assert.equal(root.querySelector(".fp-path-err b"), null, "drawn as text, never as markup");
     assert.equal(marked().length, 0);
 });
@@ -895,7 +896,7 @@ test("a name two entries share marks nothing and says so", async () => {
     await mountPanel();
     requestFileGoTo("aaaa0001", "agent/a/b/twin");
     await until(() => sayings());
-    assert.equal(sayings(), "Two files share the name twin; open the folder to choose.");
+    assert.equal(sayings(), GO_TO_SENTENCE.shared("twin"));
     assert.equal(marked().length, 0);
 });
 

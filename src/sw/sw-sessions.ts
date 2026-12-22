@@ -38,6 +38,7 @@ import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
 import { bgRuns, deleteRun, hydrationDone, isWorkerRun, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
 import { detachRun, moveRun, setOnDetached, setOnPlaced } from "./move-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
+import { attachChatPort } from "./sw-open-chat";
 import { isExtensionSender } from "./sw-site-access";
 import { fileChunks } from "./sw-file-chunks";
 import { fetchLLM, streamLLM, streamAgentTurn, getConfig, listAvailableModels, modelCapabilities, modelCapabilitiesBatch, residentContextLength } from "./sw-llm";
@@ -1628,6 +1629,7 @@ export function serveSessionsPort(port: chrome.runtime.Port): void {
         return;
     }
     sessionServer.attach(port);
+    attachChatPort(port);   // the file a chat page was opened at, if one is held for its tab
     refreshBackendAttention();
 }
 

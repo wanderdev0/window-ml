@@ -74,7 +74,7 @@ const { registerLocalTools, dropLocalTools } = await import("../src/sw/sw-local-
 const { buildServerTools } = await import("../src/tools/builtin-tools.ts");
 const { workerMl } = await import("../src/sw/worker-ml.ts");
 
-const { runOn, CSV, DATA_URL } = await import("./isolated-harness.mjs");
+const { runOn, CSV, DATA_URL, returnedValue } = await import("./isolated-harness.mjs");
 const { wireCall, plain, SITE } = await import("./ml-wire-harness.mjs");
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
@@ -121,7 +121,9 @@ try { await ml.dynamicTools.srv1.search.x(); out.secondCall = "ran"; } catch (e)
 out.given = await ml.dynamicTools.srv1.search({ q: "ok" });
 return out;`;
     const r = await isoRun([{ js }], { configExtra: { commanderServerTools: ["srv1"] } });
-    const out = answerOf(r.results[0]);
+    const whole = returnedValue(r.results[0]);
+    assert.equal(typeof whole, "string", "the step keeps the returned value for the panel");
+    const out = answerOf(whole);
     assert.equal(typeof out, "object", String(r.results[0]).slice(0, 300));
     for (const [b, f] of shapes) {
         const v = out[b + "." + f];
@@ -141,6 +143,7 @@ test("R3 switch on, isolated exec: the raw __chanAsk dyn request without a liter
     // (a) no `ml.dynamicTools` literal in the source: the regex-gated op is not bound; the channel still exists (the pointer read).
     const a = await isoRaw(`try { return ["ok", await __chanAsk({ op: "dyn", args: ["srv1", "search", { q: "raw" }] })]; } catch (e) { return ["err", e.message]; }`);
     assert.deepEqual(a.text, ["err", MALFORMED]);
+    assert.equal(a.fromWhole, true, "R3(a): read from the whole returned value, not the model's cut copy");
     assert.equal(a.asked.length, 0);
     assert.equal(a.sent.length, 0);
     // (b) literal in a comment, switch on: the raw request reaches the worker as a normal carded call for a given function, and Denied for a listed bundle the run was not given.
@@ -150,6 +153,7 @@ out.given = await __chanAsk({ op: "dyn", args: ["srv1", "search", { q: "raw" }] 
 try { await __chanAsk({ op: "dyn", args: ["web.tools", "get-page", { url: "x" }] }); out.other = "ran"; } catch (e) { out.other = [e.code, e.message]; }
 return out;`);
     assert.deepEqual(b.text, { given: "R", other: ["Denied", `ml.dynamicTools: "web.tools.get-page" is not one of this run's tools`] }, JSON.stringify(b.text));
+    assert.equal(b.fromWhole, true, "R3(b): read from the whole returned value, not the model's cut copy");
     assert.equal(b.asked.length, 1);
     assert.equal(b.asked[0].ask.facts.fn, "search");
     assert.equal(JSON.stringify(b.asked[0].ask.facts.args), JSON.stringify({ q: "raw" }));
@@ -159,6 +163,7 @@ return out;`);
     const c = await isoRaw(`// ml.dynamicTools
 try { return ["ok", await __chanAsk({ op: "dyn", args: ["srv1", "search", { q: "raw" }] })]; } catch (e) { return ["err", e.message]; }`, { functionSurface: false });
     assert.deepEqual(c.text, ["err", MALFORMED]);
+    assert.equal(c.fromWhole, true, "R3(c): read from the whole returned value, not the model's cut copy");
     assert.equal(c.asked.length, 0);
     assert.equal(c.sent.length, 0);
     // (d) switch on, literal in a comment, malformed shapes: refused by the channel before any card.
@@ -168,6 +173,7 @@ const out = [];
 for (const req of ${JSON.stringify(shapes)}) { try { await __chanAsk(req); out.push("ok"); } catch (e) { out.push(e.message); } }
 return out;`);
     assert.deepEqual(d.text, shapes.map(() => MALFORMED), JSON.stringify(d.text));
+    assert.equal(d.fromWhole, true, "R3(d): read from the whole returned value, not the model's cut copy");
     assert.equal(d.asked.length, 0);
     assert.equal(d.sent.length, 0);
 });
@@ -556,7 +562,7 @@ async function isoRun(steps, { configExtra = {}, decide = () => true, resultFor 
 /**
  * A raw-channel run: the default CSV fetch gives the exec a pointer id so `serve` is passed, and the script body
  * `inner` (which sees `v`, the pointer value) runs with the world's lexical `__chanAsk` in scope.
- * @returns the script's returned value, the asks seen, and the execute requests
+ * @returns the script's returned value (`fromWhole`: read from the panel's whole copy, not the model's cut copy), the asks seen, and the execute requests
  */
 async function isoRaw(inner, { functionSurface = true } = {}) {
     const asked = [];
@@ -575,7 +581,8 @@ async function isoRaw(inner, { functionSurface = true } = {}) {
         },
     });
     const sent = r.bg.calls.filter((c) => c.url === EXEC1 || c.url === EXEC2).map((c) => ({ url: c.url, body: JSON.parse(JSON.stringify(c.body)) }));
-    return { results: r.results.map(String), asked, sent, text: answerOf(r.results[0]), bg: r.bg };
+    const whole = returnedValue(r.results[0]);
+    return { results: r.results.map(String), asked, sent, text: answerOf(whole ?? r.results[0]), fromWhole: typeof whole === "string", bg: r.bg };
 }
 
 /**
