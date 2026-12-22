@@ -6,6 +6,9 @@ import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import { fakeNativeHost } from "./fake-native-host.mjs";
 import { wireCall, wireRun } from "./ml-wire-harness.mjs";
+import { SessionIndex } from "../src/session/session-index.ts";
+import { SessionServer } from "../src/session/session-server.ts";
+import { decodeStreamFrame, encodeStreamFrame } from "../src/hub/runtime/session-relay.ts";
 
 const T = { timeout: 20000 };
 const sync = { shellEnabled: true, shellRoots: ["/w/p0"], shellSandbox: true, shellPath: [], chatUrl: "http://host/api/chat/completions", apiKey: "sk-test" };
@@ -42,6 +45,8 @@ const { storeHeld } = await import("../src/sw/sw-values.ts");
 const { addGlobalPolicy, removePolicy } = await import("../src/sw/sw-policies.ts");
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
 const { runInboxes } = await import("../src/sw/sw-runs.ts");
+const { resolveApproval } = await import("../src/sw/sw-consent.ts");
+const { hostAsks, approvalKey } = await import("../src/sw/sw-asks.ts");
 const { openTasks, endTasks } = await import("../src/sw/sw-tasks.ts");
 
 let n = 0;
@@ -84,13 +89,20 @@ async function open(hash, index) {
     assert.ok("ok" in r, JSON.stringify(r));
 }
 
+// The hint's window on a hand-driven clock: a timer of exactly MOUNT_HINT_MS waits in `windows` until `settled()` ends it,
+// so no row waits out real time. Every other timer (the fake host's own) runs as usual.
+let windows = [];
+const realSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (f, ms, ...rest) => (ms === MOUNT_HINT_MS ? void windows.push(f) : realSetTimeout(f, ms, ...rest));
+/** End every window that is open now. A call's end is reported before the call answers, so nothing is still on its way. */
+const settled = () => { for (const f of windows.splice(0)) f(); };
+
 let ends = [], hints = [];
 beforeEach(() => {
-    ends = []; hints = [];
+    ends = []; hints = []; windows = [];
     // As sw-sessions.ts binds it, with the session server's `filesChanged` recorded.
     setOnCallEnd((hash, end) => { ends.push({ hash, ...end }); hintMountsTouched(hash, end, (h) => hints.push(h)); });
 });
-const settled = () => sleep(MOUNT_HINT_MS + 60);
 
 // --- which calls hint, and whom ---
 
@@ -99,7 +111,7 @@ test("a call whose cwd is in a listed root hints that session once; another sess
     await open("hint-a", 0); await open("hint-other", 0);
     const r = await shRun(ctxFor("hint-a"), [["ls"]]);
     assert.ok("ok" in r, JSON.stringify(r));
-    await settled();
+    settled();
     assert.deepEqual(hints, ["hint-a"]);
 });
 
@@ -109,12 +121,12 @@ test("no hint: roots given but never listed, only another root listed, or the pa
     await open("quiet-2", 1);
     await open("quiet-3", 0); await panelMounts.release("quiet-3");
     for (const h of ["quiet-1", "quiet-2", "quiet-3"]) assert.ok("ok" in await shRun(ctxFor(h), [["ls"]]));
-    await settled();
+    settled();
     assert.deepEqual(ends.map((e) => e.dirs), [[a], [a], [a]], "positive control: every call reported its end");
     assert.deepEqual(hints, []);
     // The second session's root is hinted by a call that runs there.
     assert.ok("ok" in await shRun(ctxFor("quiet-2"), [["ls"], { cwd: b }]));
-    await settled();
+    settled();
     assert.deepEqual(hints, ["quiet-2"]);
 });
 
@@ -123,8 +135,73 @@ test("a call that never starts reports no end", T, async () => {
     await open("nostart", 0);
     const r = await shRun(ctxFor("nostart"), [["ls"]]);
     assert.ok("error" in r, JSON.stringify(r));
-    await settled();
+    settled();
     assert.deepEqual([ends, hints], [[], []]);
+});
+
+// --- which ends count: only those of a call that started ---
+
+/** Run a program nothing describes, so it asks, and do `answer(key, ctl)` when its card is up. */
+async function asked(runId, answer) {
+    const ctl = new AbortController();
+    let up = 0;
+    const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, stepOf: () => 1, running: () => true, waitMs: 5000,
+        emit: (seq, asks) => { const p = asks.find((a) => a.state === "pending"); if (p && !up++) queueMicrotask(() => answer(approvalKey(runId, seq, p.id), ctl)); } });
+    try { return { r: await shRun(ctxFor(runId, { signal: ctl.signal }), [["frobnicate", "x"]]), up }; } finally { unhost(); }
+}
+
+test("a refused call sends no hint: the person declines its card, and the same call approved sends one", T, async () => {
+    const { host } = world();
+    await open("declined", 0);
+    const no = await asked("declined", (key) => resolveApproval(key, { approved: false, source: "user" }));
+    assert.deepEqual([no.up, no.r.code], [1, "Denied"], JSON.stringify(no.r));
+    settled();
+    assert.deepEqual([ends, hints, host.names().includes("start")], [[], [], false]);
+    const yes = await asked("declined", (key) => resolveApproval(key, { approved: true, source: "user" }));
+    assert.ok("ok" in yes.r, JSON.stringify(yes.r));
+    settled();
+    assert.deepEqual(hints, ["declined"], "positive control");
+});
+
+test("a call cancelled while its card waits sends no hint", T, async () => {
+    const { host } = world();
+    await open("cancelled", 0);
+    const { r, up } = await asked("cancelled", (_key, ctl) => ctl.abort());
+    assert.deepEqual([up, r.code], [1, "Denied"], JSON.stringify(r));
+    settled();
+    assert.deepEqual([ends, hints, host.names().includes("start")], [[], [], false]);
+});
+
+test("a call nobody can approve sends no hint", T, async () => {
+    const { host } = world();
+    await open("unasked", 0);
+    const r = await shRun(ctxFor("unasked"), [["frobnicate", "x"]]);
+    assert.equal(r.code, "Denied", JSON.stringify(r));
+    settled();
+    assert.deepEqual([ends, hints, host.names().includes("start")], [[], [], false]);
+});
+
+test("a call that ran and failed sends one hint", T, async () => {
+    world({ done: () => ({ out: "", err: "no", code: 2 }) });
+    await open("failed", 0);
+    const r = await shRun(ctxFor("failed"), [["ls"]]);
+    assert.deepEqual([r.ok?.ok, r.ok?.code], [false, 2], JSON.stringify(r));
+    settled();
+    assert.deepEqual(hints, ["failed"]);
+});
+
+test("a call cancelled after it started sends one hint: what it wrote before then is on disk", T, async () => {
+    const w = world({ hold: true });
+    await open("killed", 0);
+    const ctl = new AbortController();
+    const p = shRun(ctxFor("killed", { signal: ctl.signal }), [["ls"]]);
+    await until(() => w.held.length);
+    ctl.abort();
+    await until(() => w.host.names().includes("cancel"));
+    w.finish();
+    await p;
+    settled();
+    assert.deepEqual(hints, ["killed"]);
 });
 
 // --- when: at the real end, however it ends ---
@@ -135,10 +212,11 @@ test("a detached call hints at its end, not at its detach", T, async () => {
     runInboxes.set("detached", { tabId: 7, queue: [] }); openTasks("detached", () => {});
     const r = await shRun(ctxFor("detached"), [["ls"], { expectMs: 40 }]);
     assert.equal(r.code, "Detached", JSON.stringify(r));
-    await settled();
+    settled();
     assert.deepEqual([ends.length, hints], [0, []]);
     w.finish();
-    await until(() => hints.length);
+    await until(() => windows.length);
+    settled();
     assert.deepEqual(hints, ["detached"]);
     await endTasks("detached");
 });
@@ -150,7 +228,7 @@ test("a host that goes away mid-call still hints: what the call wrote before the
     await until(() => w.held.length);
     w.exit();
     assert.ok("error" in await p);
-    await settled();
+    settled();
     assert.deepEqual(hints, ["gone"]);
 });
 
@@ -159,11 +237,12 @@ test("many calls inside one window are one hint, and a call after it is another"
     await open("burst", 0);
     const hint = (h) => hints.push(h), end = { dirs: [sync.shellRoots[0]], writes: [] };
     for (let i = 0; i < 20; i++) hintMountsTouched("burst", end, hint);
+    assert.equal(windows.length, 1, "one window, of MOUNT_HINT_MS");
     assert.deepEqual(hints, [], "it waits out the window, so the last call's change is on disk when the panel lists");
-    await settled();
+    settled();
     assert.deepEqual(hints, ["burst"]);
     hintMountsTouched("burst", end, hint);
-    await settled();
+    settled();
     assert.deepEqual(hints, ["burst", "burst"]);
 });
 
@@ -214,25 +293,51 @@ test("ml.sh.put: a committed put hints for the file it landed; one whose commit 
     await open("put-ok", 0);
     const r = await put("put-ok");
     assert.ok("ok" in r, JSON.stringify(r));
-    await settled();
+    settled();
     assert.deepEqual([ends, hints], [[{ hash: "put-ok", dirs: [], writes: [`${a}/in/x.txt`] }], ["put-ok"]]);
 
     world({ commitError: "Exists" });
     await open("put-no", 0);
     assert.ok("error" in await put("put-no"));
-    await settled();
+    settled();
     assert.deepEqual([ends.length, hints], [1, ["put-ok"]]);
+});
+
+// --- what the event carries, on every route ---
+
+test("the whole event a call's end sends, to a page's port, to the hub's sink and through the hub's frame, is its type and its session", T, async () => {
+    const HASH = "c0de0077", want = { type: "files-changed", session: { runtime: "local", hash: HASH } };
+    const server = new SessionServer(new SessionIndex({ runtime: "local", spawn: "w1" }), { runtime: () => ({ id: "local" }), command: async () => ({ ok: true, data: {} }) });
+    server.ingest({ kind: "agent", id: HASH, ts: 1, save: false, session: { hash: HASH, turn: 0 }, task: "t", model: "m", maxSteps: 3, config: null }, { tabId: 1, trusted: true });
+    const posted = [], sunk = [];
+    let listen;
+    server.attach({ postMessage: (m) => posted.push(m), onMessage: { addListener: (f) => { listen = f; } }, onDisconnect: { addListener() {} }, disconnect() {} });
+    listen({ type: "events", sub: 1, hash: HASH });
+    server.watch({ index() {}, stream: (hash, m) => sunk.push([hash, m]) });
+    posted.length = sunk.length = 0;
+    world();
+    await open(HASH, 0);
+    setOnCallEnd((hash, end) => hintMountsTouched(hash, end, (h) => server.filesChanged(h)));
+    assert.ok("ok" in await shRun(ctxFor(HASH), [["ls"]]));
+    settled();
+    assert.deepEqual(posted, [{ type: "stream", sub: 1, message: want }]);
+    assert.deepEqual(sunk, [[HASH, want]]);
+    assert.equal(new TextDecoder().decode(encodeStreamFrame(sunk[0][1])), JSON.stringify(want), "the bytes sealed for a hub subscriber");
+    assert.deepEqual(decodeStreamFrame(encodeStreamFrame(sunk[0][1])), want);
 });
 
 // --- the built worker: from a cell's call to the page that shows the folder ---
 
 test("the built worker: a cell's ml.sh.run sends the page that listed the root one files-changed with no dirs", T, async () => {
     world();
-    let heard, before, r, failed;
+    let heard, before, want, r, failed;
     await wireRun(async (wire, bg) => { try {
         // The offscreen document, played for the shelf's own listing.
         const send = bg.context.chrome.runtime.sendMessage;
         bg.context.chrome.runtime.sendMessage = async (msg, ...rest) => (msg?.type === "FILES_LIST" ? { ok: { entries: [], count: { attached: 0, agent: 0 } } } : send(msg, ...rest));
+        // The built worker's own window ends on the next tick: no real wait, and a hint wrongly due still arrives.
+        const later = bg.context.setTimeout;
+        bg.context.setTimeout = (f, ms, ...a) => later(f, ms === MOUNT_HINT_MS ? 0 : ms, ...a);
         const port = bg.connect("ml-sessions", { url: "chrome-extension://test/sidebar/chat.html" });
         const hash = wire.run, session = { runtime: "local", hash };
         let id = 0;
@@ -249,17 +354,16 @@ test("the built worker: a cell's ml.sh.run sends the page that listed the root o
         const mount = top.data?.mounts?.[0]?.token;
         assert.ok(mount, JSON.stringify(top));
         r = await wireCall(bg, wire, "sh.run", [["ls"]]);
-        await settled();
+        await sleep(20);
         before = hints();
         const listed = await cmd({ type: "files.list", session, path: "", mount });
         assert.equal(listed.ok, true, JSON.stringify(listed));
         r = await wireCall(bg, wire, "sh.run", [["ls"]]);
-        await settled();
-        heard = hints();
+        await until(() => hints().length);
+        heard = hints(); want = [{ type: "files-changed", session }];
     } catch (e) { failed = e; } }, { calls: [{ name: "python_exec", args: { code: "await ml.sh.run(['ls'])" } }], configExtra: { shellEnabled: true, shellRoots: sync.shellRoots }, onNative: (n, e) => native(n, e) });
     assert.ifError(failed);
     assert.equal(r?.value?.ok, true, JSON.stringify(r));
     assert.deepEqual(before, [], "a root that was only offered is not one the page shows");
-    assert.equal(heard.length, 1, JSON.stringify(heard));
-    assert.deepEqual(Object.keys(heard[0]).sort(), ["session", "type"]);
+    assert.deepEqual(heard, want, "the whole event: its type and its session");
 });

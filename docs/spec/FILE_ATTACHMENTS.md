@@ -1365,10 +1365,16 @@ to the hiding rules (`src/background.ts:1897`). It is never sent at the end of a
 
 **The change hint** (limit 3):
 
-- At the end of an `ml.sh` call in a session that has listed a mount, the runtime sends that session one
-  `files-changed`, with no `dirs`: every open directory is listed again.
-- It is sent when any root the session has listed holds the call's cwd, or holds a path operand with `role: "write"`
-  (`pathArgs`, `src/shell/sh-call.ts`). It is sent once per call, whatever it changed.
+- At the end of an `ml.sh` call or a committed `ml.sh.put` in a session that has listed a mount, the runtime sends that
+  session one `files-changed`, with no `dirs`: every open directory is listed again.
+- It goes only to the session the call ran in. A session that never listed the root gets nothing, and neither does
+  another session that listed the same root: it sees the change at its next listing.
+- It is sent when any root the session has listed holds the call's cwd, the repository a git call acts in, a path
+  operand with `role: "write"` (`pathArgs`, `src/shell/sh-call.ts`), or the file the put landed. It is sent at most once
+  per session in 250 ms, after the window ends, whatever the calls changed.
+- Only a call that started sends it. One refused, never approved, or cancelled before its start sends nothing; one that
+  ran and failed, or was cancelled while running, sends it, since what it wrote before then is on disk.
+- The event is its type and its session on every route, a hub subscriber's included: no path, root token or program name.
 - Why no `dirs`: they are shown paths of `files` only. A mount-qualified form is a session-contract change, left for
   a later slice. "No dirs" already means every open one, so an older client reads it correctly.
 - The named cost of item 8 stands. A change made outside an `ml.sh` call, or while no client is connected, is seen
@@ -1477,7 +1483,8 @@ the text above, this is what the code does:
   host mount go. A hint waits 250 ms and covers every call of the session that ends meanwhile, so a
   script of many calls does not list the open folders once per call.
 - **Named cost of the hint.** A program with no manifest that writes by an absolute path outside its cwd sends no hint:
-  its arguments have no roles. The change is seen at the next listing. A worker restart forgets every listed root.
+  its arguments have no roles. The change is seen at the next listing. A worker restart forgets every listed root, and a
+  worker evicted while a hint waits out its 250 ms loses that hint: the change shows at the next listing.
 
 #### A `python_install` candidate worker
 
