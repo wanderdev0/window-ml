@@ -204,6 +204,10 @@ export interface SidebarServices {
      * where the host cannot page: the extension panel holds a run's whole log already.
      */
     loadEarlier: ((session: string) => Promise<{ more: boolean }>) | null;
+    /** Whether an older page of a session's events can still be loaded (`loadEarlier` would fetch one), read without
+     *  subscribing to anything: a `msg:-N` link whose count outruns what is loaded is drawn only while this is true. Absent
+     *  where nothing pages. */
+    earlierMore?: (session: string) => boolean;
     /** Every row of a STORED table (a render's `value` key; docs/spec/POINTER_VALUES.md), as column arrays, for the table
      *  view's whole-table summary and copy. Rejects with the store's reason when the value is gone. `null` where this host
      *  cannot reach a value store: the view then works over its preview and says so. */
