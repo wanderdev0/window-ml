@@ -249,7 +249,8 @@ exactly as the model wrote it: nothing is minted, stored or rewritten.
 
 **What N counts.** `msg:-N` is the Nth FINAL MESSAGE before the linking message's own position in its own session's
 log. A final message is a chat reply, or the answer that ends an agent turn (an entry of the run's answers). A turn
-that ended with no final message (failed, cancelled) contributes nothing, and neither does a steer. Positions are the
+that ended with no final message (failed, cancelled, stopped at its step cap, ended by a page crash) contributes
+nothing, and neither does a steer. Positions are the
 session's history positions (SESSION_CONTRACT.md, "session.backfill"), one numbering in the live store, the archive
 and a hub's backfill, so a session counts the same events wherever it is read.
 

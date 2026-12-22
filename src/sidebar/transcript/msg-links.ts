@@ -4,6 +4,7 @@
 // The count starts at the linking message's own place in the session's log, so nothing that arrives later moves it. It
 // reads the session each time it is asked (a page of older events replays the session), and a click only scrolls.
 
+import { CRASH_SUMMARY } from "../../agent/crash-summary";
 import { sessionMap, type Session } from "../store";
 import { services } from "../services";
 import { onAddressClick } from "../links";
@@ -34,11 +35,12 @@ export function resolveMsgCount(items: readonly MsgItem[], at: number, n: number
 
 /**
  * A session's messages as the count sees them. An agent session's answers (one that failed, was cancelled or hit its
- * step cap, or has no text, ends no final message), a chat session's turns (final once it has a reply).
+ * step cap, or has no text, ends no final message; nor does one a page crash ended, told by its sentence because the
+ * stored event carries no flag for it), a chat session's turns (final once it has a reply).
  * @param s the reduced session
  */
 export function msgItemsOf(s: Session): MsgItem[] {
-    if (s.kind === "agent") return (s.answers || []).map((a) => ({ id: `a${a.ts}`, final: !a.hitCap && !a.cancelled && !a.error && !!a.text }));
+    if (s.kind === "agent") return (s.answers || []).map((a) => ({ id: `a${a.ts}`, final: !a.hitCap && !a.cancelled && !a.error && !!a.text && a.text !== CRASH_SUMMARY }));
     return s.turns.map((t) => ({ id: `t${t.id}`, final: t.status === "ok" && !!t.assistant }));
 }
 

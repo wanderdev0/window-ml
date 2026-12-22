@@ -20,6 +20,7 @@ const { h, render } = createRequire(import.meta.url)("preact");
 
 const { markdown, mdInline } = await import("../src/sidebar/format.ts");
 const M = await import("../src/sidebar/transcript/msg-links.ts");
+const { CRASH_SUMMARY } = await import("../src/agent/crash-summary.ts");
 const { onDebug } = await import("../src/sidebar/debug-reducer.ts");
 const { sessionMap, rev } = await import("../src/sidebar/store.ts");
 const { installServices, services } = await import("../src/sidebar/services.ts");
@@ -171,16 +172,17 @@ test("items: chat turns count once they have a reply; an errored or pending turn
     assert.deepEqual(M.msgItemsOf(sessionMap.get("ci")).map((i) => [i.id, i.final]), [["tci-1", true], ["tci-2", false], ["tci-3", true]]);
 });
 
-test("items: an agent's answers count; a steer, a failed, a cancelled and a step-capped turn do not", () => {
+test("items: an agent's answers count; a steer, a failed, a cancelled, a step-capped and a crash-ended turn do not", () => {
     reset("ai");
     feed([agentStart("ai"), agentResult("ai", "first", T0 + 10),
         agentSay("ai", "steer", T0 + 20, "s1"), agentResult("ai", "", T0 + 30, { error: "model failed" }),
         agentSay("ai", "again", T0 + 40, "s2"), agentResult("ai", "partial", T0 + 50, { cancelled: true }),
         agentSay("ai", "more", T0 + 60, "s3"), agentResult("ai", "capped", T0 + 70, { hitCap: true }),
+        agentSay("ai", "on", T0 + 72, "s5"), agentResult("ai", CRASH_SUMMARY, T0 + 75),   // as the worker sends it and as it is stored: no flag
         agentSay("ai", "last", T0 + 80, "s4"), agentResult("ai", "final", T0 + 90)]);
-    assert.deepEqual(M.msgItemsOf(sessionMap.get("ai")).map((i) => i.final), [true, false, false, false, true]);
+    assert.deepEqual(M.msgItemsOf(sessionMap.get("ai")).map((i) => i.final), [true, false, false, false, false, true]);
     const items = M.msgItemsOf(sessionMap.get("ai"));
-    assert.deepEqual(M.resolveMsgCount(items, 4, 1, false), { kind: "target", id: `a${T0 + 10}` }, "the answer one before, over the three that ended nothing");
+    assert.deepEqual(M.resolveMsgCount(items, 5, 1, false), { kind: "target", id: `a${T0 + 10}` }, "the answer one before, over the four that ended nothing");
 });
 
 // --- the transcript: a harness over the real reducer and views ---
@@ -433,6 +435,21 @@ test("mid-run prose: the form in an agent's streaming bubble is a button whose c
         assert.ok(await until(() => m.root.querySelector(".aturn-prose")), "the step settled");
         assert.match(m.root.querySelector(".aturn-prose").textContent, /\[the first\]\(msg:-1\)/);
         assert.equal(m.root.querySelector("button.md-msg"), null, "and nothing draws it as a link");
+    } finally { m.stop(); }
+});
+
+test("an answer streamed as an `answer` call: the form in its live bubble is a button that scrolls to the answer it counts back to", async () => {
+    scrolled.length = 0;
+    installServices({ ...BASE, earlierMore: () => false, loadEarlier: null, stillLive: () => true });
+    reset("ac");
+    const args = JSON.stringify({ text: "As in [the first](msg:-1), done." });
+    feed([agentStart("ac"), agentResult("ac", "first answer", T0 + 10), agentSay("ac", "again", T0 + 20, "s1"),
+        { kind: "agent-stream", id: "ac", ts: T0 + 30, save: false, session: { hash: "ac", turn: 1 }, step: 1, calls: [{ index: 0, name: "answer", args, chars: args.length, fragments: 1 }] }]);
+    const m = mount("ac");
+    try {
+        assert.ok(await until(() => m.root.querySelector(".live-answer button.md-msg")), "a button in the live answer");
+        m.root.querySelector(".live-answer button.md-msg").click();
+        assert.ok(await until(() => pulsed().includes(`ac/a${T0 + 10}`)), "and it scrolls to the first answer");
     } finally { m.stop(); }
 });
 
