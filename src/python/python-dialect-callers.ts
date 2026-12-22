@@ -32,6 +32,48 @@ export const DIALECT_PANDAS_CALLERS = ["agg", "aggregate", "apply", "applymap", 
  * argument and `list.sort`, and leaves `restricted._ml_names`, which `_ml_inside_run` asks before a cell starts.
  */
 export const CALLERS_SETUP = /* python */ `
+def _ml_stored(_x):
+    # What an array, or an object of pandas, holds as DATA: a list, or None for a value of another kind. Read from the
+    # object's own fields and numpy's C methods, never through a pandas method or property: those are Python an approved
+    # cell can replace, and a check must not run what it checks. A field that is not where it should be raises LookupError.
+    import sys, types
+    _np, _pd = sys.modules.get("numpy"), sys.modules.get("pandas")
+    _t = type(_x)
+    if _np is None:
+        return None
+    if issubclass(_t, _np.ndarray):
+        return [_np.ndarray.tolist(_x)] if _np.ndarray.dtype.__get__(_x).hasobject else []
+    if issubclass(_t, _np.void):
+        return [_np.void.item(_x)] if _np.void.dtype.__get__(_x).hasobject else []
+    if _pd is None or not any(str(type.__getattribute__(_k, "__module__")).startswith("pandas.core.") or _k.__name__ in ("NDFrame", "Index", "NDFrameIndexerBase") for _k in _t.__mro__):
+        return None
+    def _fields(_o):
+        try:
+            return object.__getattribute__(_o, "__dict__")
+        except AttributeError:
+            return {}
+    def _field(_o, _n):
+        if _n in _fields(_o):
+            return _fields(_o)[_n]
+        for _k in type(_o).__mro__:
+            _d = type.__getattribute__(_k, "__dict__").get(_n)
+            if type(_d) in (types.GetSetDescriptorType, types.MemberDescriptorType):
+                return _d.__get__(_o)
+        raise LookupError(_n)
+    if issubclass(_t, _pd.core.generic.NDFrame):
+        _m = _field(_x, "_mgr")
+        return [*_field(_m, "axes"), *(_field(_b, "values") for _b in _field(_m, "blocks"))]
+    if issubclass(_t, _pd.arrays.StringArray):
+        return []       # only strings and NA, checked when it is made
+    _out = [_v for _n, _v in _fields(_x).items() if _n != "_cache" and not (
+        type(_v) in (types.FunctionType, types.MethodType) and str(_v.__module__).startswith("pandas."))]
+    for _n in ("obj", "_ndarray", "_dtype"):
+        try:
+            _out.append(_field(_x, _n))
+        except LookupError:
+            pass
+    return _out
+
 def _ml_callers_before(_restricted, restricted):
     import builtins, types
     if hasattr(restricted, "_ml_judge"):
@@ -55,10 +97,11 @@ def _ml_callers_before(_restricted, restricted):
             _held = list(_x.keys()) + list(_x.values())
         elif isinstance(_x, (list, tuple, set, frozenset)) or type(_x).__name__ in ("deque", "dict_values", "dict_keys", "dict_items"):
             _held = list(_x)
-        elif getattr(getattr(_x, "dtype", None), "hasobject", False) and hasattr(_x, "tolist"):
-            _held = _x.tolist()
+        else:
+            _held = _stored(_x) or ()
         for _y in (_held if isinstance(_held, (list, tuple)) else (_held,)):
             yield from _reach(_y, _seen)
+    _stored = _ml_stored
     _own_check = restricted.entry_check
     def entry_check(name, method, arguments=True):
         _inner = _own_check(name, method, arguments)
@@ -142,7 +185,8 @@ def _ml_names_check(restricted, _admitted, _refused):
         # receiver or read off its class, a builtin the dialect does not admit, an iterator that calls a function when
         # it is read. Containers, object arrays, a defaultdict's factory and what a function closes over or names are
         # followed.
-        _np, _pd = sys.modules.get("numpy"), sys.modules.get("pandas")
+        _np = sys.modules.get("numpy")
+        _np_iters = () if _np is None else (_np.flatiter, _np.nditer, _np.broadcast, _np.ndenumerate)
         _stack, _seen = [_root], {}
         while _stack:
             _x = _stack.pop()
@@ -150,7 +194,7 @@ def _ml_names_check(restricted, _admitted, _refused):
             if _t in _scalar or id(_x) in _seen:
                 continue
             _seen[id(_x)] = _x
-            if isinstance(_x, types.BuiltinFunctionType):
+            if issubclass(_t, types.BuiltinFunctionType):
                 _n = _x.__name__
                 if isinstance(_x.__self__, types.ModuleType):
                     if _x.__self__ is builtins and _n not in _refused and hasattr(builtins, _n):
@@ -158,17 +202,21 @@ def _ml_names_check(restricted, _admitted, _refused):
                     if any(_n in _names and getattr(sys.modules.get(_m), _n, None) is _x for _m, _names in _admitted.items()):
                         continue
                 return "the builtin " + _n
-            if isinstance(_x, _c_method):
+            if issubclass(_t, _c_method):
                 return "the builtin " + str(getattr(_x, "__name__", _t.__name__))
-            if isinstance(_x, _iters):
+            if issubclass(_t, _iters + _np_iters):
                 return "a " + _t.__name__ + " iterator"
-            if isinstance(_x, dict):
-                if isinstance(_x, collections.defaultdict) and not isinstance(_x.default_factory, type):
+            if _np is not None and (_t is _np.vectorize or _t is _np.ufunc and getattr(_np, _x.__name__, None) is not _x):
+                return "a function made into a " + _t.__name__
+            if issubclass(_t, dict):
+                if issubclass(_t, collections.defaultdict) and not isinstance(_x.default_factory, type):
                     _stack.append(_x.default_factory)
                 _stack.extend(dict.keys(_x)); _stack.extend(dict.values(_x))
-            elif isinstance(_x, (list, tuple, set, frozenset, collections.deque)):
-                if not set(map(type, _x)) <= _scalar:
-                    _stack.extend(_x)
+            elif issubclass(_t, (list, tuple, set, frozenset, collections.deque)):
+                # Read with the base class's own iterator: a subclass's __iter__ is code of its own.
+                _base = next(_b for _b in (list, tuple, set, frozenset, collections.deque) if issubclass(_t, _b))
+                if not set(map(type, _base.__iter__(_x))) <= _scalar:
+                    _stack.extend(_base.__iter__(_x))
             elif _t is types.FunctionType:
                 if _sort_value(_x.__code__):
                     return "a function that reads .sort as a value"
@@ -183,19 +231,16 @@ def _ml_names_check(restricted, _admitted, _refused):
                     _stack.extend(_g[_n] for _n in _c.co_names if _n in _g)
             elif _t is types.MethodType:
                 _stack.extend((_x.__func__, _x.__self__))
-            elif _np is not None and isinstance(_x, _np.ndarray):
-                if _x.dtype.hasobject:
-                    _stack.append(_np.asarray(_x).ravel().tolist())
-            elif _pd is not None and isinstance(_x, (_pd.Series, _pd.Index)):
-                if _x.dtype == object:
-                    _stack.append(_x.tolist())
-            elif _pd is not None and isinstance(_x, _pd.DataFrame):
-                _stack.extend([_x.index, _x.columns]); _stack.extend(_x.iloc[:, _i] for _i in range(_x.shape[1]) if _x.dtypes.iloc[_i] == object)
-            elif not isinstance(_x, (type, types.ModuleType)) and _cell_class(_t):
+            elif not issubclass(_t, (type, types.ModuleType)) and _cell_class(_t):
                 # An instance of a class a full cell wrote: its class's own special methods may be builtins.
                 for _k in _t.__mro__:
                     if _cell_class(_k):
                         _stack.extend(_v for _n, _v in vars(_k).items() if _n.startswith("__") and callable(_v) and not isinstance(_v, type))
+            else:
+                try:
+                    _stack.extend(_ml_stored(_x) or ())
+                except LookupError:
+                    return "a " + _t.__name__ + " whose contents cannot be read"
         return None
     def _bound_at(_src):
         # Where each name a cell binds for certain is bound: a plain top-level assignment, def or import.

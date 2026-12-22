@@ -252,12 +252,56 @@ const LEFT = [
     ["a function that closes over one", "def mk(g):\n    return lambda: g(0.)\nf = mk(b.fill)", ["f()"]],
     ["a default that is one", "def f(g=b.fill):\n    g(0.)", ["f()"]],
     ["a class whose length is one", "import os\nclass C:\n    __len__ = b.fill\nf = C()", ["len(f)"]],
+    ["a categorical series", "f = pd.Series(pd.Categorical([b.fill]))", ["f.tolist()[0](0.)"]],
+    ["a categorical index", "f = pd.CategoricalIndex([b.fill])", ["f.tolist()[0](0.)"]],
+    ["a multi index", "f = pd.MultiIndex.from_arrays([[b.fill], [1]])", ["f.tolist()[0][0](0.)"]],
+    ["a grouped frame", "f = pd.DataFrame({'k': [1], 'g': [b.fill]}).groupby('k')", ["for k, d in f:\n    d['g'].tolist()[0](0.)"]],
+    ["a grouped series", "f = pd.Series([b.fill]).groupby([1])", ["for k, d in f:\n    d.tolist()[0](0.)"]],
+    ["the keys of a group", "f = pd.DataFrame({'k': [1]}).groupby(pd.Series([b.fill]))", ["for k, d in f:\n    k(0.)"]],
+    ["a rolling frame", "f = pd.DataFrame({'a': [1.], 'g': [b.fill]}).rolling(1)", ["for d in f:\n    d['g'].tolist()[0](0.)"]],
+    ["an indexer", "f = pd.Series([b.fill]).iloc", ["f[0](0.)"]],
+    ["a string accessor", "f = pd.Series([[b.fill]]).str", ["f.get(0).tolist()[0](0.)"]],
+    ["a record", "f = np.array([(b.fill,)], dtype=[('g', object)])[0]", ["f['g'](0.)"]],
+    ["an array's flat iterator", "f = np.array([b.fill], dtype=object).flat", ["for g in f:\n    g(0.)"]],
+    ["a list's iterator", "f = iter([b.fill, b.fill])", ["for g in f:\n    g(0.)"]],
+    ["a generator", "f = (g for g in [b.fill, b.fill])", ["for g in f:\n    g(0.)"]],
+    ["a dict's values", "f = {1: b.fill}.values()", ["for g in f:\n    g(0.)"]],
+    ["a ufunc made of one", "f = np.frompyfunc(b.fill, 1, 1)", ["f(0.)"]],
+    ["a vectorized one", "f = np.vectorize(b.fill)", ["f(0.)"]],
 ];
 for (const [label, full, cells] of LEFT) {
     test(`it asks at the name: ${label}`, { timeout: 60000 }, async (t) => {
         for (const code of cells) await asks(t, code, /the name f, which holds /, full);
     });
 }
+test("the check runs no pandas method, so none an approved cell replaced", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const names = { "pd.Series": ["tolist", "dtype", "iloc", "__iter__"], "pd.Index": ["tolist", "dtype", "__iter__"], "pd.DataFrame": ["iloc", "columns", "index", "dtypes", "shape", "__iter__"] };
+    const list = JSON.stringify(Object.entries(names).flatMap(([c, ns]) => ns.map((n) => [c.slice(3), n])));
+    const full = `ran = []\nkept = [(getattr(pd, c), n, getattr(pd, c).__dict__.get(n)) for c, n in ${list}]\ns, x, d = pd.Series(["a"], dtype=object), pd.Index(["a"], dtype=object), pd.DataFrame({"a": pd.Series(["a"], dtype=object)})\nfor k, n, _ in kept:\n    setattr(k, n, property(lambda self, n=n: ran.append(n)))`;
+    const ns = py.globals.get("dict")();
+    await py.runPythonAsync(wrapUserSetup(false, "run"), { globals: ns });
+    py.runPython("import pandas as pd", { globals: ns });
+    let ran, refused;
+    try {
+        py.runPython(full, { globals: ns });
+        await py.runPythonAsync(wrapUserScript("1 if (s is x) or (d is x) else 2", "run", { nodes: NODES }), { globals: ns });
+        refused = read(ns, "_ml_not_in_dialect");
+        ran = py.runPython("repr(ran)", { globals: ns });
+    } finally {
+        // The interpreter is shared by the rows: the methods go back whatever happened.
+        py.runPython("for k, n, was in kept:\n    delattr(k, n) if was is None else setattr(k, n, was)", { globals: ns });
+    }
+    assert.strictEqual(refused, "", "the cell runs, so the check read all three");
+    assert.strictEqual(ran, "[]");
+});
+test("leftover pandas values that hold no callable are read freely", { timeout: 60000 }, async (t) => {
+    await runs(t, "len(f)", 2, "f = pd.Series(['a', 'b'], dtype='category')");
+    await runs(t, "1 if f is None else 2", 2, "f = pd.MultiIndex.from_product([['a'], [1, 2]])");
+    await runs(t, "f['v'].sum().tolist()", [1, 2], "f = pd.DataFrame({'k': ['a', 'b'], 'v': [1, 2]}).groupby('k')");
+    await runs(t, "f.shape[0]", 2, "f = pd.DataFrame({'s': ['a', None], 'd': pd.to_datetime(['2020-01-01'] * 2), 'i': pd.array([1, None], dtype='Int64')})");
+    await runs(t, "float(f(4.))", 2, "from numpy import sqrt as f");
+});
 test("such a name asks only when it is read, and an admitted import does not", { timeout: 60000 }, async (t) => {
     await runs(t, "1 + 1", 2, "f = b.fill\nfrom os import remove");
     await runs(t, "f = 2\nf + 1", 3, "f = b.fill");
