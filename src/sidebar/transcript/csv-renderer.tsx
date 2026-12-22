@@ -1,6 +1,7 @@
 // csv-renderer.tsx — the CSV and TSV file-type renderer (FILE_ATTACHMENTS.md, "The first renderer: CSV and TSV"): an
-// entry's masked rows as a grid of removed, added and replaced records under the stored header, or nothing (the line
-// rows) whenever the rows cannot be drawn truthfully.
+// entry's masked rows as a grid of removed, added and replaced records under the stored header, and a preview's whole
+// text as a plain grid under line 1, or nothing (the line rows, the text view) whenever the input cannot be drawn
+// truthfully.
 
 import type { VNode } from "preact";
 import type { DiffRow } from "../../diff";
@@ -112,10 +113,52 @@ export function csvRowsView(rows: readonly DiffRow[], head: string | undefined):
     );
 }
 
-/** CSV and TSV: the `rows` form now; the `whole text` form is built with the preview command. */
+/**
+ * The `whole text` form: a grid of the preview's text, line 1 as the header and each line after it as one record, with
+ * nothing marked and no count; or null (the text view) when the text is not a string, the delimiter cannot be found,
+ * the header has fewer than two columns, there is no record, a line is empty or cannot be one record by itself (a
+ * quoted field that holds a line break, an unterminated or stray quote), or a record's column count differs from the
+ * header's. The file's final newline ends the last record; it is not one. A `cut` text that does not end at a line
+ * break drops its last line, which may be part of a record, and is null when that line holds an odd count of quotes (the
+ * cut fell inside a quoted field). The index column is the line's number in the file.
+ * @param text the masked text from the preview's reader
+ * @param cut whether the reader stopped at its bound before the end of the file
+ */
+export function csvWholeView(text: unknown, cut: boolean): VNode | null {
+    if (typeof text !== "string") return null;
+    const lines = text.split("\n");
+    if (lines[lines.length - 1] === "") lines.pop();
+    else if (cut && ((lines.pop()!.match(/"/g)?.length ?? 0) % 2 !== 0)) return null;
+    if (lines.length < 2 || lines.some((l) => l === "" || l === "\r")) return null;
+    const delimiter = sniffDelimiter(lines.map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l)).join("\n"));
+    if (!delimiter) return null;
+    const header = cellsOf(lines[0]!, delimiter);
+    if (!header || header.length < 2) return null;
+    const records: string[][] = [];
+    for (const line of lines.slice(1)) {
+        const cells = cellsOf(line, delimiter);
+        if (!cells || cells.length !== header.length) return null;
+        records.push(cells);
+    }
+    return (
+        <div class="r-df-scroll">
+            <table class="r-df-table csvr">
+                <thead><tr><th class="r-df-idx"></th>{header.map((c, j) => <th key={j}>{c}</th>)}</tr></thead>
+                <tbody>{records.map((cells, i) => (
+                    <tr key={i}>
+                        <td class="r-df-idx">{i + 2}</td>
+                        {cells.map((c, j) => <td key={j} class={parseNumericCell(c) != null ? "r-td-num" : undefined}>{c}</td>)}
+                    </tr>
+                ))}</tbody>
+            </table>
+        </div>
+    );
+}
+
+/** CSV and TSV: an entry's `rows`, and the preview's `whole text`, cut or not. */
 export const CSV_RENDERER: FileRenderer = {
     exts: ["csv", "tsv"],
-    forms: ["rows"],
+    forms: ["rows", "whole text"],
     takesCut: true,
-    render: (input: RendererInput) => (input.form === "rows" ? csvRowsView(input.rows, input.head) : null),
+    render: (input: RendererInput) => (input.form === "rows" ? csvRowsView(input.rows, input.head) : csvWholeView(input.text, input.cut)),
 };

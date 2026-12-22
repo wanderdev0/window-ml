@@ -53,6 +53,8 @@ import { sessionWhere } from "./session-where";
 import { fileGoTo, fileGoToHere } from "../sidebar/transcript/file-goto";
 import { filesButtonShown, filesLabel, FilesPanel, filesOpen, loadFilesOpen, setFilesOpen } from "./files-panel";
 import { SessionList } from "./session-list";
+import { OverlayShell } from "./overlay-shell";
+import { FilePreviewOverlay } from "./file-preview";
 import { useLayout, type Layout } from "./narrow";
 import { keepsFollow, pinGlide } from "./pin-glide";
 import { SessionWaiting } from "./session-waiting";
@@ -714,15 +716,10 @@ async function imageBlob(src: string): Promise<Blob | null> {
  * gives a file named after nothing. Saving goes through the platform, because what a save IS differs by device:
  * a download on a desktop, the share sheet on a phone.
  */
-function Lightbox({ platform }: { platform: ClientPlatform }) {
+export function Lightbox({ platform }: { platform: ClientPlatform }) {
     const src = lightboxSrc.value;
-    useEffect(() => {
-        if (!src) return;
-        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") lightboxSrc.value = null; };
-        addEventListener("keydown", onKey);
-        return () => removeEventListener("keydown", onKey);
-    }, [src]);
     if (!src) return null;
+    const close = () => { lightboxSrc.value = null; };
     const save = async (): Promise<void> => {
         const blob = await imageBlob(src);
         if (!blob) return;
@@ -730,17 +727,16 @@ function Lightbox({ platform }: { platform: ClientPlatform }) {
         platform.saveFile(`window-ml-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.${ext}`, blob);
     };
     return (
-        <div class="chat-lightbox" role="dialog" aria-label="Image" onClick={() => (lightboxSrc.value = null)}>
-            <div class="chat-lightbox-bar" onClick={(e) => e.stopPropagation()}>
-                <button class="tt hbtn" aria-label="Save this image" onClick={() => void save()}>
-                    <IconSave /><span class="tt-pop left" role="tooltip">Save this image</span>
-                </button>
-                <button class="tt hbtn" aria-label="Close" onClick={() => (lightboxSrc.value = null)}>
-                    <IconClose /><span class="tt-pop left" role="tooltip">Close (Esc)</span>
-                </button>
-            </div>
+        <OverlayShell label="Image" onClose={close} controls={<>
+            <button class="tt hbtn" aria-label="Save this image" onClick={() => void save()}>
+                <IconSave /><span class="tt-pop left" role="tooltip">Save this image</span>
+            </button>
+            <button class="tt hbtn" aria-label="Close" onClick={close}>
+                <IconClose /><span class="tt-pop left" role="tooltip">Close (Esc)</span>
+            </button>
+        </>}>
             <img src={src} alt="" />
-        </div>
+        </OverlayShell>
     );
 }
 
@@ -882,6 +878,7 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
             </DockFrame>
             <Notices store={store} />
             <Lightbox platform={platform} />
+            <FilePreviewOverlay store={store} />
             <DeleteConfirm store={store} />
             <RenameDialog store={store} />
             <GroupDialog />

@@ -44,7 +44,7 @@ function sameBytes(a: EditSide, b: EditSide): boolean {
 }
 
 /** True when `bytes` holds a NUL or is not valid UTF-8. Reads the real bytes, only to classify; nothing of them is returned. */
-function isBinary(bytes: Uint8Array): boolean {
+export function isBinary(bytes: Uint8Array): boolean {
     if (bytes.includes(0)) return true;
     try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); return false; } catch { return true; }
 }

@@ -13,7 +13,7 @@ import { shortStamp, fullStamp } from "../sidebar/format";
 import { cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
 import type { DirState } from "./files-panel";
 import { KindIcon, KIND_LABEL, fileKindOf } from "./files-kinds";
-import { RowNotes, join, rowLabel, rowOf, truncated } from "./files-rows";
+import { RowNotes, canPreview, join, rowLabel, rowOf, truncated } from "./files-rows";
 import { fixedThumbs, type Thumb, type ThumbSource } from "./files-thumbs";
 
 /** How the panel draws the folder it is in. */
@@ -33,6 +33,8 @@ interface ViewProps {
     menuFor?: (entry: FileListEntry, stored: string | null, detail: boolean) => ComponentChildren;
     /** the shown path of the row a "go to" asked for: marked `fp-target` (the panel scrolls it into view and focuses it once) */
     target?: string;
+    /** a file row or tile opens the file overlay through this, with the file's shown path; absent, a file does not open */
+    onPreview?: (path: string, entry: FileListEntry) => void;
     /** where a grid tile gets its picture; absent, every tile is its icon */
     thumbs?: ThumbSource;
     /** fixed pictures by shown path (`"refused"`: asked for, nothing drawn), used when there is no `thumbs`: the gallery's */
@@ -91,7 +93,7 @@ export function sortItems<T extends { i: number; entry: FileListEntry }>(items: 
  * @group chat
  * @gallery list {"d": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "report.pdf", "kind": "file", "size": 482113, "mtimeMs": 1795100090000, "hidden": true, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100060000, "hidden": false, "readonly": false}], "loading": false}, "path": "agent"}
  */
-export function ListView({ d, path, readonly = false, onOpen, onMore, menuFor, target }: ViewProps) {
+export function ListView({ d, path, readonly = false, onOpen, onMore, menuFor, target, onPreview }: ViewProps) {
     const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "name", dir: 1 });
     if (!d) return null;
     const items = sortItems(itemsOf(d, path, readonly), sort.key, sort.dir);
@@ -112,8 +114,9 @@ export function ListView({ d, path, readonly = false, onOpen, onMore, menuFor, t
                 <tbody>
                     {items.map((it) => {
                         const label = rowLabel(it.entry);
-                        const canOpen = it.dir && !it.shared;
-                        const open = () => onOpen(it.to, it.stored);
+                        const canOpen = (it.dir && !it.shared) || (!it.dir && !!onPreview && canPreview(it.entry, it.shared));
+                        const peek = onPreview && !it.dir && canPreview(it.entry, it.shared) ? () => onPreview(it.handle != null ? join(it.to, it.entry.name) : it.to, it.entry) : undefined;
+                        const open = peek ?? (() => onOpen(it.to, it.stored));
                         const menu = menuFor?.(it.entry, it.stored, d.detail === true);
                         const marked = target != null && it.to === target;
                         return (
@@ -151,7 +154,7 @@ export function ListView({ d, path, readonly = false, onOpen, onMore, menuFor, t
  * @gallery thumbnails {"d": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "photo.png", "kind": "file", "size": 70000, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "scan.png", "kind": "file", "size": 90000, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "old.jpg", "kind": "file", "size": 50000, "mtimeMs": 1795100000000, "hidden": true, "readonly": false}, {"name": "report.pdf", "kind": "file", "size": 482113, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}], "loading": false}, "path": "agent", "pictures": {"agent/photo.png": {"image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxLAAABHUlEQVR4nO3OWUpDURCE4V6d8zxbzhpnbeet1CJEREREREREJIiIiLvoTdgEkWvEmNx7Es/Dgf+xi/5Ejy2qRE8sqkRPLapEzyyqRM8tqkQvLKpELy2qRK8sqkSvLapEbyyqRG/tt/qJAWKQGCKGiRqXARO9s6p6iF6ij6gCjRCjxJjLfkwCJnpv2bqJP0Hjbvq+Cpjog33VRdQJmnBTZhiqI0L00bwOopNoCDRJwFmVeZAOiQqobO1EbtCUm8pWvAPiE9RGFARNu+nJirRPBAbNuOnZ8rVHNAU066YXa6gdYpdoImiOmHfWq9UV0SLQgpverHbbftNK0CKxRJT867tl2yA2iS3i30DLxAqxSqwR60QCJVACJVAC5QB9ADmtF2/6Wzm7AAAAAElFTkSuQmCC", "width": 48, "height": 32, "source": {"width": 4032, "height": 3024}}, "agent/scan.png": "refused", "agent/old.jpg": {"image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxLAAABHUlEQVR4nO3OWUpDURCE4V6d8zxbzhpnbeet1CJEREREREREJIiIiLvoTdgEkWvEmNx7Es/Dgf+xi/5Ejy2qRE8sqkRPLapEzyyqRM8tqkQvLKpELy2qRK8sqkSvLapEbyyqRG/tt/qJAWKQGCKGiRqXARO9s6p6iF6ij6gCjRCjxJjLfkwCJnpv2bqJP0Hjbvq+Cpjog33VRdQJmnBTZhiqI0L00bwOopNoCDRJwFmVeZAOiQqobO1EbtCUm8pWvAPiE9RGFARNu+nJirRPBAbNuOnZ8rVHNAU066YXa6gdYpdoImiOmHfWq9UV0SLQgpverHbbftNK0CKxRJT867tl2yA2iS3i30DLxAqxSqwR60QCJVACJVAC5QB9ADmtF2/6Wzm7AAAAAElFTkSuQmCC", "width": 48, "height": 32, "source": {"width": 800, "height": 600}}}}
  * @gallery thumbnail refused {"d": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "photo.png", "kind": "file", "size": 70000, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "scan.png", "kind": "file", "size": 90000, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "report.pdf", "kind": "file", "size": 482113, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}], "loading": false}, "path": "agent", "pictures": {"agent/photo.png": "refused", "agent/scan.png": "refused"}}
  */
-export function GridView({ d, path, readonly = false, onOpen, onMore, menuFor, thumbs, pictures, target }: ViewProps) {
+export function GridView({ d, path, readonly = false, onOpen, onMore, menuFor, thumbs, pictures, target, onPreview }: ViewProps) {
     const source = useMemo(() => thumbs ?? (pictures ? fixedThumbs(pictures) : undefined), [thumbs, pictures]);
     if (!d) return null;
     const items = itemsOf(d, path, readonly);
@@ -160,7 +163,7 @@ export function GridView({ d, path, readonly = false, onOpen, onMore, menuFor, t
             <ul class="fp-grid" role="list">
                 {items.map((it) => (
                     <GridTile key={it.i} it={it} source={it.dir ? undefined : source} path={it.handle != null ? join(it.to, it.entry.name) : it.to}
-                        detail={d.detail === true} onOpen={onOpen} menuFor={menuFor} marked={target != null && it.to === target} />
+                        detail={d.detail === true} onOpen={onOpen} onPreview={onPreview} menuFor={menuFor} marked={target != null && it.to === target} />
                 ))}
             </ul>
             <Status d={d} path={path} onMore={onMore} />
@@ -192,7 +195,7 @@ function decodeImage(src: string): Promise<void> {
  * arriving moves nothing and names line up across a row; one the source may not ask for (not an image, hidden, masked, an
  * older runtime) is the icon alone. It asks when it comes within one row of the grid's scroll box, and withdraws a request not yet sent when it leaves.
  */
-function GridTile({ it, source, path, detail, onOpen, menuFor, marked }: { it: Item; source?: ThumbSource; path: string; detail: boolean; onOpen: ViewProps["onOpen"]; menuFor?: ViewProps["menuFor"]; marked?: boolean }) {
+function GridTile({ it, source, path, detail, onOpen, onPreview, menuFor, marked }: { it: Item; source?: ThumbSource; path: string; detail: boolean; onOpen: ViewProps["onOpen"]; onPreview?: ViewProps["onPreview"]; menuFor?: ViewProps["menuFor"]; marked?: boolean }) {
     const wrap = useRef<HTMLLIElement>(null);
     const [decoded, setDecoded] = useState<string | null>(null);   // state: ui (the picture the page has decoded)
     const may = !!source?.may(it.entry);
@@ -230,6 +233,7 @@ function GridTile({ it, source, path, detail, onOpen, menuFor, marked }: { it: I
         <li ref={wrap} class="fp-tilewrap">
             {it.dir && it.shared ? <div class="fp-tile fp-dir fp-shared" {...mark} aria-disabled="true" {...cursorTipOn("Two entries share this name")}>{body}</div>
                 : it.dir ? <button class="fp-tile fp-dir" {...mark} onClick={() => onOpen(it.to, it.stored)}>{body}</button>
+                : onPreview && canPreview(it.entry, it.shared) ? <button class={`fp-tile fp-file${marked ? " fp-target" : ""}`} {...mark} onClick={() => onPreview(path, it.entry)}>{body}</button>
                 : <div class={`fp-tile fp-file${marked ? " fp-target" : ""}`} tabIndex={marked ? -1 : undefined} {...mark}>{body}</div>}
             {menu}
         </li>

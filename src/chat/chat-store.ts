@@ -514,6 +514,15 @@ export class ChatStore {
         return this.send({ type: "files.thumbnail", session: id, path }, { quiet: true });
     }
 
+    /** The start of one text or binary file under a session's `/files/` (`files.preview`), no `max`: the runtime's own bound
+     *  applies. Quiet: the overlay says what went wrong in the runtime's fixed sentence. The answer is the caller's to hold
+     *  in memory and drop; this store keeps none of it. */
+    async filePreview(key: SessionKey, path: string): Promise<CommandResult<"files.preview">> {
+        const id = parseSessionKey(key);
+        if (!id) return { ok: false, error: { code: "not-found", message: "no such session" } };
+        return this.send({ type: "files.preview", session: id, path }, { quiet: true });
+    }
+
     /** Ask the root for the count alone (one entry's worth). Asks that overlap run once more after, never in parallel. */
     async refreshFilesCount(key: SessionKey): Promise<void> {
         const id = parseSessionKey(key);
