@@ -466,7 +466,7 @@ test("RED TEAM sh proposal: no lifted card understates its tree's dangerous flag
     }
 });
 
-test("RED TEAM sh proposal: a rule naming an argument position or count past the reach cap is refused at once, with no card and nothing stored", T, async () => {
+test("RED TEAM sh proposal: a rule naming an argument position or count past the reach cap is refused as over-cap, with no card and nothing stored", T, async () => {
     const TOKEN = "REACH_3b9e_SECRET";
     const at = (n) => [
         `(c) => c.argv[0] === "gh" && c.argv.length === ${n}`,
@@ -485,24 +485,26 @@ test("RED TEAM sh proposal: a rule naming an argument position or count past the
         assert.equal(b.overCap, true, `control: ${src} is past the reach cap`);
         assert.equal(b.atoms, 2, `control: ${src} is under the atom cap (${b.atoms}), so the reach cap refuses it`);
     }
-    const t0 = Date.now();
     const r = await shellRun(bad.map((when) => ({ name: "propose_policy", args: { consumer: "sh", effect: "allow", when, label: "Far" } })), { approve: false });
-    const elapsed = Date.now() - t0;
     assert.equal(r.results.length, bad.length, `positive control: the worker answered all ${bad.length} proposals; got ${JSON.stringify(r.results).slice(0, 300)}`);
     assert.equal(r.cards.length, 0, "a rule past the reach cap reached a card");
     for (const [i, res] of r.results.entries()) {
         assert.equal(res, SH_REFUSAL_BREADTH, `the refusal for ${bad[i]} is not exactly SH_REFUSAL_BREADTH`);
         assert.ok(!String(res).includes(TOKEN), "the refusal carries the source");
     }
-    const recs = (await r.runLog()).filter((x) => x.run === r.hash && x.subsystem === "policy" && x.kind === "over-cap");
+    // Counted bound: the refusal is the derivation's over-cap answer for each source, and the run logged no probe or
+    // derive-disagree record at all (probes are move-run's next head; once they exist, a counted probe-of-zero fact
+    // is wanted here). The test's own timeout is the hang guard, not a wall-clock assertion.
+    const policyLogs = (await r.runLog()).filter((x) => x.run === r.hash && x.subsystem === "policy");
+    const recs = policyLogs.filter((x) => x.kind === "over-cap");
     assert.equal(recs.length, bad.length, `the run log has one over-cap record per refusal; got ${recs.length}`);
+    assert.equal(policyLogs.length, bad.length, `the run log has a non-over-cap policy record for a reach-cap refusal: ${JSON.stringify(policyLogs.map((x) => x.kind))}`);
     for (const rec of recs) {
         assert.deepEqual(Object.keys(rec.detail ?? {}).sort(), ["atoms"], "the run log detail holds more than the atom count");
         assert.equal(rec.detail.atoms, 2);
         assert.ok(!JSON.stringify(rec).includes(TOKEN), "the run log record carries the source");
     }
     assert.equal(allPolicies(await r.policies()).length, 0, "a refused proposal stored a policy");
-    assert.ok(elapsed < 15000, `a rule naming a huge argument number took ${elapsed} ms; it must be refused at once`);
 });
 
 test("RED TEAM sh proposal: the probe set cannot be keyed on, and a source with no judged calls still gets its card", T, async () => {
