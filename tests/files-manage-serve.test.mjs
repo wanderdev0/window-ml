@@ -5,9 +5,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { JSDOM } from "jsdom";
+import "./stub-css.mjs";
 import { RangedReader } from "../src/session/ranged-reader.ts";
 import { AgentFiles } from "../src/session/agent-files.ts";
 import { filesManageServer } from "../src/session/files-manage-serve.ts";
+import { filesListServer } from "../src/session/files-list-serve.ts";
 import { MANAGE_SENTENCE as S } from "../src/session/files-manage.ts";
 import { resolveHidden } from "../src/files-hide.ts";
 import { snapshotOf } from "./hide-snapshot.mjs";
@@ -133,6 +136,23 @@ test("a rename onto a file holding a value the source shows as a fake is refused
     refused(await w.server.rename("s1", "agent/copy.txt", "agent/real.txt"), "conflict", S.taken);
     assert.equal(await text(w.agent, "real.txt"), "k=hunter2hunter2");
     assert.deepEqual(await tree(w.agent), ["copy.txt", "real.txt"]);
+});
+
+test("the panel's move of a file and a folder whose shown names are masked keeps their stored names", T, async () => {
+    const dom = new JSDOM("<body></body>");
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node });
+    const { moveRows } = await import("../src/chat/files-actions.tsx");
+    const forms = [{ find: "hunter2hunter2", put: "[REDACTED:K]" }];
+    const w = await setup({ "hunter2hunter2.txt": "A", "dir hunter2hunter2/x.txt": "X", "d/hunter2hunter2.md": "M", "to/": "" }, { forms });
+    const lister = filesListServer({ open: () => w.reader.openPersonChannel(), attachedCount: async () => 0 });
+    const rowsOf = async (dir) => (await lister.list("s1", dir, { detail: true })).ok.entries.filter((e) => e.realName).map((entry) => ({ path: `${dir}/${entry.name}`, entry, detail: true }));
+    const rows = [...await rowsOf("agent"), ...await rowsOf("agent/d")];
+    assert.deepEqual(rows.map((r) => r.path).sort(), ["agent/[REDACTED:K].txt", "agent/d/[REDACTED:K].md", "agent/dir [REDACTED:K]"]);
+    const send = async (from, to) => { const r = await w.server.rename("s1", from, to); return "ok" in r ? { ok: true } : { ok: false, message: r.message }; };
+    assert.deepEqual(await moveRows(rows, "agent/to", "agent/to", send), []);
+    assert.deepEqual(await tree(w.agent), ["d/", "to/", "to/dir hunter2hunter2/", "to/dir hunter2hunter2/x.txt", "to/hunter2hunter2.md", "to/hunter2hunter2.txt"]);
+    // The masked name is no target: the runtime keeps it for itself.
+    refused(await w.server.rename("s1", "agent/to/[REDACTED:K].txt", "agent/[REDACTED:K].txt"), "invalid", S.reserved);
 });
 
 // --- refusals, by their sentence ---

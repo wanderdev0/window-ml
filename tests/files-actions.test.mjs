@@ -500,14 +500,14 @@ const moveTo = async (folder) => {
     await click(button("Move"));
 };
 
-test("Move to sends one rename a row, with the shown names, and none for a row already there", async () => {
+test("Move to sends one rename a row, each keeping the name its row shows, and none for a row already there", async () => {
     await panel();
     await openFolder("agent/plots");
     await select("agent/fake-key.txt", "agent/plots/one.png");
     await click($(".fp-selmove"));
     await moveTo("agent/real folder");
     await until(() => !$(".chat-dialog"));
-    assert.deepEqual(sent(), ["rename agent/fake-key.txt > agent/masked-dir/fake-key.txt", "rename agent/plots/one.png > agent/masked-dir/one.png"]);
+    assert.deepEqual(sent(), ["rename agent/fake-key.txt > agent/masked-dir/real key.txt", "rename agent/plots/one.png > agent/masked-dir/one.png"]);
     await item("agent/a.txt", "Move to…");
     await moveTo("agent/");
     await until(() => !$(".chat-dialog"));

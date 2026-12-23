@@ -188,12 +188,13 @@ type SendRename = (from: string, to: string) => Promise<{ ok: true } | { ok: fal
 type SendDelete = (path: string) => Promise<{ ok: true } | { ok: false; message: string }>;
 
 /** Move rows into `target`, one rename each and in order, leaving out a row already there; the refused ones are returned
- *  and the others stay moved. `folder` is the target as a person reads it. */
+ *  and the others stay moved. `folder` is the target as a person reads it. A row keeps its STORED name: a masked one is
+ *  a name the runtime refuses. */
 export async function moveRows(rows: readonly ActRow[], target: string, folder: string, send: SendRename): Promise<Refused[]> {
     const refused: Refused[] = [];
     for (const row of covering(rows)) {
         if (parentOf(row.path) === target) continue;
-        const r = await send(row.path, join(target, row.entry.name));
+        const r = await send(row.path, join(target, rowLabel(row.entry)));
         if (!r.ok) refused.push({ row, sentence: refusalSays(r.message, { name: rowLabel(row.entry), folder }, "move", rows.length > 1) });
     }
     return refused;
