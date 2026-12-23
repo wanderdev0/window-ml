@@ -1,6 +1,6 @@
 // popup.test.mjs — what the toolbar popup shows and sends today, area by area: connection, VRAM, stop all, permissions,
-// appearance, the gear, the "Open panel" rows and a change made elsewhere. ("This site" and "Waiting for you" are in
-// popup-whitelist.test.js.) It pins the CURRENT behaviour so a rebuild of the popup is checked against what it replaces.
+// appearance, the gear, the "Open panel" rows, a change made elsewhere and the clicks in "This site". (What "This site" and
+// "Waiting for you" draw is in popup-whitelist.test.js.) It pins the CURRENT behaviour so a rebuild of the popup is checked against what it replaces.
 //
 // The popup bundle runs in jsdom over the real popup.html with the scriptable mock `chrome` of helpers-popup-fixture.mjs.
 // A test titled `KNOWN BUG, the redesign flips this` pins behaviour nobody wants: it asserts what the popup does, not what it
@@ -26,6 +26,77 @@ test("popup: opening it asks the worker for the model list, the loaded models, t
     const types = [...new Set(p.sent.map((m) => m.type))].sort();
     assert.deepEqual(types, ["ACCESS_REQUESTS", "LIST_MODELS", "OLLAMA_PS", "PANEL_WAITS", "SITE_ACCESS", "START_ASKS"]);
     assert.deepEqual(p.payloads("LIST_MODELS"), [{ chatUrl: CHAT_URL, apiKey: "", kinds: true }]);
+});
+
+// --- this site ---
+
+const ORIGIN = "https://site.example";
+
+/** A SITE_ACCESS answer whose decision is `before`, then `after()` once that returns one: what an edit or an answer changed. */
+const siteAnswers = (before, after) => (pl) => ({ data: { lists: { always: [], session: [], denied: [], agents: {}, selfApprove: [] }, origin: pl.origin, decision: after(pl) ?? before } });
+
+/** Open the popup over a site at `before`, click the button with this id, and return the popup; an edit moves it to `then`. */
+const clickSite = async (before, id, then) => {
+    let edited = false;
+    const p = await loadPopup({ answers: { SITE_ACCESS: siteAnswers(before, (pl) => { edited ||= !!pl.edit; return edited ? then : null; }) } });
+    assert.equal(el(p, id).hidden, false, `${id} is offered for ${before}`);
+    el(p, id).click();
+    await p.flush();
+    return p;
+};
+
+/** The SITE_ACCESS payloads that carry an edit. */
+const siteEdits = (p) => p.payloads("SITE_ACCESS").filter((pl) => pl.edit);
+
+test("popup: Allow this session allows this site until the browser restarts, and the line says so", async () => {
+    const p = await clickSite("unknown", "siteAllowSession", "session");
+    assert.deepEqual(siteEdits(p), [{ origin: ORIGIN, edit: { op: "allow", origin: ORIGIN, scope: "session" } }]);
+    assert.equal(text(p, "siteState"), "is allowed to use window.ml until the browser restarts.");
+});
+
+test("popup: Always allow allows this site for good, and the line says so", async () => {
+    const p = await clickSite("unknown", "siteAllowAlways", "always");
+    assert.deepEqual(siteEdits(p), [{ origin: ORIGIN, edit: { op: "allow", origin: ORIGIN, scope: "always" } }]);
+    assert.equal(text(p, "siteState"), "is allowed to use window.ml.");
+});
+
+test("popup: Deny refuses this site, and the line says so", async () => {
+    const p = await clickSite("unknown", "siteDeny", "denied");
+    assert.deepEqual(siteEdits(p), [{ origin: ORIGIN, edit: { op: "deny", origin: ORIGIN } }]);
+    assert.equal(text(p, "siteState"), "is denied: its calls are refused.");
+});
+
+test("popup: Revoke on an allowed site takes the grant away", async () => {
+    const p = await clickSite("always", "siteRevoke", "unknown");
+    assert.deepEqual(siteEdits(p), [{ origin: ORIGIN, edit: { op: "revoke", origin: ORIGIN } }]);
+    assert.equal(el(p, "siteRevoke").hidden, true);
+});
+
+test("popup: on a denied site the same button reads Stop denying and lifts the denial", async () => {
+    const before = await loadPopup({ site: { decision: "denied" } });
+    assert.equal(text(before, "siteRevoke"), "Stop denying");
+    const p = await clickSite("denied", "siteRevoke", "unknown");
+    assert.deepEqual(siteEdits(p), [{ origin: ORIGIN, edit: { op: "undeny", origin: ORIGIN } }]);
+    assert.equal(text(p, "siteState"), "is not allowed to use window.ml. Its calls are refused.");
+});
+
+test("popup: answering a site's request for access redraws This site with what the answer changed", async () => {
+    let answered = false;
+    const request = { origin: ORIGIN, domain: "site.example", kind: "access", agents: false, at: Date.now(), state: "pending", asks: 1, allowed: false };
+    const p = await loadPopup({
+        accessRequests: (pl) => { answered ||= !!pl.decision; return { requests: answered ? [] : [request] }; },
+        answers: { SITE_ACCESS: siteAnswers("unknown", () => (answered ? "session" : null)) },
+    });
+    assert.equal(text(p, "siteState"), "is not allowed to use window.ml. Its calls are refused.");
+    [...p.doc.querySelectorAll(".req-buttons button")].find((b) => b.textContent === "Allow this session").click();
+    await p.flush();
+    assert.deepEqual(p.payloads("SITE_ACCESS"), [{ origin: ORIGIN }, { origin: ORIGIN }], "read again after the answer");
+    assert.equal(text(p, "siteState"), "is allowed to use window.ml until the browser restarts.");
+});
+
+test("popup: This site is about the active tab of the current window", async () => {
+    const p = await loadPopup();
+    assert.deepEqual(p.calls.tabsQueried, [{ active: true, currentWindow: true }]);
 });
 
 // --- connection: the summary, Save, Save & Test, the model list ---
@@ -231,6 +302,32 @@ test("popup: unloading two models names both", async () => {
     assert.deepEqual(status(p), ["Unloaded: qwen3:14b, llama3.2:3b", "ok"]);
 });
 
+test("popup: a partly offloaded model is counted by what it holds in VRAM, in the total and in its own line", async () => {
+    const offloaded = loadedModel({ sizeGB: 16, sizeBytes: 16 * 1024 ** 3 });
+    const p = await loadPopup({ preset: presets.connected({ loaded: [offloaded] }) });
+    assert.equal(text(p, "vram"), "11.00 GiB in use\n• qwen3:14b (8K ctx) — 11.00 GiB");
+});
+
+test("popup: Refresh that gets no answer from the worker hides the VRAM section", async () => {
+    let reads = 0;
+    const p = await loadPopup({ preset: presets.connected(), answers: { OLLAMA_PS: () => (reads++ ? { lastError: "port closed" } : { data: [loadedModel()] }) } });
+    assert.equal(el(p, "vramSection").style.display, "block");
+    el(p, "refreshVram").click();
+    await p.flush();
+    assert.equal(el(p, "vramSection").style.display, "none");
+});
+
+test("popup: after a failed unload the VRAM readout is still read again", async () => {
+    for (const failure of [{ error: "unload refused" }, { lastError: "port closed" }]) {
+        let reads = 0;
+        const p = await loadPopup({ preset: presets.connected(), fastTimers: true, answers: { OLLAMA_UNLOAD: () => failure, OLLAMA_PS: () => ({ data: reads++ ? [] : [loadedModel()] }) } });
+        el(p, "unload").click();
+        await settle(p);
+        assert.deepEqual(status(p), [`Unload failed: ${failure.error ?? failure.lastError}`, "err"]);
+        assert.equal(text(p, "vram"), "Nothing loaded.", JSON.stringify(failure));
+    }
+});
+
 // --- stop all ---
 
 test("popup: Stop all sends CANCEL_ALL_RUNS and says how many runs it stopped", async () => {
@@ -379,6 +476,13 @@ test("popup: Enter in the host box adds it, a bare host with a port is cut to th
     assert.equal(el(p, "hostDomain").value, "example.com:8443");
 });
 
+test("popup: Enter in the host box is used up by the popup, and other keys are not", async () => {
+    const p = await loadPopup({ preset: presets.connected() });
+    const press = (key) => { const e = new p.win.KeyboardEvent("keydown", { key, cancelable: true }); el(p, "hostDomain").dispatchEvent(e); return e.defaultPrevented; };
+    assert.equal(press("Enter"), true);
+    assert.equal(press("a"), false);
+});
+
 test("popup: a host that is not a hostname is refused before anything is requested", async () => {
     const p = await loadPopup({ preset: presets.connected(), grant: true });
     for (const bad of ["", "exa mple.com", "-a.example.com"]) {
@@ -434,6 +538,31 @@ test("popup: choosing a theme sets data-theme and saves only the theme at once",
     assert.equal("apiKey" in p.syncStore, false, "the connection fields wait for Save");
     const d = await loadPopup({ preset: presets.connected(), sync: { theme: "dark" } });
     assert.equal(d.doc.documentElement.dataset.theme, "dark", "the stored theme applies on open");
+});
+
+test("popup: under auto a dark system draws the popup dark", async () => {
+    const p = await loadPopup({ preset: presets.connected(), dark: true });
+    assert.equal(el(p, "theme").value, "auto");
+    assert.equal(p.doc.documentElement.dataset.theme, "dark");
+});
+
+test("popup: under auto the popup follows the system changing while it is open, both ways", async () => {
+    const p = await loadPopup({ preset: presets.connected() });
+    p.setSystemDark(true);
+    assert.equal(p.doc.documentElement.dataset.theme, "dark");
+    p.setSystemDark(false);
+    assert.equal(p.doc.documentElement.dataset.theme, "light");
+});
+
+test("popup: a chosen light or dark theme stays whatever the system does", async () => {
+    for (const theme of ["light", "dark"]) {
+        const p = await loadPopup({ preset: presets.connected(), sync: { theme }, dark: theme === "light" });
+        assert.equal(p.doc.documentElement.dataset.theme, theme, `${theme} on open, against the system`);
+        for (const on of [true, false, true]) {
+            p.setSystemDark(on);
+            assert.equal(p.doc.documentElement.dataset.theme, theme, `${theme}, system dark: ${on}`);
+        }
+    }
 });
 
 test("popup: the debug panel, the HUD and its corner, and the HUD beside DevTools each save at once", async () => {

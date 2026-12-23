@@ -88,11 +88,14 @@ export const presets = { fresh, connected, noOllama };
  * @param {boolean|"missing"|"throws"} [opts.incognito] what isAllowedIncognitoAccess answers; "missing" removes the API
  * @param {Array<{ tabId: number, origin: string, waiting: number }>} [opts.panelWaits] PANEL_WAITS' tabs
  * @param {{ open?: (o: object) => Promise<void> } | null} [opts.sidePanel] the side-panel API (null: absent)
+ * @param {boolean} [opts.dark] the system's colour scheme as the popup opens (`prefers-color-scheme: dark`; default light);
+ *   change it later with the returned `setSystemDark(on)`, which fires the media query's `change` listeners
  * @param {boolean} [opts.fastTimers] divide every delay of 100 ms or more by 100 (the 500 ms VRAM poll, the 1 s self-approval hold); the original delays are recorded in `timers`
- * @returns the window, the document, the sync store, what the popup sent, what else it called, whether it closed, and helpers
+ * @returns the window, the document, the sync store, what the popup sent, what else it called (`calls.tabsQueried` is each
+ *   `tabs.query` filter), whether it closed, and helpers
  */
 export async function loadPopup(opts = {}) {
-    const { tabUrl = "https://site.example/page", site = {}, startAsks = () => ({ asks: [] }), accessRequests = () => ({ requests: [] }), preset = {}, origins = [], grant = false, incognito = false, panelWaits, fastTimers = false } = opts;
+    const { tabUrl = "https://site.example/page", site = {}, startAsks = () => ({ asks: [] }), accessRequests = () => ({ requests: [] }), preset = {}, origins = [], grant = false, incognito = false, panelWaits, fastTimers = false, dark = false } = opts;
     const answers = {
         SITE_ACCESS: siteAnswer(site),
         START_ASKS: startAsks,
@@ -108,11 +111,18 @@ export async function loadPopup(opts = {}) {
     const win = dom.window;
     const syncStore = { ...preset.sync, ...opts.sync };
     const sent = [];
-    const calls = { tabsCreated: [], tabsUpdated: [], sidePanelOpened: [], permRequested: [], permRemoved: [], windowsUpdated: [] };
+    const calls = { tabsQueried: [], tabsCreated: [], tabsUpdated: [], sidePanelOpened: [], permRequested: [], permRemoved: [], windowsUpdated: [] };
     const timers = [];
     const granted = new Set(origins);
     const listeners = [];
-    win.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    let systemDark = dark;
+    const schemeListeners = new Set();
+    const scheme = {
+        get matches() { return systemDark; },
+        addEventListener: (type, f) => { if (type === "change") schemeListeners.add(f); },
+        removeEventListener: (type, f) => { if (type === "change") schemeListeners.delete(f); },
+    };
+    win.matchMedia = (q) => (q === "(prefers-color-scheme: dark)" ? scheme : { matches: false, addEventListener() {}, removeEventListener() {} });
     if (fastTimers) {
         const real = win.setTimeout.bind(win);
         win.setTimeout = (fn, ms, ...a) => { timers.push(ms); return real(fn, ms >= 100 ? ms / 100 : ms, ...a); };
@@ -150,7 +160,7 @@ export async function loadPopup(opts = {}) {
             remove: async (o) => { calls.permRemoved.push(structuredClone(o)); for (const x of o.origins || []) granted.delete(x); return true; },
         },
         tabs: {
-            query: async () => [{ id: 1, url: tabUrl }],
+            query: async (q) => { calls.tabsQueried.push(structuredClone(q)); return [{ id: 1, url: tabUrl }]; },
             create: async (o) => { calls.tabsCreated.push(structuredClone(o)); return {}; },
             update: async (id, o) => { calls.tabsUpdated.push({ id, ...structuredClone(o) }); return {}; },
         },
@@ -171,7 +181,9 @@ export async function loadPopup(opts = {}) {
     };
     /** Report a sync-storage change made elsewhere with exactly these `{ key: { oldValue?, newValue } }` pairs, storing nothing. */
     const changed = (changes) => { for (const f of [...listeners]) f(changes, "sync"); };
+    /** Switch the system between light and dark and fire the colour-scheme `change` listeners, as the OS doing it would. */
+    const setSystemDark = (on) => { systemDark = on; for (const f of [...schemeListeners]) f({ matches: on }); };
     /** The messages sent with this `type`, payloads only. */
     const payloads = (type) => sent.filter((m) => m.type === type).map((m) => m.payload);
-    return { win, doc: win.document, syncStore, sent, calls, timers, closed, flush, changed, changeSync, payloads, granted, world: preset.world };
+    return { win, doc: win.document, syncStore, sent, calls, timers, closed, flush, changed, changeSync, setSystemDark, payloads, granted, world: preset.world };
 }
