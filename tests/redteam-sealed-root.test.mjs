@@ -192,8 +192,8 @@ test("control: a closed root the page's own script attached is still described w
 /** A scripted fake CDP over two sealed hosts, `x-host` (two buttons) and `other-host` (an input). */
 function sealedCdp() {
     const seen = { asked: [], clicks: [], keys: [] };
-    const HOSTS = { "x-host": 2, "other-host": 12 }, INNER = { "3 button": [4, 5], "13 input": [14] };
-    const BOX = { o4: { line: LINE, cx: 50, cy: 60, w: 40, h: 20 }, o5: { line: "button «Second»", cx: 150, cy: 160, w: 40, h: 20 }, o14: { line: "input «Other»", cx: 250, cy: 260, w: 40, h: 20 } };
+    const HOSTS = { "x-host": 2, "other-host": 12, "outer-host": 20 }, INNER = { "3 button": [4, 5], "13 input": [14], "21 mid-host": [22], "23 button": [24] };
+    const BOX = { o4: { line: LINE, cx: 50, cy: 60, w: 40, h: 20 }, o5: { line: "button «Second»", cx: 150, cy: 160, w: 40, h: 20 }, o14: { line: "input «Other»", cx: 250, cy: 260, w: 40, h: 20 }, o24: { line: "button «Nested»", cx: 350, cy: 360, w: 40, h: 20 } };
     const cmd = (method, params) => {
         if (method === "Input.dispatchMouseEvent") { seen.clicks.push([params.x, params.y]); return {}; }
         if (method === "Input.dispatchKeyEvent") { seen.keys.push(params); return {}; }
@@ -202,7 +202,7 @@ function sealedCdp() {
             seen.asked.push(params.selector);
             return { nodeIds: params.nodeId === 1 ? (HOSTS[params.selector] ? [HOSTS[params.selector]] : []) : INNER[`${params.nodeId} ${params.selector}`] ?? [] };
         }
-        if (method === "DOM.describeNode") return { node: params.nodeId === 2 ? { shadowRoots: [{ nodeId: 3 }] } : params.nodeId === 12 ? { shadowRoots: [{ nodeId: 13 }] } : {} };
+        if (method === "DOM.describeNode") return { node: params.nodeId === 2 ? { shadowRoots: [{ nodeId: 3 }] } : params.nodeId === 12 ? { shadowRoots: [{ nodeId: 13 }] } : params.nodeId === 20 ? { shadowRoots: [{ nodeId: 21 }] } : params.nodeId === 22 ? { shadowRoots: [{ nodeId: 23 }] } : {} };
         if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "F1" } } };
         if (method === "Page.createIsolatedWorld") return { executionContextId: 77 };
         if (method === "DOM.resolveNode") return { object: { objectId: `o${params.nodeId}` } };
@@ -256,7 +256,7 @@ for (const [name, call, reply] of [
     ["type", type(), { result: "", cdpType: { selector: SEL, index: 0, text: "hi" } }],
 ]) test(`a run a page built: ${name} into a sealed root resolves nothing, acts on nothing and carries nothing inside`, T, async () => {
     const r = await run("page", call, reply);
-    assert.deepEqual({ asked: r.asked, clicks: r.clicks, keys: r.keys.length }, { asked: [], clicks: [], keys: 0 });
+    assert.deepEqual({ asked: r.asked, clicks: r.clicks, keys: r.keys.length, debuggerCalls: r.debuggerCalls.length }, { asked: [], clicks: [], keys: 0, debuggerCalls: 0 });
     assert.ok(!r.result.includes("Sealed-7d2c"), `the result says nothing inside the sealed root: ${r.result}`);
     assert.ok(!r.answer.includes("Sealed-7d2c"), `the page's own answer says nothing inside the sealed root: ${r.answer}`);
     assert.ok(r.answer.includes("done"), "control: this is what the page's own script is handed for its run");
@@ -270,6 +270,8 @@ test("control: a run a page built still clicks and types at a point through the 
     assert.ok(t.keys.length > 0);
 });
 
+// The zero key-call assertions below have two controls: the page-built point control just above (this route can send
+// keys at all) and, for a valid sealed selector, the person's-run control in the next section.
 for (const [label, call, reply] of [
     ["a plain-selector click answered with a sealed target", click({ selector: "button" }), { result: "", cdpShadowClick: { selector: SEL, index: 0 } }],
     ["a plain-selector type answered with a sealed target", type({ selector: "button" }), { result: "", cdpType: { selector: SEL, index: 0, text: "hi" } }],
@@ -292,19 +294,28 @@ for (const [label, call, reply] of [
     ["a sealed click with a null index", click(), { result: "", cdpShadowClick: { selector: SEL, index: null } }],
 ]) test(`a run a page built refuses every sealed reply: ${label}`, T, async () => {
     const r = await run("page", call, reply);
-    assert.deepEqual({ asked: r.asked, clicks: r.clicks, keys: r.keys.length }, { asked: [], clicks: [], keys: 0 }, `${label}: ${JSON.stringify({ asked: r.asked, clicks: r.clicks, keys: r.keys.length })}`);
+    assert.deepEqual({ asked: r.asked, clicks: r.clicks, keys: r.keys.length, debuggerCalls: r.debuggerCalls.length }, { asked: [], clicks: [], keys: 0, debuggerCalls: 0 }, `${label}: ${JSON.stringify({ asked: r.asked, clicks: r.clicks, keys: r.keys.length, debuggerCalls: r.debuggerCalls.length })}`);
     assert.ok(!r.result.includes("Sealed-7d2c"), `${label}: result says nothing inside the sealed root: ${r.result}`);
     assert.ok(!r.answer.includes("Sealed-7d2c"), `${label}: answer says nothing inside the sealed root: ${r.answer}`);
 });
 
 // --- a run the person started: the model's own selector and index, never the page's reply ---
 
-test("control: a run the person started clicks and types inside a sealed root, by the model's selector and index", T, async () => {
+// Positive control for the refusal rows above: the same reply fields (cdpShadowClick, cdpType), with a valid selector, in
+// a run the person started act and send keys, one hop and two hops. It does not use cdpShadowResolve.
+test("control: a run the person started clicks and types inside a sealed root, by the model's selector and index (one-hop and two-hop)", T, async () => {
     const c = await run("person", click({ index: 1 }), { result: "", cdpShadowClick: { selector: SEL, index: 1 } });
     assert.deepEqual(c.clicks[0], [150, 160]);
     const t = await run("person", type(), { result: "", cdpType: { selector: SEL, index: 0, text: "hi" } });
     assert.deepEqual(t.clicks[0], [50, 60]);
     assert.ok(t.keys.length > 0);
+    const NESTED = "outer-host >>> mid-host >>> button";
+    const c2 = await run("person", click({ selector: NESTED }), { result: "", cdpShadowClick: { selector: NESTED, index: 0 } });
+    assert.deepEqual(c2.asked, ["outer-host", "mid-host", "button"]);
+    assert.deepEqual(c2.clicks[0], [350, 360]);
+    const t2 = await run("person", type({ selector: NESTED }), { result: "", cdpType: { selector: NESTED, index: 0, text: "hi" } });
+    assert.deepEqual(t2.clicks[0], [350, 360]);
+    assert.ok(t2.keys.length > 0);
 });
 
 for (const [name, call, reply, own] of [
