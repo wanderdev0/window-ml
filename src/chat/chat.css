@@ -2647,7 +2647,10 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-pathrow > .fp-path { flex: 1 1 auto; }
 /* How many rows are selected, in the path bar's row: never taller than the path box, so the rows below stay where they are. */
 .fp-selbar { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; height: 30px; padding: 0 2px 0 10px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 18%, transparent); font-size: .88em; white-space: nowrap; }
-.fp-selclear { width: 26px; height: 26px; padding: 0; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; color: var(--fg); }
+.fp-selbtn { width: 26px; height: 26px; padding: 0; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; color: var(--fg); }
+/* A finger's button is as tall as the bar's row, which does not grow. */
+@media (pointer: coarse) { .fp-selbtn { width: 30px; height: 30px; } }
+.fp-selbtn svg { width: 15px; height: 15px; }
 .fp-selclear svg { width: 13px; height: 13px; }
 /* A row is selected by a click: no text selection on a double or Shift click, no callout on a long press. */
 .fp-body [data-sel] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -2769,3 +2772,8 @@ button.fp-tile.fp-file { cursor: pointer; }
 /* The rename-in-place text field itself, sized to sit in a file row. */
 .fdlg-rename-input { width: 100%; min-width: 0; box-sizing: border-box; padding: 2px 6px; border: 1px solid var(--fg-dim); border-radius: 5px; background: var(--bg); color: var(--fg); font: inherit; font-size: .92em; }
 .fdlg-rename .fdlg-marked, .fdlg-rename-err { font-size: .86em; color: var(--fg-dim); padding: 0 2px; }
+/* A row's text is not selectable; the field that replaces its name is. A tile's field takes the tile's width. */
+.fp-body .fdlg-rename-input { user-select: text; -webkit-user-select: text; }
+.fp-tile .fdlg-rename { flex: 0 0 auto; align-self: stretch; text-align: left; }
+/* The folder, row or part of the path, that a drag of rows would drop into. */
+.fp .fp-drop, .fp .fp-body .fp-drop[data-sel] { outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 18%, transparent); }

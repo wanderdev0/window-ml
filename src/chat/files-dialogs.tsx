@@ -136,8 +136,8 @@ export function FilesMoveDialog({ names, complete, busy, refusal, onMove, onClos
     /** the folders inside `parent`, null when `parent` is not a folder; the caller limits them to folders under `agent/` */
     complete: (parent: string) => Promise<readonly FileListEntry[] | null>;
     busy: boolean;
-    /** why the last move was refused */
-    refusal?: string | null;
+    /** why the last move was refused: a sentence, or one for each row that was */
+    refusal?: string | readonly string[] | null;
     onMove: (folder: string) => void;
     onClose: () => void;
     /** the field's text on open */
@@ -186,7 +186,7 @@ export function FilesMoveDialog({ names, complete, busy, refusal, onMove, onClos
         else if (e.key === "Tab" && open && !e.shiftKey) { e.preventDefault(); accept(active >= 0 ? active : 0); }
         else if (e.key === "Enter") { e.preventDefault(); if (open && active >= 0) accept(active); else move(); }
     };
-    const shownRefusal = bad ?? refusal;
+    const refusals = bad ? [bad] : typeof refusal === "string" ? [refusal] : refusal ?? [];
     const marked = markedParts(text, "prose", true).some((p) => p.mark);
     return (
         <Card inline={inline} onClose={onClose} labelledBy="fdlg-mv-h" initialFocus={input}>
@@ -207,7 +207,7 @@ export function FilesMoveDialog({ names, complete, busy, refusal, onMove, onClos
                     ))}
                 </ul>
             ) : null}
-            {shownRefusal ? <p class="chat-dialog-hint fdlg-wrap" role="alert"><VisibleText text={shownRefusal} line /></p> : null}
+            {refusals.map((r, i) => <p key={i} class="chat-dialog-hint fdlg-wrap" role="alert"><VisibleText text={r} line /></p>)}
             {/* A press on a button keeps the field's focus, so the list does not close and move the button from under it. */}
             <div class="chat-dialog-actions fdlg-actions" onMouseDown={(e) => e.preventDefault()}>
                 <button type="button" class="btn" onClick={onClose}>Cancel</button>
