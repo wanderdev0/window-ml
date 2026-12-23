@@ -52,7 +52,9 @@
 //
 // The last line a sweep prints is `BENCH DONE <name> runs=… ok=… errors=… report=… page=…` (also done.json in the sweep
 // directory), and it exits 0 when no run errored, 2 when some did, 1 when the runner itself failed, 75 when it paused at
-// the memory budget (run the same command again to go on).
+// the memory budget (run the same command again to go on). Told to stop (SIGTERM, SIGHUP, SIGINT) it starts nothing more, cuts the running
+// cells short WITHOUT recording them, and exits 143, 129 or 130 within 20 s (`stopped=<signal>` on the last line, `stopped`
+// and `resume` in done.json); the same command runs what is left.
 //
 // The sweep is RESUMABLE: each cell's measurement is written under a content-addressed key covering the
 // cell's configuration AND the build it ran against, so a six-hour sweep that dies at hour five resumes
@@ -94,6 +96,7 @@ import { pastRuns, predictCells, forecast, forecastText, estimateCheck, latestPr
 import { estimateLine } from "./estimate-line.mjs";
 import { headerHelp } from "./cli-help.mjs";
 import { statusWriter } from "./status.mjs";
+import { listenForStop, stopExit } from "./stop.mjs";
 import { startBudget, tooSmall, limitWhence, fmtBytes, parseSize, register, update, unregister, openFootprints, logFootprint, ledger, PAUSED_EXIT, pausesAt } from "./memory-budget.mjs";
 import { failureShape, menuText, groupHeld, groupCommands, freeingCommands, duplicatesToRelease, shellLine, inDir, HOLD_HINTS } from "./hold-menu.mjs";
 import { fitRasch } from "./rasch.mjs";
@@ -224,7 +227,7 @@ async function renderPdf(session, dir, name) {
     await writeFile(path.join(dir, "run.html"), html);
     // `||=` on a promise, not on the browser: with --jobs N several cells reach here at once, and awaiting
     // the value would let each start its own launch.
-    pdfBrowser ||= chromium.launch({ headless: true });
+    pdfBrowser ||= chromium.launch({ headless: true, handleSIGINT: false });
     const page = await (await pdfBrowser).newPage();
     try {
         await page.setContent(html, { waitUntil: "load" });
@@ -314,7 +317,7 @@ async function runCell(cell, ctx, index) {
         return hit;
     }
     // The memory budget (memory-budget.mjs): no cell starts once the sweep paused at it, nor while its browser would not fit.
-    if (!(await memoryLets(cell, ctx))) return null;
+    if (!(await memoryLets(cell, ctx)) || ctx.stop.stopped()) return null;
     // Where its artifacts land is known now, so the page can open a run WHILE it runs: they are rewritten on every
     // event, and the open viewer reloads as the run moves.
     ctx.report?.(index, "running", { path: path.relative(ctx.sweepDir, dir) });
@@ -377,10 +380,18 @@ async function runCell(cell, ctx, index) {
             // In the ledger while it runs, so the budget counts its browser (a detached child is not the runner's).
             try { register({ kind: "running", pid: held.pid, sweep: ctx.spec.name, repo: ROOT, cell: label, task: t.id, model: driverModel(cell, ctx) }); } catch { /* the budget then counts it under the runner */ }
             ({ run, statuses } = await held.ran);
-        } else run = await runOnce(runConfig(cell, env, dir, { ...(nextTurn ? { nextTurn } : {}), onEvent,
+        } else run = await runOnce(runConfig(cell, env, dir, { ...(nextTurn ? { nextTurn } : {}), onEvent, handleSIGINT: false,
             havePrice: ctx.scores ? (h) => !missingSnapshots(ctx.scores, [h]).length : null }));
     } catch (err) {
         run = { events: [], result: null, error: String(err), runMs: 0, approvals: [], seedBoundaryStep: -1 };
+    }
+
+    // Told to stop while it ran (stop.mjs): its browser was closed under it, so this is no result. Nothing is saved, and
+    // the same command runs the cell again.
+    if (ctx.stop.stopped()) {
+        ctx.log(`  ⊘ ${label}: cut short by ${ctx.stop.stopped()}, not recorded`);
+        ctx.report?.(index, "pending");
+        return null;
     }
 
     const measurement = measureRun({ ...run, stream: run.stream ?? cellStream(cell) }, t);
@@ -474,7 +485,7 @@ const driverModel = (cell, ctx) => cell.effects.backend?.model ?? ctx.backend?.m
  * released or an app closed gives back. A refusal only for promised memory (admits' `promised`) waits under every mode.
  */
 async function memoryLets(cell, ctx) {
-    if (ctx.paused) return false;
+    if (ctx.paused || ctx.stop.stopped()) return false;
     if (!ctx.budget?.active) return true;
     let said = null;
     for (;;) {
@@ -499,7 +510,7 @@ async function memoryLets(cell, ctx) {
         }
         said = a.why;
         await new Promise((r) => setTimeout(r, 15_000));
-        if (ctx.paused) { ctx.waiting = null; return false; }
+        if (ctx.paused || ctx.stop.stopped()) { ctx.waiting = null; return false; }
     }
 }
 
@@ -782,6 +793,7 @@ const main = async () => {
         capture: args.capture || spec.capture || "failure",
         log: (s) => console.log(s),
         budget, paused: null, wouldHold: [],
+        stop: listenForStop({ onStop: (sig) => console.log(`  ⏹ STOPPING (${sig}): no new cell starts, and the running ones are cut short and not recorded`) }),
         pause(why) { if (!this.paused) { this.paused = why; console.log(`  ⏸ PAUSED at the memory budget (${why}): no new cell starts and nothing more is held; the sweep ends once the running cells do`); } },
     };
     // The live page, when asked for. Every cell is seeded as QUEUED so the whole matrix is visible from the
@@ -1011,13 +1023,17 @@ const main = async () => {
     // fits beside what is loaded. Without a real backend every cell is the fake's, so it is one lane.
     if (args.lanes) {
         const gate = backend ? fitsGate(backend, info) : async () => ({ go: true, local: false, why: "the fake model" });
-        await runLanes(cells.slice(0, nRun), {
+        await ctx.stop.race(runLanes(cells.slice(0, nRun), {
             modelOf: (c) => c.effects.backend?.model ?? backend?.model ?? "",
             gate, settle: backend ? settleUntilResident(gate) : async () => {},
             fn: (cell, i) => runAttempts(cell, ctx, i),
             maxLanes: args.jobsSet ? args.jobs : Infinity, log: (s) => console.log(s),
-        });
-    } else await pool(cells.slice(0, nRun), args.jobs, (cell, i) => runAttempts(cell, ctx, i));
+        }));
+    } else await ctx.stop.race(pool(cells.slice(0, nRun), args.jobs, (cell, i) => runAttempts(cell, ctx, i)));
+    // Stopped: a cell cut short, or still unwinding, has no result. That goes for a re-run too: the failure it was to
+    // replace is in history/ by now.
+    const stopped = ctx.stop.stopped();
+    if (stopped) runsState.forEach((r, i) => { if (r.state !== "done") { r.state = "pending"; results[i] = undefined; } });
     const finished = Date.now();
     unfollow();
     resPoll?.stop();
@@ -1083,6 +1099,7 @@ const main = async () => {
         // What may leave this machine for the bench store, as sync.json has said since the start (sync.mjs `syncRecordFor`).
         ...(syncRule.off || syncRule.tasksOff.length ? { sync: syncRule } : {}),
         timeline: (ganttAt = 0, sweepTimeline()),
+        ...(stopped ? { stopped: { signal: stopped, resume } } : {}),
     };
     // report.html — the live page with the final state baked in. Written ALWAYS, not only with --serve:
     // the page is already an index of the runs, so archiving it is what makes the sweep directory
@@ -1142,12 +1159,14 @@ const main = async () => {
     const done = doneSummary(spec.name, runs.filter((r) => !r.onDisk), { report: path.relative(ROOT, reportPath), page, retried: ctx.retried,
         held: ctx.held.runs.map(({ pid, cell, dir, attach, expiresAt }) => ({ pid, cell, dir, attach, expiresAt })), kept: ctx.kept });
     if (ctx.paused) Object.assign(done, { paused: ctx.paused, exit: PAUSED_EXIT, resume });
+    if (stopped) Object.assign(done, { stopped, exit: stopExit(stopped), resume });
     if (ctx.wouldHold.length) done.wouldHold = ctx.wouldHold;
     if (ctx.released.length) done.released = ctx.released;
     await writeFile(path.join(sweepDir, "done.json"), JSON.stringify(done, null, 2));
     // Into the bench store, when one is configured (sync.mjs; off by default): EVERYTHING pending, not only this sweep,
     // so a push that failed before is made good now. Never the sweep's failure, and recorded either way (status shows it).
-    const storeCfg = args.sync === false ? null : storeFromEnv();
+    // Not when stopped: a push takes longer than whoever sent the signal waits, and the next sweep makes it good.
+    const storeCfg = args.sync === false || ctx.stop.stopped() ? null : storeFromEnv();
     if (storeCfg) {
         const r = await pushAndRecord(openStore(storeCfg), { log: console.log }, { by: "sweep" });
         if (!r.ok) console.log(`  ${lastPushLine(r)}`);
@@ -1158,6 +1177,7 @@ const main = async () => {
     if (done.held.length) console.log(`  ${done.held.length} run${done.held.length === 1 ? "" : "s"} of this sweep held open (each until /end, ${ctx.held.idleMin ?? HOLD_IDLE_MIN} idle minutes, or released below).`);
     const menu = menuText(budget.refresh() && budget.entries(), { resume: ctx.paused ? resume : null, wouldHold: ctx.wouldHold, paused: ctx.paused });
     if (menu.length) console.log(menu.join("\n"));
+    if (stopped) console.log(`  STOPPED by ${stopped}. The same command runs what is left: ${resume}`);
     budget.stop();
     console.log(doneLine(done));
     // Exit, rather than wait for every handle to close: everything is written, and the exit IS the signal.
