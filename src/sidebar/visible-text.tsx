@@ -1,4 +1,4 @@
-// visible-text.tsx — draws text a model or a page wrote where a person approves, with every control, direction and invisible character shown as a marker in an element of its own.
+// visible-text.tsx — draws text a model or a page wrote where a person approves it, and in every JSON tree and returned value, with every control, direction and invisible character shown as a marker in an element of its own.
 
 // The class and the two written forms are src/agent/security.ts's. The element (`.ctl-mark`) is what tells a marker from
 // the same words typed in an argument. Copy buttons, link addresses and selectors keep the exact text: only what is drawn
