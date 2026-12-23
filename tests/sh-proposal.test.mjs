@@ -515,20 +515,22 @@ test("a rule that does not pin the subcommand has a probe credited to its own le
 /** A rule over the made-up three-level program, and the judge's answer to it with `breadth` in place of its own. */
 const deepRule = (rest) => { const tree = LIFT.liftPolicy(`(c) => c.argv[0] === "deep" && ${rest}`, "sh").tree; return { tree, source: TREE.renderPredicate(tree, "sh"), breadth: deriveBreadth(tree, DEEP_MANIFESTS) }; };
 const deepJudge = (r, drop = () => false) => PROBES.judgeProbes(r.tree, r.source, "allow", { ...r.breadth, warnings: r.breadth.warnings.filter((w) => !drop(w)) }, DEEP_MANIFESTS);
+/** That the judge refuses: a probe disagreed with the card, or a flag the card leaves out has no proof that it is absent. */
+const refuses = (got, message) => assert.ok(got?.disagree === "flag" || got?.overCap === true, `${message ?? "refused"}: ${JSON.stringify(got)}`);
 test("a spelling two levels share is judged as what describeCall says it is after the subcommand: the lower level's effect is on the card, and a card without it is refused", () => {
     // `-s` runs a program for `deep` and writes for `deep a`; `-t` reaches the network for `deep a` and runs a program for `deep a x`.
     for (const [rest, flag, line] of [['c.argv[1] === "a"', "-s", "writes a"], ['c.argv[1] === "a" && c.argv[2] === "x"', "-t", "runner a x"]]) {
         const r = deepRule(rest), own = (w) => w.flag === flag;
         assert.deepEqual(r.breadth.warnings.filter(own).map((w) => `${w.kind} ${w.under.join(" ")}`).filter((l) => !/ [a-z] [a-z]$/.test(l) || l === line), [line], "the lower level's meaning, and not the upper's");
         assert.equal(deepJudge(r), undefined, "control: the true derivation agrees");
-        assert.deepEqual(deepJudge(r, (w) => own(w) && `${w.kind} ${w.under.join(" ")}` === line), { disagree: "flag" }, `${line} ${flag} left out is found`);
+        refuses(deepJudge(r, (w) => own(w) && `${w.kind} ${w.under.join(" ")}` === line), `${line} ${flag} left out is found`);
     }
 });
 /** `c.argv[i] === word` for each given place. */
 const at = (words) => Object.entries(words).map(([i, w]) => `c.argv[${i}] === "${w}"`).join(" && ");
 /** Rules that hold options of an upper level, and their values, before the subcommand they pin or leave open; and the
- *  levels whose flags a call each admits can carry. At any other level the card may warn, which no call can show
- *  wrong: that it does is recorded here and not required. */
+ *  levels whose flags a call each admits can carry. At any other level the card warns of flags that are proved
+ *  absent, so leaving one of those out passes. */
 const UNDER_A = ["a", "a x", "a y"], UNDER_AB = [...UNDER_A, "b", "b x", "b y"];
 const OPTIONS_FIRST = [
     [at({ 1: "--v0", 2: "V", 3: "a" }), UNDER_A],
@@ -549,7 +551,7 @@ for (const [rest, levels] of OPTIONS_FIRST) test(`options before a subcommand, $
     const flags = r.breadth.warnings.filter((w) => w.flag !== undefined), under = (w) => w.under.join(" ");
     for (const l of levels) assert.ok(flags.some((w) => under(w) === l), `control: the card warns of flags at "${l}"`);
     assert.equal(deepJudge(r), undefined, "control: the true derivation agrees");
-    const found = flags.filter((w) => deepJudge(r, (x) => x === w)?.disagree === "flag");
+    const found = flags.filter((w) => deepJudge(r, (x) => x === w) !== undefined);
     assert.deepEqual(flags.filter((w) => !found.includes(w)).map((w) => `${under(w)} ${w.flag}`), flags.filter((w) => !levels.includes(under(w))).map((w) => `${under(w)} ${w.flag}`));
 });
 /** Whether the rule admits `deep <words>`, over plain facts. */
@@ -559,11 +561,12 @@ const NO_OPTIONS = 'c.argv.every((v) => !(v.startsWith("--p") || v.startsWith("-
 /** A rule that holds the subcommand `a` back to the 19th word, with every option but the one that takes a value ruled
  *  out: only `--v0 V` nine times over leads to it, and no word before it may be `a`. */
 const HELD_BACK = `${Array.from({ length: 18 }, (_, k) => `!(c.argv[${k + 1}] === "a")`).join(" && ")} && c.argv[19] === "a" && ${NO_OPTIONS}`;
-test("a flag the card leaves out, whose search a bound ends: the rule is refused as too large to describe, never passed unprobed", () => {
+test("a subcommand held back to the 19th word: the rule passes with its own card, and a card without a flag of it does not", () => {
     const r = deepRule(HELD_BACK), own = (w) => w.flag === "-t" && w.under.join(" ") === "a";
     assert.ok(deepHolds(r, `${"--v0 V ".repeat(9)}a -t`), "control: a call it admits has the flag");
     assert.ok(r.breadth.warnings.some(own), "control: the card warns of it");
-    assert.deepEqual(deepJudge(r, own), { overCap: true });
+    assert.equal(deepJudge(r), undefined, "control: the true derivation agrees");
+    refuses(deepJudge(r, own));
 });
 /** Rules whose only calls with one flag need more words than the rule names, or a word it fixes twice; and such a call. */
 const LONGER = [
@@ -589,7 +592,7 @@ for (const [name, rest, under, flag, call] of [...LONGER, ...ELSEWHERE]) test(`$
     assert.ok(deepHolds(r, call), "control: the rule admits the call");
     assert.ok(r.breadth.warnings.some(own), "control: the card warns of it");
     assert.equal(deepJudge(r), undefined, "control: the true derivation agrees");
-    assert.deepEqual(deepJudge(r, own), { disagree: "flag" });
+    refuses(deepJudge(r, own));
 });
 test("a flag a rule admits only in another spelling, among others in one word or with a value the rule names: a card without its warning does not pass", () => {
     const seen = { cluster: 0, value: 0 };
@@ -599,7 +602,7 @@ test("a flag a rule admits only in another spelling, among others in one word or
         if (r.breadth.overCap || !r.breadth.warnings.some(own)) return;
         seen[kind]++;
         assert.equal(PROBES.judgeProbes(r.tree, r.source, "allow", r.breadth), undefined, `control: the true derivation agrees: ${when}`);
-        assert.deepEqual(PROBES.judgeProbes(r.tree, r.source, "allow", { ...r.breadth, warnings: r.breadth.warnings.filter((w) => !own(w)) }), { disagree: "flag" }, when);
+        refuses(PROBES.judgeProbes(r.tree, r.source, "allow", { ...r.breadth, warnings: r.breadth.warnings.filter((w) => !own(w)) }), when);
     };
     const walk = (program, cmd, under) => {
         for (const [flag, spec] of Object.entries(cmd.flags ?? {})) {
@@ -618,30 +621,22 @@ test("a flag a rule admits only in another spelling, among others in one word or
 });
 /** `n` alternatives, each a word at its own place from `from` on. */
 const oneOfPlaces = (from, n) => `(${Array.from({ length: n }, (_, k) => `c.argv[${from + k}] === "w"`).join(" || ")})`;
-test("a rule that lists several options for one word, or a call length, is searched to the end and passes with its own card", () => {
+test("a rule that lists several options for one word, or a call length, passes with its own card", () => {
     for (const rest of ['["-s","--v0"].includes(c.argv[1]) && c.argv.length === 5 && c.argv[4] === "-s"', 'c.argv.length === 4 && c.argv.some((v) => v.startsWith("--p0") || v.startsWith("--v0")) && c.argv[3] === "-s"'])
         assert.equal(deepJudge(deepRule(rest)), undefined, rest);
 });
-/** A branch with no `-s` in it, where `--p0` may be the value of a `--v0` and not an option. */
-const NO_S = `c.argv.every((v) => !(v.startsWith("-s") || v.startsWith("--e"))) && ${[1, 3, 5].map((k) => `!(c.argv[${k}] === "--p0")`).join(" && ")}`;
-/** For each bound of the search, a rule whose only calls with `a`'s `-s` are in the part the bound drops; and the same
- *  shape within the bound, where there is one, whose search finds the call. */
-const CUTS = [
-    ["64 ways of satisfying the rule", `(c.argv[1] === "b" || c.argv[1] === "a" && !(c.argv[2] === "q")) && ${oneOfPlaces(3, 8)} && ${oneOfPlaces(11, 8)}`,
-        `(c.argv[1] === "b" || c.argv[1] === "a" && !(c.argv[2] === "q")) && ${oneOfPlaces(3, 8)}`],
-    ["128 words read for a subcommand's place", HELD_BACK, 'c.argv[3] === "a" && !(c.argv[1] === "a") && !(c.argv[2] === "a")', "-t"],
-    ["two ways kept beside the plain one", `c.argv.length === 7 && (c.argv[1] === "--v0" && c.argv[3] === "--v0" && c.argv[5] === "a" || ${NO_S})`,
-        `c.argv.length === 7 && (c.argv[1] === "--v0" && c.argv[3] === "a" || ${NO_S})`],
-    ["20,000 calls built", `c.paths.every((p) => p.inRoot) && c.argv[1] === "b" && (${oneOfPlaces(3, 7)} && ${oneOfPlaces(17, 8)} && c.argv.every((v) => !v.startsWith("-s")) || c.argv[2] === "q")`,
-        `c.paths.every((p) => p.inRoot) && c.argv[1] === "b" && (${oneOfPlaces(3, 7)} && c.argv.every((v) => !v.startsWith("-s")) || c.argv[2] === "q")`, "-s", "b"],
-];
-for (const [bound, past, within, flag = "-s", under = "a"] of CUTS) test(`a call only in what a bound drops, ${bound}: the rule is refused, and within the bound the call is found`, () => {
-    // The last bound is spent on the flags of `a`, which no call of the rule can carry.
-    const own = (w) => w.flag === flag && w.under.join(" ") === under;
-    for (const r of [deepRule(past), deepRule(within)]) assert.ok(r.breadth.warnings.some(own), "control: the card warns of it");
-    if (bound.startsWith("two")) assert.ok(deepHolds(deepRule(past), "--v0 V --v0 V a -s"), "control: a call it admits has the flag");
-    assert.deepEqual(deepJudge(deepRule(past), own), { overCap: true });
-    assert.deepEqual(deepJudge(deepRule(within), own), { disagree: "flag" });
+test("a rule with more ways of satisfying it than are read is refused when the card leaves a flag out, and one within that number too", () => {
+    const either = '(c.argv[1] === "b" || c.argv[1] === "a" && !(c.argv[2] === "q"))', own = (w) => w.flag === "-s" && w.under.join(" ") === "a";
+    const within = deepRule(`${either} && ${oneOfPlaces(3, 8)}`), past = deepRule(`${either} && ${oneOfPlaces(3, 8)} && ${oneOfPlaces(11, 8)}`);
+    for (const r of [within, past]) { assert.ok(r.breadth.warnings.some(own), "control: the card warns of it"); refuses(deepJudge(r, own)); }
+    assert.equal(deepJudge(within), undefined, "control: the true derivation agrees");
+    // Its own card leaves out the options of `deep` itself, rightly, and past the bound that cannot be told from wrongly.
+    assert.deepEqual(deepJudge(past), { overCap: true });
+    // A flag of `deep` itself, which `a x` rules out and the card does not list: only the count of ways can refuse the rule.
+    const pinned = (n) => deepRule(`c.argv[1] === "a" && c.argv[2] === "x" && ${oneOfPlaces(3, 8)}${n ? ` && ${oneOfPlaces(11, 8)}` : ""}`);
+    const noCard = (r) => PROBES.judgeProbes(r.tree, r.source, "allow", r.breadth, { deep: { ...DEEP_MANIFESTS.deep, command: { ...DEEP_MANIFESTS.deep.command, flags: { ...DEEP_MANIFESTS.deep.command.flags, "--unlisted": { effects: ["write"] } } } } });
+    assert.equal(noCard(pinned(false)), undefined, "control: within the bound the first words prove the flag absent");
+    assert.deepEqual(noCard(pinned(true)), { overCap: true }, "past it nothing is proved");
 });
 test("a rule whose own words give no call it admits is refused when the card leaves a flag out, and so is one with one such branch", () => {
     // No shipped manifest describes `deep`, so no call of it has `described`.
@@ -652,7 +647,7 @@ test("a rule whose own words give no call it admits is refused when the card lea
         assert.deepEqual(deepJudge(r, own), { overCap: true }, rest);
     }
 });
-test("ordinary rules over the shipped programs are searched to the end, one of nine alternatives included", () => {
+test("ordinary rules over the shipped programs pass with their own cards, one of nine alternatives included", () => {
     const nine = ["status", "log", "diff", "show", "branch", "add", "commit", "fetch", "tag"];
     for (const rest of ['c.argv[1] === "log"', nine.map((n) => `c.argv[1] === "${n}"`).join(" || "), 'c.argv[1] === "-C" && c.argv[2] === "/w" && c.argv[3] === "log"', 'c.argv[1] === "remote" && c.argv[2] === "add"']) {
         const tree = LIFT.liftPolicy(`(c) => c.argv[0] === "git" && (${rest})`, "sh").tree;
@@ -669,7 +664,7 @@ test("the judge finds a nested level's dropped option when the word after it is 
         const r = deepRule(rest);
         assert.equal(r.breadth.warnings.some(mid), true, rest);
         assert.equal(deepJudge(r), undefined, `control: ${rest}`);
-        assert.deepEqual(deepJudge(r, mid), { disagree: "flag" }, rest);
+        refuses(deepJudge(r, mid), rest);
     }
 });
 test("the programs probed are the rule's own, so a derivation that leaves one out is found", () => {

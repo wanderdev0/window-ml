@@ -1,4 +1,4 @@
-// deep-manifest.mjs — a made-up program three command levels deep, for the sh card's derivation and probes (#2512).
+// deep-manifest.mjs — two made-up programs, one three command levels deep, for the sh card's derivation and probes (#2512).
 
 // No shipped manifest has a value-taking option above two subcommand levels, or a spelling two levels share with an effect
 // at the lower one, so a derivation can be wrong there and every row over the shipped ones still pass. Here each level has
@@ -20,3 +20,13 @@ export const DEEP = { program: "deep", version: { args: ["--version"], pattern: 
 
 /** The manifests a derivation or a judge is given to know `deep` alone. */
 export const DEEP_MANIFESTS = { deep: DEEP };
+
+const OUT = { effects: ["write"], value: true };
+/** The program `knot`: what no shipped manifest and not `deep` has, a flag with an effect that has two spellings and takes a
+ *  value (`-o V`, `--out V`), beside letters that stand in one word (`-qo V`), at a level above a subcommand and at it. */
+export const KNOT = { program: "knot", version: { args: ["--version"], pattern: "([0-9.]+)", range: ">=1.0.0 <2" }, okCodes: [0], echoes: false,
+    command: { effects: [], paths: "none", noPaths: "nothing", clusters: true, flags: { "-o": OUT, "--out": OUT, "-q": {}, "-n": { value: true }, "-r": { effects: ["runs-code"] } },
+        subcommands: { a: { effects: [], paths: "none", noPaths: "nothing", clusters: true, flags: { "-o": OUT, "--out": OUT, "-q": {}, "-r": { effects: ["runs-code"] } } } } } };
+
+/** The manifests a derivation or a judge is given to know `knot` alone. */
+export const KNOT_MANIFESTS = { knot: KNOT };

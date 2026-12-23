@@ -352,7 +352,8 @@ The model never adds a policy; it asks for one, and the person answers a card (`
   as sent, with that note. Nothing the model sends besides `when` and `label` reaches it.
 - **An `sh` rule** (a run with the shell; `POLICIES.md`, "An `sh` proposal") is checked by `checkShRule`
   (`sw/sh-proposal.ts`): lift, `deriveBreadth` (`shell/sh-breadth.ts`), `programPin`, `renderPredicate`, then `judgeProbes`
-  (`sw/sh-probes.ts`). What is stored and shown as code is the rendered predicate. Its card's words are all in
+  (`sw/sh-probes.ts`), which ends by asking `unprovedFlags` (`sw/sh-proof.ts`) for a proof that each flag the card leaves
+  out is in no admitted call. What is stored and shown as code is the rendered predicate. Its card's words are all in
   `SH_CARD` (`sw/sh-card.ts`). `SH_LIFT_REASONS` is the only source of a refusal's reason. An argument position or
   count past `BREADTH_REACH_CAP` has its own reason there, and so has a constant with a character that is not visible
   (`UnseenConstant`); past the atom cap it is the general refusal. The descriptor's `rawNote` (`SH_CARD.raw`) is the

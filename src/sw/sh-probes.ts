@@ -5,16 +5,18 @@
 // policy realm on the written source. A probe the tree admits that the derivation said it cannot is a defect in the
 // derivation, and the rule is refused, never shown with a wrong card.
 
-import { CONSUMER_FIELDS, type FieldType, type PolicyTree, type TreeField, type TreeScalar } from "../readonly-exec/policy-lift";
+import { type PolicyTree, type TreeField } from "../readonly-exec/policy-lift";
 import { evalTree, treeVerdict, type TreeFacts } from "../readonly-exec/policy-tree";
 import { evalPolicy, type PolicyEffect } from "../readonly-exec";
 import { effectSet, type EffectsData } from "../effects";
 import type { HostFacts, HostPathFact } from "../shell/host-protocol";
-import { describeCall, tokenFlags, type CommandSpec, type FlagSpec, type PrimarySpec, type ProgramManifest } from "../shell/program-manifest";
+import { describeCall, type CommandSpec, type FlagSpec, type PrimarySpec, type ProgramManifest } from "../shell/program-manifest";
 import { BREADTH_REACH_CAP, flagKinds, type Admitted, type ShBreadth } from "../shell/sh-breadth";
 import { candidateManifests, normalPath, SHIPPED_MANIFESTS, shFacts } from "../shell/sh-call";
 import { putFacts } from "../shell/sh-put";
 import { randomLabel } from "./random-label";
+import { ROOT, type Literal, solve, ofEveryWord, NONE, ways, domainOf, typeOf, holdsFor } from "./sh-ways";
+import { unprovedFlags } from "./sh-proof";
 
 /**
  * The most probes one proposed "sh" rule is judged on. A lifted tree's probes are counted from its admitted programs'
@@ -29,16 +31,14 @@ export type ShProbeKind = "program" | "flag" | "path" | "context" | "put" | "cal
 /** One flag or primary a probe carries, and the subcommands it was written under. */
 type ProbeFlag = { program: string; under: string[]; flag: string; spec: FlagSpec | PrimarySpec };
 
-/** One synthetic call: its facts, and the flag it carries when it is a flag probe for one. `unsearched`: the card does
- *  not warn of that flag, and a bound ended the search for a call that carries it before one was found or ruled out. */
-export type ShProbe = { kind: ShProbeKind; facts: TreeFacts; flag?: ProbeFlag; unsearched?: true };
+/** One synthetic call: its facts, and the flag it carries when it is a flag probe for one. */
+export type ShProbe = { kind: ShProbeKind; facts: TreeFacts; flag?: ProbeFlag };
 
 /** The manifests a rule is derived and probed over, by program. */
 type Manifests = Readonly<Record<string, ProgramManifest>>;
 /** The derived breadth of a tree within the caps. */
 type Breadth = Extract<ShBreadth, { overCap: false }>;
 
-const ROOT = CONSUMER_FIELDS.sh;
 /** A call's facts as the tree's evaluator reads them: `effects`, plain data in the facts, as the set it asks. */
 const viewOf = (facts: TreeFacts): TreeFacts => ({ ...facts, effects: effectSet(facts.effects as EffectsData) });
 /** Whether the tree's value is true over these facts, an unknown fact included: what the card's block speaks of. */
@@ -46,36 +46,8 @@ const admits = (tree: PolicyTree, facts: TreeFacts): boolean => evalTree(tree, v
 
 // --- the calls a tree admits, built from its own constants ---
 
-/** How many ways of satisfying a tree are tried for a base call, and how many base calls each program's probes vary (a search for a flag the card leaves out reads them all). */
-const WAYS_MAX = 64, BASES_MAX = 4;   // state: fixed
-
-/** One atom and whether it should hold. */
-type Literal = { atom: PolicyTree; want: boolean };
-
-/** The alternatives one atom stands for, where which of them holds changes how a call is read: each word count, each
- *  option among an argv word's constants (the other words together), and each branch inside a `some`. */
-function alternatives(t: PolicyTree, want: boolean): Literal[] {
-    if (t.op === "argCount" && want) return t.values.map((n) => ({ atom: { ...t, values: [n] }, want }));
-    if ((t.op === "oneOf" || t.op === "startsWith") && want && t.field[0] === "argv" && t.field[1] !== 0) {
-        const all: readonly TreeScalar[] = t.values, isOption = (v: TreeScalar): boolean => typeof v === "string" && v.startsWith("-");
-        const rest = all.filter((v) => !isOption(v)), sets = [...(rest.length ? [rest] : []), ...all.filter(isOption).map((v) => [v])];
-        return sets.map((values) => ({ atom: { ...t, values } as PolicyTree, want }));
-    }
-    if (t.op === "some" && want || t.op === "every" && !want)
-        return ways(t.test, want).map((set) => ({ atom: { op: "some", list: t.list, test: { op: "all", of: set.map((l): PolicyTree => (l.want ? l.atom : { op: "not", of: l.atom })) } }, want: true }));
-    return [{ atom: t, want }];
-}
-
-/** Up to `WAYS_MAX` sets of atoms that together make the tree `want`: one branch of each `any`, every part of each `all`. */
-function ways(t: PolicyTree, want: boolean): Literal[][] {
-    if (t.op === "not") return ways(t.of, !want);
-    if (t.op !== "all" && t.op !== "any") return alternatives(t, want).map((l) => [l]).slice(0, WAYS_MAX);
-    if ((t.op === "any") === want) return t.of.flatMap((x) => ways(x, want)).slice(0, WAYS_MAX);
-    return t.of.reduce<Literal[][]>((acc, x) => {
-        const w = ways(x, want);
-        return acc.flatMap((a) => w.map((b) => [...a, ...b])).slice(0, WAYS_MAX);
-    }, [[]]);
-}
+/** How many base calls each program's probes vary. */
+const BASES_MAX = 4;   // state: fixed
 
 /** A string making a literal on a string field hold, or undefined when any other string does. */
 function stringFor({ atom, want }: Literal): string | undefined {
@@ -112,85 +84,6 @@ const factsOf = (d: Draft): TreeFacts => shFacts(d.host, d.version, { roots: [ro
 
 /** A version the program's manifest describes (the lowest of its range), so a probe's effects are the manifest's and not `unknown`. */
 const describedVersion = (program: string, manifests: Manifests): string | null => /^>=(\S+)/.exec(candidateManifests(program, Object.values(manifests))[0]?.version?.range ?? "")?.[1] ?? null;
-
-/** The values a field's type lists in full, or undefined for one that has no such list. */
-function domainOf(t: FieldType | undefined): TreeScalar[] | undefined {
-    if (t?.t === "bool") return [false, true];
-    if (t?.t === "enum") return [...t.values];
-    if (t?.t !== "nullable") return undefined;
-    const of = domainOf(t.of);
-    return of && [...of, null];
-}
-
-/** The type of a fact, by its field. */
-const typeOf = (field: TreeField): FieldType | undefined => field.reduce<FieldType | undefined>((t, k) => (t?.t === "obj" ? t.fields[k] : undefined), ROOT);
-
-/** Whether a literal on one field, or one that speaks of argv words, holds when that field or every word is `v`. */
-function holdsFor({ atom, want }: Literal, v: TreeScalar): boolean {
-    // A quantifier's own element has a value only inside one.
-    if ("field" in atom && atom.field[0] === "@") return holdsFor({ atom: { op: "some", list: ["argv"], test: atom }, want }, v);
-    const [head, sub] = "field" in atom ? atom.field : ["argv", 0];
-    const at = typeof sub === "number" ? Array.from({ length: sub + 1 }, () => v) : sub === undefined ? v : { [sub]: v };
-    return evalTree(atom, { [head]: at } as unknown as TreeFacts, ROOT) === want;
-}
-
-/** Whether a literal speaks of every argv word. */
-const ofEveryWord = ({ atom, want }: Literal): boolean => (atom.op === "every" ? want : atom.op === "some" && !want) && "list" in atom && atom.list[0] === "argv";
-
-/** No value satisfies the literals. */
-const NONE = Symbol("none");
-
-/** Every string a tree compares a value with, wherever in it: a constant, or a prefix (`under` is its value and the prefix below it). */
-function constantsOf(t: PolicyTree): string[] {
-    if (t.op === "all" || t.op === "any") return t.of.flatMap(constantsOf);
-    if (t.op === "not") return constantsOf(t.of);
-    if (t.op === "some" || t.op === "every") return constantsOf(t.test);
-    if (t.op === "under") return [t.value, `${t.value}/`];
-    const values: readonly TreeScalar[] = t.op === "is" ? [t.value] : t.op === "oneOf" || t.op === "startsWith" ? t.values : [];
-    return values.filter((v): v is string => typeof v === "string");
-}
-
-/** `prefix` and a random word after it, whose first character no longer one of `constants` has there: it begins with
- *  `prefix`, and with none of the constants that go on from it. */
-function freshAfter(prefix: string, constants: readonly string[]): string {
-    const taken = new Set(constants.filter((c) => c.startsWith(prefix)).map((c) => c.charCodeAt(prefix.length)));
-    const word = randomLabel();
-    if (!taken.has(word.charCodeAt(0))) return prefix + word;
-    let code = 97;
-    while (taken.has(code)) code++;
-    return prefix + String.fromCharCode(code) + word;
-}
-
-/**
- * A value that satisfies every literal on ONE field or word together, constants the literals want first, then words
- * after the longest prefix they want, then the field's listed values, or every other value that can matter.
- *
- * {@link NONE} is a proof, since a way it is said of is not searched. The literals only compare a string with constants
- * and prefixes, so any string is told from no other by them than one of these: a constant itself, a fresh word after a
- * constant (the longest one the string begins with), or a fresh word. All of them are tried.
- * @param first a value to try before the others
- * @param open answer for literals that want nothing of the value too, in place of undefined
- * @returns the value, undefined when they only rule strings out, or {@link NONE} when they contradict each other
- */
-function solve(lits: readonly Literal[], domain?: readonly TreeScalar[], first?: string, open = false): TreeScalar | undefined | typeof NONE {
-    if (!open && !domain && !lits.some((l) => l.want)) return undefined;
-    if (!lits.length) return undefined;
-    const held = lits.filter((l) => l.want).map((l) => l.atom);
-    const exact = held.flatMap((a): readonly TreeScalar[] => (a.op === "is" ? [a.value] : a.op === "oneOf" ? a.values : []));
-    const starts = held.flatMap((a) => (a.op === "startsWith" ? a.values : a.op === "under" ? [`${a.value}/`] : [])).sort((a, b) => b.length - a.length);
-    const known = [...new Set(lits.flatMap((l) => constantsOf(l.atom)))].sort((a, b) => b.length - a.length);
-    const rest = domain ?? [freshAfter("", known), ...known.flatMap((c) => [c, freshAfter(c, known)])];
-    const got = [...(first !== undefined ? [first] : []), ...exact, ...starts.map((p) => freshAfter(p, known)), ...rest].find((v) => lits.every((l) => holdsFor(l, v)));
-    return got === undefined ? NONE : got;
-}
-
-/**
- * Whether no call a tree admits has a word that begins with `prefix`, whichever of its ways it is admitted by: what
- * each says of every word leaves no such word. Every form of a flag is written as a word that begins with it.
- * @param all every way of satisfying the tree, with none cut
- */
-const ruledOut = (all: readonly Literal[][], prefix: string): boolean =>
-    all.every((way) => solve([{ atom: { op: "startsWith", field: ["argv", 1], values: [prefix] }, want: true }, ...way.filter(ofEveryWord)]) === NONE);
 
 /** How a base call's open words are written: none past the last the rule names, or up to the rule's reach with words or with options. */
 type Fill = "none" | "words" | "options";
@@ -319,21 +212,17 @@ function reachOf(t: PolicyTree): number {
 /**
  * The base calls for one program: those the tree admits, each way of satisfying it written with no more words than it
  * names, then filled past the tree's reach with words, then with options. When none is admitted, one it does not admit.
- * @returns the calls, whether the tree admits them, and `cut` when a way that does not contradict itself gave no call the tree admits: what that
- *  way admits is then unsearched
  */
-function basesFor(tree: PolicyTree, all: readonly Literal[][], program: string, manifests: Manifests): { bases: Draft[]; admitted: boolean; cut: boolean } {
-    const reach = reachOf(tree), good: Draft[] = [], gave = new Set<number>(), open = new Set<number>();
+function basesFor(tree: PolicyTree, all: readonly Literal[][], program: string, manifests: Manifests): Draft[] {
+    const reach = reachOf(tree), good: Draft[] = [];
     let other: Draft | undefined;
-    for (const fill of ["none", "words", "options"] as const) all.forEach((way, i) => {
+    for (const fill of ["none", "words", "options"] as const) for (const way of all) {
         const d = draftFor(way, program, manifests, reach, fill);
-        if (d === NONE) return;
-        open.add(i);
-        if (!d) return;
-        if (admits(tree, factsOf(d))) { good.push(d); gave.add(i); } else other ??= d;
-    });
-    const cut = [...open].some((i) => !gave.has(i));
-    return { bases: good.length ? good : [other ?? (draftFor([], program, manifests) as Draft)], admitted: good.length > 0, cut };
+        if (!d || d === NONE) continue;
+        if (admits(tree, factsOf(d))) good.push(d); else other ??= d;
+        if (good.length === BASES_MAX) return good;
+    }
+    return good.length ? good : [other ?? (draftFor([], program, manifests) as Draft)];
 }
 
 // --- the probes ---
@@ -365,52 +254,27 @@ function* tokensOf(cmd: CommandSpec, under: string[] = []): Generator<{ cmd: Com
     for (const [name, sub] of Object.entries(cmd.subcommands ?? {})) { yield { cmd, under, token: name }; yield* tokensOf(sub, [...under, name]); }
 }
 
-/** The value of a spelling whose value is the word the call already has there. */
-const OWN = "\0own";
-
-/** Whether this is one letter that may stand in a word with others (`-rf`). */
-const inCluster = (cmd: CommandSpec, flag: string): boolean => !!cmd.clusters && /^-[^-]$/.test(flag);
-
-/**
- * The other words that carry one flag, beside {@link flagForms}'s: among another letter of the command, and each of the
- * rule's own strings, bare or with more after it, that `tokenFlags` (the reader describeCall applies) reads as carrying
- * it. One whose value is the next word takes a random one, or the call's own.
- */
-function otherSpellings(cmd: CommandSpec, flag: string, constants: readonly string[]): string[][] {
-    const words = new Set<string>([flag]);
-    for (const c of constants) for (const e of ["", flag[1]]) { words.add(c + e); words.add(freshAfter(c + e, constants)); }
-    if (inCluster(cmd, flag)) for (const b of Object.keys(cmd.flags ?? {})) if (inCluster(cmd, b)) for (const w of [b + flag[1], flag + b[1]]) { words.add(w); words.add(freshAfter(w, constants)); }
-    return [...words].filter((w) => w.startsWith("-")).flatMap((w) => {
-        const read = tokenFlags(cmd, w).flags;
-        if (!read.some((f) => f.name === flag)) return [];
-        return read.some((f) => f.next) ? [[w, randomLabel()], [w, OWN]] : [[w]];
-    });
-}
-
 /** Where a token goes in a base call: which base, which of the ways its subcommands may stand there, which of the token's spellings, and at which place after them, put in or in place of what is there. */
 type Place = { base: number; head: number; form: number; at: number; over: boolean };
 
 /** How many places one token is tried at. Every token is still one probe: this bounds the search for a call the tree admits. */
-const PLACES_TRIED = 8;   // state: fixed
+const PLACES_TRIED = 16;   // state: fixed
 
 /** How many ways of writing one level's subcommands are kept for a base call beside the plain one, and how many words the search for them reads. */
 const HEADS_MAX = 2, HEAD_STEPS = 128;   // state: fixed
 
-/** How many calls one rule's search for the flags its card leaves out may build. */
-const SEARCH_CALLS = 20000;   // state: fixed
-
-/** The ways one base call lets a level's subcommands stand, and whether a bound left some untried. */
-type Heads = { ways: string[][]; cut: boolean };
+/** The ways one base call lets a level's subcommands stand. */
+type Heads = string[][];
 
 /**
  * The ways a base call lets these subcommands stand: right after the program, or after the options (and their values) a
  * rule holds before them, as `git -C <dir> log`. Each is the call's words up to and with the last subcommand, read by
  * describeCall as exactly that level. A word the tree leaves open may be the subcommand or an option of the level.
- * @returns the ways the tree's own words allow, then the plain one; `cut` when a bound ended the search
+ * @returns the ways the tree's own words allow, then the plain one
  */
 function headsFor(tree: PolicyTree, d: Draft, under: readonly string[], m: ProgramManifest): Heads {
     const base = d.host.argv, plain = [base[0], ...under], out: string[][] = [];
-    if (!under.length) return { ways: [plain], cut: false };
+    if (!under.length) return [plain];
     const facts = factsOf(d), held = admits(tree, facts);
     /** Whether the tree still admits the base call with this word after `words`, in place of its own or past its end; anything goes when it admits no base call. */
     const fits = (words: readonly string[], word: string): boolean => {
@@ -418,9 +282,9 @@ function headsFor(tree: PolicyTree, d: Draft, under: readonly string[], m: Progr
         return !held || admits(tree, { ...facts, argv: i < base.length ? base.map((w, k) => (k === i ? word : w)) : [...base, ...words.slice(base.length), word] });
     };
     const levelOf = (words: readonly string[]): number => describeCall(words, m).subcommand.length;
-    let left = HEAD_STEPS, cut = false;
+    let left = HEAD_STEPS;
     const walk = (words: string[], cmd: CommandSpec, level: number): void => {
-        if (left-- <= 0 || out.length >= HEADS_MAX) { cut = true; return; }
+        if (left-- <= 0 || out.length >= HEADS_MAX) return;
         if (level === under.length) { out.push(words); return; }
         const i = words.length, sub = under[level], here = [...words, sub];
         if (fits(words, sub) && levelOf(here) === level + 1) walk(here, cmd.subcommands![sub], level + 1);
@@ -439,13 +303,13 @@ function headsFor(tree: PolicyTree, d: Draft, under: readonly string[], m: Progr
     };
     walk([base[0]], m.command, 0);
     if (!out.some((h) => h.length === plain.length && h.every((w, i) => w === plain[i]))) out.push(plain);
-    return { ways: out, cut };
+    return out;
 }
 
 /** Every place a token with this many spellings may go in the base calls, after each way its subcommands stand there (`heads`, by base): the first and last places before the ones between. */
 function placesFor(bases: readonly Draft[], heads: readonly Heads[], forms: number): Place[] {
     const out: Place[] = [];
-    bases.forEach((d, base) => heads[base].ways.forEach((h, head) => {
+    bases.forEach((d, base) => heads[base].forEach((h, head) => {
         const rest = Math.max(0, d.host.argv.length - h.length);
         const order = [...new Set([0, rest, rest - 1, ...Array.from({ length: rest }, (_, k) => k)])].filter((k) => k >= 0);
         for (const at of order) for (let form = 0; form < forms; form++) { out.push({ base, head, form, at, over: false }); if (at < rest) out.push({ base, head, form, at, over: true }); }
@@ -476,18 +340,6 @@ function callFacts(d: Draft, argv: string[], m: ProgramManifest): TreeFacts {
 const pastItsLevel = (argv: readonly string[], i: number, under: readonly string[], m: ProgramManifest): boolean =>
     describeCall(argv.slice(0, i), m).subcommand.length > under.length;
 
-/** The facts a call's own words do not change: a rule over these alone is judged on an argv without describing the call. */
-const PLAIN_FACTS = new Set(["argv", "program", "cwd", "mode", "placement", "sandboxed", "env", "repoConfigRunsCode"]);   // state: fixed
-
-/** Whether a tree reads only {@link PLAIN_FACTS}. */
-function readsPlain(t: PolicyTree): boolean {
-    if (t.op === "all" || t.op === "any") return t.of.every(readsPlain);
-    if (t.op === "not") return readsPlain(t.of);
-    if (t.op === "some" || t.op === "every") return t.list[0] === "argv";
-    if (t.op === "argCount") return true;
-    return "field" in t && PLAIN_FACTS.has(String(t.field[0])) && t.field[1] !== "version";
-}
-
 /** Whether the card warns of every kind of effect this flag has. */
 const warned = (b: Breadth, flag: ProbeFlag): boolean => flagKinds(flag.spec).every((kind) =>
     b.warnings.some((w) => w.kind === kind && w.program === flag.program && w.flag === flag.flag && w.under.join(" ") === flag.under.join(" ")));
@@ -497,22 +349,16 @@ const warned = (b: Breadth, flag: ProbeFlag): boolean => flagKinds(flag.spec).ev
  * in, or the plainest when it admits none of them. A call that carries the flag past its own level is not taken: the
  * deeper level's flags have probes of their own. A tree fixes the shape of a call more often than the flag in it, so
  * the place that worked last is tried first, then the places where the base call already has the token, and each token
- * starts the rest of its search where the one before it stopped.
- *
- * A flag with an effect that the card does not warn of is the one a wrong card would hide, so when the few places admit
- * no call with it, every place in every base call is tried. A bound that ends that search marks the probe `unsearched`.
- * @param search what is left of the rule's {@link SEARCH_CALLS}, whether its base calls were already cut, whether no call it admits has a word with one of these beginnings, and the rule's strings
+ * starts the rest of its search where the one before it stopped. That a flag the card leaves out is in no call at all is not read off these: sh-proof.ts proves it.
  */
-function* tokenProbes(tree: PolicyTree, all: readonly Draft[], m: ProgramManifest, breadth: Breadth, search: { left: number; cut: boolean; never: (prefixes: readonly string[]) => boolean; constants: readonly string[] }): Generator<ShProbe> {
-    const bases = all.slice(0, BASES_MAX), plainOnly = readsPlain(tree);
+function* tokenProbes(tree: PolicyTree, bases: readonly Draft[], m: ProgramManifest): Generator<ShProbe> {
     const found = new Map<string, { good?: Place; next: number }>();
     const headsOf = new Map<string, Heads>();
     const headsAt = (i: number, under: string[]): Heads => {
-        const k = `${i} ${under.join(" ")}`, h = headsOf.get(k) ?? headsFor(tree, all[i], under, m);
+        const k = `${i} ${under.join(" ")}`, h = headsOf.get(k) ?? headsFor(tree, bases[i], under, m);
         headsOf.set(k, h);
         return h;
     };
-    const baseFacts = all.map((d) => factsOf(d));
     for (const t of tokensOf(m.command)) {
         const flag = t.spec ? { program: m.program, under: t.under, flag: t.token, spec: t.spec } : undefined;
         const formsFor = (d: Draft): string[][] => (t.spec ? flagForms(t.token, t.spec, !!t.primary, rootOf(d)) : [[t.token]]);
@@ -523,8 +369,8 @@ function* tokenProbes(tree: PolicyTree, all: readonly Draft[], m: ProgramManifes
         const s = found.get(key) ?? { next: 0 };
         found.set(key, s);
         // A sibling level's good place is a place here only where this level stands as many ways.
-        const tries: Place[] = [...(s.good && heads[s.good.base].ways[s.good.head] ? [s.good] : []), places[0],
-            ...places.filter((p) => p.over && bases[p.base].host.argv[heads[p.base].ways[p.head].length + p.at] === formsOf[p.base][p.form][0])];
+        const tries: Place[] = [...(s.good && heads[s.good.base][s.good.head] ? [s.good] : []), places[0],
+            ...places.filter((p) => p.over && bases[p.base].host.argv[heads[p.base][p.head].length + p.at] === formsOf[p.base][p.form][0])];
         const most = Math.max(PLACES_TRIED, tries.length + 1);
         for (let i = 0; tries.length < most && i < places.length; i++) tries.push(places[(s.next + i) % places.length]);
         s.next += PLACES_TRIED - 2;
@@ -535,32 +381,12 @@ function* tokenProbes(tree: PolicyTree, all: readonly Draft[], m: ProgramManifes
         };
         let plain: TreeFacts | undefined, hit: TreeFacts | undefined;
         for (const p of tries) {
-            const head = heads[p.base].ways[p.head];
+            const head = heads[p.base][p.head];
             const got = admitted(bases[p.base], placed(bases[p.base].host.argv, head, formsOf[p.base][p.form], p), head.length + p.at);
             if (p === places[0]) plain = got.facts;
             if (got.ok) { hit = got.facts; s.good = p; break; }
         }
-        let unsearched = false;
-        // Every word that carries the flag begins with it, or with a letter of the command it may stand among.
-        const cluster = !t.primary && inCluster(t.cmd, t.token), beginnings = cluster ? Object.keys(t.cmd.flags ?? {}).filter((f) => inCluster(t.cmd, f)) : [t.token];
-        if (!hit && flag && !warned(breadth, flag) && !search.never(beginnings)) {
-            // A rule that names a word of three letters or more may admit the flag only in a word longer than those tried.
-            unsearched = search.cut || cluster && search.constants.some((c) => /^-[^-]../.test(c));
-            for (let i = 0; i < all.length && !hit; i++) {
-                const d = all[i], h = headsAt(i, t.under), forms = [...formsFor(d), ...(t.primary ? [] : otherSpellings(t.cmd, t.token, search.constants))];
-                unsearched ||= h.cut;
-                for (const p of placesFor([d], [h], forms.length)) {
-                    const head = h.ways[p.head], own = d.host.argv[head.length + p.at + 1];
-                    if (forms[p.form][1] === OWN && (!p.over || own === undefined)) continue;
-                    const argv = placed(d.host.argv, head, forms[p.form].map((w) => (w === OWN ? own : w)), p);
-                    if (plainOnly && !admits(tree, { ...baseFacts[i], argv })) continue;
-                    if (search.left-- <= 0) { unsearched = true; break; }
-                    const got = admitted(d, argv, head.length + p.at);
-                    if (got.ok) { hit = got.facts; break; }
-                }
-            }
-        }
-        yield { kind: "flag", facts: hit ?? plain!, ...(flag ? { flag } : {}), ...(unsearched && !hit ? { unsearched: true as const } : {}) };
+        yield { kind: "flag", facts: hit ?? plain!, ...(flag ? { flag } : {}) };
     }
 }
 
@@ -642,24 +468,24 @@ function programsOf(t: PolicyTree, out = new Set<string>()): Set<string> {
     return out;
 }
 
+/** The programs a rule is judged for, each as argv's first word. */
+const programsFor = (tree: PolicyTree, b: Breadth): Set<string> => new Set([...programsOf(tree), ...b.program.values, ...b.programPath.values]);
+
 /**
  * The calls a tree is judged on, one at a time, for the programs the tree names or its derivation admits: for each, its manifest's every
  * flag, primary and subcommand, then the program, path and context variations of the calls the tree's own constants
  * describe, and last the puts. Random names are drawn afresh each time, so no rule can name what it has to miss.
  * @param tree the lifted rule
- * @param breadth what was derived of it, read for the programs it admits and for the flags its card leaves out, which are searched for harder
+ * @param breadth what was derived of it, read for the programs it admits
  * @param manifests the manifests it was derived over (default: the shipped ones)
  */
 export function* shProbes(tree: PolicyTree, breadth: Breadth, manifests: Manifests = SHIPPED_MANIFESTS): Generator<ShProbe> {
-    const all = ways(tree, true), search = { left: SEARCH_CALLS, cut: false, constants: constantsOf(tree), never: (prefixes: readonly string[]): boolean => all.length < WAYS_MAX && prefixes.every((f) => ruledOut(all, f)) };
-    const programs = [...new Set([...programsOf(tree), ...breadth.program.values, ...breadth.programPath.values])].map((program) => ({ program, ...basesFor(tree, all, program, manifests) }));
-    // A rule no call of which was built says nothing of the flags its card leaves out.
-    const none = !programs.some((p) => p.admitted);
-    for (const { program, bases, cut } of programs) {
-        search.cut = cut || none || all.length >= WAYS_MAX;
-        for (const m of candidateManifests(program, Object.values(manifests))) yield* tokenProbes(tree, bases, m, breadth, search);
+    const all = ways(tree, true);
+    for (const program of programsFor(tree, breadth)) {
+        const bases = basesFor(tree, all, program, manifests);
+        for (const m of candidateManifests(program, Object.values(manifests))) yield* tokenProbes(tree, bases, m);
         yield* programProbes(bases[0], manifests);
-        for (const b of bases.slice(0, BASES_MAX)) { yield* pathProbes(tree, b); yield* contextProbes(b); }
+        for (const b of bases) { yield* pathProbes(tree, b); yield* contextProbes(b); }
     }
     yield* putProbes();
 }
@@ -699,22 +525,22 @@ export function deniedByBreadth(b: Breadth, facts: TreeFacts, flag?: ProbeFlag):
  * @param effect the rule's effect
  * @param breadth what was derived of it
  * @param manifests the manifests it was derived over (default: the shipped ones)
- * @returns nothing when every probe agrees; else that the probes passed the cap or a flag the card leaves out could not be
- *  searched for within the bounds, or the kind of the first probe that does not agree
+ * @returns nothing when every probe agrees and every flag the card leaves out is proved absent; else that the probes passed
+ *  the cap or a flag has no such proof, or the kind of the first probe that does not agree
  */
 export function judgeProbes(tree: PolicyTree, source: string, effect: PolicyEffect, breadth: Breadth, manifests: Manifests = SHIPPED_MANIFESTS): { overCap: true } | { disagree: ShProbeKind } | undefined {
     let n = 0;
     const held: ShProbe[] = [];
-    // Counted before any is judged in the realm: a rule past the cap is refused, never judged on the first 2,048. A flag
-    // left out of the card and not searched for to the end is refused too, never passed unprobed.
-    for (const p of shProbes(tree, breadth, manifests)) { if (++n > SH_PROBE_CAP || p.unsearched) return { overCap: true }; held.push(p); }
+    // Counted before any is judged in the realm: a rule past the cap is refused, never judged on the first 2,048.
+    for (const p of shProbes(tree, breadth, manifests)) { if (++n > SH_PROBE_CAP) return { overCap: true }; held.push(p); }
     for (const { kind, facts, flag } of held) {
         if (admits(tree, facts) && deniedByBreadth(breadth, facts, flag)) return { disagree: kind };
         const r = evalPolicy(source, facts as Record<string, unknown>, effect);
         // A source the realm cannot read over this call has no opinion on it, which only narrows an allow.
         if (!r.broken && (r.decision === effect) !== treeVerdict(tree, viewOf(facts), ROOT, effect)) return { disagree: kind };
     }
-    return undefined;
+    // The probes can show a flag the card leaves out in a call; only a proof shows it in none.
+    return unprovedFlags(tree, breadth, programsFor(tree, breadth), manifests).length ? { overCap: true } : undefined;
 }
 
 /**

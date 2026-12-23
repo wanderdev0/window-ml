@@ -550,26 +550,33 @@ tree's evaluator and by the policy realm on the predicate. A probe the realm can
 `sed` have no shipped manifest, so they get no flag probes and the card says no manifest describes them. The calls the
 run made are then asked the derivation's half of the same question.
 
-A flag with an effect that the card does not list is searched for in every base call the rule's constants give. Each way
-of satisfying the rule gives up to three: the words it names, the same filled with plain words to one past the last place
-the rule names, and the same filled with options. The word at each place satisfies every condition on it together, those
-on every word included. The rule only compares a word with constants and prefixes, so the words tried for it are complete:
-each constant, each constant with something no longer one goes on with, and an unrelated word. When none of them fits, no
-word does, and that way of satisfying the rule is skipped.
+A flag with an effect that the card does not list is accepted only with a proof that no call the rule admits can carry it:
+no word may, no place is left for it, or the rule's first words already lead to another subcommand; without one the rule
+is refused. The proof is asked for every way of satisfying the rule, and one of the three must hold in each:
 
-The flag is tried after each way its subcommand can stand there (the plain one, and at most two behind the rule's own
-options), at every place, in each spelling: alone, with a value attached or as the next word, among another letter of the
-command (`-rf`), and as the rule's own strings write it. An admitted call with it refuses the rule, since the card should
-have listed it. A flag is not searched for when what the rule says of every word leaves none that could carry it.
+- WORD. No word of the call can begin as the flag does, or, for a one-letter flag of a command whose letters combine
+  (`-rf`), as any letter of that command does.
+- LENGTH. The way says how many words a call has at most, and no word at a place late enough for the flag can begin so.
+  Each subcommand still to enter takes a word of its own before the flag.
+- LEVEL. The first words the way lists lead to a subcommand that the flag's own is not at or below, and none of them is
+  the flag.
 
-The search has bounds: 64 ways of satisfying the rule, 128 words read per base call for where a subcommand can stand, two
-such ways kept beside the plain one, and 20,000 calls built for one rule. Whenever one of them drops something the search
-for a flag would have tried, and no admitted call with that flag was found, the rule is REFUSED as too large to describe.
-So is a rule with a way of satisfying it that does not contradict itself and gave no admitted call, one of which no
-program's call was admitted, and one that names a word of several letters (`-abc`) when the flag may stand in a longer
-word than those tried. Every call built is judged by the rule itself, and one the rule does not admit is never the basis
-for a pass. A rule never passes on a search that was cut short. The search is not exhaustive: it tries the calls described
-here, not every call a rule could admit.
+Whether a word can exist is decided and not sampled. A rule only compares a word with constants and prefixes, so the words
+tried are complete: each constant, each constant with something no longer one goes on with, and an unrelated word. When
+none of them fits, no word does.
+
+LEVEL and LENGTH rest on a property of `describeCall`: the subcommand it reads only deepens as words are added. It reads
+a call from left to right, enters a subcommand on one word and the words before it alone, and never leaves one, so what the
+first words lead to is where the whole call's subcommand begins. A manifest is data that this reader walks and cannot
+change the order, so no manifest needs refusing for it.
+
+A way that cannot run the program is another program's, and passes. A program may be named by `argv[0]` or by
+`program.path`, and a file may be called by another name than its own, so ruling the name out as `argv[0]` does not set
+aside a way that wants it as the path. Of a program no manifest describes there is no flag to prove anything about: the
+rule is refused unless the card says that nobody annotated its effects.
+
+A rule with 64 or more ways of satisfying it is REFUSED when the card leaves any flag with an effect out: no more are read.
+Both refusals are the one for a rule too large to describe.
 
 The card leads with what the rule does and its DERIVED breadth, one line per dimension, always the same lines in the same
 order; then how many of the run's judged calls it matches (a count, never a call), what else it covers, the model's name
