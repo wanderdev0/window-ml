@@ -158,18 +158,6 @@ const CASES = [
         failOut: /src\/conflict\.ts:2\tconflictStore\tneither declared nor marked/,
     },
     {
-        // The store already exists on main and the resolution moves it into a new file: its name is in `before`
-        // only through the other parent, so dropping that parent would count the move as a new store.
-        script: "check-state.mjs",
-        label: "check-state.mjs (moved from the other parent)",
-        copy: ["check-state.mjs", "js-scan.mjs"],
-        base: { "src/base.ts": SRC_BASE },
-        main: { "src/from-main.ts": STATE_MOVED_ON_OTHER_SIDE },
-        resolved: { "src/conflict.ts": STATE_MOVED_ON_OTHER_SIDE },
-        passOut: /check-state: every store this change adds says where its state belongs\./,
-        failOut: /src\/conflict\.ts:2\tmovedStore\tneither declared nor marked/,
-    },
-    {
         script: "check-doc-links.mjs",
         copy: ["check-doc-links.mjs"],
         base: { "README.md": "# Base\n\nNothing named here is a path.\n" },
@@ -182,6 +170,23 @@ const CASES = [
 ];
 
 // --- what the ratchets count as new during a merge (one row per script) ---
+
+test("check-state.mjs (moved from the other parent): a store main added and the resolution moves to another file is not new", () => {
+    // The store already exists on main and the resolution moves it into a new file: its name is in `before`
+    // only through the other parent, so dropping that parent would count the move as a new store.
+    const fx = mergeFixture({
+        base: { "src/base.ts": SRC_BASE },
+        main: { "src/from-main.ts": STATE_MOVED_ON_OTHER_SIDE },
+        resolved: { "src/from-main.ts": SRC_BASE, "src/conflict.ts": STATE_MOVED_ON_OTHER_SIDE },
+        copy: ["check-state.mjs", "js-scan.mjs"],
+    });
+    try {
+        const r = fx.run("check-state.mjs", "--new", fx.head, "--also", fx.mergeHead, "--staged");
+        assert.equal(r.status, 0, r.out);
+        assert.match(r.out, /check-state: every store this change adds says where its state belongs\./);
+        assert.doesNotMatch(r.out, /movedStore/);
+    } finally { fx.stop(); }
+});
 
 for (const c of CASES) {
     const label = c.label ?? c.script;
@@ -213,6 +218,21 @@ for (const c of CASES) {
             const r = fx.run(c.script, ...args(fx));
             assert.equal(r.status, 1, r.out);
             assert.match(r.out, c.failOut);
+        } finally { fx.stop(); }
+    });
+}
+
+// Main brings one offending item while the branch already has its own in HEAD: both are old, so the merge passes.
+// (The css row is left out: its two sides edit the same lines of one file, so there is no clean combined fixture.)
+for (const c of CASES.filter((x) => x.label !== "index.mjs (css)")) {
+    const label = c.label ?? c.script;
+    test(`${label}: main's offending item and the branch's own item in one merge both pass`, () => {
+        const fx = mergeFixture({ base: c.base, main: c.main, branch: c.branch, copy: c.copy });
+        try {
+            const r = fx.run(c.script, "--new", fx.head, "--also", fx.mergeHead, "--staged");
+            assert.equal(r.status, 0, r.out);
+            assert.match(r.out, c.passOut);
+            assert.doesNotMatch(r.out, /from-main|fromMain|from-branch|fromBranch/);
         } finally { fx.stop(); }
     });
 }
