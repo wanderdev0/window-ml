@@ -1,13 +1,23 @@
 // frame-runs.mjs — reading a per-frame series of heights as runs of change, for the specs that sample the calm chat.
 
+/** How far, in ms, time may move over one sampled step before the step is a machine stall and not a frame. */
+const STALL_MS = 90;
+
 /**
  * Change runs in a series of heights: each maximal stretch of frames in which the height keeps changing, with how much it
  * changed, how long it took and its biggest single-frame step (a frame of over 90 ms is a machine stall and does not count). A one-frame change is a run of duration 0.
+ *
+ * A sample may carry `clock`, the `currentTime` of the animation driving the height: a step over which it advanced more than 90 ms is a
+ * stall too. After a long frame the page can sample twice in quick succession, the animation's time standing still in the first and
+ * catching up in the second, so the sampler's own clock reads about 10 ms over a step the animation spent 130 ms on. A snap moves
+ * the height while that clock advances as usual, and still counts. Without a `clock` on both sides only `t` is asked.
+ * @param {{ t: number, v: number, clock?: number | null }[]} series the samples, in order
  */
 export function runsOf(series, minDelta = 1) {
     const runs = [];
     // A frame that took this long was a stall on a loaded machine, not a snap: a long frame carries what several would, so it is not a step.
-    const stalled = (i) => series[i].t - series[i - 1].t > 90;
+    const stalled = (i) => series[i].t - series[i - 1].t > STALL_MS
+        || (series[i].clock != null && series[i - 1].clock != null && series[i].clock - series[i - 1].clock > STALL_MS);
     let cur = null;
     for (let i = 1; i < series.length; i++) {
         const d = series[i].v - series[i - 1].v;
