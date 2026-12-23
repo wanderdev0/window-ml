@@ -310,7 +310,10 @@ test("RED TEAM: a mounts table already in the snapshot is replaced by the worker
 
 /** Drive one failed write through the worker's whole stack, for a file of `name`, and return the line kept for the model. */
 async function enospcHint(name, quota = MiB) {
-    const { serve, relay } = fsOver({ writes: true, quotaBytes: quota, sessions: { s1: [] } });
+    const { serve, relay, store } = fsOver({ writes: true, quotaBytes: quota, sessions: { s1: [] } });
+    // Store the file first, as an earlier build did: this row writes to an existing file, not a new name.
+    await store.commit("s1", [{ op: "put", path: name, data: new Blob([]) }], { hidden: () => false });
+    assert.ok(await store.node("s1", name), `the earlier file is stored under ${JSON.stringify(name)}`);
     const txn = (await serve({ op: "fs", call: "begin", args: [] })).ok;
     const { wfd } = (await serve({ op: "fs", call: "openWrite", args: [`agent/${name}`, "w", txn] })).ok;
     const b64 = Buffer.from(new Uint8Array(512 * 1024)).toString("base64");
@@ -357,7 +360,9 @@ test("RED TEAM: the ENOSPC line never crosses to the world — the channel answe
     assert.deepEqual(Object.keys(raw).sort(), ["code", "error"], `the world's answer carries a field of the reader's: ${JSON.stringify(raw)}`);
     assert.equal(raw.error, FS_CALL_FAILED);
     // And through ml.fs: Node's message from the code alone, never the reader's line (or the instructions in it).
-    const { fs } = fsOver({ writes: true, quotaBytes: MiB, sessions: { s1: [] } });
+    const { fs, store } = fsOver({ writes: true, quotaBytes: MiB, sessions: { s1: [] } });
+    await store.commit("s1", [{ op: "put", path: NAME, data: new Blob([]) }], { hidden: () => false });
+    assert.ok(await store.node("s1", NAME), "the earlier file is stored under the name");
     const e = await failed(fs.writeFile(`/files/agent/${NAME}`, new Uint8Array(MiB + 1)));
     assert.equal(e.code, "ENOSPC");
     assert.doesNotMatch(e.message, /past their quota|os\.statvfs|Remove files under|raise filesQuotaMB/, `the reader's line reached the model through the facade: ${e.message}`);

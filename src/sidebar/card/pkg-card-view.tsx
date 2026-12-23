@@ -6,12 +6,13 @@
 
 import type { PkgCard, PkgRow } from "../../contract/contract-render";
 import { shownText } from "../../python/pkg-card";
+import { VisibleText } from "../visible-text";
 import { formatBytes } from "../../resource/resource-model";
 
 /** One field of a row: the text with hidden characters replaced, and those characters listed beside it. */
 function Field({ cls, text }: { cls: string; text: string }) {
     const s = shownText(text);
-    return <span class={cls}>{s.text}{s.hidden.length ? <span class="pkg-escaped">{s.hidden.join(" ")}</span> : null}</span>;
+    return <span class={cls}><VisibleText text={s.text} line />{s.hidden.length ? <span class="pkg-escaped">{s.hidden.join(" ")}</span> : null}</span>;
 }
 
 /** One file of the closure. */

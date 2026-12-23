@@ -41,6 +41,7 @@ import { shellGate, SH_OWN_TOOLS, SH_APPROVABLE } from "./bench/sh-lease-approve
 import { crashWatcher, crashRefusal, armPageCrash } from "./bench/crash-arm.mjs";
 import { rmSync, writeFileSync } from "node:fs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
+import { fixClock, replayTime, REPLAY_PORTS } from "./replay.mjs";
 import { renderMarkdownPage, lanePrelude } from "./viewer.mjs";
 import { readDotenv } from "../../scripts/dotenv.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -532,6 +533,10 @@ export function shellNoTabRefusal(cfg = {}) {
  *   the sampling settings of every model step, on a console run (ml.agent's `sampling`) and a UI run
  *   (`__mlStartUserRunForTest`'s TEST-ONLY `sampling`) alike; null sends none. run.json's config records them. A `seed`
  *   in here is the model's random seed, not `cfg.seed` (a seeded history)
+ * @param {boolean | string | null} [cfg.replay] send the same prompt every time this run is repeated (replay.mjs): the page
+ *   context's `Now:` is a fixed time (true, or the ISO time given) and the test site is on fixed ports, so only one such run
+ *   at a time. With `sampling`'s `seed` a backend that repeats a seeded request then repeats the run. What a tool measures
+ *   (`Date.now()`, elapsed ms) and random `@tool:` ids are still live, and calls are priced at the fixed time.
  * @param {{task: string, script: Array}|null} [cfg.seed] SEED A HISTORY before the measured turn. Turn 1 runs
  *   against the scripted fake-LLM (so it can be made to corrupt a pointer, fail a call, or capture data),
  *   then the backend is swapped to `cfg.backend` and `cfg.task` runs as a FOLLOW-UP in the same session —
@@ -602,7 +607,7 @@ export function shellNoTabRefusal(cfg = {}) {
 export async function runOnce(cfg = {}) {
     const {
         task = DEFAULT_TASK, followup = "", start = "/step3", tools = null,
-        python = false, toolTokens = false, agentOptions = {}, stream = null, sampling = null,
+        python = false, toolTokens = false, agentOptions = {}, stream = null, sampling = null, replay = null,
         backend = null, script = DEFAULT_SCRIPT, warm = true, warmAll = false,
         dist = null, artDir = null, approve = "auto", capture = "failure",
         focusSidebar = true, hold = false, synthetic = true, sharedWatches = [], watchNotes = {}, nextTurn = null, decide = null, surface = null, keep = null, window: windowMode = null, havePrice = null,
@@ -622,12 +627,17 @@ export async function runOnce(cfg = {}) {
     if (sampling && agentOptions.sampling) throw new Error("runOnce: `sampling` is given twice, as itself and in `agentOptions`");
     if (maxSteps != null && !surface) throw new Error("runOnce: `maxSteps` is a UI run's budget; a console run takes `agentOptions.maxSteps`");
 
+    const replayAt = replayTime(replay);
+
     if (artDir) await mkdir(artDir, { recursive: true });
     const { dump, settle } = makeDumper(artDir);
 
+    // First, since a replay's fixed ports can be taken: refused with nothing else running.
+    const site = await startPageServer(replayAt == null ? {} : REPLAY_PORTS).catch((e) => {
+        throw replayAt != null && e?.code === "EADDRINUSE" ? new Error(`runOnce: port ${e.port} is taken, and a \`replay\` needs ports ${REPLAY_PORTS.port} and ${REPLAY_PORTS.crossPort}: is another replay running?`) : e;
+    });
     // A seeded run needs the fake even WITH a real backend: turn 1 is scripted, turn 2 is the real model.
     const fake = (backend && !cfg.seed) ? null : await startFakeLlm({ model: FAKE_MODEL });
-    const site = await startPageServer({});
     // A window only when someone is watching: `hold` (observe's WATCH) or an explicit focusSidebar
     // request means a human is looking at it. A bench cell is neither.
     const wmlhost = shell ? wmlhostBinary() : null;
@@ -702,6 +712,8 @@ export async function runOnce(cfg = {}) {
             // is surveyed in the page realm under it, reported 2026-11-07), and the approver below then rules every exec.
             ...(shell ? { shellEnabled: true, shellRoots: [workspace], shellSandbox: true, autoApproveReadonly: false } : {}),
         });
+        // After the policies, whose seeding restarts the worker, and before any page opens.
+        const fixWorkerClock = replayAt == null ? null : await fixClock(ext, replayAt);
         // For a test of the seeding itself: look at the extension once every seed is written, before the run.
         if (cfg.afterSeed) await cfg.afterSeed(ext);
         if (shell) {
@@ -884,6 +896,7 @@ export async function runOnce(cfg = {}) {
         };
         const launchArgs = { task, needsHandle, toolNames: tools, toolTokens, python, extra: { ...agentOptions, ...(sampling ? { sampling } : {}) }, stream, factoryTools: FACTORY_TOOLS };
         if (!surface) try {
+            await fixWorkerClock?.();
             await page.evaluate(launchInPage, launchArgs);
         } catch (e) { error = String(e); }
         if (error) log(`  [launch error] ${error.slice(0, 400)}`);
@@ -893,6 +906,7 @@ export async function runOnce(cfg = {}) {
         /** Fire one turn without awaiting it: on the stashed handle (a console run), or as a person's Send (a UI run). */
         const startTurn = surface ? async (t) => {
             try {
+                await fixWorkerClock?.();
                 if (uiHash == null) {
                     const tabId = noTab ? NO_TAB : await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((x) => x.url?.startsWith(u))?.id, site.url);
                     // approvalRouting "both": the gates stay in the UI and are ALSO ruled on through __mlApprovals, as a
@@ -913,6 +927,7 @@ export async function runOnce(cfg = {}) {
                 return null;
             }, t);
             try {
+                await fixWorkerClock?.();
                 if (await run(t) !== "lost") return;
                 // The worker still holds the session: rebuild the handle on this document, continuing it by its hash.
                 const hash = [...events].reverse().find((e) => e.session?.hash)?.session.hash;

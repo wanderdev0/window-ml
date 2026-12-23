@@ -563,8 +563,8 @@ The files a session holds, in one place, in the CALM view.
   remembering do not read it.
 - **Three views**, chosen by three icon buttons in the tab bar and remembered per device. The tree is the file tree.
   The list is a table of one folder (Name, Size, Modified, Kind): a header sorts by its column, folders stay first, the
-  same header again reverses it, and `aria-sort` says which; a folder row opens on a click or Enter, and a way up
-  leads to the parent. The grid is tiles of one folder: a large icon for the kind of each entry, chosen by its
+  same header again reverses it, and `aria-sort` says which; a folder row opens on a double click or Enter (a tap on
+  touch; selecting is [`FILE_MANAGE.md`](FILE_MANAGE.md)'s), and a way up leads to the parent. The grid is tiles of one folder: a large icon for the kind of each entry, chosen by its
   extension, with the name under it. Grid THUMBNAILS (of an image or a PDF page) wait on a command that reads a file's
   bytes, which the panel does not have; the list and the grid read only the fields the listing already carries.
 - **The path bar**, at the top of the panel body: breadcrumbs (a root and a segment per folder), and a text field
@@ -599,7 +599,7 @@ The files a session holds, in one place, in the CALM view.
 - The progress figure is a pure function of chunks accepted and chunks expected: a unit test runs it through a chunk
   accepted, a chunk sent again, and an upload refused partway, and gives the finished and the one-command cases their
   own assertions.
-- One e2e test through a real `wmlhub` (the CI `hub` job's binary; `chat-pairing.spec.mjs` and
+- One e2e test through a real `wmlhub` (the CI `hub-host` job's binary; `chat-pairing.spec.mjs` and
   `remote-stream.spec.mjs` already pair the chat page with a runtime through one): the chat page attaches a PDF larger
   than one chunk and sends it. On a local hub the upload ends in a blink, so the test does not wait to SEE the bar: the
   bar records every value it was given, and the test asserts that series rose through each chunk to the whole, that

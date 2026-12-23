@@ -11,6 +11,7 @@ import {
 } from "./view-node";
 import { formatKeyList, outlineOf, requiresOf, stepsKey } from "./view-outline";
 import { isHttpUrl } from "./view-compile";
+import type { Totals } from "./view-table";
 
 /** One place a chain's root stands: the value there, and where it came from (`item 3 of data.items`), for an error. */
 interface Binding { v: unknown; where: string }
@@ -71,7 +72,7 @@ export function isImageRef(v: unknown): boolean {
  * and `constructor` are keys only where the JSON wrote them); an array takes an index below its length and nothing
  * else (`.length` is computation, slice 6).
  */
-function resolveFrom(b: Binding, chain: Chain): Resolved {
+function resolveFrom(b: Binding, chain: Chain, totals?: Totals): Resolved {
     let cur: unknown = b.v;
     let path = chain.root;
     for (let k = 0; k < chain.parts.length; k++) {
@@ -82,7 +83,10 @@ function resolveFrom(b: Binding, chain: Chain): Resolved {
         const step = typeof p.key === "number" ? `${path}[${p.key}]` : `${path}.${p.key}`;
         if (Array.isArray(cur)) {
             if (typeof p.key === "number") {
-                if (p.key >= cur.length) return mayLack ? { ok: true, absent: true } : { ok: false, why: `${path} has ${cur.length} item${cur.length === 1 ? "" : "s"}; ${step} is past the end` };
+                const total = totals?.get(cur) ?? cur.length;
+                // past the rows held but inside the source: never ABSENT, since the row exists
+                if (p.key >= cur.length && p.key < total) return { ok: false, why: `${path} holds its first ${cur.length} of ${total} rows; ${step} is past them` };
+                if (p.key >= cur.length) return mayLack ? { ok: true, absent: true } : { ok: false, why: `${path} has ${total} item${total === 1 ? "" : "s"}; ${step} is past the end` };
                 cur = cur[p.key];
             } else if (p.key === "length") {
                 return { ok: false, why: `${step} is not in the view language; it counts the items` };
@@ -134,10 +138,11 @@ function misfit(text: string, need: ChainNeed, v: unknown): string | null {
  * at the chain's span, merged with level 1's errors in position order.
  *
  * @param {Level1} l1 The level-1 result (refused or not: level 2 runs over the chains it could read).
- * @param {unknown} value The value bound as `data`, as JSON parsed it.
+ * @param {unknown} value The value bound as `data`, as JSON parsed it or a table's rows as objects (view-table.ts).
+ * @param {Totals} [totals] The true length of each array that holds only its source's first part.
  * @returns {Level2} The errors; with none, the shape with the value's kinds and the outline with counts.
  */
-export function checkAgainst(l1: Level1, value: unknown): Level2 {
+export function checkAgainst(l1: Level1, value: unknown, totals?: Totals): Level2 {
     const errors: ViewError[] = [];
     const memo = new Map<string, Walked>();
     /** Every binding of a chain's root: `data` once, a `.map` parameter once per item of every place it iterates, up to
@@ -154,9 +159,9 @@ export function checkAgainst(l1: Level1, value: unknown): Level2 {
         const list: Binding[] = [];
         let of = 0;
         for (const b of outer.list) {
-            const r = resolveFrom(b, over);
+            const r = resolveFrom(b, over, totals);
             if (!r.ok || "absent" in r || !Array.isArray(r.v)) continue; // the iterated chain's own use reports it
-            of += r.v.length;
+            of += totals?.get(r.v) ?? r.v.length;
             for (let k = 0; k < r.v.length && list.length < VIEW_MAX_ITEMS; k++) list.push({ v: r.v[k], where: `item ${k} of ${over.text}${b.where ? ` in ${b.where}` : ""}` });
         }
         const out = { list, of, atLeast: outer.atLeast || outer.list.length < outer.of };
@@ -168,7 +173,7 @@ export function checkAgainst(l1: Level1, value: unknown): Level2 {
     for (const use of l1.chains) {
         let failed: string | null = null;
         for (const b of rootBindings(use)) {
-            const r = resolveFrom(b, use.chain);
+            const r = resolveFrom(b, use.chain, totals);
             const why = !r.ok ? r.why : "absent" in r ? null : misfit(use.chain.text, use.need, r.v);
             if (why) { failed = b.where ? `${why} (in ${b.where})` : why; break; }
             if (r.ok && !("absent" in r) && use.need !== "any" && use.need !== "array") {

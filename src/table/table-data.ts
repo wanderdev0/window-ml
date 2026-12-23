@@ -16,6 +16,7 @@ import { brandTable, brandStored, brandEditable, brandCut, isCutTable, storedRea
 // read, an agent output) and `agent_api_docs` is generated from that file, so a type defined here would be
 // invisible to the model that has to use it. This module owns the PARSERS; contract.ts owns the shape.
 import type { TableLike, TableCell, TableDtype, Table } from "../contract/contract-fetch";
+import type { RenderDescriptor } from "../contract/contract-render";
 import { StoredReadPlan } from "./table-plan";
 export type { TableLike, TableCell, TableDtype, Table };
 
@@ -127,6 +128,15 @@ export function tableOf(columns: string[], rows: TableCell[][], rowCount?: numbe
         columns, rows, shape: [total, columns.length], dtypes: dtypesOf(columns, rows),
         ...(total > rows.length ? { truncated: true } : {}),
     };
+}
+
+/** The table a step's render carries, as the pointer the step mints holds it: a `table` render, or the DataFrame a
+ *  `python_exec` returned; undefined for any other. The run loop types the pointer by this and the panel draws a view
+ *  over the step by this, so the two read one table. Pure. */
+export function tableOfRender(r: RenderDescriptor | undefined): TableLike | undefined {
+    if (r?.type === "python-out" && r.df) return tableOf(r.df.columns, r.df.rows, r.df.rowCount);
+    if (r?.type === "table") return { ...tableOf(r.columns, r.rows, r.rowCount), ...(r.delimiter ? { delimiter: r.delimiter } : {}), ...(r.headerless ? { headerless: true } : {}) };
+    return undefined;
 }
 
 /** Header labels made usable as keys, the way pandas does it: a blank becomes `Unnamed: <position>`, and a

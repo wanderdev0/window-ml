@@ -1,4 +1,29 @@
 {
+  "permissions": {
+    "allow": [
+      "Bash(node scripts/pr-intake.mjs)",
+      "Bash(node scripts/pr-intake.mjs *)",
+      "Bash(node scripts/check-doc-links.mjs)",
+      "Bash(npx tsc --noEmit)",
+      "Bash(node scripts/index.mjs *)",
+      "Bash(node scripts/test-cover.mjs *)",
+      "Bash(node scripts/test-index.mjs *)",
+      "Bash(node scripts/check-notebooks.mjs *)",
+      "Bash(node scripts/check-state.mjs *)",
+      "Bash(node scripts/check-jsdoc.mjs *)",
+      "Bash(node scripts/check-agents-size.mjs)",
+      "Bash(node scripts/check-dist-fresh.mjs *)",
+      "Bash(node scripts/check-file-size.mjs *)",
+      "Bash(node scripts/imports.mjs *)",
+      "Bash(node scripts/context-usage.mjs *)",
+      "Bash(node scripts/check-tools.mjs)",
+      "Bash(shasum *)",
+      "Bash(md5 -q *)",
+      "Bash(brew list *)",
+      "Bash(vm_stat)",
+      "Bash(memory_pressure)"
+    ]
+  },
   "hooks": {
     "PostToolUse": [
       {

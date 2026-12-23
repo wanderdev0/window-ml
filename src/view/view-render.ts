@@ -8,6 +8,7 @@
 
 import { VIEW_MAX_ITEMS, type Chain, type ViewAttr, type ViewNode } from "./view-node";
 import { resolveChain } from "./view-value";
+import type { Totals } from "./view-table";
 import { pointerOriginClass } from "../tools/tool-registry";
 
 /** Where a COMPUTED leaf came from: the step whose cell returned the bound value. Every field is read from the worker's
@@ -72,11 +73,12 @@ export function scalarText(v: string | number | boolean | null): string {
  * @param {ViewNode} tree The checked tree (`checkTemplate(...).tree`).
  * @param {unknown} data The value bound as `data`.
  * @param {ViewOrigin} [origin] Where the value came from; COMPUTED when not given, so a caller that does not know draws no VERBATIM mark.
+ * @param {Totals} [totals] The true length of each array that holds only its source's first part, as the check was given it.
  * @returns {Drawn} The drawn view.
  */
-export function renderView(tree: ViewNode, data: unknown, origin: ViewOrigin = UNKNOWN_ORIGIN): Drawn {
+export function renderView(tree: ViewNode, data: unknown, origin: ViewOrigin = UNKNOWN_ORIGIN, totals?: Totals): Drawn {
     const env = new Map<string, unknown>([["data", data]]);
-    const out = draw(tree, env, new Map([["data", ""]]), new Map(), origin);
+    const out = draw(tree, env, new Map([["data", ""]]), new Map(), origin, totals);
     if (out.length !== 1) throw new Error("a view draws one root element");
     return out[0];
 }
@@ -119,7 +121,7 @@ function allot(budget: Budget, n: ViewNode, place: string, length: number): numb
 }
 
 /** `places` maps each bound root (`data`, a `.map` parameter) to the place of its binding, beside `env`. */
-function draw(n: ViewNode, env: Map<string, unknown>, places: Map<string, string>, budget: Budget, origin: ViewOrigin): Drawn[] {
+function draw(n: ViewNode, env: Map<string, unknown>, places: Map<string, string>, budget: Budget, origin: ViewOrigin, totals?: Totals): Drawn[] {
     switch (n.k) {
         case "lit": return [{ cls: "literal", text: n.text }];
         case "slot": {
@@ -138,14 +140,15 @@ function draw(n: ViewNode, env: Map<string, unknown>, places: Map<string, string
             const at = places.get(n.over.root) ?? "";
             const take = allot(budget, n, at, r.v.length);
             const drawn = r.v.slice(0, take).flatMap((item, k) =>
-                draw(n.body, new Map(env).set(n.param, item), new Map(places).set(n.param, `${at}/${n.over.text}#${k}`), budget, origin));
+                draw(n.body, new Map(env).set(n.param, item), new Map(places).set(n.param, `${at}/${n.over.text}#${k}`), budget, origin, totals));
+            const of = totals?.get(r.v) ?? r.v.length;
             // never the cap drawn as the whole: a place cut, or skipped once the node's cap was spent, says so here
-            return take < r.v.length ? [...drawn, { cls: "capped", chain: n.over.text, drawn: take, of: r.v.length }] : drawn;
+            return take < of ? [...drawn, { cls: "capped", chain: n.over.text, drawn: take, of }] : drawn;
         }
         case "el": {
             const attrs: Record<string, DrawnAttr> = {};
             for (const [k, a] of Object.entries(n.attrs)) attrs[k] = drawAttr(a, env, origin);
-            const children = n.children.flatMap(c => draw(c, env, places, budget, origin));
+            const children = n.children.flatMap(c => draw(c, env, places, budget, origin, totals));
             // a root fragment lays its children out as a Stack does (view-compile.ts)
             return [{ name: n.name === "<>" ? "Stack" : n.name, attrs, children }];
         }

@@ -3,7 +3,7 @@
 // placeholder values; and the page's URL state (src/gallery/gallery-url.ts). docs/spec/COMPONENT_GALLERY.md.
 import { test } from "node:test";
 import assert from "node:assert";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,7 +16,7 @@ const byName = (n) => manifest.components.find((c) => c.name === n);
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const { chromium } = await import("@playwright/test");
-/** The unit job has no browser; the gallery job installs one and runs this file. */
+/** The unit job has no browser; the `tools` job installs one on code changes and runs this file. */
 const HAVE_BROWSER = existsSync(chromium.executablePath());
 
 // --- discovery ------------------------------------------------------------------------------------------------------
@@ -165,6 +165,75 @@ test("the theme toggle drives the code theme too: dark code blocks under dark, l
         assert.deepStrictEqual([dt, lt], ["dark", "light"]);
         assert.ok(dbg && lbg && dbg !== lbg, `--code-bg is ${JSON.stringify(dbg)} under dark and ${JSON.stringify(lbg)} under light: the code theme did not follow the gallery's theme`);
     } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Text meant to be in the code font and drawn in the BROWSER's `monospace` instead, two ways. A `<code>` with no family
+// of its own takes it from the UA stylesheet, which names it on code/pre/kbd/samp, so inheriting from a mono `<pre>`
+// does not reach the `<code>` in it. And Chromium does not resolve `ui-monospace`, so a rule saying only
+// `ui-monospace, monospace` draws the same face on any element. Both are read off the computed family, which holds on
+// every platform, on drawn components: highlighted blocks, inline code in prose, a citation chip and a file's path.
+test("no text in a component is left in the browser's own monospace", { skip: !HAVE_BROWSER && "no Playwright Chromium here (the gallery CI job runs it)" }, () => {
+    const ids = ["ToolStep", "LocalBackup", "LibraryRow", "GrantCard", "CodeDiff", "StepEditsRow"];
+    // The component's own tile, or what it drew outside the gallery's markup (a dialog is portalled to the body). The
+    // gallery's own prose around the tiles has `<code>` too, and is not what is checked here.
+    const expr = "[...document.querySelectorAll('body *')].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())"
+        + " && (e.closest('.gl-frame') || !e.closest('[class^=\"gl-\"], [class*=\" gl-\"]')))"
+        + ".map((e) => [e.parentElement.className + ' > ' + e.tagName.toLowerCase() + '.' + e.className, getComputedStyle(e).fontFamily])"
+        + ".filter(([, family]) => family.includes('monospace'))";
+    const r = execFileSync("node", ["scripts/gallery.mjs", "shot", ...ids, "--eval", expr], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 180_000 });
+    const perId = [...r.matchAll(/^eval: (.*)$/gm)].map((m) => JSON.parse(m[1]));
+    assert.strictEqual(perId.length, ids.length, r);
+    const bare = [];
+    perId.forEach((found, i) => {
+        assert.ok(found.length, `${ids[i]} drew no monospaced text, so it checks nothing`);
+        for (const [where, family] of found) if (/^(ui-monospace, )?monospace$/.test(family)) bare.push(`${ids[i]}: ${where}`);
+    });
+    assert.deepStrictEqual([...new Set(bare)], []);
+});
+
+// The same two faults read off the source, for the rules no gallery component draws: a short stack in a standalone
+// page's own stylesheet, and a rule in the panel or chat sheets that spells the stack out instead of naming --mono.
+test("every monospaced declaration names the whole code font stack, through --mono where sidebar.css is loaded", () => {
+    const whole = "ui-monospace, SFMono-Regular, Menlo, monospace";
+    const bad = [];
+    for (const rel of readdirSync(path.join(ROOT, "src"), { recursive: true })) {
+        const file = rel.split(path.sep).join("/");
+        if (!/\.(css|html|tsx?)$/.test(file) || /^gallery\/|\.gen\.ts$/.test(file)) continue;
+        const themed = file === "sidebar/sidebar.css" || file === "chat/chat.css" || file === "sidebar/cm-editor.ts";
+        readFileSync(path.join(ROOT, "src", file), "utf8").split("\n").forEach((line, i) => {
+            let rest = line.replaceAll(`--mono: ${whole};`, ""); if (!themed) rest = rest.replaceAll(whole, "");
+            if (/ui-monospace,|(font|font-family|fontFamily)\s*:[^;{}]*\bmonospace\b/.test(rest)) bad.push(`${file}:${i + 1}`);
+        });
+    }
+    assert.deepStrictEqual(bad, []);
+});
+
+// The code font's metrics differ from the UI face's, so a row that CENTRES its items draws a mono word higher than the
+// words beside it. Each item's baseline is read off an empty inline-block put before its first text.
+test("a standalone page gives its <code> the code font itself", () => {
+    const pages = readdirSync(path.join(ROOT, "src"), { recursive: true }).filter((f) => f.endsWith(".html"))
+        .map((f) => [f, readFileSync(path.join(ROOT, "src", f), "utf8")])
+        .filter(([, html]) => /<code[ >]/.test(html) && !html.includes('rel="stylesheet"'));
+    assert.ok(pages.length > 1, "no page has a <code>, so it checks nothing");
+    const bare = pages.filter(([, html]) => !/^\s*code \{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace;/m.test(html)).map(([f]) => f);
+    assert.deepStrictEqual(bare, []);
+});
+
+test("a turn chip's name and a diff header's cited chip share a baseline with the words beside them", { skip: !HAVE_BROWSER && "no Playwright Chromium here (the gallery CI job runs it)" }, () => {
+    const expr = "[...document.querySelectorAll('.gl-frame :is(.tchip, .r-diff-head)')].map((row) => [...row.querySelectorAll('.tchip-name, .tchip-as, .r-diff-lbl, .r-diff-ref code, .r-diff-stat')].map((el) => {"
+        + " const probe = document.createElement('wml-probe'); probe.style.cssText = 'display:inline-block;width:0;height:0';"
+        + " const span = document.createElement('wml-text'), text = [...el.childNodes].find((n) => n.textContent.trim()); text.replaceWith(span); span.append(probe, text);"
+        + " return probe.getBoundingClientRect().bottom; }))";
+    const r = execFileSync("node", ["scripts/gallery.mjs", "shot", "TurnChips", "CodeDiff", "--eval", expr], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 180_000 });
+    const perId = [...r.matchAll(/^eval: (.*)$/gm)].map((m) => JSON.parse(m[1]));
+    assert.strictEqual(perId.length, 2, r);
+    for (const rows of perId) {
+        assert.ok(rows.length, "no row drawn, so it checks nothing");
+        for (const baselines of rows) {
+            assert.ok(baselines.length > 1, r);
+            assert.ok(Math.max(...baselines) - Math.min(...baselines) < 0.5, `baselines ${baselines.join(", ")}`);
+        }
+    }
 });
 
 test("shot fails when a custom entry draws something other than its props ask for (the stage's ready contract)", { skip: !HAVE_BROWSER && "no Playwright Chromium here (the gallery CI job runs it)" }, () => {

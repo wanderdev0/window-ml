@@ -248,12 +248,22 @@ A pointer's kind is one of `text`, `json`, `table`, `image`, `code` (`TokenKind`
 - Slice 3, the iteration slice, binds a `table` pointer. A table is held on the pointer as the one `TableLike`
   (`contract-fetch.ts`): `columns`, `shape` (the source's row and column counts), `dtypes`, and `rows` as arrays of
   cells. A view binds it as `data = { columns, rows }` with each row an object keyed by column name, so a cell reads
-  `row.sku`, or `row["unit price"]` for a name that is not an identifier. `shape` gives the N of "n of N". Today
-  `dereference` hands a table to the pipe as `{ columns, rows }` with rows as cell arrays (`token-pipe.ts`), so the
-  slice that binds a table also makes `schema` print the row-object form for a table pointer: the shape the model
-  reads has to be the shape it binds. When the table is past the parse cap, the pointer's `table` is a preview and the
-  whole value is in the value store under the pointer's `value` key (`TokenValue`), so iterating past the preview
-  needs the value store. Not checked: whether the sidebar can read the value store when it draws.
+  `row.sku`, or `row["unit price"]` for a name that is not an identifier. The first column of a repeated name keeps it, and each
+  later one takes the first free numeric suffix, skipping every name the table already has; a name unique in the source
+  is never changed. So the columns `total`, `total`, `total.1`, `total` bind as `total`, `total.2`, `total.1`, `total.3`.
+  A short row's missing cell is null, and so is a number JSON cannot write. `shape` gives the N of
+  "n of N". `schema`, as the first stage on a table pointer, prints the same row-object form with the source's row
+  count: the shape the model reads is the shape it binds. Every other stage still reads rows as cell arrays
+  (`token-pipe.ts`).
+
+  Compile and draw bind one table through one function (`bindTable`, `src/view/view-table.ts`): the rows the pointer
+  holds, which are the rows of the step's stored render (`tableOfRender`). Both hold at most `RENDER_TABLE_ROWS` (200),
+  which is `VIEW_MAX_ITEMS`, so one `.map` draws every row held and the value store is never read: the sidebar and the
+  chat page, which cannot read it, draw the same. An index past the rows held but inside the source
+  (`data.rows[250]` of 5000) is an error saying so, never ABSENT. A table of more than 200 columns
+  (`VIEW_MAX_COLUMNS`) is refused, naming the figure; it is never cut to fit. As with JSON, the compile reads
+  registered secrets as their fakes and the person is shown the real cell, so a column whose name is itself a
+  registered secret compiles under its fake and draws as plain output.
 - Plain text, code and images are never bound as `data`. Text has no paths, and the existing embed draws it.
 
 ### How the model learns the shape
@@ -401,7 +411,7 @@ construct, the error says so in a few words, and the last column says what it th
 | `dangerouslySetInnerHTML` | | a view draws text only | no |
 | HTML elements outside the admitted list | `<script>`, `<svg>`, `<form>`, `<mark>`, `<title>` | names the reason class ([HTML elements](#html-elements)) and, where there is one, the admitted element to use | no |
 | HTML attributes outside an element's list | `<td dir="rtl">`, `<p hidden>`, `<img alt={data.x}>` | names the attribute; a slot stands only where text is drawn | no |
-| A `Link` inside a `Link`; `Text` or another element inside `Text`, `Li` or `Link` | `<Link href={data.u}>See <Link href={data.v}>x</Link></Link>`, `<Text>a <Text>b</Text></Text>` | a link holds text and slots only; put the element beside the text in a `Row` or `Stack` | no (`link-in-link`, `element-in-text`). A `Link` inside `Text` or `Li` is admitted (Shane, 2026-12-08), replacing ruling C's count |
+| A `Link` inside a `Link`; `Text` or another element inside `Text`, `Li` or `Link` | `<Link href={data.u}>See <Link href={data.v}>x</Link></Link>`, `<Text>a <Text>b</Text></Text>` | a link holds text and slots only; put the element beside the text in a `Row` or `Stack` | no (`link-in-link`, `element-in-text`), except that an `Li` also holds `Text`, `Row` and `Stack` (slice 3). A `Link` inside `Text` or `Li` is admitted (Shane, 2026-12-08), replacing ruling C's count |
 
 Model-facing error lines are short and unpadded, for example:
 
@@ -420,13 +430,14 @@ PR 1 and reported to the coordinator. Each has a refusal row in `tests/view-refu
   refused naming its slice; an HTML element of slice 2a is refused, naming the slice-1 component that draws the same
   where there is one (`<a>`: write `<Link>`); an element excluded by rows a to d is refused with its row's reason in
   every slice.
-- `Text` and `Li` hold text, slots and inline `Link`s, mixed, in any position; `Link` holds text and slots only (Shane,
+- `Text` holds text, slots and inline `Link`s, mixed, in any position (as `Li` does, below); `Link` holds text and slots only (Shane,
   2026-12-08, replacing ruling C). An inline link is held to everything a `Link` beside the text is (its `href`, its
   attributes, its children), and draws the same marks. JSX's whitespace rules apply around it: `at <Link .../> now`
   keeps both spaces on one line; across lines they are dropped, and `{" "}` writes one.
-  `Stack` and `Row` hold components other than `Li`; `List` holds `Li` only. A `.map` stands only in `Stack` and
-  `List`; in `Row` it is refused (`iteration in <Row> is not in the view language; iterate in a
-  <Stack> or <List>`).
+  Since slice 3 an `Li` holds text, slots, `Link`, `Text`, `Row` and `Stack` in any mix, because models write a bullet as
+  an HTML `li` (`notebooks/view-interaction`); each of those keeps its own rules inside it, and nothing else is admitted.
+  `Stack` and `Row` hold components other than `Li`; `List` holds `Li` only. A `.map` stands only in `Stack`, `Row` and
+  `List` (in `Row` since slice 3).
 - A method is refused by its own name exactly when the readonly dialect runs it on a JSON value: its lists for a string,
   a number and an array (`METHODS_BY_KIND` in `src/readonly-exec/policy.ts`), `toString`, and `toSorted`, which [Sort,
   filter and slice](#sort-filter-and-slice) admits. The refusal asks of the receiver the kind that has the method, or
@@ -941,6 +952,7 @@ them, and the bench may move them under [`PROMPT_BUDGET.md`](PROMPT_BUDGET.md). 
 | `VIEW_MAX_ERRORS`, errors listed in one answer | 10 | the rest counted, `+N more` |
 | `VIEW_MAX_KEYS`, key names in one error's key list | 20 | the rest counted, `+N more` |
 | `VIEW_MAX_KEY_CHARS`, one listed key name, in UTF-16 code units | 64 | quoted and cut (never inside a surrogate pair), `…(+N chars)` |
+| `VIEW_MAX_COLUMNS`, columns of a table a view binds | 200 | the compile is refused, naming the figure; a saved view draws as plain output |
 | `VIEW_MAX_ITEMS`, items one `.map` walks and draws, in total over every place it iterates | 200, `RENDER_TABLE_ROWS` itself | the outline says `(n of N)`; the drawn view says so in each place it cut |
 
 `VIEW_MAX_ITEMS` is not a figure of its own: it is `RENDER_TABLE_ROWS` (`table-data.ts`), the rows of a value the panel
@@ -1012,11 +1024,12 @@ is a grammar change; the alternative forms are open ([Open](#open)).
   note binds and draws as the JSON. A step with neither copy (a tool that keeps none, a session saved before either)
   falls back to its result as before; past the model's cut that is the output drawn as itself, with the line that its saved
   copy is not one whole JSON value.
-- Until the table binding lands (slice 3), a view binds an output of at most 12000 characters (`UI_OUT_CAP`), the
-  copy the embed draws against. `compile_view` and `ml.view.compile` both refuse a longer one with
+- A view over JSON binds an output of at most 12000 characters (`UI_OUT_CAP`), the copy the embed draws against.
+  `compile_view` and `ml.view.compile` both refuse a longer one with
   `@tool:<id> is longer than a view draws (12000 chars); compile a view over a smaller output`, the figure taken from
   the constant. An exec's returned value is kept up to the same constant whichever world it ran in, so a longer one is
-  refused as well.
+  refused as well. A table has no such bound: it binds and draws from its render's rows ([Which values a view
+  binds](#which-values-a-view-binds)).
 - The bare form `![caption](@view:<view-id>)` names the view alone. It is found as the `| view:` form's id is, from a
   record of this run only, and drawn over the output the record names, as if the embed had cited it. An id no step of
   this run minted (unknown, forged, another run's, another session's) draws the not-in-session line; a record whose
@@ -1508,9 +1521,9 @@ The call site of [Clicking a marked value](#clicking-a-marked-value) (the cell's
 field on the pointer's origin record (`TokenValue`), written at mint beside the tool, arguments and time, so it lives
 and dies with the pointer. The click derives its target from it and keeps no state of its own.
 
-Not checked: which copy of the value the sidebar reads when it draws an embed after the worker was evicted (the
-step's stored render, which `RENDER_TABLE_ROWS` caps for tables, or the full capture). A view that iterates past what
-that copy holds must say "n of N drawn", never draw the cap as the whole.
+The sidebar draws an embed from the step alone, so a worker's eviction changes nothing: a table from the step's stored
+render, which `RENDER_TABLE_ROWS` caps, and a JSON value from the copy kept on the step. A view that iterates past what
+that copy holds says "n of N", and never draws the cap as the whole.
 
 The run log and both exports carry the template source, the compile answer and the handle (the AGENTS.md rule that the
 log carries what the model saw). The Markdown export draws an instance as its tree in text, with a sources list

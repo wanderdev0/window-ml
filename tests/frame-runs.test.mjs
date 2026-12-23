@@ -1,8 +1,8 @@
-// frame-runs.test.mjs — the frame-sampling specs' judgment of a jump (`unexplainedJump`), on frames shaped like the ones they record.
+// frame-runs.test.mjs — the frame-sampling specs' judgment of a jump (`unexplainedJump`) and of a snap in one step (`runsOf`), on frames shaped like the ones they record.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { unexplainedJump, cellSwaps, explainsChild, explainsCell, resizes, LAYOUT_PROPS, LOOKBACK_FRAMES, CHANGE_PX, KEEP_PX } from "./e2e/frame-runs.mjs";
+import { runsOf, unexplainedJump, cellSwaps, explainsChild, explainsCell, resizes, LAYOUT_PROPS, LOOKBACK_FRAMES, CHANGE_PX, KEEP_PX } from "./e2e/frame-runs.mjs";
 
 /** size animations as the sampler records them (`SizeAnim`): on or inside a child; on the cell itself. `props` defaults to a layout size property. */
 const on = (id, props = ["height"]) => ({ kid: id, self: false, props });
@@ -328,4 +328,63 @@ test("unexplainedJump: the approval card's close across a 360 ms frame (b890f618
     // `finished` resolved between the two frames: the sampler records the end on the card's id, attached or not
     const done = frame(9536, [kid(HEAD, "astep-head", 32), kid(BODY, "astep-body.railed", 1169, true)], { pad: 3, ended: [CARD] });
     assert.equal(unexplainedJump([a, done], 0), null);
+});
+
+// --- a snap in one step, told from a stall by the animation's clock (runsOf) ---
+
+/** The step's open: 31.5 px to 228.8 px in 220 ms on cubic-bezier(.4, 0, .2, 1). */
+const FOLDED = 31.5, OPEN = 228.8, OPEN_MS = 220;
+/** The time at which that open has reached height `h`, by bisection on the curve. */
+const clockAt = (h) => {
+    const y = (h - FOLDED) / (OPEN - FOLDED); let lo = 0, hi = 1;
+    for (let i = 0; i < 40; i++) { const s = (lo + hi) / 2; if (3 * (1 - s) * s * s + s ** 3 < y) lo = s; else hi = s; }
+    return OPEN_MS * (3 * (1 - lo) ** 2 * lo * 0.4 + 3 * (1 - lo) * lo * lo * 0.2 + lo ** 3);
+};
+/** The height that open has at time `ms`. */
+const heightAt = (ms) => { let lo = FOLDED, hi = OPEN; for (let i = 0; i < 40; i++) { const h = (lo + hi) / 2; if (clockAt(h) < ms) lo = h; else hi = h; } return ms >= OPEN_MS ? OPEN : lo; };
+/** chat-expand-snap.spec.mjs's rule: some step carries more than 70% of its run. */
+const snaps = (series) => runsOf(series, 1).some((r) => r.total > 40 && r.maxStep > r.total * 0.7);
+/** Samples every 17 ms of the open, the body mounting at the second one; `edit` changes a sample. */
+const opening = (edit = (s) => s) => [{ t: 0, v: FOLDED, clock: null }, ...Array.from({ length: 16 }, (_, i) => ({ t: 17 * (i + 1), v: heightAt(17 * i), clock: Math.min(OPEN_MS, 17 * i) }))].map(edit);
+
+test("runsOf: the six CI samplings of a stall are no snap once the animation's clock is read, and were one without it", () => {
+    // `t, height` from the logs of runs 51315529004, 51320868092 and 51336908983 (attempt and retry of each), from the last frame before the body
+    // mounted. The logs hold no clock: it is worked out here from the height, and the steps after the stall come out a frame long.
+    for (const [name, rows] of Object.entries({
+        "main, attempt": [[42, 31.5], [165, 31.5], [174, 171.0], [182, 190.9], [195, 204.8], [217, 214.5], [229, 221.2], [243, 225.5], [259, 227.9], [280, 228.8]],
+        "main, retry": [[57, 31.5], [193, 31.5], [210, 204.8], [223, 214.5], [239, 221.2], [253, 225.5], [265, 227.9], [283, 228.8]],
+        "PR, attempt": [[88, 31.5], [231, 31.5], [242, 204.7], [254, 214.5], [273, 221.2], [290, 225.5], [303, 227.9], [320, 228.8]],
+        "PR, retry": [[86, 31.5], [201, 31.5], [213, 170.9], [222, 190.8], [239, 204.7], [253, 214.5], [270, 221.2], [290, 225.4], [302, 227.9], [317, 228.8]],
+        "main again, attempt": [[81, 31.5], [212, 31.5], [224, 190.7], [233, 204.7], [248, 214.5], [268, 221.2], [284, 225.4], [295, 227.9]],
+        "main again, retry": [[68, 31.5], [180, 31.5], [201, 170.9], [205, 190.8], [219, 204.8], [237, 214.5], [254, 221.2], [273, 225.4], [285, 227.9]],
+    })) {
+        const series = rows.map(([t, v], i) => ({ t, v, clock: i === 0 ? null : clockAt(v) }));
+        assert.equal(snaps(series.map(({ t, v }) => ({ t, v }))), true, `${name}: without the clock it reads as a snap`);
+        assert.equal(snaps(series), false, `${name}: ${JSON.stringify(runsOf(series, 1))}`);
+    }
+});
+
+test("runsOf: a frame that jumps while the animation's clock advances as usual is still a snap, while most of the height is left to jump", () => {
+    assert.equal(snaps(opening()), false, "the clean open");
+    for (let at = 1; at <= 5; at++) {   // from sample 6 on, less than the rule's 70% is left to jump
+        const jump = opening((s, i) => (i >= at ? { ...s, v: OPEN } : s));
+        assert.equal(snaps(jump), true, `the height is at its end from sample ${at}: ${JSON.stringify(runsOf(jump, 1))}`);
+    }
+});
+
+test("runsOf: the clock standing still and then catching up in one short step is a stall, not a snap", () => {
+    // the first sample of the body is held at 0 while 130 ms pass, and the next, 10 ms later, has all of them
+    const caught = opening().filter((s) => s.clock == null || s.clock === 0 || s.clock > 130).map((s, i) => (i < 2 ? s : { ...s, t: 27 + 17 * (i - 2) }));
+    assert.equal(snaps(caught.map(({ t, v }) => ({ t, v }))), true, "by the sampler's clock alone it is a snap");
+    assert.equal(snaps(caught), false);
+});
+
+test("runsOf: a step is a stall past 90 ms of the animation's clock, not at it, and one with no clock on a side is judged by its own time", () => {
+    const step = (from, to) => runsOf([{ t: 0, v: 0, clock: from }, { t: 10, v: 100, clock: to }], 1)[0].maxStep;
+    assert.equal(step(0, 90), 100);
+    assert.equal(step(0, 91), 0);
+    assert.equal(step(null, 200), 100, "the body mounted in this step");
+    assert.equal(step(200, null), 100, "the body left in this step");
+    assert.equal(step(undefined, undefined), 100);
+    assert.equal(step(200, 0), 100, "another animation, started over");
 });
