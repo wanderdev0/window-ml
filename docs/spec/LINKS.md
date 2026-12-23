@@ -333,9 +333,8 @@ defines `__ML_MSG_LINKS_SENTENCE__` as `"off"`. The wording is the coordinator's
 
 ## Slice 4a: a link to a file of the same session
 
-**Status: built (`src/sidebar/transcript/file-links.ts`); accepted 2026-12-22 (the coordinator; Shane agreed that a click
-on a model-written link opens the files panel at that file).** Like `msg:-N` it is not part of the `window-ml:` grammar: it names no view, and it means
-nothing outside the session it is written in.
+**Status: built (`src/sidebar/transcript/file-links.ts`); accepted 2026-12-22 (the coordinator).** Like `msg:-N` it is not
+part of the `window-ml:` grammar: it names no view, and it means nothing outside the session it is written in.
 
 **The form.** `[label](/files/agent/<name>)` or `[label](/files/attached/<name>)`, with folders between if there are any.
 The path is always in the message's own session: the form has no place for a session, a runtime or a folder on disk. A
