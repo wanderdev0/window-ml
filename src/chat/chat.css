@@ -552,7 +552,7 @@ html, body, #root { height: 100%; }
 /* "default" on the runtime's default model: a word that has to be read whole, so the NAME beside it is what gets cut. */
 .tp-host.tp-default { flex: 0 0 auto; max-width: none; }
 /* A cut-off model name in full, in the cursor tip (`nameTip`). */
-.tp-name-tip { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+.tp-name-tip { font-family: var(--mono); word-break: break-all; }
 /* ATTACHMENTS SIT ON THE BOX THEY WILL BE SENT WITH. The strip is a sibling of the field rather than a child, so
    at full width it floated off to the left of a centred pill, attached to nothing — a screenshot you had just
    pasted, apparently belonging to the page. It takes the pill's own width and rounds its bottom corners into it,
@@ -1235,7 +1235,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-overlay-notice { flex: none; padding: 6px 14px; font-size: .88em; color: var(--fg-dim); background: color-mix(in srgb, var(--panel) 80%, transparent); }
 .chat-overlay-body { flex: 0 1 auto; align-self: center; box-sizing: border-box; max-width: min(1100px, calc(100vw - 64px)); min-height: 0; overflow: auto; margin: 16px 32px 24px; padding: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; color: var(--fg); }
 .chat-preview-note { margin: 4px 2px; color: var(--fg-dim); overflow-wrap: anywhere; }
-.chat-preview-lines { margin: 0; white-space: pre; font-family: ui-monospace, monospace; }
+.chat-preview-lines { margin: 0; white-space: pre; font-family: var(--mono); }
 .chat-preview-rendered { overflow: auto; }
 .chat-preview-seg { background: var(--bg); }
 .chat-preview-seg .chat-seg-opt { display: inline-flex; align-items: center; padding: 6px 10px; }
@@ -2142,7 +2142,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    that did was cut off mid-word in a short window, and the LIST is what scrolls, so the list gives up the room. */
 .tp-foot { flex: 0 0 auto; margin: 4px 6px 0; padding: 8px 4px 2px; border-top: 1px solid var(--border); color: var(--fg-faint); font-size: 12px; line-height: 1.4; }
 /* The full address in the host's cursor tip: broken anywhere, since a URL has no spaces to wrap at. */
-.tp-url { word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; }
+.tp-url { word-break: break-all; font-family: var(--mono); font-size: .92em; }
 
 
 /* A search row's title with, under it, why it matched: the runtime's snippet, the match picked out. */
@@ -2233,7 +2233,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    NO PILL HERE. In a narrow header the model does not sit BESIDE the title — it IS the title slot — and a filled,
    rounded chip between a back chevron and a `⋮` reads as something floating in the bar rather than as the bar's own
    heading. It keeps the caret, which is what says it can be changed, and the surface arrives on hover. */
-.chat-head-model { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; }
+.chat-head-model { font-family: var(--mono); font-weight: 600; }
 .tp-pill.chat-head-model, .tp-pill.chat-head-model:hover, .tp-pill.chat-head-model[aria-expanded="true"] {
     background: none; border-color: transparent; padding-left: 4px; padding-right: 4px;
 }
@@ -2415,7 +2415,7 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 @media (pointer: coarse) { .astreak-head .tri { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .astreak-head .tri { transition: none; } }
 /* The tool's NAME in the same mono the step rows use, so a folded run reads as the rows it replaced. */
-.astreak-tool { font-family: var(--mono, ui-monospace, monospace); font-weight: 700; color: var(--fg); }
+.astreak-tool { font-family: var(--mono); font-weight: 700; color: var(--fg); }
 .astreak-n { color: var(--fg-faint); font-variant-numeric: tabular-nums; }
 /* SEVERAL TOOLS cannot name themselves in the mono slot, so the count leads and the names follow it. The count is
    the brighter of the two: "how much work is behind this row" is the question the row is answering. */
@@ -2423,7 +2423,7 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 /* THE HEAD STAYS ON ONE LINE: the tool list is what gives way (it truncates, and says the whole list on hover when it did), so the
    count, the failure count and the time never wrap beside a long list. */
 .astreak-head > :not(.astreak-tools) { flex: none; white-space: nowrap; }
-.astreak-tools { color: var(--fg-faint); font-family: var(--mono, ui-monospace, monospace); font-size: .88em;
+.astreak-tools { color: var(--fg-faint); font-family: var(--mono); font-size: .88em;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* STILL GROWING. In "group all" the newest call joins a row that is already closed, so without a word here the
    only sign of a run in progress is a number changing. Same breathing the live step rail uses, not a new one. */

@@ -841,9 +841,9 @@ table.dftable { border-collapse: collapse; margin: .3em 0 .8em; font-size: .82em
 table.dftable th, table.dftable td { border: 1px solid #d4d4d8; padding: 2px 8px; text-align: left; white-space: nowrap; }
 table.dftable thead th { background: #f4f4f5; color: #3f3f46; font-weight: 600; }
 table.dftable tbody tr:nth-child(even) { background: #fafafa; }
-table.dftable td.num { text-align: right; font-variant-numeric: tabular-nums; font-family: ui-monospace, monospace; }
+table.dftable td.num { text-align: right; font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 table.dftable td.nan { color: #a1a1aa; font-style: italic; }
-table.dftable .idx { color: #a1a1aa; text-align: right; font-family: ui-monospace, monospace; background: #fafafa; }
+table.dftable .idx { color: #a1a1aa; text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: #fafafa; }
 table.dftable thead tr { break-inside: avoid; }
 .md a { color: #4338ca; }
 table { border-collapse: collapse; }
