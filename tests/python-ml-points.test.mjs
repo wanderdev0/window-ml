@@ -218,6 +218,18 @@ row("inside: a type passed to the cell's own function runs, as any type does, an
     for (const body of ["t.x = 1", "return t.__init__", "return t.__dict__", "return setattr(t, 'x', 1)", "return t.mro()"]) assert.ok((await cell(`def f(t):\n    ${body}\nreturn f(type(ml.Point(1, 2)))`)).refused, body);
 });
 
+row("inside: the data check refuses the cell when a function hands the type out: as the value, in a list or dict returned or bound, or kept in a closure or a default", async () => {
+    const T = "type(ml.Point(1, 2))";
+    for (const code of [`def f(t): return t\nreturn f(${T})`, `def f(t): return [t]\nreturn f(${T})`, `def f(t): return {'k': t}\nreturn f(${T})`,
+        `def f(t): return [t]\nkept = f(${T})\nreturn 1`, `def f(t): return {'k': t}\nkept = f(${T})\nreturn 1`,
+        `def f(t):\n    def g(): return t(3, 4).x\n    return g\nkept = f(${T})\nreturn 1`, `def f(t):\n    def g(u=t): return u(3, 4).x\n    return g\nkept = f(${T})\nreturn 1`,
+        `def f(t):\n    def g(*, u=t): return u(3, 4).x\n    return g\nkept = f(${T})\nreturn 1`, `def kept(t=${T}): return t(3, 4).x\nreturn 1`]) {
+        const { ns, refused } = await cell(code);
+        assert.match(refused ?? "", /holding a function or class, which the dialect cannot vouch for/, `${code}\n${refused}`);
+        assert.equal(ns.get("kept"), undefined, code);
+    }
+});
+
 row("the types keep no cell's namespace: their functions' globals are their own module's", async () => {
     const r = await ran("import sys\nm = sys.modules['_ml_point_types']\nreturn [m.found.__globals__ is vars(m), ml.Point.__init__.__globals__ is vars(m), ml.Box.__eq__.__globals__ is vars(m), '_ml_src' in vars(m)]", { inside: false });
     assert.deepEqual(r.value, [true, true, true, false]);

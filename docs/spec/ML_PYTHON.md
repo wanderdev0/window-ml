@@ -134,7 +134,8 @@ In both languages:
 
 Python alone:
 
-- **Equal by value.** Two points with the same numbers are equal, and so are two boxes; a point never equals a tuple.
+- **Equal by value.** Two points with the same numbers are equal, and so are two boxes; a point
+  never equals a tuple, and a point never equals a box.
 - **Exact types.** An object is minted only if its type IS one of the two; one that fakes `__class__` is not. A `tuple`
   counts as a list.
 - **One family.** `img.pt` and `img.box` (`ml.image`) return these same types with a link to the image's transform. The
