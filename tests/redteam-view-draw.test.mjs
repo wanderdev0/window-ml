@@ -661,7 +661,7 @@ test("4.3 alias failures: an unknown or foreign tool is the one unknown-handle l
     ]) {
         const rr = await compileView(TPL_TEXT, alias, mint, held);
         assert.ok(!compiled(rr), label);
-        assert.equal(rr.errors[0].text, `@tool:${id} holds ${kindWord}, not JSON; a view binds a JSON value in this version`, label);
+        assert.equal(rr.errors[0].text, `@tool:${id} holds ${kindWord}, not JSON or a table; a view binds a JSON value or a table`, label);
         assert.ok(!JSON.stringify(rr).includes(mark), `${label}: no value in the refusal`);
     }
     const unk = await compileView(TPL_TEXT, "@tool:zqxtool", mint, held);
@@ -749,7 +749,7 @@ test("5.1 12000 bound: compile_view refuses an output past UI_OUT_CAP with viewT
     const text = await run("t".repeat(UI_OUT_CAP + 1), "text/plain");
     const fetchText = text.heard.find((e) => e.tool === "fetch_url");
     assert.ok(fetchText);
-    assert.equal(String(text.r.results[0]), `not compiled, 1 error\n@tool:${fetchText.token} holds text, not JSON; a view binds a JSON value in this version`);
+    assert.equal(String(text.r.results[0]), `not compiled, 1 error\n@tool:${fetchText.token} holds text, not JSON or a table; a view binds a JSON value or a table`);
     assert.ok(!String(text.r.results[0]).includes("longer than a view draws"), "kind is named first");
 });
 

@@ -1331,7 +1331,8 @@ type TNode =
     | { k: "arr"; el: TNode | null; count: number }     // count is the TRUE length, not the sampled one
     | { k: "union"; of: TNode[] };
 
-interface ShapeOpts { maxDepth?: number; maxKeys?: number; sample?: number }
+/** `totals` gives the true length of an array that holds only its source's first part, by the array itself. */
+interface ShapeOpts { maxDepth?: number; maxKeys?: number; sample?: number; totals?: ReadonlyMap<unknown, number> }
 
 /** Infer a value's type. `sample` bounds how many array elements are read; the reported count is not
  *  sampled, so a 10k-item array still says so. */
@@ -1344,7 +1345,7 @@ function inferType(v: unknown, depth: number, o: Required<ShapeOpts>): TNode {
         const el = v.slice(0, o.sample)
             .map(e => inferType(e, depth + 1, o))
             .reduce(mergeTypes);
-        return { k: "arr", el, count: v.length };
+        return { k: "arr", el, count: o.totals.get(v) ?? v.length };
     }
 
     if (typeof v === "object") {
@@ -1445,7 +1446,7 @@ function renderType(n: TNode, o: Required<ShapeOpts>, inArray = false): string {
 }
 
 const shapeOpts = (o: ShapeOpts): Required<ShapeOpts> =>
-    ({ maxDepth: o.maxDepth ?? 6, maxKeys: o.maxKeys ?? 40, sample: o.sample ?? 25 });
+    ({ maxDepth: o.maxDepth ?? 6, maxKeys: o.maxKeys ?? 40, sample: o.sample ?? 25, totals: o.totals ?? new Map() });
 
 /** A compact, LLM-legible SHAPE of a parsed JSON value — a TypeScript-like type skeleton, NOT a JSONSchema
  *  object (models read TS types natively). Leaves become their type; an array collapses to `T[]` with an item
@@ -1457,7 +1458,8 @@ const shapeOpts = (o: ShapeOpts): Required<ShapeOpts> =>
  *  e.g. `{ version: number, servers: { name: string, port?: number }[] }`.
  *
  * @param {unknown} value The parsed JSON value.
- * @param {ShapeOpts} [opts] Caps: `maxDepth` (6), `maxKeys` (40), `sample` (25 array elements read).
+ * @param {ShapeOpts} [opts] Caps: `maxDepth` (6), `maxKeys` (40), `sample` (25 array elements read); `totals`, an array's
+ *   true length where it holds only the first part.
  * @returns {string} The TS-like shape.
  */
 export function jsonShape(value: unknown, opts: ShapeOpts = {}): string {

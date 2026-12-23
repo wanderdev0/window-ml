@@ -20,7 +20,7 @@ import type { SubcallUsage } from "../contract/contract-debug";
 import type { PromptOrigin } from "../contract/contract-run";
 import { promptSurfaceNote } from "./prompt-surface";
 import { clientOf } from "./current-client";
-import { tableOf } from "../table/table-data";
+import { tableOfRender } from "../table/table-data";
 import { runStats, fmtTokPerSec, UI_OUT_CAP } from "../contract/contract-chat";
 import { clipOut } from "../dom/dom";
 import { formatBytes } from "../resource/resource-model";
@@ -1430,13 +1430,12 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             if (tokenId && !mintedView && !reused) try {
                 const r = tr?.renderOut;
                 const df = r?.type === "python-out" ? r.df : undefined;
-                // Described through tableOf, so a POINTER to a table carries the same pandas surface a fetched
+                // Described through tableOf (tableOfRender), so a POINTER to a table carries the same pandas surface a fetched
                 // one does (`shape`, `dtypes`) rather than a bare grid — `dereference` and `ml.fetch` then hand
                 // back the same kind of object, which is the whole point of there being one table type.
                 // How a delimited body was split travels with it: a stored value is re-read the same way, so pandas
                 // cannot disagree with the preview the model was shown.
-                const tbl = df ? tableOf(df.columns, df.rows, df.rowCount)
-                    : r?.type === "table" ? { ...tableOf(r.columns, r.rows, r.rowCount), ...(r.delimiter ? { delimiter: r.delimiter } : {}), ...(r.headerless ? { headerless: true } : {}) } : undefined;
+                const tbl = tableOfRender(r);
                 // The WHOLE table, when the render is a preview of one the store holds: the pointer names it, so the
                 // run holds it.
                 // Or the whole TEXT a clipped result was cut from (fetch_url past its preview), which the host passes only
