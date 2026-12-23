@@ -266,7 +266,7 @@ test("a refused start puts the text back once, in the box and in the store, with
     assert.ok(store.has(`wml-sending:${NEW(K)}`), "positive control: held while in flight");
     assert.equal(S.composerOpen.value, false);
     S.startRefused("the page cannot host a run");
-    await waitFor(() => box()?.value !== "", "a refusal did not reopen the composer with the text");
+    await waitFor(() => box() && box().value !== "", "a refusal did not reopen the composer with the text");
     assert.equal(S.composerOpen.value, true, "a refusal did not reopen the composer");
     assert.equal(box().value, "task refused", "the text did not come back exactly once");
     assert.ok(root().textContent.includes("the page cannot host a run"), "the reason is not shown");
