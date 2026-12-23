@@ -330,6 +330,20 @@ test("a value with a link is marked, the link's visible text too, and its href s
     });
 });
 
+test("with line numbers on, a value with a link is marked on every numbered line", async () => {
+    const { codeLineNumbers } = await import("../src/sidebar/store.ts");
+    const had = codeLineNumbers.value;
+    codeLineNumbers.value = true;
+    try {
+        await value({ text: `${bad("see")} ${LINK}\n${bad("after")}` }, (root) => {
+            const code = root.querySelector("pre.code.numbered");
+            assert.equal(code.querySelectorAll(".cline").length, 2);
+            markedIn(code, "the text");
+            assert.deepEqual(marksOf(code.querySelector("a.out-link")), ["⟨U+3164⟩"]);
+        });
+    } finally { codeLineNumbers.value = had; }
+});
+
 test("both halves of a split value are marked, JSON, plain, and plain with a link in one half", async () => {
     for (const [what, text, at] of [
         ["JSON", JSON.stringify({ a: bad("first"), b: bad("second") }), JSON.stringify({ a: bad("first") }).length],
