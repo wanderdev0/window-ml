@@ -575,7 +575,16 @@ const LONGER = [
     ["two words needed somewhere, in a call of a fixed length", 'c.argv.some((v) => v.startsWith("--e")) && c.argv.some((v) => v.startsWith("--v1")) && c.argv.length === 5', "a x", "--e2", "a --v1=V x --e2"],
     ["an exact option with its value and a prefix, at one place", 'c.argv[2] === "--v0=V" && c.argv[2].startsWith("--") && !(c.argv[6] === "--v0=")', "", "-s", "-s --v0=V"],
 ];
-for (const [name, rest, under, flag, call] of LONGER) test(`${name}: a card without that flag's warning does not pass`, () => {
+/** Rules whose words have no value among the constants of their own places: it is one an `every` names (as "a word that begins with --e begins with --e0"). */
+const E0 = 'c.argv.every((v) => !v.startsWith("--e") || v.startsWith("--e0"))';
+const ELSEWHERE = [
+    ["a prefix an every narrows, beside a word ruled out", `!(c.argv[2] === "--v0") && c.argv[2].startsWith("--e") && ${E0} && c.argv[2].startsWith("-")`, "", "--e0", "--e0 --e0"],
+    ["a prefix an every narrows, and a listed word later", `["-s", "x", "--p0"].includes(c.argv[3]) && c.argv[1].startsWith("--e") && ${E0}`, "a", "-s", "--e0 a -s --v1 V"],
+    ["a prefix an every narrows, needed at a place and somewhere", `c.argv[1].startsWith("--e") && ${E0} && c.argv.some((v) => v.startsWith("--e"))`, "", "-s", "--e0 -s a -s"],
+    ["a word needed somewhere that an every narrows", `c.argv.some((v) => v.startsWith("--v")) && !(c.argv[1] === "y") && c.argv.every((v) => !v.startsWith("--v") || v.startsWith("--v0"))`, "", "-s", "-s --v0=V"],
+    ["every word begins with one of a few", 'c.argv.every((v) => v.startsWith("deep") || v.startsWith("a") || v.startsWith("-s")) && c.argv.length === 4', "a", "-s", "a -s -s"],
+];
+for (const [name, rest, under, flag, call] of [...LONGER, ...ELSEWHERE]) test(`${name}: a card without that flag's warning does not pass`, () => {
     const r = deepRule(rest), own = (w) => w.flag === flag && w.under.join(" ") === under;
     assert.ok(deepHolds(r, call), "control: the rule admits the call");
     assert.ok(r.breadth.warnings.some(own), "control: the card warns of it");
