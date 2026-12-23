@@ -58,17 +58,21 @@ async function openSession() {
     return { page, errors };
 }
 
-/** Click `clickSel` and record every frame of `rootSel` for `ms`: its height, whether its body is animating, and each title's display and opacity. */
+/** Click `clickSel` and record every frame of `rootSel` for `ms`: its height, whether its body is animating, that animation's own time (`clock`, held at its end once it has finished; null before there is one), and each title's display and opacity. */
 async function sampleClick(page, rootSel, clickSel, ms = 800) {
     await page.evaluate(([rootSel, ms]) => {
         window.__fr = [];
         const t0 = performance.now();
+        let of = null, anim = null;   // the open body, and the first animation seen on it: a finished one leaves getAnimations()
         const tick = () => {
             const el = document.querySelector(rootSel);
             const body = el?.querySelector(":scope > .astep-body, :scope > .astreak-body");
+            if (body !== of) { of = body; anim = null; }
+            anim ??= body?.getAnimations()[0] ?? null;
             window.__fr.push({
                 t: performance.now() - t0, h: el ? el.getBoundingClientRect().height : null, hasBody: !!body,
                 animating: !!body && body.getAnimations().some((a) => a.playState === "running"),
+                clock: anim?.currentTime ?? null,
                 said: [...(el?.querySelectorAll(".astep-said") ?? [])].map((x) => { const c = getComputedStyle(x); return { display: c.display, opacity: +c.opacity }; }),
             });
             if (performance.now() - t0 < ms) requestAnimationFrame(tick);
@@ -80,20 +84,21 @@ async function sampleClick(page, rootSel, clickSel, ms = 800) {
     return (await page.evaluate(() => window.__fr)).filter((f) => f.h != null);
 }
 
-const fmt = (frames) => frames.map((f) => `${Math.round(f.t)}ms h=${f.h.toFixed(1)} body=${f.hasBody} anim=${f.animating} said=${f.said.map((s) => `${s.display}/${s.opacity.toFixed(2)}`).join(",")}`).join("\n");
+const fmt = (frames) => frames.map((f) => `${Math.round(f.t)}ms h=${f.h.toFixed(1)} body=${f.hasBody} anim=${f.animating} clock=${f.clock == null ? "-" : Math.round(f.clock)} said=${f.said.map((s) => `${s.display}/${s.opacity.toFixed(2)}`).join(",")}`).join("\n");
 
 /** What an expand must look like: it grows over time, never overshoots, and its last animated frame is the settled height. */
 function expectCleanOpen(frames, what) {
     const dump = `${what}\n${fmt(frames)}`;
     const animated = frames.filter((f) => f.animating);
     expect(animated.length, `${what}: the body never animated\n${dump}`).toBeGreaterThan(3);
+    expect(animated.some((f) => f.clock > 0), `${what}: the animation's own time was never read\n${dump}`).toBe(true);   // without it `runsOf` cannot tell a stall
     for (let i = 1; i < frames.length; i++) expect(frames[i].h, `${what}: the height shrank ${frames[i - 1].h.toFixed(1)} → ${frames[i].h.toFixed(1)} at ${Math.round(frames[i].t)}ms\n${dump}`).toBeGreaterThanOrEqual(frames[i - 1].h - 1);
     // No frame is taller than where it settles. Not "the last animated frame EQUALS the settled height": at a loaded
     // runner's 30 frames a second the last sampled frame is still a few px short of the end (463.5 of 465.6), which is
     // growth, not a snap. The snap this guards against was an OVERSHOOT (482.9, then 460.8 in one frame).
     const settled = frames.at(-1).h;
     for (const f of frames) expect(f.h, `${what}: ${f.h.toFixed(1)}px at ${Math.round(f.t)}ms is taller than the ${settled.toFixed(1)}px it settled at\n${dump}`).toBeLessThanOrEqual(settled + 1);
-    const runs = runsOf(frames.map((f) => ({ t: f.t, v: f.h })), 1).filter((r) => r.total > 40);
+    const runs = runsOf(frames.map((f) => ({ t: f.t, v: f.h, clock: f.clock })), 1).filter((r) => r.total > 40);
     expect(runs.length, `${what}: the height never changed\n${dump}`).toBeGreaterThan(0);
     for (const r of runs) expect(r.maxStep, `${what}: one frame moved ${Math.round(r.maxStep)}px of a ${Math.round(r.total)}px change\n${dump}`).toBeLessThanOrEqual(r.total * 0.7);
 }

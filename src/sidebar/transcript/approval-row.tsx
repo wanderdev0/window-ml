@@ -2,6 +2,7 @@
 // grants, "Always allow" where a call asks only because its program reveals other processes, and a hiding rule's
 // "This session" and "Always" (propose_files_rule).
 
+import { VisibleText } from "../visible-text";
 import { useState, useRef } from "preact/hooks";
 import { Dialog } from "../dialog";
 import { IconInfo, IconChevron } from "../icons";
@@ -99,7 +100,7 @@ export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, file
                 <button {...gated("yes", tips?.approve, () => decide(true))}>{filesRule ? "This session" : "Approve"}</button>
                 {filesRule?.always ? <button class="appr-btn yes remember appr-always" onClick={() => decide(true, true)}>Always</button> : null}
                 {grants ? <button class="appr-btn yes remember" onClick={() => decide(true, true)}>Keep</button> : null}
-                {always ? <button class="appr-btn yes remember appr-always" onClick={always.allow}>Always allow {always.program}</button> : null}
+                {always ? <button class="appr-btn yes remember appr-always" onClick={always.allow}>Always allow <VisibleText text={always.program} line /></button> : null}
                 </>}
             </div>
             {saying ? (

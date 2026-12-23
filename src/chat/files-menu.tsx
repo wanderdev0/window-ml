@@ -6,7 +6,7 @@
 // rule written from a shown name would hold nothing. The runtime decides that gate from the sender; this one only keeps
 // the menu from offering what would not work.
 import { signal } from "@preact/signals";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { FileListEntry, SessionKey } from "../session/session-host";
 import { parseSessionKey } from "../session/session-host";
 import { IconEye, IconEyeOff, IconMore } from "../sidebar/icons";
@@ -66,6 +66,53 @@ export async function runFileAction(store: ChatStore, key: SessionKey, entry: Fi
     await store.send({ type: "policy.files", session, op: "add", effect: "hide", source: action.source, scope: "session" });
 }
 
+/** Close an open row menu on a press outside `inside`, on a scroll, or on Escape (which then calls `onEscape`). */
+function useMenuClose(open: boolean, close: () => void, inside: { current: Element | null }[], onEscape?: () => void): void {
+    // A layout effect: the menu listens by the time it is on screen, so an Escape that follows at once is not lost.
+    useLayoutEffect(() => {
+        if (!open) return;
+        const onDown = (e: Event) => { const t = e.target as Node; if (!inside.some((r) => r.current?.contains(t))) close(); };
+        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); onEscape?.(); } };
+        document.addEventListener("pointerdown", onDown);
+        document.addEventListener("keydown", onKey);
+        document.addEventListener("scroll", close, true);
+        return () => {
+            document.removeEventListener("pointerdown", onDown);
+            document.removeEventListener("keydown", onKey);
+            document.removeEventListener("scroll", close, true);
+        };
+    }, [open]);
+}
+
+/** Where a row menu opens for a pointer at (x, y): there, kept inside the window's right edge. */
+const menuAt = (x: number, y: number) => ({ top: y, left: Math.max(8, Math.min(x, window.innerWidth - 198)) });
+
+/** A row's `⋮` listens for this to open its menu at a pointer: a right click on its row. */
+export const MENU_EVENT = "onfp-menu";
+/** A row's `⋮` listens for this to send its hide: the menu of a selection sends one per row. */
+export const HIDE_EVENT = "onfp-hide";
+
+/**
+ * The menu of a selection of several rows: hiding them all, or, when one of them does not offer a hide, the line that
+ * says nothing applies to all. It never acts on only the row under the pointer.
+ *
+ * @group chat
+ * @gallery none opened by a right click on a selection; drawn in the panel's flow
+ */
+export function SelectionMenu({ at, count, onHide, onClose }: { at: { x: number; y: number }; count: number; onHide?: () => void; onClose: () => void }) {
+    const menu = useRef<HTMLDivElement>(null);
+    useMenuClose(true, onClose, [menu]);
+    const pos = menuAt(at.x, at.y);
+    // Its line is longer than a row menu's, so the window's right edge is kept by its own drawn width.
+    useLayoutEffect(() => { const el = menu.current; if (el) el.style.left = `${Math.max(8, Math.min(at.x, window.innerWidth - el.offsetWidth - 8))}px`; });
+    return (
+        <div ref={menu} class="chat-menu fp-menu" role="menu" style={`top:${pos.top}px;left:${pos.left}px`}>
+            {onHide ? <MenuItem icon={<IconEyeOff />} label={`Hide ${count} items from the model`} onPick={() => { onClose(); onHide(); }} />
+                : <MenuItem icon={null} label={`No option applies to all ${count} selected`} off onPick={onClose} />}
+        </div>
+    );
+}
+
 /**
  * A row's `⋮` and its one item. Drawn only where `fileAction` names one.
  *
@@ -76,24 +123,14 @@ export function FileRowMenu({ store, sessionKey, entry, label, action }: { store
     const [open, setOpen] = useState<{ top: number; left: number } | null>(null);
     const btn = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
-    useEffect(() => {
-        if (!open) return;
-        const close = () => setOpen(null);
-        const onDown = (e: Event) => { const t = e.target as Node; if (!menu.current?.contains(t) && !btn.current?.contains(t)) close(); };
-        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); btn.current?.focus(); } };
-        document.addEventListener("pointerdown", onDown);
-        document.addEventListener("keydown", onKey);
-        document.addEventListener("scroll", close, true);
-        return () => {
-            document.removeEventListener("pointerdown", onDown);
-            document.removeEventListener("keydown", onKey);
-            document.removeEventListener("scroll", close, true);
-        };
-    }, [!!open]);
+    useMenuClose(!!open, () => setOpen(null), [menu, btn], () => btn.current?.focus());
     const hide = action.kind === "hide";
     return (
         <>
-            <button ref={btn} class={`fp-more-btn hbtn${open ? " on" : ""}`} aria-label={`Options for ${truncate(label, 60)}`} aria-haspopup="menu" aria-expanded={!!open}
+            <button ref={btn} data-action={action.kind} {...{
+                [MENU_EVENT]: (e: CustomEvent<{ x: number; y: number }>) => setOpen(menuAt(e.detail.x, e.detail.y)),
+                [HIDE_EVENT]: () => { if (action.kind === "hide") void runFileAction(store, sessionKey, entry, label, action); },
+            }} class={`fp-more-btn hbtn${open ? " on" : ""}`} aria-label={`Options for ${truncate(label, 60)}`} aria-haspopup="menu" aria-expanded={!!open}
                 onClick={(e) => {
                     e.stopPropagation();
                     if (open) { setOpen(null); return; }

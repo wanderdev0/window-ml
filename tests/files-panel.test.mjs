@@ -58,6 +58,8 @@ const mountPanel = async () => { render(h(FilesPanel, { store, sessionKey: KEY, 
 const rows = () => [...root.querySelectorAll(".fp-row")];
 const rowOf = (label) => rows().find((r) => r.querySelector(".fp-name")?.textContent === label);
 const click = async (el) => { assert.ok(el, `no such row in: ${root.innerHTML.slice(0, 400)}`); el.dispatchEvent(new dom.window.Event("click", { bubbles: true })); await flush(); };
+/** Open a row or tile the way a person does: a click (which selects), then the double click. */
+const openRow = async (el) => { await click(el); el.dispatchEvent(new dom.window.Event("dblclick", { bubbles: true })); await flush(); };
 const prefs = (init = {}) => { const m = new Map(Object.entries(init)); return { get: (k) => m.get(k), set: (k, v) => m.set(k, v), m }; };
 const TREE = [
     // `sub` holds two entries: a folder of one under `attached/` is drawn as its file (the section on handle folders, below)
@@ -127,11 +129,11 @@ test("a directory is fetched only when it is opened, once, and again after it wa
     await mountPanel();
     assert.deepEqual(listed(), [""], "only the root while nothing is open");
     assert.deepEqual(rows().map((r) => r.querySelector(".fp-name").textContent), ["attached", "agent"]);
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     assert.deepEqual(listed(), ["", "attached"]);
-    await click(rowOf("attached"));   // close
+    await openRow(rowOf("attached"));   // close
     assert.equal(rowOf("a.txt"), undefined, "a closed folder holds nothing");
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     assert.deepEqual(listed(), ["", "attached", "attached"], "reopening asks again, so what it shows is not stale");
 });
 
@@ -139,7 +141,7 @@ test("`next` fetches the next page, from a \"more\" row", async () => {
     await setup(TREE);
     host.filesPageSize = 2;
     await mountPanel();
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     assert.deepEqual(rows().map((r) => r.querySelector(".fp-name").textContent), ["attached", "a.txt", "b.txt", "agent"]);
     const more = root.querySelector(".fp-more");
     assert.ok(more, "a more row");
@@ -154,7 +156,7 @@ test("`next` fetches the next page, from a \"more\" row", async () => {
 test("a hidden entry shows its name, a hidden mark, its size and time, and nothing to preview", async () => {
     await setup([dir("attached", [file("keys.env", { hidden: true, size: 2048 })]), dir("agent", [])]);
     await mountPanel();
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     const r = rowOf("keys.env");
     assert.ok(r.querySelector(".fp-hidden"), "the hidden mark");
     assert.equal(r.querySelector(".fp-hidden").getAttribute("aria-label"), "Hidden", "named, not only drawn");
@@ -167,7 +169,7 @@ test("a hidden entry shows its name, a hidden mark, its size and time, and nothi
 test("two entries with one shown label are two rows, each with its own size", async () => {
     await setup([dir("attached", [file("data.csv", { size: 10 }), file("data.csv", { size: 3000 })]), dir("agent", [])]);
     await mountPanel();
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     const same = rows().filter((r) => r.querySelector(".fp-name").textContent === "data.csv");
     assert.equal(same.length, 2);
     assert.deepEqual(same.map((r) => r.querySelector(".fp-size").textContent), ["10 B", "2.93 KiB"]);
@@ -176,11 +178,11 @@ test("two entries with one shown label are two rows, each with its own size", as
 test("a folder whose shown name is shared is not openable and says why; a file of that name needs nothing", async () => {
     await setup([dir("attached", [dir("old", []), dir("old", [])]), dir("agent", [])]);
     await mountPanel();
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     const olds = rows().filter((r) => r.querySelector(".fp-name").textContent === "old");
     assert.equal(olds.length, 2);
     for (const o of olds) { assert.equal(o.getAttribute("aria-disabled"), "true"); assert.notEqual(o.tagName, "BUTTON"); }
-    await click(olds[0]);
+    await openRow(olds[0]);
     assert.deepEqual(listed(), ["", "attached"], "never asked for through the shared name");
     cursorTip.value = null;
     hover(olds[0]);
@@ -190,7 +192,7 @@ test("a folder whose shown name is shared is not openable and says why; a file o
 test("a row shows `realName` when there is one and carries the annotation; without it the masked name, no annotation", async () => {
     await setup([dir("attached", [file("upload-1.txt", { realName: "quarterly report.txt" }), file("plain.txt")]), dir("agent", [])]);
     await mountPanel();
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     const r = rowOf("quarterly report.txt");
     assert.ok(r, "the stored name is shown");
     assert.equal(rowOf("upload-1.txt"), undefined);
@@ -205,10 +207,10 @@ test("a row shows `realName` when there is one and carries the annotation; witho
 test("an empty folder says so, and a failed listing says why where the rows would be", async () => {
     await setup(TREE);
     await mountPanel();
-    await click(rowOf("agent"));
+    await openRow(rowOf("agent"));
     assert.match(root.textContent, /Nothing here yet/);
     host.handlers["files.list"] = (c) => (c.path === "attached" ? { ok: false, error: { code: "unavailable", message: "the runtime is unreachable" } } : undefined);
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     assert.match(root.querySelector(".fp-error").textContent, /unreachable/);
 });
 
@@ -217,8 +219,8 @@ test("an empty folder says so, and a failed listing says why where the rows woul
 test("a hint naming an open folder re-lists it; one naming a closed folder does not; with no `dirs` every open one is re-listed", async () => {
     await setup(TREE);
     await mountPanel();
-    await click(rowOf("attached"));
-    await click(rowOf("agent"));
+    await openRow(rowOf("attached"));
+    await openRow(rowOf("agent"));
     const before = listed().length;
     store.filesChanged(KEY, { dirs: ["attached"] });
     await flush();
@@ -236,7 +238,7 @@ test("a hint naming an open folder re-lists it; one naming a closed folder does 
 test("the hint arrives over the host's subscription and reaches the store through the feed; the panel shows what changed", async () => {
     await setup(TREE);
     await mountPanel();
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     host.setFiles(KEY, [dir("attached", [file("a.txt"), file("fresh.txt")]), dir("agent", [])]);
     host.filesChanged(KEY, ["attached"]);
     await flush();
@@ -247,7 +249,7 @@ test("a re-list keeps as many pages as were showing", async () => {
     await setup(TREE);
     host.filesPageSize = 2;
     await mountPanel();
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     await click(root.querySelector(".fp-more"));
     assert.ok(rowOf("sub"));
     store.filesChanged(KEY, { dirs: ["attached"] });
@@ -259,8 +261,8 @@ test("the read-only mark shows only where a row differs from its folder", async 
     const ro = (n) => ({ ...n, readonly: true, ...(n.children ? { children: n.children.map(ro) } : {}) });
     await setup([ro(dir("attached", [dir("3fa91c2", [file("report.pdf")])])), dir("agent", [file("mine.txt"), file("pinned.txt", { readonly: true })])]);
     await mountPanel();
-    await click(rowOf("attached"));
-    await click(rowOf("agent"));
+    await openRow(rowOf("attached"));
+    await openRow(rowOf("agent"));
     assert.ok(rowOf("attached").querySelector(".fp-ro"), "attached/ differs from the root, which is writable");
     assert.equal(rowOf("report.pdf").querySelector(".fp-ro"), null, "a file inside a read-only folder says nothing more, drawn as its handle folder's one row");
     assert.equal(rowOf("mine.txt").querySelector(".fp-ro"), null);
@@ -312,9 +314,9 @@ const menuBtn = (label) => [...root.querySelectorAll(".fp-row-wrap")].find((w) =
 test("the panel builds a subfolder's stored path from realName: the hide it sends names the stored folder and file", async () => {
     await setup([dir("attached", [dir("up-1", [file("x.txt"), file("y.txt")], { realName: "real dir" })]), dir("agent", [])]);
     await mountPanel();
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     assert.ok(menuBtn("real dir"), "the folder row has a menu");
-    await click(rowOf("real dir"));
+    await openRow(rowOf("real dir"));
     assert.deepEqual(listed(), ["", "attached", "attached/up-1"], "listed by the shown path");
     await click(menuBtn("x.txt"));
     await click(root.querySelector(".fp-menu [role=menuitem]") ?? [...root.querySelectorAll(".fp-menu *")].find((n) => /Hide from the model/.test(n.textContent)));
@@ -326,8 +328,8 @@ test("with the host listing as for a hub client (no detail), no row has a menu, 
     await setup(TREE);
     host.filesDetail = false;
     await mountPanel();
-    await click(rowOf("attached"));
-    await click(rowOf("sub"));
+    await openRow(rowOf("attached"));
+    await openRow(rowOf("sub"));
     const page = await host.send({ type: "files.list", session: { runtime: "r", hash: "aaaa0001" }, path: "attached" });
     assert.equal("detail" in page.data, false);
     assert.equal(root.querySelectorAll(".fp-more-btn").length, 0);
@@ -353,7 +355,7 @@ const HANDLES = () => [
 test("a one-file handle folder is one row: the file's label, the handle dim after it, the file's size; never listed as a folder", async () => {
     await setup(HANDLES());
     await mountPanel();
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     const report = rowOf("report.pdf");
     assert.ok(report, "the file's row");
     assert.equal(report.querySelector(".fp-handle")?.textContent, "3fa91c2");
@@ -368,7 +370,7 @@ test("a one-file handle folder is one row: the file's label, the handle dim afte
 test("a one-file handle folder's menu acts on the file's stored path", async () => {
     await setup(HANDLES());
     await mountPanel();
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     await click(menuBtn("quarterly report.txt"));
     await click([...root.querySelectorAll(".fp-menu *")].find((n) => /Hide from the model/.test(n.textContent)));
     const sent = host.commands.filter((c) => c.type === "policy.files");
@@ -379,10 +381,10 @@ test("UPGRADE: a runtime from before `only` lists handle folders as folders, and
     await setup(HANDLES());
     host.filesOnly = false;
     await mountPanel();
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     assert.equal(rowOf("report.pdf"), undefined);
     assert.equal(root.querySelector(".fp-handle"), null);
-    await click(rowOf("3fa91c2"));
+    await openRow(rowOf("3fa91c2"));
     assert.ok(rowOf("report.pdf"), "the file, inside its opened folder");
     assert.deepEqual(listed(), ["", "attached", "attached/3fa91c2"]);
 });
@@ -394,7 +396,7 @@ test("UPGRADE: a handle folder an older build hid by a rule on exactly its path 
     const added = await host.send({ type: "policy.files", session, op: "add", effect: "hide", source: "/files/attached/3fa91c2", scope: "session" });
     assert.equal(added.ok, true, "the older build's rule is stored");
     await mountPanel();
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     assert.ok(rowOf("3fa91c2")?.matches("button.fp-dir"), "drawn as the folder its rule is on");
     assert.ok(rowOf("3fa91c2").querySelector(".fp-hidden"), "marked hidden");
     assert.equal(rowOf("report.pdf"), undefined, "not drawn as its file while the folder's rule stands");
@@ -472,7 +474,7 @@ test("a folder row of the list opens on a click and on Enter, and the way up goe
     await click(modeBtn("List"));
     const open = async (name) => { const tr = [...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === name); tr.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await flush(10); };
     assert.equal(root.querySelector(".fp-up"), null, "nothing above the root");
-    await click([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "attached"));
+    await openRow([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "attached"));
     await flush(10);
     assert.deepEqual(lnames(), ["sub", "a.txt", "b.txt", "c.txt"]);
     await open("sub");
@@ -490,9 +492,9 @@ test("the list keeps every note and the menu, a shared folder name cannot be ope
     const tw = [...root.querySelectorAll(".fp-lrow")].filter((r) => r.querySelector(".fp-name").textContent === "twin");
     assert.equal(tw.length, 2, "two entries, two rows");
     assert.equal(tw[0].getAttribute("aria-disabled"), "true");
-    await click(tw[0]);
+    await openRow(tw[0]);
     assert.deepEqual([...root.querySelectorAll(".fp-crumb")].map((c) => c.textContent), ["Files"], "it did not open");
-    await click([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "attached"));
+    await openRow([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "attached"));
     await flush(10);
     const one = root.querySelector(".fp-lrow");
     assert.equal(one.querySelector(".fp-name").textContent, "keys.env", "a one-file handle folder is its file");
@@ -532,9 +534,9 @@ test("breadcrumbs: a root and a segment per folder, and a segment goes back ther
     await mountPanel();
     await click(modeBtn("List"));
     assert.deepEqual(crumbs(), ["Files"]);
-    await click([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "attached"));
+    await openRow([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "attached"));
     await flush(10);
-    await click([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "sub"));
+    await openRow([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "sub"));
     await flush(10);
     assert.deepEqual(crumbs(), ["Files", "attached", "sub"]);
     assert.equal(root.querySelector(".fp-crumb[aria-current=location]").textContent, "sub");
@@ -754,10 +756,10 @@ test("Back and Forward over list navigation: disabled at the ends, Up is a step,
     await mountPanel();
     assert.equal(navBtn("Back").disabled, true, "nothing to go back to at the root");
     assert.equal(navBtn("Forward").disabled, true, "nothing ahead");
-    await click(listRow("attached"));
+    await openRow(listRow("attached"));
     assert.ok(listRow("a.txt"), "in attached/");
     assert.equal(navBtn("Back").disabled, false);
-    await click(listRow("sub"));
+    await openRow(listRow("sub"));
     assert.ok(listRow("deep.txt"), "in attached/sub/");
     await click(navBtn("Back"));
     assert.ok(listRow("a.txt"), "Back returns to attached/");
@@ -770,7 +772,7 @@ test("Back and Forward over list navigation: disabled at the ends, Up is a step,
     await click(navBtn("Back"));
     assert.ok(listRow("deep.txt"), "Up was a step: Back returns to attached/sub/");
     assert.equal(navBtn("Forward").disabled, false, "attached/ is ahead after that Back");
-    await click(listRow("empty"));
+    await openRow(listRow("empty"));
     assert.equal(navBtn("Forward").disabled, true, "a new visit after Back drops the forward entries");
 });
 
@@ -778,9 +780,9 @@ test("in the tree, expanding and collapsing a folder is no step: Back stays disa
     await setup(TREE);
     loadFilesOpen(prefs());
     await mountPanel();
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     assert.ok(rowOf("a.txt"), "expanded");
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     assert.equal(navBtn("Back").disabled, true, "an expand or a collapse adds nothing to go back to");
 });
 
@@ -789,8 +791,8 @@ test("a folder that vanished falls back to the root without a step: Back goes to
     loadFilesOpen(prefs());
     filesMode.value = "list";
     await mountPanel();
-    await click(listRow("attached"));
-    await click(listRow("sub"));
+    await openRow(listRow("attached"));
+    await openRow(listRow("sub"));
     assert.ok(listRow("deep.txt"), "in attached/sub/");
     await click(modeBtn("Tree"));
     host.setFiles(KEY, [dir("attached", [file("a.txt"), file("b.txt"), file("c.txt")]), dir("agent", [])]);
@@ -828,7 +830,7 @@ test("in the tree, Back opens the way to its folder again after a collapse", asy
     await goTo("attached/sub");
     assert.ok(rowOf("deep.txt"), "the path bar opened the way to attached/sub/");
     await goTo("agent");
-    await click(rowOf("attached"));
+    await openRow(rowOf("attached"));
     assert.equal(rowOf("deep.txt"), undefined, "attached/ collapsed");
     await click(navBtn("Back"));
     await flush(10);
@@ -920,4 +922,316 @@ test("a request for another session's hash is not taken by this panel", async ()
     assert.equal(marked().length, 0);
     assert.deepEqual(listed(), [""], "nothing was opened for it");
     fileGoTo.value = null;
+});
+
+// --- selecting rows: a click, Cmd and Shift click, the keys, a right click, a finger (FILE_MANAGE.md, "Selecting") ---
+
+const { isMacPlatform } = await goToSignal();
+const MOD = isMacPlatform() ? { metaKey: true } : { ctrlKey: true };
+const mouse = async (el, type, init = {}) => { assert.ok(el, `no such element in: ${root.innerHTML.slice(0, 400)}`); el.dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true, cancelable: true, detail: 1, ...init })); await flush(); };
+const key = async (el, k, init = {}) => { const e = new dom.window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init }); el.dispatchEvent(e); await flush(); return e; };
+// jsdom has no `onpointerdown`, so Preact listens under the cased name; send both, as `hover` does.
+const pointer = async (el, type, init = {}) => { for (const t of [type.toLowerCase(), type]) el.dispatchEvent(Object.assign(new dom.window.Event(t, { bubbles: true }), { pointerType: "touch", clientX: 0, clientY: 0, ...init })); await flush(); };
+const lrow = (name) => [...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === name);
+const selectedNames = () => [...root.querySelectorAll("[data-sel]")].filter((r) => r.closest("[aria-selected='true']") === (r.closest(".fp-tilewrap, .fp-lrow") ?? r.closest("li"))).map((r) => r.querySelector(".fp-name").textContent);
+const barText = () => root.querySelector(".fp-selcount")?.textContent ?? null;
+/** `agent/` with a folder and four files, the panel listing it in `mode`. */
+async function listing(mode = "list") {
+    await setup([dir("agent", [dir("plots", [file("p.png")]), file("a.txt"), file("b.txt"), file("c.txt"), file("d.txt")])]);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    if (mode === "tree") { await openRow(rowOf("agent")); return; }
+    await click(modeBtn(mode === "list" ? "List" : "Grid"));
+    await openRow(mode === "list" ? lrow("agent") : root.querySelector(".fp-tile"));
+    await flush(10);
+}
+
+test("a click selects a row and opens nothing; a double click opens; the bar counts and clears", async () => {
+    await listing("tree");
+    const before = listed().length;
+    await click(rowOf("plots"));
+    assert.equal(listed().length, before, "a click lists nothing");
+    assert.equal(rowOf("plots").getAttribute("aria-expanded"), "false");
+    assert.deepEqual(selectedNames(), ["plots"]);
+    assert.equal(barText(), "1 selected");
+    await click(rowOf("a.txt"));
+    assert.deepEqual(selectedNames(), ["a.txt"], "the next click replaces it");
+    await mouse(rowOf("plots"), "dblclick");
+    assert.equal(rowOf("plots").getAttribute("aria-expanded"), "true");
+    await click(root.querySelector("[aria-label='Clear selection']"));
+    assert.deepEqual(selectedNames(), []);
+    assert.equal(barText(), null);
+});
+
+test("the disclosure arrow opens with one click and selects nothing", async () => {
+    await listing("tree");
+    assert.deepEqual(selectedNames(), ["agent"], "positive control: opening agent selected it");
+    await click(rowOf("plots").querySelector(".tri"));
+    assert.equal(rowOf("plots").getAttribute("aria-expanded"), "true");
+    assert.deepEqual(selectedNames(), ["agent"], "the arrow left the selection alone");
+});
+
+test("Cmd or Ctrl click adds and removes; Shift click takes the range in the order drawn, as sorted", async () => {
+    await listing("list");
+    await click(lrow("a.txt"));
+    await mouse(lrow("c.txt"), "click", MOD);
+    assert.deepEqual(selectedNames(), ["a.txt", "c.txt"]);
+    assert.equal(barText(), "2 selected");
+    await mouse(lrow("a.txt"), "click", MOD);
+    assert.deepEqual(selectedNames(), ["c.txt"]);
+    // reverse the names: the range follows what is on screen
+    await click(root.querySelector(".fp-th-name button"));
+    await click(lrow("d.txt"));
+    await mouse(lrow("b.txt"), "click", { shiftKey: true });
+    assert.deepEqual(selectedNames(), ["d.txt", "c.txt", "b.txt"]);
+    assert.equal(lrow("b.txt").getAttribute("aria-selected"), "true");
+    assert.equal(lrow("a.txt").getAttribute("aria-selected"), "false");
+});
+
+test("changing folder in the list or the grid clears the selection", async () => {
+    for (const mode of ["list", "grid"]) {
+        await listing(mode);
+        const named = (n) => (mode === "list" ? lrow(n) : [...root.querySelectorAll(".fp-tile")].find((t) => t.querySelector(".fp-name").textContent === n));
+        await click(named("a.txt"));
+        assert.equal(barText(), "1 selected", mode);
+        await click(root.querySelector(".fp-up"));
+        await flush(10);
+        assert.equal(barText(), null, `${mode}: nothing selected above`);
+        await openRow(named("agent"));
+        await flush(10);
+        assert.equal(barText(), null, `${mode}: and coming back does not restore it`);
+        filesMode.value = "tree";
+    }
+});
+
+test("another session starts with nothing selected, though its files have the same names", async () => {
+    const { FilesPanelView } = await import("../src/chat/files-panel.tsx");
+    await setup(TREE);
+    const dirs = { "": { entries: [{ name: "a.txt", kind: "file", size: 1, mtimeMs: 1795100000000, hidden: false, readonly: false }] } };
+    const draw = async (scope) => { render(h(FilesPanelView, { scope, dirs }), root); await frame(); };
+    await draw("r:one");
+    await click(rowOf("a.txt"));
+    await draw("r:one");
+    assert.equal(barText(), "1 selected", "positive control: a redraw keeps it");
+    await draw("r:two");
+    assert.equal(barText(), null);
+});
+
+test("a refresh that drops a selected name drops it from the selection", async () => {
+    await listing("list");
+    await click(lrow("a.txt"));
+    await mouse(lrow("b.txt"), "click", MOD);
+    host.setFiles(KEY, [dir("agent", [dir("plots", []), file("b.txt"), file("c.txt")])]);
+    host.filesChanged(KEY);
+    await until(() => !lrow("a.txt"));
+    await flush(10);
+    assert.deepEqual(selectedNames(), ["b.txt"]);
+    assert.equal(barText(), "1 selected");
+});
+
+test("closing a folder of the tree drops its selected rows", async () => {
+    await listing("tree");
+    await click(rowOf("a.txt"));
+    await click(rowOf("agent").querySelector(".tri"));
+    assert.equal(barText(), null);
+});
+
+test("arrows move, Shift+arrow extends, Enter opens, Escape clears and goes no further", async () => {
+    await listing("list");
+    await click(lrow("a.txt"));
+    await key(lrow("a.txt"), "ArrowDown");
+    assert.deepEqual(selectedNames(), ["b.txt"]);
+    assert.equal(document.activeElement, lrow("b.txt"), "focus moves with it");
+    await key(lrow("b.txt"), "ArrowDown", { shiftKey: true });
+    await key(lrow("c.txt"), "ArrowDown", { shiftKey: true });
+    assert.deepEqual(selectedNames(), ["b.txt", "c.txt", "d.txt"]);
+    let reached = 0;
+    const listen = () => { reached++; };
+    document.addEventListener("keydown", listen);
+    const first = await key(lrow("d.txt"), "Escape");
+    assert.equal(barText(), null);
+    assert.equal(first.defaultPrevented, true);
+    assert.equal(reached, 0, "the press that cleared reached nothing outside the panel");
+    await key(lrow("d.txt"), "Escape");
+    assert.equal(reached, 1, "with nothing selected Escape is not the panel's");
+    document.removeEventListener("keydown", listen);
+    await key(lrow("d.txt"), "ArrowUp");
+    await key(lrow("c.txt"), "ArrowUp");
+    await key(lrow("b.txt"), "ArrowUp");
+    await key(lrow("a.txt"), "ArrowUp");
+    await key(lrow("plots"), "Enter");
+    await flush(10);
+    assert.equal(root.querySelector(".fp-crumb[aria-current=location]").textContent, "plots", "Enter opened the folder");
+});
+
+test("Escape is left to a dialog or an overlay that is open over the panel", async () => {
+    await listing("list");
+    await click(lrow("a.txt"));
+    const over = document.body.appendChild(document.createElement("div"));
+    over.className = "chat-lightbox";
+    const e = await key(lrow("a.txt"), "Escape");
+    assert.equal(e.defaultPrevented, false);
+    assert.equal(barText(), "1 selected");
+    over.remove();
+});
+
+test("keys typed in the path bar move no row", async () => {
+    await listing("list");
+    await click(lrow("a.txt"));
+    await editPath();
+    await key(pbInput(), "ArrowDown");
+    assert.deepEqual(selectedNames(), ["a.txt"]);
+});
+
+const menuText = () => root.querySelector(".fp-menu")?.textContent ?? null;
+const hides = () => host.commands.filter((c) => c.type === "policy.files").map((c) => c.source);
+
+test("a right click selects the row and opens its menu", async () => {
+    await listing("list");
+    await click(lrow("a.txt"));
+    await mouse(lrow("b.txt"), "contextmenu");
+    assert.deepEqual(selectedNames(), ["b.txt"]);
+    assert.equal(menuText(), "Hide from the model");
+});
+
+test("a right click on one of several selected keeps them, and its hide is for every one", async () => {
+    await listing("list");
+    await click(lrow("a.txt"));
+    await mouse(lrow("b.txt"), "click", MOD);
+    await mouse(lrow("a.txt"), "contextmenu");
+    assert.deepEqual(selectedNames(), ["a.txt", "b.txt"]);
+    assert.equal(menuText(), "Hide 2 items from the model");
+    await click(root.querySelector(".fp-menu [role=menuitem]"));
+    await flush(10);
+    assert.deepEqual(hides().sort(), ["/files/agent/a.txt", "/files/agent/b.txt"]);
+    assert.equal(menuText(), null);
+});
+
+for (const mode of ["tree", "list", "grid"]) test(`the ⋮ of one of several selected rows is the selection's menu; another row's, or a lone selected row's, is its own (${mode})`, async () => {
+    await listing(mode);
+    const wrap = (name) => [...root.querySelectorAll(".fp-lrow, .fp-tilewrap, .fp-row-wrap")].find((w) => w.querySelector(".fp-name").textContent === name);
+    const row = (name) => (wrap(name).matches("[data-sel]") ? wrap(name) : wrap(name).querySelector("[data-sel]"));
+    const more = (name) => wrap(name).querySelector(".fp-more-btn");
+    await click(row("a.txt"));
+    await click(more("a.txt"));
+    assert.equal(menuText(), "Hide from the model");
+    await click(more("a.txt"));
+    await mouse(row("b.txt"), "click", MOD);
+    await click(more("c.txt"));
+    assert.equal(menuText(), "Hide from the model");
+    await click(more("c.txt"));
+    assert.equal(menuText(), null);
+    await click(more("b.txt"));
+    assert.equal(menuText(), "Hide 2 items from the model");
+    assert.deepEqual(selectedNames(), ["a.txt", "b.txt"]);
+    await click(root.querySelector(".fp-menu [role=menuitem]"));
+    await flush(10);
+    assert.deepEqual(hides().sort(), ["/files/agent/a.txt", "/files/agent/b.txt"]);
+});
+
+test("when one of the selected rows offers no hide, the menu says nothing applies to all and sends nothing", async () => {
+    await setup([file("shown.txt"), file("kept.env", { hidden: true })]);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(rowOf("shown.txt"));
+    await mouse(rowOf("kept.env"), "click", MOD);
+    await mouse(rowOf("shown.txt"), "contextmenu");
+    assert.equal(menuText(), "No option applies to all 2 selected");
+    const item = root.querySelector(".fp-menu [role=menuitem]");
+    assert.equal(item.getAttribute("aria-disabled"), "true");
+    await click(item);
+    assert.deepEqual(hides(), []);
+});
+
+test("by touch: a tap opens a folder, a long press selects and the click after it opens nothing", async () => {
+    await listing("list");
+    await pointer(lrow("plots"), "PointerDown");
+    await new Promise((r) => setTimeout(r, 450));
+    await flush();
+    await pointer(lrow("plots"), "PointerUp");
+    await click(lrow("plots"));
+    assert.deepEqual(selectedNames(), ["plots"]);
+    assert.equal(root.querySelector(".fp-crumb[aria-current=location]").textContent, "agent", "it did not open");
+    await pointer(lrow("a.txt"), "PointerDown");
+    await pointer(lrow("a.txt"), "PointerUp");
+    await click(lrow("a.txt"));
+    assert.deepEqual(selectedNames(), ["a.txt"], "a tap on a file with nothing to open selects it");
+    await pointer(lrow("plots"), "PointerDown");
+    await pointer(lrow("plots"), "PointerUp");
+    await mouse(lrow("plots"), "click");
+    await flush(10);
+    assert.equal(root.querySelector(".fp-crumb[aria-current=location]").textContent, "plots");
+});
+
+test("by touch: the contextmenu a long press raises opens no menu and leaves the selection as the press made it", async () => {
+    await listing("list");
+    const longPress = async (name) => {
+        await pointer(lrow(name), "PointerDown");
+        await until(() => pressSeen(name));
+        const e = new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+        lrow(name).dispatchEvent(e);
+        await flush();
+        assert.equal(e.defaultPrevented, true, "nor the browser's own menu");
+        assert.equal(menuText(), null);
+        await pointer(lrow(name), "PointerUp");
+        await click(lrow(name));
+    };
+    let pressSeen = (name) => selectedNames().includes(name);
+    await longPress("a.txt");
+    assert.deepEqual(selectedNames(), ["a.txt"]);
+    await longPress("b.txt");
+    assert.deepEqual(selectedNames(), ["a.txt", "b.txt"], "no menu of several rows either");
+    pressSeen = (name) => !selectedNames().includes(name);
+    await longPress("a.txt");
+    assert.deepEqual(selectedNames(), ["b.txt"], "a press that removed a row is not undone");
+});
+
+test("a double click with Cmd, Ctrl or Shift, or by touch, opens nothing", async () => {
+    await listing("list");
+    const here = () => root.querySelector(".fp-crumb[aria-current=location]").textContent;
+    for (const init of [MOD, { shiftKey: true }]) {
+        await mouse(lrow("plots"), "dblclick", init);
+        await flush(10);
+        assert.equal(here(), "agent", JSON.stringify(init));
+    }
+    await pointer(lrow("plots"), "PointerDown");
+    await pointer(lrow("plots"), "PointerUp");
+    await mouse(lrow("plots"), "dblclick");
+    await flush(10);
+    assert.equal(here(), "agent", "touch");
+    await pointer(lrow("plots"), "PointerDown", { pointerType: "mouse" });
+    await mouse(lrow("plots"), "dblclick");
+    await flush(10);
+    assert.equal(here(), "plots", "positive control: a plain one opens");
+});
+
+test("after a touch, a keyboard or assistive click on a folder selects it and does not open it", async () => {
+    await listing("list");
+    await pointer(lrow("a.txt"), "PointerDown");
+    await pointer(lrow("a.txt"), "PointerUp");
+    await mouse(lrow("plots"), "click", { detail: 0 });
+    await flush(10);
+    assert.equal(root.querySelector(".fp-crumb[aria-current=location]").textContent, "agent");
+    assert.deepEqual(selectedNames(), ["plots"]);
+});
+
+test("Clear selection puts focus on the row the selection was anchored at", async () => {
+    await listing("list");
+    await click(lrow("a.txt"));
+    await mouse(lrow("c.txt"), "click", { shiftKey: true });
+    assert.equal(document.activeElement, lrow("c.txt"), "positive control: focus is elsewhere");
+    const x = root.querySelector("[aria-label='Clear selection']");
+    x.focus();
+    await click(x);
+    assert.equal(barText(), null);
+    assert.equal(document.activeElement, lrow("a.txt"));
+});
+
+test("by touch: a finger that moves is scrolling, not pressing", async () => {
+    await listing("list");
+    await pointer(lrow("a.txt"), "PointerDown");
+    await pointer(lrow("a.txt"), "PointerMove", { clientY: 40 });
+    await new Promise((r) => setTimeout(r, 450));
+    await flush();
+    assert.equal(barText(), null);
 });

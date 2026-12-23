@@ -6,7 +6,6 @@
 
 import type { AccessAnswer } from "./contract/contract-config";
 import { levelsFor, type SiteLists, type SiteEdit } from "./site-access";
-import { visibleControls } from "./agent/security";
 
 /** What an entry asks for: to use window.ml (perhaps with agents), or to approve its own actions. */
 export type RequestKind = "access" | "selfApprove";
@@ -20,8 +19,8 @@ export interface AccessRequest {
     kind: RequestKind;
     /** For an `access` entry: whether it also asked to start agents. */
     agents: boolean;
-    /** The site's own words, every invisible or bidi character made visible, cut to `REASON_MAX`; never shown as
-     *  anything but a quote. */
+    /** The site's own words exactly as sent, trimmed and cut to `REASON_MAX`; never shown as anything but a quote, its
+     *  control, direction and invisible characters marked where it is drawn (tests/visible-site-reason.test.mjs lists the readers). */
     reason?: string;
     /** An `access` entry asked by a site that could already use window.ml: it asks for agents only, so a revoke answers
      *  it, and it never waits as a request to use window.ml. */
@@ -48,6 +47,13 @@ export const REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_PENDING = 5;
 /** The longest reason kept, in characters (rule 7). */
 export const REASON_MAX = 200;
+
+/** A page's reason as stored: trimmed and cut to `REASON_MAX`, never inside a surrogate pair. */
+function storedReason(raw: string): string {
+    const text = raw.trim();
+    const splits = /^[\ud800-\udbff][\udc00-\udfff]$/.test(text.slice(REASON_MAX - 1, REASON_MAX + 1));
+    return text.slice(0, splits ? REASON_MAX - 1 : REASON_MAX);
+}
 
 /** What a page asked for, after the content script and the worker read it: never trusted beyond its shape. */
 export interface AskInput { agents?: unknown; level?: unknown; reason?: unknown }
@@ -168,7 +174,7 @@ export function askAccess(store: RequestStore, lists: Partial<SiteLists>, input:
     if (!facts.gesture) return same({ state: "refused", reason: ASK_REFUSED.gesture });
     const pending = pendingRequests(store, now).filter((e) => !(e.origin === origin && e.kind === kind));
     if (pending.length >= MAX_PENDING || pending.some((e) => e.domain === facts.domain)) return same({ state: "refused", reason: ASK_REFUSED.full });
-    const reason = typeof input.reason === "string" && input.reason.trim() ? visibleControls(input.reason.trim()).slice(0, REASON_MAX) : undefined;
+    const reason = typeof input.reason === "string" && input.reason.trim() ? storedReason(input.reason) : undefined;
     const created: AccessRequest = {
         origin, domain: facts.domain, kind, agents: wantsAgents, ...(reason ? { reason } : {}),
         ...(kind === "access" && levels.use !== "unknown" ? { fromAllowed: true } : {}),
