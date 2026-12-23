@@ -53,6 +53,10 @@ def _ml_not_inert(_roots, _cap=2000000):
     _pl = _sys.modules.get("pathlib")
     if _pl is not None:
         _scalar |= {_pl.PurePosixPath, _pl.PosixPath}
+    # ml.Point and ml.Box hold only checked numbers and cannot be changed (ml-points.ts); matched on the exact type too.
+    _pts = _sys.modules.get("_ml_point_types")
+    if _pts is not None:
+        _scalar |= {_pts.Point, _pts.Box}
     _pdscalar = {_pd.Timestamp, _pd.Timedelta, type(_pd.NaT), type(_pd.NA), _pd.Period} if _pd else set()
     _pdobj = (_pd.DataFrame, _pd.Series) if _pd else ()
     # Exact types, from the modules' own attributes: numpy's scalar types but object_ and void (either can hold an object),

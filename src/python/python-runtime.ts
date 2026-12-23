@@ -5,6 +5,7 @@
 // (tests/python.test.js) instead of a re-implementation. Chrome-free (only imports python-env).
 import { PY_PRELUDE_IMPORTS } from "./python-env";
 import { ML_FACADE, ML_FACADE_NAMES } from "./ml-facade";
+import { ML_POINT_TYPES } from "./ml-points";
 import { OUTPUT_CEILING } from "../agent/output-clip";
 import { insideDefs, INSIDE_CELL, CTX_HEAL } from "./python-dialect-run";
 import { cellBoundary } from "./cell-gate";
@@ -325,6 +326,7 @@ ${netPolicy(hardened)}
 # when the worker installed no channel (real-CPython tests, a completion): \`ml\` is simply not bound
 # and a cell that names it gets NameError.
 ${ML_FACADE}
+${ML_POINT_TYPES}
 ${ML_TABLE_FRAME}
 _ml_send_fn = globals().get("_ml_send")
 if _ml_send_fn is not None:
@@ -337,13 +339,14 @@ if _ml_send_fn is not None:
         charge = staticmethod(_ml_table_charge) if _ml_table_charge is not None else None
         frame = staticmethod(_ml_table_frame)
         asks = _ml_table_asks
+        points = _ml_point_types()
     ml, MlError = _ml_make(_ml_send_fn, _MlCodec)
     _ml_table_inside(ml)
     globals().pop("_ml_make", None)
     globals().pop("_ml_send", None)
 else:
     globals().pop("_ml_make", None)
-for _k in ("_ml_table_frame", "_ml_table_charge", "_ml_table_asks", "_ml_table_inside", "_ml_run_sync"):
+for _k in ("_ml_table_frame", "_ml_table_charge", "_ml_table_asks", "_ml_table_inside", "_ml_run_sync", "_ml_point_types"):
     globals().pop(_k, None)
 `;
 
@@ -362,7 +365,8 @@ export const ML_TABLE_BYTES_PER_STEP = 2;
  *   it pays for; nothing outside a run. None without the fork core.
  * - `_ml_table_asks`: the exception an inside call raises when its source needs the person (`NotInDialect`).
  * - `_ml_table_inside(ml)`: admits `ml.table` inside (`allow_kind` on this cell's facade class, `allow_call` lifted with
- *   a check that charges the source string before the call). The facade is built anew each cell, so this runs each cell.
+ *   a check that charges the source string before the call), and `ml.Point`/`ml.Box` with it (ml-points.ts `admit`). The
+ *   facade is built anew each cell, so this runs each cell.
  */
 const ML_TABLE_FRAME = /* python */ `
 try:
@@ -386,6 +390,7 @@ def _ml_table_inside(_ml, _rx=_ml_rx):
         _charge(len(_src) if type(_src) is str else 1)
     _rx.allow_kind(type(_ml), ["table"])
     _rx.allow_call(_leaf, True, _check)
+    sys.modules["_ml_point_types"].admit(_rx, type(_ml))
 
 def _ml_table_frame(_v, _charge=_ml_table_charge, _bio=_ml_bytesio, _sio=_ml_stringio):
     import pandas as _pd
@@ -635,8 +640,20 @@ if _ml_unspent:
 if _ml_not_in_dialect is not None:
     _stdout = ""` : ""}
 _ml_stdout_dropped = _out._ml_dropped
+# THE CELL'S POINTS (ml-points.ts): each ml.Point and ml.Box it returned, listed for the tool that mints them. In the value
+# itself one is a plain dict of its numbers.
+_json_points = None
+_ml_pts = __import__('sys').modules.get('_ml_point_types')
 try:
-    _json_result = _ml_dumps(result, default=lambda o: o.item() if hasattr(o, 'item') else str(o))
+    if _ml_pts is not None and _ml_pts.made and result is not None:
+        _json_points = _ml_pts.found(result, _ml_dumps)
+except BaseException:
+    _json_points = None
+def _ml_default(o):
+    _p = _ml_pts.plain(o) if _ml_pts is not None else None
+    return _p if _p is not None else o.item() if hasattr(o, 'item') else str(o)
+try:
+    _json_result = _ml_dumps(result, default=_ml_default)
 except BaseException:
     _json_result = None
 # Auto-render by RETURN TYPE (no cast needed): a sympy expression becomes its LaTeX (+ a 'latex' hint the UI

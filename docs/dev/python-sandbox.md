@@ -838,6 +838,24 @@ readonly cells can import it, and nothing else can.
   its lockdown, before the cell (`installWheels`). The namespace is kept. A respawned or reaped worker gets them the
   same way. A wheel that fails to unpack fails that cell before it runs, and the next cell tries again.
 
+## `ml.Point` and `ml.Box` (`ml-points.ts`)
+
+What they are and what is minted: `docs/spec/ML_PYTHON.md`. How it is built:
+
+- **The types are built once per interpreter**, in the module `sys.modules["_ml_point_types"]`, and handed to each cell's
+  facade through its codec. The facade itself is rebuilt each cell: a type built with it would stop matching a point an
+  earlier cell kept.
+- **Inside the dialect** each cell's setup admits the two by identity (`admit`): `allow_kind` for their fields and for the
+  facade's two names, `allow_call` for the constructors. `_ml_not_inert` counts them as data, by exact type, since one
+  holds only checked numbers and nothing inside can change it. Setting a field, the `_image` link, a subclass and the type
+  used as a value or handed to `map` all ask.
+- **The search** (`found`) runs in the wrapper's epilogue, only once a point was ever built in that interpreter. It sends
+  `points` beside the cell's `value`: each one's path in the parsed value, and its numbers.
+- **The tool does not trust it** (`readPoints`): an approved cell can change the types, the search and the report. At most
+  16 entries are read, and each needs numbers in range and those same numbers at its path in the value the model is shown.
+- **Minting stops at the first refusal** (`mintPoints`): the page would refuse the rest for the same reason.
+- An approved cell that changes the types cannot reach a later unasked one: "The outside mark", above.
+
 ## `/files` in Python (FILE_ATTACHMENTS.md, "`/files`: the layout, `ml.fs`, Python's mounts and the backup")
 
 A worker-hosted run's worker (`run:<hash>`, and no other principal: not a page's, the bench's, `library` or an install's

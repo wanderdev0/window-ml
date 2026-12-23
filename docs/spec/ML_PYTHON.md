@@ -112,6 +112,40 @@ worker would be a new message kind for little. It is inside both dialects, and t
 Python cell. Past 512 rows the answer is cut and says so. The installs record is lost when the browser restarts, as
 the installs themselves are, and the answer then lists the shipped set alone.
 
+## `ml.Point` and `ml.Box`
+
+Two value types a script builds from numbers, the same in Python and JavaScript: `ml.Point(x, y)` and
+`ml.Box(left, top, right, bottom)`, in viewport CSS pixels, what `cast` without an `image` means. They make no wire
+call. Python's land first. **JavaScript's are not built yet**, and nothing a model reads names them until they are.
+
+In both languages:
+
+- **Minted on return.** The tool that ran the script mints a `@pt` for each `ml.Point` and a `@box` for each `ml.Box`
+  in its return value: the value itself, or inside a list or a dict (an array or a plain object in JavaScript), up to 3
+  containers deep. The token takes the object's place in the result the model reads. Printing one, or leaving it in a
+  variable, mints nothing.
+- **At most 16 tokens a call.** The first 16 in reading order are minted and the result says how many were not. The
+  extension's side enforces the bound, and checks each value's numbers again, whatever the script's side reports.
+- **Only the types.** A pair of numbers, a plain `{x, y}`, a `DOMRect`, a string that reads like a token, a subclass
+  and a look-alike are not minted. They come back as they do without these types.
+- **A point is only numbers.** It does not follow the page: one kept across a scroll or a navigation is minted where
+  its numbers say, on the page that is there then. The token grants nothing: a click on it goes through click's own
+  gate.
+
+Python alone:
+
+- **Exact types.** An object is minted only if its type IS one of the two; one that fakes `__class__` is not. A `tuple`
+  counts as a list.
+- **One family.** `img.pt` and `img.box` (`ml.image`) return these same types with a link to the image's transform. The
+  link is a field a cell cannot set. In this version it is always empty, and an empty link means viewport pixels.
+- **With an `image` argument** nothing is minted from them, a point kept from an earlier cell included: the cell's
+  numbers are the image's pixels. `cast` is the way there until `ml.image` replaces both arguments.
+
+JavaScript alone, to be settled in its own plan before it is built: how a returned value is recognised in each place a
+script runs (the read-only dialect, the page's main world, the isolated world), and whether the form takes `new`. Fixed
+already: a look-alike a page made is never minted, and the read-only dialect admits the constructor call and no method
+that is not listed.
+
 ## `ml.python.names()` (not scheduled)
 
 The names the kernel's namespace holds that the run defined, without the prelude's (`PY_RESERVED_NAMES`), each with
