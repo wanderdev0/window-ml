@@ -142,7 +142,7 @@ export function LiveCall({ call, leaving, queued }: { call: LiveToolCall; /** fo
                         ? <div class={`md live-call-md${v.writing ? " writing" : ""}`} dangerouslySetInnerHTML={{ __html: closeStreaming(v.text) ? visibleHtml(markdown(closeStreaming(v.text), { math: true })) : markdown("\u200b", { math: true }) }} />
                         : v.kind === "tree"
                             ? <div class="jt-args" ref={args}>
-                                <JsonNode v={v.value} allOpen defaultOpen visible />
+                                <JsonNode v={v.value} allOpen defaultOpen />
                                 {v.writing ? <span class="live-caret" aria-hidden="true" /> : null}
                               </div>
                             : v.kind === "raw"

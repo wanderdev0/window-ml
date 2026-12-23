@@ -39,7 +39,8 @@ import {
 import { displaySource } from "../code-block";
 import { outputLinks, hasOutputLink, outputLinkTip } from "../output-links";
 import { DiffLines, SplitLines } from "../code-diff";
-import { SurfaceText, useSurfaceText } from "../visible-text";
+import { SurfaceText, useSurfaceText, VisibleText } from "../visible-text";
+import type { MarkForm } from "../../agent/security";
 import { Dialog } from "../dialog";
 import { copyText } from "../clipboard";
 import { PkgCardRender } from "../card/pkg-card-view";
@@ -865,17 +866,19 @@ export { timeForOffset, alignedMarks, elideHour, fmtDelta } from "../timestamps"
  *  tab through `services().openLink` and never navigates the panel, as an approval's URL does; `href`, `target` and
  *  `rel` stay for the platform's own context menu. The tip names the HOST first, from the URL parser, and is JSX
  *  (a string would be rendered as Markdown, and the address is the program's to choose). A line with no link is the
- *  bare string, so nothing about the text nodes (the find, a selection) differs from before.
+ *  bare string, so nothing about the text nodes (the find, a selection) differs from before. With `visible`, control,
+ *  direction and invisible characters are shown (visible-text.tsx), in a link's text too; its address stays exact.
  *  @group transcript
  *  @gallery a linked line {"line":"Open this URL to continue in your web browser: https://github.com/login/device"}
  *  @gallery userinfo stays text {"line":"looks like good.com but goes to evil.com: https://good.com@evil.com/login"} */
-export function LinkedLine({ line }: { line: string }) {
+export function LinkedLine({ line, visible }: { line: string; visible?: MarkForm }) {
+    const shown = (t: string) => (visible ? <VisibleText text={t} form={visible} /> : t);
     const segs = outputLinks(line);
-    if (segs.length === 1 && typeof segs[0] === "string") return <>{line}</>;
-    return <>{segs.map((seg, i) => typeof seg === "string" ? seg
+    if (segs.length === 1 && typeof segs[0] === "string") return <>{shown(line)}</>;
+    return <>{segs.map((seg, i) => typeof seg === "string" ? shown(seg)
         : <a key={i} class="out-link" href={seg.url} target="_blank" rel="noopener noreferrer"
             onClick={(e) => { e.preventDefault(); services().openLink(seg.url); }}
-            {...cursorTipOn(<>{outputLinkTip(seg)}</>)}>{seg.text}</a>)}</>;
+            {...cursorTipOn(<>{outputLinkTip(seg)}</>)}>{shown(seg.text)}</a>)}</>;
 }
 
 /** Plain captured output (no timestamp gutter). With no http(s) link in it and no recorded cut, the code block it always
@@ -885,15 +888,15 @@ export function LinkedLine({ line }: { line: string }) {
  *  @group sidebar/transcript
  *  @gallery a recorded cut and a forged one {"text":"token: [REDACTED:GITHUB_TOKEN]\nprinted by the page: [REDACTED:GITHUB_TOKEN]","cuts":[[7,"GITHUB_TOKEN"]]}
  *  @gallery plain {"text":"ok\n3 rows"} */
-export function PlainOutput({ text, cuts }: { text: string; cuts?: unknown }) {
+export function PlainOutput({ text, cuts, visible }: { text: string; cuts?: unknown; /** see {@link LinkedLine}; not applied to output with recorded cuts */ visible?: MarkForm }) {
     const parts = cuts ? splitCuts(text, cuts) : null;
     if (parts && parts.some((p) => "mark" in p)) return <CutOutput parts={parts} />;
-    if (!hasOutputLink(text)) return <Code text={text} lang="text" />;
+    if (!hasOutputLink(text)) return <Code text={text} lang="text" visible={visible} />;
     const lines = text.split("\n");
     if (!codeLineNumbers.value || !text.replace(/\n+$/, "").includes("\n"))
-        return <pre class="code"><code class="hljs">{lines.flatMap((l, i) => [i ? "\n" : "", <LinkedLine key={i} line={l} />])}</code></pre>;
+        return <pre class="code"><code class="hljs">{lines.flatMap((l, i) => [i ? "\n" : "", <LinkedLine key={i} line={l} visible={visible} />])}</code></pre>;
     return <pre class="code numbered"><code class="hljs">{lines.map((l, i) =>
-        <span class="cline" key={i}><span class="lno">{i + 1}</span><span class="lcode"><LinkedLine line={l} />{l ? "" : " "}</span></span>)}</code></pre>;
+        <span class="cline" key={i}><span class="lno">{i + 1}</span><span class="lcode"><LinkedLine line={l} visible={visible} />{l ? "" : " "}</span></span>)}</code></pre>;
 }
 
 /** THE LINE UNDER A STEP'S OUT whose script was handed text the scrub had cut (`strippedInside`): how many, and each
@@ -934,8 +937,8 @@ function CutOutput({ parts }: { parts: MarkPart[] }) {
  *  An http(s) address in the output is a link (see {@link LinkedLine}).
  *  @gallery links in output {"text":"fetched https://example.com/docs/api?page=2 (200)\nsee [https://en.wikipedia.org/wiki/Foo_(bar)].\nlook-alike https://good.com@evil.com/ stays text\nnot a link: javascript:alert(1)","marks":[[0,1700000000000],[60,1700000001000]]}
  *  @gallery links, no gutter {"text":"docs at https://example.com/a and https://example.org/b, thanks\ndone"} */
-export function TimedOutput({ text, marks, groups, groupKeys, headWidth }: { text: string; marks?: [number, number][]; groups?: readonly string[]; groupKeys?: readonly string[]; headWidth?: number }) {
-    if (!showOutTimes.value || !marks || !marks.length) return <PlainOutput text={text} />;
+export function TimedOutput({ text, marks, groups, groupKeys, headWidth, visible }: { text: string; marks?: [number, number][]; groups?: readonly string[]; groupKeys?: readonly string[]; headWidth?: number; /** see {@link LinkedLine}; only the block with no gutter takes it */ visible?: MarkForm }) {
+    if (!showOutTimes.value || !marks || !marks.length) return <PlainOutput text={text} visible={visible} />;
     const lines = text.split("\n");
     // `hourNow` is a SIGNAL, not Date.now(): a single timer bumps it at each hour boundary, so every gutter on
     // screen widens from mm:ss to hh:mm:ss the moment eliding stops being true — a long session left open
@@ -994,9 +997,10 @@ export function TimedOutput({ text, marks, groups, groupKeys, headWidth }: { tex
 /** Captured output with the tail the MODEL NEVER RECEIVED marked. A tool clips its model-facing result
  *  to a context budget while the UI keeps far more, so without this you would read the surplus as "what
  *  the model saw". Everything past `seen` renders dimmed under an explicit label. */
-export function SeenSplit({ text, seen, live, marks, lang }: { text: string; seen?: number; live?: boolean; marks?: [number, number][];
-    /** Highlight both halves as this language instead of as timestamped output (a returned JSON value). */ lang?: string }) {
-    const part = (t: string, m?: [number, number][]) => lang ? <Code text={t} lang={lang} /> : <TimedOutput text={t} marks={m} />;
+export function SeenSplit({ text, seen, live, marks, lang, visible }: { text: string; seen?: number; live?: boolean; marks?: [number, number][];
+    /** Highlight both halves as this language instead of as timestamped output (a returned JSON value). */ lang?: string;
+    /** Show control, direction and invisible characters in both halves, in this form (a returned value; a console has none). */ visible?: MarkForm }) {
+    const part = (t: string, m?: [number, number][]) => lang ? <Code text={t} lang={lang} visible={visible} /> : <TimedOutput text={t} marks={m} visible={visible} />;
     if (seen == null || seen >= text.length) return part(text, marks);
     return (
         <>
@@ -1878,7 +1882,8 @@ export function ValueOut({ text, fill, seen, after, treeFirst }: { text: string;
     }, [asTree, text, seen]);
     // A value that is not JSON but holds an http(s) address draws as plain output, so the address is a link (an embedded
     // sign-in link is the case). JSON keeps its highlighting.
-    const asText = <SeenSplit text={text} seen={partial ? seen : undefined} lang={loose || !hasOutputLink(text) ? "json" : undefined} />;
+    // The text marks what the tree marks: the JSON form when the value is JSON.
+    const asText = <SeenSplit text={text} seen={partial ? seen : undefined} lang={loose || !hasOutputLink(text) ? "json" : undefined} visible={loose ? "json" : "prose"} />;
     // A value that is not JSON has no tree, but it is still a value you may want out: copy stays, the toggle goes.
     if (!loose) return <OutputCell fill={fill} corner={<CopyBtn text={text} tip="copy the value" />}>{asText}{after}</OutputCell>;
     const dropped = loose.droppedChars;
