@@ -1201,6 +1201,7 @@ the coordinator first:
    - Its lease and its start bound start when the kernel frees.
    - A Stop or a cancel of the waiting cell removes it from the queue and never touches the running cell.
    - `pyKernelBusy` remains only for a full queue, and the plan brings the queue's bound with a reason.
+   - The queue does not take "no cell is running" to mean the kernel is idle: under item 3 a cell's Tasks run on after it.
 2. **Call handles** (form C below).
    - Wire members await and cancel a task from code. They are scoped to the run, and a foreign or unknown id reads the
      one refusal.
@@ -1211,11 +1212,17 @@ the coordinator first:
    - The members are the same in JavaScript and Python. They are new members, so they get a red-team pass by a
      session, with its rows live before the merge. `fn-surface` builds none of this, and uses them.
 3. **Background Python tasks** (form T below).
-   - A task is registered explicitly, from an APPROVED cell only, and the registration returns a task row.
+   - Direction changed 2026-12-23, the plan for it PENDING: the asyncio Tasks an APPROVED cell leaves pending run on
+     after it by themselves, as a page script's promises do. The cell calls nothing to register them. (Before: only a
+     task registered explicitly.)
+   - One task row per CELL, however many Tasks it left.
+   - Tasks only: a bare `call_later` or `call_soon` callback the cell left is cut at its end, as today.
+   - The cell's result says that work is still running, and how to stop it. The text comes with the plan.
+   - The plan settles how the row ends: its cap, a Stop from the task list, a cancel, and what a kill takes with it.
    - A read-only cell's leftovers are cancelled at its end, as today.
    - Restriction comes from the harness hold (route a under condition 2). The hold is needed, because a read-only
      cell does reach the loop while `ml.table` waits.
-   - The task gets a grant keyed to it, and output of its own.
+   - The row's work gets a grant keyed to it, and output of its own.
    - Its cancel order is: `task.cancel()`, then an aimed interrupt, then the kill last. The kill's text says it ends
      every task.
    - The aimed interrupt is a fork change. Its plan, read against the PINNED commit rather than the tip, comes to the
@@ -1259,7 +1266,8 @@ was not read.
     reading `UnknownTask`. Then an explicit lease-zero flag in place of `expectMs: 1`.
 - **T: an asyncio task outlives its cell.** Under the candidate rule it does so only when an approved cell started
   it, and only through an explicit registration that returns a task-table row. A read-only cell's leftovers are still
-  cancelled at its end, as today.
+  cancelled at its end, as today. (Since 2026-12-23 no registration is needed: item 3 above. Below, "a registered task"
+  reads as a Task an approved cell left running.)
 
 **What T needs, from the facts.**
 1. *The cancel.*
