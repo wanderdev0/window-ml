@@ -120,13 +120,18 @@ test("a Cmd or Ctrl-click on a changed file in the sidebar opens the chat page w
         }, { timeout: 60000 }).toBe(2);
 
         const frame = await openRunInSidebar(page, { task: "write two files" });
+        // The final answer settling is the transcript at rest: a click while it still streams can land on a row that
+        // re-renders under it, and the worker's delivery to a newly opened chat page has taken over 5 s on loaded
+        // runners (FIRST_DELIVERY_MS).
+        await expect(frame.locator(".msg.asst:not(.streaming)")).toContainText("done", { timeout: FIRST_DELIVERY_MS });
         const row = frame.locator(".stedits");
         if (!await row.count()) await frame.locator(".astep.tool").first().click();
         await row.getByText(/2 files/).click();
         const base = `chrome-extension://${ext.extensionId}/chat.html`;
         const chats = () => ext.context.pages().filter((p) => p.url().startsWith(base));
         await frame.locator(".stedits-path", { hasText: "agent/one.txt" }).click({ modifiers: ["ControlOrMeta"] });
-        await expect.poll(() => chats().length).toBe(1);
+        try { await expect.poll(() => chats().length, { timeout: FIRST_DELIVERY_MS }).toBe(1); }
+        catch (e) { throw new Error(`${e.message}\ncontext pages: ${JSON.stringify(ext.context.pages().map((p) => p.url()))}`); }
         const chat = chats()[0];
         await expect(chat.locator(".fp-target .fp-name")).toHaveText("one.txt", { timeout: 20000 });
         const at = chat.url();
