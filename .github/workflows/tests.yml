@@ -424,13 +424,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # ONE Node version, the one development runs on. Nobody runs window.ml on Node: it runs in Chrome, and
-        # Node only runs the tests, the build and the dev scripts (the process host is Rust). Every fix the 22/24
-        # legs ever forced was to the test HARNESS (tsx loader paths, the node:test IPC), never to the product,
-        # while each leg was the slowest job in a run (about 16 min) and held a runner slot that queued every
-        # other PR's CI behind it. Dropped 2026-10-15, approved by Shane. Kept as a matrix so the check keeps its
-        # name, `test (node 26)`, which the repository ruleset requires.
-        # It must equal .nvmrc, which every other job reads (tests/node-pin.test.mjs).
+        # ONE Node version: the major of the exact patch `.nvmrc` pins. This gate runs no Node itself; its matrix
+        # exists only so the check keeps the name, `test (node 26)`, which the repository ruleset requires. Every job
+        # that runs Node installs the exact patch with `node-version-file: .nvmrc`. Nobody runs window.ml on Node: it
+        # runs in Chrome, and Node only runs the tests, the build and the dev scripts (the process host is Rust). Every
+        # fix the 22/24 legs ever forced was to the test HARNESS (tsx loader paths, the node:test IPC), never to the
+        # product, while each leg was the slowest job in a run (about 16 min) and held a runner slot that queued every
+        # other PR's CI behind it. Dropped 2026-10-15, approved by Shane.
+        # Its major must equal .nvmrc's, which every other job reads (tests/node-pin.test.mjs).
         node: [26]
     steps:
       - name: All unit jobs passed
