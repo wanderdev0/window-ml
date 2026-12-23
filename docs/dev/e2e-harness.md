@@ -35,6 +35,12 @@ as in AGENTS.md — they are all under `src/`.
     VRAM warm-up (a local model wants it warmed; the fake/API don't) · `FOLLOWUP="…"` runs a SECOND turn
     in the SAME session (createAgent + two run()s, same run hash) to reproduce multi-turn behaviour a
     single `ml.agent()` can't (a "…now show the work" follow-up; the cross-turn token-id collision).
+  - **`RUN_TIMEOUT_MS=<ms>`, `MAX_STEPS=<n>`** — a run's time limit and step budget, for a model slower than the
+    defaults (`runLimitsFromEnv` + `withRunLimits` in run-once.mjs; a bad value is refused before anything launches).
+    `RUN_TIMEOUT_MS` is `runOnce`'s `timeoutMs`, and it is not per turn: the first turn and the
+    `FOLLOWUP` share ONE deadline (default 120000, or 240000 with a followup, in total), on a console and a `SURFACE`
+    run alike; only the turns `nextTurn` or `keep` add get a deadline each, and observe passes neither. `MAX_STEPS`
+    goes to `agentOptions.maxSteps` on a console run and `maxSteps` on a `SURFACE` run, which the worker caps at 200.
   - **`SYNTHETIC=0`** — every observe and bench run sets `ml_synthetic_traffic`, so its requests carry
     `hint.synthetic: true` and a patched Ollama keeps them out of what it learns from (the timing is the
     harness's: instant approvals, scripted follow-ups, a killed browser). `SYNTHETIC=0` is for a run a person
