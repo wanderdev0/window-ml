@@ -19,6 +19,8 @@ export type { DerefRead, DerefMeta } from "../contract/contract-pointers";
 import { isTokenShape } from "./token-id";
 import { editDistance, lexicalSimilarity, type LexicalMetric } from "./label-match";
 import { FileShelf } from "./file-pointer";
+import { bindTable, tableTotals } from "../view/view-table";
+import { jsonShape } from "../dom/dom";
 
 /** The tool name, shared by the loop (which answers it) and the toolset builder (which advertises it). */
 export const DEREF_TOOL = "dereference";
@@ -106,11 +108,20 @@ export function describeToken(v: TokenValue): string {
  *  with pixels the model cannot read as text anyway. */
 export const IMG_PREVIEW_CHARS = 96;
 
-/** The two casts the line dialect cannot express, because they read the POINTER'S TYPE rather than operating on
+/** How many of a table's rows its `schema` reads the cell types from. */
+const SCHEMA_ROWS = 25;
+
+/** The casts the line dialect cannot express, because they read the POINTER'S TYPE rather than operating on
  *  lines. Returns null when the stage isn't one of these, so it falls through to the line dialect unchanged.
  *  Throws (the dialect's contract) when the cast doesn't fit the value. */
-function typeCast(v: TokenValue, stage: string): string | null {
+function typeCast(v: TokenValue, stage: string, slot: "in" | "out"): string | null {
     const cmd = stage.trim().toLowerCase();
+    // A table's shape as a view binds it (view-table.ts): rows as objects by column name, counted by the source's rows.
+    // The first rows are enough: jsonShape reads its sample of them.
+    if ((cmd === "schema" || cmd === "jsonschema") && slot === "out" && v.kind === "table" && v.table) {
+        const { data, total } = bindTable({ columns: v.table.columns, rows: v.table.rows, rowCount: v.table.shape?.[0] }, SCHEMA_ROWS);
+        return jsonShape(data, { sample: SCHEMA_ROWS, totals: tableTotals(data, total) });
+    }
     if (cmd === "latex") {
         if (!v.latex) throw new Error("`latex` — this output has no LaTeX form (only a symbolic result, e.g. a sympy return, has one).");
         return v.latex;
@@ -159,7 +170,7 @@ export function pipeEntry(v: TokenValue, slot: "in" | "out", stages: string[]): 
     let text = pipeInput(v, slot);
     let i = 0;
     for (; i < stages.length; i++) {
-        const cast = typeCast(v, stages[i]);
+        const cast = typeCast(v, stages[i], slot);
         if (cast === null) break;
         text = cast;
     }
