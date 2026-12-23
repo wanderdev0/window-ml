@@ -18,6 +18,7 @@ import type { TableLike } from "../table/table-data";
 import type { CurrentSnapshot } from "../agent/current-context";
 import type { StepAsk } from "../contract";
 import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, startingControllers, stepsByRun } from "./sw-runs";
+import { dispatchClock, dispatchedAfter, dropAllDispatches, dropDispatches } from "./sw-call-dispatch";
 import { recordRunLog } from "./sw-run-log";
 import { PrivacyRefused, placementRefusal, placementText } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
@@ -270,7 +271,7 @@ defineState({
 });
 
 /** Forget every run's table, sink and read in memory: what a worker eviction does (the eviction test hook). The stored copy stays. */
-export function dropAllTaskMemory(): void { tasks.clear(); sinks.clear(); hydrating.clear(); chains.clear(); persists.clear(); }
+export function dropAllTaskMemory(): void { tasks.clear(); sinks.clear(); levelLost.clear(); dropAllDispatches(); hydrating.clear(); chains.clear(); persists.clear(); }
 
 // --- a finished task starts the run's next turn (rule 4b, slice C) ---
 
@@ -474,6 +475,9 @@ export function detachTask(runId: string, spec: TaskSpec): string {
     watch(runId, t);
     persist(runId);
     void keepSummary(runId, t, what);
+    // The site lost the agent level after this call was dispatched: the task ends as the run's other tasks did, serving no call.
+    const lost = levelLost.get(runId);
+    if (lost !== undefined && !dispatchedAfter(runId, spec.step, lost)) void stopClaimed(runId, t, LEVEL_LOST_STOP);
     return id;
 }
 
@@ -962,6 +966,8 @@ export function taskDrained(runId: string, id: string, text: string): boolean {
  */
 export async function endTasks(runId: string, reason = "session-release", opts: { keepUndelivered?: boolean } = {}): Promise<void> {
     sinks.delete(runId);
+    levelLost.delete(runId);
+    dropDispatches(runId);
     resetTaskChain(runId);
     // A worker started since the tasks were detached holds none in memory: they are read back first, so a cell still running
     // is cancelled and not left to run to its ceiling with no run to take its result.
@@ -1287,11 +1293,13 @@ export async function stopTaskByPerson(runId: string, id: string): Promise<{ con
 /**
  * The person's Stop, once it is decided: claim the task, end it `cancelled`, write that at once, and send its cancel. The
  * task list's Stop, and a read-back that finds a stored Stop whose cancel never left a dead worker, both end here, so the
- * task's end, its record and its one inbox line are the same either way, and no turn starts.
+ * task's end, its record and its one inbox line are the same either way, and no turn starts. A site's lost agent level
+ * ends a task the same way, with its own words ({@link cancelLevelLostTasks}).
  * @param runId the run
- * @param t the running task, `personStopped` set
+ * @param t the running task, `personStopped` set (the person's Stop)
+ * @param why what the model reads and what the run log records: the person's Stop by default
  */
-function stopClaimed(runId: string, t: Task): Promise<{ confirmed: boolean }> {
+function stopClaimed(runId: string, t: Task, why: StopWhy = PERSON_STOP): Promise<{ confirmed: boolean }> {
     t.claimed = true;
     taskEnded(runId, t.id, "cancelled");
     // Written now, not when the cancel answers: a worker that dies first reads the task back stopped.
@@ -1301,8 +1309,8 @@ function stopClaimed(runId: string, t: Task): Promise<{ confirmed: boolean }> {
         if (t.status !== "running") return { confirmed: t.status !== "orphaned" };
         t.status = c.confirmed ? "cancelled" : "orphaned";
         t.endedMs = Date.now();
-        t.text = c.confirmed ? PERSON_STOPPED : PERSON_STOPPED_UNCONFIRMED;
-        recordRunLog(runId, { level: "warn", subsystem: "task", kind: c.confirmed ? "cancelled" : "orphaned", reason: "person", ms: t.endedMs - t.startedMs, detail: { id: t.id, tool: t.tool, confirmed: c.confirmed } });
+        t.text = c.confirmed ? why.text : why.unconfirmed;
+        recordRunLog(runId, { level: "warn", subsystem: "task", kind: c.confirmed ? "cancelled" : "orphaned", reason: why.reason, ms: t.endedMs - t.startedMs, detail: { id: t.id, tool: t.tool, confirmed: c.confirmed } });
         if (tasks.get(runId)?.get(t.id) !== t) return { confirmed: c.confirmed };
         if (t.waiter) { const w = t.waiter; t.waiter = undefined; t.delivered = true; persist(runId); w({ status: t.status, text: t.text, result: null }); return { confirmed: c.confirmed }; }
         persist(runId);
@@ -1311,6 +1319,41 @@ function stopClaimed(runId: string, t: Task): Promise<{ confirmed: boolean }> {
         return { confirmed: c.confirmed };
     })();
     return t.stopping;
+}
+
+/** Why a claimed task was stopped: what the model reads when the cancel is confirmed, when it is not, and the run log's reason. */
+interface StopWhy { text: string; unconfirmed: string; reason: string }
+
+/** The person's Stop from the task list. */
+const PERSON_STOP: StopWhy = { text: PERSON_STOPPED, unconfirmed: PERSON_STOPPED_UNCONFIRMED, reason: "person" };
+
+/** What the model reads of a task cancelled because its site lost the agent level (`CANCELLED_NO_LEVEL`'s words). */
+export const LEVEL_LOST = "this site may no longer start agents.";
+
+/** A site's lost agent level. */
+const LEVEL_LOST_STOP: StopWhy = { text: LEVEL_LOST, unconfirmed: `${LEVEL_LOST.slice(0, -1)}, and its cancel was not confirmed`, reason: "level-lost" };
+
+/** When each run's site last lost the agent level ({@link dispatchClock}): a call dispatched by then ends as it detaches
+ *  ({@link detachTask}), one dispatched later belongs to a turn that was allowed to start. */
+const levelLost = new Map<string, number>();   // state: plumbing — gone with the worker, as is every attached call that could still detach
+
+/**
+ * The run's site may still use window.ml but no longer start agents: each of its detached tasks still running is cancelled,
+ * whether a turn is running or not, since it acts for a site that may no longer have agent work done. Each ends as a Stop
+ * from the task list does ({@link stopClaimed}): claimed, `cancelled` (or `orphaned`), one parked inbox line, no turn
+ * started. A task whose end is already decided keeps it. A worker started since the tasks were detached reads them back first.
+ * @param runId the run
+ * @returns when every cancel has answered
+ */
+export async function cancelLevelLostTasks(runId: string): Promise<void> {
+    // Before any await, so in the step that aborted the run's turn. The clock never goes back: a second loss moves it forward.
+    levelLost.set(runId, dispatchClock());
+    await hydrateTasks(runId);
+    const mine = tasks.get(runId);
+    if (!mine) return;
+    // One already being stopped (the person's Stop, a detach after the loss) keeps its end, and is waited for.
+    await Promise.all([...mine.values()].filter((t) => t.status === "running")
+        .map((t) => t.ending || t.claimed || t.personStopped ? t.stopping : stopClaimed(runId, t, LEVEL_LOST_STOP)));
 }
 
 /**

@@ -42,6 +42,8 @@ globalThis.chrome = {
 const { shRun, detachedText, SH_TAIL_ABSENT } = await import("../src/sw/sw-shell-call.ts");
 const { SH_LEASE_MS, SH_HOST_TIMEOUT_MS } = await import("../src/shell/sh-call.ts");
 const { taskOutputOf, taskAction, endTasks, closeTurnTasks, withTasks, openTasks, taskDrained, detachTask, cancelPageTasks, hydrateTasks, dropAllTaskMemory } = await import("../src/sw/sw-tasks.ts");
+const { cancelLevelLostTasks } = await import("../src/sw/sw-tasks.ts");
+const { noteDispatch } = await import("../src/sw/sw-call-dispatch.ts");
 const { runInboxes, rekeyRunInbox, senderOwnsRun, releaseSessionTokens } = await import("../src/sw/sw-runs.ts");
 const { runLog } = await import("../src/sw/sw-run-log.ts");
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
@@ -51,7 +53,7 @@ let rootN = 0;
 /**
  * A fresh host whose `done` is held until the test releases it, as a long call's is: `cancel` is answered
  * `signalled` and sends the held `done` as cancelled, which is what the real host does (SIGTERM, then the event).
- * @param opts the fake host's options
+ * @param opts the fake host's options; `outlivesCancel`: the program is signalled and runs on until `finish`
  */
 function slowHost(opts = {}) {
     const host = fakeNativeHost(opts);
@@ -66,6 +68,7 @@ function slowHost(opts = {}) {
                 const d = held.findIndex((x) => x.id === m.args.id);
                 if (d < 0) { end.send({ seq: m.seq, error: { code: "UnknownId", message: "no such call" } }); return; }
                 end.send({ seq: m.seq, value: { signalled: true } });
+                if (opts.outlivesCancel) return;   // signalled, and still running until `finish`
                 const [x] = held.splice(d, 1);
                 end.send({ ...x, cancelled: true, ok: false, code: null, signal: "SIGTERM" });
                 return;
@@ -1077,4 +1080,90 @@ test("a really detached ml.sh call lists with its argv as the summary, cut of a 
         assert.equal(row.kind, "sh");
         assert.ok(!JSON.stringify(sessionStore["ml_tasks:run-sh-summary"]).includes(VALUE), "the stored row holds the registered value");
     } finally { host.finish(); _setRegistryForTest([]); await endTasks("run-sh-summary"); }
+});
+
+// --- a stopped turn's attached call never becomes a task ---
+
+test("a stopped turn's call whose program outlives the cancel passes its lease: no task, no Detached; it answers when the program ends", T, async () => {
+    const host = slowHost({ outlivesCancel: true });
+    const run = liveRun("run-stop-lease");
+    const ctl = new AbortController();
+    let answer;
+    const call = shRun(ctxFor("run-stop-lease", { signal: ctl.signal }), [["ls"], { expectMs: 100 }]).then((r) => (answer = r));
+    await until(() => host.names().includes("start"));
+    ctl.abort();
+    await until(() => host.names().includes("cancel"));
+    await new Promise((res) => setTimeout(res, 300));
+    assert.equal(answer, undefined, `past its lease it still waits for the program: ${JSON.stringify(answer)}`);
+    assert.equal((sessionStore["ml_tasks:run-stop-lease"] ?? []).length, 0, "no task row");
+    host.finish();
+    const r = await call;
+    assert.notEqual(r.code, "Detached", JSON.stringify(r).slice(0, 300));
+    assert.deepEqual(run.inbox(), []);
+    await endTasks("run-stop-lease");
+});
+
+// --- a site that lost the agent level: which calls end as they detach (sw-call-dispatch.ts) ---
+
+// The worker's clock never goes back (`dispatchClock`), so these rows share one that only moves forward.
+let levelClock = Date.now() + 1e7;
+/** Freeze the worker's clock for a row; the returned function moves it on. */
+function frozenClock(t) {
+    t.mock.method(Date, "now", () => levelClock);
+    return () => { levelClock += 1000; };
+}
+/** Detach an ml.sh call of step `seq` and answer its task's status once a cancel has had time to answer. */
+async function detachedStatus(runId, seq) {
+    slowHost();
+    const r = await shRun(ctxFor(runId, { seq }), [["ls"], { expectMs: 30 }]);
+    assert.equal(r.code, "Detached", JSON.stringify(r));
+    await new Promise((res) => setTimeout(res, 150));
+    return (sessionStore[`ml_tasks:${runId}`] ?? []).find((x) => x.id === r.task)?.status;
+}
+const stamp = (runId, seq) => noteDispatch(runId, seq, new AbortController().signal);
+
+test("a call dispatched at the time of the loss is cancelled as it detaches; one dispatched after it runs", T, async (t) => {
+    const step = frozenClock(t);
+    liveRun("run-tie");
+    stamp("run-tie", 3);
+    await cancelLevelLostTasks("run-tie");
+    assert.equal(await detachedStatus("run-tie", 3), "cancelled", "a tie is stopped");
+    step();
+    stamp("run-tie", 4);
+    assert.equal(await detachedStatus("run-tie", 4), "running", "a later call runs");
+    await endTasks("run-tie");
+});
+
+test("a second loss moves the time forward: a call dispatched between the two is cancelled", T, async (t) => {
+    const step = frozenClock(t);
+    liveRun("run-twice");
+    await cancelLevelLostTasks("run-twice");
+    step();
+    stamp("run-twice", 4);
+    step();
+    await cancelLevelLostTasks("run-twice");
+    step();
+    stamp("run-twice", 5);
+    assert.equal(await detachedStatus("run-twice", 4), "cancelled");
+    assert.equal(await detachedStatus("run-twice", 5), "running");
+    await endTasks("run-twice");
+});
+
+test("a call with no stamp is cancelled after a loss, and the run's end drops the loss", T, async (t) => {
+    frozenClock(t);
+    liveRun("run-over");
+    await cancelLevelLostTasks("run-over");
+    assert.equal(await detachedStatus("run-over", 8), "cancelled", "no stamp: cancelled");
+    await endTasks("run-over");
+    liveRun("run-over");
+    assert.equal(await detachedStatus("run-over", 9), "running", "the loss went with the run");
+    await endTasks("run-over");
+});
+
+test("a stopped turn's dispatch is refused, so the call is not handed on", () => {
+    const ctl = new AbortController();
+    assert.equal(noteDispatch("run-stopped", 3, ctl.signal), true, "control: a live turn's is taken");
+    ctl.abort();
+    assert.equal(noteDispatch("run-stopped", 4, ctl.signal), false);
+    assert.equal(noteDispatch("run-stopped", undefined, ctl.signal), false, "with or without a step");
 });

@@ -781,6 +781,18 @@ test("agent.start on a blank tab opens one, at the command's url or the browser'
     assert.equal(bad.named("openTab").length, 0);
 });
 
+test("agent.start carrying sampling (a remote device's or the chat page's) hands none of it to the start, on a tab or with none", async () => {
+    const detached = [];
+    const w = world({ startDetached: async (...a) => { detached.push(a); return { outcome: "started", hash: "ab120002" }; } });
+    const command = { type: "agent.start", runtime: "local", task: "go", sampling: { seed: 42 }, opts: { sampling: { seed: 42 } } };
+    for (const target of [{ kind: "tab", tabId: TAB }, { kind: "detached" }]) {
+        const r = await w.run({ ...command, target });
+        assert.ok(r.ok !== false && !r.error, `positive control: it started: ${JSON.stringify(r)}`);
+    }
+    const handed = [w.named("startAgent").at(-1), detached.at(-1)];
+    for (const args of handed) assert.ok(args && !JSON.stringify(args).includes("sampling"), JSON.stringify(args));
+});
+
 test("agent.start with no tab (a detached target) starts through startDetached, opening and naming no tab; a runtime without it refuses", async () => {
     const detached = [];
     const w = world({ startDetached: async (...a) => { detached.push(a); return { outcome: "started", hash: "ab120002" }; } });

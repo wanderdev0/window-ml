@@ -18,7 +18,8 @@ import { moveStepAsks } from "./sw-asks";
 import { detachTask, firstLine, TASK_AWAIT_MAX_MS, type TaskExecutor, type TaskOutcome } from "./sw-tasks";
 import { CDP_EXEC_CAP_MS, ensureDebuggerAttached, holdDebugger, touchDebugger } from "./sw-cdp";
 import { recordRunLog } from "./sw-run-log";
-import { runControllers, runInboxes } from "./sw-runs";
+import { runInboxes } from "./sw-runs";
+import { TURN_STOPPED, turnSignal } from "./sw-call-dispatch";
 import { cutSnapshot, forModel } from "./sw-scrub";
 import { shiftCuts, type RedactionCut } from "../secret-registry";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
@@ -306,6 +307,8 @@ export interface ExecLeaseCtl {
     tag: string;
     /** The CDP world's context, once created: its frames are the task's too. */
     onContext: (id: number) => void;
+    /** Whether the call was stopped, read right before its script is sent to the tab. */
+    stopped: () => boolean;
 }
 
 /** What the tool call answers once its exec detached: the spec's shape and the sentence the model reads. */
@@ -376,7 +379,7 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
             if (ended || detached || innerOpen) return;
             // The turn already ended (a Stop while it ran attached): nothing would end a task made now, so it is only
             // awaited, as before the lease, and its result goes to the step that no longer waits.
-            if (!runInboxes.has(o.runId)) return;
+            if (signal?.aborted || !runInboxes.has(o.runId)) return;
             const left = leaseMs - charged();
             if (left <= 0) void detach(); else timer = setTimeout(check, left);
         };
@@ -390,6 +393,7 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
                 try { return await f(); } finally { if (--innerOpen === 0) { innerMs += Date.now() - innerSince; check(); } }
             },
             onContext: (id) => { contextId = id; },
+            stopped: () => cancelling,
         };
         const detach = async (): Promise<void> => {
             detached = true;
@@ -438,10 +442,11 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
             const redactions = shiftCuts(scrubbed?.cuts, text.length - shown.length);
             resolve({ detached: { id, elapsedMs: Date.now() - t0, tail: shown, text, ...(redactions.length ? { redactions } : {}) } });
         };
-        timer = setTimeout(check, leaseMs);
         // A Stop while it runs attached: it never becomes a task (the turn is over, `check`), and its served calls are
         // refused from then on. Nothing is sent to the page: the domain is armed only at the detach.
-        const signal = runControllers.get(o.runId)?.signal;
+        const signal = turnSignal(o.runId, o.seq);
+        if (signal?.aborted) { reject(new Error(TURN_STOPPED)); return; }
+        timer = setTimeout(check, leaseMs);
         const onAbort = (): void => { if (!detached) cancelling = true; };
         signal?.addEventListener("abort", onAbort, { once: true });
         let call: Promise<R>;

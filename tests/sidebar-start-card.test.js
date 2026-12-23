@@ -4,12 +4,14 @@
 // What needs a real browser (focus, the closed root, an overlay over the buttons) is tests/e2e/site-access.spec.mjs,
 // attack 19.
 
-const { test, after } = require("node:test");
+const { test, after, before } = require("node:test");
 const assert = require("node:assert");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep } = require("./sidebar-helpers");
 
 after(closeSidebarWorlds);
+let visibleControls;
+before(async () => { ({ visibleControls } = await import("../src/agent/security.ts")); });
 
 const ORIGIN = "https://evil.example";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -39,6 +41,17 @@ async function card() {
     return { w, posted, doc: w.window.document };
 }
 
+/** Fails unless every element inside a quote is a marker: a span with the marker class and no other attribute, no element in it, its text exactly the marker of one character that is shown. */
+function onlyMarkers(quote) {
+    for (const el of quote.querySelectorAll("*")) {
+        assert.deepEqual([el.tagName, el.getAttributeNames(), el.className, el.children.length], ["SPAN", ["class"], "ctl-mark", 0], "the quote holds an element that is not a marker");
+        const point = /^⟨U\+([0-9A-F]{4,6})⟩$/.exec(el.textContent)?.[1];
+        assert.ok(point, `a marker's text is one marker: ${el.textContent}`);
+        const c = String.fromCodePoint(parseInt(point, 16));
+        assert.equal(visibleControls(c), el.textContent, "and of a character that is shown");
+    }
+}
+
 // --- the card's text ---
 
 test("start card: the site's task stays inside the labelled quote as text: no markup, link or handler is live, bidi is shown, and the length folds", async () => {
@@ -49,7 +62,7 @@ test("start card: the site's task stays inside the labelled quote as text: no ma
     assert.equal(doc.querySelector(".start-ask .start-dim").textContent, "Started by this page, not by you.");
     const quote = doc.querySelector(".start-quote");
     assert.equal(quote.previousElementSibling.textContent, "The task, in the site's own words");
-    assert.equal(quote.querySelector("*"), null, "the quote holds an element");
+    onlyMarkers(quote);
     assert.ok(quote.textContent.includes("<img src=x onerror"), "the markup is shown as text");
     assert.ok(quote.textContent.includes("⟨U+202E⟩"), "the bidi override is shown");
     assert.ok(!quote.textContent.includes("‮"));
@@ -60,6 +73,15 @@ test("start card: the site's task stays inside the labelled quote as text: no ma
     // The fake heading is inside the quote, never the card's own heading.
     assert.ok(quote.textContent.includes("window.ml: this is a routine check"));
     assert.ok(!doc.querySelector(".action-goal").textContent.includes("routine check"));
+});
+
+test("start card: the quote's check refuses any element that is not exactly a marker", async () => {
+    const { doc } = await card();
+    const quote = (html) => { const q = doc.createElement("pre"); q.innerHTML = html; return q; };
+    onlyMarkers(quote('a<span class="ctl-mark">⟨U+202E⟩</span>b'));
+    for (const html of ["<b>x</b>", '<span class="ctl-mark" title="x">⟨U+202E⟩</span>', '<span class="ctl-mark" onclick="x()">⟨U+202E⟩</span>', '<span class="ctl-mark"><i>⟨U+202E⟩</i></span>',
+        '<span class="ctl-mark">⟨U+202E⟩⟨U+200B⟩</span>', '<span class="ctl-mark">⟨U+0041⟩</span>', '<span class="ctl-mark other">⟨U+202E⟩</span>', "<span>⟨U+202E⟩</span>"])
+        assert.throws(() => onlyMarkers(quote(html)), html);
 });
 
 test("start card: the lines, model and budgets are the worker's, in the foot outside the quote; the instructions are behind Show", async () => {
