@@ -552,16 +552,24 @@ run made are then asked the derivation's half of the same question.
 
 A flag with an effect that the card does not list is searched for in every base call the rule's constants give. Each way
 of satisfying the rule gives up to three: the words it names, the same filled with plain words to one past the last place
-the rule names, and the same filled with options. The words at one place satisfy every condition on that place together.
+the rule names, and the same filled with options. The word at each place satisfies every condition on it together, those
+on every word included. The rule only compares a word with constants and prefixes, so the words tried for it are complete:
+each constant, each constant with something no longer one goes on with, and an unrelated word. When none of them fits, no
+word does, and that way of satisfying the rule is skipped.
+
 The flag is tried after each way its subcommand can stand there (the plain one, and at most two behind the rule's own
-options), at every place. An admitted call with it refuses the rule, since the card should have listed it.
+options), at every place, in each spelling: alone, with a value attached or as the next word, among another letter of the
+command (`-rf`), and as the rule's own strings write it. An admitted call with it refuses the rule, since the card should
+have listed it. A flag is not searched for when what the rule says of every word leaves none that could carry it.
 
 The search has bounds: 64 ways of satisfying the rule, 128 words read per base call for where a subcommand can stand, two
 such ways kept beside the plain one, and 20,000 calls built for one rule. Whenever one of them drops something the search
 for a flag would have tried, and no admitted call with that flag was found, the rule is REFUSED as too large to describe.
-So is a rule with a way of satisfying it that does not contradict itself and gave no admitted call: every call built is
-judged by the rule itself, and one the rule does not admit is never the basis for a pass. A rule never passes on a search
-that was cut short. The search is not exhaustive: it tries the calls described here, not every call a rule could admit.
+So is a rule with a way of satisfying it that does not contradict itself and gave no admitted call, one of which no
+program's call was admitted, and one that names a word of several letters (`-abc`) when the flag may stand in a longer
+word than those tried. Every call built is judged by the rule itself, and one the rule does not admit is never the basis
+for a pass. A rule never passes on a search that was cut short. The search is not exhaustive: it tries the calls described
+here, not every call a rule could admit.
 
 The card leads with what the rule does and its DERIVED breadth, one line per dimension, always the same lines in the same
 order; then how many of the run's judged calls it matches (a count, never a call), what else it covers, the model's name
