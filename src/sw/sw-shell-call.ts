@@ -20,11 +20,11 @@ import { detachedCapMs, detachTask, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, taskCallEnd
 import { toolToken } from "../util";
 import { defineState } from "../state-registry";
 import { binaryKind } from "./body-read";
-import { judgeCall, askWhyOf, askedByPolicy, revealsAskWhy, BROKEN_POLICY_CAUSE } from "./sw-policies";
+import { judgeCall, askWhyOf, askedByPolicy, revealsAskWhy, speakable, BROKEN_POLICY_CAUSE } from "./sw-policies";
 import { getConfig } from "./sw-llm";
 import { parseShPut, putFacts, putRefusalText, putTooLargeText, type PutFacts } from "../shell/sh-put";
 import { readStoredBytes, storeText } from "./sw-values";
-import { noteAskOutcome, raiseAsk } from "./sw-asks";
+import { noteAskOutcome, raiseAsk, type AskOutcome } from "./sw-asks";
 import { recordRunLog } from "./sw-run-log";
 import { MAX_DETAIL_STRING } from "../log/housekeeping";
 import { ASKED_TAIL_CHARS, PEEK_DEFAULT_BYTES, peekBytesFor, peekDetail } from "../shell/sh-tail";
@@ -538,7 +538,15 @@ const ownerOf = (ctx: Pick<ShCallContext, "runId" | "seq">): { run: string; seq:
 const asPolicyFacts = (f: ShFacts): Record<string, unknown> & { effects: EffectsData } => f as unknown as Record<string, unknown> & { effects: EffectsData };
 
 /** A policy's refusal in words. */
-const denyText = (by: unknown): string => `the policy "${(by as { label?: string } | undefined)?.label ?? "?"}" refuses it`;
+const denyText = (by: unknown): string => `the policy "${speakable((by as { label?: string } | undefined)?.label ?? "?")}" refuses it`;
+
+/** How a refusal ends, by the call: what did not happen. */
+const NOT_DONE = { "ml.sh": "the program did not run", "ml.sh.put": "nothing was written" };
+
+/** What the model reads when an ask was not allowed: the person is named only when they declined this card. A policy, a
+ *  task's own rule and an ask nobody answered have their sentence in the note. */
+const refusalText = (call: keyof typeof NOT_DONE, o: AskOutcome): string =>
+    `${call}: ${o.state === "denied" && !o.answeredBy && !o.refused ? `the person declined${o.note ? ` (${o.note})` : ""}` : o.note || o.state}; ${NOT_DONE[call]}`;
 
 /**
  * Whether the call may start: a policy's answer, the built-in default's (effects inside the placement's bound), or the
@@ -548,7 +556,7 @@ const denyText = (by: unknown): string => `the policy "${(by as { label?: string
  */
 export async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: string; policy?: string; waitedMs?: number; askId?: string } | { refused: string }> {
     const j = judgeCall(ctx.runId, "sh", asPolicyFacts(f), f.placement);
-    if (j.decision === "deny") return { refused: `ml.sh: ${denyText(j.by)}` };
+    if (j.decision === "deny") return { refused: `ml.sh: ${denyText(j.by)}; ${NOT_DONE["ml.sh"]}` };
     if (j.decision === "allow") {
         if (j.by === "builtin") return { by: "builtin" };
         const policy = (j.by as { label?: string } | undefined)?.label ?? "?";
@@ -560,7 +568,7 @@ export async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: stri
     const why = askWhyOf(j) ?? revealsAskWhy(j, ctx.runId, "sh", asPolicyFacts(f), f.placement);
     if (why) recordRunLog(ctx.runId, { subsystem: "policy", kind: why.cause === BROKEN_POLICY_CAUSE ? BROKEN_POLICY_CAUSE : askedByPolicy(why) ? "ask" : why.cause === REVEALS_CAUSE ? "reveals" : "lapsed", reason: why.cause, detail: { tool: "sh", policy: why.policy ?? "" } });
     const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "sh", consumer: "sh", facts: asPolicyFacts(f), placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
-    if (!o.allowed) return { refused: `ml.sh: ${o.state === "denied" ? "the person declined" : o.note || o.state}${o.state === "denied" && o.note ? ` (${o.note})` : ""}${why ? `. ${why.detail}` : ""}` };
+    if (!o.allowed) return { refused: `${refusalText("ml.sh", o)}${why ? `. ${why.detail}` : ""}` };
     return { by: o.answeredBy ?? "person", waitedMs: o.waitedMs, ...(o.askId ? { askId: o.askId } : {}) };
 }
 
@@ -920,7 +928,7 @@ export async function decidePut(ctx: ShCallContext, f: PutFacts): Promise<{ by: 
     }
     const why = askWhyOf(j);
     const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "put", consumer: "sh", facts: c, placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
-    if (!o.allowed) return { refused: `ml.sh.put: ${o.state === "denied" ? "the person declined" : o.note || o.state}${o.state === "denied" && o.note ? ` (${o.note})` : ""}; nothing was written` };
+    if (!o.allowed) return { refused: refusalText("ml.sh.put", o) };
     // Judged again: a deny saved while the card waited still holds.
     const again = judgeCall(ctx.runId, "sh", c, f.placement);
     if (again.decision === "deny") return { refused: `ml.sh.put: ${denyText(again.by)}; nothing was written` };

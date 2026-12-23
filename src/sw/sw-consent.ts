@@ -19,7 +19,7 @@ import type { ApprovalDecision } from "../contract/contract-agent";
 import { selfApprovalFacts, senderSelfApproves } from "./sw-site-access";
 import { defineState } from "../state-registry";
 import { fetchKey } from "../fetch-canon";
-import { judgeCall, onPoliciesChanged, type PolicyConsumer } from "./sw-policies";
+import { judgeCall, onPoliciesChanged, speakable, type PolicyConsumer } from "./sw-policies";
 import type { EffectsData, Placement } from "../effects";
 
 // Design A: pending background-run approvals, keyed by `${runId}:${seq}`, resolved by a SET_APPROVAL
@@ -144,7 +144,7 @@ export function rejudgeApproval(key: string): boolean {
     // Replacing an existing file is answered by the person: a deny may refuse the card, no allow answers it.
     const put = d.facts.put as { exists?: unknown } | undefined;
     if (put && put.exists !== false && j.decision === "allow") return false;
-    const said = `the policy "${j.by.label}" ${j.decision === "deny" ? "refuses" : "allows"} it`;
+    const said = `the policy "${speakable(j.by.label)}" ${j.decision === "deny" ? "refuses" : "allows"} it`;
     return resolveApproval(key, j.decision === "deny" ? { approved: false, source: "policy", feedback: said, policy: j.by.label } : { approved: true, source: "policy", policy: j.by.label });
 }
 onPoliciesChanged(() => { rejudgePending(); });

@@ -40,7 +40,10 @@ export interface AskOutcome { allowed: boolean; state: Exclude<AskState, "pendin
     askId?: string;
     /** Set when a policy saved while the ask waited answered it, and not the person. Which policy is on the ask's own
      *  record (`StepAsk.by`) for the card and the exports: a call's outcome never carries its label. */
-    answeredBy?: "policy" }
+    answeredBy?: "policy";
+    /** Set when a task's ask was refused with no card: the person had denied the task's rest, or a rule of the task did
+     *  (`StepAsk.refused`). `note` then says which, and nobody declined this call. */
+    refused?: StepAsk["refused"] }
 
 /** How long an ask waits for the person before it is denied (the wall clock runs while a script waits; its step budget
  *  does not). Five minutes, the `ml` wire's ASK_TIMEOUT_MS. */
@@ -557,7 +560,7 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
         const log = taskAskLogOf(state, entry.refused);
         recordRunLog(runId, { ...(state === "allowed" ? {} : { level: "warn" as const }), subsystem: "consent", kind: log.kind, reason: log.reason, ms: entry.answeredAt - raisedAt,
             detail: log.kind === "task-ask-refused" ? { kind: entry.kind, seq, cause: log.cause } : { kind: entry.kind, seq } });
-        const outcome: AskOutcome = { allowed: state === "allowed", state, ...(entry.note ? { note: entry.note } : {}), raisedAt, answeredAt: entry.answeredAt, waitedMs: entry.answeredAt - raisedAt, askId: entry.id, ...(by !== undefined ? { answeredBy: "policy" as const } : {}) };
+        const outcome: AskOutcome = { allowed: state === "allowed", state, ...(entry.note ? { note: entry.note } : {}), raisedAt, answeredAt: entry.answeredAt, waitedMs: entry.answeredAt - raisedAt, askId: entry.id, ...(by !== undefined ? { answeredBy: "policy" as const } : {}), ...(entry.refused ? { refused: entry.refused } : {}) };
         if (moving?.out.sync) moving.out.settled = outcome;
         return outcome;
     };
@@ -748,7 +751,7 @@ function pastLimit(run: TaskAskRun, st: TaskAskState, runId: string, seq: number
     run.emit({ kind: "agent-task-ask", ask: copy }, { ...copy });
     // Logged once, when the closing ask is made: a later refusal only raises its count.
     if (first) recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "task-ask", reason: "limit", detail: { kind: closing.kind, seq } });
-    return { allowed: false, state: "denied", note: TASK_LIMIT_REFUSED, raisedAt, answeredAt: raisedAt, waitedMs: 0, askId: closing.id };
+    return { allowed: false, state: "denied", note: TASK_LIMIT_REFUSED, raisedAt, answeredAt: raisedAt, waitedMs: 0, askId: closing.id, refused: "limit" };
 }
 
 /**
