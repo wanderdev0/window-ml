@@ -515,7 +515,7 @@ test("an exec naming ml.view asks the person, runs isolated, and compiles in the
 test("a view's template written as bare JSX fails with the engine's error and the sentence saying the template is a string", T, async () => {
     const { VIEW_JSX_HINT } = await import("../src/sw/sw-isolated-exec.ts");
     const { results } = await isoRun([`return await ml.view.compile(({ data }) => <Text>{data.a}</Text>, "@tool:a1b2c3d")`], { us: true, auto: true });
-    assert.match(results[0], /^Error: .*syntax ?error/i, results[0]);
+    assert.match(results[0], /^Error: .*Unexpected token '<'/, results[0]);
     assert.ok(results[0].includes(`\n${VIEW_JSX_HINT}\n`), results[0]);
 });
 

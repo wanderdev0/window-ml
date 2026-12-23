@@ -140,6 +140,8 @@ test("JSX outside quotes is told apart from every other syntax error, and from J
     for (const js of ['const v = await ml.view.compile(({ data }) => <Text>{data.a}</Text>, "@tool:a1b2c3d"); return v;', "ml.view.compile({ template: ({ data }) => (\n <List></List>) })", 'const d = @tool:a1b2c3d; ml.view.compile(({ d }) => <b>x</b>, d)'])
         assert.ok(unquotedJsx(js, err), js);
     assert.ok(unquotedJsx("f(() => <b>x</b>)", "The exec could not run in its isolated world (a syntax error?)."), "the user-scripts world's own wording");
+    assert.ok(unquotedJsx("f(() => <b>x</b>)", "The isolated exec failed (Unexpected token '<')."), "the message without its error name");
+    assert.ok(!unquotedJsx("JSON.parse('<b>')", "The exec threw: SyntaxError: Unexpected token '<', \"<b>\" is not valid JSON"), "a script that parses");
     for (const js of ["ml.view.compile(`({ data }) => <Text>x</Text>`, '@tool:a1b2c3d')", "const a = ;", "return 1 < 2;"]) assert.ok(!unquotedJsx(js, err), js);
     assert.ok(!unquotedJsx("f(() => <b>x</b>)", "The exec threw: TypeError: x is not a function"), "another error");
 });

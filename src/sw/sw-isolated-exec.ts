@@ -274,10 +274,10 @@ export function returnLastExpression(code: string): string {
 /** What a script that writes a view's template as bare JSX is told beside the engine's syntax error. */
 export const VIEW_JSX_HINT = "JSX is not JavaScript here. ml.view.compile takes the template as a string, so put quotes or backticks around the whole ({ data }) => ... .";
 
-/** Whether a script failed to parse because of JSX outside quotes: the engine's error is a syntax error, and the source
- *  stops parsing at a `<`. */
+/** Whether a script failed to parse because of JSX outside quotes: the engine's error is a syntax error, which one path
+ *  reports by its message alone ("Unexpected token '<'"), and the source stops parsing at a `<`. */
 export function unquotedJsx(code: string, error: string): boolean {
-    if (!/syntax ?error/i.test(error)) return false;
+    if (!/syntax ?error|unexpected token/i.test(error)) return false;
     const src = expandPointers(code).code;
     try { parse(src, { ecmaVersion: "latest", allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true }); return false; }
     catch (e) { const at = (e as { pos?: number }).pos; return typeof at === "number" && src[at] === "<"; }
