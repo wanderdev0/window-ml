@@ -843,13 +843,14 @@ cut of the result itself. Without it the only total the model could read was the
 | | chars |
 | --- | --- |
 | nothing cut | 0 |
-| one answer, `("@page.fares" answered 14167 chars; this code received the first 12000.)` | 73 |
-| one thrown text, `("@page.fares" threw 14167 chars; this code received the first 12000.)` | 70 |
-| three named and the rest counted, `(2 more page tool answers were cut the same way.)` | 271 |
+| one answer, `("@page.fares" answered 14167 chars; this code received its start, cut to 12000.)` | 81 |
+| one thrown text, `("@page.fares" threw 14167 chars; this code received its start, cut to 12000.)` | 78 |
+| three named and the rest counted, `(2 more page tool answers were cut the same way.)` | 295 |
 
 - It moves no cap: not the system prompt, a tool definition, `exec`'s output limit or the 12,000-character answer cap. The
   lines are added past the output limit, as the clamp note is.
-- A tool's name is cut to 64 characters, so a line with a printable name is at most about 135 characters.
+- A tool's name is cut to 64 characters, so a line with a printable name is at most about 143 characters, and all
+  the lines of one result at most about 480.
 
 ## 2026-12-22: `compile_view` takes an optional `name` (docs/spec/PROVENANCE_TEMPLATES.md, "A view's name")
 

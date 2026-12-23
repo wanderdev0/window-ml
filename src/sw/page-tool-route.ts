@@ -8,7 +8,7 @@
 import { WireError } from "./ml-wire-serve";
 import type { DynamicCallCtx } from "./sw-ml-dynamic";
 import type { PageTools } from "./page-tools-read";
-import { PAGE_BUNDLE, PAGE_LISTING_BYTES, PAGE_REFUSAL, pageHelpCut, pageListedName, pageListingHeader, pagePromptLine, pageToolLabel, pageToolNotShown, pageToolsNotListed, shownUnprinted, type PageToolsDropCause } from "./page-tool-text";
+import { PAGE_BUNDLE, PAGE_LISTING_BYTES, PAGE_REFUSAL, pageAnswerCut, pageHelpCut, pageListedName, pageListingHeader, pagePromptLine, pageToolLabel, pageToolNotShown, pageToolsNotListed, shownUnprinted, type PageToolsDropCause } from "./page-tool-text";
 import { pageAskFacts, PAGE_ASK_KIND } from "./page-ask";
 import { pageToolDescriptor } from "./page-descriptor";
 import { pageToolFacts, pageToolPolicy } from "./sw-policies";
@@ -120,7 +120,7 @@ async function pageText(raw: string, onCut?: (total: number, first: number) => v
     // The secrets could not be read: the text is that failure's sentence and nothing of the page's, so there is no count.
     if (masked.failed) return kept;
     onCut?.(raw.length, kept.length);
-    return `${kept}… [first ${kept.length} of ${raw.length} chars]`;
+    return `${kept}${pageAnswerCut(raw.length, kept.length)}`;
 }
 
 /**

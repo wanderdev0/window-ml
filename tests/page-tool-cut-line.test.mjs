@@ -8,7 +8,7 @@ import { UI_OUT_CAP } from "../src/contract/contract-chat.ts";
 
 const T = { timeout: 60000 };
 const LONG = 14167;
-const line = (name, total = LONG, first = UI_OUT_CAP, verb = "answered") => `("@page.${name}" ${verb} ${total} chars; this code received the first ${first}.)`;
+const line = (name, total = LONG, first = UI_OUT_CAP, verb = "answered") => `("@page.${name}" ${verb} ${total} chars; this code received its start, cut to ${first}.)`;
 /** How many lines of a result tell a cut. */
 const told = (text) => (text.match(/(?:answered|threw) \d+ chars/g) ?? []).length;
 /** A page tool that answers `n` characters. */
@@ -89,7 +89,7 @@ test("a registered value at the cut: the figure is where the text was cut", T, a
     const w = isoWorld({ local: { ml_secret_registry: [{ name: "TOK", value }] }, script: [execIso(`(async () => { return (${call("t")}).length; })()`)] });
     await offerInPage(w.join(7), [{ name: "t", description: "d", body: `return "z".repeat(${UI_OUT_CAP - 10}) + ${JSON.stringify(value)} + "z".repeat(500);` }]);
     const text = (await runToEnd(w)).results[0];
-    const m = /answered (\d+) chars; this code received the first (\d+)\./.exec(text);
+    const m = /answered (\d+) chars; this code received its start, cut to (\d+)\./.exec(text);
     assert.ok(m, text);
     assert.equal(Number(m[1]), UI_OUT_CAP - 10 + value.length + 500);
     assert.equal(Number(m[2]), UI_OUT_CAP - 10, "the cut is before the value it would split");
@@ -97,12 +97,12 @@ test("a registered value at the cut: the figure is where the text was cut", T, a
 
 test("a registered value inside the kept part: the figure is the length of what the code holds, in the line and in the text's own note", T, async () => {
     const value = "AKR_0123456789abcdefghij";
-    const w = isoWorld({ local: { ml_secret_registry: [{ name: "TOK", value }] }, script: [execIso(`(async () => { const t = ${call("t")}; return [t.lastIndexOf("… [first "), t.includes("[REDACTED:TOK]"), t.slice(-40)]; })()`)] });
+    const w = isoWorld({ local: { ml_secret_registry: [{ name: "TOK", value }] }, script: [execIso(`(async () => { const t = ${call("t")}; return [t.lastIndexOf("… [start only: "), t.includes("[REDACTED:TOK]"), t.slice(-60)]; })()`)] });
     await offerInPage(w.join(7), [{ name: "t", description: "d", body: `return ${JSON.stringify(value)} + "z".repeat(${LONG - value.length});` }]);
     const text = (await runToEnd(w)).results[0];
     const held = UI_OUT_CAP - value.length + "[REDACTED:TOK]".length;
     assert.match(text, new RegExp(`^\\[\\s*${held},\\s*true,`), "the length the code measures, the value masked");
-    assert.ok(text.includes(`[first ${held} of ${LONG} chars]`), text);
+    assert.ok(text.includes(`[start only: cut from ${LONG} to ${held} chars]`), text);
     assert.ok(text.includes(line("t", LONG, held)), text);
 });
 
@@ -127,6 +127,6 @@ test("a name past 64 characters is cut and an unprinted one shown; nothing cut i
     c.note("a\u202eb", 20000, 11970);
     const text = c.text();
     assert.ok(text.startsWith(`${line("n".repeat(64), 20000, 12000)}\n`), text);
-    assert.ok(text.includes("first 11970") && !text.includes("\u202e"), text);
+    assert.ok(text.includes("cut to 11970") && !text.includes("\u202e"), text);
     assert.doesNotMatch(text, / {2}/);
 });

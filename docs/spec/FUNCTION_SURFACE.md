@@ -425,13 +425,19 @@ In this order, each refusal one sentence of `PAGE_REFUSAL` (`src/sw/page-tool-te
 7. The send, pinned to the document step 6 read, of exactly the arguments the card showed. The content script looks the
    name up in its offer only, and answers stale, running nothing, when the offer's id is not the one the run was given.
 8. The answer's text alone is read, cut to the top-level cap and scrubbed. An answer from a tab covered since the send
-   is refused. The run log gets `wire`/`page-tool`, and the ask its outcome. A cut answer is told in the step's result,
-   after the result's own cut: `("@page.<name>" answered 14167 chars; this code received the first 12000.)`, one line
-   each for the first three and a count of the rest. A text the tool threw reads `threw` for `answered`. Both figures are
-   the worker's: the length of the text the page sent, and the length of the masked start the code received, which the
-   code can measure. A masking marker can be longer than the value it replaces, so the second figure can pass the cap,
-   and for an answer barely over the cap it can pass the first figure too: both are still true. The name is the call's
-   own. `exec`'s and `python_exec`'s own note counts the string the code returned.
+   is refused. The run log gets `wire`/`page-tool`, and the ask its outcome. A cut answer is told in the step's
+   result, after the result's own cut:
+   `("@page.<name>" answered 14167 chars; this code received its start, cut to 12000.)`, and the text itself ends
+   `… [start only: cut from 14167 to 12000 chars]`; one line each for the first three and a count of the rest. A text
+   the tool threw reads `threw` for `answered`. Both figures are the worker's: the length of the text the page sent,
+   and the length of the masked text the code received, which is not a count of the page's own characters. There is
+   one cut, made on the raw text before the masking: `cutSnapshot` places it where the masked start fits the cap,
+   never inside a value and so never inside a marker (a value or marker that does not fit is left out whole). A marker
+   longer than its value leaves room for less of the page's text, and the figure is held to the cap; a marker shorter
+   than its value gives a figure below the cap, since nothing past the raw cut is pulled forward. The name is the
+   call's own. `exec`'s and `python_exec`'s own note counts the string the code returned. That shared note (`clipOut`,
+   `… [first N of M chars]`) gives a position in the string before the scrub that runs after it, so the kept text's
+   length after masking can differ from N.
 
 A tool that throws fails the call as `ml.dynamicTools: "@page.<name>": <message>`, the message cut and scrubbed the same way.
 

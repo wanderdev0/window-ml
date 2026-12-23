@@ -32,13 +32,23 @@ export interface AnswerCuts {
     text(): string;
 }
 
+/**
+ * What ends the text of a cut page tool answer, in the string the code holds. `parseLooseJson` (json-repair.ts) knows
+ * its shape, so a cut JSON answer still draws as a tree.
+ * @param total the length of the text the page sent
+ * @param first the length of the masked start before this note
+ */
+export function pageAnswerCut(total: number, first: number): string {
+    return `… [start only: cut from ${total} to ${first} chars]`;
+}
+
 /** A cell's empty record of cut page tool answers, made by whoever starts the cell. */
 export function answerCuts(): AnswerCuts {
     const lines: string[] = [];
     let more = 0;
     return {
         note(name, total, first, threw = false) {
-            if (lines.length < ANSWER_CUT_LINES) lines.push(`(${pageToolLabel(name)} ${threw ? "threw" : "answered"} ${total} chars; this code received the first ${first}.)`);
+            if (lines.length < ANSWER_CUT_LINES) lines.push(`(${pageToolLabel(name)} ${threw ? "threw" : "answered"} ${total} chars; this code received its start, cut to ${first}.)`);
             else more++;
         },
         text: () => [...lines, ...(more ? [`(${more} more page tool ${more === 1 ? "answer was" : "answers were"} cut the same way.)`] : [])].join("\n"),
