@@ -6835,7 +6835,7 @@ for (const { name, viewport, touch } of FILE_LINK_WIDTHS) {
         expect(errors).toEqual([]);
     });
 
-    test(`file link, ${name}: a label that wraps stays inline text and widens nothing`, async () => {
+    test(`file link, ${name}: a label too long for the line wraps from its start edge and widens nothing`, async () => {
         const { page, errors } = await openPointers();
         const reply = await emitFileReply(page, `Saved [out](/files/agent/out.json), and here is [${LONG_LABEL}](/files/agent/data.csv) too.`);
         const link = reply.locator("button.md-file").nth(1);
@@ -6844,11 +6844,13 @@ for (const { name, viewport, touch } of FILE_LINK_WIDTHS) {
             // every box from the link up to the root that scrolls or spills sideways
             const spills = [];
             for (let n = el.parentElement; n; n = n.parentElement) if (n.clientWidth && n.scrollWidth > n.clientWidth) spills.push(`${n.tagName}.${n.className} ${n.scrollWidth}>${n.clientWidth}`);
-            const rects = [...el.getClientRects()];
-            return { display: getComputedStyle(el).display, lines: rects.length, right: Math.max(...rects.map((r) => r.right)), width: document.documentElement.clientWidth, spills };
+            const text = document.createRange();
+            text.selectNodeContents(el);
+            const rects = [...text.getClientRects()];   // one box per drawn line of the label
+            return { lefts: [...new Set(rects.map((r) => Math.round(r.left)))], lines: rects.length, right: Math.max(...rects.map((r) => r.right)), width: document.documentElement.clientWidth, spills };
         });
-        expect(drawn.display).toBe("inline");
         expect(drawn.lines, "the label wraps: one box per line").toBeGreaterThan(1);
+        expect(drawn.lefts, "every line starts at the same edge: none is centred").toHaveLength(1);
         expect(drawn.right).toBeLessThanOrEqual(drawn.width);
         expect(drawn.spills).toEqual([]);
         await page.close();
