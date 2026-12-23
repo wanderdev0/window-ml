@@ -54,34 +54,43 @@ function valueAt(c: TreeFacts, path: TreeField, elem: unknown): unknown {
 /** One evaluation's record of whether it read a fact that is `null` (unknown). */
 type Reads = { nullSeen: boolean };
 
-/** A tree's value at the facts, inside the list element `elem` of type `elemType` when in a quantifier. */
+/** {@link valueAt}, noting a read of `null`. */
+function readAt(c: TreeFacts, path: TreeField, elem: unknown, reads: Reads): unknown {
+    const v = valueAt(c, path, elem);
+    if (v === null) reads.nullSeen = true;
+    return v;
+}
+
+/** A tree's value at the facts, with no closure of its own (a rule's check walks it tens of thousands of times), inside the list element `elem` of type `elemType` when in a quantifier. */
 function walk(tree: PolicyTree, c: TreeFacts, root: FieldType, reads: Reads, elem?: unknown, elemType?: FieldType): boolean {
-    const ev = (t: PolicyTree): boolean => walk(t, c, root, reads, elem, elemType);
-    const at = (f: TreeField): unknown => { const v = valueAt(c, f, elem); if (v === null) reads.nullSeen = true; return v; };
-    const effects = (): EffectSet => c.effects as EffectSet;
     switch (tree.op) {
-        case "all": return tree.of.every(ev);
-        case "any": return tree.of.some(ev);
-        case "not": return !ev(tree.of);
-        case "is": return at(tree.field) === tree.value;
-        case "oneOf": { const v = at(tree.field); return tree.values.some((x) => x === v); }
-        case "startsWith": { const v = at(tree.field); return typeof v === "string" && tree.values.some((p) => v.startsWith(p)); }
+        case "all": for (const t of tree.of) if (!walk(t, c, root, reads, elem, elemType)) return false; return true;
+        case "any": for (const t of tree.of) if (walk(t, c, root, reads, elem, elemType)) return true; return false;
+        case "not": return !walk(tree.of, c, root, reads, elem, elemType);
+        case "is": return readAt(c, tree.field, elem, reads) === tree.value;
+        case "oneOf": { const v = readAt(c, tree.field, elem, reads); for (const x of tree.values) if (x === v) return true; return false; }
+        case "startsWith": { const v = readAt(c, tree.field, elem, reads); if (typeof v === "string") for (const p of tree.values) if (v.startsWith(p)) return true; return false; }
         case "under": {
-            const v = at(tree.field);
+            const v = readAt(c, tree.field, elem, reads);
             if (typeof v !== "string") return false;
             return typeAt(root, tree.field, elemType).t === "host" ? v.endsWith("." + tree.value) : v.startsWith(tree.value + "/");
         }
         case "argCount": return tree.values.includes((c.argv as readonly unknown[]).length);
         case "some": case "every": {
-            const list = at(tree.list) as readonly unknown[];
+            const list = readAt(c, tree.list, elem, reads) as readonly unknown[];
             const et = typeAt(root, tree.list, elemType);
             const inner: FieldType = et.t === "argv" ? { t: "str" } : (et as Extract<FieldType, { t: "list" }>).elem;
-            const f = (x: unknown): boolean => { if (x === null) reads.nullSeen = true; return walk(tree.test, c, root, reads, x, inner); };
-            return tree.op === "some" ? list.some(f) : list.every(f);
+            // The answer that ends the walk: a `some` stops at the first true, an `every` at the first false.
+            const stop = tree.op === "some";
+            for (const x of list) {
+                if (x === null) reads.nullSeen = true;
+                if (walk(tree.test, c, root, reads, x, inner) === stop) return stop;
+            }
+            return !stop;
         }
-        case "has": return effects().has(tree.effect as never, tree.kind as never);
-        case "uses": return effects().uses(tree.name);
-        case "unknown": return effects().unknown;
+        case "has": return (c.effects as EffectSet).has(tree.effect as never, tree.kind as never);
+        case "uses": return (c.effects as EffectSet).uses(tree.name);
+        case "unknown": return (c.effects as EffectSet).unknown;
         default: throw new Error(`unknown node ${(tree as { op: string }).op}`);
     }
 }

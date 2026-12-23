@@ -65,8 +65,12 @@ export function manifestsFor(stored: readonly StoredManifest[] | undefined, root
     };
 }
 
+/** A path with nothing to normalise: absolute, no empty segment, none that starts with a dot. */
+const NORMAL = /^(?:\/[^/.][^/]*)+$/;
+
 /** `a/./b/../c` → `/a/c`: the one textual normaliser for a shell path, so a path compares the same wherever it is checked (symlinks are the host's to resolve). `..` at the top stays at `/`; a backslash or a NUL is an ordinary character. */
 export const normalPath = (p: string): string => {
+    if (NORMAL.test(p)) return p;
     const out: string[] = [];
     for (const c of p.split("/")) {
         if (c === "" || c === ".") continue;
