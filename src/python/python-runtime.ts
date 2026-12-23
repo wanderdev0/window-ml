@@ -388,9 +388,9 @@ def _ml_table_inside(_ml, _rx=_ml_rx):
     def _check(func, self, args, kwargs, _charge=_ml_table_charge):
         _src = args[0] if args else kwargs.get("src")
         _charge(len(_src) if type(_src) is str else 1)
-    _rx.allow_kind(type(_ml), ["table"])
+    _rx.allow_kind(type(_ml), ["table", "Point", "Box"])   # one entry per type: a second allow_kind would replace this one
     _rx.allow_call(_leaf, True, _check)
-    sys.modules["_ml_point_types"].admit(_rx, type(_ml))
+    sys.modules["_ml_point_types"].admit(_rx)
 
 def _ml_table_frame(_v, _charge=_ml_table_charge, _bio=_ml_bytesio, _sio=_ml_stringio):
     import pandas as _pd

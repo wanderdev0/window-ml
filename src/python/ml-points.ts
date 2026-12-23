@@ -158,8 +158,7 @@ def found(value, dumps):
                 _todo.append(_entries(_path, _x, dumps))
     return dumps({"points": _out, "total": _total, "cut": _cut}) if _total or _cut else None
 
-def admit(rx, facade):
-    rx.allow_kind(facade, ["Point", "Box"])
+def admit(rx):
     for _c, _fs in _fields.items():
         rx.allow_kind(_c, list(_fs))
         rx.allow_call(_c, True, None)
@@ -175,7 +174,8 @@ def admit(rx, facade):
  * - `found(value, dumps)`: `{"points": [[path, numbers], …], "total": n, "cut": bool}` as JSON text, or None. It compares
  *   types by identity, enters only an exact `list`, `tuple` or `dict`, and calls nothing the cell could have defined.
  * - `plain(o)`: a point or box as the dict its place in the result holds, else None.
- * - `admit(rx, facade)`: lets a cell inside the read-only dialect call the two and read their fields, and nothing else.
+ * - `admit(rx)`: lets a cell inside the read-only dialect call the two and read their fields, and nothing else. Reading them
+ *   off `ml` is the facade's one entry (python-runtime.ts, `_ml_table_inside`).
  */
 export const ML_POINT_TYPES = /* python */ `
 def _ml_point_types():

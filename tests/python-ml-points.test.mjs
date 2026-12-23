@@ -113,6 +113,12 @@ row("ml.Point and ml.Box: a finite number past the limit is told the limit, and 
 
 // --- inside the read-only dialect ---
 
+row("ml.Point, ml.Box and ml.table are read off ml in one cell inside: admitting the types keeps the table", async () => {
+    const r = await cell("p = ml.Point(1, 2)\nb = ml.Box(0, 0, 5, 5)\nreturn ml.table('t')");
+    assert.equal(r.refused, undefined, `asks: ${r.refused}`);
+    assert.match(r.error ?? "", /no wire in this test/, "the table call reached the wire");
+});
+
 row("inside: a format spec on a point raises, and a float subclass's __repr__ is never reached by printing", async () => {
     const r = await cell("p = ml.Point(1, 2)\nreturn f'{p:>10}'");
     assert.equal(r.refused, undefined, r.refused);
