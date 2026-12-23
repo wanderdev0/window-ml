@@ -294,6 +294,35 @@ test("popup: an ask that comes from Let sites ask for access (not marked) shows 
     assert.equal(visibleButton(p, "siteLetAsk"), null, "it already asks");
 });
 
+// --- a site's reason: control, direction and invisible characters are shown, each marker an element of its own ---
+
+/** The markers of `el`, as text. */
+const ctlMarks = (el) => [...el.querySelectorAll(".ctl-mark")].map((m) => m.textContent);
+/** A reason with an override, a zero-width space, a lone surrogate and a tag character (above U+FFFF, so two units long), and beside them the marker typed as plain words. */
+const HIDDEN_REASON = "a\u202eb\u200bc\ud800d\u{E0068}e \u27e8U+202E\u27e9";
+const HIDDEN_SHOWN = "The site says: \u201ca\u27e8U+202E\u27e9b\u27e8U+200B\u27e9c\u27e8U+D800\u27e9d\u27e8U+E0068\u27e9e \u27e8U+202E\u27e9\u201d";
+const HIDDEN_MARKS = ["\u27e8U+202E\u27e9", "\u27e8U+200B\u27e9", "\u27e8U+D800\u27e9", "\u27e8U+E0068\u27e9"];
+
+test("popup: a request row marks the hidden characters of the site's reason, and a marker the site typed is not one", async () => {
+    const p = await loadPopup({ accessRequests: () => ({ requests: [req({ origin: "https://asker.example", kind: "access", reason: HIDDEN_REASON })] }) });
+    const says = p.doc.querySelector("#waitingList .site-says");
+    assert.equal(says.textContent, HIDDEN_SHOWN);
+    assert.deepEqual(ctlMarks(says), HIDDEN_MARKS);
+});
+
+test("popup: the self-approval confirmation marks the site's reason, and the next one opened shows only its own", async () => {
+    const asks = [req({ origin: "https://a.example", kind: "selfApprove", allowed: true, reason: HIDDEN_REASON }), req({ origin: "https://b.example", kind: "selfApprove", allowed: true, reason: "plain" })];
+    const p = await loadPopup({ accessRequests: () => ({ requests: asks }) });
+    const review = [...p.doc.querySelectorAll("#waitingList .req-buttons button")].filter((b) => b.textContent === "Review\u2026");
+    const says = p.doc.getElementById("selfApproveSays");
+    review[0].click();
+    assert.equal(says.textContent, HIDDEN_SHOWN);
+    assert.deepEqual(ctlMarks(says), HIDDEN_MARKS);
+    review[1].click();
+    assert.equal(says.textContent, "The site says: \u201cplain\u201d");
+    assert.deepEqual(ctlMarks(says), []);
+});
+
 // --- the header's way to the browser's page for this extension ---
 
 test("popup: the puzzle-piece button opens this extension's page in the browser, in a tab, and closes the popup", async () => {

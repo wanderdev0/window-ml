@@ -1753,6 +1753,10 @@ details.io[open] > summary .io-preview { display: none; }
 .r-py-sec:last-child { margin-bottom: 0; }
 .r-py-sec > summary { cursor: pointer; list-style: none; user-select: none; display: flex; align-items: center; gap: 5px; }
 .r-py-sec > summary::-webkit-details-marker { display: none; }
+/* A table's line is one flowing text beside the caret: as separate flex items each part would wrap on its own. */
+.r-py-lbltext { min-width: 0; overflow-wrap: anywhere; }
+/* A table's rows × columns, kept on one line. */
+.r-py-shape { white-space: nowrap; }
 /* A visible disclosure triangle — sized off the ROOT font (not the tiny 0.8em label), so it doesn't
    shrink into uselessness. Darkens on hover. */
 .r-py-sec > summary::before { content: "▶"; color: var(--fg-dim); font-size: 0.62rem; line-height: 1; transition: transform .12s; flex: none; }

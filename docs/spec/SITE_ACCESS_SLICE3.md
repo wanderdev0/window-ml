@@ -189,7 +189,7 @@ This block goes at the top of the popup and shows only when something is waiting
 | --- | --- |
 | Line | `{origin}` asks to use window.ml. |
 | Line, when it also asked for agents | `{origin}` asks to use window.ml and to start agents. |
-| Reason line, when there is one | The site says: “{reason}” (escaped, cut at 200 characters, shown in the quote style) |
+| Reason line, when there is one | The site says: “{reason}” (escaped, cut at 200 characters and never inside a character, shown in the quote style). The reason is stored as sent; each place that draws it shows a control, direction or invisible character as a visible `⟨U+202E⟩` mark |
 | Checkbox, when agents were asked (Q12, unticked) | Let it start agents too. Each start asks you. |
 | Buttons | Allow this session · Always allow · Deny |
 | Tooltip on Allow this session | Allowed until the browser restarts |
