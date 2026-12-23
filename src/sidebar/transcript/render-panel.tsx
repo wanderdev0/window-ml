@@ -21,6 +21,7 @@ import { splitCuts, strippedInsideOf, type MarkPart } from "./turn-scan";
 import { RedactedMark } from "./user-text";
 import { summarizeColumns, summarizeRows, type ColumnSummary } from "../../table/table-summary";
 import { MAX_STORED_READ_CELLS } from "../../table/table-data";
+import { previewSize } from "../../table/table-preview";
 import { rev, view, sessionMap, outMaxH, showOutTimes, focusMode, lsSet, BENCH_CODE_KEY, surface, codeLineNumbers, openBench, benchTimes } from "../store";
 import { poolColor } from "../palette";
 import { timeForOffset, alignedMarks, elideHour, hhmmss, hhmmssms, fmtDelta, fmtDur, hourNow, armHourTick, dayBreaks } from "../timestamps";
@@ -881,13 +882,12 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<
                 <ClickableImg src={d.image} alt="input image" /><div class="r-image-label">input image (img / img_np){d.imageToken ? " — hover to locate on page" : ""}</div></div> : null}
             {(d.tables || []).map((t, i) => {
                 const src = tableSourceDesc(t.source);
-                const cols = t.columns?.length || t.rows?.[0]?.length || 0;
                 // A SECTION, like the Out block's, so focus mode can fold the input data once the step has
                 // settled — what a reader wants from a python step is the code and the answer, and the
                 // dataframe that went in is the debugger's half. Open everywhere else, so nothing is hidden
                 // from the view whose job is debugging.
                 return <PyInTable key={i} fold={!live} label={<>
-                        input table → <b class="r-py-var"><SurfaceText text={t.name} line /></b>{t.rows ? <>{" "}<span class="r-py-shape">({t.rows.length} × {cols})</span></> : ""}
+                        input table → <b class="r-py-var"><SurfaceText text={t.name} line /></b>{t.rows ? <>{" "}<span class="r-py-shape">({previewSize({ ...t, rows: t.rows })})</span></> : ""}
                         {" · "}
                         {t.source.kind === "sheet-external"
                             ? <SheetChip id={t.source.label} label={t.source.name || undefined} />   /* id → a friendly chip; name = the real sheet title */

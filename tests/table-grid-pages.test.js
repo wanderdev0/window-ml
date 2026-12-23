@@ -344,6 +344,13 @@ test("pages: a Python input that is only the first rows says so and prints no to
     await openPyInput(w, "pgpyc", 200, { truncated: true });
     assert.equal(range(w), "first 200 rows");
     assert.ok(byName(w, /^copy 200 rows$/));
+    assert.equal($(w, ".r-py-shape").textContent, "(first 200 × 2)");
+});
+
+test("pages: a Python input's label counts the source's rows where the count is known", async () => {
+    const w = await loadSidebarWorld();
+    await openPyInput(w, "pgpyn", 200, { rowCount: 50_000 });
+    assert.equal($(w, ".r-py-shape").textContent, "(50,000 × 2)");
 });
 
 test("pages: a whole Python input draws no such line, and a truncated claim that is not `true` is not believed", async () => {
@@ -352,5 +359,6 @@ test("pages: a whole Python input draws no such line, and a truncated claim that
         await openPyInput(w, hash, 200, extra);
         assert.equal(range(w), null, hash);
         assert.ok(byName(w, /^copy CSV$/), hash);
+        assert.equal($(w, ".r-py-shape").textContent, "(200 × 2)", hash);
     }
 });

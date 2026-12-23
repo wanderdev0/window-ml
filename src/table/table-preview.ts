@@ -16,3 +16,14 @@ export function previewRows(l: { data: { kind: "rows"; columns: string[]; rows: 
     if (d.kind === "value") return { columns: d.columns, rows: l.preview ?? [], ...(l.rowCount != null ? { rowCount: l.rowCount } : { truncated: true }) };
     return d.kind === "file" ? { path: d.path } : { html: true };
 }
+
+/**
+ * An input table's size as its label prints it: the source's rows by its columns, or "first N" where the rows held are
+ * only the source's first part and its count is not known.
+ * @param t the preview
+ * @returns `50,000 × 3`, or `first 200 × 3`
+ */
+export function previewSize(t: { columns?: string[]; rows: Rows; rowCount?: number; truncated?: boolean }): string {
+    const n = Math.max(t.rowCount ?? 0, t.rows.length).toLocaleString("en-US");
+    return `${t.rowCount == null && t.truncated === true ? "first " : ""}${n} × ${t.columns?.length || t.rows[0]?.length || 0}`;
+}
