@@ -72,6 +72,10 @@ deterministic output instead of hallucinated re-typing.
   - inside an outer link or image: an outer `[…]` or `![…]`, in the same paragraph, whose closing `]` is followed
     directly by `(`, whatever the target.
 
+  A citation after a fence left open is shown as the text it was written as, and nothing is drawn or loaded for it. If
+  the stream later closes the fence, that citation is inside the block and stays text; one written after the closing
+  line is drawn.
+
   Brackets are paired as the reply renderer pairs them. A bracket inside a code span or inside math does not count,
   and an escaped one (`\[`, `\]`) does. An outer `[` that closes nothing, as in
   `on [0, 1) there are [9](@tool:<id>) roots`, is text: the citation after it is drawn, and its label starts at its

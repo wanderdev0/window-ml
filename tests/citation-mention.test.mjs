@@ -6,6 +6,7 @@ const F = await import("../src/sidebar/format.ts");
 const { splitAnswer, hasTokens, tokenIdsIn } = await import("../src/pointers/answer-tokens.ts");
 const { splitProse } = await import("../src/sidebar/transcript/prose.tsx");
 const { setAsideTokens } = await import("../src/sidebar/transcript/streaming-md.tsx");
+const { closeStreaming } = await import("../src/sidebar/transcript/stream-close.ts");
 const { toolToken } = await import("../src/util.ts");
 const { answerWithoutShown } = await import("../src/pointers/answer-tokens.ts");
 const { AnswerSet, answerItemFromString, finalizeAnswer, resolveOutputs } = await import("../src/pointers/answer-set.ts");
@@ -191,6 +192,19 @@ test("the streaming reply sets aside exactly what the settled one draws", () => 
     assert.equal(setAsideTokens(`on [0, 1) see ${TOKENS.link}`).md, "on [0, 1) see @@TOK0@@");
 });
 
+test("as a reply streams, a citation in a fence still open is text and stays so once the fence closes; one written after the closing line is drawn", () => {
+    for (const tok of Object.values(TOKENS)) for (const f of ["```", "~~~", "````"]) {
+        const open = `see:\n\n${f}\ncode\n${tok}\n`, whole = `${open}${f}\n\nand ${tok} here`, after = whole.lastIndexOf(tok) + tok.length;
+        for (let n = 1; n <= whole.length; n++) {
+            const { md } = setAsideTokens(closeStreaming(whole.slice(0, n)));
+            assert.equal((md.match(/@@TOK/g) ?? []).length, n >= after ? 1 : 0, JSON.stringify(whole.slice(0, n)));
+        }
+        prose(open);
+        assert.deepEqual(splitAnswer(whole).map((s) => s.kind), ["prose", "token", "prose"]);
+        assert.ok(splitAnswer(whole)[0].text.includes(tok), "the one in the block is still its text");
+    }
+});
+
 test("tokenIdsIn names the citations drawn, one by tool name included, and not the one mentioned beside them", () => {
     assert.deepEqual([...tokenIdsIn(`[a ![x](@tool:${A})](https://example.com/a) and ![y](@tool:${B})`)], [B]);
     assert.deepEqual([...tokenIdsIn("on [0, 1) see ![y](@tool:python_exec) and `![z](@tool:exec)`")], [], "a name nothing confirms is no citation");
@@ -215,6 +229,16 @@ test("an output cited by the name of a tool that ran counts as shown, and is han
     assert.equal(finalizeAnswer(set, "the total is ![x](@tool:exec)", renders), "", "not repeated under the reply");
     assert.notEqual(finalizeAnswer(set, "the total is ![x](@tool:look)", renders), "");
     assert.deepEqual(resolveOutputs("", "the total is ![x](@tool:exec)", renders).map((o) => o.id), [A]);
+});
+
+test("the name of a tool that ran only in another turn shows nothing of this one: no output is dropped or handed back for it", () => {
+    const earlier = { id: A, tool: "exec", result: "41" }, now = { id: B, tool: "look", result: "42" }, md = "the total is ![x](@tool:exec)";
+    const answer = (renders) => { const set = new AnswerSet(); set.add(answerItemFromString("@tool:exec:out")); set.add(answerItemFromString(`@tool:${B}:out`)); return finalizeAnswer(set, md, renders); };
+    assert.ok(answer([now]).includes("@tool:exec"), "exec did not run in this turn");
+    assert.ok(!answer([earlier, now]).includes("@tool:exec"), "the other side: it did");
+    for (const renders of [[now], [earlier, now]]) assert.ok(answer(renders).includes(B), "an output the reply does not cite is kept either way");
+    assert.deepEqual(resolveOutputs("", md, [now]), []);
+    assert.deepEqual(resolveOutputs("", md, [earlier, now]).map((o) => o.id), [A]);
 });
 
 // --- any mixture ---
