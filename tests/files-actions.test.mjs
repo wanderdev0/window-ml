@@ -536,6 +536,25 @@ test("a folder that does not exist, or is not under agent, moves nothing", async
     assert.deepEqual(sent(), []);
 });
 
+test("a move dialog closed while its folder is being looked up moves nothing", async () => {
+    await panel();
+    await item("agent/a.txt", "Move to…");
+    await until(() => $("#fdlg-mv-in"));
+    await type($("#fdlg-mv-in"), "agent/plots");
+    let release;
+    const real = store.listFiles.bind(store);
+    store.listFiles = async (...args) => { await new Promise((r) => { const go = release; release = () => { go?.(); r(); }; }); return real(...args); };
+    await click(button("Move"));
+    await until(() => release);
+    await click(button("Cancel"));
+    assert.equal($(".chat-dialog"), null);
+    store.listFiles = real;
+    release();
+    await flush(30);
+    assert.deepEqual(sent(), []);
+    assert.deepEqual(notes(), []);
+});
+
 test("a partly refused move keeps the moved rows moved and names the rest", async () => {
     await panel({ tree: [dir("agent", [file("a.txt"), file("b.txt"), dir("to", [file("b.txt")])])] });
     await select("agent/a.txt", "agent/b.txt");
