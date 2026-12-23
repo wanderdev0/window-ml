@@ -86,16 +86,15 @@ function useMenuClose(open: boolean, close: () => void, inside: { current: Eleme
     }, [open]);
 }
 
-/** Lift a menu that would run past the window's bottom edge. */
-function useKeptAbove(menu: { current: HTMLDivElement | null }, top: number | undefined): void {
+/** Keep a menu opened at `at` inside the window's right and bottom edges, by its own measured size (its width is the font's). */
+function useKeptInside(menu: { current: HTMLDivElement | null }, at: { top: number; left: number } | null): void {
     useLayoutEffect(() => {
         const el = menu.current;
-        if (el && top != null) el.style.top = `${Math.max(8, Math.min(top, window.innerHeight - el.offsetHeight - 8))}px`;
+        if (!el || !at) return;
+        el.style.top = `${Math.max(8, Math.min(at.top, window.innerHeight - el.offsetHeight - 8))}px`;
+        el.style.left = `${Math.max(8, Math.min(at.left, window.innerWidth - el.offsetWidth - 8))}px`;
     });
 }
-
-/** Where a row menu opens for a pointer at (x, y): there, kept inside the window's right edge. */
-const menuAt = (x: number, y: number) => ({ top: y, left: Math.max(8, Math.min(x, window.innerWidth - 198)) });
 
 /** A row's `⋮` listens for this to open its menu at a pointer: a right click on its row. */
 export const MENU_EVENT = "onfp-menu";
@@ -112,11 +111,9 @@ export const HIDE_EVENT = "onfp-hide";
 export function SelectionMenu({ at, count, onHide, onMove, onDelete, onClose }: { at: { x: number; y: number }; count: number; onHide?: () => void; onMove?: () => void; onDelete?: () => void; onClose: () => void }) {
     const menu = useRef<HTMLDivElement>(null);
     useMenuClose(true, onClose, [menu]);
-    const pos = menuAt(at.x, at.y);
-    useKeptAbove(menu, pos.top);
+    const pos = { top: at.y, left: at.x };
+    useKeptInside(menu, pos);
     const pick = (run: () => void) => () => { onClose(); run(); };
-    // Its line is longer than a row menu's, so the window's right edge is kept by its own drawn width.
-    useLayoutEffect(() => { const el = menu.current; if (el) el.style.left = `${Math.max(8, Math.min(at.x, window.innerWidth - el.offsetWidth - 8))}px`; });
     return (
         <div ref={menu} class="chat-menu fp-menu" role="menu" style={`top:${pos.top}px;left:${pos.left}px`}>
             {onHide ? <MenuItem icon={<IconEyeOff />} label={`Hide ${count} items from the model`} onPick={pick(onHide)} /> : null}
@@ -163,12 +160,12 @@ export function FileRowMenu({ store, sessionKey, entry, label, action, onRename,
     const btn = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
     useMenuClose(!!open, () => setOpen(null), [menu, btn], () => btn.current?.focus());
-    useKeptAbove(menu, open?.top);
+    useKeptInside(menu, open);
     const pick = (run?: () => void) => (run ? () => { setOpen(null); run(); } : undefined);
     return (
         <>
             <button ref={btn} data-action={action?.kind} {...{
-                [MENU_EVENT]: (e: CustomEvent<{ x: number; y: number }>) => setOpen(menuAt(e.detail.x, e.detail.y)),
+                [MENU_EVENT]: (e: CustomEvent<{ x: number; y: number }>) => setOpen({ top: e.detail.y, left: e.detail.x }),
                 [HIDE_EVENT]: () => { if (action?.kind === "hide") void runFileAction(store, sessionKey, entry, label, action); },
             }} class={`fp-more-btn hbtn${open ? " on" : ""}`} aria-label={`Options for ${truncate(label, 60)}`} aria-haspopup="menu" aria-expanded={!!open}
                 onClick={(e) => {

@@ -5135,13 +5135,28 @@ test("files panel actions: the selection bar's buttons move no row, at desktop a
         const { page, errors, at } = await actionPanel(viewport, "list", touch);
         const places = () => page.locator(".fp-body [data-sel]").evaluateAll((rs) => rs.map((r) => { const b = r.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; }));
         const before = await places();
+        // The menu is as wide as its font makes it: a wide one must stay in the window too. Measured once it has opened.
+        await page.addStyleTag({ content: ".fp-menu .chat-menu-label { letter-spacing: 3px; }" });
+        const inWindow = async (menu) => {
+            await menu.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+            const m = await menu.boundingBox();
+            expect(m.width, "the wide font made the menu wide").toBeGreaterThan(205);
+            expect(m.x).toBeGreaterThanOrEqual(0);
+            expect(m.x + m.width).toBeLessThanOrEqual(viewport.width);
+            expect(m.y + m.height).toBeLessThanOrEqual(viewport.height);
+        };
+        if (!touch) {
+            const r = await at("agent/a.txt").boundingBox();
+            await page.mouse.click(r.x + r.width - 4, r.y + r.height / 2, { button: "right" });
+            await expect(page.locator(".fp-menu").getByRole("menuitem", { name: "Delete…" })).toBeVisible();
+            await inWindow(page.locator(".fp-menu"));
+            await page.keyboard.press("Escape");
+        }
         if (touch) {
             await at("agent/a.txt").locator(".fp-more-btn").tap();
             const menu = page.locator(".fp-menu");
             await expect(menu.getByRole("menuitem", { name: "Delete…" })).toBeVisible();
-            const m = await menu.boundingBox();
-            expect(m.x + m.width).toBeLessThanOrEqual(viewport.width);
-            expect(m.y + m.height).toBeLessThanOrEqual(viewport.height);
+            await inWindow(menu);
             await page.keyboard.press("Escape");
             const cdp = await page.context().newCDPSession(page);
             const b = await at("agent/a.txt").locator(".fp-name").boundingBox();
