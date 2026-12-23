@@ -410,7 +410,7 @@ function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, co
         [...body.current?.querySelectorAll<HTMLElement>("[data-sel]") ?? []].find((r) => r.dataset.sel === was)?.focus({ preventScroll: true });
     }, [home]);
     const dropAt = (e: DragEvent): string | null => (e.target as Element).closest?.<HTMLElement>("[data-drop]")?.dataset.drop ?? null;
-    const dragProps_ = acts ? {
+    const dragOn = acts ? {
         onDragStart: (e: DragEvent) => {
             const key = (e.target as Element).closest?.<HTMLElement>("[data-sel]")?.dataset.sel;
             if (key == null) return;
@@ -433,7 +433,7 @@ function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, co
         el.scrollIntoView?.({ block: "nearest" });
         el.focus?.();
     });
-    return <div class="fp" aria-label="Files panel" role="region" onKeyDown={sel.onKeyDown} {...dragProps_}>
+    return <div class="fp" aria-label="Files panel" role="region" onKeyDown={sel.onKeyDown} {...dragOn}>
         <PanelHead><div class="fp-headctl">
             <div class="fp-nav" role="group" aria-label="History">
                 <button class="fp-navbtn hbtn" aria-label="Back" disabled={!nav?.canBack} {...cursorTipOn("Back")} onClick={nav?.onBack}><IconBack /></button>
