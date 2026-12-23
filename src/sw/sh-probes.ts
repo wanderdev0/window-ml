@@ -205,27 +205,67 @@ function* tokensOf(cmd: CommandSpec, under: string[] = []): Generator<{ under: s
     for (const [name, sub] of Object.entries(cmd.subcommands ?? {})) { yield { under, token: name }; yield* tokensOf(sub, [...under, name]); }
 }
 
-/** Where a token goes in a base call: which base, which of its spellings, and at which place after the subcommands, put in or in place of what is there. */
-type Place = { base: number; form: number; at: number; over: boolean };
+/** Where a token goes in a base call: which base, which of the ways its subcommands may stand there, which of the token's spellings, and at which place after them, put in or in place of what is there. */
+type Place = { base: number; head: number; form: number; at: number; over: boolean };
 
 /** How many places one token is tried at. Every token is still one probe: this bounds the search for a call the tree admits. */
 const PLACES_TRIED = 8;   // state: fixed
 
-/** Every place a token `under` this many subcommands, with this many spellings, may go in the base calls: the first and last places before the ones between. */
-function placesFor(bases: readonly Draft[], under: number, forms: number): Place[] {
-    const out: Place[] = [];
-    bases.forEach((d, base) => {
-        const rest = Math.max(0, d.host.argv.length - 1 - under);
-        const order = [...new Set([0, rest, rest - 1, ...Array.from({ length: rest }, (_, k) => k)])].filter((k) => k >= 0);
-        for (const at of order) for (let form = 0; form < forms; form++) { out.push({ base, form, at, over: false }); if (at < rest) out.push({ base, form, at, over: true }); }
-    });
+/** How many ways of writing one level's subcommands are kept for a base call beside the plain one, and how many words the search for them reads. */
+const HEADS_MAX = 2, HEAD_STEPS = 128;   // state: fixed
+
+/**
+ * The ways a base call lets these subcommands stand: right after the program, or after the options (and their values) a
+ * rule holds before them, as `git -C <dir> log`. Each is the call's words up to and with the last subcommand, read by
+ * describeCall as exactly that level. A word the tree leaves open may be the subcommand or an option of the level.
+ * @returns the ways the tree's own words allow, then the plain one
+ */
+function headsFor(tree: PolicyTree, d: Draft, under: readonly string[], m: ProgramManifest): string[][] {
+    const base = d.host.argv, plain = [base[0], ...under], out: string[][] = [];
+    if (!under.length) return [plain];
+    const facts = factsOf(d), held = admits(tree, facts);
+    /** Whether the tree still admits the base call with this word at `i`; anything goes past its end, or when it admits no base call. */
+    const fits = (i: number, word: string): boolean => i >= base.length || !held || admits(tree, { ...facts, argv: base.map((w, k) => (k === i ? word : w)) });
+    const levelOf = (words: readonly string[]): number => describeCall(words, m).subcommand.length;
+    let left = HEAD_STEPS;
+    const walk = (words: string[], cmd: CommandSpec, level: number): void => {
+        if (left-- <= 0 || out.length >= HEADS_MAX) return;
+        if (level === under.length) { out.push(words); return; }
+        const i = words.length, sub = under[level], here = [...words, sub];
+        if (fits(i, sub) && levelOf(here) === level + 1) walk(here, cmd.subcommands![sub], level + 1);
+        if (i >= base.length) return;
+        const own = [...words, base[i]];
+        if (levelOf(own) === level) walk(own, cmd, level);
+        // An open word may be an option of this level, a plain one or one with its value.
+        const flags = Object.entries(cmd.flags ?? {});
+        for (const valued of [false, true]) {
+            const name = flags.find(([f, spec]) => !!spec.value === valued && fits(i, f))?.[0];
+            if (name === undefined || name === base[i]) continue;
+            const value = i + 1 < base.length ? base[i + 1] : randomLabel();
+            const next = valued ? [...words, name, value] : [...words, name];
+            if (levelOf(next) === level) walk(next, cmd, level);
+        }
+    };
+    walk([base[0]], m.command, 0);
+    if (!out.some((h) => h.length === plain.length && h.every((w, i) => w === plain[i]))) out.push(plain);
     return out;
 }
 
-/** A base call's argv under these subcommands, with `form` at a place. */
-function placed(argv: readonly string[], under: readonly string[], form: readonly string[], { at, over }: Place): string[] {
-    const rest = argv.slice(1 + under.length);
-    return [argv[0], ...under, ...rest.slice(0, at), ...form, ...rest.slice(at + (over ? form.length : 0))];
+/** Every place a token with this many spellings may go in the base calls, after each way its subcommands stand there (`heads`, by base): the first and last places before the ones between. */
+function placesFor(bases: readonly Draft[], heads: readonly string[][][], forms: number): Place[] {
+    const out: Place[] = [];
+    bases.forEach((d, base) => heads[base].forEach((h, head) => {
+        const rest = Math.max(0, d.host.argv.length - h.length);
+        const order = [...new Set([0, rest, rest - 1, ...Array.from({ length: rest }, (_, k) => k)])].filter((k) => k >= 0);
+        for (const at of order) for (let form = 0; form < forms; form++) { out.push({ base, head, form, at, over: false }); if (at < rest) out.push({ base, head, form, at, over: true }); }
+    }));
+    return out;
+}
+
+/** A base call's argv with its subcommands as `head` writes them, and `form` at a place after them. */
+function placed(argv: readonly string[], head: readonly string[], form: readonly string[], { at, over }: Place): string[] {
+    const rest = argv.slice(head.length);
+    return [...head, ...rest.slice(0, at), ...form, ...rest.slice(at + (over ? form.length : 0))];
 }
 
 /** The facts of `argv` made as a base call was, its path arguments (as the manifest reads them) resolved below the root. */
@@ -249,25 +289,35 @@ const pastItsLevel = (argv: readonly string[], i: number, under: readonly string
  * One probe for each flag, primary and subcommand of a manifest: the first call the tree admits of the few it is tried
  * in, or the plainest when it admits none of them. A call that carries the flag past its own level is not taken: the
  * deeper level's flags have probes of their own. A tree fixes the shape of a call more often than the flag in it, so
- * the place that worked last is tried first, and each token starts its search where the one before it stopped.
+ * the place that worked last is tried first, then the places where the base call already has the token, and each token
+ * starts the rest of its search where the one before it stopped.
  */
 function* tokenProbes(tree: PolicyTree, bases: readonly Draft[], m: ProgramManifest): Generator<ShProbe> {
-    const known = new Map<string, { places: Place[]; good?: Place; next: number }>();
+    const found = new Map<string, { good?: Place; next: number }>();
+    const headsOf = new Map<string, string[][][]>();
     for (const t of tokensOf(m.command)) {
         const flag = t.spec ? { program: m.program, under: t.under, flag: t.token, spec: t.spec } : undefined;
         const formsOf = bases.map((d) => (t.spec ? flagForms(t.token, t.spec, !!t.primary, rootOf(d)) : [[t.token]]));
+        const level = t.under.join(" ");
+        const heads = headsOf.get(level) ?? bases.map((d) => headsFor(tree, d, t.under, m));
+        headsOf.set(level, heads);
+        const places = placesFor(bases, heads, formsOf[0].length);
         const key = `${t.under.length}:${formsOf[0].length}`;
-        const s = known.get(key) ?? { places: placesFor(bases, t.under.length, formsOf[0].length), next: 0 };
-        known.set(key, s);
-        const tries: Place[] = [...(s.good ? [s.good] : []), s.places[0]];
-        for (let i = 0; tries.length < PLACES_TRIED && i < s.places.length; i++) tries.push(s.places[(s.next + i) % s.places.length]);
-        s.next = (s.next + PLACES_TRIED - 2) % s.places.length;
+        const s = found.get(key) ?? { next: 0 };
+        found.set(key, s);
+        // A sibling level's good place is a place here only where this level stands as many ways.
+        const tries: Place[] = [...(s.good && heads[s.good.base][s.good.head] ? [s.good] : []), places[0],
+            ...places.filter((p) => p.over && bases[p.base].host.argv[heads[p.base][p.head].length + p.at] === formsOf[p.base][p.form][0])];
+        const most = Math.max(PLACES_TRIED, tries.length + 1);
+        for (let i = 0; tries.length < most && i < places.length; i++) tries.push(places[(s.next + i) % places.length]);
+        s.next += PLACES_TRIED - 2;
         let plain: TreeFacts | undefined, hit: TreeFacts | undefined;
         for (const p of tries) {
-            const argv = placed(bases[p.base].host.argv, t.under, formsOf[p.base][p.form], p);
+            const head = heads[p.base][p.head];
+            const argv = placed(bases[p.base].host.argv, head, formsOf[p.base][p.form], p);
             const facts = callFacts(bases[p.base], argv, m);
-            if (p === s.places[0]) plain = facts;
-            if (!admits(tree, facts) || (flag && pastItsLevel(argv, 1 + t.under.length + p.at, t.under, m))) continue;
+            if (p === places[0]) plain = facts;
+            if (!admits(tree, facts) || (flag && pastItsLevel(argv, head.length + p.at, t.under, m))) continue;
             hit = facts; s.good = p; break;
         }
         yield { kind: "flag", facts: hit ?? plain!, ...(flag ? { flag } : {}) };
