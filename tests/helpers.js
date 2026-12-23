@@ -859,6 +859,9 @@ function loadPageWorld({ onRuntimeMessage, onStream, config, caps, dialectInside
             });
         }
     };
+    // A tab's top document, as a browser sets it; a test of a subframe replaces `top` in `beforeInjected`.
+    win.top = win;
+    win.self = win;
 
     const context = {
         console: mkConsole(),
