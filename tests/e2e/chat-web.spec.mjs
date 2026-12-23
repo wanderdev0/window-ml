@@ -6835,7 +6835,7 @@ for (const { name, viewport, touch } of FILE_LINK_WIDTHS) {
         expect(errors).toEqual([]);
     });
 
-    test(`file link, ${name}: a label too long for the line wraps from its start edge and widens nothing`, async () => {
+    test(`file link, ${name}: a label too long for the line goes on from the start edge and widens nothing`, async () => {
         const { page, errors } = await openPointers();
         const reply = await emitFileReply(page, `Saved [out](/files/agent/out.json), and here is [${LONG_LABEL}](/files/agent/data.csv) too.`);
         const link = reply.locator("span.md-file").nth(1);
@@ -6847,10 +6847,10 @@ for (const { name, viewport, touch } of FILE_LINK_WIDTHS) {
             const text = document.createRange();
             text.selectNodeContents(el);
             const rects = [...text.getClientRects()];   // one box per drawn line of the label
-            return { lefts: [...new Set(rects.map((r) => Math.round(r.left)))], lines: rects.length, right: Math.max(...rects.map((r) => r.right)), width: document.documentElement.clientWidth, spills };
+            return { lefts: [...new Set(rects.slice(1).map((r) => Math.round(r.left)))], edge: Math.round(el.parentElement.getBoundingClientRect().left), lines: rects.length, right: Math.max(...rects.map((r) => r.right)), width: document.documentElement.clientWidth, spills };
         });
         expect(drawn.lines, "the label wraps: one box per line").toBeGreaterThan(1);
-        expect(drawn.lefts, "every line starts at the same edge: none is centred").toHaveLength(1);
+        expect(drawn.lefts, "every line after the first starts at the paragraph's own edge").toEqual([drawn.edge]);
         expect(drawn.right).toBeLessThanOrEqual(drawn.width);
         expect(drawn.spills).toEqual([]);
         await page.close();
