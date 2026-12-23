@@ -951,6 +951,30 @@
             "network"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "resource": {
+              "type": "string"
+            },
+            "family": {
+              "type": "string"
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "read",
+                "write"
+              ]
+            }
+          },
+          "required": [
+            "resource",
+            "family",
+            "op"
+          ],
+          "additionalProperties": false
         }
       ]
     }
