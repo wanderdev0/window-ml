@@ -5,7 +5,7 @@
       "Bash(node scripts/pr-intake.mjs *)",
       "Bash(node scripts/check-doc-links.mjs)",
       "Bash(node scripts/check-doc-links.mjs *)",
-      "Bash(npx tsc --noEmit *)",
+      "Bash(npx tsc --noEmit)",
       "Bash(node scripts/index.mjs *)",
       "Bash(node scripts/test-cover.mjs *)",
       "Bash(node scripts/test-index.mjs *)",
