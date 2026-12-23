@@ -210,6 +210,15 @@ test("every monospaced declaration names the whole code font stack, through --mo
 
 // The code font's metrics differ from the UI face's, so a row that CENTRES its items draws a mono word higher than the
 // words beside it. Each item's baseline is read off an empty inline-block put before its first text.
+test("a standalone page gives its <code> the code font itself", () => {
+    const pages = readdirSync(path.join(ROOT, "src"), { recursive: true }).filter((f) => f.endsWith(".html"))
+        .map((f) => [f, readFileSync(path.join(ROOT, "src", f), "utf8")])
+        .filter(([, html]) => /<code[ >]/.test(html) && !html.includes('rel="stylesheet"'));
+    assert.ok(pages.length > 1, "no page has a <code>, so it checks nothing");
+    const bare = pages.filter(([, html]) => !/^\s*code \{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace;/m.test(html)).map(([f]) => f);
+    assert.deepStrictEqual(bare, []);
+});
+
 test("a turn chip's name and a diff header's cited chip share a baseline with the words beside them", { skip: !HAVE_BROWSER && "no Playwright Chromium here (the gallery CI job runs it)" }, () => {
     const expr = "[...document.querySelectorAll('.gl-frame :is(.tchip, .r-diff-head)')].map((row) => [...row.querySelectorAll('.tchip-name, .tchip-as, .r-diff-lbl, .r-diff-ref code, .r-diff-stat')].map((el) => {"
         + " const probe = document.createElement('wml-probe'); probe.style.cssText = 'display:inline-block;width:0;height:0';"
