@@ -592,3 +592,53 @@ test("another session's panel carries no steps over", async () => {
     await flush(60);
     assert.equal(position(), null, "nothing of the first session's list");
 });
+
+test("a held arrow key is consumed and takes no step", async () => {
+    await setup(STEPS());
+    await openStepping("m.txt");
+    const e = await key("ArrowRight", { repeat: true });
+    await flush(20);
+    assert.equal(e.defaultPrevented, true, "still the overlay's key");
+    assert.equal(shownName(), "m.txt");
+    assert.deepEqual(read(), ["m.txt"]);
+});
+
+test("focus in something in the body that scrolls sideways keeps the arrows; elsewhere in the body they step", async () => {
+    await setup(STEPS());
+    await openStepping("m.txt");
+    const body = () => dialog().querySelector(".chat-overlay-body");
+    const inner = () => body().querySelector(".cline");
+    const box = body().querySelector("pre");
+    const size = (el, scroll, client) => Object.defineProperties(el, { scrollWidth: { configurable: true, value: scroll }, clientWidth: { configurable: true, value: client } });
+    box.style.overflowX = "auto";
+    size(box, 900, 300);
+    for (const target of [box, inner()]) {
+        const e = await key("ArrowRight", {}, target);
+        await flush(20);
+        assert.equal(e.defaultPrevented, false);
+        assert.equal(shownName(), "m.txt");
+    }
+    size(box, 300, 300);   // it fits: nothing to scroll
+    await key("ArrowRight", {}, inner());
+    await at("2 of 3", "z.csv");
+});
+
+test("a folder with pages not read says so after the total, stops at the last listed file and reads no page", async () => {
+    await setup([]);
+    host.filesPageSize = 2;
+    host.setFiles(KEY, ["a.txt", "b.txt", "c.txt"].map((n) => file(n, { preview: { text: n } })));
+    store.filesChanged(KEY);
+    await until(() => rowOf("b.txt"));
+    await openStepping("a.txt");
+    await at("1 of 2+", "a.txt");
+    await click(nextBtn());
+    await at("2 of 2+", "b.txt");
+    assert.equal(nextBtn().disabled, true);
+    await key("ArrowRight");
+    await flush(20);
+    assert.equal(shownName(), "b.txt");
+    const pages = () => host.commands.filter((c) => c.type === "files.list" && c.cursor);
+    assert.equal(pages().length, 0, "the folder is not paged for the person");
+    await click(root.querySelector(".fp-more"));
+    await at("2 of 3", "b.txt");
+});

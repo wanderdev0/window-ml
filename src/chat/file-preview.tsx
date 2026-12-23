@@ -22,8 +22,9 @@ export const filePreviewOpen = signal<OpenPreview | null>(null);   // state: ui 
 /** One file the overlay can step to: its shown path and the name its row shows. */
 export interface PreviewStep { path: string; name: string }
 
-/** The previewable files of the open file's folder, in the order the panel draws them; the panel supplies it. */
-export const previewSteps = signal<{ key: SessionKey; items: readonly PreviewStep[] } | null>(null);   // state: ui (paths and names the overlay steps through; dropped on close, never file bytes)
+/** The previewable files of the open file's folder, in the order the panel draws them; the panel supplies it. `more`: the
+ *  folder's listing has pages not read, so there may be further files. */
+export const previewSteps = signal<{ key: SessionKey; items: readonly PreviewStep[]; more?: boolean } | null>(null);   // state: ui (paths and names the overlay steps through; dropped on close, never file bytes)
 
 /** Where `path` sits in `items` and what is on either side, or null when there is nothing to step: not listed, or alone. */
 export function stepAround(items: readonly PreviewStep[], path: string): { at: number; total: number; prev?: PreviewStep; next?: PreviewStep } | null {
@@ -33,9 +34,11 @@ export function stepAround(items: readonly PreviewStep[], path: string): { at: n
 }
 
 /** The steps the open overlay offers now: none when closed, when its file is gone, or when the list is another session's. */
-function openSteps(): ReturnType<typeof stepAround> {
+function openSteps(): (NonNullable<ReturnType<typeof stepAround>> & { more?: boolean }) | null {
     const open = filePreviewOpen.value, steps = previewSteps.value;
-    return open && !open.gone && steps?.key === open.key ? stepAround(steps.items, open.path) : null;
+    if (!open || open.gone || steps?.key !== open.key) return null;
+    const around = stepAround(steps.items, open.path);
+    return around && { ...around, more: steps.more };
 }
 
 /** The fixed sentence for a file the next listing no longer offers. */
@@ -82,6 +85,15 @@ const IconCode = () => (
 
 /** Where Left and Right already mean something: the arrows are left alone there. */
 const OWN_ARROWS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="radiogroup"]';
+
+/** Whether `el`, inside the overlay's body, is in something that scrolls sideways: Left and Right are its to scroll with. */
+function scrollsSideways(el: Element | null): boolean {
+    const body = el?.closest?.(".chat-overlay-body");
+    for (let e = body ? el : null; e; e = e === body ? null : e.parentElement) {
+        if (e.scrollWidth > e.clientWidth && /auto|scroll/.test(getComputedStyle(e).overflowX)) return true;
+    }
+    return false;
+}
 
 /** The text as numbered lines in monospace, the markup the panel's code blocks use; plain text only, never highlighted or parsed. */
 function NumberedLines({ text }: { text: string }) {
@@ -139,11 +151,13 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
             if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
             if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
             const around = openSteps();
-            if (!around || (e.target as Element | null)?.closest?.(OWN_ARROWS)) return;
+            const target = e.target as Element | null;
+            if (!around || target?.closest?.(OWN_ARROWS) || scrollsSideways(target)) return;
             e.preventDefault();
             e.stopPropagation();
             const to = e.key === "ArrowLeft" ? around.prev : around.next;
-            if (to) openFilePreview(filePreviewOpen.value!.key, to.path, to.name);
+            // a held key is consumed but takes no step, so it asks for no file it only flashes past
+            if (to && !e.repeat) openFilePreview(filePreviewOpen.value!.key, to.path, to.name);
         };
         const behind = (e: Event) => !!(e.target as Element | null)?.closest?.(".fp");
         const down = (e: KeyboardEvent) => { if (behind(e)) onKey(e); };
@@ -165,7 +179,7 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
             steps={around ? (
                 <div class="chat-preview-steps">
                     <button class="hbtn" aria-label="Previous file" disabled={!around.prev} {...cursorTipOn("Previous file (←)")} onClick={() => stepTo(around.prev)}><IconBack /></button>
-                    <span class="chat-preview-pos" style={{ minWidth: `${String(around.total).length * 2 + 4}ch` }}>{`${around.at + 1} of ${around.total}`}</span>
+                    <span class="chat-preview-pos" style={{ minWidth: `${String(around.total).length * 2 + (around.more ? 5 : 4)}ch` }}>{`${around.at + 1} of ${around.total}${around.more ? "+" : ""}`}</span>
                     <button class="hbtn" aria-label="Next file" disabled={!around.next} {...cursorTipOn("Next file (→)")} onClick={() => stepTo(around.next)}><IconForward /></button>
                 </div>
             ) : null}

@@ -142,8 +142,9 @@ export class FilesTree {
      * drawn order. null when no listing of that folder can say, undefined while it is being listed.
      *
      * @param view `cwd`, the folder the list or grid shows (absent: the tree draws), and the list's `sort`
+     * @returns the files, and `more` when the folder has pages not read
      */
-    stepsFor(path: string, view: { cwd?: string; sort?: ListSort }): PreviewStep[] | null | undefined {
+    stepsFor(path: string, view: { cwd?: string; sort?: ListSort }): { items: PreviewStep[]; more: boolean } | null | undefined {
         const dirs = this.dirs.value;
         const tree = view.cwd === undefined;
         const parent = path.slice(0, Math.max(0, path.lastIndexOf("/")));
@@ -158,9 +159,10 @@ export class FilesTree {
         const names = new Map<string, number>();
         for (const e of d.entries) names.set(e.name, (names.get(e.name) ?? 0) + 1);
         const rows = d.entries.map((e, i) => ({ i, e, ...rowOf(d, e, tree && dirs.has(join(dir, e.name)), false) }));
-        return (view.sort ? sortItems(rows, view.sort.key, view.sort.dir) : rows)
+        const items = (view.sort ? sortItems(rows, view.sort.key, view.sort.dir) : rows)
             .filter((r) => canPreview(r.entry, r.handle == null && names.get(r.e.name)! > 1))
             .map((r) => ({ path: r.handle != null ? join(join(dir, r.e.name), r.entry.name) : join(dir, r.e.name), name: rowLabel(r.entry) }));
+        return { items, more: !!d.next };
     }
 
     private set(path: string, state: DirState | null): void {
@@ -589,8 +591,8 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
         const supply = () => {
             const cur = filePreviewOpen.value;
             if (!cur || cur.key !== sessionKey || !previewOn()) return;
-            const items = tree.stepsFor(cur.path, { cwd: mode === "tree" ? undefined : cwd, sort: mode === "list" ? listSort : undefined });
-            if (items !== undefined) previewSteps.value = { key: sessionKey, items: items ?? [] };
+            const steps = tree.stepsFor(cur.path, { cwd: mode === "tree" ? undefined : cwd, sort: mode === "list" ? listSort : undefined });
+            if (steps !== undefined) previewSteps.value = { key: sessionKey, items: steps?.items ?? [], more: steps?.more };
         };
         const offs = [tree.dirs.subscribe(supply), filePreviewOpen.subscribe(supply)];
         return () => offs.forEach((off) => off());
