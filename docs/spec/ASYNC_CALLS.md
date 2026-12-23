@@ -1221,9 +1221,15 @@ the coordinator first:
    - An `ml.sh` task is NOT a child: it is a process with a row of its own and belongs to the RUN, as today, so a cell can
      start a build and return, and cancelling the cell leaves the build running.
    - The same parent and child rule holds for an `exec` script in JavaScript: cancelling the script ends what it left
-     pending, `ml.sh` excepted. Open, for the plan: JavaScript has no list of a script's pending promises and no way to
-     cancel one, so the plan says what a cancel can stop there (the script's later `ml.*` calls are refused today once
-     its cancel began) and how the row knows its last child ended.
+     pending, `ml.sh` excepted. How far a cancel reaches depends on the engine:
+     - With no page (QuickJS, `docs/spec/JS_SANDBOX.md`): everything. Each cell has a runtime of its own, so disposing it
+       ends the script and every promise. The last child has ended when the runtime's job queue is empty and no wire call
+       of the cell is open. To build: the runtime is kept while children are pending, not disposed when the script
+       returns. This one is built first.
+     - On a page (the browser's engine): in part. Running code is interrupted and the script's later `ml.*` calls are
+       refused; a promise or timer that only touches the page may go on until the page changes, since JavaScript has no
+       list of a script's pending promises. Open, for the plan: whether timers and a `fetch` of our own in the isolated
+       world bring most of those under the cancel (not tested), and how the row knows its last child ended.
    - Tasks only: a bare `call_later` or `call_soon` callback the cell left is cut at its end, as today.
    - The cell's result says that work is still running, and how to stop it. The text comes with the plan.
    - The plan settles how the row ends: its cap, a Stop from the task list, and what a kill takes with it.
