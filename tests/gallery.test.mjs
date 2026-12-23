@@ -3,7 +3,7 @@
 // placeholder values; and the page's URL state (src/gallery/gallery-url.ts). docs/spec/COMPONENT_GALLERY.md.
 import { test } from "node:test";
 import assert from "node:assert";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -189,6 +189,23 @@ test("no text in a component is left in the browser's own monospace", { skip: !H
         for (const [where, family] of found) if (/^(ui-monospace, )?monospace$/.test(family)) bare.push(`${ids[i]}: ${where}`);
     });
     assert.deepStrictEqual([...new Set(bare)], []);
+});
+
+// The same two faults read off the source, for the rules no gallery component draws: a short stack in a standalone
+// page's own stylesheet, and a rule in the panel or chat sheets that spells the stack out instead of naming --mono.
+test("every monospaced declaration names the whole code font stack, through --mono where sidebar.css is loaded", () => {
+    const whole = "ui-monospace, SFMono-Regular, Menlo, monospace";
+    const bad = [];
+    for (const rel of readdirSync(path.join(ROOT, "src"), { recursive: true })) {
+        const file = rel.split(path.sep).join("/");
+        if (!/\.(css|html|tsx?)$/.test(file) || /^gallery\/|\.gen\.ts$/.test(file)) continue;
+        const themed = file === "sidebar/sidebar.css" || file === "chat/chat.css" || file === "sidebar/cm-editor.ts";
+        readFileSync(path.join(ROOT, "src", file), "utf8").split("\n").forEach((line, i) => {
+            let rest = line.replaceAll(`--mono: ${whole};`, ""); if (!themed) rest = rest.replaceAll(whole, "");
+            if (/ui-monospace,|(font|font-family|fontFamily)\s*:[^;{}]*\bmonospace\b/.test(rest)) bad.push(`${file}:${i + 1}`);
+        });
+    }
+    assert.deepStrictEqual(bad, []);
 });
 
 test("shot fails when a custom entry draws something other than its props ask for (the stage's ready contract)", { skip: !HAVE_BROWSER && "no Playwright Chromium here (the gallery CI job runs it)" }, () => {
