@@ -96,11 +96,13 @@ const INDEX_BASE = {
     "src/base.ts": SRC_BASE,
     "src/sidebar/sidebar.css": "/* base */\n.base { color: red; }\n",
 };
+const CSS_BASE = "/* base */\n.base { color: red; }\n";
 const JSDOC_STRANDED = `/** Stranded block. */
 /** Documented. */
 export const value = 1;
 `;
 const STATE_STORE = (name) => `// conflict.ts — added while resolving the merge.\nconst ${name} = new Map();\n`;
+const STATE_MOVED_ON_OTHER_SIDE = `// from-main.ts — main added this store.\nconst movedStore = new Map();\n`;
 
 // Each row: the script, the modules it imports, what main brings in (must pass), what the branch already had
 // before the merge (must pass), what the conflict edit adds (must fail), and the output that proves each outcome.
@@ -125,6 +127,17 @@ const CASES = [
         failOut: /function\tconflictUndoc\t.*NO DOCSTRING/,
     },
     {
+        script: "index.mjs",
+        label: "index.mjs (css)",
+        copy: ["index.mjs"],
+        base: INDEX_BASE,
+        main: { "src/sidebar/sidebar.css": `${CSS_BASE}.from-main { color: blue; }\n` },
+        branch: { "src/sidebar/sidebar.css": `${CSS_BASE}.from-branch { color: green; }\n` },
+        resolved: { "src/sidebar/sidebar.css": `${CSS_BASE}.conflict { color: purple; }\n` },
+        passOut: /index: everything added since .* is documented\./,
+        failOut: /css\t\.conflict\t— NO COMMENT/,
+    },
+    {
         script: "check-jsdoc.mjs",
         copy: ["check-jsdoc.mjs"],
         base: { "src/base.ts": SRC_BASE },
@@ -145,6 +158,18 @@ const CASES = [
         failOut: /src\/conflict\.ts:2\tconflictStore\tneither declared nor marked/,
     },
     {
+        // The store already exists on main and the resolution moves it into a new file: its name is in `before`
+        // only through the other parent, so dropping that parent would count the move as a new store.
+        script: "check-state.mjs",
+        label: "check-state.mjs (moved from the other parent)",
+        copy: ["check-state.mjs", "js-scan.mjs"],
+        base: { "src/base.ts": SRC_BASE },
+        main: { "src/from-main.ts": STATE_MOVED_ON_OTHER_SIDE },
+        resolved: { "src/conflict.ts": STATE_MOVED_ON_OTHER_SIDE },
+        passOut: /check-state: every store this change adds says where its state belongs\./,
+        failOut: /src\/conflict\.ts:2\tmovedStore\tneither declared nor marked/,
+    },
+    {
         script: "check-doc-links.mjs",
         copy: ["check-doc-links.mjs"],
         base: { "README.md": "# Base\n\nNothing named here is a path.\n" },
@@ -159,9 +184,10 @@ const CASES = [
 // --- what the ratchets count as new during a merge (one row per script) ---
 
 for (const c of CASES) {
+    const label = c.label ?? c.script;
     const args = (fx) => ["--new", fx.head, "--also", fx.mergeHead, "--staged"];
 
-    test(`${c.script}: a merge bringing in main's offending item passes`, () => {
+    test(`${label}: a merge bringing in main's offending item passes`, () => {
         const fx = mergeFixture({ base: c.base, main: c.main, copy: c.copy });
         try {
             const r = fx.run(c.script, ...args(fx));
@@ -171,7 +197,7 @@ for (const c of CASES) {
         } finally { fx.stop(); }
     });
 
-    test(`${c.script}: the branch's own offending item already on HEAD is not new in the merge commit`, () => {
+    test(`${label}: the branch's own offending item already on HEAD is not new in the merge commit`, () => {
         const fx = mergeFixture({ base: c.base, branch: c.branch, copy: c.copy });
         try {
             const r = fx.run(c.script, ...args(fx));
@@ -181,7 +207,7 @@ for (const c of CASES) {
         } finally { fx.stop(); }
     });
 
-    test(`${c.script}: a conflict edit that itself adds the offending item still fails`, () => {
+    test(`${label}: a conflict edit that itself adds the offending item still fails`, () => {
         const fx = mergeFixture({ base: c.base, resolved: c.resolved, copy: c.copy });
         try {
             const r = fx.run(c.script, ...args(fx));
