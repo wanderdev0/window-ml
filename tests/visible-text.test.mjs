@@ -157,10 +157,10 @@ test("a collapsed object's preview shows the class in the keys it names", () => 
     });
 });
 
-test("a tree that is not a call's arguments keeps its text as it was", () => {
+test("a tree marks the class with no prop asking for it", () => {
     drawn(h(JsonNode, { v: { k: "a\u200bb" }, defaultOpen: true }), (root) => {
-        assert.ok(root.textContent.includes("a\u200bb"));
-        assert.equal(root.querySelector(".ctl-mark"), null);
+        assert.deepEqual([...root.querySelectorAll(".ctl-mark")].map((m) => m.textContent), ["\\u200b"]);
+        assert.ok(!root.textContent.includes("\u200b"));
     });
 });
 

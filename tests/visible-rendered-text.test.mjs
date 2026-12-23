@@ -108,6 +108,7 @@ test("the same glyph written by the model is marked", () => {
 test("the exemption is the zero-width span's one character: typed as text it is marked, and any more in it is marked", () => {
     assert.deepEqual(md(`<span class="vlist-s">\u200b</span>`).marks, ["⟨U+200B⟩"], "typed markup is text");
     assert.deepEqual(parsed(V.visibleHtml(`<span class="vlist-s">\u200b\u202e</span>`)).marks, ["⟨U+200B⟩", "⟨U+202E⟩"]);
+    assert.deepEqual(parsed(V.visibleHtml(`<span class="mrel">\u202e</span>`)).marks, ["⟨U+202E⟩"], "a relation's span exempts only a private-use glyph");
     assert.deepEqual(parsed(V.visibleHtml(`<span class="x">\u200b</span>`)).marks, ["⟨U+200B⟩"]);
 });
 

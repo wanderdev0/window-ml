@@ -1,4 +1,4 @@
-// page-card-tree.test.mjs — the page tool's ask card offers its arguments as a collapsible JSON tree (src/sidebar/transcript/page-ask-card.tsx, json-tree.tsx): behind a toggle only a click opens, offered only for a value whose exact text it re-draws, and INERT, so nothing a page wrote becomes a control in it. The panel's own value tree (ValueOut) keeps its behaviour.
+// page-card-tree.test.mjs — the page tool's ask card offers its arguments as a collapsible JSON tree (src/sidebar/transcript/page-ask-card.tsx, json-tree.tsx): behind a toggle only a click opens, offered only for a value whose exact text it re-draws, and INERT, so nothing a page wrote becomes a control in it. The panel's own value tree (ValueOut) stays the ordinary one: a hover card, no hidden count.
 import { test, before, after } from "node:test";
 import assert from "node:assert";
 import { JSDOM } from "jsdom";
@@ -203,7 +203,7 @@ test("the tree sits in the frame the text view's code block has", async () => {
     });
 });
 
-// --- the panel's own value tree is unchanged ---
+// --- the panel's own value tree is not inert ---
 
 test("the hidden count reads 1 entry, and n entries past one", () => {
     assert.equal(S.entriesHidden(1), "1 entry hidden");
@@ -211,7 +211,7 @@ test("the hidden count reads 1 entry, and n entries past one", () => {
     assert.equal(S.entriesHidden(40), "40 entries hidden");
 });
 
-test("ValueOut's tree keeps its behaviour: a hover card for a string with escapes, raw characters, no hidden count", async () => {
+test("ValueOut's tree is not inert: a hover card for a string with escapes, its characters marked, no hidden count", async () => {
     const host = doc.createElement("div");
     doc.body.appendChild(host);
     const text = JSON.stringify({ a: "window-ml:settings/x https://e.example/x @tool:t", b: "x\u202ey\nz", c: { d: 1, e: 2 } });
@@ -220,7 +220,8 @@ test("ValueOut's tree keeps its behaviour: a hover card for a string with escape
     assert.equal(host.querySelectorAll("a,[href]").length, 0, "an address is no link there either");
     const esc = host.querySelectorAll(".hc");
     assert.equal(esc.length, 1, "only the string with an escape in it carries a hover card");
-    assert.ok(esc[0].textContent.includes("\u202e"), "the character is drawn raw, as it was");
+    assert.ok(esc[0].querySelector(".ctl-mark"), "the character is drawn as a marker");
+    assert.ok(!host.textContent.includes("\u202e"), "and raw nowhere");
     assert.equal(host.querySelectorAll(".jt-hidden").length, 0, "no hidden count");
     assert.ok(node.textContent.includes("{ d, e }"), "the closed node keeps its preview");
     render(null, host);
