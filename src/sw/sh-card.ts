@@ -6,7 +6,7 @@ import { evalPolicy, type PolicyEffect } from "../readonly-exec";
 import type { PolicyTree } from "../readonly-exec/policy-lift";
 import { renderSentence } from "../readonly-exec/policy-tree";
 import { cutText } from "../python/pkg-card";
-import { SETTING_TEXT } from "../setting-text";
+import { PROPOSED_SH_REACH, SETTING_TEXT } from "../setting-text";
 import type { Admitted, BreadthWarning, ShBreadth } from "../shell/sh-breadth";
 import { candidateManifests } from "../shell/sh-call";
 import type { PolicyProposal } from "./policy-proposal";
@@ -22,6 +22,8 @@ export const SH_CARD = {
         ask: "Proposed by the model for this run: ask before an ml.sh call this rule matches.",
         deny: "Proposed by the model for this run: refuse an ml.sh call without asking when this rule matches it.",
     } satisfies Record<PolicyEffect, string>,
+    /** Under an allow's first line, when a program it admits has a manifest: how far the allow reaches. */
+    describedOnly: PROPOSED_SH_REACH,
     program: "Program", subcommand: "Subcommand", argument: "Argument", count: "Arguments", paths: "Paths", cwd: "Working folder",
     repo: "Repositories whose config can run a program", runs: "Runs",
     anySubcommand: "any subcommand", anything: "anything", none: "none", notKnown: "not known", startsWith: "starts with", orMore: "or more",
@@ -132,6 +134,10 @@ function matches(p: Pick<PolicyProposal, "source" | "effect">, r: ShCallRecord):
     return `Matches ${n} of the ${r.dropped ? "last " : ""}${m} sh calls this run made since the extension last restarted.`;
 }
 
+/** Whether some program the rule admits may have a manifest: false only when every one is named and nobody annotated it. */
+const maybeAnnotated = (b: Breadth): boolean =>
+    b.program.other || b.program.prefixes.length > 0 || b.program.values.some((v) => candidateManifests(v).length > 0);
+
 /** Whether any part of the rule reads the program's resolved path. */
 function namesProgramPath(t: PolicyTree): boolean {
     if (t.op === "all" || t.op === "any") return t.of.some(namesProgramPath);
@@ -154,7 +160,7 @@ export function shCardNote(p: PolicyProposal, record: ShCallRecord): string {
     // The card has no line for `program.path`, so a sentence that names one is never cut: a cut could take the path away.
     const sentence = renderSentence(tree, "sh");
     return [
-        SH_CARD.does[p.effect], ...lines, matches(p, record),
+        SH_CARD.does[p.effect], ...(p.effect === "allow" && maybeAnnotated(breadth) ? [SH_CARD.describedOnly] : []), ...lines, matches(p, record),
         ...(also.length ? [SH_CARD.also[p.effect], ...also] : []),
         `${SH_CARD.label}: ${plain(p.label)}`,
         plain(sentence, namesProgramPath(tree) ? Infinity : SENTENCE_MAX),

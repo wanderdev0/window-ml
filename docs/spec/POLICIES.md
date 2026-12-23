@@ -561,9 +561,11 @@ is refused. The proof is asked for every way of satisfying the rule, and one of 
 - LEVEL. The first words the way lists lead to a subcommand that the flag's own is not at or below, and none of them is
   the flag.
 
-Whether a word can exist is decided and not sampled. A rule only compares a word with constants and prefixes, so the words
-tried are complete: each constant, each constant with something no longer one goes on with, and an unrelated word. When
-none of them fits, no word does.
+Whether a word can exist is decided and not sampled. A rule can only ask whether a word equals a constant or begins with
+one: the lifter (`readonly-exec/policy-lift.ts`) refuses a rule that asks anything else of a word, such as its ending, its
+length, what it contains or its order, so the tree has no other test for one. Three kinds of word are then enough to try: a
+constant of the rule; a constant followed by a character that no other constant has there; and a word that begins with none
+of them. Any other word gets the same answers as one of these, so when none of them fits, no word does.
 
 LEVEL and LENGTH rest on a property of `describeCall`: the subcommand it reads only deepens as words are added. It reads
 a call from left to right, enters a subcommand on one word and the words before it alone, and never leaves one, so what the
@@ -576,7 +578,17 @@ aside a way that wants it as the path. Of a program no manifest describes there 
 rule is refused unless the card says that nobody annotated its effects.
 
 A rule with 64 or more ways of satisfying it is REFUSED when the card leaves any flag with an effect out: no more are read.
-Both refusals are the one for a rule too large to describe.
+A flag with no proof and a rule with too many ways are both refused with the message for a rule too large to describe.
+
+An approved `allow` that came from a proposal answers a call only when the program's manifest DESCRIBES the call. Any other
+call of a program that has a manifest asks the person, though the rule matches it, and its card names the policy and says
+why. The reason: the card speaks only of what the manifest knows, so the allow reaches no further. It is judged on the
+worker's own facts where every `sh` call is judged (`judgeCall`). Whether a program has a manifest is the judge's own
+fact, which no policy can read; facts that do not say so count as not described. No rule can switch the hold off. It
+follows the policy's origin, so it survives an edit of the rule. The card and the policy's row in Settings say it in a
+fixed line. It holds back nothing else: a proposed `deny` or `ask` covers undescribed calls too, a policy the person wrote
+answers whatever it matches, and a program with no manifest keeps its allow, whose card says that nobody annotated its
+effects.
 
 The card leads with what the rule does and its DERIVED breadth, one line per dimension, always the same lines in the same
 order; then how many of the run's judged calls it matches (a count, never a call), what else it covers, the model's name

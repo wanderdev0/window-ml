@@ -365,6 +365,9 @@ The model never adds a policy; it asks for one, and the person answers a card (`
 - **Added only in the gate's resolve**, when the answer approves, from the proposal the card showed (`addRunPolicy`,
   origin `proposed`), with a `policy`/`added` run-log record. The tool's own `run` only reports whether the run now
   holds that policy. Its descriptor carries no `consumer`/`facts`, so `rejudgePending` never answers its card.
+- **A proposed `sh` allow answers only a call its program's manifest describes** (`heldToDescribed` in `judgeCall`, over
+  `ShFacts.described` and `ShFacts.annotated`). Any other call of an annotated program asks, with the cause
+  `undescribed`. A program with no manifest, a proposed `deny` or `ask`, and a policy the person wrote are not held.
 
 ## The `setting` consumer (`change_setting`)
 
