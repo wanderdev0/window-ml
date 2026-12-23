@@ -893,7 +893,7 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<
                             ? <SheetChip id={t.source.label} label={t.source.name || undefined} />   /* id → a friendly chip; name = the real sheet title */
                             : <span class="tt r-py-src"><span class="r-py-srcval"><SurfaceText text={src.short} line /></span><span class="tt-pop left" role="tooltip"><SurfaceText text={src.tip} line /></span></span>}
                 </>}>
-                    {t.rows ? <PyDfTable columns={t.columns || []} rows={t.rows} rowCount={t.rowCount} />
+                    {t.rows ? <PyDfTable columns={t.columns || []} rows={t.rows} rowCount={t.rowCount} truncated={t.truncated === true} />
                         : <div class="dim r-py-more">loaded via pd.read_html (no clean row preview)</div>}
                 </PyInTable>;
             })}

@@ -3578,6 +3578,42 @@ test("hoist: a preview whose WHOLE table is stored crosses by key, with no rows,
     assert.deepEqual(JSON.parse(JSON.stringify(r.inputTables[0])), { name: PTR, source: { kind: "pointer", label: PTR }, columns: ["a", "b"], rows: [[1, 2], [3, 4]], rowCount: 300000 });
 });
 
+// ---- the panel's input table says when its rows are only the source's first part (TablePreview.truncated) ----
+
+test("hoist: a stored preview with no row count is logged as only the first rows; with one, the count is given instead", async () => {
+    const value = { columns: ["a"], rows: [[1], [2]], truncated: true, pointer: PTR, value: "v0123456789abcdef" };
+    const run = async (table) => {
+        const { world } = hoistWorld();
+        const r = await world.ml.pythonExec(`return len(ml.table("${PTR}"))`, { _pointers: { [PTR]: table } });
+        return JSON.parse(JSON.stringify(r.inputTables[0]));
+    };
+    const unknown = await run(value);
+    assert.equal(unknown.truncated, true);
+    assert.equal("rowCount" in unknown, false);
+    const known = await run({ ...value, shape: [500, 1] });
+    assert.equal(known.rowCount, 500);
+    assert.equal("truncated" in known, false);
+    const whole = await run({ columns: ["a"], rows: [[1], [2]], shape: [2, 1], pointer: PTR });
+    assert.equal("truncated" in whole, false);
+    assert.equal("rowCount" in whole, false);
+});
+
+test("hoist: a page table past the row cap is logged as only the first rows, and the cell is sent no new field", async () => {
+    const { world, seen } = hoistWorld();
+    world.ml._resolveTable = () => ({ kind: "rows", columns: ["a"], rows: [[1]], truncated: true });
+    const r = await world.ml.pythonExec(`return len(ml.table("#t"))`);
+    assert.equal(r.inputTables[0].truncated, true);
+    assert.deepEqual(seen.py.hoisted[0].answer.data, { kind: "rows", columns: ["a"], rows: [[1]] });
+    assert.equal("truncated" in seen.py.hoisted[0].answer, false);
+});
+
+test("_resolveTable: a table past the row cap says its rows are only the first part; one at the cap does not", () => {
+    const { ml } = loadDomWorld(`<table id="over"><tbody>${"<tr><td>1</td></tr>".repeat(5001)}</tbody></table><table id="at"><tbody>${"<tr><td>1</td></tr>".repeat(5000)}</tbody></table>`);
+    assert.equal(ml._resolveTable("#over").rows.length, 5000);
+    assert.equal(ml._resolveTable("#over").truncated, true);
+    assert.equal("truncated" in ml._resolveTable("#at"), false);
+});
+
 test("hoist: a pointer the loop did not resolve is left out (the call raises), and one it faulted carries the fault", async () => {
     const { world, seen } = hoistWorld();
     await world.ml.pythonExec(`a = ml.table("${PTR}")\nb = ml.table("@tool:def5678")\nreturn 1`, { _pointers: { "@tool:def5678": { error: "@tool:def5678 is an image, not a table" } } });

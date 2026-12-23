@@ -93,9 +93,9 @@ const pageError = (e: unknown): string | null => (typeof e === "string" ? maskTh
  * @param got the page's `pageRead.table`
  * @returns the table's label and data, or null for anything else
  */
-export function checkPageTable(got: unknown): { label: string; data: PageTableData } | null {
+export function checkPageTable(got: unknown): { label: string; data: PageTableData; truncated?: true } | null {
     if (!got || typeof got !== "object") return null;
-    const g = got as { label?: unknown; data?: unknown };
+    const g = got as { label?: unknown; data?: unknown; truncated?: unknown };
     const label = typeof g.label === "string" ? g.label.slice(0, 1000) : null;
     const d = g.data as { kind?: unknown; columns?: unknown; rows?: unknown; html?: unknown } | null;
     if (label === null || !d || typeof d !== "object") return null;
@@ -111,7 +111,7 @@ export function checkPageTable(got: unknown): { label: string; data: PageTableDa
         if (cells > PAGE_TABLE_CAPS.cells || !row.every(cell)) return null;
         rows.push(row.slice() as (string | number | boolean | null)[]);
     }
-    return { label, data: { kind: "rows", columns: (d.columns as string[]).slice(), rows } };
+    return { label, data: { kind: "rows", columns: (d.columns as string[]).slice(), rows }, ...(g.truncated === true ? { truncated: true as const } : {}) };
 }
 
 /**
@@ -124,14 +124,14 @@ export function checkPageTable(got: unknown): { label: string; data: PageTableDa
  * @returns the table's label and data
  * @throws the page's own sentence (no match, an empty table), or this module's (slow, moved, malformed)
  */
-export async function workerPageTable(runId: string, tabId: number, src: string, raw: boolean, ms = PAGE_READ_MS): Promise<{ label: string; data: PageTableData }> {
+export async function workerPageTable(runId: string, tabId: number, src: string, raw: boolean, ms = PAGE_READ_MS): Promise<{ label: string; data: PageTableData; truncated?: true }> {
     const r = await ask(runId, tabId, { kind: "table", src, raw }, ms);
     const err = pageError(r.error);
     if (err !== null) throw new Error(err);
     const t = checkPageTable(r.table);
     if (!t) throw new Error(`pythonExec tables — ${PAGE_READ_REFUSED}`);
     // The worker names the source, as the page's own loader would (ml-python.ts `pageTable`): the page's label is not read.
-    return { label: src === "current" ? "current page table" : src, data: t.data };
+    return { label: src === "current" ? "current page table" : src, data: t.data, ...(t.truncated ? { truncated: true as const } : {}) };
 }
 
 /**

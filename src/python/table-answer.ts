@@ -11,8 +11,9 @@ import { fakeSecretText, type FakedForm } from "../secret-fake";
 type Cell = string | number | boolean | null;
 
 /** What an `ml.table` call answers the sandbox, before this document reads any bytes: where the table came from, and its
- *  data as rows, as a page's HTML table, as a stored value's key, or as a `/files/` path. `preview` and `rowCount` are
- *  for the run's log (a stored table's first rows and its size), and never cross to the cell. */
+ *  data as rows, as a page's HTML table, as a stored value's key, or as a `/files/` path. `preview`, `rowCount` and
+ *  `truncated` are for the run's log (a stored table's first rows and its size; rows that are only the source's first
+ *  part), and never cross to the cell. */
 export interface TableAnswer {
     /** `offersFilesRule`: the run offers `propose_files_rule`, so the reader's hidden-file sentence names it. */
     source: TableSource | { kind: "file"; label: string; offersFilesRule?: true };
@@ -23,6 +24,7 @@ export interface TableAnswer {
         | { kind: "file"; path: string; raw?: boolean; delimiter?: string; header?: boolean };
     preview?: Cell[][];
     rowCount?: number;
+    truncated?: true;
 }
 
 /** A page-started cell's hoisted read of one literal: the answer, or why the page could not read it. */

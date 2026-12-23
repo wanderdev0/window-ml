@@ -321,3 +321,36 @@ test("pages: the exports, and the result the model read, are byte-equal on page 
     await toPage3();
     await same("page 3 sorted");
 });
+
+// --- a python_exec input table that is only the first rows ------------------------------------------------
+
+/** A python_exec step whose In loaded one table, `held` rows of it, drawn in the panel. */
+const openPyInput = async (w, hash, held, extra = {}) => {
+    const tables = [{ name: "df", source: { kind: "fetch", label: "https://x.test/t.csv" }, columns: ["id", "name"], rows: ids(held), ...extra }];
+    await w.dispatch(agentStart(hash, "read the table"));
+    await w.dispatch(agentStep(hash, 1, { tool: "python_exec", arguments: { code: "1" }, result: "1", renderIn: { type: "python-in", mode: "script", code: "1", tables } }));
+    await w.dispatch(agentResult(hash, "done", 1));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    for (const h of w.shadow.querySelectorAll(".astep.tool .astep-head")) h.click();
+    await w.tick();
+    for (const h of w.shadow.querySelectorAll('.r-py-in [aria-expanded="false"]')) h.click();
+    await w.tick();
+    await showRows(w);
+};
+
+test("pages: a Python input that is only the first rows says so and prints no total", async () => {
+    const w = await loadSidebarWorld();
+    await openPyInput(w, "pgpyc", 200, { truncated: true });
+    assert.equal(range(w), "first 200 rows");
+    assert.ok(byName(w, /^copy 200 rows$/));
+});
+
+test("pages: a whole Python input draws no such line, and a truncated claim that is not `true` is not believed", async () => {
+    for (const [hash, extra] of [["pgpyw", {}], ["pgpys", { truncated: "yes" }]]) {
+        const w = await loadSidebarWorld();
+        await openPyInput(w, hash, 200, extra);
+        assert.equal(range(w), null, hash);
+        assert.ok(byName(w, /^copy CSV$/), hash);
+    }
+});
