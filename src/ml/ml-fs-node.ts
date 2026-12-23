@@ -1,6 +1,7 @@
 // ml-fs-node.ts — what `ml.fs` shares between its binding and its file handle: Node's error shapes, the encodings a read decodes to, and the size bounds of one read.
 
 import { quotedPath } from "../python/files-reader";
+import { holdsRefusedChar, NEW_NAME_SENTENCE } from "../session/new-name";
 
 /** The most bytes `readFile` returns whole: past it, read by range (`open` and `handle.read`). */
 export const ML_FS_READFILE_MAX = 8 * 1024 * 1024;
@@ -25,14 +26,17 @@ export type Encoding = typeof ENCODINGS[number];
 export type NodeError = Error & { code: string; syscall?: string; path?: string; dest?: string };
 
 /**
- * A Node-shaped error. The message is Node's form, built here from the code: never a text the channel sent.
+ * A Node-shaped error. The message is Node's form, built here from the code: never a text the channel sent. An EINVAL
+ * on a path (the destination, of two) holding a character no new name may says that rule instead, with no path;
+ * `readlink`'s EINVAL is about links and sets no name.
  * @param code the error code
  * @param syscall the call, as Node names it
  * @param path the path as the caller wrote it, if any
  * @param dest a two-path call's second path (`link`, `symlink`), as Node's `dest`
  */
 export function nodeError(code: string, syscall: string, path?: string, dest?: string): NodeError {
-    const e = new Error(`${code}: ${DESC[code] ?? DESC.EIO}, ${syscall}${path === undefined ? "" : ` ${quotedPath(path)}`}${dest === undefined ? "" : ` -> ${quotedPath(dest)}`}`) as NodeError;
+    const refusedName = code === "EINVAL" && syscall !== "readlink" && holdsRefusedChar(dest ?? path ?? "");
+    const e = new Error(refusedName ? `EINVAL: ${NEW_NAME_SENTENCE}, ${syscall}` : `${code}: ${DESC[code] ?? DESC.EIO}, ${syscall}${path === undefined ? "" : ` ${quotedPath(path)}`}${dest === undefined ? "" : ` -> ${quotedPath(dest)}`}`) as NodeError;
     e.code = code;
     e.syscall = syscall;
     if (path !== undefined) e.path = path;
