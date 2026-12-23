@@ -80,6 +80,7 @@ import { autoApprovePython } from "../agent/auto-approve";
 import { pyMediaFor, workerAnswerMedia } from "./worker-media";
 import { applyLiveMove, moveAfterTurn, takeMovedNote, type LiveTurn } from "./move-run";
 import { hostPageTools, promptWithPageTools } from "./page-tool-route";
+import { answerCuts } from "./page-tool-text";
 import { pageToolsDropOf, onSessionRelease, WORKER_ONLY_TOOLS, PAGE_RUN_UNUSABLE_BUILTINS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, stepsByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
 import { historiesWritten, ingestSessionEvent, pageMayClaim, refilePageStart, runOriginOf, saveRunHistory, senderPage, sessionServer, sessionsLoaded } from "./sw-sessions";
 import { pageParentKey } from "../session/page-session-key";
@@ -1950,6 +1951,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // the run's own server tools, each call asked of the person inside THIS step (sw-ml-dynamic.ts). Its
                             // answer crosses faked, its error scrubbed, as ml.sh's does.
                             const dynOn = namesDynamicTools(js) && !!call && p.builtBy === "worker" && p.functionSurface === true && await getConfig().then((c) => c.functionSurface === true, () => false);
+                            const cuts = dynOn ? answerCuts() : undefined;
                             const dyn = dynOn && call ? async (a: readonly unknown[]): Promise<IsoAnswer> => {
                                 const at = taskNow();
                                 // The switch at the CALL, as the wire reads it (sw-ml-wire.ts): turned off while the exec runs, no
@@ -1959,7 +1961,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                     // A run resumed after a worker restart holds its server tools' descriptors only: rebuilt here,
                                     // as a top-level call rebuilds them (python_exec, a worker tool, has them rebuilt before its cell).
                                     await ensureLocalTools(runId, p, tabId, tabUrlNow, pyMedia).catch(() => { /* the call answers that the tool is not the run's */ });
-                                    const text = await ctl.inner(() => dynamicToolCall({ runId, step: { seq: seqBase + call.seq }, ...at, charge: () => {} }, a));
+                                    const text = await ctl.inner(() => dynamicToolCall({ runId, step: { seq: seqBase + call.seq }, ...at, ...(cuts ? { cuts } : {}), charge: () => {} }, a));
                                     if (!forms) return { error: FORMS_UNREADABLE };
                                     return { ok: fakeValue(text, forms, true) };
                                 } catch (e) { return { error: (await forPage({ error: (e as Error)?.message || String(e) })).error, ...(typeof (e as { code?: unknown })?.code === "string" ? { code: (e as { code: string }).code } : {}) }; }
@@ -1968,7 +1970,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const cut = await cutSnapshot();
                             const out = await runIsolatedExec({
                                 maxChars: (args as { maxChars?: unknown }).maxChars,
-                                ...(cut ? { cut } : {}),
+                                ...(cut ? { cut } : {}), ...(cuts ? { cuts } : {}),
                                 tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, stopped: ctl.stopped, documentId: docNow, sh: !!sh, fs: !!fsCall, view: !!view, dynamicTools: !!dyn,
                                 // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh, ml.fs and ml.view.
                                 serve: ctl.guard(isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(view ? { view } : {}), ...(dyn ? { dyn } : {}) })),

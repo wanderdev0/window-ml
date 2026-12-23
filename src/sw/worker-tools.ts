@@ -5,6 +5,7 @@
 // slice 2 part 2). These are the same tools, from the same factories, given an `ml` whose members the worker answers
 // itself: the descriptor the model is shown and the run's approval are unchanged, and only where the body runs moves.
 
+import { answerCuts } from "./page-tool-text";
 import { judgeCall, fetchFacts, runPolicies } from "./sw-policies";
 import { checkProposals } from "./policy-proposal";
 import { proposePolicyTool } from "../tools/propose-policy-tool";
@@ -619,6 +620,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     const onStdout = opts.onStdout && ((chunk: string, ts?: number) => { if (attached) opts.onStdout!(chunk, ts); });
     // The call's own grant, kept: the facts of its cell land on it, and a late answer's on a grant no step reads any more.
     const pyCall = ctx.pyCall;
+    const cuts = answerCuts();
     const call = runPython({
         code, image: shot?.image ?? null, stream: !!opts.onStdout, ...(opts.keep === true ? { keep: true } : {}),
     }, requestId, {
@@ -627,6 +629,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         untrusted: async () => isNoTab(ctx.tabId) || (await senderTrust({ tab: { id: ctx.tabId, url: ctx.tabUrl() } as chrome.tabs.Tab, url: ctx.tabUrl() })) === "untrusted",
         pyCodeOk: (c) => ctx.pyCall?.code === c, runGated: true, edits: true,
         wireRun: ctx.runId, tabUrl: ctx.tabUrl, ...(ctx.pyCall?.step ? { wireStep: ctx.pyCall.step } : {}),
+        cuts,
         ...(onStdout ? { stream: onStdout } : {}),
         ...(ctx.pyCall?.inside ? { inside: true } : {}),
         ...(ctx.pyCall?.bridges ? { bridges: true } : {}),
@@ -636,7 +639,10 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     });
     // What the cell answered, as the tool reads it. A late one's (once detached) is read with the call's grant gone, so
     // what it needs from the run is taken now (`pyCall`, above).
-    const shape = (r: Awaited<typeof call>) => pythonShape(r, pyCall, shot, loaded);
+    const shape = (r: Awaited<typeof call>) => {
+        const res = pythonShape(r, pyCall, shot, loaded), cutsLine = cuts.text();
+        return cutsLine ? { ...res, cutsLine } : res;
+    };
     if (!leased) return shape(await call);
     const expectMs = typeof opts.expectMs === "number" && Number.isFinite(opts.expectMs) && opts.expectMs > 0 ? Math.floor(opts.expectMs) : null;
     const late = opts.late!;

@@ -835,6 +835,21 @@ The page chooses the names, so it chooses the line's length up to the bound: tha
 and carries no description. Descriptions and parameters are paid only when code lists them, and `exec`'s own result limit
 (500 characters unless the call asks for more) applies to what it returns of them.
 
+### A page tool's cut answer, told in the step's result (`answerCuts`)
+
+`exec` and `python_exec` add one line for each page tool answer the worker cut before the code received it, after every
+cut of the result itself. Without it the only total the model could read was the cut string's own length.
+
+| | chars |
+| --- | --- |
+| nothing cut | 0 |
+| one answer, `("@page.fares" answered 14167 chars; this code received the first 12000.)` | 73 |
+| three named and the rest counted, `(2 more page tool answers were cut the same way.)` | 271 |
+
+- It moves no cap: not the system prompt, a tool definition, `exec`'s output limit or the 12,000-character answer cap. The
+  lines are added past the output limit, as the clamp note is.
+- A tool's name is cut to 64 characters, so a line with a printable name is at most about 135 characters.
+
 ## 2026-12-22: `compile_view` takes an optional `name` (docs/spec/PROVENANCE_TEMPLATES.md, "A view's name")
 
 The same request measured the same way: the `person` request of `tests/fixtures/handover-offer-golden.json`, before and

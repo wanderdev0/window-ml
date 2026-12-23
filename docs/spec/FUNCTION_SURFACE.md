@@ -425,7 +425,10 @@ In this order, each refusal one sentence of `PAGE_REFUSAL` (`src/sw/page-tool-te
 7. The send, pinned to the document step 6 read, of exactly the arguments the card showed. The content script looks the
    name up in its offer only, and answers stale, running nothing, when the offer's id is not the one the run was given.
 8. The answer's text alone is read, cut to the top-level cap and scrubbed. An answer from a tab covered since the send
-   is refused. The run log gets `wire`/`page-tool`, and the ask its outcome.
+   is refused. The run log gets `wire`/`page-tool`, and the ask its outcome. A cut answer is told in the step's result,
+   after the result's own cut: `("@page.<name>" answered 14167 chars; this code received the first 12000.)`, one line
+   each for the first three and a count of the rest. Both figures are the worker's, taken where it cuts; the name is the
+   call's own. `exec`'s and `python_exec`'s own note counts the string the code returned.
 
 A tool that throws fails the call as `ml.dynamicTools: "@page.<name>": <message>`, the message cut and scrubbed the same way.
 

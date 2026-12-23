@@ -23,6 +23,7 @@ import { recordRunLog } from "./sw-run-log";
 import type { RenderDescriptor, ToolRenderInput } from "../contract";
 import { PAGE_BUNDLE, PAGE_LISTING_ONLY } from "./page-tool-text";
 import { pageToolCall, pageToolListing } from "./page-tool-route";
+import type { AnswerCuts } from "./page-tool-text";
 
 /** The wire member's name. */
 export const DYNAMIC_MEMBER = "dynamicTools";
@@ -44,6 +45,8 @@ export interface DynamicCallCtx {
     task?: CallTask;
     /** Charge the answer's size to the code's one budget. */
     charge(chars: number): void;
+    /** The cell's record of page tool answers cut before its code received them (page-tool-text.ts). Absent: none is kept. */
+    cuts?: AnswerCuts;
 }
 
 /** The facts a server call's ask carries: the callable's identity, the arguments as received, and the top-level card. */
@@ -65,7 +68,7 @@ export interface ServerAskFacts {
 export function dynamicMemberFor(client: WireClient, charge: (chars: number) => void, task?: CallTask): WireMember | undefined {
     const run = client.run;
     if (!run || !isWorkerRun(run) || client.realm !== "full") return undefined;
-    const ctx = (): DynamicCallCtx => ({ runId: run, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}), charge });
+    const ctx = (): DynamicCallCtx => ({ runId: run, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}), ...(client.cuts ? { cuts: client.cuts } : {}), charge });
     return {
         run: (...a: unknown[]) => dynamicToolCall(ctx(), a),
         at: (site, ...a) => dynamicToolCall({ ...ctx(), site: { ...site, call: `ml.${DYNAMIC_MEMBER}` } }, a),

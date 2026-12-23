@@ -12,6 +12,7 @@
 // source); what it needs from the worker mid-script (a re-pipe, a stored table's columns) is asked over a channel only
 // that world holds, answered for that call alone (iso-channel.ts).
 
+import type { AnswerCuts } from "./page-tool-text";
 import { parse } from "acorn";
 import type { PreRead } from "../pointers/named-reads";
 import type { RenderDescriptor } from "../contract";
@@ -482,6 +483,8 @@ export async function runIsolatedExec(o: {
     /** The call's `maxChars`: the model's copy of the console and of the value is each cut to the cap it resolves to
      *  (`resolveOutputCap`), as a page-world exec's is. Absent, the default. */
     maxChars?: unknown;
+    /** The call's record of page tool answers cut before the script received them, told after the result's own cut. */
+    cuts?: AnswerCuts;
 }): Promise<{ result: string; renderIn: RenderDescriptor; renderOut?: RenderDescriptor }> {
     const renderIn = execCodeIn(o.js);
     // Privacy mode (PRIVACY_MODE.md, gate 4): refused before anything is read for the world or sent to the tab.
@@ -509,14 +512,16 @@ export async function runIsolatedExec(o: {
     const note = `(Ran in an isolated world because ${WHY[o.reason]}: it shares the page's DOM (clicks and reads work), but the page's own scripts and globals are not visible there; ml has only ${isolatedMembers(b).map((m) => `ml.${m}`).join(", ")}, and ml.queryAll does not cross closed shadow roots. If the page behaved differently, read what you need in a read-only exec and act in the next.)`;
     // A page global's miss, where the call could have run in the page's world: the one line that says how.
     const hint = "error" in r ? pageGlobalHint({ where: "isolated", reason: o.reason }, r.error) : "";
-    if ("error" in r) return { result: `Error: ${r.error}${hint ? `\n${hint}` : ""}\n\n${note}`, renderIn, renderOut: { type: "exec-out", error: r.error } };
+    const cuts = o.cuts?.text();
+    const cutLines = cuts ? `\n\n${cuts}` : "";
+    if ("error" in r) return { result: `Error: ${r.error}${hint ? `\n${hint}` : ""}${cutLines}\n\n${note}`, renderIn, renderOut: { type: "exec-out", error: r.error } };
     const { cap, clamped } = resolveOutputCap("exec", o.maxChars);
     const kept = r.logs.join("\n");
     const v = clipValue(r.value, cap, UI_OUT_CAP, o.cut);
     const stdout = r.dropped ? `${kept}\n${ceilingNote(r.dropped)}` : kept;
     const text = r.logs.length ? `console:\n${clipOut(kept, cap, o.cut)}${r.dropped ? `\n${ceilingNote(r.dropped)}` : ""}\n\nvalue: ${v.model}` : v.model;
     return {
-        result: `${text}${clamped ? `\n\n${clampedNote(cap)}` : ""}\n\n${note}`, renderIn,
+        result: `${text}${clamped ? `\n\n${clampedNote(cap)}` : ""}${cutLines}\n\n${note}`, renderIn,
         // No console, no `stdout`: an empty one would stand before `value` as the copy the pointer keeps (`fullerOutCopy`).
         renderOut: { type: "exec-out", ...(stdout ? { stdout: clipHeadTail(stdout, UI_OUT_CAP, panelHead(cap), o.cut), seen: kept.length > cap && o.cut ? o.cut(kept, cap, "head") : Math.min(kept.length, cap) } : {}), ...(stdout.length > UI_OUT_CAP ? { capture: clipOut(stdout, UI_OUT_CAP, o.cut) } : {}), value: v.ui, ...(v.seen != null ? { valueSeen: v.seen } : {}) },
     };

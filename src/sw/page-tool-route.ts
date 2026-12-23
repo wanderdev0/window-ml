@@ -110,9 +110,12 @@ async function samePlace(runId: string, host: PageToolHost, name: string, origin
  * A page's text as the model may read it: cut to the top-level result's cap, then without a config secret or a registered
  * value, however the page spelled it.
  * @param raw the text
+ * @param onCut told the text's length and how much of its start was kept, when it was cut
  */
-async function pageText(raw: string): Promise<string> {
-    return (await forModel(clipOut(raw, UI_OUT_CAP, (await cutSnapshot(true)) ?? undefined), true)).text;
+async function pageText(raw: string, onCut?: (total: number, first: number) => void): Promise<string> {
+    const cut = (await cutSnapshot(true)) ?? undefined;
+    if (raw.length > UI_OUT_CAP) onCut?.(raw.length, cut ? cut(raw, UI_OUT_CAP, "head") : UI_OUT_CAP);
+    return (await forModel(clipOut(raw, UI_OUT_CAP, cut), true)).text;
 }
 
 /**
@@ -183,12 +186,13 @@ export async function pageToolCall(ctx: DynamicCallCtx, name: string, args: Reco
     }
     // Only the text: nothing else a page's answer carries is read.
     const raw = undelivered !== undefined ? `Error: ${undelivered}` : typeof answer?.result === "string" ? answer.result : "";
+    const onCut = (total: number, first: number): void => ctx.cuts?.note(name, total, first);
     if (raw.startsWith("Error: ")) {
-        const why = await pageText(raw.slice(7));
+        const why = await pageText(raw.slice(7), onCut);
         await ended({ error: why });
         throw new WireError("Failed", `ml.dynamicTools: ${pageToolLabel(name)}: ${why}`);
     }
-    const text = await pageText(raw);
+    const text = await pageText(raw, onCut);
     await ended({ chars: text.length });
     ctx.charge(text.length);
     return text;
