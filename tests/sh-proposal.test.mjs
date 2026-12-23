@@ -270,6 +270,26 @@ test("a rule that does not lift is refused with refusal 1, giving one listed rea
     const r = PP.checkProposals({ rules: [{ ...SH_RULE, when: "(c) => X" }] }, SHELL);
     assert.equal(r.error, SHP.SH_REFUSAL_LIFT(SHP.liftWhy(LIFT.liftPolicy("(c) => X", "sh").why)).replace(/^Error: /, "Error: rule 1: "));
 });
+test("the reason for .includes on a list fact names only forms that lift: argv has its own, and a list of objects is given no form", () => {
+    const why = (body) => {
+        const l = LIFT.liftPolicy(`(c) => ${body}`, "sh");
+        assert.ok(!l.tree, `control: ${body} does not lift`);
+        const r = PP.checkProposal({ ...SH_RULE, when: `(c) => ${body}` }, SHELL);
+        assert.equal(r.error, SHP.SH_REFUSAL_LIFT(SHP.liftWhy(l.why)));
+        return SHP.liftWhy(l.why);
+    };
+    const lifts = (body) => assert.ok(LIFT.liftPolicy(`(c) => ${body}`, "sh").tree, `lifts: ${body}`);
+    const argv = why('c.argv.includes("--force")');
+    assert.equal(argv, '.includes(…) on argv (no exact test for a word anywhere in it; test one place, c.argv[1] === "…", or a prefix, c.argv.some((x) => x.startsWith("…")), which also admits longer words)');
+    // The two forms are read out of the reason itself, so a reworded reason is tested as it is written.
+    const forms = [...argv.matchAll(/c\.argv(?:\[1\] === "…"|\.some\(\(x\) => x\.startsWith\("…"\)\))/g)].map((m) => m[0].replace("…", "--force"));
+    assert.equal(forms.length, 2, "control: both forms were read");
+    for (const f of forms) lifts(f);
+    // An object is not compared with a constant, so that reason names no form.
+    for (const list of ["paths", "effects.pairs", "effects.reads", "effects.writes"])
+        assert.equal(why(`c.${list}.includes("A")`), "a method call the rule language does not have", list);
+    assert.match(why('c.secrets.includes("A")'), /write it as \.some/, "a list of single values keeps its advice");
+});
 test("for every reason the lifter returns, refusal 1 carries no identifier, string literal or non-ASCII character of the source", async () => {
     const { readFileSync } = await import("node:fs");
     const lifter = readFileSync(new URL("../src/readonly-exec/policy-lift.ts", import.meta.url), "utf8");
@@ -280,7 +300,7 @@ test("for every reason the lifter returns, refusal 1 carries no identifier, stri
     const REWORDED = { "a call the fragment does not have": "a call the rule language does not have", "has of an operation or kind outside the algebra": "has of an operation or kind the rule language does not know" };
     for (const w of fixed) assert.equal(SHP.liftWhy(w), REWORDED[w] ?? w, `a fixed reason is listed: ${w}`);
     for (const r of SHP.SH_LIFT_REASONS) assert.ok(!/fragment|algebra/.test(r), `listed: ${r}`);
-    assert.equal(SHP.SH_LIFT_REASONS.length, 47);
+    assert.equal(SHP.SH_LIFT_REASONS.length, 48);
     // Every reason it builds from the source is mapped to a listed one whatever it quotes: each site's text with a token.
     const built = [...lifter.matchAll(/\bno\(`((?:[^`\\]|\\.)*)`\)/g)].map((m) => m[1]);
     assert.ok(built.length >= 12, `control: the lifter's built reasons were read (${built.length})`);
