@@ -345,12 +345,12 @@ Every string a person reads, as literals for the coordinator (`<name>`, `<n>` an
   character marked, by the marking the approval surfaces use. A text field cannot draw the marks itself. No words of its own.
 - Refusals, shown under the row or in the dialog, and above the rows for a drop. When several rows were acted on, each
   line starts with its row's name: `<name>: <sentence>`.
-  - `A file named <name> is already in <folder>.`
+  - `A file or folder named <name> is already in <folder>.`
   - `There is no folder <folder> in this session's files.`
   - `Show this file before you rename it: the rule that hides it would not follow the new name.`
   - `A new file or folder name cannot hold a control character, a line separator or a text-direction character.`
   - `That name is reserved.` and `That name could be read as another file's.`
-  - `This file was changed while you were renaming it. Try again.` (a rename whose commit lost a race); for a
+  - `This file or folder was changed while you were renaming it. Try again.` (a rename whose commit lost a race); for a
     move or a delete, `The files changed while this ran. Try again.`
   - `This file or folder is no longer there.` and `A folder cannot be moved into itself.`
   - `The session's files could not be changed.` (the store failed, or any answer

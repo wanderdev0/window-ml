@@ -162,13 +162,13 @@ export type Doing = "rename" | "move" | "delete";
  */
 export function refusalSays(message: string, on: { name: string; folder: string }, doing: Doing, several: boolean): string {
     switch (message) {
-        case MANAGE_SENTENCE.taken: return `A file named ${on.name} is already in ${on.folder}.`;
+        case MANAGE_SENTENCE.taken: return `A file or folder named ${on.name} is already in ${on.folder}.`;
         case MANAGE_SENTENCE.noFolder: return FILE_DIALOG_SAYS.noFolder(on.folder);
         case MANAGE_SENTENCE.hidden: return "Show this file before you rename it: the rule that hides it would not follow the new name.";
         case MANAGE_SENTENCE.name: return "A new file or folder name cannot hold a control character, a line separator or a text-direction character.";
         case MANAGE_SENTENCE.reserved: return "That name is reserved.";
         case MANAGE_SENTENCE.shared: return "That name could be read as another file's.";
-        case MANAGE_SENTENCE.changed: return doing === "rename" ? "This file was changed while you were renaming it. Try again." : "The files changed while this ran. Try again.";
+        case MANAGE_SENTENCE.changed: return doing === "rename" ? "This file or folder was changed while you were renaming it. Try again." : "The files changed while this ran. Try again.";
         case MANAGE_SENTENCE.missing: return "This file or folder is no longer there.";
         case MANAGE_SENTENCE.inside: return "A folder cannot be moved into itself.";
         default: return several ? "It could not be changed." : UNAVAILABLE_SAYS;

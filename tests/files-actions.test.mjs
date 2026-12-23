@@ -234,7 +234,7 @@ test("a refused rename says why by the field, which stays open with the text", a
     await type(field(), "b.txt");
     await key(field(), "Enter");
     await until(() => $(".fdlg-rename-err"));
-    assert.equal($(".fdlg-rename-err").textContent, "A file named b.txt is already in agent.");
+    assert.equal($(".fdlg-rename-err").textContent, "A file or folder named b.txt is already in agent.");
     assert.equal(field().value, "b.txt");
     assert.equal(store.notices.value.length, 0, "no toast beside it");
 });
@@ -242,13 +242,13 @@ test("a refused rename says why by the field, which stays open with the text", a
 test("the refusal table: each of the runtime's constants to its sentence, anything else to the last", () => {
     const on = { name: "n", folder: "f" };
     const say = (m, doing = "rename", several = false) => A.refusalSays(m, on, doing, several);
-    assert.equal(say(MANAGE_SENTENCE.taken), "A file named n is already in f.");
+    assert.equal(say(MANAGE_SENTENCE.taken), "A file or folder named n is already in f.");
     assert.equal(say(MANAGE_SENTENCE.noFolder), "There is no folder f in this session's files.");
     assert.equal(say(MANAGE_SENTENCE.hidden), "Show this file before you rename it: the rule that hides it would not follow the new name.");
     assert.equal(say(MANAGE_SENTENCE.name), "A new file or folder name cannot hold a control character, a line separator or a text-direction character.");
     assert.equal(say(MANAGE_SENTENCE.reserved), "That name is reserved.");
     assert.equal(say(MANAGE_SENTENCE.shared), "That name could be read as another file's.");
-    assert.equal(say(MANAGE_SENTENCE.changed), "This file was changed while you were renaming it. Try again.");
+    assert.equal(say(MANAGE_SENTENCE.changed), "This file or folder was changed while you were renaming it. Try again.");
     assert.equal(say(MANAGE_SENTENCE.missing), "This file or folder is no longer there.");
     assert.equal(say(MANAGE_SENTENCE.inside), "A folder cannot be moved into itself.");
     for (const doing of ["move", "delete"]) assert.equal(say(MANAGE_SENTENCE.changed, doing), "The files changed while this ran. Try again.", doing);
@@ -301,7 +301,7 @@ test("a lost race reads one way for a rename and another for a move and a delete
     await type(field(), "c.txt");
     await key(field(), "Enter");
     await until(() => $(".fdlg-rename-err"));
-    assert.equal($(".fdlg-rename-err").textContent, "This file was changed while you were renaming it. Try again.");
+    assert.equal($(".fdlg-rename-err").textContent, "This file or folder was changed while you were renaming it. Try again.");
     await key(field(), "Escape");
     await item("agent/a.txt", "Move to\u2026");
     await moveTo("agent/plots");
@@ -561,7 +561,7 @@ test("a partly refused move keeps the moved rows moved and names the rest", asyn
     await click($(".fp-selmove"));
     await moveTo("agent/to");
     await until(() => $(".chat-dialog [role=alert]"));
-    assert.deepEqual($$(".chat-dialog [role=alert]").map((n) => n.textContent), ["b.txt: A file named b.txt is already in agent/to."]);
+    assert.deepEqual($$(".chat-dialog [role=alert]").map((n) => n.textContent), ["b.txt: A file or folder named b.txt is already in agent/to."]);
     assert.equal($(".chat-dialog h2").textContent, "Move b.txt");
     await until(() => !row("agent/a.txt"));
     assert.equal(row("agent/a.txt"), undefined);

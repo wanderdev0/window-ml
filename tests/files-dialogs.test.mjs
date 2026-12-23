@@ -119,7 +119,7 @@ test("delete: busy holds Delete, and each refusal is shown", async () => {
 });
 
 test("delete: a hostile name in the title and in a refusal", async () => {
-    await del([fileRow(HOSTILE)], { refusals: [`A file named ${HOSTILE} is already in agent.`] });
+    await del([fileRow(HOSTILE)], { refusals: [`A file or folder named ${HOSTILE} is already in agent.`] });
     drawnSafely($(".chat-dialog h2"));
     drawnSafely($("[role=alert]"));
 });
@@ -209,7 +209,7 @@ test("move: a refusal is shown, and a path that is not one says there is no such
 });
 
 test("move: a hostile name in the title, a completion, the typed path and a refusal", async () => {
-    const { input } = await move({ names: [HOSTILE], refusal: `A file named ${HOSTILE} is already in agent.`, complete: async () => [{ ...entry(HOSTILE), realName: HOSTILE }] });
+    const { input } = await move({ names: [HOSTILE], refusal: `A file or folder named ${HOSTILE} is already in agent.`, complete: async () => [{ ...entry(HOSTILE), realName: HOSTILE }] });
     drawnSafely($(".chat-dialog h2"));
     drawnSafely($("[role=alert]"));
     drawnSafely($("[role=option]"));
@@ -288,6 +288,6 @@ test("rename: the marked line only while the text needs it, and a hostile refusa
     await type(input, "plain.txt");
     assert.equal($(".fdlg-marked"), null);
     render(null, root); document.body.innerHTML = "";
-    await rename("a", "file", { refusal: `A file named ${HOSTILE} is already in agent.` });
+    await rename("a", "file", { refusal: `A file or folder named ${HOSTILE} is already in agent.` });
     drawnSafely($("[role=alert]"));
 });

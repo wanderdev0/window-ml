@@ -128,7 +128,7 @@ export function FilesDeleteDialog({ rows, busy, refusals, onConfirm, onClose, in
  *
  * @group chat
  * @gallery plain {"inline": true, "names": ["out.json"], "busy": false}
- * @gallery refused {"inline": true, "names": ["out.json"], "busy": false, "initial": "agent/plots", "refusal": "A file named out.json is already in agent/plots."}
+ * @gallery refused {"inline": true, "names": ["out.json"], "busy": false, "initial": "agent/plots", "refusal": "A file or folder named out.json is already in agent/plots."}
  */
 export function FilesMoveDialog({ names, complete, busy, refusal, onMove, onClose, initial = "", inline }: {
     /** the names of the rows being moved */
