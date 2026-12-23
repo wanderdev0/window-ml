@@ -51,8 +51,9 @@ function geometry(g) {
  * A run an approved page (BUILDER) builds on tab 7, whose driver calls `calls` in order, then answers "done". A
  * `navigate` call moves the tab to its `url`: the page answers it, then the browser commits the new document and, unless
  * `readopt` is false, the destination re-adopts the run. `page(payload)` plays the page for any other tool call.
+ * `hold`: a promise the last answer waits for, so the turn stays live until it settles or its request is aborted.
  */
-async function run({ calls, page = () => undefined, readopt = true, onNavigated = async () => {}, onStart = () => {}, tools = ["navigate", "look", "scroll"], local = { ml_site_always: ["https://builder.example", "https://friend.example"] }, session = {}, config = {}, payload = {}, answer = "done", idb, onPyRun, playTables = false }) {
+async function run({ calls, page = () => undefined, readopt = true, onNavigated = async () => {}, onStart = () => {}, tools = ["navigate", "look", "scroll"], local = { ml_site_always: ["https://builder.example", "https://friend.example"] }, session = {}, config = {}, payload = {}, answer = "done", idb, onPyRun, playTables = false, hold }) {
     const tab = { id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" };
     const driverBodies = [], subs = [], adopts = [];
     let bg, docN = 1;
@@ -78,6 +79,10 @@ async function run({ calls, page = () => undefined, readopt = true, onNavigated 
             if (!(Array.isArray(call.body?.tools) && call.body.tools.length)) { subs.push(call.body); return jsonResponse({ model: call.body?.model, choices: [{ message: { content: "the reader's words" } }], usage: { prompt_tokens: 5, completion_tokens: 5 } }); }
             driverBodies.push(call.body);
             const next = calls[driverBodies.length - 1];
+            if (!next && hold) await Promise.race([hold, new Promise((_, reject) => {
+                const s = call.opts.signal, stop = () => reject(new DOMException("aborted", "AbortError"));
+                if (s?.aborted) stop(); else s?.addEventListener("abort", stop);
+            })]);
             return next ? jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${driverBodies.length}`, type: "function", function: { name: next.name, arguments: JSON.stringify(next.args) } }] }, finish_reason: "tool_calls" }] })
                 : jsonResponse({ choices: [{ message: { content: answer } }] });
         },
@@ -911,4 +916,126 @@ test("control: a page-built run handed to the worker keeps the stored value it h
     assert.deepEqual((await store.rows()).find((r) => r.key === key)?.sessions, ["page-run"], "the run's claim outlived the page's, which went with its document");
     const handed = w.bg.pyRuns.filter((m) => m.type === "PY_RUN").map((m) => JSON.stringify(m.read ?? []));
     assert.ok(handed.some((t) => t.includes(key)), `the worker's sandbox was handed the run's stored value: ${handed} / ${w.results().at(-1)}`);
+});
+
+// --- a run whose allowed tab closed, and the site kept for it (ml_run_sites, sw-start-approval.ts) ---
+
+const EXT = { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" };
+const until = async (f, what, ms = 5000) => { for (const t0 = Date.now(); !(await f()); await sleep(10)) if (Date.now() - t0 > ms) throw new Error(`timed out waiting: ${what}`); };
+
+/**
+ * A page-built run handed to the worker at a navigation, with a detached python cell and its turn still live, whose tab
+ * then closes.
+ * @returns the run, `task` (its task's row as the person's list has it), `live` (whether its turn runs) and `end`
+ */
+async function handedClosedRun() {
+    let release;
+    const hold = new Promise((r) => { release = r; });
+    let bg;
+    const w = await run({
+        hold, onStart: (b) => { bg = b; }, tools: ["navigate", "python_exec"],
+        calls: [{ name: "navigate", args: { url: UNAPPROVED } }, { name: "python_exec", args: { code: "await long_job()", expect_ms: 30 } }],
+        onPyRun: (m) => {
+            if (m.type !== "PY_RUN") return { ok: true, prewarm: "started" };
+            void bg.send({ type: "PY_STARTED", cell: m.cell, client: m.wire?.client, startedAt: Date.now() }, { id: "test", url: "chrome-extension://test/offscreen.html", origin: "chrome-extension://test" });
+            return hold.then(() => ({ ok: true, stdout: "", value: null }));
+        },
+    });
+    const task = async () => ((await bg.send({ type: "TASK_LIST" }, { ...EXT })).data?.rows ?? []).find((r) => r.owner?.run === "page-run" && r.kind === "python");
+    const live = () => bg.context.__mlRunStateForTest().controllers.includes("page-run");
+    const end = async () => { release(); await bg.context.__mlCancelAllRunsForTest(); };
+    try {
+        assert.deepEqual((await w.log()).filter((r) => r.kind === "handed-to-worker").map((r) => r.reason), ["navigated-to-unapproved-site"], "control: the worker holds the run");
+        assert.equal((await task())?.status, "running", `control: its cell is a task (${JSON.stringify(w.results())})`);
+        bg.closeTab(7);
+        await until(() => !bg.sessionStore.ml_start_approved?.["page-run"], "the approval goes with its tab");
+        assert.equal(bg.sessionStore.ml_run_sites?.["page-run"], BUILDER_ORIGIN, "the site that started the run is kept, not the one its tab showed");
+        assert.ok(live(), "control: the turn is live");
+    } catch (e) { await end(); throw e; }   // a turn left waiting would hold the file open
+    return { ...w, task, live, end };
+}
+/** The person sets a site's agent level. */
+const setLevel = (bg, origin, level) => bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin, level } } }, { ...EXT });
+
+test("a run handed to the worker, its tab closed, then the site that started it loses the agent level: the turn ends and the task is cancelled", T, async () => {
+    const w = await handedClosedRun();
+    try {
+        await setLevel(w.bg, BUILDER_ORIGIN, "off");
+        await until(async () => (await w.task()).status === "cancelled", "the task is cancelled");
+        await until(() => !w.live(), "the turn ends");
+        assert.equal(w.bg.runtimeSent.filter((m) => m.type === "PY_CANCEL").length, 1);
+        await until(() => !w.bg.sessionStore.ml_run_sites?.["page-run"], "the site is named no more");
+    } finally { await w.end(); }
+});
+
+test("control: the same run, with the level kept there and lost by the site its tab showed: the turn and the task run on", T, async () => {
+    const w = await handedClosedRun();
+    try {
+        await setLevel(w.bg, new URL(UNAPPROVED).origin, "off");
+        await setLevel(w.bg, BUILDER_ORIGIN, "always");
+        await sleep(300);
+        assert.equal((await w.task()).status, "running");
+        assert.ok(w.live());
+        assert.equal(w.bg.runtimeSent.filter((m) => m.type === "PY_CANCEL").length, 0);
+        assert.equal(w.bg.sessionStore.ml_run_sites?.["page-run"], BUILDER_ORIGIN);
+    } finally { await w.end(); }
+});
+
+/** This browser session's token, which a stored run names so that its tab id still holds. */
+const TOKEN = "0".repeat(32);
+/** An ended task whose result no turn has read: what keeps a stored site at worker start. */
+const UNREAD = { v: 1, id: "t1", tool: "python_exec", startedMs: Date.now() - 9000, leaseMs: 1000, expectMs: null, status: "done", result: null, text: "out", delivered: false, endedMs: Date.now() - 1000, code: 0 };
+/**
+ * What a page of the site gets for one message about its own run, in a worker that starts from the same stored run, whose
+ * task ended with its result unread.
+ * @param type the page's message
+ * @param level the site's agent level
+ * @param session what the browser session holds: the kept site, an approval, or neither
+ * @returns `got`, what the page and the person saw: the whole answer, how many start cards were raised for it and how many
+ *   requests reached the model; and `approval`, the one the run has afterwards
+ */
+async function pageAsks(type, level, session) {
+    const p = { runId: "kept-run", task: "t", systemPrompt: "s", tools: [], model: "text-driver", think: null, maxSteps: 5, surface: "off", crossOrigin: true, pageUrl: BUILDER, pageOrigin: BUILDER_ORIGIN,
+        rebuild: { toolNames: [], model: "text-driver", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true } };
+    let model = 0;
+    const bg = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
+        siteGate: true, session: { ...session, "ml_tasks:kept-run": [UNREAD], ml_sessions_browser_seen: true, ml_browser_token: TOKEN },
+        local: { ml_site_schema: 2, ml_site_always: [BUILDER_ORIGIN], ml_site_agents: { [BUILDER_ORIGIN]: level }, "ml_bgrun_kept-run": { p, tabId: 7, messages: [{ role: "user", content: "t" }, { role: "assistant", content: "first" }], version: "9.9.9", ts: Date.now(), browser: TOKEN } },
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        onFetch: async (call) => { if (!call.url.includes("/chat/completions")) return jsonResponse({}); model++; return jsonResponse({ choices: [{ message: { content: "page took it" } }] }); },
+    });
+    await sleep(50);
+    assert.deepEqual(plain(bg.sessionStore.ml_run_sites ?? {}), level === "off" ? {} : session.ml_run_sites ?? {}, "control: the worker kept what the session named, but for a site with no level");
+    const payload = { START_RUN: p, RESUME_RUN: { runId: "kept-run", task: "more" }, INJECT_MESSAGE: { runId: "kept-run", text: "more" } }[type];
+    let answer;
+    void bg.send({ type, payload }, { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-b" }).then((a) => { answer = plain(a) ?? "null"; });
+    let cards = 0;
+    await until(async () => {
+        const { data } = await bg.send({ type: "START_ASKS", payload: { tabId: 7 } }, { ...EXT });
+        for (const a of data.asks) { cards++; await bg.send({ type: "SET_START_APPROVAL", payload: { requestId: a.requestId, decision: "deny" } }, { ...EXT }); }
+        return answer !== undefined;
+    }, `${type} is answered`);
+    await sleep(50);
+    const approval = plain(bg.sessionStore.ml_start_approved?.["kept-run"]);
+    await bg.context.__mlCancelAllRunsForTest();
+    return { got: { answer, cards, model }, approval };
+}
+const KEPT = { ml_run_sites: { "kept-run": BUILDER_ORIGIN } };
+
+for (const type of ["START_RUN", "RESUME_RUN", "INJECT_MESSAGE"]) for (const level of ["ask", "always", "off"]) {
+    test(`a site kept for a run changes nothing a page gets: ${type} for that run at "${level}" is answered as with no site kept`, T, async () => {
+        const { got: kept } = await pageAsks(type, level, KEPT), { got: none } = await pageAsks(type, level, {});
+        assert.deepEqual(kept, none);
+        // A steer of a run with no live turn is taken by nobody, whatever the level.
+        const turn = type !== "INJECT_MESSAGE";
+        assert.equal(kept.cards, turn && level === "ask" ? 1 : 0, `whether the person is asked (${JSON.stringify(kept)})`);
+        assert.equal(kept.model > 0, turn && level === "always", `whether a turn started (${JSON.stringify(kept)})`);
+    });
+}
+test("control: an approval of the run does change it: the page's RESUME_RUN at \"ask\" raises no card and starts a turn", T, async () => {
+    const { approval } = await pageAsks("RESUME_RUN", "always", {});
+    const { got } = await pageAsks("RESUME_RUN", "ask", { ml_start_approved: { "kept-run": { ...approval, scope: "agent" } } });
+    assert.equal(got.cards, 0, JSON.stringify(got));
+    assert.ok(got.model > 0, JSON.stringify(got));
 });
