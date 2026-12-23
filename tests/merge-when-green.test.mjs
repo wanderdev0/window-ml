@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { judge, alreadyExit, blockedPlan, testLineCounts, deletedTests, diskOnly, keepBench, agentMarker, isOwnPost, postKey, pickUnread, postedByOthersAfter, awaitCount, unreadLine, localImports, pinPlan, PIN_SUPPORT, touchesTool, diffPaths, missingContexts } from "../scripts/merge-when-green.mjs";
-import { parseApiResponse, rateWait, isRateLimited, api, gh, hooks, resetApiBudget, spareTheBudget, POLL_MS } from "../scripts/merge-when-green.mjs";
+import { parseApiResponse, rateWait, isRateLimited, api, gh, restList, hooks, resetApiBudget, spareTheBudget, POLL_MS } from "../scripts/merge-when-green.mjs";
 
 // --- the rule: green pipeline, no test removed, nothing unread ---
 
@@ -693,12 +693,36 @@ test("a GraphQL rate limit waits until the graphql reset it reads from rate_limi
     } finally { h.restore(); }
 });
 
+test("a rate-limited gh api call reads the core reset, and restList refuses instead of reading as empty", () => {
+    const now = 1_000_000, coreReset = 1_240;
+    const limited = { status: 1, stdout: "", stderr: "API rate limit exceeded (HTTP 403)" };
+    const reset = { status: 0, stdout: `${coreReset}\n`, stderr: "" };
+    const g = driveHooks([limited, reset, { status: 0, stdout: '[{"id":1}]', stderr: "" }], now);
+    try {
+        assert.equal(gh("api", "repos/x/y"), '[{"id":1}]');
+        assert.equal(g.sleeps.length, 1);
+        assert.equal(g.sleeps[0], (coreReset * 1000 - now) + 5_000);
+        assert.match(g.calls[1][1].join(" "), /rate_limit.*core/);
+    } finally { g.restore(); }
+    const e = driveHooks([limited, reset, limited, reset, limited, reset, limited], now);
+    try {
+        assert.throws(() => restList("repos/x/y/issues/1/comments"), /rate limited.*no verdict/);
+        assert.equal(e.sleeps.length, 3);
+        assert.match(e.calls[1][1].join(" "), /rate_limit.*core/);
+    } finally { e.restore(); }
+    const ok = driveHooks([{ status: 0, stdout: '[[{"id":1}],[{"id":2}]]', stderr: "" }], now);
+    try {
+        assert.deepEqual(restList("repos/x/y/issues/1/comments"), [{ id: 1 }, { id: 2 }]);
+    } finally { ok.restore(); }
+});
+
 test("exhausted rate-limit waits refuse a verdict instead of returning an empty answer", () => {
     const limited = { status: 1, stdout: 'HTTP/2.0 429 Too Many Requests\nX-RateLimit-Remaining: 0\nRetry-After: 30\n\n{"message":"rate limit"}' };
     const h = driveHooks([limited]);
     try {
         assert.throws(() => api("repos/x/y"), /rate limited.*no verdict/);
         assert.equal(h.sleeps.length, 3);
+        assert.deepEqual(h.sleeps, [30_000, 30_000, 30_000], "each wait honours the Retry-After header");
     } finally { h.restore(); }
     const err = { status: 1, stderr: "GraphQL: API rate limit already exceeded" };
     const reset = { status: 0, stdout: "1000\n" };
@@ -733,6 +757,13 @@ test("rateWait treats 429 as a limit even with budget left and honours Retry-Aft
     assert.ok(secondary);
     assert.equal(secondary.ms, 30_000);
     assert.match(secondary.why, /Retry-After 30s/);
+    // Retry-After alone makes a 403 a limit, with a body that does not say rate limit; the header is parsed off the raw reply.
+    const rawRetry = parseApiResponse("HTTP/2.0 403 Forbidden\nRetry-After: 30\n\n{\"message\":\"forbidden\"}");
+    assert.equal(rawRetry.retryAfter, 30);
+    assert.equal(isRateLimited(rawRetry), true);
+    const rawWait = rateWait(rawRetry, now);
+    assert.ok(rawWait);
+    assert.equal(rawWait.ms, 30_000);
     assert.ok(rateWait({ status: 403, remaining: 4000, reset: 1_100, retryAfter: null, body: "You have exceeded a secondary rate limit" }, now));
     assert.equal(rateWait({ status: 403, remaining: 4742, reset: 1_100, retryAfter: null, body: "Resource not accessible by personal access token" }, now), null);
 });

@@ -532,13 +532,10 @@ export function spareTheBudget() {
     hooks.sleep(wait.ms);
 }
 
-/** Every page of a REST list endpoint, flattened: `gh api --paginate --slurp` wraps the pages in an outer array. */
-function restList(path) {
-    try {
-        return JSON.parse(gh("api", "--paginate", "--slurp", path) || "[]").flat();
-    } catch {
-        return [];
-    }
+/** Every page of a REST list endpoint, flattened: `gh api --paginate --slurp` wraps the pages in an outer array.
+ *  A rate-limited read throws ("no verdict"): an empty list would read as nothing unread. */
+export function restList(path) {
+    return JSON.parse(gh("api", "--paginate", "--slurp", path) || "[]").flat();
 }
 
 function facts(pr, session, read = [], awaitReview = false) {
@@ -562,13 +559,10 @@ function facts(pr, session, read = [], awaitReview = false) {
         : [];
     // What the ruleset requires, and what the head has actually reported: the difference is the merge-when-green
     // trap (a required job that never produced a status). Both lists are names only; missingContexts is the diff.
-    let requiredContexts = [];
-    try {
-        requiredContexts = [...new Set((apiJson(`repos/${REPO}/rules/branches/main?per_page=100`, []) || [])
-            .filter((r) => r.type === "required_status_checks")
-            .flatMap((r) => r.parameters?.required_status_checks ?? [])
-            .map((c) => (typeof c === "object" ? c.context : c)))];
-    } catch { requiredContexts = []; }
+    const requiredContexts = [...new Set((apiJson(`repos/${REPO}/rules/branches/main?per_page=100`, []) || [])
+        .filter((r) => r.type === "required_status_checks")
+        .flatMap((r) => r.parameters?.required_status_checks ?? [])
+        .map((c) => (typeof c === "object" ? c.context : c)))];
     const reportedContexts = [
         ...(apiJson(`repos/${REPO}/commits/${sha}/check-runs?per_page=100`, {})?.check_runs ?? []).map((c) => c.name),
         ...(apiJson(`repos/${REPO}/commits/${sha}/status?per_page=100`, {})?.statuses ?? []).map((s) => s.context),
@@ -855,10 +849,16 @@ async function main() {
     // Pinned to the commit the rule was checked on: a push during the wait must never be merged untested.
     const args = ["pr", "merge", pr, "--squash", "--match-head-commit", f.sha, ...(held ? [] : ["--delete-branch"])];
     if (spawnSync("gh", args, { cwd: ROOT, stdio: "inherit" }).status !== 0) { console.log(`${pr}: merge FAILED`); process.exit(1); }
-    if (held) api(`repos/${REPO}/git/refs/heads/${f.head}`, "DELETE");
+    if (held) {
+        try { api(`repos/${REPO}/git/refs/heads/${f.head}`, "DELETE"); }
+        catch (e) { console.log(`${pr}: merged, but remote branch ${f.head} was not deleted (${e.message})`); }
+    }
     stopServers(servers, checkoutsOf(f.head).main);
     releaseHeld(heldRuns);
-    console.log(`${pr}: MERGED ${gh("pr", "view", pr, "--json", "mergeCommit", "-q", ".mergeCommit.oid").slice(0, 8)}${held ? ` (local branch ${f.head} kept: a checkout holds it)` : ""}`);
+    let mergedSha = "";
+    try { mergedSha = gh("pr", "view", pr, "--json", "mergeCommit", "-q", ".mergeCommit.oid").slice(0, 8); }
+    catch (e) { console.log(`${pr}: merge commit unknown (${e.message})`); }
+    console.log(`${pr}: MERGED${mergedSha ? ` ${mergedSha}` : ""}${held ? ` (local branch ${f.head} kept: a checkout holds it)` : ""}`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) main();
