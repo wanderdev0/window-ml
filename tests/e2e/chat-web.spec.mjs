@@ -5178,6 +5178,22 @@ test("files panel actions: the selection bar's buttons move no row, at desktop a
     }
 });
 
+test("files panel actions: a row's menu opened near the window's bottom is lifted into the window", async () => {
+    const { page, errors, at } = await actionPanel(DESKTOP, "list");
+    const r = await at("agent/d.txt").boundingBox();
+    await page.setViewportSize({ width: DESKTOP.width, height: Math.ceil(r.y + r.height + 12) });
+    await at("agent/d.txt").click({ button: "right" });
+    const menu = page.locator(".fp-menu");
+    await expect(menu.getByRole("menuitem", { name: "Delete…" })).toBeVisible();
+    await menu.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    const m = await menu.boundingBox(), height = page.viewportSize().height;
+    expect(m.height, "the menu is taller than the room under the pointer").toBeGreaterThan(height - r.y);
+    expect(m.y).toBeGreaterThanOrEqual(0);
+    expect(m.y + m.height).toBeLessThanOrEqual(height);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("files panel, phone width: the header holds no Files button, does not overflow, and the panel opens over the chat from the menu", async () => {
     const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`);
     await expect(page.locator(".chat-files-btn")).toHaveCount(0);
