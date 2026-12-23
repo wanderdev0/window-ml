@@ -31,8 +31,8 @@ const GENRES = {
     // The repo's own checks (scripts/check-*.mjs): broken doc links, JSDoc that contradicts its code, the prompt
     // review's age, and notebooks committed without the evidence they were run.
     checks: {
-        about: "the repo's own checks: doc links, JSDoc, the prompt review's age, notebooks run as committed, the build's pin refusal",
-        files: ["check-doc-links.test.mjs", "check-jsdoc.test.mjs", "check-notebooks.test.mjs", "check-prompt-review.test.mjs", "build-pin.test.mjs"],
+        about: "the repo's own checks: doc links, JSDoc, the prompt review's age, notebooks run as committed, the build's pin refusal, the reviewer pick",
+        files: ["check-doc-links.test.mjs", "check-jsdoc.test.mjs", "check-notebooks.test.mjs", "check-prompt-review.test.mjs", "build-pin.test.mjs", "review-load.test.mjs"],
     },
     // The session archive: the SQL both surfaces run (src/archive/db.ts), the same statements proven under a second
     // SQLite build, the bridge the phone keeps its copy over, and the Settings section that manages the folder.
@@ -50,7 +50,7 @@ const GENRES = {
     // LITERAL text against tsc's own emit.
     view: {
         about: "the view language: what level 1 admits and refuses, level 2 against a value, the reference render against tsc's emit, the TSX type-check, LITERAL text against tsc's emit, the iteration cap, the worker's compile and ml.view from code, and the `| view:` embed that finds, checks and draws a compiled view, and the View component docs sections against the compile",
-        files: ["view-grammar.test.mjs", "view-refusals.test.mjs", "view-value.test.mjs", "view-render.test.mjs", "view-conformance.test.mjs", "view-tsx-parity.test.mjs", "view-item-cap.test.mjs", "view-compile-worker.test.mjs", "view-from-code.test.mjs", "view-embed.test.mjs", "view-docs.test.mjs"],
+        files: ["view-grammar.test.mjs", "view-refusals.test.mjs", "view-value.test.mjs", "view-render.test.mjs", "view-conformance.test.mjs", "view-tsx-parity.test.mjs", "view-item-cap.test.mjs", "view-compile-worker.test.mjs", "view-copy-trust.test.mjs", "view-table.test.mjs", "view-from-code.test.mjs", "view-embed.test.mjs", "view-docs.test.mjs"],
     },
     // Secrets (SECRET_HANDLES.md, site-access.md): the registry of values held as secrets, the scrub that keeps them out
     // of what a page or the model reads, as each crossing applies it and over a ranged read, and the input that takes one.

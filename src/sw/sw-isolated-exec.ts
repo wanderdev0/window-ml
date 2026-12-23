@@ -30,6 +30,7 @@ import { ISOLATED_KIT_SOURCE } from "../isolated-kit.gen";
 import type { IsoAnswer } from "./iso-channel";
 import { coveredNow, PRIVACY_REFUSAL, privacyRefusal, tabCovered } from "./sw-privacy";
 import { execSourceUrl } from "./sw-exec-task";
+import { TURN_STOPPED } from "./sw-call-dispatch";
 import { EXEC_FS_WRITES } from "./sw-current-mounts";
 import { PAGE_BUNDLE } from "./page-tool-text";
 
@@ -108,7 +109,7 @@ export function onIsolatedMessage(msg: unknown, sender: chrome.runtime.MessageSe
 
 /** What a leased call adds (sw-exec-task.ts): the tag its wrapper's sourceURL carries, by which a cancel tells its frames
  *  from the page's, and who is told the CDP world's context once it exists. */
-export interface IsoLeaseHooks { tag?: string; onContext?: (id: number) => void }
+export interface IsoLeaseHooks { tag?: string; onContext?: (id: number) => void; stopped?: () => boolean }
 
 /** The comment that names a call's script `wml-exec-<tag>`, ending its source; none without a tag. */
 const sourceUrlTail = (tag: string | undefined): string => (tag ? `\n//# sourceURL=${execSourceUrl(tag)}` : "");
@@ -185,7 +186,14 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
         }, set() { return false; } });
     }, set() { return false; } }) : undefined;
     const __view = __B.members.includes("view") && __chanAsk ? Object.freeze({
-        compile(template, data) { return __chanAsk({ op: "view", call: "compile", args: [template, __handleOf(data)] }); },
+        // The name is read off its own data field once, as a handle's token is, so a getter never runs; only text crosses, and
+        // whole: a cut here would hide a registered value from the worker's scrub of the name as written.
+        compile(template, data, opts) {
+            const d = opts !== null && typeof opts === "object" ? Object.getOwnPropertyDescriptor(opts, "name") : undefined;
+            const n = d && ("value" in d ? d.value : false);
+            const name = n === undefined || n === null ? [] : [typeof n === "string" ? n : typeof n === "number" ? String(n) : false];
+            return __chanAsk({ op: "view", call: "compile", args: [template, __handleOf(data), ...name] });
+        },
     }) : undefined;
     const __t0 = {
         dereference(ref, opts) {
@@ -294,6 +302,7 @@ export async function runInUserScriptWorld(tabId: number, documentId: string, ru
     const stream = onStream ? `chrome.runtime.sendMessage({ type: "ISO_EXEC_STREAM", nonce: ${JSON.stringify(n)}, text: __t, ts: __ts })` : "";
     const ask = serve ? `((req) => chrome.runtime.sendMessage({ type: "ISO_EXEC_ASK", nonce: ${JSON.stringify(n)}, req }))` : "";
     const run = async (inner: string): Promise<unknown> => {
+        if (hooks.stopped?.()) return undefined;
         const [res] = await us.execute({ target: { tabId, documentIds: [documentId] }, worldId, injectImmediately: true, js: [{ code: isolatedWrapper(inner, b, n, stream, ask) + sourceUrlTail(hooks.tag) }] });
         return (res as { result?: unknown } | undefined)?.result;
     };
@@ -302,6 +311,7 @@ export async function runInUserScriptWorld(tabId: number, documentId: string, ru
         const [expr, body] = forms(code);
         let out: unknown;
         try { out = await run(expr); } catch { out = undefined; }
+        if (!isWrapped(out) && hooks.stopped?.()) return { error: TURN_STOPPED };
         if (!isWrapped(out)) {
             // Not run, or stopped. Only a script that never started (the expression form did not parse), in the document
             // it was routed for, is tried again: a second run of one that started would repeat what it did, and a new
@@ -392,8 +402,9 @@ export async function runInCdpWorld(tabId: number, documentId: string, runId: st
             { expression: isolatedWrapper(inner, b, n, stream, ask) + sourceUrlTail(hooks.tag), contextId, awaitPromise: true, returnByValue: true, userGesture: true }) as Promise<EvalResult>;
         const syntaxErr = (r: EvalResult) => /SyntaxError/.test(r?.exceptionDetails?.exception?.description || r?.exceptionDetails?.text || "");
         const [expr, body] = forms(code);
+        if (hooks.stopped?.()) return { error: TURN_STOPPED };
         let r = await evaluate(expr);
-        if (syntaxErr(r)) r = await evaluate(body);
+        if (syntaxErr(r)) { if (hooks.stopped?.()) return { error: TURN_STOPPED }; r = await evaluate(body); }
         // A description is V8's stack (the message, then its frames): only the message reaches the model.
         if (r?.exceptionDetails) return { error: `The exec threw: ${(r.exceptionDetails.exception?.description || r.exceptionDetails.text || "error").split("\n    at ")[0]}` };
         const out = r?.result?.value;
@@ -463,6 +474,8 @@ export async function runIsolatedExec(o: {
     /** The tag its sourceURL carries and who learns its CDP world's context: given by its lease (sw-exec-task.ts). */
     tag?: string;
     onContext?: (id: number) => void;
+    /** Whether the call was stopped, read right before the script is sent: a stopped one is not. */
+    stopped?: () => boolean;
     /** Where the scrub after the call (the step's hook, `forStored` for the render) would cut each clip of the console
      *  (sw-scrub.ts `cutSnapshot`): absent, the clips cut at their caps. */
     cut?: RawCut;
@@ -487,7 +500,7 @@ export async function runIsolatedExec(o: {
     }
     const code = expandPointers(o.js).code;
     const serve = o.reads.some((r) => r.error === undefined) || b.sh || b.fs || b.view || b.dynamicTools ? o.serve : undefined;
-    const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}) };
+    const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}), ...(o.stopped ? { stopped: o.stopped } : {}) };
     const r = o.how === "userScripts" ? await runInUserScriptWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks) : await runInCdpWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks);
     // A tab covered while the world ran: its result is dropped. The script itself is not stopped (a user-scripts world
     // cannot be, from outside; the CDP world ends when gate 2 lets go of the debugger), but nothing it found reaches the run.

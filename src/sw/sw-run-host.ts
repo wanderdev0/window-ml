@@ -43,8 +43,8 @@ import { sealedDescribe } from "../tools/tools";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
 import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission, releaseDebugger, releaseDebuggerAfter } from "./sw-cdp";
 import { grantsFor, dropCallGrants, serverToolKey, pendingApprovals, grantCredFetch, grantOnceFetch, consentFetch, fetchConsent, resolveApproval } from "./sw-consent";
-import { settingBeforeCard, settingCard, settingFacts, settingMeasureDeps, holdSettingChange, releaseSettingChange, noteSettingDeclined, watchSetting, settingEntries, settingChangedElsewhere, type SettingChange } from "./sw-change-setting";
-import { ASK_POLICY_CAUSE, BROKEN_POLICY_CAUSE, navOnlyWhy, startLeftWhy, judgeCall, fetchFacts, navigateFacts, actFacts, noteAct, dropActs, actsOf, rememberFetchUrls, withPolicies, addRunPolicy, askWhyOf, askedByPolicy, withoutAsked, takeArchiveNotice } from "./sw-policies";
+import { settingBeforeCard, settingCard, settingMeasureDeps, holdSettingChange, releaseSettingChange, noteSettingDeclined, watchSetting, settingEntries, settingChangedElsewhere, type SettingChange } from "./sw-change-setting";
+import { settingFacts, ASK_POLICY_CAUSE, BROKEN_POLICY_CAUSE, navOnlyWhy, startLeftWhy, judgeCall, fetchFacts, navigateFacts, actFacts, noteAct, dropActs, actsOf, rememberFetchUrls, withPolicies, addRunPolicy, askWhyOf, askedByPolicy, withoutAsked, takeArchiveNotice } from "./sw-policies";
 import { checkProposals, recordedFetches, measureBreadth, breadthNote, measureActBreadth, actBreadthNote, measureSettingBreadth, measureSettingRows, settingBreadthNote, recordedSettingKeys, type PolicyProposal, type SettingBreadth } from "./policy-proposal";
 import { approveManifest, checkManifestProposal, draftCardNote, type CheckedManifest } from "./sw-manifest-proposal";
 import { approveFilesRule, checkFilesRuleProposal, filesRuleCardFor } from "./sw-files-proposal";
@@ -60,6 +60,7 @@ import { runVision, workerWroteVision, type RunVision } from "./run-vision";
 import { withUserWatches } from "./sw-shared-watches";
 import { closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
 import { filesLostDrained, filesLostHeld, filesLostKept, openFilesLost } from "./sw-files-lost";
+import { noteDispatch, TURN_STOPPED } from "./sw-call-dispatch";
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execExpectMs, leaseExec, withExecLease } from "./sw-exec-task";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
 import { routeExec, execNames, namesDynamicTools, surveyMayEnterPage, withoutWorld, worldCardNote, type ExecRoute } from "./exec-routing";
@@ -298,13 +299,14 @@ function wholeDerefFor(runId: string): IsoDeps["deref"] {
 
 /**
  * The values a run holds, for a view compile (sw-view-compile.ts): its own pointers by exact id, the stored values under
- * its claim, and its session's registered-secret forms. A text past `UI_OUT_CAP` is refused, for the tool and for a cell.
+ * its claim, its session's registered-secret forms, and the scrub a view's name is checked against. A text past
+ * `UI_OUT_CAP` is refused, for the tool and for a cell.
  * @param {string} runId The run.
  * @param {boolean} [forTool] For `compile_view`: a tool's name is a handle for its latest output.
  * @returns {HeldValues} What `compileView` reads through.
  */
 function runHeldValues(runId: string, forTool?: boolean): HeldValues {
-    return heldValues(sessionTokens(runId), (key) => readStoredText(key, runId), () => sessionFakeForms(runId), forTool);
+    return { ...heldValues(sessionTokens(runId), (key) => readStoredText(key, runId), () => sessionFakeForms(runId), forTool), scrub: scrubForModel };
 }
 
 // LIVE tool-output streaming on the BACKGROUND path: the in-flight delegated tool's onStream, keyed by runId.
@@ -825,6 +827,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             recordRunLog(runId, { subsystem: "policy", kind: j.brokenAsk ? BROKEN_POLICY_CAUSE : j.decision, reason: j.by.label, detail: { policy: j.by.id, scope: j.by.scope, tool: name, url, element: element.name ?? "" } });
             return { decision: j.decision, label: j.by.label };
         }
+        // What lets an unmatched act run is named in the act default row's words (`DEFAULT_ROWS`, sw-policies.ts): add one, name it there.
         if (!j.decision && url && await senderSelfApproves({ url }).catch(() => false)) return { decision: "allow" as const, label: "this site is on the self-approval list" };
         return undefined;
     };
@@ -1458,7 +1461,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             config: {
                 system: systemPrompt, customSystem: false,
                 tools: configTools(),
-                maxSteps: p.maxSteps, think: p.think, env: true, vision: null, systemAppend: null, unattended: p.unattended, silent: p.silent,
+                maxSteps: p.maxSteps, think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), env: true, vision: null, systemAppend: null, unattended: p.unattended, silent: p.silent,
                 stream: p.stream,
             },
         };
@@ -1742,7 +1745,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         };
         // The discarded writes parked while no turn ran (sw-files-lost.ts) are queued beside the parked task results.
         Promise.all([hydrateTasks(runId).catch(() => { /* an unreadable table starts empty */ }), openFilesLost(runId).catch(() => { /* none parked */ })]).then(() => { openTaskTable(); return runBackgroundAgent(
-            { task: turnTask, systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, tokenStore: sessionTokens(runId), labelMatch: p.labelMatch, resumeMessages, images: p.images,
+            { task: turnTask, systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, tokenStore: sessionTokens(runId), labelMatch: p.labelMatch, resumeMessages, images: p.images,
               // A resumed turn follows a PERSON (a follow-up, Continue, Retry) — except a run resurrected after the
               // worker was evicted, where nobody was waited on.
               ...(resumeMessages && !resurrected ? { after: "human" as const } : {}) },
@@ -1797,7 +1800,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                 // rather than appearing whole when the model stops.
                                 ...(acc.calls?.length ? { calls: acc.calls } : {}) });
                         };
-                        const r = await streamAgentTurn({ messages, tools: toolDefs, model: modelNow(), think: p.think, hint },
+                        const r = await streamAgentTurn({ messages, tools: toolDefs, model: modelNow(), think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), hint },
                             (acc) => {
                                 // Kept even when this delta is throttled away, so the next one out — or the final
                                 // flush — carries the newest count rather than the last one that happened to fan.
@@ -1815,7 +1818,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         flush({ reasoning: r.reasoning || "", content: r.content || "", ...(calls ? { calls } : {}) });
                         return { content: r.content, tool_calls: r.tool_calls, reasoning: r.reasoning, usage: r.usage };
                     }
-                    const r = await fetchLLM({ messages, tools: toolDefs, model: modelNow(), think: p.think, raw: true, hint }, abortCtl.signal) as { content: string | null; tool_calls: ToolCall[]; reasoning: string | null; usage: TokenUsage | null };
+                    const r = await fetchLLM({ messages, tools: toolDefs, model: modelNow(), think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), raw: true, hint }, abortCtl.signal) as { content: string | null; tool_calls: ToolCall[]; reasoning: string | null; usage: TokenUsage | null };
                     return { content: r.content, tool_calls: r.tool_calls, reasoning: r.reasoning, usage: r.usage };
                 },
                 // Every result crosses into the model's context here, without the config's secrets; the text as the tool
@@ -1851,7 +1854,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 // it was being built, nav-handover.ts), is built again as the worker's run: never sent to the page as it was.
                 // A page the run is held on (nav-arrival.ts) runs nothing of it: the call is answered by the hold, or waits for
                 // the person's answer and carries it (`withArrival`).
-                delegateTool: (name, args, onStream, call) => name === "exec" && isNoTab(tabId) ? noTabExec(args, undefined, call) : withArrival(call, () => withShCalls(runId, call ? seqBase + call.seq : undefined, () => againIfHandedOver(async () => {
+                // Stamped here, with its turn's abort read in the same step: a call of a stopped turn goes no further (sw-call-dispatch.ts).
+                delegateTool: (name, args, onStream, call) => !noteDispatch(runId, call ? seqBase + call.seq : undefined, abortCtl.signal) ? Promise.resolve({ result: `Error: ${TURN_STOPPED}.` }) : name === "exec" && isNoTab(tabId) ? noTabExec(args, undefined, call) : withArrival(call, () => withShCalls(runId, call ? seqBase + call.seq : undefined, () => againIfHandedOver(async () => {
                     // This call's own key for the grants it mints on the tab (sw-consent.ts): another run on the same tab
                     // ending its call drops only its own.
                     const callKey = {};
@@ -1870,7 +1874,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         // The step's saved record of the view, for the sidebar's `| view:` embed (ViewRecord): written here only.
                         let record: Promise<import("../contract").ViewRecord | null> = Promise.resolve(null);
                         try {
-                            const result = await compileViewTool(defineTool, { compile: async (t, h) => { const r = await compileView(t, h, mint, held); record = viewRecordOf(r, t, "handle" in r ? r.handle : h, 0, scrubForModel); return r; } }).run(args) as string;
+                            const result = await compileViewTool(defineTool, { compile: async (t, h, name) => { const r = await compileView(t, h, mint, held, name); record = viewRecordOf(r, t, "handle" in r ? r.handle : h, 0, scrubForModel, name); return r; } }).run(args) as string;
                             const v = await record;
                             return { result, ...(v ? { views: [v] } : {}) };
                         }
@@ -1934,9 +1938,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // Each view the cell compiles is recorded on the step (ViewRecord), by this host only.
                             const viewRecords: Promise<import("../contract").ViewRecord | null>[] = [];
                             const viewCall = execNames(js).view && call ? viewCallFor({ runHash: runId, seq: seqBase + call.seq }, runHeldValues(runId),
-                                (r, t, h, k) => { viewRecords.push(viewRecordOf(r, t, h, k, scrubForModel)); }) : undefined;
-                            const view = viewCall ? async (template: string, handle: string): Promise<IsoAnswer> => {
-                                try { return { ok: await viewCall(template, handle) }; }
+                                (r, t, h, k, name) => { viewRecords.push(viewRecordOf(r, t, h, k, scrubForModel, name)); }) : undefined;
+                            const view = viewCall ? async (template: string, handle: string, name?: string | false): Promise<IsoAnswer> => {
+                                try { return { ok: await viewCall(template, handle, name) }; }
                                 catch (e) { return { error: (await forPage({ error: (e as Error)?.message || String(e) })).error }; }
                             } : undefined;
                             // What the worker serves the script reaches it faked (ruling 133): its stored columns and settings.
@@ -1965,7 +1969,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const out = await runIsolatedExec({
                                 maxChars: (args as { maxChars?: unknown }).maxChars,
                                 ...(cut ? { cut } : {}),
-                                tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, documentId: docNow, sh: !!sh, fs: !!fsCall, view: !!view, dynamicTools: !!dyn,
+                                tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, stopped: ctl.stopped, documentId: docNow, sh: !!sh, fs: !!fsCall, view: !!view, dynamicTools: !!dyn,
                                 // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh, ml.fs and ml.view.
                                 serve: ctl.guard(isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(view ? { view } : {}), ...(dyn ? { dyn } : {}) })),
                                 // Made only for a script that names it, as a survey's is (tryReadonly below).

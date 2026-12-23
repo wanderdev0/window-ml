@@ -409,8 +409,10 @@ export interface ExportStep {
      *  them: the view id, the template and the handle as compiled, and the call's place within the step (0 for
      *  `compile_view`). Only for a template the secret scrub leaves unchanged. A `| view:` embed draws the view only when
      *  `view` is the id minted from the run's hash, the step's seq, `n`, the template and the handle. Absent when the step
-     *  compiled none, and in exports of steps stored before it was recorded (2026-12-19). */
-    views?: { view: string; template: string; handle: string; n: number }[];
+     *  compiled none, and in exports of steps stored before it was recorded (2026-12-19). `name` is the name the compile
+     *  was given, cleaned to a-z, 0-9, `_` and `-`, which an embed may write in place of the id; the id is not minted from
+     *  it. Absent without one, and in steps stored before names existed (2026-12-22). */
+    views?: { view: string; template: string; handle: string; n: number; name?: string }[];
     /** Output the tool streamed as it worked, when it streamed. */
     streamOutput?: string;
     /** `[offsetInStreamOutput, epochMs]` per line, stamped by whatever produced the

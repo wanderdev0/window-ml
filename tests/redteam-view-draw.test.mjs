@@ -349,9 +349,14 @@ test("2.2 gone output: a record whose output is no longer in the run draws as an
 });
 
 test("2.3 prose contexts stay prose: code spans, fences, link text and malformed forms mint no view token; a valid bare embed beside them draws once", HT, async () => {
-    const r = recAt();
+    const r = [0, 1, 2].map((n) => recAt({ n })).find((x) => /[a-f]/.test(idOf(x)));
+    assert.ok(r, "need a view id with a hex letter for the upper-case control");
     const V = idOf(r);
+    const V_UP = V.toUpperCase();
+    assert.notEqual(V_UP, V);
     const badCheck = V.slice(0, 6) + (V[6] === "0" ? "1" : "0");
+    // Forms the rules leave prose: code, links, a malformed pipe or slot, @view: empty or spaced, and a 7-hex string an
+    // id's shape with a wrong check character (an id's form, never a name; the reference is refused as before).
     const safe = [
         `\`![x](@view:${V})\``,
         `\`![x](@tool:${OUT} | view:${V})\``,
@@ -367,15 +372,11 @@ test("2.3 prose contexts stay prose: code spans, fences, link text and malformed
         `![x](@view:${V}:out)`,
         `![x](@tool:${OUT} | view:${V} | view:${V})`,
         `![x](@view:${badCheck})`,
-        `![x](@view:${V.slice(0, 6)})`,
-        `![x](@view:${V}0)`,
         "![x](@view:ABCDEF0)",
-        "![x](@view:e464f3g)",
         "![x](@view:)",
         `![x](@view: ${V})`,
         `![x](@view:${V} )`,
         `[x](@view:${V})`,
-        `![x](@view:${V.slice(0, 6)}) and ![y](@view:e464f3g)`,
     ];
     const unclosed = [
         "```\n![x](@view:" + V + ")",
@@ -401,6 +402,44 @@ test("2.3 prose contexts stay prose: code spans, fences, link text and malformed
     assert.equal(a.querySelectorAll(".view-drawn").length, 1);
     assert.equal(a.querySelectorAll(".view-fallback").length, 0);
     assert.deepEqual(valuesDrawn(a), ["Ambra", "89", "Borgo", "120"]);
+    // Forms that are references but name no view of this session: a 6-hex and an 8-hex name, and a 7-character name
+    // with a non-hex letter. Each mints one bare token whose view is as written, names no tool id, and draws the
+    // not-in-session line; the pipe form names its output and draws it plain beside the same line.
+    for (const name of [V.slice(0, 6), `${V}0`, "e464f3g"]) {
+        const bare = `![c](@view:${name})`;
+        const toks = splitAnswer(bare).filter((s) => s.kind === "token");
+        assert.equal(toks.length, 1, bare);
+        assert.equal(toks[0].view, name, bare);
+        assert.equal(toks[0].id, "", bare);
+        assert.equal(toks[0].bare, true, bare);
+        assert.equal(tokenIdsIn(bare).size, 0, `${bare}: a view ref is not a tool id`);
+        const wb = await stepRun(bare, { result: VSHORT }, [r], { task: `name-${name}` });
+        const ab = answerEl(wb);
+        assert.ok(ab, bare);
+        assert.equal(ab.querySelectorAll(".view-drawn").length, 0, bare);
+        assert.equal(ab.querySelectorAll(".view-v").length, 0, bare);
+        assert.deepEqual([...ab.querySelectorAll(".view-fallback")].map((e) => e.textContent), [viewNotInSession(name)], bare);
+        const pipe = `![c](@tool:${OUT} | view:${name})`;
+        const ptoks = splitAnswer(pipe).filter((s) => s.kind === "token");
+        assert.equal(ptoks.length, 1, pipe);
+        assert.equal(ptoks[0].view, name, pipe);
+        assert.equal(ptoks[0].id, OUT, pipe);
+        assert.deepEqual([...tokenIdsIn(pipe)], [OUT], pipe);
+        const wp = await stepRun(pipe, { result: VSHORT }, [r], { task: `pipe-${name}` });
+        const ap = answerEl(wp);
+        assert.ok(ap, pipe);
+        assert.equal(ap.querySelectorAll(".view-drawn").length, 0, pipe);
+        assert.equal(ap.querySelectorAll(".view-v").length, 0, pipe);
+        assert.deepEqual([...ap.querySelectorAll(".view-fallback")].map((e) => e.textContent), [viewNotInSession(name)], pipe);
+        assert.ok(ap.textContent.includes("Ambra") && ap.textContent.includes("Borgo"), `${pipe}: the output is drawn plain beside the line`);
+    }
+    // Control: an id written in upper case is that id, so the bare form still draws the run's own view.
+    const wUp = await stepRun(`![u](@view:${V_UP})`, { result: VSHORT }, [r], { task: "upper" });
+    const aUp = answerEl(wUp);
+    assert.ok(aUp, "an upper-case id is a bare embed");
+    assert.equal(aUp.querySelectorAll(".view-drawn").length, 1);
+    assert.equal(aUp.querySelectorAll(".view-fallback").length, 0);
+    assert.deepEqual(valuesDrawn(aUp), ["Ambra", "89", "Borgo", "120"]);
 });
 
 test("2.4 embed syntax is literal: in output text and inside a drawn value it is never parsed or drawn as a nested view", HT, async () => {
@@ -622,7 +661,7 @@ test("4.3 alias failures: an unknown or foreign tool is the one unknown-handle l
     ]) {
         const rr = await compileView(TPL_TEXT, alias, mint, held);
         assert.ok(!compiled(rr), label);
-        assert.equal(rr.errors[0].text, `@tool:${id} holds ${kindWord}, not JSON; a view binds a JSON value in this version`, label);
+        assert.equal(rr.errors[0].text, `@tool:${id} holds ${kindWord}, not JSON or a table; a view binds a JSON value or a table`, label);
         assert.ok(!JSON.stringify(rr).includes(mark), `${label}: no value in the refusal`);
     }
     const unk = await compileView(TPL_TEXT, "@tool:zqxtool", mint, held);
@@ -710,7 +749,7 @@ test("5.1 12000 bound: compile_view refuses an output past UI_OUT_CAP with viewT
     const text = await run("t".repeat(UI_OUT_CAP + 1), "text/plain");
     const fetchText = text.heard.find((e) => e.tool === "fetch_url");
     assert.ok(fetchText);
-    assert.equal(String(text.r.results[0]), `not compiled, 1 error\n@tool:${fetchText.token} holds text, not JSON; a view binds a JSON value in this version`);
+    assert.equal(String(text.r.results[0]), `not compiled, 1 error\n@tool:${fetchText.token} holds text, not JSON or a table; a view binds a JSON value or a table`);
     assert.ok(!String(text.r.results[0]).includes("longer than a view draws"), "kind is named first");
 });
 

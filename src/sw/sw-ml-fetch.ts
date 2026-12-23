@@ -24,6 +24,7 @@ import { fetchKey } from "../fetch-canon";
 import { recordRunLog } from "./sw-run-log";
 import type { FetchResult, WireRealm } from "../contract";
 import { taskCallEnded, taskEndedRefusal } from "./sw-tasks";
+import { clientTurnStopped } from "./sw-call-dispatch";
 
 /** The longest URL `ml.fetch` takes from a cell. */
 export const CELL_FETCH_URL_MAX = 4096;
@@ -42,6 +43,8 @@ export interface FetchCallCtx {
     site?: import("../ask-site").SiteOfCall;
     /** The detached task the call is from, when its code's client is marked: its ask is that task's. */
     task?: import("./ml-wire-serve").CallTask;
+    /** Whether the code's turn is stopped and the code never detached, read right before the request. */
+    stopped?: () => boolean;
     /** Charge the answer's size to the code's one budget. */
     charge(chars: number): void;
 }
@@ -58,7 +61,7 @@ export type FetchAnswer = Pick<FetchResult, "url" | "status" | "ok" | "type" | "
 export function fetchMemberFor(client: WireClient, charge: (chars: number) => void, task?: CallTask): WireMember | undefined {
     const run = client.run;
     if (!run || !isWorkerRun(run)) return undefined;
-    const ctx = (): FetchCallCtx => ({ runId: run, realm: client.realm, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}), charge });
+    const ctx = (): FetchCallCtx => ({ runId: run, realm: client.realm, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}), stopped: () => clientTurnStopped(client), charge });
     return { run: (url: unknown, opts?: unknown) => fetchCall(ctx(), [url, opts]), at: (site, url: unknown, opts?: unknown) => fetchCall({ ...ctx(), site: { ...site, call: "ml.fetch" } }, [url, opts]) };
 }
 
@@ -154,8 +157,8 @@ export async function fetchCall(ctx: FetchCallCtx, args: readonly unknown[]): Pr
     // judged by the same narrow rule alone (`hops`): no same-site pass. An uncovered target is refused, not asked: the
     // error names it, and the code asks for it by calling ml.fetch on it.
     const covered = (u: string, as?: string): boolean => (askedNow && u === url) || cellFetchCovered(ctx.runId, u, as ?? (u === url ? spelled : undefined));
-    // Its task ended or was cancelled while the call was judged: no request is made.
-    if (ctx.task && taskCallEnded(ctx.runId, ctx.task.id)) throw new WireError("Denied", taskEndedRefusal(`ml.fetch(${JSON.stringify(url.slice(0, 200))})`));
+    // Its task ended, or its turn was stopped, while the call was judged: no request is made.
+    if ((ctx.task && taskCallEnded(ctx.runId, ctx.task.id)) || ctx.stopped?.()) throw new WireError("Denied", taskEndedRefusal(`ml.fetch(${JSON.stringify(url.slice(0, 200))})`));
     const r = await fetchUrlFor({ url, format }, { untrusted: true, disclose: false, consented: covered, takeCred: () => false, hops: covered, onlyAsked: true });
     if (r.refusedHop) {
         const to = JSON.stringify(r.refusedHop.slice(0, 200));

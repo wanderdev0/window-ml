@@ -8,6 +8,7 @@ import type { AgentStep } from "../store";
 import { stepKey } from "../ui-kit";
 import { truncate } from "../format";
 import { IconWarn } from "../icons";
+import { VisibleText } from "../visible-text";
 import { localHostOf } from "../../local-address";
 import { fetchKey } from "../../fetch-canon";
 import { NOTES_SCHEMA, notesMessages, parseNotes, type LineNote } from "../code/annotate";
@@ -170,7 +171,7 @@ export interface Intent { verb: string; kind?: string; target?: string; selector
 function ActionLink({ url }: { url: string }) {
     return (
         <a class="action-link" href={url} target="_blank" rel="noopener noreferrer"
-            onClick={(e) => { e.preventDefault(); services().openLink(url); }}>{url}</a>
+            onClick={(e) => { e.preventDefault(); services().openLink(url); }}><VisibleText text={url} line /></a>
     );
 }
 
@@ -190,19 +191,19 @@ export function IntentSentence({ intent }: { intent: Intent }) {
     return (
         <div class="action-sentence">
             {intent.link
-                ? <>Agent wants to <span class="action-verb">{intent.verb.toLowerCase()}</span> <ActionLink url={intent.target || ""} /></>
-                : <>Agent wants to <span class="action-verb">{intent.verb.toLowerCase()}</span>
-                    {isType ? <> “<b class="action-target">{truncate(intent.input || "", 100)}</b>” into</> : null}
-                    {" the "}{intent.kind || "element"}
-                    {intent.target ? <> <b class="action-target">“{intent.target}”</b></> : null}
+                ? <>Agent wants to <span class="action-verb"><VisibleText text={intent.verb.toLowerCase()} line /></span> <ActionLink url={intent.target || ""} /></>
+                : <>Agent wants to <span class="action-verb"><VisibleText text={intent.verb.toLowerCase()} line /></span>
+                    {isType ? <> “<b class="action-target"><VisibleText text={truncate(intent.input || "", 100)} line /></b>” into</> : null}
+                    {" the "}<VisibleText text={intent.kind || "element"} line />
+                    {intent.target ? <> <b class="action-target">“<VisibleText text={intent.target} line />”</b></> : null}
                     {isType && intent.submit ? <> and <span class="action-submit">submit</span> it</> : null}</>}
-            {intent.note ? <span class="action-note"> · {intent.note}</span> : null}.
+            {intent.note ? <span class="action-note"> · <VisibleText text={intent.note} line /></span> : null}.
             {/* FETCHING AS THE USER changes what a yes means: it spends their identity on that site, so the agent
                 reads whatever they can read while signed in there. It used to ride the trailing note, which is
                 DIMMED — the faintest thing on the card carrying the most consequential fact on it. It is its own
                 line now, like the other two facts that change the meaning of approving. */}
             {intent.asYou
-                ? <div class="action-xorigin"><IconWarn /><span><b>This runs as you</b> — it sends your cookies for <b class="xorigin-host">{intent.asYou}</b>, so it reads whatever you can read there while signed in.</span></div>
+                ? <div class="action-xorigin"><IconWarn /><span><b>This runs as you</b> — it sends your cookies for <b class="xorigin-host"><VisibleText text={intent.asYou} line /></b>, so it reads whatever you can read there while signed in.</span></div>
                 : null}
             {intent.local ? <LocalAddressLine host={intent.local} /> : null}
         </div>
@@ -217,7 +218,7 @@ export function IntentSentence({ intent }: { intent: Intent }) {
  * @gallery {"host": "127.0.0.1:8080"}
  */
 export function LocalAddressLine({ host }: { host: string }) {
-    return <div class="action-xorigin"><IconWarn /><span><b>This reaches your machine or local network</b>: <b class="xorigin-host">{host}</b> is not a public address.</span></div>;
+    return <div class="action-xorigin"><IconWarn /><span><b>This reaches your machine or local network</b>: <b class="xorigin-host"><VisibleText text={host} line /></b> is not a public address.</span></div>;
 }
 
 /**

@@ -59,8 +59,9 @@ export interface IsoDeps {
      *  construction decides, never anything the request says (FILE_ATTACHMENTS.md, "Writes"). */
     fsWrites?: boolean;
     /** `ml.view.compile`, bound by the worker to the run and the step the exec runs in (sw-view-compile.ts); absent for a
-     *  script that does not name `ml.view`. The template and the handle string are checked here first. */
-    view?: (template: string, handle: string) => Promise<IsoAnswer>;
+     *  script that does not name `ml.view`. The template and the handle string are checked here first; `name` crosses as
+     *  the text the script gave (false for a value that is no text), and the compile cleans or refuses it. */
+    view?: (template: string, handle: string, name?: string | false) => Promise<IsoAnswer>;
     /** `ml.dynamicTools`'s calls, `(bundle, fn, args)`, bound by the worker to the run and the step the exec runs in
      *  (sw-ml-dynamic.ts); absent unless the switch is on and the script names it. Each is asked of the person there. */
     dyn?: (args: [string, string, Record<string, unknown>] | [string] | [string, unknown]) => Promise<IsoAnswer>;
@@ -207,10 +208,12 @@ export function isoServer(runId: string, reads: readonly PreRead[], deps: IsoDep
         if (q.op === "view") {
             const c = (q as { call?: unknown }).call, a = (q as { args?: unknown }).args;
             if (!deps.view) return { error: ISO_REFUSED.noView };
-            if (c !== "compile" || !Array.isArray(a) || a.length !== 2 || typeof a[0] !== "string") return { error: ISO_REFUSED.malformed };
+            if (c !== "compile" || !Array.isArray(a) || (a.length !== 2 && a.length !== 3) || typeof a[0] !== "string" || (a.length === 3 && typeof a[2] !== "string" && a[2] !== false)) return { error: ISO_REFUSED.malformed };
             if (a[0].length > ISO_VIEW_TEMPLATE_MAX) return { error: ISO_REFUSED.viewSize };
             if (typeof a[1] !== "string" || a[1].length > ISO_VIEW_HANDLE_MAX) return { error: ISO_REFUSED.viewHandle };
-            try { return await deps.view(a[0], a[1]); } catch (e) { return { error: (e as Error)?.message || String(e) }; }
+            // Refused, never cut: the name is scrubbed as it was written.
+            if (typeof a[2] === "string" && a[2].length > ISO_VIEW_TEMPLATE_MAX) return { error: ISO_REFUSED.malformed };
+            try { return await (a.length === 3 ? deps.view(a[0], a[1], a[2] as string | false) : deps.view(a[0], a[1])); } catch (e) { return { error: (e as Error)?.message || String(e) }; }
         }
         return { error: ISO_REFUSED.malformed };
     };

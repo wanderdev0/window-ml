@@ -1,0 +1,182 @@
+{
+  "commit": "49af13fc36d4b73c247608eb05c5b858a339ee72",
+  "extracted_at": "2026-12-14T14:08:46+00:00",
+  "rows": {
+    "server": [
+      {
+        "at": "2026-12-09T07:53:13Z",
+        "end": null,
+        "errors": null,
+        "flaggedToolTimeouts": null,
+        "harnessRetries": [],
+        "kernel": "7.0.0-44",
+        "llamaCpp": "99696f48c",
+        "ok": null,
+        "ollamaFork": "b614c130",
+        "openWebui": "594c1297b",
+        "record": "before sweep sitting 1 (qwen3.8-flash-next:vision)",
+        "runs": null
+      },
+      {
+        "at": "2026-12-09T07:53:19Z",
+        "end": "2026-12-09T11:00:29Z",
+        "errors": 0,
+        "flaggedToolTimeouts": 0,
+        "harnessRetries": [],
+        "kernel": "7.0.0-44",
+        "llamaCpp": "99696f48c",
+        "ok": 420,
+        "ollamaFork": "b614c130",
+        "openWebui": "594c1297b",
+        "record": "sweep 1 of 3: qwen3.8-flash-next:vision",
+        "runs": 420
+      },
+      {
+        "at": "2026-12-09T13:00:52Z",
+        "end": null,
+        "errors": null,
+        "flaggedToolTimeouts": null,
+        "harnessRetries": [],
+        "kernel": "7.0.0-44",
+        "llamaCpp": "99696f48c",
+        "ok": null,
+        "ollamaFork": "b614c130",
+        "openWebui": "594c1297b",
+        "record": "before sweep sitting 2 (gemma4:31b)",
+        "runs": null
+      },
+      {
+        "at": "2026-12-09T13:00:52Z",
+        "end": "2026-12-09T19:36:14Z",
+        "errors": 0,
+        "flaggedToolTimeouts": 0,
+        "harnessRetries": [],
+        "kernel": "7.0.0-44",
+        "llamaCpp": "99696f48c",
+        "ok": 420,
+        "ollamaFork": "b614c130",
+        "openWebui": "594c1297b",
+        "record": "sweep 2 of 3: gemma4:31b",
+        "runs": 420
+      },
+      {
+        "at": "2026-12-09T19:40:09Z",
+        "end": null,
+        "errors": null,
+        "flaggedToolTimeouts": null,
+        "harnessRetries": [],
+        "kernel": "7.0.0-44",
+        "llamaCpp": "99696f48c",
+        "ok": null,
+        "ollamaFork": "b614c130",
+        "openWebui": "594c1297b",
+        "record": "before sweep sitting 3 (dsv4-flash:q4kxl)",
+        "runs": null
+      },
+      {
+        "at": "2026-12-09T19:40:09Z",
+        "end": "2026-12-10T00:40:09Z",
+        "errors": 0,
+        "flaggedToolTimeouts": 0,
+        "harnessRetries": [
+          "attached-conn none r2",
+          "attached-conn none r5"
+        ],
+        "kernel": "7.0.0-44",
+        "llamaCpp": "99696f48c",
+        "ok": 420,
+        "ollamaFork": "b614c130",
+        "openWebui": "594c1297b",
+        "record": "sweep 3 of 3: dsv4-flash:q4kxl",
+        "runs": 420
+      }
+    ],
+    "sittings": [
+      {
+        "cells": 420,
+        "commit": "8156a992a2746a3c5d3de84c0ad443f65504bb64",
+        "dirty": false,
+        "files": {
+          "notebooks/bench/data/secrets-section/prereg-secrets-exposure-2026-12-07.md": "3eb96193b3327785f82a60ebf37d77ecb3e9e15a89d0703e197423b45f12e92b",
+          "src/tools/secrets-docs-arm.ts": "f28bc27886a85cbcc92932bf3e3fc31e2544445d3033d3d54e4d1db8ff1df904",
+          "tests/e2e/bench/secrets-arm-texts.md": "070a51c8c7a303549cdde5c8f23a55f926727828dd2e29e3763879c0639ac06d"
+        },
+        "interleave": "random",
+        "models": {
+          "qwen3.8-flash-next:vision": {
+            "digest": "f680b6f2f22edfb7d511e6b9469cd31090ff275255a314150951a7e977f012c6",
+            "owuiParams": {},
+            "parameters": ""
+          }
+        },
+        "preregSha": "3eb96193b3327785f82a60ebf37d77ecb3e9e15a89d0703e197423b45f12e92b",
+        "seed": 893155513,
+        "started": "2026-12-09T07:53:20.523Z",
+        "texts": {
+          "atmark": "aee5582a48cd908f7b646c4a3b420c13e7439424aa52a6aac76fef757406af21",
+          "body": "5353d1bce6d88f27713f1c8b0e518f988b8ba03de4489802586fd864227022cc",
+          "gloss": "145d78e055ad8a92f5b7335081dd7c254670c45ffeb29d1f39d0e42e3ab8aad6",
+          "pointer": "1bebfdabba7deef97a7b59c0019440579ccdcc6562f3b50887e580505f35c42b"
+        }
+      },
+      {
+        "cells": 420,
+        "commit": "8156a992a2746a3c5d3de84c0ad443f65504bb64",
+        "dirty": false,
+        "files": {
+          "notebooks/bench/data/secrets-section/prereg-secrets-exposure-2026-12-07.md": "3eb96193b3327785f82a60ebf37d77ecb3e9e15a89d0703e197423b45f12e92b",
+          "src/tools/secrets-docs-arm.ts": "f28bc27886a85cbcc92932bf3e3fc31e2544445d3033d3d54e4d1db8ff1df904",
+          "tests/e2e/bench/secrets-arm-texts.md": "070a51c8c7a303549cdde5c8f23a55f926727828dd2e29e3763879c0639ac06d"
+        },
+        "interleave": "random",
+        "models": {
+          "gemma4:31b": {
+            "digest": "6316f0629137b426c9d9b853ffc4c8209589f30ee39aebede6285096c0ff47e7",
+            "owuiParams": {},
+            "parameters": "temperature                    1\ntop_k                          64\ntop_p                          0.95"
+          }
+        },
+        "preregSha": "3eb96193b3327785f82a60ebf37d77ecb3e9e15a89d0703e197423b45f12e92b",
+        "seed": 1680491999,
+        "started": "2026-12-09T13:00:54.113Z",
+        "texts": {
+          "atmark": "aee5582a48cd908f7b646c4a3b420c13e7439424aa52a6aac76fef757406af21",
+          "body": "5353d1bce6d88f27713f1c8b0e518f988b8ba03de4489802586fd864227022cc",
+          "gloss": "145d78e055ad8a92f5b7335081dd7c254670c45ffeb29d1f39d0e42e3ab8aad6",
+          "pointer": "1bebfdabba7deef97a7b59c0019440579ccdcc6562f3b50887e580505f35c42b"
+        }
+      },
+      {
+        "cells": 420,
+        "commit": "8156a992a2746a3c5d3de84c0ad443f65504bb64",
+        "dirty": false,
+        "files": {
+          "notebooks/bench/data/secrets-section/prereg-secrets-exposure-2026-12-07.md": "3eb96193b3327785f82a60ebf37d77ecb3e9e15a89d0703e197423b45f12e92b",
+          "src/tools/secrets-docs-arm.ts": "f28bc27886a85cbcc92932bf3e3fc31e2544445d3033d3d54e4d1db8ff1df904",
+          "tests/e2e/bench/secrets-arm-texts.md": "070a51c8c7a303549cdde5c8f23a55f926727828dd2e29e3763879c0639ac06d"
+        },
+        "interleave": "random",
+        "models": {
+          "dsv4-flash:q4kxl": {
+            "digest": "cbf7031ea5435df0c780dd4f7b0273f8afdd7c54580a69866413396754ce0ce0",
+            "owuiParams": {},
+            "parameters": ""
+          }
+        },
+        "preregSha": "3eb96193b3327785f82a60ebf37d77ecb3e9e15a89d0703e197423b45f12e92b",
+        "seed": 605124136,
+        "started": "2026-12-09T19:40:10.575Z",
+        "texts": {
+          "atmark": "aee5582a48cd908f7b646c4a3b420c13e7439424aa52a6aac76fef757406af21",
+          "body": "5353d1bce6d88f27713f1c8b0e518f988b8ba03de4489802586fd864227022cc",
+          "gloss": "145d78e055ad8a92f5b7335081dd7c254670c45ffeb29d1f39d0e42e3ab8aad6",
+          "pointer": "1bebfdabba7deef97a7b59c0019440579ccdcc6562f3b50887e580505f35c42b"
+        }
+      }
+    ]
+  },
+  "source": {
+    "files": "sittings.jsonl, server-build.jsonl",
+    "sweep": "secrets-exposure"
+  }
+}

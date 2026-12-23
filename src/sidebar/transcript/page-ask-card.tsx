@@ -20,7 +20,7 @@ const argsLang = (text: string): "json" | "text" => { try { JSON.parse(text); re
  * The arguments as a code block in the person's code style, the text exactly as given. `CodeBlock`, never ui-kit's `Code`: `Code` makes an
  * address or `@tool:` pointer clickable, and text the page wrote must not become a control.
  */
-const ArgsBlock = ({ text = "" }: { text?: string }) => <div class="page-ask-json"><CodeBlock text={text} lang={argsLang(text)} lineNumbers={codeLineNumbers.value} /></div>;
+const ArgsBlock = ({ text = "", json }: { text?: string; json: boolean }) => <div class="page-ask-json"><CodeBlock text={text} lang={argsLang(text)} lineNumbers={codeLineNumbers.value} visible={json ? "json" : "prose"} /></div>;
 
 /**
  * What the card remembers of a press, per ask: the answer button the last pointer press began on. A layout move (the view toggle, a
@@ -57,6 +57,8 @@ export const pageAskGuard = (id: string): { down: (e: PointerEvent) => void; ok:
  * and the show-all included, marks the card's layout as moved.
  */
 function ArgsRow({ a, l }: { a: StepAsk; l: PageCardLine }) {
+    // Arguments that are one string are drawn as that string, not as JSON (`pageCardLines`).
+    const json = typeof a.facts?.args !== "string";
     const [asTree, setAsTree] = useState(false);
     const tv = useMemo(() => argsTreeValue(a.facts?.args, l.shown, !!l.fullLabel), [a.facts?.args, l.shown, l.fullLabel]);
     const label = asTree ? PAGE_ARGS_VIEW.toText : PAGE_ARGS_VIEW.toTree;
@@ -64,8 +66,8 @@ function ArgsRow({ a, l }: { a: StepAsk; l: PageCardLine }) {
         <div class="page-ask-args" onClickCapture={() => pageAskMoved(a.id)}>
             <div class="page-ask-label">{l.label}</div>
             {tv ? <button type="button" class={`code-tool page-ask-view${asTree ? " on" : ""}`} aria-pressed={asTree} aria-label={label} {...cursorTipPlain(label)} onClick={() => setAsTree((v) => !v)}>{asTree ? PAGE_ARGS_VIEW.text : PAGE_ARGS_VIEW.tree}</button> : null}
-            {tv && asTree ? <div class="page-ask-json"><div class="code"><div class="hljs page-ask-tree"><JsonNode v={tv.value} inert /></div></div></div> : <ArgsBlock text={l.shown} />}
-            {l.fullLabel ? <details><summary>{l.fullLabel}</summary><ArgsBlock text={l.full} /></details> : null}
+            {tv && asTree ? <div class="page-ask-json"><div class="code"><div class="hljs page-ask-tree"><JsonNode v={tv.value} inert /></div></div></div> : <ArgsBlock text={l.shown} json={json} />}
+            {l.fullLabel ? <details><summary>{l.fullLabel}</summary><ArgsBlock text={l.full} json={json} /></details> : null}
         </div>
     );
 }

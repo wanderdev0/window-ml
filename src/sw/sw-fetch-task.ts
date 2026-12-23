@@ -9,7 +9,8 @@
 
 import { detachTask, type TaskExecutor, type TaskOutcome } from "./sw-tasks";
 import { recordRunLog } from "./sw-run-log";
-import { runControllers, runInboxes } from "./sw-runs";
+import { runInboxes } from "./sw-runs";
+import { TURN_STOPPED, turnSignal } from "./sw-call-dispatch";
 import { FETCH_DETACHED_MAX_MS, FETCH_LEASE_MAX_MS, FETCH_LEASE_MS, FETCH_TAIL_ABSENT, fetchCancelText, fetchCapText, fetchDetachedText } from "../agent/fetch-lease";
 
 /** What the leased call answers past its lease: the text the model reads instead of the result. */
@@ -52,12 +53,13 @@ export function leaseFetch<R>(o: LeasedFetch<R>): Promise<R | FetchDetached> {
     let settleTask: ((x: TaskOutcome) => void) | undefined;
     return new Promise<R | FetchDetached>((resolve, reject) => {
         // A Stop while it runs attached aborts it: the turn is over, and nothing would end a task made now.
-        const signal = runControllers.get(o.runId)?.signal;
+        const signal = turnSignal(o.runId, o.seq);
+        if (signal?.aborted) { reject(new Error(TURN_STOPPED)); return; }
         const onStop = (): void => { if (!detached) ctl.abort(); };
         signal?.addEventListener("abort", onStop, { once: true });
         const detach = (): void => {
             // The turn already ended (a Stop while it ran attached): it is only awaited, as before the lease.
-            if (ended || !runInboxes.has(o.runId)) return;
+            if (ended || signal?.aborted || !runInboxes.has(o.runId)) return;
             detached = true;
             signal?.removeEventListener("abort", onStop);
             let capTimer: ReturnType<typeof setTimeout> | undefined;

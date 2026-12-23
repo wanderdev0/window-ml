@@ -13,7 +13,7 @@ import { detachTask, firstLine, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, wakeLead, wakes
 import { cancelPyCell, heldPyResult, onPyCellStarted, PY_RESULT_LOST, tailPyCell } from "./sw-python";
 import { plainPyOutcome } from "./sw-python-late";
 import { recordRunLog } from "./sw-run-log";
-import { runControllers } from "./sw-runs";
+import { turnSignal } from "./sw-call-dispatch";
 import { cutSnapshot, forModel } from "./sw-scrub";
 import { shiftCuts, type RedactionCut } from "../secret-registry";
 import { storeText } from "./sw-values";
@@ -199,14 +199,16 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
         let timer: ReturnType<typeof setTimeout> | undefined;
         let settleTask: ((r: { ok: R } | { err: unknown }) => void) | undefined;
         let cancelled: CellCancelAnswer | null = null;
-        const signal = runControllers.get(o.runId)?.signal;
+        const signal = turnSignal(o.runId, o.seq);
         // A Stop while the cell is attached: its interrupt (the tool call then answers with the KeyboardInterrupt). The
         // listener is removed when it detaches: a detached cell is the turn end's to cancel.
         const onAbort = () => { void cancelPyCell(o.cell); };
-        signal?.addEventListener("abort", onAbort, { once: true });
+        // Its turn is already stopped: the send refuses the cell (`PythonCaller.stopped`).
+        if (signal?.aborted) onAbort(); else signal?.addEventListener("abort", onAbort, { once: true });
         const forget = onPyCellStarted(o.cell, () => {
             const startedMs = Date.now();
-            timer = setTimeout(() => void detach(startedMs), leaseMs);
+            // A stopped turn's cell is being cancelled: it never becomes a task.
+            timer = setTimeout(() => { if (!signal?.aborted) void detach(startedMs); }, leaseMs);
         });
         const detach = async (startedMs: number) => {
             signal?.removeEventListener("abort", onAbort);

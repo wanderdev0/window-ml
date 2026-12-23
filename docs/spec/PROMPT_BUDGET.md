@@ -834,3 +834,19 @@ zero characters, the same bytes. Measured with the origin `https://shop.example.
 The page chooses the names, so it chooses the line's length up to the bound: that is why the line has a bound of its own
 and carries no description. Descriptions and parameters are paid only when code lists them, and `exec`'s own result limit
 (500 characters unless the call asks for more) applies to what it returns of them.
+
+## 2026-12-22: `compile_view` takes an optional `name` (docs/spec/PROVENANCE_TEMPLATES.md, "A view's name")
+
+The same request measured the same way: the `person` request of `tests/fixtures/handover-offer-golden.json`, before and
+after the parameter.
+
+| | before | after | added |
+| --- | --- | --- | --- |
+| `compile_view`'s definition | 597 chars, ~150 tokens | 690 chars, ~173 tokens | 93 chars, ~23 tokens |
+| tool definitions | 32,656 chars | 32,749 chars | 93 chars |
+| whole request | 40,969 chars | 41,062 chars | 93 chars |
+
+- This replaces the 2026-12-20 entry's figure for the definition's size. `BUDGET` in `tests/compile-view-host.test.mjs`
+  goes from 150 to 175.
+- The parameter's schema and its one-line description are the whole cost, paid on every request of a run that offers
+  `compile_view`. How to embed by name is in the tool's details, served only when the model asks `agent_api_docs`.
