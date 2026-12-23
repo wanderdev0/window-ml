@@ -1,0 +1,556 @@
+// files-actions.test.mjs — the files panel's Rename, Move and Delete (src/chat/files-actions.tsx, docs/spec/FILE_MANAGE.md):
+// what a row offers, which command each gesture sends and which send none, over the client store and the fake host.
+import { test, before, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import { createRequire } from "node:module";
+import "./stub-css.mjs";
+import { ChatStore } from "../src/chat/chat-store.ts";
+import { FakeHost } from "../src/chat/fake-host.ts";
+import { SESSION_CONTRACT_VERSION } from "../src/session/session-host.ts";
+import { MANAGE_SENTENCE } from "../src/session/files-manage.ts";
+
+const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, Event: dom.window.Event, ShadowRoot: dom.window.ShadowRoot });
+const { h, render } = createRequire(import.meta.url)("preact");
+const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
+// An effect runs after paint, which jsdom's `requestAnimationFrame` puts a frame away.
+const frame = () => new Promise((r) => setTimeout(r, 60));
+async function until(done, cap = 500) { for (let i = 0; i < cap && !done(); i++) await flush(1); }
+
+let A, FilesPanel, filesMode;
+before(async () => {
+    A = await import("../src/chat/files-actions.tsx");
+    ({ FilesPanel, filesMode } = await import("../src/chat/files-panel.tsx"));
+});
+
+const KEY = "r:aaaa0001", OTHER = "r:bbbb0002";
+const runtime = (caps = {}) => ({ id: "r", name: "r", kind: "browser", online: true, contractVersion: SESSION_CONTRACT_VERSION, capabilities: { chat: true, agent: true, manageFiles: true, ...caps }, grants: [{ scope: "view" }, { scope: "drive" }, { scope: "admin" }] });
+const summary = (hash) => ({ id: { runtime: "r", hash }, kind: "agent", status: "running", task: "t", createdTs: 1000, lastTs: 1000, pendingApprovals: 0, saved: true });
+const file = (name, over = {}) => ({ name, size: 10, mtimeMs: 1795100000000, ...over });
+const dir = (name, children, over = {}) => ({ name, children, ...over });
+const TREE = () => [
+    dir("attached", [dir("3fa91c2", [file("in.txt")])]),
+    dir("agent", [
+        file("a.txt"), file("b.txt"), file("secret.txt", { hidden: true }),
+        file("fake-key.txt", { realName: "real key.txt" }),
+        dir("plots", [file("one.png"), file("two.png", { hidden: true }), dir("deep", [file("three.png")])]),
+        dir("masked-dir", [], { realName: "real folder" }),
+        file("twin", { size: 1 }), file("twin", { size: 2 }),
+    ]),
+];
+
+let host, store, root;
+const panels = [];
+async function setup({ tree = TREE(), rt = runtime(), pageSize } = {}) {
+    host = new FakeHost({ runtimes: [rt], sessions: [{ summary: summary("aaaa0001") }, { summary: summary("bbbb0002") }] });
+    if (pageSize) host.filesPageSize = pageSize;
+    host.setFiles(KEY, tree);
+    host.setFiles(OTHER, structuredClone(tree));
+    store = new ChatStore(host);
+    store.start();
+    await flush();
+    store.open(KEY);
+    await flush();
+}
+async function mount(key = KEY) {
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    panels.push(el);
+    render(h(FilesPanel, { store, sessionKey: key, narrow: false }), el);
+    await frame(); await flush();
+    return el;
+}
+/** A panel over the fake host with `agent/` open. */
+async function panel(opts) {
+    await setup(opts);
+    root = await mount();
+    await openFolder("agent");
+}
+afterEach(() => { for (const p of panels.splice(0)) render(null, p); document.body.innerHTML = ""; filesMode.value = "tree"; });
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => [...document.querySelectorAll(sel)];
+const rowIn = (el, key) => [...el.querySelectorAll("[data-sel]")].find((r) => r.dataset.sel === key);
+const row = (key) => rowIn(root, key);
+const sent = () => host.commands.filter((c) => c.type === "files.delete" || c.type === "files.rename").map((c) => (c.type === "files.delete" ? `delete ${c.path}` : `rename ${c.from} > ${c.to}`));
+const fire = async (el, type, init = {}) => {
+    assert.ok(el, `nothing to ${type}`);
+    const e = type.startsWith("key") ? new dom.window.KeyboardEvent(type, { bubbles: true, cancelable: true, ...init }) : new dom.window.MouseEvent(type, { bubbles: true, cancelable: true, ...init });
+    el.dispatchEvent(e);
+    await frame();
+    return e;
+};
+const click = (el, init) => fire(el, "click", init);
+const key = (el, k, init) => fire(el, "keydown", { key: k, ...init });
+const type = async (el, value) => { el.value = value; el.dispatchEvent(new dom.window.Event("input", { bubbles: true })); await frame(); };
+async function openFolder(path) {
+    await click(row(path));
+    await fire(row(path), "dblclick");
+    await flush();
+}
+const select = async (...keys) => { for (const [i, k] of keys.entries()) await click(row(k), i ? { ctrlKey: true, metaKey: /Mac/i.test(navigator.platform) } : {}); };
+/** The items of a row's ⋮ menu, opened; null when the row has no ⋮. */
+async function menuOf(path) {
+    const wrap = row(path).closest(".fp-row-wrap");
+    const button = wrap?.querySelector(".fp-more-btn");
+    if (!button) return null;
+    await click(button);
+    return $$(".fp-menu .chat-menu-item");
+}
+const item = async (path, label) => click((await menuOf(path)).find((b) => b.textContent === label));
+const button = (label) => $$(".chat-dialog button").find((b) => b.textContent === label);
+const notes = () => $$(".fp-act-note").map((n) => n.textContent);
+const field = () => $(".fdlg-rename-input");
+
+/** A drag's `dataTransfer`, as far as the panel reads it. */
+const transfer = (seed = {}) => {
+    const data = new Map(Object.entries(seed));
+    return { setData: (t, v) => data.set(t, v), getData: (t) => data.get(t) ?? "", get types() { return [...data.keys()]; }, effectAllowed: "none", dropEffect: "none" };
+};
+const drag = async (el, type, dataTransfer) => {
+    assert.ok(el, `nothing to ${type}`);
+    const e = new dom.window.Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(e, "dataTransfer", { value: dataTransfer });
+    el.dispatchEvent(e);
+    await frame();
+    return e;
+};
+
+// --- what a row offers ---
+
+test("the offer table: every condition takes something away", () => {
+    const base = { mount: undefined, detail: true, manageFiles: true, path: "agent/a", shared: false, hidden: false };
+    const all = { rename: true, move: true, remove: true }, none = { rename: false, move: false, remove: false };
+    const cases = [
+        [{}, all],
+        [{ path: "agent/x/y" }, all],
+        [{ hidden: true }, { rename: false, move: false, remove: true }],
+        [{ mount: "disk" }, none],
+        [{ detail: false }, none],
+        [{ manageFiles: false }, none],
+        [{ shared: true }, none],
+        [{ path: "agent" }, none],
+        [{ path: "attached/3fa91c2" }, none],
+        [{ path: "attached/3fa91c2/in.txt" }, none],
+        [{ path: "" }, none],
+        [{ path: "agent/../attached/x" }, none],
+    ];
+    for (const [over, want] of cases) assert.deepEqual(A.rowActions({ ...base, ...over }), want, JSON.stringify(over));
+});
+
+test("the row menu has the three items where they apply, and none under attached/", async () => {
+    await panel();
+    const labels = async (p) => { const m = await menuOf(p); const out = m?.map((b) => b.textContent) ?? null; if (m) await key(document.body, "Escape"); return out; };
+    assert.deepEqual(await labels("agent/a.txt"), ["Hide from the model", "Rename…", "Move to…", "Delete…"]);
+    assert.deepEqual((await labels("agent/secret.txt")).slice(-1), ["Delete…"]);
+    assert.ok(!(await labels("agent/secret.txt")).includes("Rename…"));
+    assert.deepEqual(await labels("agent/twin\u00001\u00001795100000000\u00000"), ["Hide from the model"], "a shared name offers none of the three");
+    await openFolder("attached");
+    assert.deepEqual(await labels("attached/3fa91c2"), ["Hide from the model"], "attached/");
+});
+
+test("a runtime that manages no files offers nothing, by menu or key", async () => {
+    await panel({ rt: runtime({ manageFiles: false }) });
+    assert.deepEqual((await menuOf("agent/a.txt")).map((b) => b.textContent), ["Hide from the model"]);
+    await key(document.body, "Escape");
+    await select("agent/a.txt");
+    await key(row("agent/a.txt"), "F2");
+    await key(row("agent/a.txt"), "Delete");
+    assert.equal(field(), null);
+    assert.equal($(".chat-dialog"), null);
+    assert.equal($(".fp-seldelete"), null);
+});
+
+test("a name with a glob character has a menu with no hide item", async () => {
+    await panel({ tree: [dir("agent", [file("a[1].txt"), file("b.txt")])] });
+    assert.deepEqual((await menuOf("agent/a[1].txt")).map((b) => b.textContent), ["Rename…", "Move to…", "Delete…"]);
+    await key(document.body, "Escape");
+    await select("agent/a[1].txt", "agent/b.txt");
+    await fire(row("agent/b.txt"), "contextmenu");
+    assert.deepEqual($$(".fp-menu .chat-menu-item").map((b) => b.textContent), ["Move to…", "Delete…"], "Hide only when every row offers it");
+});
+
+test("several rows: the bar and the menu offer what every one offers", async () => {
+    await panel();
+    await select("agent/a.txt", "agent/secret.txt");
+    assert.ok($(".fp-seldelete"));
+    assert.equal($(".fp-selmove"), null, "one is hidden");
+    await select("agent/a.txt", "agent/twin\u00001\u00001795100000000\u00000");
+    assert.equal($(".fp-seldelete"), null, "one is shared");
+});
+
+// --- rename ---
+
+test("F2 renames the one selected row; Enter sends one rename within the folder", async () => {
+    await panel();
+    await select("agent/a.txt");
+    await key(row("agent/a.txt"), "F2");
+    assert.equal(field().value, "a.txt");
+    await type(field(), "c.txt");
+    await key(field(), "Enter");
+    assert.deepEqual(sent(), ["rename agent/a.txt > agent/c.txt"]);
+    await until(() => row("agent/c.txt"));
+    assert.equal(field(), null);
+});
+
+test("F2 with two rows selected opens no field", async () => {
+    await panel();
+    await select("agent/a.txt", "agent/b.txt");
+    await key(row("agent/b.txt"), "F2");
+    assert.equal(field(), null);
+});
+
+test("an untouched field sends nothing, a masked file's included, which starts with the stored name", async () => {
+    await panel();
+    for (const [path, starts] of [["agent/a.txt", "a.txt"], ["agent/fake-key.txt", "real key.txt"], ["agent/plots", "plots"]]) {
+        await select(path);
+        await key(row(path), "F2");
+        assert.equal(field().value, starts);
+        await key(field(), "Enter");
+        assert.equal(field(), null);
+    }
+    assert.deepEqual(sent(), []);
+    assert.deepEqual(A.renameTarget({ path: "agent/fake-key.txt", entry: { name: "fake-key.txt", realName: "real key.txt" } }, "fake-key.txt"), "same", "typing the shown name is the same path");
+});
+
+test("a typed name with a slash, or . or .., is sent nowhere", async () => {
+    await panel();
+    await select("agent/a.txt");
+    await key(row("agent/a.txt"), "F2");
+    for (const bad of ["plots/a.txt", "..", "."]) {
+        await type(field(), bad);
+        await key(field(), "Enter");
+    }
+    assert.deepEqual(sent(), []);
+    assert.equal($(".fdlg-rename-err").textContent, A.UNAVAILABLE_SAYS);
+});
+
+test("a refused rename says why by the field, which stays open with the text", async () => {
+    await panel();
+    await select("agent/a.txt");
+    await key(row("agent/a.txt"), "F2");
+    await type(field(), "b.txt");
+    await key(field(), "Enter");
+    await until(() => $(".fdlg-rename-err"));
+    assert.equal($(".fdlg-rename-err").textContent, "A file named b.txt is already in agent.");
+    assert.equal(field().value, "b.txt");
+    assert.equal(store.notices.value.length, 0, "no toast beside it");
+});
+
+test("the refusal table: each of the runtime's constants to its sentence, anything else to the last", () => {
+    const on = { name: "n", folder: "f" };
+    const say = (m) => A.refusalSays(m, on);
+    assert.equal(say(MANAGE_SENTENCE.taken), "A file named n is already in f.");
+    assert.equal(say(MANAGE_SENTENCE.noFolder), "There is no folder f in this session's files.");
+    assert.equal(say(MANAGE_SENTENCE.hidden), "Show this file before you rename it: the rule that hides it would not follow the new name.");
+    assert.equal(say(MANAGE_SENTENCE.name), "A new file or folder name cannot hold a control character, a line separator or a text-direction character.");
+    assert.equal(say(MANAGE_SENTENCE.reserved), "That name is reserved.");
+    assert.equal(say(MANAGE_SENTENCE.shared), "That name could be read as another file's.");
+    assert.equal(say(MANAGE_SENTENCE.changed), "This file was changed while you were renaming it. Try again.");
+    for (const m of [MANAGE_SENTENCE.unavailable, MANAGE_SENTENCE.missing, MANAGE_SENTENCE.inside, "some other words"]) assert.equal(say(m), "The session's files could not be changed.");
+});
+
+// --- delete ---
+
+const listOver = (tree, pageSize) => {
+    const asked = [];
+    return { asked, list: async (path, cursor) => {
+        asked.push(`${path}${cursor ? "@" + cursor : ""}`);
+        const all = (path ? path.split("/") : []).reduce((level, seg) => level?.find((n) => n.name === seg)?.children, tree);
+        if (!all) return { ok: false, error: { code: "not-found", message: "no" } };
+        const at = Number(cursor ?? 0);
+        return { ok: true, data: { entries: all.slice(at, at + pageSize).map((n) => ({ ...n, kind: n.children ? "dir" : "file", hidden: !!n.hidden })), ...(at + pageSize < all.length ? { next: String(at + pageSize) } : {}) } };
+    } };
+};
+const actRow = (path, over = {}) => ({ path, detail: true, entry: { name: path.split("/").pop(), kind: "file", hidden: false, size: 1, readonly: false, ...over } });
+
+test("the counts follow every page and sub-folder, and leave a selected row to itself", async () => {
+    const { list, asked } = listOver(TREE(), 1);
+    const rows = [actRow("agent/plots", { kind: "dir" }), actRow("agent/plots/two.png", { hidden: true })];
+    assert.deepEqual(await A.countForDelete(rows, list), [{ name: "plots", kind: "dir", files: 2, hidden: 0 }, { name: "two.png", kind: "file", hidden: 1 }]);
+    assert.ok(asked.includes("agent/plots@2"), asked.join());
+    assert.ok(asked.includes("agent/plots/deep"));
+    const nested = await A.countForDelete([actRow("agent/plots", { kind: "dir" }), actRow("agent/plots/deep", { kind: "dir" })], list);
+    assert.deepEqual(nested.map((r) => [r.files, r.hidden]), [[2, 1], [1, 0]], "a selected sub-folder is counted by its own row");
+    assert.equal(await A.countForDelete([actRow("agent/gone", { kind: "dir" })], list), null);
+    assert.equal(await A.countForDelete(rows, list, () => true), null, "stale");
+});
+
+test("a row inside a selected folder is not sent as its own command, and one refusal leaves the rest deleted", async () => {
+    const asked = [];
+    const rows = [actRow("agent/plots", { kind: "dir" }), actRow("agent/plots/two.png"), actRow("agent/a.txt"), actRow("agent/plots-2.txt")];
+    const refused = await A.deleteRows(rows, () => "agent", async (p) => { asked.push(p); return p === "agent/a.txt" ? { ok: false, message: MANAGE_SENTENCE.unavailable } : { ok: true }; });
+    assert.deepEqual(asked, ["agent/plots", "agent/a.txt", "agent/plots-2.txt"]);
+    assert.deepEqual(refused.map((r) => [r.row.path, r.sentence]), [["agent/a.txt", A.UNAVAILABLE_SAYS]]);
+});
+
+test("Delete opens the dialog with the counts and sends nothing until its button is pressed", async () => {
+    await panel({ pageSize: 2 });
+    // The rows of the page are few; read the rest so both are drawn.
+    for (let i = 0; i < 6 && $(".fp-more"); i++) await click($(".fp-more"));
+    await select("agent/plots", "agent/a.txt");
+    await key(row("agent/a.txt"), "Delete");
+    await until(() => $(".chat-dialog"));
+    assert.equal($(".chat-dialog h2").textContent, "Delete 2 items?");
+    assert.deepEqual($$(".fdlg-body").map((p) => p.textContent), ["This removes them and the 3 files in the folder. It can't be undone.", "1 of them is hidden from the model."]);
+    assert.equal(document.activeElement, button("Cancel"));
+    await key(document.activeElement, "Enter");
+    assert.deepEqual(sent(), []);
+    await click(button("Delete"));
+    await until(() => !$(".chat-dialog"));
+    assert.deepEqual(sent().sort(), ["delete agent/a.txt", "delete agent/plots"]);
+});
+
+test("Cancel and Escape send nothing", async () => {
+    await panel();
+    await select("agent/a.txt");
+    await key(row("agent/a.txt"), "Delete");
+    await click(button("Cancel"));
+    assert.equal($(".chat-dialog"), null);
+    await item("agent/a.txt", "Delete…");
+    await key(document.body, "Escape");
+    assert.equal($(".chat-dialog"), null);
+    assert.deepEqual(sent(), []);
+});
+
+test("Backspace asks to delete on a Mac and does nothing elsewhere", async () => {
+    await panel();
+    await select("agent/a.txt");
+    const was = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const on = (platform) => Object.defineProperty(globalThis, "navigator", { configurable: true, value: { platform } });
+    try {
+        on("Linux x86_64");
+        await key(row("agent/a.txt"), "Backspace");
+        assert.equal($(".chat-dialog"), null);
+        on("MacIntel");
+        await key(row("agent/a.txt"), "Backspace");
+        await until(() => $(".chat-dialog"));
+        assert.ok($(".chat-dialog"));
+    } finally { Object.defineProperty(globalThis, "navigator", was); }
+});
+
+test("the keys do nothing from a text field, or under a dialog, a menu or a lightbox", async () => {
+    await panel();
+    await select("agent/a.txt");
+    await click($(".fp-path-edit"));
+    for (const k of ["Delete", "F2"]) await key($(".fp-path-input"), k);
+    assert.equal(field(), null);
+    assert.equal($(".chat-dialog"), null);
+    await key($(".fp-path-input"), "Escape");
+    for (const cls of ["chat-dialog", "chat-menu", "chat-lightbox"]) {
+        const over = document.body.appendChild(Object.assign(document.createElement("div"), { className: cls }));
+        for (const k of ["Delete", "F2"]) await key(row("agent/a.txt"), k);
+        over.remove();
+        assert.equal(field(), null, cls);
+        assert.equal($(".chat-dialog"), null, cls);
+    }
+    await key(row("agent/a.txt"), "F2");
+    assert.ok(field(), "the control: with nothing over the panel the key works");
+});
+
+test("a folder that cannot be counted opens no dialog and says so", async () => {
+    await panel();
+    await select("agent/plots");
+    host.handlers["files.list"] = (c) => (c.path === "agent/plots/deep" ? { ok: false, error: { code: "unavailable", message: "x" } } : undefined);
+    await key(row("agent/plots"), "Delete");
+    await until(() => notes().length);
+    assert.deepEqual(notes(), ["The session's files could not be changed."]);
+    assert.equal($(".chat-dialog"), null);
+});
+
+test("a count whose selection changed meanwhile opens no dialog", async () => {
+    await panel();
+    await select("agent/plots");
+    let release;
+    const real = store.listFiles.bind(store);
+    store.listFiles = async (k, path, ...rest) => { if (path === "agent/plots") await new Promise((r) => { release = r; }); return real(k, path, ...rest); };
+    await key(row("agent/plots"), "Delete");
+    await until(() => release);
+    await select("agent/a.txt");
+    release();
+    await flush(30);
+    assert.equal($(".chat-dialog"), null);
+});
+
+test("a partly refused delete keeps the dialog on the refused rows and names them", async () => {
+    await panel();
+    await select("agent/a.txt", "agent/b.txt");
+    host.handlers["files.delete"] = (c) => (c.path === "agent/b.txt" ? { ok: false, error: { code: "conflict", message: MANAGE_SENTENCE.changed } } : undefined);
+    await key(row("agent/b.txt"), "Delete");
+    await click(button("Delete"));
+    await until(() => $(".chat-dialog [role=alert]"));
+    assert.equal($(".chat-dialog [role=alert]").textContent, "b.txt: This file was changed while you were renaming it. Try again.");
+    assert.equal($(".chat-dialog h2").textContent, "Delete b.txt?");
+    await until(() => !row("agent/a.txt"));
+    assert.equal(row("agent/a.txt"), undefined, "what was deleted stays deleted");
+});
+
+// --- move ---
+
+test("a masked folder typed by the name it shows is mapped to the name the command resolves", async () => {
+    const { list } = listOver([{ name: "agent", children: [{ name: "masked-dir", realName: "real folder", children: [] }] }], 500);
+    assert.equal(await A.shownFolder(list, "agent/real folder"), "agent/masked-dir");
+    assert.equal(await A.shownFolder(list, "agent/masked-dir"), "agent/masked-dir");
+    assert.equal(await A.shownFolder(list, "agent/nope"), null);
+    assert.equal(await A.shownFolder(list, ""), "");
+});
+
+const moveTo = async (folder) => {
+    await until(() => $("#fdlg-mv-in"));
+    await type($("#fdlg-mv-in"), folder);
+    await click(button("Move"));
+};
+
+test("Move to sends one rename a row, with the shown names, and none for a row already there", async () => {
+    await panel();
+    await openFolder("agent/plots");
+    await select("agent/fake-key.txt", "agent/plots/one.png");
+    await click($(".fp-selmove"));
+    await moveTo("agent/real folder");
+    await until(() => !$(".chat-dialog"));
+    assert.deepEqual(sent(), ["rename agent/fake-key.txt > agent/masked-dir/fake-key.txt", "rename agent/plots/one.png > agent/masked-dir/one.png"]);
+    await item("agent/a.txt", "Move to…");
+    await moveTo("agent/");
+    await until(() => !$(".chat-dialog"));
+    assert.equal(sent().length, 2);
+});
+
+test("the completion offers only agent and what is under it", async () => {
+    await panel();
+    await item("agent/a.txt", "Move to…");
+    const options = () => $$(".fdlg-list [role=option]").map((o) => o.textContent);
+    await until(() => options().length);
+    assert.deepEqual(options(), ["agent"]);
+    await type($("#fdlg-mv-in"), "attached/");
+    await flush(20);
+    assert.deepEqual(options(), []);
+});
+
+test("a folder that does not exist, or is not under agent, moves nothing", async () => {
+    await panel();
+    await item("agent/a.txt", "Move to…");
+    await moveTo("agent/nope");
+    await until(() => $(".chat-dialog [role=alert]"));
+    assert.equal($(".chat-dialog [role=alert]").textContent, "There is no folder agent/nope in this session's files.");
+    await moveTo("attached");
+    await until(() => $(".chat-dialog [role=alert]")?.textContent === A.UNAVAILABLE_SAYS);
+    assert.deepEqual(sent(), []);
+});
+
+test("a partly refused move keeps the moved rows moved and names the rest", async () => {
+    await panel({ tree: [dir("agent", [file("a.txt"), file("b.txt"), dir("to", [file("b.txt")])])] });
+    await select("agent/a.txt", "agent/b.txt");
+    await click($(".fp-selmove"));
+    await moveTo("agent/to");
+    await until(() => $(".chat-dialog [role=alert]"));
+    assert.deepEqual($$(".chat-dialog [role=alert]").map((n) => n.textContent), ["b.txt: A file named b.txt is already in agent/to."]);
+    assert.equal($(".chat-dialog h2").textContent, "Move b.txt");
+    await until(() => !row("agent/a.txt"));
+    assert.equal(row("agent/a.txt"), undefined);
+});
+
+// --- drop to move ---
+
+test("dragging the selection onto a folder renames each row into it", async () => {
+    await panel();
+    await select("agent/a.txt", "agent/b.txt");
+    const t = transfer();
+    await drag(row("agent/b.txt"), "dragstart", t);
+    const over = await drag(row("agent/plots"), "dragover", t);
+    assert.equal(over.defaultPrevented, true);
+    assert.ok(row("agent/plots").classList.contains("fp-drop"));
+    await drag(row("agent/plots"), "drop", t);
+    await drag(row("agent/a.txt") ?? document.body, "dragend", t);
+    await until(() => sent().length === 2);
+    assert.deepEqual(sent(), ["rename agent/a.txt > agent/plots/a.txt", "rename agent/b.txt > agent/plots/b.txt"]);
+    assert.equal($(".fp-drop"), null);
+});
+
+test("a drop with no drag of this panel under way sends nothing, whatever it carries", async () => {
+    await panel();
+    const foreign = [transfer({ "text/plain": "agent/a.txt" }), transfer({ "text/uri-list": "https://example.com/agent/a.txt" }), transfer({ Files: "" }), transfer()];
+    for (const t of foreign) {
+        const over = await drag(row("agent/plots"), "dragover", t);
+        assert.equal(over.defaultPrevented, false);
+        await drag(row("agent/plots"), "drop", t);
+    }
+    // After a drag that ended, its own transfer is a stranger's too.
+    const t = transfer();
+    await drag(row("agent/a.txt"), "dragstart", t);
+    await drag(row("agent/a.txt"), "dragend", t);
+    await drag(row("agent/plots"), "drop", t);
+    // And while a drag is under way, a drop that does not carry its type.
+    await drag(row("agent/a.txt"), "dragstart", transfer());
+    await drag(row("agent/plots"), "drop", transfer({ "text/plain": "agent/a.txt" }));
+    assert.deepEqual(sent(), []);
+});
+
+test("another panel's rows, and another session's, move nothing here", async () => {
+    await panel();
+    for (const key_ of [KEY, OTHER]) {
+        const other = await mount(key_);
+        await click(rowIn(other, "agent"));
+        await fire(rowIn(other, "agent"), "dblclick");
+        await flush();
+        const t = transfer();
+        await drag(rowIn(other, "agent/a.txt"), "dragstart", t);
+        const over = await drag(row("agent/plots"), "dragover", t);
+        assert.equal(over.defaultPrevented, false, key_);
+        await drag(row("agent/plots"), "drop", t);
+        await drag(rowIn(other, "agent/a.txt"), "dragend", t);
+    }
+    assert.deepEqual(sent(), []);
+});
+
+test("a drag holding a row that cannot move does not start, and a folder takes neither itself nor what is in it", async () => {
+    await panel();
+    await select("agent/a.txt", "agent/secret.txt");
+    const t = transfer();
+    const start = await drag(row("agent/a.txt"), "dragstart", t);
+    assert.equal(start.defaultPrevented, true);
+    await drag(row("agent/plots"), "drop", t);
+    assert.deepEqual(sent(), []);
+    const rows = [actRow("agent/plots", { kind: "dir" })];
+    for (const target of ["agent/plots", "agent/plots/deep", "agent", "attached", "", "attached/x"]) assert.equal(A.canDrop(rows, target), false, target);
+    assert.equal(A.canDrop(rows, "agent/other"), true);
+});
+
+// --- a name is drawn as marked text ---
+
+const HOSTILE = "a\u202e<img src=x>.txt";
+const drawnSafely = (el) => {
+    assert.ok(el, "the place is drawn");
+    assert.ok(el.querySelector(".ctl-mark"), `the direction character is marked: ${el.innerHTML}`);
+    assert.equal(el.querySelector("img"), null, "markup stays text");
+    assert.ok(!el.textContent.includes("\u202e"), "no raw override");
+};
+
+test("a hostile name is marked in the rename field, the delete dialog, the move dialog and a refusal", async () => {
+    await panel({ tree: [dir("agent", [file(HOSTILE), file("b.txt"), dir("to", [file(HOSTILE)])])] });
+    const path = `agent/${HOSTILE}`;
+    const items = await menuOf(path);
+    assert.ok(items.every((b) => !b.textContent.includes("img") && !b.querySelector("img")), "the menu draws no name");
+    await click(items.find((b) => b.textContent === "Rename…"));
+    drawnSafely($(".fdlg-rename .fdlg-marked"));
+    await key(field(), "Escape");
+    await item(path, "Delete…");
+    drawnSafely($(".chat-dialog h2"));
+    await click(button("Cancel"));
+    await select(path, "agent/b.txt");
+    await click($(".fp-selmove"));
+    await moveTo("agent/to");
+    await until(() => $(".chat-dialog [role=alert]"));
+    drawnSafely($(".chat-dialog [role=alert]"));
+    assert.equal(document.querySelector("img, [title]"), null);
+});
+
+test("a hostile name is marked in the panel's note", async () => {
+    await panel({ tree: [dir("agent", [file(HOSTILE), file("b.txt"), dir("to", [file(HOSTILE)])])] });
+    await select(`agent/${HOSTILE}`, "agent/b.txt");
+    const t = transfer();
+    await drag(row("agent/b.txt"), "dragstart", t);
+    await drag(row("agent/to"), "drop", t);
+    await until(() => notes().length);
+    drawnSafely($(".fp-act-note"));
+});
