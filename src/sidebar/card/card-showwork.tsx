@@ -106,7 +106,7 @@ export function ShowWork({ run }: { run: Session }) {
 // → ask → …). Collapsed with a one-line preview; expand for the full text. This is how a multi-turn HUD run
 // stays legible: you can tell which steps belonged to which of your prompts. A prompt with a `display` (context
 // folded into `text`) shows what was typed and the attachment, with the same rendered/raw switch as the transcript.
-export function CardTraceMsg({ label, text: modelText, cls, images, steer, run, scope, display }: { label: string; text: string; cls: string; images?: string[]; steer?: { seen?: boolean }; run?: Session; scope?: readonly AgentStep[]; display?: PromptDisplay }) {
+export function CardTraceMsg({ label, text: modelText, cls, images, steer, run, scope, atStep, display }: { label: string; text: string; cls: string; images?: string[]; steer?: { seen?: boolean }; run?: Session; scope?: readonly AgentStep[]; atStep?: number; display?: PromptDisplay }) {
     const [open, setOpen] = useState(false);
     const [raw, setRaw] = useState(false);
     const text = display && !raw ? display.typed : modelText;
@@ -126,7 +126,7 @@ export function CardTraceMsg({ label, text: modelText, cls, images, steer, run, 
                 (no `run`) is plain text. AnswerBody handles the no-token case, so passing `run` is always safe. */}
             {open && text
                 ? (run
-                    ? <AnswerBody text={text} run={run} cls="astep-body" scope={scope} />
+                    ? <AnswerBody text={text} run={run} cls="astep-body" scope={scope} atStep={atStep} />
                     : <div class="md astep-body" dangerouslySetInnerHTML={{ __html: markdown(text || "", { math: true }) }} />)
                 : null}
         </div>
@@ -178,7 +178,7 @@ export function RunTaskBlockView({ run, block, index, last }: { run: Session; bl
                     ].sort((a, b) => a.pos - b.pos).map(x => x.el)}
                     {/* Scope the answer's @tool aliases to THIS block's steps so a prior block's `@tool:python_exec`
                         points at its OWN call, not a later turn's (buildRunBlocks already split the turns per task). */}
-                    {block.answer && !last ? <CardTraceMsg label={block.answer.cancelled ? "cancelled" : block.answer.hitCap ? "stopped early" : "answered"} text={block.answer.text || "(no reply)"} cls="acard-ans" run={run} scope={block.turns.flatMap(t => t.tools)} /> : null}
+                    {block.answer && !last ? <CardTraceMsg label={block.answer.cancelled ? "cancelled" : block.answer.hitCap ? "stopped early" : "answered"} text={block.answer.text || "(no reply)"} cls="acard-ans" run={run} scope={block.turns.flatMap(t => t.tools)} atStep={block.answer.atStep} /> : null}
                 </div>
             ) : null}
         </div>

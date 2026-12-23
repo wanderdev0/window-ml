@@ -3,7 +3,7 @@
 // runs in the worker; while not offered, a model naming it takes the loop's one path; every token shape is refused
 // with its sentence and nothing compiled; a forged, another run's or another session's handle gets the one unknown-
 // handle text, and a held value binds only under the dereference claim rules; a page-supplied `cite` mints nothing a
-// view binds; the compile answer is no oracle (no value of the fixture in any line, errors included); a huge array
+// view binds; the compile answer is no oracle (no value of the fixture in any line, errors included); a huge table
 // stops at VIEW_MAX_ITEMS (200) per .map node and says "n of N" exact, with "n of N+" only under a capped parent; a
 // site's own tool named compile_view neither shadows the builtin nor runs in its place, and a page-built run's start
 // drops it; the host's page-built refusal stays as the backstop. The builder's own rows are compile-view-tool.test.mjs,
@@ -256,26 +256,45 @@ function heldAt(run, value) {
         held: { pointer: (x) => (x === id ? p : null), readStored: async () => { throw new Error("none"); }, forms: async () => [] },
     };
 }
+/** A compile reading one table pointer holding `rows` and the source's `rowCount`; any stored read fails the test. */
+function heldTable(run, columns, rows, rowCount) {
+    const id = toolToken(run, 1);
+    let storedReads = 0;
+    const p = { id, tool: "fetch_url", kind: "table", t: 0, step: 1, out: columns.join(","), table: { columns, rows, shape: [rowCount, columns.length], dtypes: {} } };
+    return {
+        handle: `@tool:${id}`,
+        storedReads: () => storedReads,
+        held: { pointer: (x) => (x === id ? p : null), readStored: async () => { storedReads++; throw new Error("a table's stored whole was read"); }, forms: async () => [] },
+    };
+}
 
-test("RED TEAM: a huge array stops at a cap and draws 'n of N', never the whole count as drawn", { timeout: 30000 }, async () => {
+test("RED TEAM: a huge table stops at a cap and draws 'n of N', never the whole count as drawn", { timeout: 30000 }, async () => {
+    const { VIEW_MAX_ITEMS } = await import("../src/view/view-node.ts");
+    const { UI_OUT_CAP } = await import("../src/contract/contract-chat.ts");
     const RUN = "runHuge";
     const MINT = { runHash: RUN, seq: 1, n: 0 };
-    const small = heldAt(RUN, { items: [{ sku: 1 }, { sku: 2 }, { sku: 3 }] });
-    const smallText = compileAnswerText(await compileView(FLAT_TPL, small.handle, MINT, small.held));
+    const TABLE_TPL = "({ data }) => <Stack>{data.rows.map(row => <Text>{row.sku}</Text>)}</Stack>";
+    const rows = Array.from({ length: VIEW_MAX_ITEMS }, (_, i) => [i]);
+    assert.ok(JSON.stringify({ columns: ["sku"], rows }).length < UI_OUT_CAP, "fixture: the held rows fit the panel's copy");
+    const small = heldTable(RUN, ["sku"], rows.slice(0, 3), 3);
+    const smallText = compileAnswerText(await compileView(TABLE_TPL, small.handle, MINT, small.held));
     assert.match(smallText, /^compiled @view:/);
-    assert.match(smallText, /\(3\)/, `positive control: a small array draws its count: ${smallText}`);
-    const huge = heldAt(RUN, { items: listOf(50000) });
-    const hugeText = compileAnswerText(await compileView(FLAT_TPL, huge.handle, MINT, huge.held));
-    assert.match(hugeText, /^compiled @view:/, `the huge value compiled: ${hugeText}`);
-    assert.match(hugeText, /\(200 of 50000\)/, `the draws line names no exact '200 of 50000' cap: ${hugeText}`);
+    assert.match(smallText, /\(3\)/, `positive control: a small table draws its count: ${smallText}`);
+    const huge = heldTable(RUN, ["sku"], rows, 50000);
+    const hugeText = compileAnswerText(await compileView(TABLE_TPL, huge.handle, MINT, huge.held));
+    assert.match(hugeText, /^compiled @view:/, `the huge table compiled: ${hugeText}`);
+    assert.match(hugeText, new RegExp(`\\(${VIEW_MAX_ITEMS} of 50000\\)`), `the draws line names no exact '${VIEW_MAX_ITEMS} of 50000' cap: ${hugeText}`);
     assert.doesNotMatch(hugeText, /\(50000\)/, "the whole count was drawn as drawn");
-    assert.doesNotMatch(hugeText, /50000\+/, "a top-level count is the array's true length, never a lower bound");
+    assert.doesNotMatch(hugeText, /50000\+/, "a table's count is its source row count, never a lower bound");
+    assert.equal(small.storedReads() + huge.storedReads(), 0, "a table pointer's stored whole was read");
 });
 
 test("RED TEAM: nested arrays do not multiply the walk, and a count is a lower bound '+' only under a capped parent", { timeout: 30000 }, async () => {
+    const { UI_OUT_CAP } = await import("../src/contract/contract-chat.ts");
     const RUN = "runNested";
     const MINT = { runHash: RUN, seq: 1, n: 0 };
     const compile = (value) => {
+        assert.ok(JSON.stringify(value).length <= UI_OUT_CAP, `fixture: the nested value is ${JSON.stringify(value).length} chars, over UI_OUT_CAP ${UI_OUT_CAP}`);
         const h = heldAt(RUN, value);
         return compileView(NESTED_TPL, h.handle, MINT, h.held).then(compileAnswerText);
     };
@@ -291,12 +310,12 @@ test("RED TEAM: nested arrays do not multiply the walk, and a count is a lower b
     assert.equal(exact.includes("+"), false, `an exact nested count carried a lower-bound "+": ${exact}`);
     assert.equal(exact.includes("ZQXNESTED"), false, `a value string reached the answer: ${exact}`);
     // The outer node is capped at 200 of 300: the inner count covers the parents the walk visited, so N is 400 at
-    // least (the value holds 600) and the outline says "+"; the top-level 200 of 300 stays exact.
-    const lower = await compile({ groups: listOf(300, () => ({ items: listOf(2, (i) => ({ sku: `ZQXNESTED-L${i}` })) })) });
+    // least (the value holds 600) and the outline says "+"; the top-level 200 of 300 stays exact. The inner sku is a
+    // number so the whole nested value stays under UI_OUT_CAP and the bound does not answer in place of the walk.
+    const lower = await compile({ groups: listOf(300, () => ({ items: listOf(2) })) });
     assert.match(lower, /Stack per data\.groups \(200 of 300\)/, `a capped top level says its exact length: ${lower}`);
     assert.doesNotMatch(lower, /\(200 of 300\+\)/, "a top-level count is never a lower bound");
     assert.match(lower, /Text per g\.items \(200 of 400\+\)/, `an inner count under a capped parent is a lower bound and says so: ${lower}`);
-    assert.equal(lower.includes("ZQXNESTED"), false, `a value string reached the answer: ${lower}`);
     assert.equal(lower.includes("600"), false, `the nested walk read the whole value: ${lower}`);
 });
 

@@ -274,9 +274,12 @@ export const TOOL_DETAILS: Readonly<Record<string, string>> = {
         "later output of the same shape. The person sees the values drawn and marked as copied; where a view cannot be " +
         "drawn, the output is shown as itself with a line saying why. " +
         `At most ${VIEW_EMBEDS_PER_ANSWER} views draw in one answer.`,
+        "Give a view a name to embed it by: with name: \"hotel-list\", write ![caption](@view:hotel-list) or " +
+        "![caption](@tool:<id> | view:hotel-list). Its id works too. If you compile another view under the same name, later " +
+        "messages draw the new one and earlier messages keep theirs.",
         `Example: compile_view({ template: ${JSON.stringify(VIEW_DOCS_EXAMPLE.bad)}, tokens: [\"@tool:3c9e41a\"] }) answers\n` +
         `${VIEW_DOCS_EXAMPLE.badAnswer}\nWith h.url it answers\n${VIEW_DOCS_EXAMPLE.goodAnswer}`,
-        "ml.view.compile(template, \"@tool:<id>\") does the same from an exec and returns these facts as fields; this tool " +
+        "ml.view.compile(template, \"@tool:<id>\", { name: \"hotel-list\" }) does the same from an exec and returns these facts as fields; this tool " +
         "is one call of it.",
     ].join("\n\n"),
     locate: [LOCATE_FULL.description, ...Object.entries(LOCATE_FULL.params).map(([k, v]) => `\`${k}\`: ${v}`)].join("\n\n"),

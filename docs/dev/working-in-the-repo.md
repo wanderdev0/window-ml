@@ -670,6 +670,20 @@ required check `test (node 26)` is the GATE job (`test`, matrix `node: [26]`): i
 when every unit job's result is `success` (a failed, cancelled or skipped code run fails it; a prose-only change
 still passes). The workflow keeps its name `tests`, so merge-when-green's green check is unchanged.
 
+**The e2e suite runs as four time-balanced shards of SPEC FILES behind one gate.** `e2e (1/4)` … `e2e (4/4)` each
+run `node scripts/e2e-shards.mjs list k/4` and hand those files to Playwright (`--reporter=list,json`, the JSON
+report in `e2e-report.json`): longest-processing-time first over per-spec weights in `tests/e2e-shard-weights.json`
+(p90 of CI ms per spec; an unlisted spec takes `default`), so every shard carries about the same worker-minutes and
+a spec runs whole on one shard. Each shard uploads `e2e-times-<k>.jsonl` (`{file, ms}` per spec, read from the
+JSON report) and `gh run download <run> -p 'e2e-times-*'` then `node scripts/e2e-shards.mjs build
+e2e-times-*/*.jsonl` rewrites the weights from a main run's artifacts (`times <report.json>` converts a report by
+hand; each artifact extracts into its own folder). Before Playwright runs, each shard job runs
+`node scripts/e2e-shards.mjs check`: it compares the shard lists with `git ls-files 'tests/e2e/*.spec.mjs'`, and a
+tracked spec in no shard's list fails the job, so a new spec can never be silently unrun (nor run twice, nor a
+listed file be missing). Playwright's own `--shard=k/4` splits by
+test count: it left the four 9 to 39 worker-minutes apart and the slowest set the wall time. The required check
+`e2e` passes only when all four shards' result is `success`.
+
 **A PR THAT CONFLICTS WITH ITS BASE HAS NO CHECKS AT ALL**, which is worse than red ones: a `pull_request` run is
 built against the MERGE COMMIT, so while there is none there is no run, and every push to that branch looks untested
 rather than failing. It happens to branches nobody touched — something lands on main and a PR becomes conflicting on

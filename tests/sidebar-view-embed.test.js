@@ -105,6 +105,15 @@ test("past VIEW_EMBEDS_PER_ANSWER, each further embed draws as plain output with
     for (const l of lines) assert.match(l, /^this answer embeds more than \d+ views, so view @view:[0-9a-f]{7} is shown as plain output$/);
 });
 
+test("`| view:@view:<id>`, the id copied whole from the compile's answer, draws the view and leaves no raw reference in the text", async () => {
+    const r = await record(2);
+    const w = await viewRun(`![the hotels](@tool:${OUT} | view:${r.view})`, { views: [r] });
+    const a = answerEl(w);
+    assert.equal(a.querySelectorAll(".view-drawn").length, 1);
+    assert.equal(a.querySelector(".view-fallback"), null);
+    assert.ok(!a.textContent.includes("| view:"), "the reference is drawn, not printed");
+});
+
 test("a page's step event carrying a record draws nothing as a view: the page path drops the field", async () => {
     // The reducer keeps what the worker sent; what a page sends reaches it only through the admission strip
     // (event-admission.ts, both paths), whose own row is in view-embed.test.mjs. Here: the reducer with the field
@@ -391,6 +400,16 @@ test("BARE: a mixed `@view:<id> | view:<id>`, a link form and a code span stay p
     assert.ok(!w.shadow.querySelector(".view-drawn") && !w.shadow.querySelector(".view-fallback"));
     const code = [...w.shadow.querySelectorAll("code")].find((e) => e.textContent === `![c](@view:${v})`);
     assert.ok(code, "the code span keeps its text");
+});
+
+test("`| view:<id>` and `| view:@view:<id>` count as one kind toward VIEW_EMBEDS_PER_ANSWER", async () => {
+    const r = await record(2);
+    const { VIEW_EMBEDS_PER_ANSWER } = await import("../src/view/view-node.ts");
+    const forms = Array.from({ length: VIEW_EMBEDS_PER_ANSWER + 2 }, (_, i) => `![h${i}](@tool:${OUT} | view:${i % 2 ? r.view : r.view.slice(6)})`);
+    const a = answerEl(await viewRun(forms.join("\n\n"), { views: [r] }));
+    assert.equal(a.querySelectorAll(".view-drawn").length, VIEW_EMBEDS_PER_ANSWER);
+    const lines = [...a.querySelectorAll(".view-fallback")].map((e) => e.textContent);
+    assert.deepEqual(lines, Array(2).fill(`this answer embeds more than ${VIEW_EMBEDS_PER_ANSWER} views, so view ${r.view} is shown as plain output`));
 });
 
 test("BARE AND PIPE count together toward VIEW_EMBEDS_PER_ANSWER: past it each further one of either form gets the cap's line", async () => {

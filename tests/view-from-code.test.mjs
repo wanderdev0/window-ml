@@ -82,7 +82,7 @@ test("the view op passes exactly a template string and a handle string to deps.v
     const seen = [];
     const serve = serverWith(async (t, h) => { seen.push([t, h]); return { ok: { view: "@view:x" } }; });
     const bad = { error: ISO_REFUSED.malformed };
-    for (const [call, args] of [["run", [TPL, "@tool:a1b2c3d"]], ["compile", [TPL]], ["compile", [TPL, "@tool:a1b2c3d", "x"]], ["compile", [7, "@tool:a1b2c3d"]], ["compile", "x"], ["compile", null], [null, [TPL, "@tool:a1b2c3d"]]])
+    for (const [call, args] of [["run", [TPL, "@tool:a1b2c3d"]], ["compile", [TPL]], ["compile", [TPL, "@tool:a1b2c3d", 7]], ["compile", [TPL, "@tool:a1b2c3d", { name: "x" }]], ["compile", [TPL, "@tool:a1b2c3d", "x", "y"]], ["compile", [7, "@tool:a1b2c3d"]], ["compile", "x"], ["compile", null], [null, [TPL, "@tool:a1b2c3d"]]])
         assert.deepEqual(await serve({ op: "view", call, args }), bad, JSON.stringify([call, args]));
     for (const h of [null, 7, { token: "@tool:a1b2c3d" }, "x".repeat(ISO_VIEW_HANDLE_MAX + 1)])
         assert.deepEqual(await serve({ op: "view", call: "compile", args: [TPL, h] }), { error: ISO_REFUSED.viewHandle }, JSON.stringify(h).slice(0, 40));

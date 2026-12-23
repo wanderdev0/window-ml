@@ -52,7 +52,7 @@ test("for every pair of layers and effects, the rows that win are exactly the on
 
 // --- the default has its own assertions ---
 
-test("the default row: present for a consumer with a policy, never overriding, beaten by an ask or a deny and not by an allow", () => {
+test("the default row: present for a consumer with a policy, never overriding, beaten by every stored policy, an allow included", () => {
     assert.deepEqual(P.sessionPolicies("h-def-0").rows.filter((r) => r.consumer !== "files"), [], "no policy of any consumer: no row but the files defaults, the default's words come in `builtin`");
     assert.equal(P.sessionPolicies("h-def-0").builtin.label, P.BUILTIN_POLICY.label);
     assert.equal(P.judgeCall("h-def-0", "fetch", pure).by, "builtin", "and judgeCall answers with the default on a free call");
@@ -63,7 +63,8 @@ test("the default row: present for a consumer with a policy, never overriding, b
         const d = rows.find((r) => r.layer === "default");
         assert.ok(d, "the default row appears beside the consumer's policy");
         assert.deepEqual(d.overrides, [], "the default overrides nothing");
-        assert.equal(d.wins, effect === "allow", `an allow ties the default's verdict, an ask or a deny beats it (${effect})`);
+        assert.equal(d.wins, false, `the default decides only a call no stored policy matches, so an ${effect} beats it`);
+        assert.deepEqual(d.overriddenBy, [p.id]);
         assert.equal(d.removal, undefined, "the default cannot be removed");
         // judgeCall agrees on a free call: the policy's effect beats the default's allow.
         assert.equal(P.judgeCall(hash, "fetch", pure).decision, effect);
