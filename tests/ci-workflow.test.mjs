@@ -33,6 +33,9 @@ function stepsOf(job) {
 test("the ruleset's required check names are still produced by jobs of their own", () => {
     const required = ["changes", "build", "bench", "mobile-bundle"];
     for (const id of required) assert.doesNotThrow(() => jobBlock(id), `required check ${id}`);
+    for (const id of [...required, "e2e"]) {
+        assert.doesNotMatch(jobBlock(id), /^    name:/m, `${id} has no job-level name that could change its required check name`);
+    }
     assert.match(jobBlock("test"), /name: test \(node \$\{\{ matrix\.node \}\}\)/);
     assert.match(jobBlock("test"), /node: \[26\]/);
     assert.match(jobBlock("e2e-shard"), /name: e2e \(\$\{\{ matrix\.shard \}\}\/4\)/);
@@ -56,6 +59,7 @@ test("the gallery checks are the last steps of tools, gated on CODE == 'true'", 
     assert.match(job, /^    needs: changes$/m);
     assert.match(job, /^    env:\n      CODE: \$\{\{ needs\.changes\.outputs\.code \}\}$/m);
     assert.match(job, /^    timeout-minutes: 40$/m);
+    assert.doesNotMatch(job, /^    if:/m, "tools has no job-level if: that could skip its own checks");
     const steps = stepsOf(job);
     const gated = steps.slice(-4);
     assert.match(gated[0], /^      - if: env\.CODE == 'true'\n        run: npm ci$/);
@@ -65,6 +69,9 @@ test("the gallery checks are the last steps of tools, gated on CODE == 'true'", 
     const pins = steps.find((s) => s.includes("check-pins"));
     assert.ok(pins, "the pinned-schema check is still in tools");
     assert.doesNotMatch(pins, /^\s*(?:- )?if:/m, "tools' own checks run on every change, prose included");
+    const docs = steps.find((s) => s.includes("check-doc-links.mjs --new"));
+    assert.ok(docs, "the docs-links check is still in tools");
+    assert.doesNotMatch(docs, /^\s*(?:- )?if:/m, "the docs-links check runs on every change, prose included");
 });
 
 // --- the isolated bundle rides in unit shard 1 ---
@@ -93,15 +100,28 @@ test("hub-host runs both gates behind HUB/HOST and nothing else is in it", () =>
     assert.match(job, /^    if: needs\.changes\.outputs\.hub == 'true' \|\| needs\.changes\.outputs\.host == 'true'$/m);
     assert.match(job, /^    env:\n      HUB: \$\{\{ needs\.changes\.outputs\.hub \}\}\n      HOST: \$\{\{ needs\.changes\.outputs\.host \}\}$/m);
     assert.match(job, /^    timeout-minutes: 40$/m);
-    const hubTest = stepsOf(job).find((s) => s.includes("npm test -- --files $HUB_FILES"));
+    const steps = stepsOf(job);
+    const hubTest = steps.find((s) => s.includes("npm test -- --files $HUB_FILES"));
     assert.ok(hubTest, "the hub suite runs");
     assert.match(hubTest, /if: env\.HUB == 'true'/);
-    const hostGate = stepsOf(job).find((s) => s.includes("Run the ml.sh gate"));
+    const hostGate = steps.find((s) => s.includes("Run the ml.sh gate"));
     assert.ok(hostGate, "the ml.sh gate runs");
     assert.match(hostGate, /if: env\.HOST == 'true'/);
-    const setup = stepsOf(job).filter((s) => /^      - (uses: actions\/(checkout|setup-node)|run: npm ci)/.test(s));
+    const setup = steps.filter((s) => /^      - (uses: actions\/(checkout|setup-node)|run: npm ci)/.test(s));
     assert.equal(setup.length, 3, "one checkout, one setup-node, one npm ci");
     for (const s of setup) assert.doesNotMatch(s, /^\s*(?:- )?if:/m, "the shared setup runs whichever half matched");
-    const ungated = stepsOf(job).filter((s) => !/^\s*(?:- )?if:/m.test(s));
-    assert.equal(ungated.length, 3, "every step after setup is gated on HUB or HOST");
+    const hubIndex = steps.indexOf(hubTest);
+    assert.ok(hubIndex < steps.indexOf(hostGate), "the hub half runs before the host half");
+    steps.forEach((step, i) => {
+        if (setup.includes(step)) return;
+        const ifLine = /^\s*(?:- )?if:\s*(.*)$/m.exec(step)?.[1] ?? "";
+        assert.ok(ifLine, `step ${i + 1} after setup is gated`);
+        if (i <= hubIndex) {
+            assert.match(ifLine, /env\.HUB == 'true'/, `hub-half step ${i + 1} runs on HUB`);
+            assert.doesNotMatch(ifLine, /env\.HOST/, `hub-half step ${i + 1} is not gated on HOST`);
+        } else {
+            assert.match(ifLine, /env\.HOST == 'true'/, `host-half step ${i + 1} runs on HOST`);
+            assert.doesNotMatch(ifLine, /env\.HUB/, `host-half step ${i + 1} is not gated on HUB`);
+        }
+    });
 });
