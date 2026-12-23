@@ -373,6 +373,9 @@ written. Nothing about the click, or about whether the file is there or hidden, 
 
 - **Hidden from the model**: the row is marked with its hidden mark, and there is no preview.
 - **Not there**: the nearest folder that exists is listed, with `No file named <name> is listed here.`
+- **A folder segment that is a file** (`agent/report.csv/x.txt`), at any depth: the panel says
+  `“report.csv” is a file, not a folder`, naming that segment, stays at the folder it was showing and marks nothing. The
+  folders before the segment are read to find it, so in the tree they are open afterwards.
 
 **Exports** keep the form byte for byte.
 
