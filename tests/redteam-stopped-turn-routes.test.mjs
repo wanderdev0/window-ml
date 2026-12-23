@@ -329,10 +329,16 @@ test("a page-hosted loop's tool result can drive no debugger click, while a dire
                 return { data: t };
             },
         });
-        const reserved = world.ml.defineTool({ name: "reserved", requiresApproval: false, run: () => returnShape });
-        await world.ml.agent("x", { host: "page", tools: [reserved], vision: false, approve: () => true, signal: new AbortController().signal }).catch(() => null);
+        let toolRuns = 0, agentError;
+        const reserved = world.ml.defineTool({ name: "reserved", requiresApproval: false, run: () => { toolRuns++; return returnShape; } });
+        try {
+            await world.ml.agent("x", { host: "page", tools: [reserved], vision: false, approve: () => true, signal: new AbortController().signal });
+        } catch (e) { agentError = e; }
         // Counted yields: let any message the loop queued reach the worker.
         for (let i = 0; i < 50; i++) await sleep(0);
+        assert.equal(agentError, undefined, `the page-hosted run settled without rejecting: ${agentError?.message ?? agentError}`);
+        assert.equal(toolRuns, 1, "control: the page-hosted loop ran the tool once");
+        assert.equal(turns.length, 0, "control: the page-hosted loop took both scripted turns");
         assert.equal(runtime.filter((m) => m.type === "CDP_CLICK").length, 0, `a page-hosted loop's tool result sends no CDP_CLICK (${JSON.stringify(runtime.map((m) => m.type))})`);
         assert.deepEqual(debuggerCalls.filter(([m]) => /^Input\./.test(m)), [], "a page-hosted loop's tool result reaches no debugger call");
     } finally { await bg.context.__mlCancelAllRunsForTest(); }
