@@ -1215,15 +1215,19 @@ the coordinator first:
    - Direction changed 2026-12-23, the plan for it PENDING: the asyncio Tasks an APPROVED cell leaves pending run on
      after it by themselves, as a page script's promises do. The cell calls nothing to register them. (Before: only a
      task registered explicitly.)
-   - One task row per CELL, however many Tasks it left.
+   - The CELL is the task, and every asyncio Task started in it, or by one of those, is its child. One row, the cell's,
+     however many children; it ends when the last child has. Children get no rows of their own.
+   - Cancelling the cell cancels it and all its children, whether or not its own code has returned.
+   - Open, for the plan: whether an `ml.sh` task the cell started is a child too. Today it belongs to the RUN, so a cell
+     can start a build and return (`docs/dev/async-calls.md`, "Two tiers, two kinds of executor").
    - Tasks only: a bare `call_later` or `call_soon` callback the cell left is cut at its end, as today.
    - The cell's result says that work is still running, and how to stop it. The text comes with the plan.
-   - The plan settles how the row ends: its cap, a Stop from the task list, a cancel, and what a kill takes with it.
+   - The plan settles how the row ends: its cap, a Stop from the task list, and what a kill takes with it.
    - A read-only cell's leftovers are cancelled at its end, as today.
    - Restriction comes from the harness hold (route a under condition 2). The hold is needed, because a read-only
      cell does reach the loop while `ml.table` waits.
    - The row's work gets a grant keyed to it, and output of its own.
-   - Its cancel order is: `task.cancel()`, then an aimed interrupt, then the kill last. The kill's text says it ends
+   - Its cancel order is: `task.cancel()` on every child, then an aimed interrupt, then the kill last. The kill's text says it ends
      every task.
    - The aimed interrupt is a fork change. Its plan, read against the PINNED commit rather than the tip, comes to the
      coordinator before any fork commit or pin bump.
