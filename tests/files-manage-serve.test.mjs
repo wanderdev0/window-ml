@@ -163,6 +163,34 @@ test("each refusal is its fixed sentence, and changes nothing", T, async () => {
     assert.deepEqual(w.commits, []);
 });
 
+test("a shown name two stored files share is refused by its own sentence, and neither file changes", T, async () => {
+    const forms = ["hunter2hunter2", "swordfish123456"].map((find, i) => ({ find, put: "[secret:K]", fake: `fakevalue0000${i}` }));
+    const w = await setup({ "k-hunter2hunter2.txt": "1", "k-swordfish123456.txt": "2" }, { forms });
+    refused(await w.server.remove("s1", "agent/k-[secret:K].txt"), "conflict", S.shared);
+    refused(await w.server.rename("s1", "agent/k-[secret:K].txt", "agent/c.txt"), "conflict", S.shared);
+    assert.deepEqual(await tree(w.agent), ["k-hunter2hunter2.txt", "k-swordfish123456.txt"]);
+    assert.deepEqual(w.commits, []);
+});
+
+// --- the channel a change runs on ---
+
+for (const [how, fails] of [["lands", false], ["is refused", true]]) {
+    test(`a delete and a rename each dispose their channel once when the change ${how}`, T, async () => {
+        let disposed = 0;
+        const answer = async (v) => { if (fails) throw Object.assign(new Error("no"), { code: "ENOENT" }); return v; };
+        const open = () => ({
+            setSession() {}, dispose() { disposed++; },
+            removeTree: () => answer({ files: 1, folders: 0, hidden: 0, kind: "file" }),
+            stat: () => answer({}), begin: async () => 1, rename: async () => {}, commitTx: async () => {},
+        });
+        const server = filesManageServer({ open, shown: async (_s, p) => p });
+        assert.equal("ok" in await server.remove("s1", "agent/a.txt"), !fails);
+        assert.equal(disposed, 1, "after the delete");
+        assert.equal("ok" in await server.rename("s1", "agent/a.txt", "agent/b.txt"), !fails);
+        assert.equal(disposed, 2, "after the rename");
+    });
+}
+
 // --- what is gone by the time a rename lands ---
 
 /** Make the store run `ops` once, between the rename's check of its source and its commit. */
@@ -196,6 +224,16 @@ test("a destination folder gone between the check and the commit is a missing fo
 });
 
 // --- what every other caller keeps ---
+
+test("the person's channel deletes only under agent/: any other path is EROFS, and nothing changes", T, async () => {
+    const w = await setup(FILES);
+    const ch = w.reader.openPersonChannel();
+    ch.setSession("s1");
+    // "attach/a.txt" is as long before its name as "agent/a.txt": cut as an agent path, it would name a file of the store.
+    for (const p of ["attached/h/a.txt", "attached", "agent", "a.txt", "attach/a.txt", ""]) await assert.rejects(ch.removeTree(p), { code: "EROFS" }, p);
+    ch.dispose();
+    assert.deepEqual(await tree(w.agent), ["a.txt", "b.txt", "d/", "d/e/", "d/e/y.txt", "d/x.txt", "empty/"]);
+});
 
 test("a rename through an ordinary channel still replaces a file and an empty folder", T, async () => {
     const w = await setup(FILES);
