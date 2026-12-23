@@ -111,7 +111,7 @@ waiting for a hover, a dialog waiting to be opened. Props cannot fix that, so th
 
 Prefer a flow when in doubt: `none` is a statement that nothing here can break visibly, and a flow is a test.
 
-**An example is a promise.** `gallery.mjs check` (CI's `gallery` job) FAILS on an `@gallery` example or custom entry
+**An example is a promise.** `gallery.mjs check` (CI's `tools` job, on code changes) FAILS on an `@gallery` example or custom entry
 that does not render; an inferred render that fails is only a warning. The pre-commit hook reminds you (never fails)
 about a component the commit touches that has no `@group` or `@gallery`: add one only if the inferred render is blank
 or broken, and then the kind that fits (`@gallery`, `@gallery-flow` or `@gallery none`). A broken `@gallery-flow`

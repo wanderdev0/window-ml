@@ -501,8 +501,8 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   rather than a mock, and without one they SKIP — so the suite is green and says nothing about the hub client. **`npm
   run fetch-hub`** downloads the pinned tag's published binaries (`wmlhub` and `wmlbox`), verifies the checksum
   published beside them, runs one to prove it starts here, and puts both where `tests/fixtures/hub-harness.mjs`
-  looks. `WMLHUB_BIN` still wins, for a build of your own while changing the hub itself. CI runs them in the `hub`
-  job, on PRs that touch what they cover, and the e2e shards fetch it too, for the Playwright specs that pair a client
+  looks. `WMLHUB_BIN` still wins, for a build of your own while changing the hub itself. CI runs them in the `hub-host`
+  job's hub half, on PRs that touch what they cover, and the e2e shards fetch it too, for the Playwright specs that pair a client
   through a hub (`chat-pairing`, `remote-stream`), which skipped on every run until they did; before the hub published binaries it could not, which is why a skipped test
   and a passing one looking identical on a green page is worth remembering.
 - **A FIFTH absence: the `wmlhost` binary.** `tests/e2e/ml-sh-host.spec.mjs` runs ml.sh against a REAL process
@@ -510,7 +510,7 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   checks it against the sha256 PINNED THERE (never the release's own sums), and lands it where
   `tests/e2e/native-host.mjs` looks; `E2E_WMLHOST` still wins. `--bump <tag>` moves the pin from a release's
   SHA256SUMS, hashing each archive itself and peeling an annotated tag down to its commit; `--bump --check`
-  compares and writes nothing. CI's `host` job fetches it and runs the spec as a GATE: a visibility step fails on
+  compares and writes nothing. CI's `hub-host` job fetches it (its host half) and runs the spec as a GATE: a visibility step fails on
   a missing binary, so an unreachable release is a red job, never a green run of skipped tests.
 - **Coverage: `npm run coverage`** — Node's built-in coverage (no dependency), writing
   `coverage/lcov.info` (the **Coverage Gutters** VSCode extension reads it with no configuration) plus a
@@ -664,11 +664,21 @@ shape means the branch predates the step-gated jobs and needs a rebase. A PR tha
 merge.
 
 **The unit suite runs as three time-balanced shards behind a gate.** `unit (1/3)`, `unit (2/3)`, `unit (3/3)` each
-run `npm test -- --shard=k/3` (the partition is `scripts/test-shards.mjs`; weights and refresh above), and
-`unit (isolated bundle)` runs the one `npm run typecheck` plus the tools' suites against injected-isolated.js. The
-required check `test (node 26)` is the GATE job (`test`, matrix `node: [26]`): it runs on `always()` and passes only
-when every unit job's result is `success` (a failed, cancelled or skipped code run fails it; a prose-only change
-still passes). The workflow keeps its name `tests`, so merge-when-green's green check is unchanged.
+run `npm test -- --shard=k/3` (the partition is `scripts/test-shards.mjs`; weights and refresh above). Shard 1 also
+runs the one `npm run typecheck`, `npm run build` and the tools' suites against injected-isolated.js, which was a
+separate `unit (isolated bundle)` job until 2026-12-23: it already has `npm ci` and the pyodide wheels, and the gate
+already failed when either failed. The required check `test (node 26)` is the GATE job (`test`, matrix
+`node: [26]`): it runs on `always()` and passes only when every unit shard's result is `success` (a failed, cancelled
+or skipped code run fails it; a prose-only change still passes). The workflow keeps its name `tests`, so
+merge-when-green's green check is unchanged.
+
+**The short jobs are folded where they share a runner's setup**, so a run submits fewer jobs against the account-wide
+cap of about 20 concurrent jobs (2026-12-23): `tools` also runs the component gallery's check and
+`tests/gallery.test.mjs` when the change can reach code (gated on `CODE`, replacing the `gallery` job); `hub-host`
+runs the hub suite and the ml.sh host gate as two halves of one job, each gated on its own `changes` output; the
+isolated-bundle suites ride in unit shard 1. An ordinary code change submits 14 jobs instead of 16 (15 instead of 17
+when the hub or host filter matches; 16 instead of 18 on main). The required check names (`changes`,
+`test (node 26)`, `build`, `e2e`, `bench`, `mobile-bundle`) are unchanged.
 
 **The e2e suite runs as four time-balanced shards of SPEC FILES behind one gate.** `e2e (1/4)` … `e2e (4/4)` each
 run `node scripts/e2e-shards.mjs list k/4` and hand those files to Playwright (`--reporter=list,json`, the JSON
