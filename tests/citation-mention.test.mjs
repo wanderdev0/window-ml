@@ -7,6 +7,8 @@ const { splitAnswer, hasTokens, tokenIdsIn } = await import("../src/pointers/ans
 const { splitProse } = await import("../src/sidebar/transcript/prose.tsx");
 const { setAsideTokens } = await import("../src/sidebar/transcript/streaming-md.tsx");
 const { toolToken } = await import("../src/util.ts");
+const { answerWithoutShown } = await import("../src/pointers/answer-tokens.ts");
+const { AnswerSet, answerItemFromString, finalizeAnswer, resolveOutputs } = await import("../src/pointers/answer-set.ts");
 const { markdown } = F;
 
 const A = toolToken("citation-mention-a"), B = toolToken("citation-mention-b"), V = toolToken("citation-mention-v");
@@ -130,6 +132,38 @@ test("a backtick or `$$` pairs only where the renderer pairs it: not into the ne
     }
 });
 
+// --- a fence is the renderer's fence ---
+
+test("a citation in a long fence stays prose past a shorter run, another character's run or a closer with words on it", () => {
+    const f = (n, c = "`") => c.repeat(n);
+    for (const tok of Object.values(TOKENS)) for (const [open, inner, close] of [
+        [f(4), f(3), f(4)], [f(5), f(4), f(6)], [f(4, "~"), f(3, "~"), f(4, "~")], [f(3, "~"), f(3), f(3, "~")],
+        [f(4) + "md", f(3) + "js", f(4)], [f(3), f(3) + "js", f(3)],
+    ]) {
+        prose(`${open}\n${inner}\n${tok}\n${close}`);
+        prose(`${open}\n${inner}\n${tok}\n${inner}\n${close}\n\nafter`);
+        assert.equal(tokens(`${open}\n${inner}\n${close}\n\n${tok}`).length, 1, "the citation after the fence is drawn");
+    }
+});
+
+test("over any mixture of fences, a citation is drawn exactly when the renderer puts its place outside a code block", () => {
+    let seed = 95;
+    const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 8) % n; };
+    const bits = ["\n```\n", "\n````\n", "\n`````\n", "\n~~~\n", "\n~~~~\n", "\n```js\n", "\n````md\n", "\n~~~~ md\n", "\n   ```\n", "\n    ```\n", "\n    ~~~\n", "```", "\n", "\n\n", " a ", TOKENS.embed, TOKENS.embed, TOKENS.view];
+    let code = 0, drawn = 0;
+    for (let i = 0; i < 20_000; i++) {
+        const lf = Array.from({ length: 2 + rnd(9) }, () => bits[rnd(bits.length)]).join(""), md = i % 4 ? lf : lf.replace(/\n/g, "\r\n");
+        let n = 0;
+        const found = [...md.matchAll(/!\[x\]\([^)]*\)/g)], html = markdown(md.replace(/!\[x\]\([^)]*\)/g, () => `cite${n++}z`), OPTS);
+        const outside = html.replace(/<(pre|code)\b[\s\S]*?<\/\1>/g, "");
+        const expect = found.filter((_, k) => outside.includes(`cite${k}z`)).map((m) => m[0]);
+        const got = tokens(md);
+        assert.equal(got.length, expect.length, `${JSON.stringify(md)}\n${html}`);
+        drawn += got.length; code += found.length - got.length;
+    }
+    assert.ok(code > 1000 && drawn > 1000, `the mixtures reach both sides: ${code} in code, ${drawn} drawn`);
+});
+
 // --- the other readers of a reply ---
 
 test("model prose (a step's note) follows the same rule for its pointer links", () => {
@@ -145,7 +179,20 @@ test("the streaming reply sets aside exactly what the settled one draws", () => 
 
 test("tokenIdsIn names the citations drawn, one by tool name included, and not the one mentioned beside them", () => {
     assert.deepEqual([...tokenIdsIn(`[a ![x](@tool:${A})](https://example.com/a) and ![y](@tool:${B})`)], [B]);
-    assert.deepEqual([...tokenIdsIn("on [0, 1) see ![y](@tool:python_exec) and `![z](@tool:exec)`")], ["python_exec"]);
+    assert.deepEqual([...tokenIdsIn("on [0, 1) see ![y](@tool:python_exec) and `![z](@tool:exec)`")], [], "a name nothing confirms is no citation");
+    assert.deepEqual([...tokenIdsIn("on [0, 1) see ![y](@tool:python_exec) and `![z](@tool:exec)`", (n) => n === "python_exec")], ["python_exec"]);
+});
+
+test("a tool that never ran does not change which outputs count as shown", () => {
+    const md = `on [the total is $![x](@tool:${A}) and ![US$](@tool:nope) now`, ran = (n) => n === "exec";
+    const drawn = splitAnswer(md, ran).filter((s) => s.kind === "token").map((s) => s.id);
+    assert.deepEqual([...tokenIdsIn(md, ran)], drawn);
+    const kept = drawn.includes(A) ? "" : `![t](@tool:${A}:out)`;
+    assert.equal(answerWithoutShown(`![t](@tool:${A}:out)`, md, (id) => id === A ? "step" : null, ran), kept);
+    const renders = [{ id: A, tool: "exec", result: "42" }], set = new AnswerSet();
+    set.add(answerItemFromString(`@tool:${A}:out`));
+    assert.equal(finalizeAnswer(set, md, renders).includes(A), !drawn.includes(A), "the designated output is dropped only when the prose shows it");
+    assert.equal(resolveOutputs("", md, renders).length, drawn.length);
 });
 
 // --- any mixture ---
@@ -154,7 +201,8 @@ test("no mixture of brackets, code, math, quotes and links draws a citation insi
     let seed = 2614;
     const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 8) % n; };
     const bits = ["[", "[", "![", "]", "](https://e.co)", "](https://e.co)", "](msg:-1)", "](window-ml:settings)", "](url)", "`", "``", "$", "$", "$$", "\\[", "\\]", "\\(", "\\)", " ", " a ", "b", "\n", "\n\n", "\n> ", "\n>\n> ", "> ", "\n- ", "|", "```", "\n```\n", "~~~", "*", "1",
-        ...Object.values(TOKENS), ...Object.values(TOKENS), `![$q](@tool:${A})`, `[\`q](@tool:${A})`, `![q$](@tool:${B})`, `![a\nb](@tool:${A})`];
+        ...Object.values(TOKENS), ...Object.values(TOKENS), `![$q](@tool:${A})`, `[\`q](@tool:${A})`, `![q$](@tool:${B})`, `![a\nb](@tool:${A})`, `![US$](@tool:nope)`, `[\`n](@tool:nope)`, `![$e](@tool:exec)`];
+    const ran = (n) => n === "exec";
     let drawn = 0, inLink = 0;
     for (let i = 0; i < 40_000; i++) {
         const md = Array.from({ length: 3 + rnd(12) }, () => bits[rnd(bits.length)]).join("");
@@ -166,6 +214,7 @@ test("no mixture of brackets, code, math, quotes and links draws a citation insi
         const ids = new Set(tokens(md).filter((t) => t.id).map((t) => t.id));
         assert.deepEqual([...tokenIdsIn(md)].sort(), [...ids].sort(), `tokenIdsIn disagrees: ${JSON.stringify(md)}`);
         assert.equal(hasTokens(md), tokens(md).length > 0);
+        assert.deepEqual([...tokenIdsIn(md, ran)].sort(), [...new Set(splitAnswer(md, ran).filter((s) => s.id).map((s) => s.id))].sort(), `with a tool name: ${JSON.stringify(md)}`);
     }
     assert.ok(drawn > 1000 && inLink > 1000, `the mixtures reach both sides: ${drawn} with a citation drawn, ${inLink} with a link`);
 });
