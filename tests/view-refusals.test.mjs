@@ -554,10 +554,12 @@ test("child fit: every slice-1 parent against every kind of child, as the spec s
         List: "<List><Li>a</Li></List>", Li: "<Li>a</Li>", Link: '<Link href="https://a.example/">a</Link>',
         map: "{data.items.map(i => <Li>{i}</Li>)}",
         mapText: "{data.items.map(i => <Text>{i}</Text>)}",
+        Table: "<Table><Th>a</Th></Table>", Th: "<Th>a</Th>", Tr: "<Tr><Td>a</Td></Tr>", Td: "<Td>a</Td>",
+        mapTr: "{data.items.map(i => <Tr><Td>{i}</Td></Tr>)}",
     };
     // What each parent admits, written out from the spec ("The component vocabulary", "Slices" row 1, rulings A and C),
     // never derived from VIEW_COMPONENTS: a table that restated the code would pass whatever the code did.
-    const blocks = ["Stack", "Row", "Text", "List", "Link"];
+    const blocks = ["Stack", "Row", "Text", "List", "Link", "Table"];
     const ADMITS = {
         Stack: [...blocks, "mapText"],
         Row: [...blocks, "mapText"],   // slice 3
@@ -566,13 +568,23 @@ test("child fit: every slice-1 parent against every kind of child, as the spec s
         Text: ["text", "slot", "string", "Link"],
         Li: ["text", "slot", "string", "Link", "Text", "Row", "Stack"],   // slice 3, coordinator 2026-12-22
         Link: ["text", "slot", "string"],
+        // slice 3: a header, then its rows; a header is LITERAL; a cell holds what an Li holds
+        Table: ["Th", "Tr", "mapTr"],
+        Th: ["text", "string"],
+        Tr: ["Td"],
+        Td: ["text", "slot", "string", "Link", "Text", "Row", "Stack"],
+    };
+    // each parent where it may stand itself; a Table's children are read under one header, "h"
+    const PLACE = {
+        Li: (x) => `<List>${x}</List>`, Th: (x) => `<Table>${x}</Table>`,
+        Tr: (x) => `<Table><Th>h</Th>${x}</Table>`, Td: (x) => `<Table><Th>h</Th><Tr>${x}</Tr></Table>`,
     };
     assert.deepEqual(Object.keys(ADMITS).sort(), [...VIEW_DOCUMENTED].sort(), "one row per documented component");
     const open = (p) => p === "Link" ? '<Link href="https://a.example/">' : `<${p}>`;
     for (const [parent, admits] of Object.entries(ADMITS)) {
         for (const [kind, child] of Object.entries(CHILD)) {
-            const inner = `${open(parent)}${child}</${parent}>`;
-            const src = parent === "Li" ? `({ data }) => <List>${inner}</List>` : `({ data }) => <Stack>${inner}</Stack>`;
+            const inner = `${open(parent)}${parent === "Table" ? "<Th>h</Th>" : ""}${child}</${parent}>`;
+            const src = `({ data }) => ${(PLACE[parent] ?? ((x) => `<Stack>${x}</Stack>`))(inner)}`;
             const r = checkTemplate(src);
             if (admits.includes(kind)) assert.deepEqual(r.errors, [], `${parent} must admit ${kind}`);
             else assert.ok(r.errors.length > 0, `${parent} must refuse ${kind}: ${src}`);
@@ -694,10 +706,11 @@ test("every excluded HTML element is refused in every slice, with its class's re
 });
 
 test("every HTML element of slice 2a is refused in slice 1, naming the slice-1 component where there is one", () => {
-    const ALIAS = { p: "Text", ul: "List", li: "Li", a: "Link" }; // img's alias Image is not documented: form 3
+    const ALIAS = { p: "Text", ul: "List", li: "Li", a: "Link", table: "Table", th: "Th", tr: "Tr", td: "Td" }; // img's alias Image is not documented: form 3
     for (const tag of Object.keys(VIEW_HTML_LATER)) {
         const r = refused(`({ data }) => <Stack><${tag}>x</${tag}></Stack>`, `html-later:${tag}`, tag);
         if (ALIAS[tag]) assert.equal(r.errors[0].text, `<${tag}> is not in the view language; write <${ALIAS[tag]}>`, tag);
+        else if (tag === "thead" || tag === "tbody") assert.equal(r.errors[0].text, `<${tag}> stands in a <Table>`, tag); // a wrapper there, slice 3
         else assert.equal(r.errors[0].text, `<${tag}> is not in the view language; the components are ${VIEW_DOCUMENTED.join(" ")}`, tag);
     }
     const SPEC_LIST = "div span p h1 h2 h3 h4 h5 h6 ul ol li dl dt dd table thead tbody tfoot tr th td caption blockquote pre code strong em b i u s small sub sup br hr a img details summary";
@@ -713,7 +726,7 @@ test("every component not in the language is refused with the documented list", 
 
 test("unknown tags: a near miss in case names what was meant; a member or namespaced tag is refused", () => {
     refused("({ data }) => <Stack><TABLE /></Stack>", "unknown:TABLE");
-    assert.match(checkTemplate("({ data }) => <Stack><TABLE /></Stack>").errors[0].text, /<table>/);
+    assert.match(checkTemplate("({ data }) => <Stack><TABLE /></Stack>").errors[0].text, /<Table>/);
     assert.match(checkTemplate("({ data }) => <Stack><text>a</text></Stack>").errors[0].text, /<Text>/);
     refused("({ data }) => <Stack><Card>a</Card></Stack>", "unknown:Card");
     refused("({ data }) => <Stack><UI.Table /></Stack>", "member-tag");
@@ -863,13 +876,21 @@ const CARRIERS = {
     "link-in-link": `({ data }) => <Link href="https://a.example"><Link href="https://b.example">${W}</Link></Link>`, "element-in-text": T(`<Stack>${W}</Stack>`),
     "html-a": `({ data }) => <script>${W}</script>`, "html-b": `({ data }) => <svg>${W}</svg>`,
     "html-c": `({ data }) => <template>${W}</template>`, "html-d": `({ data }) => <bdo>${W}</bdo>`,
-    "html-later": `({ data }) => <div>${W}</div>`, "later": `({ data }) => <Table>${W}</Table>`,
+    "html-later": `({ data }) => <div>${W}</div>`, "later": `({ data }) => <Stat>${W}</Stat>`,
     "unknown": `({ data }) => <Foo>${W}</Foo>`, "member-tag": `({ data }) => <A.B>${W}</A.B>`,
     "namespaced-tag": `({ data }) => <a:b>${W}</a:b>`, "not-an-arrow": `<Stack>${W}</Stack>`,
     "async": `async ({ data }) => <Stack>${W}</Stack>`, "parameter": `({ d }) => <Stack>${W}</Stack>`,
     "body-not-jsx": `({ data }) => [${W}]`, "second-expression": `({ data }) => <Stack><Text>a</Text></Stack>; ${W}`,
     "text-in-block": `({ data }) => <Stack>words<Text>${W}</Text></Stack>`,
     "slot-in-block": `({ data }) => <Stack>{data.a}<Text>${W}</Text></Stack>`,
+    "table-without-header": inStack(`<Table><Tr><Td>${W}</Td></Tr></Table>`),
+    "header-after-rows": inStack(`<Table><Th>a</Th><Tr><Td>${W}</Td></Tr><Tr><Th>b</Th></Tr></Table>`),
+    "row-shape": inStack(`<Table><Th>a</Th><Tr><Td>${W}</Td><Td>b</Td></Tr></Table>`),
+    "slot-in-header": inStack(`<Table><Th>{data.a}</Th><Tr><Td>${W}</Td></Tr></Table>`),
+    "element-in-header": inStack(`<Table><Th><Text>${W}</Text></Th></Table>`),
+    "table-child": inStack(`<Table><Th>a</Th><Stack>${W}</Stack></Table>`), "row-child": inStack(`<Table><Th>a</Th><Tr><Stack>${W}</Stack></Tr></Table>`),
+    "th-outside-table": inStack(`<Th>${W}</Th>`), "tr-outside-table": inStack(`<Tr><Td>${W}</Td></Tr>`), "td-outside-row": inStack(`<Td>${W}</Td>`),
+    "section-outside-table": inStack(`<Tbody>${W}</Tbody>`),
 };
 // every method the error advice names carries its arguments the same way
 // (each method the readonly dialect runs on a JSON value, read from its own lists, as the refusal is)
@@ -1162,7 +1183,9 @@ const MODEL_READ = [
     "({ data }) => <Stack><Marquee /></Stack>",
     "({ data }) => <Stack><text>a</text></Stack>",
     "({ data }) => <Stack><TABLE /></Stack>",
+    "({ data }) => <Stack><Stat /></Stack>",
     "({ data }) => <Stack><Table /></Stack>",
+    "({ data }) => <Stack><table><tr><td>a</td></tr></table></Stack>",
     "({ data }) => <Stack><Image src={data.u} alt=\"x\" /></Stack>",
     "({ data }) => <Stack><img src={data.u} /></Stack>",
     "({ data }) => <Stack><p>a</p></Stack>",
@@ -1216,7 +1239,7 @@ test("the components an error lists are generated from VIEW_DOCUMENTED, and each
         }
     }
     assert.ok(listed >= 6, `list-bearing errors seen: ${listed}`);
-    assert.equal(list, "Stack Row Text List Li Link");
+    assert.equal(list, "Stack Row Text List Li Link Table Th Tr Td");
 });
 
 test("the refusal texts, one form each", () => {
@@ -1224,9 +1247,9 @@ test("the refusal texts, one form each", () => {
     const text = (src) => checkTemplate(src).errors[0].text;
     assert.equal(text("({ data }) => <Stack><Marquee /></Stack>"), `unknown component Marquee (the components are ${list})`);
     assert.equal(text("({ data }) => <Stack><text>a</text></Stack>"), `unknown tag <text>; did you mean <Text>? (the components are ${list})`);
-    assert.equal(text("({ data }) => <Stack><Table /></Stack>"), `<Table> is not in the view language; the components are ${list}`);
+    assert.equal(text("({ data }) => <Stack><Stat /></Stack>"), `<Stat> is not in the view language; the components are ${list}`);
     assert.equal(text("({ data }) => <Stack><p>a</p></Stack>"), "<p> is not in the view language; write <Text>");
-    assert.equal(text("({ data }) => <Text>{data.a.map(i => <Link href={i.u}>x</Link>)}</Text>"), "iteration stands in a <Stack>, <Row> or <List>, not in <Text>");
+    assert.equal(text("({ data }) => <Text>{data.a.map(i => <Link href={i.u}>x</Link>)}</Text>"), "iteration stands in a <Stack>, <Row>, <List> or <Table>, not in <Text>");
     assert.equal(text("({ data }) => <Text>{f(data.a)}</Text>"), "the function f is not in the view language; a view calls no functions");
     assert.equal(text("({ data }) => <Text>{data.f()(1)}</Text>"), "a call is not in the view language; a view calls no functions");
 });
@@ -1264,7 +1287,7 @@ test("what an <Li> refuses it refuses as elsewhere, with advice that compiles in
         assert.ok(outside(bad).length, bad);
         assert.deepEqual(li(bad).map((e) => [e.construct, e.text]), outside(bad), bad);
     }
-    assert.equal(li("{x.b.map(y => <Text>{y}</Text>)}")[0].text, "iteration stands in a <Stack>, <Row> or <List>, not in <Li>");
+    assert.equal(li("{x.b.map(y => <Text>{y}</Text>)}")[0].text, "iteration stands in a <Stack>, <Row>, <List> or <Table>, not in <Li>");
     assert.deepEqual(li("<Stack>{x.b.map(y => <Text>{y}</Text>)}</Stack>"), []);
 });
 

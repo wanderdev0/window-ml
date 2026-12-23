@@ -259,12 +259,13 @@ export const TOOL_DETAILS: Readonly<Record<string, string>> = {
         "A view is a TSX arrow function over ONE tool output, JSON or a table: ({ data }) => <Stack>...</Stack>. Each {chain} draws a " +
         "value the extension copies from that output and marks as copied; text you write draws unmarked. Learn the " +
         "output's shape first: dereference({ token: \"@tool:<id>\", pipe: \"schema\" }).",
-        "Components: Stack, Row, Text, List with Li, Link href={chain}; each is described in agent_api_docs({ search: " +
+        "Components: Stack, Row, Text, List with Li, Table with Th, Tr and Td, Link href={chain}; each is described in agent_api_docs({ search: " +
         "\"View component\" }). Any other tag is an error that names what is admitted. Iterate with " +
-        "{data.items.map(x => <Li key={x.id}>{x.name}</Li>)} inside Stack, Row or List; a long list draws its first " +
+        "{data.items.map(x => <Li key={x.id}>{x.name}</Li>)} inside Stack, Row or List, or to Tr inside Table; a long one draws its first " +
         "part and says \"n of N\".",
         "A table output (a CSV fetched without pipe, a DataFrame python_exec returned) binds as data = { columns, rows }, each row an " +
-        "object by column name: {data.rows.map(r => <Li key={r.sku}>{r.sku}: {r[\"unit price\"]}</Li>)}. A view draws a " +
+        "object by column name: <Table><Th>SKU</Th><Th>Price</Th>{data.rows.map(r => <Tr key={r.sku}><Td>{r.sku}</Td>" +
+        "<Td>{r[\"unit price\"]}</Td></Tr>)}</Table>. Each Tr holds one Td per Th. A view draws a " +
         `table's first ${VIEW_MAX_ITEMS} rows.`,
         "A slot is a member chain only: {data.a.b}, {x.price}, {data.a?.b}. Refused: arithmetic, calls other than .map, " +
         "template strings, spreads, style, className and on* attributes. href takes one chain or one http(s) string.",

@@ -436,8 +436,15 @@ PR 1 and reported to the coordinator. Each has a refusal row in `tests/view-refu
   keeps both spaces on one line; across lines they are dropped, and `{" "}` writes one.
   Since slice 3 an `Li` holds text, slots, `Link`, `Text`, `Row` and `Stack` in any mix, because models write a bullet as
   an HTML `li` (`notebooks/view-interaction`); each of those keeps its own rules inside it, and nothing else is admitted.
-  `Stack` and `Row` hold components other than `Li`; `List` holds `Li` only. A `.map` stands only in `Stack`, `Row` and
-  `List` (in `Row` since slice 3).
+  `Stack` and `Row` hold components other than `Li`, `Th`, `Tr` and `Td`; `List` holds `Li` only. A `.map` stands only in `Stack`, `Row`,
+  `List` and `Table` (in `Row` and `Table` since slice 3).
+- `Table` (slice 3) holds its header, then its rows. The header is one `Th` per column, written directly in the `Table`
+  or in one first `Tr` that holds nothing else, because models write a header as an HTML row; `Th` holds LITERAL text
+  only. A `thead` or `tbody` (`Thead`, `Tbody`) inside a `Table` is a wrapper: it draws nothing, takes no attribute but
+  `key`, and its children are checked as the `Table`'s own; anywhere else it is refused. The rows are `Tr` elements and
+  `.map`s to `Tr`, in any order, each holding as many `Td` as there are `Th`. A `Td` holds what an `Li` holds. A `Table`
+  with no `Th` is refused. The checked tree is the `Th`s and then the rows, however the header was written, so none of
+  these forms changes a value's class or what is drawn.
 - A method is refused by its own name exactly when the readonly dialect runs it on a JSON value: its lists for a string,
   a number and an array (`METHODS_BY_KIND` in `src/readonly-exec/policy.ts`), `toString`, and `toSorted`, which [Sort,
   filter and slice](#sort-filter-and-slice) admits. The refusal asks of the receiver the kind that has the method, or
@@ -1137,7 +1144,7 @@ The capitalised components stay for what HTML has no element for: `Stack`, `Row`
 | Fields, Field | `<Fields><Field label="Region">{data.region}</Field></Fields>`: LITERAL labels beside slots | no; `ValueOut` draws whole JSON values, not chosen pairs |
 | Stat | `<Stat label="Units">{data.units}</Stat>` | no |
 | Badge | `<Badge>{data.status}</Badge>` or `<Badge>beta</Badge>` | no; the existing badges (`ProfileBadge`, `AgentBadge`) are fixed-purpose |
-| Table, Th, Tr, Td | `<Table><Th>SKU</Th>{data.items.map(item => <Tr><Td>{item.sku}</Td></Tr>)}</Table>`: `Th` children first, each LITERAL text only; then `Tr` elements or one `.map` to `Tr`; each `Tr` holds as many `Td` as there are `Th` | partly: the table render behind `TokBlock` and `RENDER_TABLE_ROWS` draws a whole table; not columns chosen by chain |
+| Table, Th, Tr, Td | `<Table><Th>SKU</Th>{data.items.map(item => <Tr><Td>{item.sku}</Td></Tr>)}</Table>`: `Th` children first (bare, or in one first `Tr`), each LITERAL text only; then `Tr` elements and `.map`s to `Tr`; each `Tr` holds as many `Td` as there are `Th`; `thead` and `tbody` around either draw nothing | partly: the table render behind `TokBlock` and `RENDER_TABLE_ROWS` draws a whole table; not columns chosen by chain |
 | List, Li | `<List>{data.items.map(item => <Li>{item.name}</Li>)}</List>`, or `Li` elements | no |
 | Link | `<Link href={data.url}>{data.title}</Link>`, or `href="https://..."` with LITERAL text | partly: `markdown()` draws links with their destination as the tip |
 | Image | `<Image src={data.chart} alt="Weekly units" />` | partly: the `\| img` cast draws an image output and refuses an external http(s) URL; a view's `Image` also draws a VERBATIM remote `src`, fetched by the worker ([A photo in the data](#a-photo-in-the-data)) |
@@ -1351,8 +1358,7 @@ L4:43 .toFixed is not in the view language; slots draw the value as stored
 L5:18 data has no key "updatedAt"; keys: region, updated, items
 ```
 
-That answer is slice 1's compiler's, as it reads today. The repair below uses `Table`, which comes with slice 3; in slice
-1 the rows are a `List` of `Li`.
+That answer is slice 1's compiler's, as it reads today. The repair below uses `Table`, which came with slice 3.
 
 The repair:
 

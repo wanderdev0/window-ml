@@ -72,6 +72,16 @@ function element(n: DrawnEl, key: number, src?: ViewSource): ComponentChildren {
         case "Text": return <p key={key} class="view-text">{kids}</p>;
         case "List": return <ul key={key} class="view-list">{kids}</ul>;
         case "Li": return <li key={key}>{kids}</li>;
+        case "Table": {
+            // the check puts the headers first (view-compile.ts `table`), so the rows are everything after them
+            const heads = n.children.filter(c => "name" in c && c.name === "Th").length;
+            // "n of N drawn" is a cell of the renderer's own: alone in the body it needs a row to stand in
+            const rows = n.children.slice(heads).map((c, i) => "name" in c ? kids[heads + i] : <tr key={heads + i}><td colSpan={heads}>{kids[heads + i]}</td></tr>);
+            return <table key={key} class="view-table"><thead><tr>{kids.slice(0, heads)}</tr></thead><tbody>{rows}</tbody></table>;
+        }
+        case "Th": return <th key={key} scope="col">{kids}</th>;
+        case "Tr": return <tr key={key}>{kids}</tr>;
+        case "Td": return <td key={key}>{kids}</td>;
         case "Link": {
             const href = attrText(n.attrs.href);
             // The check admitted only an http(s) URL; checked again here, where it becomes a link.
@@ -95,6 +105,7 @@ function element(n: DrawnEl, key: number, src?: ViewSource): ComponentChildren {
  * @param props.source the step a computed value came from: its cell's source and the jump to it
  * @param props.frame the frame line: which output, which step
  *  @gallery hotels {"frame": "view of @tool:3c9e41a · fetch_url · step 2", "drawn": {"name": "List", "attrs": {}, "children": [{"name": "Li", "attrs": {}, "children": [{"name": "Link", "attrs": {"href": {"cls": "verbatim", "text": "https://example.com/a", "chain": "h.url"}}, "children": [{"cls": "verbatim", "text": "Ambra", "chain": "h.name", "scalar": "string"}]}, {"cls": "literal", "text": " from "}, {"cls": "verbatim", "text": "89", "chain": "h.price", "scalar": "number"}]}, {"name": "Li", "attrs": {}, "children": [{"name": "Link", "attrs": {"href": {"cls": "verbatim", "text": "https://example.com/b", "chain": "h.url"}}, "children": [{"cls": "verbatim", "text": "Borgo", "chain": "h.name", "scalar": "string"}]}, {"cls": "literal", "text": " from "}, {"cls": "verbatim", "text": "120", "chain": "h.price", "scalar": "number"}]}, {"cls": "capped", "chain": "data.hotels", "drawn": 2, "of": 3}]}}
+ *  @gallery table {"frame": "view of @tool:3c9e41a · fetch_url · step 2", "drawn": {"name": "Table", "attrs": {}, "children": [{"name": "Th", "attrs": {}, "children": [{"cls": "literal", "text": "SKU"}]}, {"name": "Th", "attrs": {}, "children": [{"cls": "literal", "text": "Units"}]}, {"name": "Tr", "attrs": {}, "children": [{"name": "Td", "attrs": {}, "children": [{"cls": "verbatim", "text": "A1", "chain": "r.sku", "scalar": "string"}]}, {"name": "Td", "attrs": {}, "children": [{"cls": "verbatim", "text": "30", "chain": "r.units", "scalar": "number"}]}]}, {"name": "Tr", "attrs": {}, "children": [{"name": "Td", "attrs": {}, "children": [{"cls": "verbatim", "text": "B2", "chain": "r.sku", "scalar": "string"}]}, {"name": "Td", "attrs": {}, "children": [{"cls": "verbatim", "text": "5", "chain": "r.units", "scalar": "number"}]}]}, {"cls": "capped", "chain": "data.rows", "drawn": 200, "of": 5000}]}}
  *  @gallery computed {"frame": "view of @tool:5d2f80c · exec · step 3", "source": {"code": "return { total: 128 }"}, "drawn": {"name": "Stack", "attrs": {}, "children": [{"name": "Text", "attrs": {}, "children": [{"cls": "literal", "text": "Total: "}, {"cls": "computed", "text": "128", "chain": "data.total", "scalar": "number", "from": {"tool": "exec", "step": 3, "seq": 6}}]}]}}
  *  @group answer
  */

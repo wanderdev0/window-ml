@@ -50,6 +50,8 @@ test("kind 2: an element of the vocabulary is an element node, for every slice-1
     const ok = {
         Stack: "<Stack><Text>a</Text></Stack>", Row: "<Row><Text>a</Text></Row>", Text: "<Text>a</Text>",
         List: "<List><Li>a</Li></List>", Li: "<List><Li>a</Li></List>", Link: '<Link href="https://a.example/">a</Link>',
+        Table: "<Table><Th>a</Th></Table>", Th: "<Table><Th>a</Th></Table>",
+        Tr: "<Table><Th>a</Th><Tr><Td>b</Td></Tr></Table>", Td: "<Table><Th>a</Th><Tr><Td>b</Td></Tr></Table>",
     };
     assert.deepEqual(Object.keys(ok).sort(), [...VIEW_DOCUMENTED].sort(), "one row per documented component");
     for (const [name, src] of Object.entries(ok)) {

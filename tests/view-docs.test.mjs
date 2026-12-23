@@ -24,16 +24,20 @@ const ok = (t) => checkTemplate(t).errors.length === 0;
 // --- the text, exactly as ruled ---
 
 const RULED = {
-    Stack: "## View component Stack\nStack: blocks one under another. Children: Stack, Row, Text, List, Link, or a .map that returns them.\nExample: <Stack><Text>{data.name}</Text><List>{data.items.map(x => <Li key={x.id}>{x.name}</Li>)}</List></Stack>",
-    Row: "## View component Row\nRow: blocks side by side. Children: Stack, Row, Text, List, Link, or a .map that returns them.\nExample: <Row><Text>{h.name}</Text><Text>{h.price}</Text></Row>",
+    Stack: "## View component Stack\nStack: blocks one under another. Children: Stack, Row, Text, List, Table, Link, or a .map that returns them.\nExample: <Stack><Text>{data.name}</Text><List>{data.items.map(x => <Li key={x.id}>{x.name}</Li>)}</List></Stack>",
+    Row: "## View component Row\nRow: blocks side by side. Children: Stack, Row, Text, List, Table, Link, or a .map that returns them.\nExample: <Row><Text>{h.name}</Text><Text>{h.price}</Text></Row>",
     Text: "## View component Text\nText: one paragraph of your words, {chain} slots and <Link>; each slot draws a string, a number, a boolean or null.\nExample: <Text>Price: {h.price}</Text>",
     List: "## View component List\nList: a bulleted list. Children: Li, or a .map that returns Li; a long list draws its first part and says \"n of N\".\nExample: <List>{data.items.map(x => <Li key={x.id}>{x.name}</Li>)}</List>",
     Li: "## View component Li\nLi: one item of a List: your words, {chain} slots, <Link>, <Text>, <Row> and <Stack>, in any mix.\nExample: <Li key={x.id}>{x.name}</Li>",
     Link: "## View component Link\nLink href={chain}: a link; href is one chain or one http(s) string, required; its text is your words and {chain} slots.\nExample: <Link href={h.url}>{h.name}</Link>",
+    Table: "## View component Table\nTable: columns and rows. Children: one Th per column (bare, or in a first Tr), then Tr, or a .map that returns Tr; a long table draws its first part and says \"n of N\".\nExample: <Table><Th>Name</Th><Th>Price</Th>{data.items.map(x => <Tr key={x.id}><Td>{x.name}</Td><Td>{x.price}</Td></Tr>)}</Table>",
+    Th: "## View component Th\nTh: one column's name in a Table, in your words only, no {chain}.\nExample: <Th>Price</Th>",
+    Tr: "## View component Tr\nTr: one row of a Table. Children: Td, one per column.\nExample: <Tr key={x.id}><Td>{x.name}</Td><Td>{x.price}</Td></Tr>",
+    Td: "## View component Td\nTd: one cell of a Tr: your words, {chain} slots, <Link>, <Text>, <Row> and <Stack>, in any mix.\nExample: <Td>{x.price}</Td>",
 };
 
-test("six sections, one per documented component, titled `View component <Name>`, in vocabulary order, each exactly as ruled", () => {
-    assert.deepEqual([...VIEW_DOCUMENTED], ["Stack", "Row", "Text", "List", "Li", "Link"]);
+test("ten sections, one per documented component, titled `View component <Name>`, in vocabulary order, each exactly as ruled", () => {
+    assert.deepEqual([...VIEW_DOCUMENTED], ["Stack", "Row", "Text", "List", "Li", "Link", "Table", "Th", "Tr", "Td"]);
     const s = sections();
     assert.deepEqual(s.map((e) => e.name), VIEW_DOCUMENTED.map((n) => `View component ${n}`), "the titles stay stable: a rename needs a ruling");
     for (const e of s) {
@@ -55,8 +59,12 @@ const WRAP = {
     Link: (ex) => `({ data }) => <Stack>{data.hotels.map(h => ${ex})}</Stack>`,
     Text: (ex) => `({ data }) => <Stack>{data.hotels.map(h => ${ex})}</Stack>`,
     Li: (ex) => `({ data }) => <List>{data.items.map(x => ${ex})}</List>`,
+    Table: (ex) => `({ data }) => ${ex}`,
+    Th: (ex) => `({ data }) => <Table>${ex}</Table>`,
+    Tr: (ex) => `({ data }) => <Table><Th>Name</Th><Th>Price</Th>{data.items.map(x => ${ex})}</Table>`,
+    Td: (ex) => `({ data }) => <Table><Th>Price</Th>{data.items.map(x => <Tr>${ex}</Tr>)}</Table>`,
 };
-const VALUE = { name: "Ambra", items: [{ id: 1, name: "a" }, { id: 2, name: "b" }], hotels: [{ name: "Ambra", price: 89, url: "https://example.com/a" }] };
+const VALUE = { name: "Ambra", items: [{ id: 1, name: "a", price: 5 }, { id: 2, name: "b", price: null }], hotels: [{ name: "Ambra", price: 89, url: "https://example.com/a" }] };
 
 test("every example compiles byte for byte as served, at level 1 and against a value of its shape", () => {
     for (const e of sections()) {
@@ -83,12 +91,18 @@ function claimedChildren(n) {
 const CHILD = {
     Stack: "<Stack><Text>w</Text></Stack>", Row: "<Row><Text>w</Text></Row>", Text: "<Text>w</Text>",
     List: "<List><Li>w</Li></List>", Li: "<Li>w</Li>", Link: "<Link href={data.u}>w</Link>",
+    Table: "<Table><Th>w</Th></Table>", Th: "<Th>w</Th>", Tr: "<Tr><Td>w</Td></Tr>", Td: "<Td>w</Td>",
 };
 const open = (p) => (p === "Link" ? "<Link href={data.u}>" : `<${p}>`);
-/** The parent placed where it may stand itself (Li in a List, every other in a Stack), holding `inner`. */
-const place = (p, inner) => (p === "Li" ? `({ data }) => <List><Li>${inner}</Li></List>` : `({ data }) => <Stack>${open(p)}${inner}</${p}></Stack>`);
+/** The parent placed where it may stand itself (Li in a List, a table's parts under one header, every other in a Stack), holding `inner`. */
+const PLACE = {
+    Li: (x) => `<List><Li>${x}</Li></List>`,
+    Table: (x) => `<Table><Th>h</Th>${x}</Table>`, Th: (x) => `<Table><Th>${x}</Th></Table>`,
+    Tr: (x) => `<Table><Th>h</Th><Tr>${x}</Tr></Table>`, Td: (x) => `<Table><Th>h</Th><Tr><Td>${x}</Td></Tr></Table>`,
+};
+const place = (p, inner) => `({ data }) => ${PLACE[p] ? PLACE[p](inner) : `<Stack>${open(p)}${inner}</${p}></Stack>`}`;
 
-test("for every (parent, child) pair of the six components, the compile admits exactly the children its section names", () => {
+test("for every (parent, child) pair of the ten components, the compile admits exactly the children its section names", () => {
     const wrong = [];
     for (const p of VIEW_DOCUMENTED) {
         const claimed = claimedChildren(p);
@@ -98,19 +112,23 @@ test("for every (parent, child) pair of the six components, the compile admits e
         }
     }
     assert.deepEqual(wrong, []);
-    assert.deepEqual(claimedChildren("Stack"), ["Stack", "Row", "Text", "List", "Link"]);
-    assert.deepEqual(claimedChildren("Row"), ["Stack", "Row", "Text", "List", "Link"]);
+    assert.deepEqual(claimedChildren("Stack"), ["Stack", "Row", "Text", "List", "Link", "Table"]);
+    assert.deepEqual(claimedChildren("Row"), ["Stack", "Row", "Text", "List", "Link", "Table"]);
     assert.deepEqual(claimedChildren("List"), ["Li"]);
     assert.deepEqual(claimedChildren("Text"), ["Link"]);
     assert.deepEqual(claimedChildren("Li"), ["Stack", "Row", "Text", "Link"]);
     assert.deepEqual(claimedChildren("Link"), []);
+    assert.deepEqual(claimedChildren("Table"), ["Th", "Tr"]);
+    assert.deepEqual(claimedChildren("Th"), []);
+    assert.deepEqual(claimedChildren("Tr"), ["Td"]);
+    assert.deepEqual(claimedChildren("Td"), ["Stack", "Row", "Text", "Link"]);
 });
 
 test("for every parent, a .map is admitted exactly where its section says `or a .map`, and refused where it does not", () => {
     for (const p of VIEW_DOCUMENTED) {
         const doc = VIEW_COMPONENTS[p].doc;
         const says = /or a \.map/.test(doc);
-        const child = p === "List" ? "<Li key={x.id}>{x.name}</Li>" : "<Text>{x.name}</Text>";
+        const child = p === "List" ? "<Li key={x.id}>{x.name}</Li>" : p === "Table" ? "<Tr><Td>{x.name}</Td></Tr>" : "<Text>{x.name}</Text>";
         const t = place(p, `{data.items.map(x => ${child})}`);
         assert.equal(ok(t), says, `${p}: section says .map ${says ? "admitted" : "refused"}`);
     }
@@ -139,7 +157,7 @@ test("Link: href is one chain or one http(s) string, and required", () => {
 
 // --- served only to a run that has compile_view ---
 
-test("without compile_view: no section, a search finds none, and the default view names none; with it, a search returns all six", async () => {
+test("without compile_view: no section, a search finds none, and the default view names none; with it, a search returns all ten", async () => {
     assert.deepEqual(viewComponentSections(WITHOUT), []);
     const t = docs();
     const none = await t.run({ search: "View component" }, ctx(WITHOUT));
@@ -177,7 +195,7 @@ test("the reference points at the sections by the search they answer, and the ca
     assert.ok(served.includes(`At most ${VIEW_EMBEDS_PER_ANSWER} views draw in one answer.`));
     assert.ok(served.includes("href takes one chain or one http(s) string."));
     const all = await docs().run({ search: "View component" }, ctx(WITH));
-    assert.equal(VIEW_DOCUMENTED.filter((n) => all.includes(`## View component ${n}`)).length, 6, "the search it names finds all six");
+    assert.equal(VIEW_DOCUMENTED.filter((n) => all.includes(`## View component ${n}`)).length, 10, "the search it names finds all ten");
 });
 
 // --- a tool asked for as a member: pointed at its own reference ---
@@ -198,7 +216,7 @@ test("MEMBERS REDIRECT: `members: [\"compile_view\"]` in a run that has it names
 
 // --- Image: not in the language at this head ---
 
-test("no model-read view text names Image or src: the reference, the Views section, its gloss, the six sections, the tool's own texts", () => {
+test("no model-read view text names Image or src: the reference, the Views section, its gloss, the ten sections, the tool's own texts", () => {
     const d = compileViewTool(defineTool);
     const texts = {
         reference: toolDetailsSection("compile_view", WITH), details: TOOL_DETAILS.compile_view, views: viewsSection(WITH), gloss: VIEWS_GLOSS,

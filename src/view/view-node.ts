@@ -33,14 +33,15 @@ export const VIEW_MAX_ITEMS = RENDER_TABLE_ROWS;
  */
 export interface MapCount { n: number; of: number; atLeast: boolean }
 
-/** What a component's children may be: text and slots, other components, `Li` only, or nothing. */
-export type ChildRule = "cells" | "flow" | "blocks" | "items" | "none";
+/** What a component's children may be: text, slots and links (`cells`), those and blocks (`flow`), other components
+ *  (`blocks`), `Li` only (`items`), a header and its rows (`table`), `Td` only (`row`), LITERAL text only (`words`), or nothing. */
+export type ChildRule = "cells" | "flow" | "blocks" | "items" | "table" | "row" | "words" | "none";
 
 /** One component of the vocabulary: its children, its attributes, and which attribute takes a chain. */
 export interface ComponentSpec {
     /** What may stand inside it. */
     children: ChildRule;
-    /** Whether a `.map` may stand among its children (slice 1: `Stack` and `List`). */
+    /** Whether a `.map` may stand among its children (`Stack`, `Row`, `List` and `Table`). */
     iterates: boolean;
     /** The attributes it takes besides `key`, each with what its value may be. */
     attrs: Record<string, "url" | "image" | "literal">;
@@ -57,12 +58,12 @@ export interface ComponentSpec {
 export const VIEW_COMPONENTS: Readonly<Record<string, ComponentSpec>> = Object.freeze({
     Stack: {
         children: "blocks", iterates: true, attrs: {}, required: [],
-        doc: "Stack: blocks one under another. Children: Stack, Row, Text, List, Link, or a .map that returns them.",
+        doc: "Stack: blocks one under another. Children: Stack, Row, Text, List, Table, Link, or a .map that returns them.",
         example: "<Stack><Text>{data.name}</Text><List>{data.items.map(x => <Li key={x.id}>{x.name}</Li>)}</List></Stack>",
     },
     Row: {
         children: "blocks", iterates: true, attrs: {}, required: [],
-        doc: "Row: blocks side by side. Children: Stack, Row, Text, List, Link, or a .map that returns them.",
+        doc: "Row: blocks side by side. Children: Stack, Row, Text, List, Table, Link, or a .map that returns them.",
         example: "<Row><Text>{h.name}</Text><Text>{h.price}</Text></Row>",
     },
     Text: {
@@ -85,6 +86,26 @@ export const VIEW_COMPONENTS: Readonly<Record<string, ComponentSpec>> = Object.f
         doc: "Link href={chain}: a link; href is one chain or one http(s) string, required; its text is your words and {chain} slots.",
         example: "<Link href={h.url}>{h.name}</Link>",
     },
+    Table: {
+        children: "table", iterates: true, attrs: {}, required: [],
+        doc: "Table: columns and rows. Children: one Th per column (bare, or in a first Tr), then Tr, or a .map that returns Tr; a long table draws its first part and says \"n of N\".",
+        example: "<Table><Th>Name</Th><Th>Price</Th>{data.items.map(x => <Tr key={x.id}><Td>{x.name}</Td><Td>{x.price}</Td></Tr>)}</Table>",
+    },
+    Th: {
+        children: "words", iterates: false, attrs: {}, required: [],
+        doc: "Th: one column's name in a Table, in your words only, no {chain}.",
+        example: "<Th>Price</Th>",
+    },
+    Tr: {
+        children: "row", iterates: false, attrs: {}, required: [],
+        doc: "Tr: one row of a Table. Children: Td, one per column.",
+        example: "<Tr key={x.id}><Td>{x.name}</Td><Td>{x.price}</Td></Tr>",
+    },
+    Td: {
+        children: "flow", iterates: false, attrs: {}, required: [],
+        doc: "Td: one cell of a Tr: your words, {chain} slots, <Link>, <Text>, <Row> and <Stack>, in any mix.",
+        example: "<Td>{x.price}</Td>",
+    },
     // Not documented, so not compiled, until the photo rule lands (the spec's "A photo in the data"): its spec stays for
     // that rule. A view record an older build compiled with Image is recompiled when drawn, so it shows as plain output
     // with the fallback line until then.
@@ -97,7 +118,7 @@ export const VIEW_DOCUMENTED: readonly string[] = Object.freeze(Object.keys(VIEW
 
 /** The components of later slices, with the slice that brings each: named in the error instead of "unknown". */
 export const VIEW_LATER_COMPONENTS: Readonly<Record<string, string>> = Object.freeze({
-    Fields: "2", Field: "2", Stat: "2", Badge: "2", Table: "3", Th: "3", Tr: "3", Td: "3", Value: "10",
+    Fields: "2", Field: "2", Stat: "2", Badge: "2", Value: "10",
 });
 
 /** The HTML elements the spec admits from slice 2a, each with the slice-1 component that draws the same, where there is one. */
@@ -105,7 +126,12 @@ export const VIEW_HTML_LATER: Readonly<Record<string, string | null>> = Object.f
     ..."div span h1 h2 h3 h4 h5 h6 ol dl dt dd table thead tbody tfoot tr th td caption blockquote pre code strong em b i u s small sub sup br hr details summary"
         .split(" ").map(t => [t, null]),
     ["p", "Text"], ["ul", "List"], ["li", "Li"], ["a", "Link"], ["img", "Image"],
+    ["table", "Table"], ["th", "Th"], ["tr", "Tr"], ["td", "Td"],
 ]));
+
+/** The section tags of an HTML table, in either case: inside a `<Table>` each is a wrapper that draws nothing, and its
+ *  children are checked as the Table's own. Models write them out of HTML habit; they change no value's class. */
+export const VIEW_TABLE_SECTIONS: readonly string[] = Object.freeze(["thead", "tbody", "Thead", "Tbody"]);
 
 /** The four classes of what breaks the guarantee (the spec's "HTML elements", rows a to d), each with its reason. */
 export const VIEW_EXCLUDED_REASON: Readonly<Record<"a" | "b" | "c" | "d", string>> = Object.freeze({

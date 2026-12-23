@@ -11,7 +11,7 @@ import { typeRefusal } from "./view-type";
 import { METHODS_BY_KIND, MUTATING_METHODS } from "../readonly-exec/policy";
 import {
     VIEW_COMPONENTS, VIEW_DOCUMENTED, VIEW_LATER_COMPONENTS, VIEW_HTML_LATER, VIEW_HTML_EXCLUDED, VIEW_EXCLUDED_REASON, VIEW_REFUSED_ATTRS,
-    VIEW_MAX_CHARS, VIEW_MAX_DEPTH,
+    VIEW_MAX_CHARS, VIEW_MAX_DEPTH, VIEW_TABLE_SECTIONS,
     type Chain, type ChainNeed, type ChainPart, type ChainUse, type ComponentSpec, type Level1, type ViewAttr,
     type ViewError, type ViewNode,
 } from "./view-node";
@@ -49,6 +49,27 @@ const INDEX = /^(0|[1-9][0-9]*)$/;
 
 /** The components a "flow" component (an Li) holds beside its text and slots. */
 const FLOW: readonly string[] = ["Link", "Text", "Row", "Stack"];
+
+/** What a `<Th>` answers to a slot, a link or any element in it: a column's name is the model's own words. */
+const HEAD_WORDS = "<Th> holds your words only, the column's name; a value or a link stands in a <Td>";
+
+/** A table section tag's spec: no attribute besides `key`. */
+const NO_ATTRS: ComponentSpec = { children: "table", iterates: true, attrs: {}, required: [] };
+
+/** What a parent's child rule asks of an element standing in it. */
+const parentOf = (rule: ComponentSpec["children"] | null): ParentRule => rule === "items" || rule === "blocks" || rule === "row" ? rule : null;
+
+/** What the place an element stands in asks of it: `root`, a Stack's or Row's children (`blocks`), a List's (`items`), a
+ *  Table's rows (`rows`), a Tr's cells (`row`); null where its parent already said what is wrong, or asks nothing. */
+type ParentRule = "root" | "blocks" | "items" | "rows" | "row" | null;
+
+/** The components that stand in one parent only: the rule of that parent, and the error anywhere else. */
+const ONE_PARENT: Readonly<Record<string, { rule: ParentRule; text: string; construct: string }>> = Object.freeze({
+    Li: { rule: "items", text: "<Li> stands in a <List>", construct: "li-outside-list" },
+    Th: { rule: null, text: "<Th> stands in a <Table>, before its rows", construct: "th-outside-table" },
+    Tr: { rule: "rows", text: "<Tr> stands in a <Table>", construct: "tr-outside-table" },
+    Td: { rule: "row", text: "<Td> stands in a <Tr>", construct: "td-outside-row" },
+});
 
 /** One `.map` scope: its item parameter, its index parameter, and the chain it iterates. */
 interface Scope { param: string; index: string | null; over: Chain }
@@ -102,7 +123,7 @@ class Checker {
             const kids = this.children(body.children, VIEW_COMPONENTS.Stack, "<>", [], 1);
             return { k: "el", name: "<>", attrs: {}, children: kids, line: body.line, col: body.col };
         }
-        return this.element(body, [], 1, null);
+        return this.element(body, [], 1, "root");
     }
 
     // --- elements ---
@@ -114,6 +135,7 @@ class Checker {
         if (nm.kind === "ns") { this.err(nm, `<${nm.text}> is not in the view language; a tag is one plain name`, "namespaced-tag"); return null; }
         const t: string = nm.text;
         if (VIEW_DOCUMENTED.includes(t)) return VIEW_COMPONENTS[t];
+        if (VIEW_TABLE_SECTIONS.includes(t)) { this.err(nm, `<${t}> stands in a <Table>`, `${Object.hasOwn(VIEW_HTML_LATER, t) ? "html-later" : "section-outside-table"}:${t}`); return null; }
         const list = VIEW_DOCUMENTED.join(" ");
         const later = `<${t}> is not in the view language; the components are ${list}`;
         if (Object.hasOwn(VIEW_COMPONENTS, t) || Object.hasOwn(VIEW_LATER_COMPONENTS, t)) { this.err(nm, later, `later:${t}`); return null; }
@@ -136,7 +158,7 @@ class Checker {
     }
 
     /** Check one element; returns its checked node (or a placeholder when it is refused, so the walk goes on). */
-    element(n: PNode, scope: Scope[], depth: number, parentRule: "blocks" | "items" | null): ViewNode {
+    element(n: PNode, scope: Scope[], depth: number, parentRule: ParentRule): ViewNode {
         const name: string = n.name.text;
         if (depth > VIEW_MAX_DEPTH) {
             if (!this.depthReported) this.err(n, `the template nests deeper than ${VIEW_MAX_DEPTH} levels (the cap)`, "depth-cap");
@@ -145,10 +167,103 @@ class Checker {
         }
         const spec = this.tagSpec(n);
         if (spec && parentRule === "items" && name !== "Li") this.err(n.name, `<List> holds <Li> elements or one .map to <Li>, not <${name}>`, "list-child");
-        if (spec && parentRule === "blocks" && name === "Li") this.err(n.name, "<Li> stands in a <List>", "li-outside-list");
+        if (spec && parentRule === "rows" && name !== "Tr") this.err(n.name, `a .map in a <Table> returns <Tr>, not <${name}>`, "table-child");
+        if (spec && parentRule === "row" && name !== "Td") this.err(n.name, name === "Th"
+            ? "a <Th> stands before the rows; a row under the header holds <Td> only"
+            : `<Tr> holds <Td> only; put <${name}> inside a <Td>`, "row-child");
+        const only = Object.hasOwn(ONE_PARENT, name) ? ONE_PARENT[name] : null;
+        if (spec && only && (parentRule === "blocks" || (parentRule === "root" && name !== "Li"))) this.err(n.name, only.text, only.construct);
         const attrs = this.attributes(n, spec, scope);
-        const children = this.children(n.children, spec, name, scope, depth);
+        const children = spec?.children === "table" ? this.table(n, scope, depth) : this.children(n.children, spec, name, scope, depth);
         return { k: "el", name, attrs, children, line: n.line, col: n.col };
+    }
+
+    /**
+     * Check a Table's children: its headers, then its rows. The header is `Th` elements directly in the Table or in one
+     * first `Tr`; a `thead` or `tbody` around any of it draws nothing. The checked children are always the `Th` first,
+     * then the rows, however the header was written, so the outline and the render know one shape. A row holds as many
+     * `Td` as there are `Th` (the spec's "The `Table` shape rule").
+     */
+    table(t: PNode, scope: Scope[], depth: number): ViewNode[] {
+        const heads: ViewNode[] = [], rows: ViewNode[] = [];
+        const counted: { at: PNode; src: PNode; row: ViewNode }[] = [];
+        let headerRow = false, body = false, bad = false;
+        const isTh = (c: PNode) => c.type === "JSXElement" && c.name.kind === "ident" && c.name.text === "Th";
+        const blank = (c: PNode) => (c.type === "JSXText" && !c.value.trim()) || (c.type === "JSXExpr" && !c.expr);
+        // a row written as a header: elements only, every one a Th (a fragment in it is a body row's to report)
+        const isHeaderRow = (c: PNode) => { const kids = c.children.filter((k: PNode) => !blank(k)); return kids.length > 0 && kids.every(isTh); };
+        // elements only, through fragments: a `{...}` or words in a row has its own error, and a count beside it would mislead
+        const elementsOnly = (kids: PNode[]): boolean => kids.every(k => blank(k) || (k.type === "JSXFragment" ? elementsOnly(k.children) : k.type === "JSXElement"));
+        const misplaced = (at: PNode, text: string) => { this.err(at, text, "header-after-rows"); bad = true; };
+        const walk = (kids: PNode[], d: number): void => {
+            for (const c of kids) {
+                if (blank(c)) continue;
+                if (c.type === "JSXText") { this.err(c, "text stands in a <Th> or a <Td>, not directly in <Table>", "text-in-block"); continue; }
+                const section = c.type === "JSXElement" && c.name.kind === "ident" && VIEW_TABLE_SECTIONS.includes(c.name.text);
+                if (c.type === "JSXFragment" || section) {
+                    if (d + 1 > VIEW_MAX_DEPTH) {
+                        if (!this.depthReported) this.err(c, `the template nests deeper than ${VIEW_MAX_DEPTH} levels (the cap)`, "depth-cap");
+                        this.depthReported = true;
+                        bad = true;
+                        continue;
+                    }
+                    if (section) this.attributes(c, NO_ATTRS, scope);
+                    walk(c.children, d + 1);
+                    continue;
+                }
+                if (c.type === "JSXElement") {
+                    const name: string = c.name.text;
+                    if (isTh(c)) {
+                        if (body || headerRow) misplaced(c.name, "a <Th> stands before the rows, in one header");
+                        heads.push(this.element(c, scope, d + 1, null));
+                    } else if (c.name.kind === "ident" && name === "Tr") {
+                        if (isHeaderRow(c)) {
+                            if (body || headerRow || heads.length) misplaced(c.name, "a <Table> has one header, before its rows; a row under it holds <Td>");
+                            headerRow = true;
+                            this.attributes(c, VIEW_COMPONENTS.Tr, scope);
+                            for (const k of c.children) if (isTh(k)) heads.push(this.element(k, scope, d + 2, null));
+                        } else {
+                            body = true;
+                            const row = this.element(c, scope, d + 1, "rows");
+                            rows.push(row);
+                            counted.push({ at: c.name, src: c, row });
+                        }
+                    } else {
+                        if (c.name.kind === "ident" && VIEW_DOCUMENTED.includes(name)) this.err(c.name, `<Table> holds <Th>, then <Tr> or a .map to <Tr>, not <${name}>`, "table-child");
+                        this.element(c, scope, d + 1, null);
+                    }
+                    continue;
+                }
+                if (c.type === "JSXSpreadChild") {
+                    this.err(c, "a spread child is not in the view language; name each value in its own slot", "spread-child");
+                    this.collectAll(c.arg, scope);
+                    continue;
+                }
+                const e = this.erase(c.expr);
+                if (isMapCall(e)) {
+                    if (e.typeArgs) this.genericCall(e);
+                    body = true;
+                    const m = this.map(e, scope, d, "rows");
+                    if (!m) { bad = true; continue; }
+                    rows.push(m);
+                    if (m.k === "map") counted.push({ at: e.callee.prop, src: this.erase(e.args[0].body), row: m.body });
+                    continue;
+                }
+                if (e.type === "Str") this.err(e, "text stands in a <Th> or a <Td>, not directly in <Table>", "text-in-block");
+                else if (this.isChainShape(e)) {
+                    this.chain(e, scope, "scalar");
+                    this.err(e, "a slot stands in a <Td>, not directly in <Table>", "slot-in-block");
+                } else this.refuse(e, scope, "scalar");
+            }
+        };
+        walk(t.children, depth);
+        if (!heads.length) { if (!bad) this.err(t.name, "<Table> starts with its headers, one <Th> per column: <Th>Name</Th>", "table-without-header"); }
+        else if (!bad) for (const { at, src, row } of counted) {
+            if (row.k !== "el" || row.name !== "Tr" || !elementsOnly(src.children)) continue;
+            const n = row.children.filter(c => c.k === "el" && c.name === "Td").length;
+            if (n !== heads.length && n === row.children.length) this.err(at, `<Tr> holds ${n} <Td>; the <Table> has ${heads.length} <Th>`, "row-shape");
+        }
+        return [...heads, ...rows];
     }
 
     attributes(n: PNode, spec: ComponentSpec | null, scope: Scope[]): Record<string, ViewAttr> {
@@ -246,12 +361,12 @@ class Checker {
         const out: ViewNode[] = [];
         for (const c of kids) {
             if (c.type === "JSXText") {
-                if (rule === "cells" || rule === "flow" || rule === null) {
+                if (rule === "cells" || rule === "flow" || rule === "words" || rule === null) {
                     if (!c.value) continue;
                     if (BIDI.test(c.value)) { this.err(c, "a bidi control character is not in the view language; a view cannot reorder drawn text", "bidi"); continue; }
                     pushLit(out, c.value);
                 } else if (c.value.trim()) {
-                    this.err(c, rule === "none" ? `<${tag}> takes no children` : `text stands in <Text>, not directly in <${tag}>`, "text-in-block");
+                    this.err(c, rule === "none" ? `<${tag}> takes no children` : rule === "row" ? "text stands in a <Td>, not directly in <Tr>" : `text stands in <Text>, not directly in <${tag}>`, "text-in-block");
                 }
                 continue;
             }
@@ -270,12 +385,13 @@ class Checker {
                 continue;
             }
             if (c.type === "JSXElement") {
+                if (rule === "words") { this.err(c, HEAD_WORDS, "element-in-header"); this.element(c, scope, depth + 1, null); continue; }
                 if (rule === "none") { this.err(c, `<${tag}> takes no children`, "image-children"); this.element(c, scope, depth + 1, null); continue; }
                 // an Li holds what an HTML <li> does: text, slots, links and blocks, mixed; an unknown tag names itself
                 if (rule === "flow") {
                     const inner: string = c.name.text;
                     if (c.name.kind === "ident" && VIEW_DOCUMENTED.includes(inner) && !FLOW.includes(inner))
-                        this.err(c, `<${tag}> holds text, slots, <Link>, <Text>, <Row> and <Stack>; ${inner === "Li" ? "an <Li> stands in a <List>" : `put <${inner}> inside a <Stack> in the <${tag}>`}`, "element-in-text");
+                        this.err(c, `<${tag}> holds text, slots, <Link>, <Text>, <Row> and <Stack>; ${inner === "Li" ? "an <Li> stands in a <List>" : Object.hasOwn(ONE_PARENT, inner) ? ONE_PARENT[inner].text : `put <${inner}> inside a <Stack> in the <${tag}>`}`, "element-in-text");
                     out.push(this.element(c, scope, depth + 1, null));
                     continue;
                 }
@@ -290,7 +406,7 @@ class Checker {
                     this.element(c, scope, depth + 1, null);
                     continue;
                 }
-                out.push(this.element(c, scope, depth + 1, rule === "items" ? "items" : rule === "blocks" ? "blocks" : null));
+                out.push(this.element(c, scope, depth + 1, parentOf(rule)));
                 continue;
             }
             // a JSXExpr
@@ -300,23 +416,24 @@ class Checker {
             if (isMapCall(e)) {
                 if (e.typeArgs) this.genericCall(e);
                 if (spec && !spec.iterates) {
-                    this.err(e.callee.prop, `iteration stands in a <Stack>, <Row> or <List>, not in <${tag}>`, "map-placement");
+                    this.err(e.callee.prop, `iteration stands in a <Stack>, <Row>, <List> or <Table>, not in <${tag}>`, "map-placement");
                 }
-                const m = this.map(e, scope, depth, rule === "items" ? "items" : rule === "blocks" ? "blocks" : null);
+                const m = this.map(e, scope, depth, parentOf(rule));
                 if (m && (!spec || spec.iterates)) out.push(m);
                 continue;
             }
             if (e.type === "Str") {
-                if (rule === "cells" || rule === "flow" || rule === null) {
+                if (rule === "cells" || rule === "flow" || rule === "words" || rule === null) {
                     if (BIDI.test(e.value)) { this.err(e, "a bidi control character is not in the view language; a view cannot reorder drawn text", "bidi"); continue; }
                     pushLit(out, e.value);
-                } else this.err(e, `text stands in <Text>, not directly in <${tag}>`, "text-in-block");
+                } else this.err(e, rule === "row" ? "text stands in a <Td>, not directly in <Tr>" : `text stands in <Text>, not directly in <${tag}>`, "text-in-block");
                 continue;
             }
             if (this.isChainShape(e)) {
                 const ch = this.chain(e, scope, "scalar");
                 if (rule === "cells" || rule === "flow" || rule === null) { if (ch) out.push({ k: "slot", chain: ch }); }
-                else this.err(e, `a slot stands only in a text-bearing component (Text, Li, Link), not directly in <${tag}>`, "slot-in-block");
+                else if (rule === "words") this.err(e, HEAD_WORDS, "slot-in-header");
+                else this.err(e, `a slot stands only in a text-bearing component (Text, Li, Td, Link), not directly in <${tag}>`, "slot-in-block");
                 continue;
             }
             this.refuse(e, scope, "scalar");
@@ -325,7 +442,7 @@ class Checker {
     }
 
     /** A `.map` iteration: the callee chain, the callback's parameters, and its body checked as a child. */
-    map(e: PNode, scope: Scope[], depth: number, parentRule: "blocks" | "items" | null): ViewNode | null {
+    map(e: PNode, scope: Scope[], depth: number, parentRule: ParentRule): ViewNode | null {
         const callee = this.erase(e.callee);
         let ok = true;
         if (e.optional || callee.optional || chainHasOptional(callee.object)) {

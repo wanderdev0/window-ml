@@ -3487,6 +3487,8 @@ html[data-focus] .action-verb { font-weight: 500; }
 .view-drawn .view-row { display: flex; flex-direction: row; flex-wrap: wrap; gap: 8px; align-items: baseline; }
 .view-drawn .view-text { margin: 0; }
 .view-drawn .view-list { margin: 0; padding-left: 1.2em; }
+.view-drawn .view-table { border-collapse: collapse; }
+.view-drawn .view-table th, .view-drawn .view-table td { border: 1px solid var(--border); padding: 2px 6px; text-align: left; vertical-align: top; }
 .view-drawn .view-v { border-bottom: 1px dashed var(--cite); background: color-mix(in srgb, var(--cite) 12%, transparent); padding: 0 2px; border-radius: 3px; }
 .view-drawn .view-href-v { text-decoration-style: dashed; text-decoration-color: var(--cite); }
 /* A value the run's code made (COMPUTED, a channel of its own): a dotted underline in the warning hue over no tint, so it

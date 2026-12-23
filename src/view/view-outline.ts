@@ -135,6 +135,11 @@ export function outlineOf(tree: ViewNode, counts?: Map<ViewNode, MapCount>): str
     };
     const inner = (n: Extract<ViewNode, { k: "el" }>): string | null => {
         if (n.name === "Image") return null;
+        if (n.name === "Table") {
+            const heads = n.children.filter(c => c.k === "el" && c.name === "Th").length;
+            return `[${[`Th ${heads}`, ...n.children.slice(heads).map(one)].join("; ")}]`;
+        }
+        if (n.name === "Tr") return n.children.map(one).join(", ");
         const cells = n.name === "Text" || n.name === "Li" || n.name === "Link";
         const kids = n.children.map(one);
         if (cells) return kids.join(", ");
@@ -152,6 +157,9 @@ export function outlineOf(tree: ViewNode, counts?: Map<ViewNode, MapCount>): str
                 return body === null || body === "" ? label : `${label}: ${body}`;
             }
             case "el": {
+                // a cell is its content: one part as itself, several joined, so a row reads as its columns
+                if (n.name === "Td") return n.children.map(one).join(" + ") || "empty";
+                if (n.name === "Tr") return `Tr[${inner(n)}]`;
                 const body = inner(n);
                 if (body === null) return head(n);
                 const cells = n.name === "Text" || n.name === "Li" || n.name === "Link";
