@@ -145,3 +145,13 @@ for (const [name, call, reply] of [
         assert.deepEqual((await run("person", call, own)).clicks[0], [50, 60]);
     });
 }
+
+for (const [name, call, reply] of [
+    ["a click on a plain selector", click({ selector: "#go" }), { result: "", cdpShadowClick: { selector: SEL, index: 0 } }],
+    ["a type into a plain selector", type({ selector: "#field" }), { result: "", cdpType: { selector: SEL, index: 0, text: "hi" } }],
+    ["a describeElement", { name: "describeElement", args: { selector: SEL } }, { result: "", cdpShadowClick: { selector: SEL, index: 0 } }],
+]) test(`a run the person started: ${name} the page answers with a sealed target acts on nothing`, T, async () => {
+    const r = await run("person", call, reply);
+    assert.deepEqual({ asked: r.asked, clicks: r.clicks, keys: r.keys.length }, { asked: [], clicks: [], keys: 0 });
+    assert.match(r.result, /did not name; nothing was (clicked|typed)/);
+});

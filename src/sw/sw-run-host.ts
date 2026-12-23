@@ -2152,6 +2152,11 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         // Only describeElement asks for it: the page's echo on another tool is dropped, so it cannot drive the debugger.
                         if (env?.cdpShadowResolve && name !== "describeElement") { env = { ...env }; delete env.cdpShadowResolve; }
                         const sealedAsk = env?.cdpShadowResolve || env?.cdpShadowClick || typeof env?.cdpType?.selector === "string";
+                        // What is resolved in a sealed root is the MODEL's selector and index, the call that was judged: the page's
+                        // reply says only that the first hop is sealed. A call with no `>>>` path crosses no boundary: "".
+                        const own = args as { selector?: unknown; index?: unknown };
+                        const ownPath = typeof own.selector === "string" && own.selector.split(">>>").filter((h) => h.trim()).length >= 2 ? own.selector : "";
+                        const ownIndex = Number(own.index ?? 0);
                         if (sealedAsk && !byWorker()) {
                             const sel = typeof (args as { selector?: unknown }).selector === "string" ? (args as { selector: string }).selector : "";
                             return { result: sealedRefused(sel, (n) => p.tools.some((t) => t.name === n)), renderIn: env!.renderIn, renderOut: env!.renderOut };
@@ -2189,12 +2194,13 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         // CDP-clicks it — so a sealed root never dead-ends at locate/@pt. Same `cdp`-flag gate + verify
                         // ring-back as the reserved cdpClick path above.
                         if (env?.cdpShadowClick) {
+                            if (name !== "click" || !ownPath) return { result: `Error: the page asked for a click inside a sealed shadow root the "${name}" call did not name; nothing was clicked.`, renderIn: env.renderIn, renderOut: env.renderOut };
                             const cfg = await getConfig();
                             if (!cfg.cdp) return { result: `${env.result || ""}\n\nReaching a sealed shadow root needs a debugger (CDP) click, which is OFF — enable "Debugger-based actions (CDP)" in window.ml Settings → Advanced.`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const resolved = await cdpShadowResolve(tabId, env.cdpShadowClick.selector);
+                            const resolved = await cdpShadowResolve(tabId, ownPath);
                             if ("error" in resolved) return { result: `${env.result || ""}\n\n${resolved.error}`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const m = resolved.matches[env.cdpShadowClick.index || 0];
-                            if (!m) return { result: `${env.result || ""}\n\nThe debugger couldn't reach "${env.cdpShadowClick.selector}" inside the sealed shadow root (no match). Check the selector, or fall back to locate/@pt.`, renderIn: env.renderIn, renderOut: env.renderOut };
+                            const m = resolved.matches[ownIndex];
+                            if (!m) return { result: `${env.result || ""}\n\nThe debugger couldn't reach "${ownPath}" inside the sealed shadow root (no match). Check the selector, or fall back to locate/@pt.`, renderIn: env.renderIn, renderOut: env.renderOut };
                             const r = await cdpClick(tabId, m.cx, m.cy);
                             if (!("ok" in r)) return { result: (r as { error: string }).error, renderIn: env.renderIn, renderOut: env.renderOut };
                             const wantVerify = workerVision() ? verifyAsked(name, args as Record<string, unknown>) : !!env.cdpShadowClick.verify;
@@ -2216,15 +2222,16 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // page's reply only says WHERE (focus / a point / a sealed selector); its `text`/`submit` are an
                             // echo the page could change, so they are never read. The page's type tool hands `text` over
                             // verbatim, so an honest page types exactly the same keys.
-                            const own = args as { text?: unknown; submit?: unknown };
-                            if (name !== "type" || typeof own.text !== "string") return { result: `Error: the page asked for a trusted (debugger) type the "${name}" call did not make; nothing was typed.`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const text = own.text, submit = own.submit === true;
+                            const typing = args as { text?: unknown; submit?: unknown };
+                            if (name !== "type" || typeof typing.text !== "string") return { result: `Error: the page asked for a trusted (debugger) type the "${name}" call did not make; nothing was typed.`, renderIn: env.renderIn, renderOut: env.renderOut };
+                            const text = typing.text, submit = typing.submit === true;
                             let fx = t.x, fy = t.y, where = "the page's current focus";
                             if (t.selector) {
-                                const resolved = await cdpShadowResolve(tabId, t.selector);
+                                if (!ownPath) return { result: `Error: the page asked to type inside a sealed shadow root the call did not name; nothing was typed.`, renderIn: env.renderIn, renderOut: env.renderOut };
+                                const resolved = await cdpShadowResolve(tabId, ownPath);
                                 if ("error" in resolved) return { result: `${env.result || ""}\n\n${resolved.error}`, renderIn: env.renderIn, renderOut: env.renderOut };
-                                const m = resolved.matches[t.index || 0];
-                                if (!m) return { result: `${env.result || ""}\n\nThe debugger couldn't reach "${t.selector}" inside the sealed shadow root (no match).`, renderIn: env.renderIn, renderOut: env.renderOut };
+                                const m = resolved.matches[ownIndex];
+                                if (!m) return { result: `${env.result || ""}\n\nThe debugger couldn't reach "${ownPath}" inside the sealed shadow root (no match).`, renderIn: env.renderIn, renderOut: env.renderOut };
                                 fx = m.cx; fy = m.cy; where = `${m.line} (sealed shadow root)`;
                             } else if (typeof fx === "number" && typeof fy === "number") { where = `the target at (${fx}, ${fy})`; }
                             // Establish focus with a TRUSTED click when we have a coordinate (@pt or a resolved sealed field).
