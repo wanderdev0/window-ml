@@ -102,6 +102,8 @@ test("control: describeElement in a run the person started attaches the debugger
 
 // --- a run a page built ---
 
+// A page that starts a run reads its tool results (START_RUN's answer carries them), so a sealed target is neither resolved nor described in one.
+
 for (const [name, call, reply] of [
     ["describeElement", { name: "describeElement", args: { selector: SEL } }, { result: "", cdpShadowResolve: { selector: SEL } }],
     ["click", click(), { result: "sealed", cdpShadowClick: { selector: SEL, index: 0 } }],

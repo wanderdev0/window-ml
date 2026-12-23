@@ -1107,7 +1107,7 @@ async function driveSealedDescribe(cdp, { on = true, selector = "sealed-host >>>
             told = String([...call.body.messages].reverse().find((m) => m.role === "tool")?.content);
             return jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
-        onTabMessage: async (_t, msg) => (msg?.type === "RUN_TOOL_IN_PAGE" && msg.payload?.name === "describeElement" && !msg.payload.precheck ? { result: "", cdpShadowResolve: { selector } } : undefined),
+        onTabMessage: async (_t, msg) => (msg?.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : msg?.type === "RUN_TOOL_IN_PAGE" && msg.payload?.name === "describeElement" && !msg.payload.precheck ? { result: "", cdpShadowResolve: { selector } } : undefined),
     });
     await bg.context.__mlStartUserRunForTest(7, { task: "describe it", surface: "hud" });
     for (let i = 0; i < 3000 && n < 2; i++) await new Promise((r) => setTimeout(r, 0));
@@ -1179,6 +1179,7 @@ async function driveCdpShadowClick({ cdp, resolveEmpty = false }) {
             return shadowCdp(m, p);
         },
         onFetch: (call) => {
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
             n++;
             if (n === 1) return jsonResponse({ choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "click", arguments: JSON.stringify({ selector: sel }) } }] } }] });
             const msgs = call.body?.messages || [];
@@ -1187,6 +1188,7 @@ async function driveCdpShadowClick({ cdp, resolveEmpty = false }) {
             return jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
         onTabMessage: async (tabId, msg) => {
+            if (msg?.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
             if (msg?.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) {
                 await bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
             }
@@ -1243,6 +1245,7 @@ async function driveCdpType({ cdp, mode = "focus", text = "hi", submit = false, 
             return shadowCdp(m, p);   // resolves the sealed selector for mode:"sealed"
         },
         onFetch: (call) => {
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
             n++;
             if (n === 1) return jsonResponse({ choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: toolName, arguments: JSON.stringify(callArgs) } }] } }] });
             const tr = [...(call.body?.messages || [])].reverse().find(m => m.role === "tool");
@@ -1250,6 +1253,7 @@ async function driveCdpType({ cdp, mode = "focus", text = "hi", submit = false, 
             return jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
         onTabMessage: async (tabId, msg) => {
+            if (msg?.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
             if (msg?.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) {
                 await bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
             }
@@ -1257,8 +1261,14 @@ async function driveCdpType({ cdp, mode = "focus", text = "hi", submit = false, 
             return undefined;
         },
     });
-    await bg.context.__mlStartUserRunForTest(8, { task: "type it", surface: "hud" });
-    for (let i = 0; i < 3000 && toolResult === null; i++) await new Promise((r) => setTimeout(r, 0));
+    if (mode === "sealed") {   // only a run the person started reaches into a sealed root
+        await bg.context.__mlStartUserRunForTest(8, { task: "type it", surface: "hud" });
+        for (let i = 0; i < 3000 && toolResult === null; i++) await new Promise((r) => setTimeout(r, 0));
+    } else await bg.send({ type: "START_RUN", payload: {
+        runId: "ct", task: "type it", systemPrompt: "S",
+        tools: [{ name: toolName, requiresApproval: true, description: "", parameters: { type: "object", properties: { selector: { type: "string" }, text: { type: "string" }, submit: { type: "boolean" } } }, capabilities: [] }],
+        model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
+    } }, { tab: { id: 8 } });
     await new Promise(r => setTimeout(r, 0));
     return { toolResult, keys, mouse, attached: bg.debuggerCalls.some(c => c[0] === "attach") };
 }
