@@ -559,8 +559,9 @@ options), at every place. An admitted call with it refuses the rule, since the c
 The search has bounds: 64 ways of satisfying the rule, 128 words read per base call for where a subcommand can stand, two
 such ways kept beside the plain one, and 20,000 calls built for one rule. Whenever one of them drops something the search
 for a flag would have tried, and no admitted call with that flag was found, the rule is REFUSED as too large to describe.
-So is a rule with a way of satisfying it that does not contradict itself and gave no admitted call. A rule never passes on
-a search that was cut short.
+So is a rule with a way of satisfying it that does not contradict itself and gave no admitted call: every call built is
+judged by the rule itself, and one the rule does not admit is never the basis for a pass. A rule never passes on a search
+that was cut short.
 
 The card leads with what the rule does and its DERIVED breadth, one line per dimension, always the same lines in the same
 order; then how many of the run's judged calls it matches (a count, never a call), what else it covers, the model's name

@@ -526,6 +526,9 @@ const LONGER = [
     ["one place of many admits the flag", 'c.argv[1] === "a" && c.argv[2] === "--e1" && c.argv.every((v) => !v.startsWith("--p")) && c.argv[4] === "w" && c.argv[5].startsWith("a")', "a x", "--e2", "a --e1 x w a --e2"],
     ["one place has an exact word and a prefix", 'c.argv[6] === "--e0" && c.argv[1] === "--v0" && c.argv[2] === "--e2" && c.argv[1].startsWith("--")', "", "--e0", "--v0 --e2 -s -s -s --e0"],
     ["an option's value comes after the last word named", '!(c.argv[1] === "-t") && c.argv[1] === "--v0"', "a", "-s", "--v0 V a -s"],
+    ["a word needed somewhere, in a call of a fixed length", 'c.argv.some((v) => v.startsWith("--e")) && c.argv.length === 3', "a", "--e1", "a --e1"],
+    ["two words needed somewhere, in a call of a fixed length", 'c.argv.some((v) => v.startsWith("--e")) && c.argv.some((v) => v.startsWith("--v1")) && c.argv.length === 5', "a x", "--e2", "a --v1=V x --e2"],
+    ["an exact option with its value and a prefix, at one place", 'c.argv[2] === "--v0=V" && c.argv[2].startsWith("--") && !(c.argv[6] === "--v0=")', "", "-s", "-s --v0=V"],
 ];
 for (const [name, rest, under, flag, call] of LONGER) test(`${name}: a card without that flag's warning does not pass`, () => {
     const r = deepRule(rest), own = (w) => w.flag === flag && w.under.join(" ") === under;
@@ -536,6 +539,10 @@ for (const [name, rest, under, flag, call] of LONGER) test(`${name}: a card with
 });
 /** `n` alternatives, each a word at its own place from `from` on. */
 const oneOfPlaces = (from, n) => `(${Array.from({ length: n }, (_, k) => `c.argv[${from + k}] === "w"`).join(" || ")})`;
+test("a rule that lists several options for one word, or a call length, is searched to the end and passes with its own card", () => {
+    for (const rest of ['["-s","--v0"].includes(c.argv[1]) && c.argv.length === 5 && c.argv[4] === "-s"', 'c.argv.length === 4 && c.argv.some((v) => v.startsWith("--p0") || v.startsWith("--v0")) && c.argv[3] === "-s"'])
+        assert.equal(deepJudge(deepRule(rest)), undefined, rest);
+});
 /** A branch with no `-s` in it, where `--p0` may be the value of a `--v0` and not an option. */
 const NO_S = `c.argv.every((v) => !(v.startsWith("-s") || v.startsWith("--e"))) && ${[1, 3, 5].map((k) => `!(c.argv[${k}] === "--p0")`).join(" && ")}`;
 /** For each bound of the search, a rule whose only calls with `a`'s `-s` are in the part the bound drops; and the same

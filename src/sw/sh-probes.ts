@@ -52,10 +52,24 @@ const WAYS_MAX = 64, BASES_MAX = 4;   // state: fixed
 /** One atom and whether it should hold. */
 type Literal = { atom: PolicyTree; want: boolean };
 
+/** The alternatives one atom stands for, where which of them holds changes how a call is read: each word count, each
+ *  option among an argv word's constants (the other words together), and each branch inside a `some`. */
+function alternatives(t: PolicyTree, want: boolean): Literal[] {
+    if (t.op === "argCount" && want) return t.values.map((n) => ({ atom: { ...t, values: [n] }, want }));
+    if ((t.op === "oneOf" || t.op === "startsWith") && want && t.field[0] === "argv" && t.field[1] !== 0) {
+        const all: readonly TreeScalar[] = t.values, isOption = (v: TreeScalar): boolean => typeof v === "string" && v.startsWith("-");
+        const rest = all.filter((v) => !isOption(v)), sets = [...(rest.length ? [rest] : []), ...all.filter(isOption).map((v) => [v])];
+        return sets.map((values) => ({ atom: { ...t, values } as PolicyTree, want }));
+    }
+    if (t.op === "some" && want || t.op === "every" && !want)
+        return ways(t.test, want).map((set) => ({ atom: { op: "some", list: t.list, test: { op: "all", of: set.map((l): PolicyTree => (l.want ? l.atom : { op: "not", of: l.atom })) } }, want: true }));
+    return [{ atom: t, want }];
+}
+
 /** Up to `WAYS_MAX` sets of atoms that together make the tree `want`: one branch of each `any`, every part of each `all`. */
 function ways(t: PolicyTree, want: boolean): Literal[][] {
     if (t.op === "not") return ways(t.of, !want);
-    if (t.op !== "all" && t.op !== "any") return [[{ atom: t, want }]];
+    if (t.op !== "all" && t.op !== "any") return alternatives(t, want).map((l) => [l]).slice(0, WAYS_MAX);
     if ((t.op === "any") === want) return t.of.flatMap((x) => ways(x, want)).slice(0, WAYS_MAX);
     return t.of.reduce<Literal[][]>((acc, x) => {
         const w = ways(x, want);
@@ -331,22 +345,25 @@ function headsFor(tree: PolicyTree, d: Draft, under: readonly string[], m: Progr
     const base = d.host.argv, plain = [base[0], ...under], out: string[][] = [];
     if (!under.length) return { ways: [plain], cut: false };
     const facts = factsOf(d), held = admits(tree, facts);
-    /** Whether the tree still admits the base call with this word at `i`; anything goes past its end, or when it admits no base call. */
-    const fits = (i: number, word: string): boolean => i >= base.length || !held || admits(tree, { ...facts, argv: base.map((w, k) => (k === i ? word : w)) });
+    /** Whether the tree still admits the base call with this word after `words`, in place of its own or past its end; anything goes when it admits no base call. */
+    const fits = (words: readonly string[], word: string): boolean => {
+        const i = words.length;
+        return !held || admits(tree, { ...facts, argv: i < base.length ? base.map((w, k) => (k === i ? word : w)) : [...base, ...words.slice(base.length), word] });
+    };
     const levelOf = (words: readonly string[]): number => describeCall(words, m).subcommand.length;
     let left = HEAD_STEPS, cut = false;
     const walk = (words: string[], cmd: CommandSpec, level: number): void => {
         if (left-- <= 0 || out.length >= HEADS_MAX) { cut = true; return; }
         if (level === under.length) { out.push(words); return; }
         const i = words.length, sub = under[level], here = [...words, sub];
-        if (fits(i, sub) && levelOf(here) === level + 1) walk(here, cmd.subcommands![sub], level + 1);
+        if (fits(words, sub) && levelOf(here) === level + 1) walk(here, cmd.subcommands![sub], level + 1);
         if (i >= base.length) return;
         const own = [...words, base[i]];
         if (levelOf(own) === level) walk(own, cmd, level);
         // An open word may be an option of this level, a plain one or one with its value.
         const flags = Object.entries(cmd.flags ?? {});
         for (const valued of [false, true]) {
-            const name = flags.find(([f, spec]) => !!spec.value === valued && fits(i, f))?.[0];
+            const name = flags.find(([f, spec]) => !!spec.value === valued && fits(words, f))?.[0];
             if (name === undefined || name === base[i]) continue;
             const value = i + 1 < base.length ? base[i + 1] : randomLabel();
             const next = valued ? [...words, name, value] : [...words, name];
