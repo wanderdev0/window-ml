@@ -146,13 +146,12 @@ function LocateRender({ d }: { d: Extract<RenderDescriptor, { type: "locate" }> 
     );
 }
 
-// `python_exec`'s In slot: a notebook-cell header — the run mode (hover explains what
-// `script`/`cast:pt`/`cast:box` mean), the input screenshot the script saw, and the source.
-const PY_MODE = {
-    script: { label: "script", tip: "General scripting — the return comes back as text." },
+// `python_exec`'s In slot: a notebook-cell header — what a cast makes of the return (hover explains `cast: pt` and
+// `cast: box`; a plain script has no line), the input screenshot the script saw, and the source.
+const PY_CAST: Partial<Record<string, { label: string; tip: string }>> = {
     pt: { label: "cast: pt", tip: "The return is validated as a point ([x,y]/{x,y}) and minted as a clickable @pt." },
     box: { label: "cast: box", tip: "The return is validated as a box and minted as an @box region." },
-} as const;
+};
 // A Jupyter/DataFrame-style preview of the injected `df`: a numbered index gutter, sticky
 // header, zebra rows + vertical rules, right-aligned monospace numbers — plus click-to-sort
 // (cycles asc→desc→none, preserving the pandas index), drag-to-resize columns, collapse, and
@@ -541,7 +540,7 @@ function PyInTable({ fold, label, children }: { fold: boolean; label: ComponentC
     return (
         <details class={`r-py-table r-py-sec${fold ? " focus-fold" : ""}${touched ? " touched" : ""}`} open={open}
             onToggle={(e: any) => setOpen(!!e.currentTarget.open)}>
-            <summary class="r-py-lbl">{label}</summary>
+            <summary class="r-py-lbl"><span class="r-py-lbltext">{label}</span></summary>
             {children}
         </details>
     );
@@ -791,9 +790,10 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<
     }, [d.code, fmt.text, pause]);
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
+    const cast = PY_CAST[d.mode];
     return (
         <div class="r-python r-py-in">
-            <div class="r-py-mode">Mode: <span class="tt"><span class="r-py-modeval">{PY_MODE[d.mode].label}</span><span class="tt-pop left" role="tooltip">{PY_MODE[d.mode].tip}</span></span></div>
+            {cast ? <div class="r-py-mode">Mode: <span class="tt"><span class="r-py-modeval">{cast.label}</span><span class="tt-pop left" role="tooltip">{cast.tip}</span></span></div> : null}
             {d.image ? <div class="r-image r-py-img"
                 {...(d.imageToken ? { onPointerEnter: () => highlightToken(d.imageToken!), onPointerLeave: clearHighlight } : {})}>
                 <ClickableImg src={d.image} alt="input image" /><div class="r-image-label">input image (img / img_np){d.imageToken ? " — hover to locate on page" : ""}</div></div> : null}
@@ -805,7 +805,7 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<
                 // dataframe that went in is the debugger's half. Open everywhere else, so nothing is hidden
                 // from the view whose job is debugging.
                 return <PyInTable key={i} fold={!live} label={<>
-                        input table → <b class="r-py-var"><SurfaceText text={t.name} line /></b>{t.rows ? ` (${t.rows.length} × ${cols})` : ""}
+                        input table → <b class="r-py-var"><SurfaceText text={t.name} line /></b>{t.rows ? <>{" "}<span class="r-py-shape">({t.rows.length} × {cols})</span></> : ""}
                         {" · "}
                         {t.source.kind === "sheet-external"
                             ? <SheetChip id={t.source.label} label={t.source.name || undefined} />   /* id → a friendly chip; name = the real sheet title */

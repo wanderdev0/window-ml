@@ -490,9 +490,9 @@ function writeAgent(s: Session, d: Sink): void {
         // toggle, so it keeps both (the raw args are the ground truth the LLM produced).
         let renderedIn = false;
         if (st.renderIn && st.renderIn.type === "python-in") {
-            // python_exec's notebook-cell In: mode + the input screenshot/table + the source.
+            // python_exec's notebook-cell In: a cast, when it has one + the input screenshot/table + the source.
             const pin = st.renderIn;
-            d.note(`Mode: ${pin.mode}`);
+            if (pin.mode !== "script") d.note(`Mode: ${pin.mode}`);
             if (pin.image) d.image(pin.image, `step-${st.step}-in`, `step ${st.step} — input image`);
             for (const t of pin.tables || []) {
                 const cols = t.columns?.length || t.rows?.[0]?.length || 0;
