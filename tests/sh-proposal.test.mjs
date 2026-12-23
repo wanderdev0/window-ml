@@ -482,7 +482,8 @@ test("a spelling two levels share is judged as what describeCall says it is afte
 /** `c.argv[i] === word` for each given place. */
 const at = (words) => Object.entries(words).map(([i, w]) => `c.argv[${i}] === "${w}"`).join(" && ");
 /** Rules that hold options of an upper level, and their values, before the subcommand they pin or leave open; and the
- *  levels whose flags a call each admits can carry. At any other level the card may warn, and no call can show it wrong. */
+ *  levels whose flags a call each admits can carry. At any other level the card may warn, which no call can show
+ *  wrong: that it does is recorded here and not required. */
 const UNDER_A = ["a", "a x", "a y"], UNDER_AB = [...UNDER_A, "b", "b x", "b y"];
 const OPTIONS_FIRST = [
     [at({ 1: "--v0", 2: "V", 3: "a" }), UNDER_A],
@@ -505,6 +506,21 @@ for (const [rest, levels] of OPTIONS_FIRST) test(`options before a subcommand, $
     assert.equal(deepJudge(r), undefined, "control: the true derivation agrees");
     const found = flags.filter((w) => deepJudge(r, (x) => x === w)?.disagree === "flag");
     assert.deepEqual(flags.filter((w) => !found.includes(w)).map((w) => `${under(w)} ${w.flag}`), flags.filter((w) => !levels.includes(under(w))).map((w) => `${under(w)} ${w.flag}`));
+});
+/** A rule that holds the subcommand `a` back to the 21st word: each word before it is open, but may not be `a`. */
+const HELD_BACK = `${Array.from({ length: 20 }, (_, k) => `!(c.argv[${k + 1}] === "a")`).join(" && ")} && c.argv[21] === "a"`;
+test("a flag the card leaves out, whose search a bound ends: the rule is refused as too large to describe, never passed unprobed", () => {
+    const r = deepRule(HELD_BACK), own = (w) => w.flag === "-s" && w.under.join(" ") === "a";
+    assert.ok(r.breadth.warnings.some(own), "control: the card warns of it");
+    assert.equal(deepJudge(r), undefined, "control: with every warning in place nothing is left to search for");
+    assert.deepEqual(deepJudge(r, own), { overCap: true });
+});
+test("ordinary rules over the shipped programs are searched to the end, one of nine alternatives included", () => {
+    const nine = ["status", "log", "diff", "show", "branch", "add", "commit", "fetch", "tag"];
+    for (const rest of ['c.argv[1] === "log"', nine.map((n) => `c.argv[1] === "${n}"`).join(" || "), 'c.argv[1] === "-C" && c.argv[2] === "/w" && c.argv[3] === "log"', 'c.argv[1] === "remote" && c.argv[2] === "add"']) {
+        const tree = LIFT.liftPolicy(`(c) => c.argv[0] === "git" && (${rest})`, "sh").tree;
+        assert.equal(PROBES.judgeProbes(tree, TREE.renderPredicate(tree, "sh"), "allow", deriveBreadth(tree, SHIPPED_MANIFESTS)), undefined, rest);
+    }
 });
 
 test("the judge finds a nested level's dropped option when the word after it is open, and asks for none when it is pinned", () => {
