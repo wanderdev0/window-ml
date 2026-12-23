@@ -1062,6 +1062,31 @@ test("tab closed during a turn, then the agent level lost: the turn ends with th
     } finally { await end(run); }
 });
 
+test("tab closed during a turn of a run with no task, then the agent level lost: the site is kept while the turn runs, and the turn ends with the no-level text", T, async () => {
+    let asked = false, answer;
+    const held = new Promise((r) => { answer = r; });
+    const run = await levelRun({ script: [], beforeModel: async () => { asked = true; await held; }, stopped: () => asked });
+    try {
+        assert.ok(run.turnLive(), "control: the turn is live");
+        assert.equal((await rowsOf(run)).length, 0, "control: the run has no task");
+        const port = run.bg.connect("ml-sessions", { url: EXT.url });
+        port.send({ type: "sessions" });
+        port.send({ type: "events", sub: 1, hash: run.hash });
+        const result = () => port.messages.map((m) => (m.type === "stream" && m.message?.type === "event" ? m.message.event : null)).filter((e) => e?.kind === "agent-result").at(-1);
+        await closeSiteTab(run);
+        await sleep(100);   // a release after the close would have been written by now
+        assert.ok(run.turnLive(), "control: closing the tab leaves the turn running");
+        assert.equal(storedSite(run.bg), ORIGIN);
+        await dropLevel(run.bg);
+        answer();
+        await until(() => !run.turnLive());
+        await until(result);
+        assert.equal(result().cancelled, true, JSON.stringify(result()));
+        assert.equal(result().summary, CANCELLED_NO_LEVEL);
+        await until(() => !storedSite(run.bg));
+    } finally { answer(); await end(run); }
+});
+
 test("tab closed, then the level taken away while no worker ran: the next worker ends the stored task", T, async () => {
     const { run, idb } = await keptRun();
     let next;

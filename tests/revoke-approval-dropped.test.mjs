@@ -36,9 +36,9 @@ await approvalsReady;
 
 /** Each `cancelTasks` the module asked for, in order: settle one to end that cancel. */
 const cancels = [];
-/** Whether the run still has a turn, a task or an unread result. */
+/** Whether the run still has a turn, a task or an unread result; null: it cannot be read. */
 let open = true;
-configureStartApproval({ cancelRun: () => {}, cancelTasks: () => new Promise((r) => { cancels.push(r); }), runOpen: async () => open });
+configureStartApproval({ cancelRun: () => {}, cancelTasks: () => new Promise((r) => { cancels.push(r); }), runOpen: async () => { if (open === null) throw new Error("not readable"); return open; } });
 
 const stored = () => session.ml_start_approved?.[RUN];
 const settled = () => new Promise((r) => setTimeout(r, 30));
@@ -105,6 +105,16 @@ test("a run with work left keeps its site when its tab closes; one with none kee
     assert.equal(site(), undefined, "gone when its work ended");
     await closedRun({ stays: false });
     assert.equal(site(), undefined);
+});
+
+test("whether a run has work left cannot be read: its site stays, at its tab's close and at a later release", T, async () => {
+    await closedRun({ stays: null });
+    assert.equal(site(), ORIGIN);
+    await releaseRunSite(RUN);
+    assert.equal(site(), ORIGIN);
+    open = false;
+    await releaseRunSite(RUN);
+    assert.equal(site(), undefined, "control: gone once it is read, with nothing left");
 });
 
 for (const type of ["START_RUN", "RESUME_RUN", "INJECT_MESSAGE"]) {
