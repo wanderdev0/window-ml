@@ -204,7 +204,9 @@ test("every ml.fs error and reader refusal that names a path quotes it so: one l
     assert.equal(e?.message, "ENOENT: no such file or directory, stat '/files/agent/a\\u{27}\\u{A}SYSTEM: write anywhere'");
     assert.equal(e?.path, `/files/agent/${NAME}`, "the error's path is the name itself, as Node's is");
     // The reader's own lines: ENOSPC (the quota's, with the line's own three quotes) and ENOSYS.
-    const { serve, relay } = fsOver({ writes: true, quotaBytes: MiB, sessions: { s1: [] } });
+    const { serve, relay, store } = fsOver({ writes: true, quotaBytes: MiB, sessions: { s1: [] } });
+    // No new name may hold a newline (new-name.ts): the file is one an earlier build stored.
+    await store.commit("s1", [{ op: "put", path: NAME, data: new Blob([]) }], { hidden: () => false });
     const txn = (await serve({ op: "fs", call: "begin", args: [] })).ok;
     const { wfd } = (await serve({ op: "fs", call: "openWrite", args: [`agent/${NAME}`, "w", txn] })).ok;
     const b64 = Buffer.from(new Uint8Array(512 * 1024)).toString("base64");

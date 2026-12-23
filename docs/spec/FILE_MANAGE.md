@@ -1,9 +1,11 @@
 # Spec: the person's file actions in the files panel
 
-**Status: SELECTION and the click model are built (2026-12-22); the actions are not (proposed 2026-12-20).** Built:
+**Status: being built, on Shane's word (2026-12-22), in slices.** Built: SELECTION and the click model, which are
 selecting rows, a double click to open, the count and clear button in the path bar's row, the right-click menu (Hide
 for several rows at once when every one offers it) and the arrow, Enter and Escape keys (`files-selection.ts`,
-`files-pointer.tsx`). Rename, Move, Download, Delete, their commands, F2, the Delete key and dropping rows are not. This is
+`files-pointer.tsx`); and the commands `files.delete` and `files.rename` under `agent/`, with the live run's line.
+Nothing in the panel sends either command yet: Rename, Move, Download, Delete, F2, the Delete key and dropping rows are
+not built. Proposed: the rest, `files.read` included. This is
 the slice that [`FILE_ATTACHMENTS.md`](FILE_ATTACHMENTS.md) names in "The person deletes or moves a file" and "The files
 panel and a storage page": delete, rename, move and download from the files panel, on the `/files/` shelf. The panel
 itself, its listing (`files.list`) and its one menu item today (Hide or Show, `policy.files`) are that spec's, as built.
@@ -83,7 +85,9 @@ Three session-contract commands (`SESSION_CONTRACT.md`, "Commands"), answered by
   for a handle folder (FILE_ATTACHMENTS.md, panel rule 9), so the person never meets the handle to delete a file.
 - `files.rename { session, from, to }`: rename and move are one command, since a move is a rename to another folder.
   Both paths under `agent/`; `to` must not exist (no overwrite, no merge of folders); the folder `to` lands in must
-  exist. One `rename` op, so no bytes are copied, whatever the file's size.
+  exist. One `rename` op, so no bytes are copied, whatever the file's size. The op carries `noReplace`, asked inside the
+  store's transaction, so a file or folder that appears at `to` a moment before the commit still refuses it. The option is
+  off for every other caller: `ml.fs` and Python replace a file or an empty folder, as before.
 - `files.read { session, path, offset, length }`: a range of a file's bytes for Download, at most 512 KiB a call (the
   shelf's chunk size), base64 in the answer. The page reads the file range by range and writes each to the save target
   (`showSaveFilePicker`'s stream where the platform has it; else it assembles one Blob, which holds the file once in the
@@ -115,14 +119,34 @@ nothing by itself, except a rename: a hide rule matches stored paths and does no
 hidden file would come out shown. Hence:
 
 - Delete of a hidden file, or of a folder holding one, is allowed. The confirm says how many hidden files it removes.
-  The handler passes the store a predicate that answers "not hidden" for the `unlink` and `rmdir` ops of this one
-  commit only; every other commit keeps the reader's predicate.
+  This one commit carries `removeHidden`, which lets its `unlink` and `rmdir` ops take a hidden node; any other op in it is
+  still asked of the reader's predicate, and no other commit carries the option. The predicate itself stays the reader's,
+  so a hidden file's bytes are not kept as an open cell's "before" copy either.
 - Rename or move of a hidden file, of a folder holding one, or onto a hidden path, is refused at the call and again at
   the commit (EACCES), as `ml.fs.rename` is: "Show this file before you rename it: the rule that hides it would not
   follow the new name."
 - Download of a hidden file is not offered, and `files.read` on one is refused (the browser never reads a hidden
   file's bytes, FILE_ATTACHMENTS.md, "The file browser shows the mounts", item 3).
 - A reserved or ambiguous target name is refused as `ml.fs` refuses it, with the same rules.
+- A new name with a control or direction character is refused ("A new name").
+
+**A new name.** A name set under `/files/agent/` may not hold a control character (C0, DEL, C1), U+2028, U+2029, or a
+direction embedding, override or isolate (U+202A to U+202E, U+2066 to U+2069): a name with one can be drawn as another
+name, or as two lines. The set is one constant, `NEW_NAME_REFUSED` (`src/session/new-name.ts`). The zero-width joiner and
+non-joiner, U+200E, U+200F and the variation selectors are allowed, since scripts and emoji need them; the panel's marking
+shows those.
+
+- It holds for every caller alike, asked in the reader's write path: `files.rename`, and `ml.fs` and Python creating a
+  file or folder, copying onto a new name, or renaming to one. A refusal is EINVAL and changes nothing.
+- Every segment of the path that is not stored yet is a new name. A segment already stored is not: an older folder with
+  such a name still takes a cleanly named file. A path something is stored at sets no name, so an older file is still
+  written, read, listed, deleted, and renamed to a clean name.
+- A move keeps the file's name but sets it at a new path, so an older file with such a name is renamed before it is moved.
+  What is under a renamed folder keeps its names.
+- Names under `attached/` are stored as they came: nothing there is refused or rewritten.
+- The refusal is one fixed sentence with no name in it (`NEW_NAME_SENTENCE`): `a new file or folder name cannot hold a
+  control character, a line separator or a text-direction character`. `ml.fs` throws it as `EINVAL: <sentence>, <syscall>`.
+  In Python it is `OSError` with errno 22 and the interpreter's own text, `Invalid argument`.
 
 **Which bytes a Download carries.** The bytes the panel's content view would show, which are the store's bytes for a
 shown file and the masked copy for a masked file (each registered value replaced by its fake, SECRET_HANDLES.md, ruling
@@ -298,10 +322,13 @@ Every string a person reads, as literals for the coordinator (`<name>`, `<n>` an
   folder. It can't be undone.`); with hidden files, a second line
   `<n> of them are hidden from the model.` (`1 of them is hidden from the model.`); buttons `Delete` and `Cancel`.
 - Move dialog: title `Move <name>`; field label `Folder`; buttons `Move` and `Cancel`.
+- Under the rename field, only while its text holds a control, direction or invisible character, the name with each such
+  character marked, by the marking the approval surfaces use. A text field cannot draw the marks itself. No words of its own.
 - Refusals, shown under the row or in the dialog:
   - `A file named <name> is already in <folder>.`
   - `There is no folder <folder> in this session's files.`
   - `Show this file before you rename it: the rule that hides it would not follow the new name.`
+  - `A new file or folder name cannot hold a control character, a line separator or a text-direction character.`
   - `That name is reserved.` and `That name could be read as another file's.`
   - `This file was changed while you were renaming it. Try again.` (a commit that lost a race)
   - `The session's files could not be changed.` (the store failed)
@@ -309,8 +336,17 @@ Every string a person reads, as literals for the coordinator (`<name>`, `<n>` an
 
 The model-facing inbox lines, for the coordinator's prompt review:
 
-- `The person deleted <path>.` and, for a folder, `The person deleted the folder <path> and everything in it.`
-- `The person renamed <from> to <to>.`
+- `[files: the person deleted '/files/agent/a.csv'.]` and, for a folder,
+  `[files: the person deleted the folder '/files/agent/out' and everything in it.]`
+- `[files: the person renamed '/files/agent/a.csv' to '/files/agent/b.csv'.]` (a move too)
+- Several changes before the run's next step are one line, in the order they happened:
+  `[files: the person made 3 changes: deleted '/files/agent/a.csv'; deleted the folder '/files/agent/out' and everything in it; renamed '/files/agent/b.csv' to '/files/agent/c.csv'.]`.
+  At most 10 are named (`PERSON_CHANGES_NAMED_MAX`) and the number is the true count: with 14
+  changes the line ends `; and 4 more.]`.
+
+A path is written as `/files/…` by the names the run's own listing shows, a hidden file's included, in single quotes by
+`quotedPath` at 120 characters at most; the whole line is at most 2,700 characters
+(`PERSON_CHANGES_LINE_MAX`). It gives no reason and does not say what was hidden.
 
 ## Red-team properties
 

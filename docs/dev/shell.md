@@ -83,7 +83,8 @@ and the step's seq the worker already knows (`delegateTool`'s `call`), never any
 handle (`openWireClient`'s `step`, from python_exec's `call` through `grantRunPython`), and the call's ask is raised
 there. Nothing in the request names a step (docs/spec/ML_WIRE.md); a read-only client gets `Absent`.
 
-The result says who let it run (`approvedBy`) and how long it waited for the person (`waitedMs`); the exec's result
+The result says who let it run (`approvedBy`: `builtin`, `person`, `policy "<label>"` for a policy that answered with no
+card, or `policy` for one saved while the card waited, whose label only the card and the exports show) and how long it waited for the person (`waitedMs`); the exec's result
 adds a line when that was a second or more.
 
 **A call no one was asked about is drawn under its step** (SHELL.md, "Approval"). Its span (`shSpanOf`) carries
@@ -224,7 +225,8 @@ window-ml-host's PROTOCOL.md). `shPut` in order:
    "host-sandbox")`: a policy, or the built-in default, which frees a nested path and asks for a new top-level name.
    The placement is the sandbox's because the host itself holds that bound for this one write (the parent's realpath in
    a root, through a held directory descriptor; protected and secret-looking names refused; never through a link). An
-   EXISTING file always asks (`kind: "put"`), whatever a policy allows.
+   EXISTING file always asks (`kind: "put"`), whatever a policy allows: only the
+   person's yes replaces it, and a `deny` refuses it at any time (`rejudgeApproval`).
 6. Chunks of `READ_CHUNK`, contiguous from 0, then `commit` with `replace` true only for a file that existed AND the
    person approved; a file that appeared since `put` is `Exists`. A cancel between chunks discards the put.
 
