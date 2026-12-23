@@ -1,0 +1,224 @@
+// stopped-turn-routes.test.mjs — a call does not start once its turn is stopped, on every route a call takes to the page.
+//
+// The rule (docs/spec/ASYNC_CALLS.md): the turn's abort is read in the same synchronous step as the send. Each row lands
+// the person's Stop in an await between the call's dispatch and that send, and asserts nothing was sent. The worker's own
+// routes (python_exec, an isolated exec, fetch_url, ml.sh) are in revoke-ends-tasks.test.mjs.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { wireCall, wireRun, SITE } from "./ml-wire-harness.mjs";
+import { builtinTools } from "../src/tools/tool-registry.ts";
+
+const T = { timeout: 60000 };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ORIGIN = new URL(SITE.url).origin;
+const EXT = { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" };
+const LISTS = { ml_site_schema: 2, ml_site_always: [ORIGIN], ml_site_agents: { [ORIGIN]: "always" } };
+// The Stop is not waited for (its answer may wait for the held call): the held call goes on after this.
+const STOP_LANDS_MS = 150;
+const SCRIPT = "document.title = 'set'; return 'ran'";
+const INPUT = /^Input\./;
+
+/** A page answer that is the call itself, not its preview, its precheck, a survey, a geometry read or the turn's finish. */
+const isCall = (m) => m?.type === "RUN_TOOL_IN_PAGE" && !!m.payload?.name && !["renderOnly", "precheck", "readonlyTry", "geometry", "finish", "pageRead"].some((k) => m.payload[k]);
+
+/**
+ * A person's run whose model makes one call, with an optional Stop.
+ * @param call the model's call
+ * @param o `at(where, detail)`: whether the Stop lands at this await ("document": the read of the tab's document right
+ *   before the send; "answer": the page's answer to the call; "command": a debugger command; "hide": a click's hide;
+ *   "geometry": the page's answer to a look's question; "read": the document read before a cell's page table is asked for);
+ *   `answer`: what the page answers the call with; `debug(method)`: what a debugger command answers; `table`: a page
+ *   table the python_exec cell reads; `extra`: more options of the harness
+ */
+async function runCall(call, o = {}) {
+    let hash, bg, hit = false, resumed = false;
+    const commands = [], sent = [], questions = [], tables = [];
+    let reading = false;
+    const pass = async (where, detail) => {
+        if (hit || !o.at?.(where, detail)) return;
+        hit = true;
+        void bg.send({ type: "CANCEL_RUN", payload: { runId: hash } }, { ...EXT });
+        await sleep(STOP_LANDS_MS);
+        resumed = true;
+    };
+    const cell = async (wire, b) => {
+        if (!o.table) return;
+        reading = true;
+        await wireCall(b, wire, "table", [o.table]).finally(() => { reading = false; });
+    };
+    const r = await wireRun(cell, {
+        ...o.extra,
+        calls: [call], openTabs: [SITE], local: LISTS, configExtra: { autoApproveReadonly: false }, stopped: () => resumed,
+        onEvent: (e) => { hash ??= e?.id; },
+        beforeModel: (n, b) => {
+            if (n !== 0) return;
+            bg = b;
+            const nav = b.context.chrome.webNavigation, getFrame = nav.getFrame;
+            nav.getFrame = (...a) => (/againIfHandedOver/.test(String(new Error().stack)) ? pass("document") : reading ? pass("read") : Promise.resolve()).then(() => getFrame.apply(nav, a));
+            const tabs = b.context.chrome.tabs, send = tabs.sendMessage;
+            tabs.sendMessage = async (...a) => { if (a[1]?.type === "CLICK_HIDE" && a[1].hidden) await pass("hide"); return send.apply(tabs, a); };
+        },
+        onDebuggerCommand: async (method, params) => {
+            commands.push([method, params]);
+            await pass("command", method);
+            return o.debug?.(method);
+        },
+        pageAnswer: async (msg) => {
+            const { geometry, pageRead } = msg.payload ?? {};
+            if (geometry) { questions.push(geometry.op); await pass("geometry"); return { result: "", geometry: { seq: geometry.seq, reply: GEOMETRY[geometry.op] ?? null } }; }
+            if (pageRead) { tables.push(pageRead.src); return { result: "", pageRead: { table: TABLE } }; }
+            if (!isCall(msg)) return { result: "" };
+            sent.push(msg.payload.name);
+            await pass("answer");
+            return o.answer ?? { result: "ran" };
+        },
+    });
+    await sleep(300);
+    try {
+        return { ...r, sent, commands, questions, tables, landed: hit && resumed, inputs: commands.filter(([m]) => INPUT.test(m)).map(([m]) => m), evals: commands.filter(([m, p]) => m === "Runtime.evaluate" && String(p?.expression).includes(SCRIPT)).length };
+    } finally { await r.bg.context.__mlCancelAllRunsForTest(); }
+}
+
+/** An honest page's answers: a viewport with one field, and a table. */
+const GEOMETRY = { view: { w: 1024, h: 768, dpr: 1, sx: 0, sy: 0 }, target: { rect: { left: 10, top: 10, right: 210, bottom: 40, width: 200, height: 30 } }, legend: { controls: [], media: [], boundaries: [], text: [], moreControls: 0, moreMedia: 0 }, crossesText: false };
+const TABLE = { label: "t", data: { kind: "rows", columns: ["region"], rows: [["north"]] } };
+
+const EXEC = { name: "exec", args: { js: SCRIPT } };
+const CLICK = { name: "click", args: { selector: "@pt:10,20" } };
+const TYPE = { name: "type", args: { selector: "@focus", text: "hi" } };
+const TYPE_AT = { name: "type", args: { selector: "@pt:10,20", text: "hi" } };
+
+// --- controls: with no Stop, each route sends ---
+
+test("control: with no Stop, a page's answer leads to the debugger's click, type and evaluate", T, async () => {
+    assert.ok((await runCall(CLICK, { answer: { cdpClick: { x: 10, y: 20 } } })).inputs.includes("Input.dispatchMouseEvent"));
+    assert.ok((await runCall(TYPE, { answer: { cdpType: { text: "hi" } } })).inputs.includes("Input.dispatchKeyEvent"));
+    assert.ok((await runCall(EXEC, { answer: { result: "blocked", cdpExec: { source: SCRIPT } } })).evals > 0);
+});
+
+// --- the send to the page: every tool the page runs ---
+
+// Read from the registry, so a page tool added there is held to the rule with no edit here; its arguments go in ARGS if it needs any.
+const SEL = { selector: "h1" };
+const ARGS = { exec: EXEC.args, click: CLICK.args, type: TYPE.args, navigate: { url: `${ORIGIN}/next` }, findByText: { text: "north" }, describeElement: SEL, ancestors: SEL, countMatches: SEL, sampleText: SEL, wait: { ms: 1 } };
+/** Page tools the agent loop answers itself (agent-loop.ts, the `meta` capability): they have no send to hold. */
+const LOOP_ANSWERS = ["chat_metadata"];
+test("a page tool the loop answers itself is never sent to the page", T, async () => {
+    for (const name of LOOP_ANSWERS) assert.deepEqual((await runCall({ name, args: {} })).sent, []);
+});
+for (const { name } of builtinTools().filter((d) => d.realm === "page" && !LOOP_ANSWERS.includes(d.name))) {
+    test(`Stop between a ${name} call's dispatch and its send: nothing is sent to the page`, T, async () => {
+        const call = { name, args: ARGS[name] ?? {} };
+        assert.deepEqual((await runCall(call)).sent, [name], "control: with no Stop it is sent");
+        const run = await runCall(call, { at: (w) => w === "document" });
+        assert.ok(run.landed, "control: the Stop landed there");
+        assert.deepEqual(run.sent, []);
+    });
+}
+
+// --- the debugger: a click, a type and a strict page's exec ---
+
+const DEBUGGER = [
+    ["click", CLICK, { cdpClick: { x: 10, y: 20 } }, [["while the page answers", "answer"], ["while the extension's UI hides", "hide"]]],
+    ["type", TYPE, { cdpType: { text: "hi" } }, [["while the page answers", "answer"]]],
+    ["type at a point", TYPE_AT, { cdpType: { x: 10, y: 20, text: "hi" } }, [["while the page answers", "answer"], ["while the extension's UI hides for the focusing click", "hide"]]],
+];
+for (const [what, call, answer, moments] of DEBUGGER) for (const [when, at] of moments) {
+    test(`Stop ${when}, before a debugger ${what}: no input is dispatched`, T, async () => {
+        const run = await runCall(call, { answer, at: (w) => w === at });
+        assert.ok(run.landed, "control: the Stop landed there");
+        assert.deepEqual(run.inputs, []);
+    });
+}
+test("Stop between a debugger type's focusing click and its keys: no key is dispatched", T, async () => {
+    let clicks = 0;
+    const run = await runCall(TYPE_AT, { answer: { cdpType: { x: 10, y: 20, text: "hi" } }, at: (w, m) => w === "command" && m === "Input.dispatchMouseEvent" && ++clicks === 3 });
+    assert.ok(run.landed, "control: the Stop landed there");
+    assert.ok(!run.inputs.includes("Input.dispatchKeyEvent"));
+});
+/** The input events sent, as `type key` / `type`, and those whose press has no release after it. */
+const events = (run) => run.commands.filter(([m]) => INPUT.test(m)).map(([, p]) => (p.key === undefined ? p.type : `${p.type} ${p.key}`));
+const PRESS = { mousePressed: "mouseReleased", keyDown: "keyUp", rawKeyDown: "keyUp" };
+const unreleased = (list) => list.filter((e, i) => { const [t, k] = e.split(" "); return PRESS[t] && !list.slice(i + 1).includes(k === undefined ? PRESS[t] : `${PRESS[t]} ${k}`); });
+test("Stop in the middle of a debugger type: each key pressed is released, and no further character is sent", T, async () => {
+    const answer = { cdpType: { text: "hi" } };
+    const whole = events(await runCall(TYPE, { answer }));
+    assert.deepEqual(whole.map((e) => e.split(" ")[1]).filter((k, i, l) => k !== l[i - 1]), ["h", "i"], "control: with no Stop both characters are sent");
+    const run = await runCall(TYPE, { answer, at: (w, m) => w === "command" && m === "Input.dispatchKeyEvent" });
+    assert.ok(run.landed, "control: the Stop landed there");
+    assert.deepEqual(unreleased(events(run)), []);
+    assert.deepEqual(events(run), whole.filter((e) => e.endsWith(" h")));
+});
+test("Stop in the middle of a debugger type's held Shift: Shift and the key are released, and nothing follows", T, async () => {
+    const answer = { cdpType: { text: "AB" } };
+    let keys = 0;
+    const run = await runCall({ name: "type", args: { selector: "@focus", text: "AB" } }, { answer, at: (w, m) => w === "command" && m === "Input.dispatchKeyEvent" && ++keys === 2 });
+    assert.ok(run.landed, "control: the Stop landed there");
+    assert.deepEqual(unreleased(events(run)), []);
+    assert.equal(events(run).filter((e) => e.endsWith(" B")).length, 0, String(events(run)));
+});
+for (const [when, nth, sent] of [["at a debugger click's move", 1, ["mouseMoved"]], ["at a debugger click's press", 2, ["mouseMoved", "mousePressed", "mouseReleased"]]]) {
+    test(`Stop ${when}: ${nth === 1 ? "nothing is pressed" : "the press is released"}`, T, async () => {
+        let n = 0;
+        const run = await runCall(CLICK, { answer: { cdpClick: { x: 10, y: 20 } }, at: (w, m) => w === "command" && m === "Input.dispatchMouseEvent" && ++n === nth });
+        assert.ok(run.landed, "control: the Stop landed there");
+        assert.deepEqual(events(run), sent);
+    });
+}
+for (const [when, at] of [["while the page answers", (w) => w === "answer"], ["while the page's main world is looked up", (w, m) => w === "command" && m === "Page.getFrameTree"]]) {
+    test(`Stop ${when}, before a debugger exec: the script is not evaluated`, T, async () => {
+        const run = await runCall(EXEC, { answer: { result: "blocked", cdpExec: { source: SCRIPT } }, at });
+        assert.ok(run.landed, "control: the Stop landed there");
+        assert.equal(run.evals, 0);
+    });
+}
+
+// --- a sealed shadow root: the resolve, then the click ---
+
+const SEALED = "#host >>> button";
+/** A debugger over a page with one match inside one sealed root. */
+const sealedPage = (method) => ({
+    "DOM.getDocument": { root: { nodeId: 1 } }, "DOM.querySelectorAll": { nodeIds: [2] },
+    "DOM.describeNode": { node: { attributes: [], children: [], shadowRoots: [{ nodeId: 3, backendNodeId: 3 }] } },
+    "Page.getFrameTree": { frameTree: { frame: { id: "top" } } }, "Page.createIsolatedWorld": { executionContextId: 5 },
+    "DOM.resolveNode": { object: { objectId: "o1" } }, "Runtime.callFunctionOn": { result: { value: { line: "<button>", cx: 10, cy: 20 } } },
+})[method];
+const resolves = (run) => run.commands.filter(([m]) => m.startsWith("DOM.")).length;
+
+for (const [when, at, resolved] of [["while the page answers", (w) => w === "answer", 0], ["while the debugger resolves the selector", (w, m) => w === "command" && m === "Runtime.callFunctionOn"]]) {
+    test(`Stop ${when}, before a click inside a sealed shadow root: no input is dispatched`, T, async () => {
+        const o = { answer: { cdpShadowClick: { selector: SEALED, index: 0 } }, debug: sealedPage }, call = { name: "click", args: { selector: SEALED } };
+        assert.ok((await runCall(call, o)).inputs.includes("Input.dispatchMouseEvent"), "control: with no Stop it clicks");
+        const run = await runCall(call, { ...o, at });
+        assert.ok(run.landed, "control: the Stop landed there");
+        assert.deepEqual(run.inputs, []);
+        if (resolved !== undefined) assert.equal(resolves(run), resolved, "nor is the selector resolved");
+    });
+}
+test("Stop while the page answers, before a describe inside a sealed shadow root: the selector is not resolved", T, async () => {
+    const o = { answer: { result: "sealed", cdpShadowResolve: { selector: SEALED } }, debug: sealedPage }, call = { name: "describeElement", args: { selector: SEALED } };
+    assert.ok(resolves(await runCall(call, o)) > 0, "control: with no Stop it resolves");
+    const run = await runCall(call, { ...o, at: (w) => w === "answer" });
+    assert.ok(run.landed, "control: the Stop landed there");
+    assert.equal(resolves(run), 0);
+});
+
+// --- what the worker asks the page for a call it runs itself ---
+
+test("Stop between two of a look's questions: the page is asked no more", T, async () => {
+    const respond = (c) => (c.url.endsWith("/api/show") ? new Response(JSON.stringify({ capabilities: ["completion", "tools", "vision"], model_info: {} }), { status: 200, headers: { "content-type": "application/json" } }) : undefined);
+    const call = { name: "look", args: { selector: "h1" } }, extra = { respond };
+    const whole = await runCall(call, { extra });
+    assert.ok(whole.questions.length > 1, `control: with no Stop it asks more than once (${whole.questions}; ${whole.toolResults})`);
+    const run = await runCall(call, { extra, at: (w) => w === "geometry" });
+    assert.ok(run.landed, "control: the Stop landed there");
+    assert.equal(run.questions.length, 1);
+});
+test("Stop between a cell's ml.table and its send: the page is not asked for the table", T, async () => {
+    const call = { name: "python_exec", args: { code: "print(ml.table('table#t'))" } }, o = { table: "table#t" };
+    assert.deepEqual((await runCall(call, o)).tables, ["table#t"], "control: with no Stop it is asked");
+    const run = await runCall(call, { ...o, at: (w) => w === "read" });
+    assert.ok(run.landed, "control: the Stop landed there");
+    assert.deepEqual(run.tables, []);
+});

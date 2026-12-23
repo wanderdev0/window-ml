@@ -1608,6 +1608,10 @@ neither.
 6. **A call does not start once its turn is stopped**, whatever stopped it. Each tool that can detach (`python_exec`,
    `exec`, `fetch_url`, `ml.sh`) reads the turn's abort right before the cell, script, request or program is started. A
    stopped turn's call never becomes a task.
+   The same holds for every send to a page: a page tool, a debugger command, a question a `look` or a cell's `ml.table`
+   asks, a tab a `navigate` opens. The turn's abort is read in the synchronous step of the send, and it is the abort of
+   the turn that made the call, never a later turn's. A click or a type stopped part way sends the release of each key or
+   button it pressed and nothing more (`tests/stop-send-sites.test.mjs` walks the send sites).
    The code of a stopped turn that is still being interrupted has its own `ml` calls refused as they arrive, a policy's
    allow included, and `ml.fetch` reads it again right before the request, as for a task that is not running.
 

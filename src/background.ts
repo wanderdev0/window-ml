@@ -871,7 +871,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const p = (message.payload || {}) as { x?: number; y?: number; tabId?: number };
             const tabId = sender.tab?.id ?? p.tabId;   // a page → its own tab; a trusted surface → the payload's
             if (typeof tabId !== "number" || typeof p.x !== "number" || typeof p.y !== "number") { sendResponse({ error: "CDP_CLICK needs a tab and numeric x/y." }); return; }
-            sendResponse(await cdpClick(tabId, p.x, p.y));
+            sendResponse(await cdpClick(tabId, p.x, p.y, null));
         })();
         return true;   // async
     }
@@ -889,7 +889,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const p = (message.payload || {}) as { selector?: string; tabId?: number };
             const tabId = sender.tab?.id ?? p.tabId;
             if (typeof tabId !== "number" || typeof p.selector !== "string") { sendResponse({ error: "CDP_SHADOW_RESOLVE needs a tab and a selector." }); return; }
-            const r = await cdpShadowResolve(tabId, p.selector);
+            const r = await cdpShadowResolve(tabId, p.selector, null);
             sendResponse("error" in r ? { error: r.error } : { data: r.matches });
         })();
         return true;   // async
