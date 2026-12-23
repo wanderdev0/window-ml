@@ -1639,11 +1639,15 @@ neither.
 6. **A call does not start once its turn is stopped**, whatever stopped it. Each tool that can detach (`python_exec`,
    `exec`, `fetch_url`, `ml.sh`) reads the turn's abort right before the cell, script, request or program is started. A
    stopped turn's call never becomes a task.
-   The same holds for every send that acts on a page, runs code in it or reads it for the call: a page tool, a debugger's
-   input, evaluate, selector lookup or screenshot, a question a `look` or a cell's `ml.table` asks, a tab a `navigate`
-   opens. The debugger's own setup (attaching, finding the world to evaluate in) is not such a send. The turn's abort is read in the synchronous step of the send, and it is the abort of
-   the turn that made the call, never a later turn's. A click or a type stopped part way sends the release of each key or
-   button it pressed and nothing more (`tests/stop-send-sites.test.mjs` walks the send sites).
+   The same holds for every send that acts on a page, runs code in it or reads it for the call: a page tool, a
+   debugger's input, evaluate, selector lookup or screenshot, a question a `look` or a cell's `ml.table` asks, a tab a
+   `navigate` opens. The debugger's own setup is bounded at its start: the abort is read in the synchronous step of
+   the attach, so no attach starts for a call whose turn is stopped; a detached exec's own hold reads its task's end
+   there, and a rendered fetch's tab the fetch's abort. The setup commands after it (finding or making the world to
+   evaluate in) are not read one by one, and run nothing of the call: the evaluate that follows reads the abort again.
+   The turn's abort is read in the synchronous step of the send, and it is the abort of the turn that made the call,
+   never a later turn's. A click or a type stopped part way sends the release of each key or button it pressed and
+   nothing more (`tests/stop-send-sites.test.mjs` walks the send sites).
    The code of a stopped turn that is still being interrupted has its own `ml` calls refused as they arrive, a policy's
    allow included, and `ml.fetch` reads it again right before the request, as for a task that is not running.
 

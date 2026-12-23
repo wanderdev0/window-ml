@@ -19,6 +19,8 @@ const EXT = { url: "chrome-extension://test/chat.html", origin: "chrome-extensio
 const LISTS = { ml_site_schema: 2, ml_site_always: [ORIGIN], ml_site_agents: { [ORIGIN]: "always" } };
 // The Stop is not waited for (its answer may wait for the held call): the held call goes on after this.
 const STOP_LANDS_MS = 150;
+/** How many timer rounds a counted absence waits after the Stop; its control shows the send comes in far fewer. */
+const ROUNDS = 100;
 const SCRIPT = "document.title = 'set'; return 'ran'";
 const INPUT = /^Input\./;
 
@@ -30,25 +32,29 @@ const isCall = (m) => m?.type === "RUN_TOOL_IN_PAGE" && !!m.payload?.name && !["
  * @param call the model's call
  * @param o `at(where, detail)`: whether the Stop lands at this await ("document": the read of the tab's document right
  *   before the send; "answer": the page's answer to the call; "command": a debugger command; "hide": a click's hide;
- *   "geometry": the page's answer to one of the worker's questions; "state": the read of a sleeping tab's state; "attach": the debugger's attach; "later": the model's second request; "read": the document read before a cell's page table is
+ *   "geometry": the page's answer to one of the worker's questions; "state": the read of a sleeping tab's state; "attach": the debugger's attach; "later": the model's second request; "permission": the read of the debugger's permission, right before an attach; "read": the document read before a cell's page table is
  *   asked for; "frame": any read of the tab's document, whose detail is the stack it is made from; "select": the page's
  *   answer to an `answer` call's selector);
  *   `answer`: what the page answers the call with; `debug(method)`: what a debugger command answers; `table`: a page
  *   table the python_exec cell reads; `during(bg)`: runs while the page holds its answer to the call; `extra`: more options of the harness;
  *   `asleep`: the browser discards the tab while the call is out, until it is reloaded;
- *   `detached`: the python_exec cell detaches, and answers once the person's Stop of its turn has landed (`stop: false`: with no Stop)
+ *   `detached`: the python_exec cell detaches, and answers once the person's Stop of its turn has landed (`stop: false`: with no Stop);
+ *   `count`: a RegExp over `method expression`; the run is over once {@link ROUNDS} timer rounds have passed since `at`
+ *   landed, and `counted` is the round each matching command (or `attach`) came in; `hold: true`: `at` lands with no Stop
  */
 async function runCall(call, o = {}) {
     let hash, bg, hit = false, resumed = false;
     const commands = [], sent = [], questions = [], tables = [], documents = [], selected = [];
-    let reading = false, reloads = 0, shots = 0, release;
+    let reading = false, reloads = 0, shots = 0, release, round = 0, attaches = 0;
+    const counted = [], note = (what) => { if (resumed && o.count?.test(what)) counted.push(round); };
     const released = new Promise((r) => { release = r; });
     const pass = async (where, detail) => {
         if (hit || !o.at?.(where, detail)) return;
         hit = true;
-        void bg.send({ type: "CANCEL_RUN", payload: { runId: hash } }, { ...EXT });
+        if (!o.hold) void bg.send({ type: "CANCEL_RUN", payload: { runId: hash } }, { ...EXT });
         await sleep(STOP_LANDS_MS);
         resumed = true;
+        if (o.count) void (async () => { while (round < ROUNDS) { await sleep(0); round++; } })();
     };
     const cell = async (wire, b, msg) => {
         if (o.detached) { void b.send({ type: "PY_STARTED", cell: msg.cell, client: wire.client, startedAt: Date.now() }, { ...OFFSCREEN }); await released; return; }
@@ -58,14 +64,16 @@ async function runCall(call, o = {}) {
     };
     const r = await wireRun(cell, {
         ...o.extra,
-        calls: [call], openTabs: [SITE], local: LISTS, configExtra: { autoApproveReadonly: false }, stopped: () => resumed,
+        calls: [call], openTabs: [SITE], local: LISTS, configExtra: { autoApproveReadonly: false }, stopped: () => resumed && !o.hold,
         onEvent: (e) => { hash ??= e?.id; },
         beforeModel: async (n, b) => {
             if (n === 1 && o.detached) { if (o.detached.stop !== false) await pass("later"); release(); }
             if (n !== 0) return;
             bg = b;
             const dbg = b.context.chrome.debugger, attach = dbg.attach;
-            dbg.attach = async (...a) => { await pass("attach"); return attach.apply(dbg, a); };
+            const perms = b.context.chrome.permissions, contains = perms.contains;
+            perms.contains = async (...a) => { if (a[0]?.permissions?.includes("debugger")) await pass("permission"); return contains.apply(perms, a); };
+            dbg.attach = async (...a) => { attaches++; note("attach"); await pass("attach"); return attach.apply(dbg, a); };
             const nav = b.context.chrome.webNavigation, getFrame = nav.getFrame;
             nav.getFrame = (...a) => (/againIfHandedOver/.test(String(new Error().stack)) ? pass("document") : reading ? pass("read") : pass("frame", String(new Error().stack))).then(() => getFrame.apply(nav, a));
             const tabs = b.context.chrome.tabs, send = tabs.sendMessage, get = tabs.get, reload = tabs.reload;
@@ -79,6 +87,7 @@ async function runCall(call, o = {}) {
         },
         onDebuggerCommand: async (method, params) => {
             commands.push([method, params]);
+            note(`${method} ${params?.expression ?? ""}`);
             if (method === "Page.captureScreenshot") shots++;
             await pass("command", method);
             return o.debug?.(method);
@@ -98,15 +107,19 @@ async function runCall(call, o = {}) {
         },
     });
     if (o.asleep) for (const t0 = Date.now(); !reloads && !resumed && Date.now() - t0 < 10000;) await sleep(20);
-    await sleep(300);
+    if (o.count) while (resumed && round < ROUNDS) await sleep(0);
+    else await sleep(300);
     try {
-        return { ...r, sent, commands, questions, tables, documents, selected, reloads, shots, landed: hit && resumed, inputs: commands.filter(([m]) => INPUT.test(m)).map(([m]) => m), evals: commands.filter(([m, p]) => m === "Runtime.evaluate" && String(p?.expression).includes(SCRIPT)).length };
+        return { ...r, sent, commands, questions, tables, documents, selected, reloads, shots, attaches, counted, landed: hit && resumed, inputs: commands.filter(([m]) => INPUT.test(m)).map(([m]) => m), evals: commands.filter(([m, p]) => m === "Runtime.evaluate" && String(p?.expression).includes(SCRIPT)).length };
     } finally { await r.bg.context.__mlCancelAllRunsForTest(); }
 }
 
 /** An honest page's answers: a viewport with one field, and a table. */
 const GEOMETRY = { mint: { token: "@pt:0000abcd" }, view: { w: 1024, h: 768, dpr: 1, sx: 0, sy: 0 }, target: { rect: { left: 10, top: 10, right: 210, bottom: 40, width: 200, height: 30 } }, legend: { controls: [], media: [], boundaries: [], text: [], moreControls: 0, moreMedia: 0 }, crossesText: false };
 const TABLE = { label: "t", data: { kind: "rows", columns: ["region"], rows: [["north"]] } };
+
+/** The backend's word that the model reads images. */
+const SEES = { respond: (c) => (c.url.endsWith("/api/show") ? new Response(JSON.stringify({ capabilities: ["completion", "tools", "vision"], model_info: {} }), { status: 200, headers: { "content-type": "application/json" } }) : undefined) };
 
 const EXEC = { name: "exec", args: { js: SCRIPT } };
 const CLICK = { name: "click", args: { selector: "@pt:10,20" } };
@@ -199,6 +212,36 @@ for (const [when, at] of [["while the page answers", (w) => w === "answer"], ["w
     });
 }
 
+// --- the debugger's setup: no attach after a Stop, and no evaluate after a setup it landed in ---
+
+/** An exec that runs in the extension's own world, through the debugger. */
+const ISOLATED = { name: "exec", args: { js: "return ml.current ? 'ran' : 'none'" } };
+const worldPage = (method) => ({ "Page.getFrameTree": { frameTree: { frame: { id: "top" } } }, "Page.createIsolatedWorld": { executionContextId: 5 } })[method];
+for (const method of ["Runtime.enable", "Page.getFrameTree", "Page.createIsolatedWorld"]) {
+    test(`Stop at ${method}, during an isolated exec's setup: the script is not evaluated`, T, async () => {
+        const o = { debug: worldPage, count: /^Runtime\.evaluate .*__mlIsoStarted/s, at: (w, m) => w === "command" && m === method };
+        const whole = await runCall(ISOLATED, { ...o, hold: true });
+        assert.ok(whole.counted[0] < ROUNDS / 4, `control: held there with no Stop, it is evaluated soon after (${whole.counted})`);
+        const run = await runCall(ISOLATED, o);
+        assert.ok(run.landed, "control: the Stop landed there");
+        assert.deepEqual(run.counted, []);
+    });
+}
+for (const [what, call, o] of [
+    ["a click", CLICK, { answer: { cdpClick: { x: 10, y: 20 } } }], ["a type", TYPE, { answer: { cdpType: { text: "hi" } } }],
+    ["a strict page's exec", EXEC, { answer: { result: "blocked", cdpExec: { source: SCRIPT } } }], ["an isolated exec", ISOLATED, { debug: worldPage }],
+    ["a describe inside a sealed shadow root", { name: "describeElement", args: { selector: "#host >>> button" } }, { answer: { result: "sealed", cdpShadowResolve: { selector: "#host >>> button" } } }],
+    ["a look", { name: "look", args: { selector: "h1" } }, { extra: SEES }],
+    ["a rendered fetch's own tab", { name: "fetch_url", args: { url: "https://data.example/report", credentials: true, rendered: true } }, {}],
+]) test(`Stop right before the debugger attaches for ${what}: it is not attached`, T, async () => {
+    const all = { ...o, count: /^attach$/, at: (w) => w === "permission" };
+    const whole = await runCall(call, { ...all, hold: true });
+    assert.ok(whole.counted[0] < ROUNDS / 4, `control: held there with no Stop, it attaches soon after (${whole.counted})`);
+    const run = await runCall(call, all);
+    assert.ok(run.landed, "control: the Stop landed there");
+    assert.equal(run.attaches, 0);
+});
+
 // --- a sealed shadow root: the resolve, then the click ---
 
 const SEALED = "#host >>> button";
@@ -273,8 +316,6 @@ test("a page's own resolve inside a sealed shadow root is answered the same with
 
 // --- what the worker asks the page for a call it runs itself ---
 
-/** The backend's word that the model reads images. */
-const SEES = { respond: (c) => (c.url.endsWith("/api/show") ? new Response(JSON.stringify({ capabilities: ["completion", "tools", "vision"], model_info: {} }), { status: 200, headers: { "content-type": "application/json" } }) : undefined) };
 /** Whether the tab's document is being read from inside this function of the worker. */
 const readIn = (fn) => (w, stack) => w === "frame" && stack.includes(fn);
 /** `[title, call, what the page does and where the Stop lands, the list of what the page was asked, how many of it may be asked]` */

@@ -33,7 +33,7 @@ function callsOf(name) {
 // --- the senders: each call names its turn's check, or is listed as one a Stop does not hold back ---
 
 /** The functions that reach a page for a call, which take the check last. */
-const SENDERS = ["delegateSend", "cdpClick", "cdpKeyType", "cdpEval", "cdpShadowResolve", "cdpScreenshot", "navigateFromNoTab", "workerLook", "workerLocate",
+const SENDERS = ["delegateSend", "cdpClick", "cdpKeyType", "cdpEval", "cdpShadowResolve", "cdpScreenshot", "ensureDebuggerAttached", "navigateFromNoTab", "workerLook", "workerLocate",
     "workerVerify", "workerAnswerMedia", "workerPythonImage", "workerMint", "workerPageTable", "workerPageDocument"];
 /** The sends that pass no check, by file and sender: how many, and why a Stop does not hold them back. */
 const UNHELD = {
