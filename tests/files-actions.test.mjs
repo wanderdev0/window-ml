@@ -67,7 +67,9 @@ async function panel(opts) {
     root = await mount();
     await openFolder("agent");
 }
-afterEach(() => { for (const p of panels.splice(0)) render(null, p); document.body.innerHTML = ""; filesMode.value = "tree"; });
+/** Take every panel off the page, so a row that loops over gestures starts each one fresh. */
+const unmountAll = () => { for (const p of panels.splice(0)) render(null, p); document.body.innerHTML = ""; };
+afterEach(() => { unmountAll(); filesMode.value = "tree"; });
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -237,6 +239,19 @@ test("a refused rename says why by the field, which stays open with the text", a
     assert.equal($(".fdlg-rename-err").textContent, "A file or folder named b.txt is already in agent.");
     assert.equal(field().value, "b.txt");
     assert.equal(store.notices.value.length, 0, "no toast beside it");
+});
+
+test("a refusal inside an open folder names the folder by its stored path", async () => {
+    await panel({ tree: [dir("agent", [dir("masked-dir", [file("c.txt"), file("d.txt")], { realName: "real folder" })])] });
+    await openFolder("agent/masked-dir");
+    await select("agent/masked-dir/c.txt");
+    await key(row("agent/masked-dir/c.txt"), "F2");
+    await type(field(), "d.txt");
+    await key(field(), "Enter");
+    await until(() => $(".fdlg-rename-err"));
+    assert.equal($(".fdlg-rename-err").textContent, "A file or folder named d.txt is already in agent/real folder.");
+    // The open folder's own stored path answers when its parent's pages no longer hold its row.
+    assert.equal(A.storedFolder(new Map([["agent/masked-dir", { entries: [], loading: false, stored: "agent/real folder" }]]), "agent/masked-dir"), "agent/real folder");
 });
 
 test("the refusal table: each of the runtime's constants to its sentence, anything else to the last", () => {
@@ -500,6 +515,15 @@ const moveTo = async (folder) => {
     await click(button("Move"));
 };
 
+test("a typed folder name that two folders show moves nothing", async () => {
+    await panel({ tree: [dir("agent", [file("a.txt"), dir("m1", [], { realName: "same" }), dir("m2", [], { realName: "same" })])] });
+    await item("agent/a.txt", "Move to…");
+    await moveTo("agent/same");
+    await until(() => $(".chat-dialog [role=alert]") || !$(".chat-dialog"));
+    assert.deepEqual(alerts(), ["There is no folder agent/same in this session's files."]);
+    assert.deepEqual(sent(), []);
+});
+
 test("Move to sends one rename a row, each keeping the name its row shows, and none for a row already there", async () => {
     await panel();
     await openFolder("agent/plots");
@@ -567,6 +591,24 @@ test("a partly refused move keeps the moved rows moved and names the rest", asyn
     assert.equal(row("agent/a.txt"), undefined);
 });
 
+test("a refused folder keeps the selected row inside it in the dialog, to try again", async () => {
+    for (const [command, title, go] of [
+        ["files.delete", "Delete 2 items?", async () => { await key(row("agent/a.txt"), "Delete"); await click(button("Delete")); }],
+        ["files.rename", "Move 2 items", async () => { await click($(".fp-selmove")); await moveTo("agent/masked-dir"); }],
+    ]) {
+        unmountAll();
+        await panel();
+        await openFolder("agent/plots");
+        await select("agent/a.txt", "agent/plots", "agent/plots/one.png");
+        host.handlers[command] = (c) => ((c.path ?? c.from) === "agent/plots" ? { ok: false, error: { code: "conflict", message: MANAGE_SENTENCE.changed } } : undefined);
+        await go();
+        await until(() => alerts().length);
+        assert.equal($(".chat-dialog h2").textContent, title, command);
+        assert.deepEqual(alerts(), ["plots: The files changed while this ran. Try again."], command);
+        if (command === "files.delete") assert.deepEqual($$(".fdlg-body").map((p) => p.textContent), ["This removes them and the 2 files in the folder. It can't be undone.", "1 of them is hidden from the model."]);
+    }
+});
+
 // --- drop to move ---
 
 test("dragging the selection onto a folder renames each row into it", async () => {
@@ -631,6 +673,92 @@ test("a drag holding a row that cannot move does not start, and a folder takes n
     const rows = [actRow("agent/plots", { kind: "dir" })];
     for (const target of ["agent/plots", "agent/plots/deep", "agent", "attached", "", "attached/x"]) assert.equal(A.canDrop(rows, target), false, target);
     assert.equal(A.canDrop(rows, "agent/other"), true);
+});
+
+// --- while the commands are being sent ---
+
+/** Hold every rename and delete short of the host until `release`. `out` is what was asked for, `done` how many the host has answered. */
+function hold() {
+    const held = { out: [], done: 0 };
+    const gate = new Promise((r) => { held.release = r; });
+    const real = store.send.bind(store);
+    store.send = async (c, o) => {
+        if (c.type !== "files.rename" && c.type !== "files.delete") return real(c, o);
+        held.out.push(c);
+        await gate;
+        const r = await real(c, o);
+        held.done++;
+        return r;
+    };
+    return held;
+}
+/** The host refuses every rename and delete as a lost race. */
+const refuseAll = () => { host.handlers["files.rename"] = host.handlers["files.delete"] = () => ({ ok: false, error: { code: "conflict", message: MANAGE_SENTENCE.changed } }); };
+const LOST = "The files changed while this ran. Try again.";
+/** Each gesture that sends a command: `start` sends it for `agent/a.txt`, `close` closes what it was sent from. */
+const GESTURES = {
+    delete: { says: LOST, start: async () => { await select("agent/a.txt"); await key(row("agent/a.txt"), "Delete"); await click(button("Delete")); }, close: () => key(document.body, "Escape") },
+    move: { says: LOST, start: async () => { await item("agent/a.txt", "Move to…"); await moveTo("agent/plots"); }, close: () => click(button("Cancel")) },
+    rename: { says: "This file or folder was changed while you were renaming it. Try again.", start: async () => { await select("agent/a.txt"); await key(row("agent/a.txt"), "F2"); await type(field(), "c.txt"); await key(field(), "Enter"); }, close: () => key(field(), "Escape") },
+    drop: { says: LOST, start: async () => { const t = transfer(); await drag(row("agent/a.txt"), "dragstart", t); await drag(row("agent/plots"), "drop", t); } },
+};
+
+test("a second confirm before the redraw sends each command once: delete, move, rename", async () => {
+    const press = () => new dom.window.MouseEvent("click", { bubbles: true, cancelable: true });
+    const enter = () => new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    for (const [name, ready, twice, want] of [
+        ["delete", async () => { await select("agent/a.txt"); await key(row("agent/a.txt"), "Delete"); }, () => [button("Delete"), press], "delete agent/a.txt"],
+        ["move", async () => { await item("agent/a.txt", "Move to…"); await until(() => $("#fdlg-mv-in")); await type($("#fdlg-mv-in"), "agent/plots"); }, () => [button("Move"), press], "rename agent/a.txt > agent/plots/a.txt"],
+        ["rename", async () => { await select("agent/a.txt"); await key(row("agent/a.txt"), "F2"); await type(field(), "c.txt"); }, () => [field(), enter], "rename agent/a.txt > agent/c.txt"],
+    ]) {
+        unmountAll();
+        await panel();
+        await ready();
+        const held = hold();
+        const [el, event] = twice();
+        el.dispatchEvent(event());
+        el.dispatchEvent(event());
+        await until(() => held.out.length);
+        held.release();
+        await until(() => held.done === held.out.length && !$(".chat-dialog") && !field());
+        assert.deepEqual(sent(), [want], name);
+    }
+});
+
+test("closed while its command is out and then refused: the panel says so and nothing reopens", async () => {
+    for (const name of ["delete", "move", "rename"]) {
+        const g = GESTURES[name];
+        unmountAll();
+        await panel();
+        refuseAll();
+        const held = hold();
+        await g.start();
+        await until(() => held.out.length);
+        await g.close();
+        assert.ok(!$(".chat-dialog") && !field(), `${name} closed`);
+        held.release();
+        await until(() => notes().length || $(".chat-dialog") || field());
+        assert.deepEqual(notes(), [g.says], name);
+        assert.ok(!$(".chat-dialog") && !field(), `${name} stays closed`);
+    }
+});
+
+test("another session's panel gets no note from commands the last one sent", async () => {
+    for (const [name, g] of Object.entries(GESTURES)) {
+        unmountAll();
+        await panel();
+        refuseAll();
+        const held = hold();
+        await g.start();
+        await until(() => held.out.length);
+        render(h(FilesPanel, { store, sessionKey: OTHER, narrow: false }), root);
+        await frame();
+        held.release();
+        await until(() => held.done === held.out.length);
+        await frame(); await flush();
+        assert.deepEqual(notes(), [], name);
+        assert.ok(!$(".chat-dialog") && !field(), name);
+    }
 });
 
 // --- a name is drawn as marked text ---
