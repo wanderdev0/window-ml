@@ -6,10 +6,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { wireCall, wireRun, SITE } from "./ml-wire-harness.mjs";
 import { builtinTools } from "../src/tools/tool-registry.ts";
 
+const { loadBackground, jsonResponse } = createRequire(import.meta.url)("./helpers");
 const T = { timeout: 60000 };
+const plain = (x) => JSON.parse(JSON.stringify(x ?? null));   // out of the vm's realm
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ORIGIN = new URL(SITE.url).origin;
 const EXT = { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" };
@@ -27,13 +30,15 @@ const isCall = (m) => m?.type === "RUN_TOOL_IN_PAGE" && !!m.payload?.name && !["
  * @param call the model's call
  * @param o `at(where, detail)`: whether the Stop lands at this await ("document": the read of the tab's document right
  *   before the send; "answer": the page's answer to the call; "command": a debugger command; "hide": a click's hide;
- *   "geometry": the page's answer to a look's question; "read": the document read before a cell's page table is asked for);
+ *   "geometry": the page's answer to one of the worker's questions; "read": the document read before a cell's page table is
+ *   asked for; "frame": any read of the tab's document, whose detail is the stack it is made from; "select": the page's
+ *   answer to an `answer` call's selector);
  *   `answer`: what the page answers the call with; `debug(method)`: what a debugger command answers; `table`: a page
- *   table the python_exec cell reads; `extra`: more options of the harness
+ *   table the python_exec cell reads; `during(bg)`: runs while the page holds its answer to the call; `extra`: more options of the harness
  */
 async function runCall(call, o = {}) {
     let hash, bg, hit = false, resumed = false;
-    const commands = [], sent = [], questions = [], tables = [];
+    const commands = [], sent = [], questions = [], tables = [], documents = [], selected = [];
     let reading = false;
     const pass = async (where, detail) => {
         if (hit || !o.at?.(where, detail)) return;
@@ -55,7 +60,7 @@ async function runCall(call, o = {}) {
             if (n !== 0) return;
             bg = b;
             const nav = b.context.chrome.webNavigation, getFrame = nav.getFrame;
-            nav.getFrame = (...a) => (/againIfHandedOver/.test(String(new Error().stack)) ? pass("document") : reading ? pass("read") : Promise.resolve()).then(() => getFrame.apply(nav, a));
+            nav.getFrame = (...a) => (/againIfHandedOver/.test(String(new Error().stack)) ? pass("document") : reading ? pass("read") : pass("frame", String(new Error().stack))).then(() => getFrame.apply(nav, a));
             const tabs = b.context.chrome.tabs, send = tabs.sendMessage;
             tabs.sendMessage = async (...a) => { if (a[1]?.type === "CLICK_HIDE" && a[1].hidden) await pass("hide"); return send.apply(tabs, a); };
         },
@@ -65,23 +70,26 @@ async function runCall(call, o = {}) {
             return o.debug?.(method);
         },
         pageAnswer: async (msg) => {
-            const { geometry, pageRead } = msg.payload ?? {};
+            const { geometry, pageRead, answerSelect } = msg.payload ?? {};
             if (geometry) { questions.push(geometry.op); await pass("geometry"); return { result: "", geometry: { seq: geometry.seq, reply: GEOMETRY[geometry.op] ?? null } }; }
+            if (answerSelect) { selected.push(answerSelect.selector); await pass("select"); return { result: "", answerSelection: { count: 1, preview: "h1", media: [{ image: "", kind: "element" }] } }; }
+            if (pageRead?.kind === "document") { documents.push(pageRead.kind); return { result: "", pageRead: { document: { url: SITE.url, html: "<h1>north</h1>" } } }; }
             if (pageRead) { tables.push(pageRead.src); return { result: "", pageRead: { table: TABLE } }; }
             if (!isCall(msg)) return { result: "" };
             sent.push(msg.payload.name);
+            await o.during?.(bg);
             await pass("answer");
             return o.answer ?? { result: "ran" };
         },
     });
     await sleep(300);
     try {
-        return { ...r, sent, commands, questions, tables, landed: hit && resumed, inputs: commands.filter(([m]) => INPUT.test(m)).map(([m]) => m), evals: commands.filter(([m, p]) => m === "Runtime.evaluate" && String(p?.expression).includes(SCRIPT)).length };
+        return { ...r, sent, commands, questions, tables, documents, selected, landed: hit && resumed, inputs: commands.filter(([m]) => INPUT.test(m)).map(([m]) => m), evals: commands.filter(([m, p]) => m === "Runtime.evaluate" && String(p?.expression).includes(SCRIPT)).length };
     } finally { await r.bg.context.__mlCancelAllRunsForTest(); }
 }
 
 /** An honest page's answers: a viewport with one field, and a table. */
-const GEOMETRY = { view: { w: 1024, h: 768, dpr: 1, sx: 0, sy: 0 }, target: { rect: { left: 10, top: 10, right: 210, bottom: 40, width: 200, height: 30 } }, legend: { controls: [], media: [], boundaries: [], text: [], moreControls: 0, moreMedia: 0 }, crossesText: false };
+const GEOMETRY = { mint: { token: "@pt:0000abcd" }, view: { w: 1024, h: 768, dpr: 1, sx: 0, sy: 0 }, target: { rect: { left: 10, top: 10, right: 210, bottom: 40, width: 200, height: 30 } }, legend: { controls: [], media: [], boundaries: [], text: [], moreControls: 0, moreMedia: 0 }, crossesText: false };
 const TABLE = { label: "t", data: { kind: "rows", columns: ["region"], rows: [["north"]] } };
 
 const EXEC = { name: "exec", args: { js: SCRIPT } };
@@ -204,7 +212,67 @@ test("Stop while the page answers, before a describe inside a sealed shadow root
     assert.equal(resolves(run), 0);
 });
 
+test("Stop while the extension's UI hides, before a click inside a sealed shadow root: no input is dispatched", T, async () => {
+    const o = { answer: { cdpShadowClick: { selector: SEALED, index: 0 } }, debug: sealedPage }, call = { name: "click", args: { selector: SEALED } };
+    assert.ok((await runCall(call, o)).inputs.includes("Input.dispatchMouseEvent"), "control: with no Stop it clicks");
+    const run = await runCall(call, { ...o, at: (w) => w === "hide" });
+    assert.ok(run.landed, "control: the Stop landed there");
+    assert.deepEqual(run.inputs, []);
+});
+test("Stop while the page answers, before a type inside a sealed shadow root: the selector is not resolved", T, async () => {
+    const o = { answer: { cdpType: { text: "hi", selector: SEALED, index: 0 } }, debug: sealedPage }, call = { name: "type", args: { selector: SEALED, text: "hi" } };
+    const whole = await runCall(call, o);
+    assert.ok(resolves(whole) > 0 && whole.inputs.includes("Input.dispatchKeyEvent"), "control: with no Stop it resolves and types");
+    const run = await runCall(call, { ...o, at: (w) => w === "answer" });
+    assert.ok(run.landed, "control: the Stop landed there");
+    assert.equal(resolves(run), 0);
+    assert.deepEqual(run.inputs, []);
+});
+
+// --- a page's own resolve inside a sealed root: a read that names no run ---
+
+test("a page's own resolve inside a sealed shadow root is answered the same with no run, while a run is live and after its Stop", T, async () => {
+    const ask = async (bg) => plain(await bg.send({ type: "CDP_SHADOW_RESOLVE", payload: { selector: SEALED } }, { tab: { ...SITE }, url: SITE.url, origin: ORIGIN, frameId: 0, documentId: "doc-7" }));
+    const got = {}, alone = loadBackground({ config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "m", apiFormat: "openai" }, siteGate: true, openTabs: [SITE], local: LISTS, onFetch: () => jsonResponse({}), onDebuggerCommand: async (m) => sealedPage(m) });
+    got.none = await ask(alone);
+    const live = await runCall({ name: "describeElement", args: SEL }, { debug: sealedPage, during: async (bg) => { got.live = await ask(bg); } });
+    assert.deepEqual(live.sent, ["describeElement"], "control: the run was live");
+    const stopped = await runCall({ name: "describeElement", args: SEL }, { debug: sealedPage, at: (w) => w === "answer" });
+    assert.ok(stopped.landed, "control: the run was stopped");
+    got.stopped = await ask(stopped.bg);
+    assert.deepEqual(got.none, { data: [{ line: "<button>", cx: 10, cy: 20 }] });
+    assert.deepEqual(got.live, got.none);
+    assert.deepEqual(got.stopped, got.none);
+});
+
 // --- what the worker asks the page for a call it runs itself ---
+
+/** The backend's word that the model reads images. */
+const SEES = { respond: (c) => (c.url.endsWith("/api/show") ? new Response(JSON.stringify({ capabilities: ["completion", "tools", "vision"], model_info: {} }), { status: 200, headers: { "content-type": "application/json" } }) : undefined) };
+/** Whether the tab's document is being read from inside this function of the worker. */
+const readIn = (fn) => (w, stack) => w === "frame" && stack.includes(fn);
+/** `[title, call, what the page does and where the Stop lands, the list of what the page was asked, how many of it may be asked]` */
+const ASKED = [
+    ["Stop between a verify's questions: the page is asked no more", { name: "click", args: { selector: "h1", verify: true } },
+        { answer: { result: "Clicked h1.", verifyRequest: { kind: "area", center: { x: 100, y: 25 } } }, extra: SEES, at: (w) => w === "geometry" }, "questions", 1],
+    ["Stop between an answer's selector and its send: the page is not asked for the element", { name: "answer", args: { selector: "h1" } },
+        { extra: { answer: true }, at: (w) => w === "frame" }, "selected", 0],
+    ["Stop while the page answers an answer's selector: no picture of the element is asked for", { name: "answer", args: { selector: "h1" } },
+        { extra: { answer: true }, at: (w) => w === "select" }, "questions", 0],
+    ["Stop between a python_exec's image and its first question: the page is not asked", { name: "python_exec", args: { code: "print(1)", image: "h1" } },
+        { extra: SEES, at: readIn("workerPythonImage") }, "questions", 0],
+    ["Stop between a python_exec's cast and its mint: the page mints no token", { name: "python_exec", args: { code: "return [10, 5]", cast: "pt" } },
+        { extra: { pyAnswer: () => ({ ok: true, value: [10, 5], stdout: "" }) }, at: readIn("workerMint") }, "questions", 0],
+    ["Stop between a fetch of the page the run is on and its send: the page is not asked for its document", { name: "fetch_url", args: { url: SITE.url, credentials: true, rendered: true } },
+        { at: (w) => w === "frame" }, "documents", 0],
+];
+for (const [title, call, { at, ...o }, list, asked] of ASKED) test(title, T, async () => {
+    const whole = await runCall(call, o);
+    assert.ok(whole[list].length > asked, `control: with no Stop the page is asked (${whole[list]}; ${whole.toolResults})`);
+    const run = await runCall(call, { ...o, at });
+    assert.ok(run.landed, "control: the Stop landed there");
+    assert.equal(run[list].length, asked, `${run[list]}`);
+});
 
 test("Stop between two of a look's questions: the page is asked no more", T, async () => {
     const respond = (c) => (c.url.endsWith("/api/show") ? new Response(JSON.stringify({ capabilities: ["completion", "tools", "vision"], model_info: {} }), { status: 200, headers: { "content-type": "application/json" } }) : undefined);

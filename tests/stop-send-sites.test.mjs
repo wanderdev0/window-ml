@@ -37,8 +37,8 @@ const SENDERS = ["delegateSend", "cdpClick", "cdpKeyType", "cdpEval", "cdpShadow
     "workerVerify", "workerAnswerMedia", "workerPythonImage", "workerMint", "workerPageTable", "workerPageDocument"];
 /** The sends that pass no check, by file and sender: how many, and why a Stop does not hold them back. */
 const UNHELD = {
-    "src/background.ts cdpClick": [1, "a page's own click or a trusted surface's, which no turn made"],
-    "src/background.ts cdpShadowResolve": [1, "the same, for a resolve"],
+    "src/background.ts cdpClick": [1, "no page can send it (it is never relayed: tests/redteam.test.js, a forged CDP click); only an extension page could"],
+    "src/background.ts cdpShadowResolve": [1, "a page's own read, which names no run and is not a run's to stop: it answers the same with no run, a live one and a stopped one (stopped-turn-routes.test.mjs)"],
     "src/sw/adopt-run.ts delegateSend": [1, "an adopt: the run is placed, no call is made"],
     "src/sw/move-run.ts delegateSend": [2, "a turn's finish on the page it leaves"],
     "src/sw/sw-run-host.ts delegateSend": [1, "a turn's finish"],
