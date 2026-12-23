@@ -74,6 +74,8 @@ function Status({ d, path, onMore }: { d: DirState; path: string; onMore: (p: st
 }
 
 type SortKey = "name" | "size" | "mtime" | "kind";
+/** The list view's order: a column and a direction. */
+export interface ListSort { key: SortKey; dir: 1 | -1 }
 const COLUMNS: readonly { key: SortKey; label: string }[] = [
     { key: "name", label: "Name" }, { key: "size", label: "Size" }, { key: "mtime", label: "Modified" }, { key: "kind", label: "Kind" },
 ];
@@ -102,8 +104,12 @@ export function sortItems<T extends { i: number; entry: FileListEntry }>(items: 
  * @group chat
  * @gallery list {"d": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "report.pdf", "kind": "file", "size": 482113, "mtimeMs": 1795100090000, "hidden": true, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100060000, "hidden": false, "readonly": false}], "loading": false}, "path": "agent"}
  */
-export function ListView({ d, path, readonly = false, onOpen, onMore, menuFor, target, onPreview, selected = NONE }: ViewProps) {
-    const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "name", dir: 1 });
+export function ListView({ d, path, readonly = false, onOpen, onMore, menuFor, target, onPreview, selected = NONE, onSort }: ViewProps & {
+    /** told the order on mount and on each change: the file overlay steps in it */
+    onSort?: (sort: ListSort) => void;
+}) {
+    const [sort, setSort] = useState<ListSort>({ key: "name", dir: 1 });
+    useEffect(() => { onSort?.(sort); }, [sort]);
     if (!d) return null;
     const items = sortItems(itemsOf(d, path, readonly), sort.key, sort.dir);
     const pick = (key: SortKey) => setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: 1 }));

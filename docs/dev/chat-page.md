@@ -1160,6 +1160,10 @@ A detached task's ask deck (`task-ask-deck.tsx`, `CardDeck` in `ui-kit.tsx`) mov
 
 Guarded by the `// --- a detached task's deck moves in and out smoothly ---` rows of `tests/e2e/chat-web.spec.mjs`: the fold is read by seeking its animation to eleven points, so it does not depend on the runner's frame rate.
 
+## Stepping through a folder in the file preview
+
+The overlay's previous and next walk the previewable files (`canPreview`, no second rule) of the folder that DRAWS the open file, in drawn order: listing order in the tree and the grid, the list's sort in the list. The panel supplies the list (`FilesTree.stepsFor` into `previewSteps`, paths and names only) on each settled listing, each file opened and each change of view or sort; `openFilePreview` and a closing or re-scoped panel drop it, so none is carried to another folder or session. Nothing is read ahead. The arrow listener is on CAPTURE: the row that opened the file keeps focus behind the overlay, and the panel's own arrow handling would otherwise take the key.
+
 ## Not yet
 
 - `CompositeHost.events` attaches to the host that owns a runtime when it subscribes, and does not move if a

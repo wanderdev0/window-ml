@@ -1238,7 +1238,18 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-preview-lines { margin: 0; white-space: pre; font-family: ui-monospace, monospace; }
 .chat-preview-rendered { overflow: auto; }
 .chat-preview-seg { background: var(--bg); }
-.chat-preview-seg .chat-seg-opt { display: inline-flex; align-items: center; padding: 6px 10px; }
+.chat-preview-seg .chat-seg-opt, .chat-preview-segroom .chat-seg-opt { display: inline-flex; align-items: center; padding: 6px 10px; }
+.chat-preview-segroom { visibility: hidden; }
+.chat-preview-steps { display: flex; align-items: center; gap: 2px; flex: none; }
+.chat-preview-steps .hbtn { color: var(--fg); min-width: 34px; min-height: 34px; }
+.chat-preview-steps .hbtn:disabled { color: var(--fg-dim); background: transparent; opacity: .4; cursor: default; }
+.chat-preview-pos { text-align: center; white-space: nowrap; font-size: .88em; font-variant-numeric: tabular-nums; color: var(--fg-dim); }
+/* A phone has no room for the name beside the steps: it takes its own row. */
+@media (max-width: 520px) {
+    .chat-overlay-bar:has(.chat-preview-steps) { flex-wrap: wrap; row-gap: 4px; }
+    .chat-overlay-bar:has(.chat-preview-steps) .chat-overlay-name { flex-basis: 100%; }
+    .chat-overlay-bar:has(.chat-preview-steps) .chat-overlay-ctl { margin-left: auto; }
+}
 .chat-preview-seg .chat-seg-opt.on { background: var(--panel-2); }
 
 /* ROOM. Everything above is about what is on the page; this is about how tightly it is packed. A transcript read

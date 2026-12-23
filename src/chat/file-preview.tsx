@@ -4,7 +4,7 @@ import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { CommandResult, FileListEntry, FilePreview, SessionKey } from "../session/session-host";
 import { formatBytes } from "../resource/resource-model";
-import { IconClose, IconRows } from "../sidebar/icons";
+import { IconBack, IconClose, IconForward, IconRows } from "../sidebar/icons";
 import { cursorTipOn } from "../sidebar/ui-kit";
 import { extOf, renderFile } from "../sidebar/transcript/file-renderers";
 import type { ChatStore } from "./chat-store";
@@ -19,16 +19,37 @@ export interface OpenPreview { key: SessionKey; path: string; name: string; gone
 /** The file the overlay shows, or null (closed). Never holds the file's text, and is never written to a store of any kind. */
 export const filePreviewOpen = signal<OpenPreview | null>(null);   // state: ui (which file the overlay is open for; the bytes are the component's own)
 
+/** One file the overlay can step to: its shown path and the name its row shows. */
+export interface PreviewStep { path: string; name: string }
+
+/** The previewable files of the open file's folder, in the order the panel draws them; the panel supplies it. */
+export const previewSteps = signal<{ key: SessionKey; items: readonly PreviewStep[] } | null>(null);   // state: ui (paths and names the overlay steps through; dropped on close, never file bytes)
+
+/** Where `path` sits in `items` and what is on either side, or null when there is nothing to step: not listed, or alone. */
+export function stepAround(items: readonly PreviewStep[], path: string): { at: number; total: number; prev?: PreviewStep; next?: PreviewStep } | null {
+    const at = items.findIndex((s) => s.path === path);
+    if (at < 0 || items.length < 2) return null;
+    return { at, total: items.length, prev: items[at - 1], next: items[at + 1] };
+}
+
+/** The steps the open overlay offers now: none when closed, when its file is gone, or when the list is another session's. */
+function openSteps(): ReturnType<typeof stepAround> {
+    const open = filePreviewOpen.value, steps = previewSteps.value;
+    return open && !open.gone && steps?.key === open.key ? stepAround(steps.items, open.path) : null;
+}
+
 /** The fixed sentence for a file the next listing no longer offers. */
 export const GONE_SENTENCE: Record<PreviewGone, string> = { gone: "This file is no longer listed.", hidden: "This file is hidden from the model now." };
 
 /** Open the overlay for a file: replaces any file already open. @param name the file's name as the row shows it */
 export function openFilePreview(key: SessionKey, path: string, name: string): void {
+    const held = previewSteps.value;   // a list without this file is another folder's or session's
+    if (held && (held.key !== key || !held.items.some((s) => s.path === path))) previewSteps.value = null;
     filePreviewOpen.value = { key, path, name };
 }
 
 /** Close the overlay; its answer is dropped with it. */
-export function closeFilePreview(): void { filePreviewOpen.value = null; }
+export function closeFilePreview(): void { filePreviewOpen.value = null; previewSteps.value = null; }
 
 /**
  * Whether the listing still lets the overlay show `path`: `entry` is what the current listing of its folder shows there.
@@ -59,6 +80,9 @@ const IconCode = () => (
     </svg>
 );
 
+/** Where Left and Right already mean something: the arrows are left alone there. */
+const OWN_ARROWS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="radiogroup"]';
+
 /** The text as numbered lines in monospace, the markup the panel's code blocks use; plain text only, never highlighted or parsed. */
 function NumberedLines({ text }: { text: string }) {
     const lines = text.split("\n");
@@ -80,15 +104,15 @@ function readBody(data: FilePreview, path: string, raw: boolean): { node: preact
 }
 
 /**
- * The file overlay: the open file's name at the left of the bar; a rendered/raw switch (when a renderer draws the file) and Close at
- * the right; and the body, which is one of loading, the runtime's refusal as plain text, the text (rendered or numbered lines), or
+ * The file overlay: the open file's name at the left of the bar; previous, position and next (when its folder holds more than one
+ * previewable file), then a rendered/raw switch (when a renderer draws the file) and Close at the right; and the body, which is one of loading, the runtime's refusal as plain text, the text (rendered or numbered lines), or
  * "Not a text file" with its size. A read that stopped at the runtime's bound says so in one line under the bar.
  *
  * What it read lives in this component's state alone: closing it, opening another file, or a listing that no longer offers the
  * file drops it, and an answer for a file no longer open is discarded. Nothing is written to storage, a cache or a log.
  *
  * @group chat
- * @gallery none needs a ChatStore over a host that answers files.preview; drawn by ChatApp when a file is open
+ * @gallery none needs a ChatStore over a host that answers files.preview; see the file-preview-demo entry
  */
 export function FilePreviewOverlay({ store }: { store: ChatStore }) {
     const open = filePreviewOpen.value;
@@ -108,7 +132,29 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
         });
         return () => { gen.current++; };
     }, [id, gone]);
+    // Two phases: a row of the panel behind keeps focus and takes arrows itself, so those are taken on the way down; every
+    // other key on the way up, after whatever handles it first.
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+            if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+            const around = openSteps();
+            if (!around || (e.target as Element | null)?.closest?.(OWN_ARROWS)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const to = e.key === "ArrowLeft" ? around.prev : around.next;
+            if (to) openFilePreview(filePreviewOpen.value!.key, to.path, to.name);
+        };
+        const behind = (e: Event) => !!(e.target as Element | null)?.closest?.(".fp");
+        const down = (e: KeyboardEvent) => { if (behind(e)) onKey(e); };
+        const up = (e: KeyboardEvent) => { if (!behind(e)) onKey(e); };
+        addEventListener("keydown", down, true);
+        addEventListener("keydown", up);
+        return () => { removeEventListener("keydown", down, true); removeEventListener("keydown", up); };
+    }, []);
+    const around = openSteps();
     if (!open) return null;
+    const stepTo = (to: PreviewStep | undefined) => { if (to) openFilePreview(open.key, to.path, to.name); };
     // an answer is drawn only for the file it was asked for: the render that opens another file must not show the last one's text
     const shown = open.gone ? null : body.s !== "loading" && body.id !== id ? ({ s: "loading" } as Body) : body;
     const data = shown?.s === "read" ? shown.data : null;
@@ -116,12 +162,22 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
     const cut = data?.stopped ? `Showing the first ${formatBytes(data.read)} of ${formatBytes(data.size)}` : null;
     return (
         <OverlayShell label={`File ${open.name}`} name={open.name} onClose={closeFilePreview} notice={cut}
+            steps={around ? (
+                <div class="chat-preview-steps">
+                    <button class="hbtn" aria-label="Previous file" disabled={!around.prev} {...cursorTipOn("Previous file (←)")} onClick={() => stepTo(around.prev)}><IconBack /></button>
+                    <span class="chat-preview-pos" style={{ minWidth: `${String(around.total).length * 2 + 4}ch` }}>{`${around.at + 1} of ${around.total}`}</span>
+                    <button class="hbtn" aria-label="Next file" disabled={!around.next} {...cursorTipOn("Next file (→)")} onClick={() => stepTo(around.next)}><IconForward /></button>
+                </div>
+            ) : null}
             controls={<>
                 {view?.rendered ? (
                     <div class="chat-seg chat-preview-seg" role="radiogroup" aria-label="View">
                         <button class={`chat-seg-opt${raw ? "" : " on"}`} role="radio" aria-checked={!raw} aria-label="Rendered view" {...cursorTipOn("Rendered view")} onClick={() => setRaw(false)}><IconRows /></button>
                         <button class={`chat-seg-opt${raw ? " on" : ""}`} role="radio" aria-checked={raw} aria-label="Raw text" {...cursorTipOn("Raw text")} onClick={() => setRaw(true)}><IconCode /></button>
                     </div>
+                ) : around ? (
+                    // the switch's room, held empty so previous and next do not move from one file to another
+                    <div class="chat-seg chat-preview-segroom" aria-hidden="true"><span class="chat-seg-opt"><IconRows /></span><span class="chat-seg-opt"><IconCode /></span></div>
                 ) : null}
                 <button class="hbtn" aria-label="Close" {...cursorTipOn("Close (Esc)")} onClick={closeFilePreview}><IconClose /></button>
             </>}>
