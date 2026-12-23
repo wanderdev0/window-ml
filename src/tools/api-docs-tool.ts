@@ -50,6 +50,11 @@ export function agentHiddenWhy(hasTool?: (name: string) => boolean): Map<string,
 /** What `agent_api_docs({ members: [name] })` answers for a tool of this run that is not an `ml` member: where its docs are. */
 export const toolNotMember = (name: string): string => `${name} is a tool, not an ml member: agent_api_docs({ tool: "${name}" })`;
 
+/** What `agent_api_docs` answers for `view`, which an exec has and the page's `ml` does not: how to call it, and where its language is. */
+export const VIEW_MEMBER_DOC = "ml.view.compile(template, \"@tool:<id>\", { name }) compiles a view in an exec; await it. The language: agent_api_docs({ tool: \"compile_view\" })";
+/** The spellings `ml.view` is asked for by. */
+const VIEW_MEMBER_NAMES = ["view", "view.compile", "ml.view", "ml.view.compile"];
+
 /**
  * The names in a `members` request that are tools this run has, trimmed as written: a model asks for a tool's docs as
  * a member (`members: ["compile_view"]`). None without `hasTool`, so a run whose toolset is unknown claims no tool.
@@ -417,6 +422,7 @@ export function apiDocsTool(define: typeof defineTool, src: DocsSource): MlTool 
             // A tool of this run asked for as a member is pointed at its own docs, not answered "Not found". A member of
             // that name still wins (`expand` reads a reason only for a miss), and a tool the run lacks stays a miss.
             for (const name of toolsAskedAsMembers(args.members, ctx?.hasTool)) if (!absent.has(name)) absent.set(name, toolNotMember(name));
+            if (ctx?.hasTool?.("compile_view")) for (const name of VIEW_MEMBER_NAMES) absent.set(name, VIEW_MEMBER_DOC);
             const pipe = typeof args.pipe === "string" ? args.pipe.trim() : "";
             // A piped call skips the burst memory both ways: the model sees only what the pipe lets through, so
             // nothing counts as shown, and the pipe reads the sections themselves, never their one-line stubs.

@@ -27,7 +27,7 @@ import { pageGlobalHint, type ExecReason, type Isolation } from "./exec-routing"
 import { ensureDebuggerAttached, touchDebugger, holdDebugger, hasDebuggerPermission, stillOn } from "./sw-cdp";
 import { siteDecision } from "./sw-site-access";
 import { ISOLATED_KIT_SOURCE } from "../isolated-kit.gen";
-import type { IsoAnswer } from "./iso-channel";
+import { ISO_REFUSED, type IsoAnswer } from "./iso-channel";
 import { coveredNow, PRIVACY_REFUSAL, privacyRefusal, tabCovered } from "./sw-privacy";
 import { execSourceUrl } from "./sw-exec-task";
 import { TURN_STOPPED } from "./sw-call-dispatch";
@@ -182,11 +182,30 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
     const __view = __B.members.includes("view") && __chanAsk ? Object.freeze({
         // The name is read off its own data field once, as a handle's token is, so a getter never runs; only text crosses, and
         // whole: a cut here would hide a registered value from the worker's scrub of the name as written.
+        // One object is compile_view's own arguments, { template, tokens, name } (\`token\` and \`data\` name the handle too), each
+        // read off its own data field in the same way.
         compile(template, data, opts) {
-            const d = opts !== null && typeof opts === "object" ? Object.getOwnPropertyDescriptor(opts, "name") : undefined;
-            const n = d && ("value" in d ? d.value : false);
+            const own = (o, k) => { const p = o !== null && typeof o === "object" ? Object.getOwnPropertyDescriptor(o, k) : undefined; return p && ("value" in p ? p.value : false); };
+            if (template !== null && typeof template === "object") {
+                const o = template;
+                const h = ["tokens", "token", "data"].map((k) => own(o, k)).find((v) => v !== undefined);
+                template = own(o, "template");
+                if (h !== undefined) data = h;
+                if (own(o, "name") !== undefined) opts = o;
+            }
+            // A list of exactly one handle string is that handle; any other list of strings is refused by name, and a list
+            // holding anything else is data, which crosses as null.
+            let many = false;
+            if (Array.isArray(data)) {
+                const len = own(data, "length"), first = own(data, "0");
+                many = len === 0 || (len > 1 && typeof first === "string");
+                data = len === 1 && typeof first === "string" ? first : null;
+            }
+            const n = own(opts, "name");
             const name = n === undefined || n === null ? [] : [typeof n === "string" ? n : typeof n === "number" ? String(n) : false];
-            return __chanAsk({ op: "view", call: "compile", args: [template, __handleOf(data), ...name] });
+            const r = typeof template !== "string" ? Promise.reject(new TypeError(${JSON.stringify(ISO_REFUSED.viewTemplate)})) : many ? Promise.reject(new TypeError(${JSON.stringify(ISO_REFUSED.viewOneHandle)})) : __chanAsk({ op: "view", call: "compile", args: [template, __handleOf(data), ...name] });
+            // A promise prints as {}, which reads as an empty view.
+            return Object.defineProperty(r, "toJSON", { value: () => ${JSON.stringify(ISO_REFUSED.viewAwait)} });
         },
     }) : undefined;
     const __t0 = {
@@ -250,6 +269,18 @@ export function returnLastExpression(code: string): string {
     const last = body.filter((st) => st.type !== "EmptyStatement").at(-1);
     if (!last || last.type !== "ExpressionStatement" || !last.expression || last.directive !== undefined) return code;
     return `${code.slice(0, last.start)}return (${code.slice(last.expression.start, last.expression.end)});${code.slice(last.end)}`;
+}
+
+/** What a script that writes a view's template as bare JSX is told beside the engine's syntax error. */
+export const VIEW_JSX_HINT = "JSX is not JavaScript here. ml.view.compile takes the template as a string, so put quotes or backticks around the whole ({ data }) => ... .";
+
+/** Whether a script failed to parse because of JSX outside quotes: the engine's error is a syntax error, and the source
+ *  stops parsing at a `<`. */
+export function unquotedJsx(code: string, error: string): boolean {
+    if (!/syntax ?error/i.test(error)) return false;
+    const src = expandPointers(code).code;
+    try { parse(src, { ecmaVersion: "latest", allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true }); return false; }
+    catch (e) { const at = (e as { pos?: number }).pos; return typeof at === "number" && src[at] === "<"; }
 }
 
 /** The two forms, as `cdpEval` tries them: a trailing expression (its value), then a statement body that returns its
@@ -503,7 +534,8 @@ export async function runIsolatedExec(o: {
     const note = `(Ran in an isolated world because ${WHY[o.reason]}: it shares the page's DOM (clicks and reads work), but the page's own scripts and globals are not visible there; ml has only ${isolatedMembers(b).map((m) => `ml.${m}`).join(", ")}, and ml.queryAll does not cross closed shadow roots. If the page behaved differently, read what you need in a read-only exec and act in the next.)`;
     // A page global's miss, where the call could have run in the page's world: the one line that says how.
     const hint = "error" in r ? pageGlobalHint({ where: "isolated", reason: o.reason }, r.error) : "";
-    if ("error" in r) return { result: `Error: ${r.error}${hint ? `\n${hint}` : ""}\n\n${note}`, renderIn, renderOut: { type: "exec-out", error: r.error } };
+    const jsx = "error" in r && b.view && unquotedJsx(o.js, r.error) ? `\n${VIEW_JSX_HINT}` : "";
+    if ("error" in r) return { result: `Error: ${r.error}${hint ? `\n${hint}` : ""}${jsx}\n\n${note}`, renderIn, renderOut: { type: "exec-out", error: r.error } };
     const { cap, clamped } = resolveOutputCap("exec", o.maxChars);
     const kept = r.logs.join("\n");
     const v = clipValue(r.value, cap, UI_OUT_CAP, o.cut);
