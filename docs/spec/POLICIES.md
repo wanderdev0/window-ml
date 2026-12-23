@@ -561,7 +561,7 @@ such ways kept beside the plain one, and 20,000 calls built for one rule. Whenev
 for a flag would have tried, and no admitted call with that flag was found, the rule is REFUSED as too large to describe.
 So is a rule with a way of satisfying it that does not contradict itself and gave no admitted call: every call built is
 judged by the rule itself, and one the rule does not admit is never the basis for a pass. A rule never passes on a search
-that was cut short.
+that was cut short. The search is not exhaustive: it tries the calls described here, not every call a rule could admit.
 
 The card leads with what the rule does and its DERIVED breadth, one line per dimension, always the same lines in the same
 order; then how many of the run's judged calls it matches (a count, never a call), what else it covers, the model's name
