@@ -267,7 +267,7 @@ test("the returned value's tree marks a key, a string, a preview, a nested key, 
         markedIn(preview, "the collapsed preview");
         assert.ok(preview.textContent.includes(badJson("nested")));
         const cut = [...root.querySelectorAll(".jt-val")].find((v) => v.textContent.includes("long"));
-        assert.ok(cut.textContent.endsWith("…"), "cut");
+        assert.match(cut.textContent, /…,$/, "cut, with the row's comma after it");
         markedIn(cut, "the cut string");
         clickAt(preview.closest(".jt-branch"));
         await settled();
