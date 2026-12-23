@@ -6792,6 +6792,124 @@ test("edits row: Cmd or Ctrl-click on a file name opens the files panel at the f
     expect(errors).toEqual([]);
 });
 
+// --- a file link in a model reply opens the files panel at that file (LINKS.md, "Slice 4a") ---
+// The reply is the model's own result on the pointers session; the files are the fake host's `/files/` tree.
+
+/** The model's reply on the pointers session, as a finished turn: `summary` is its Markdown. */
+async function emitFileReply(page, summary) {
+    await page.evaluate(([k, summary]) => {
+        const hash = k.split(":")[1];
+        globalThis.__chatFake.emit(k, { kind: "agent-result", id: `${hash}-filelinks`, ts: Date.now(), save: true, session: { hash, turn: 9 }, steps: 9, hitCap: false, summary });
+    }, [POINTERS, summary]);
+    return page.locator(".msg.asst").last();
+}
+/** A label long enough to wrap at every width this is run at. */
+const LONG_LABEL = "the fares table for every airline and every route of the whole quarter, with the fees and the taxes kept apart from the base price so that the totals can be checked by hand against the statements";
+const FILE_LINK_WIDTHS = [
+    { name: "390px phone", viewport: PHONE, touch: true },
+    { name: "460px phone", viewport: { width: 460, height: 844 }, touch: true },
+    { name: "desktop", viewport: DESKTOP, touch: false },
+];
+
+for (const { name, viewport, touch } of FILE_LINK_WIDTHS) {
+    const openPointers = () => open(viewport, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD, touch);
+    const press = (locator) => touch ? locator.tap() : locator.click();
+
+    test(`file link, ${name}: it is a button, and pressing it opens the files panel at the file, its row marked and its preview open`, async () => {
+        const { page, errors } = await openPointers();
+        await page.evaluate((k) => globalThis.__chatFake.setFiles(k, [{ name: "agent", children: [
+            { name: "other.csv", size: 10, mtimeMs: 1 },
+            { name: "report.csv", size: 24, mtimeMs: 1, preview: { text: "airline,price\nTP,112\n" } },
+        ] }]), POINTERS);
+        const reply = await emitFileReply(page, "Saved [the report](/files/agent/report.csv) for you.");
+        const link = reply.locator("button.md-link.md-file");
+        await expect(link).toHaveText("the report");
+        await expect(page.locator(".fp")).toHaveCount(0);
+        await press(link);
+        await expect(page.locator(".fp-row.fp-target .fp-name")).toHaveText("report.csv");
+        await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
+        const preview = page.getByRole("dialog", { name: "File report.csv" });
+        await expect(preview).toContainText("TP");
+        await expect(preview).toContainText("112");
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+
+    test(`file link, ${name}: a label too long for the line wraps from its start edge and widens nothing`, async () => {
+        const { page, errors } = await openPointers();
+        const reply = await emitFileReply(page, `Saved [out](/files/agent/out.json), and here is [${LONG_LABEL}](/files/agent/data.csv) too.`);
+        const link = reply.locator("button.md-file").nth(1);
+        await expect(link).toHaveText(LONG_LABEL);
+        const drawn = await link.evaluate((el) => {
+            // every box from the link up to the root that scrolls or spills sideways
+            const spills = [];
+            for (let n = el.parentElement; n; n = n.parentElement) if (n.clientWidth && n.scrollWidth > n.clientWidth) spills.push(`${n.tagName}.${n.className} ${n.scrollWidth}>${n.clientWidth}`);
+            const text = document.createRange();
+            text.selectNodeContents(el);
+            const rects = [...text.getClientRects()];   // one box per drawn line of the label
+            return { lefts: [...new Set(rects.map((r) => Math.round(r.left)))], lines: rects.length, right: Math.max(...rects.map((r) => r.right)), width: document.documentElement.clientWidth, spills };
+        });
+        expect(drawn.lines, "the label wraps: one box per line").toBeGreaterThan(1);
+        expect(drawn.lefts, "every line starts at the same edge: none is centred").toHaveLength(1);
+        expect(drawn.right).toBeLessThanOrEqual(drawn.width);
+        expect(drawn.spills).toEqual([]);
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+
+    test(`file link, ${name}: a folder that does not exist lists the nearest one and says the file is not there`, async () => {
+        const { page, errors } = await openPointers();
+        const reply = await emitFileReply(page, "Saved [the report](/files/agent/nope/deeper/missing.csv).");
+        await press(reply.locator("button.md-file"));
+        await expect(page.locator(".fp").getByText("No file named missing.csv is listed here.")).toBeVisible();
+        await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
+        await expect(page.locator(".fp-row", { hasText: "out.json" })).toBeVisible();
+        await expect(page.locator(".fp-row.fp-target")).toHaveCount(0);
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+}
+
+test("file link: hovering shows the decoded path in the panel's tooltip, Markdown and HTML in a name as literal text", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD);
+    const reply = await emitFileReply(page, "See [spaced](/files/agent/a%20b.txt) and [marked](/files/agent/**x**%20%3Cb%3Ex%3Cb%3E.txt).");
+    const links = reply.locator("button.md-file");
+    await expect(links).toHaveText(["spaced", "marked"]);
+    const tip = page.locator(".tt-layer");
+    // A hovered tip is dropped when the page scrolls, as a new reply's arrival does: move off and hover again until it holds.
+    const hoverShows = (link, path) => expect(async () => {
+        await page.mouse.move(0, 0);
+        await link.hover();
+        await expect(tip).toBeVisible({ timeout: 500 });
+        await expect(tip).toHaveText(path, { timeout: 500 });
+    }).toPass({ timeout: 10_000 });
+    await hoverShows(links.nth(0), "/files/agent/a b.txt");
+    await hoverShows(links.nth(1), "/files/agent/**x** <b>x<b>.txt");
+    await expect(tip.locator("*"), "set as text: no element is made of it").toHaveCount(0);
+    await expect(links.nth(1)).not.toHaveAttribute("title");
+    await page.close();
+    expect(errors).toEqual([]);
+});
+
+test("file link: Tab reaches the button and Enter opens the files panel at the file", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD);
+    const reply = await emitFileReply(page, "Saved [the output](/files/agent/out.json).");
+    const link = reply.locator("button.md-file");
+    await expect(link).toBeVisible();
+    // Tab from the top of the page until the link has the focus; the bound is well past what the page holds.
+    let reached = false;
+    for (let i = 0; i < 200 && !reached; i++) {
+        await page.keyboard.press("Tab");
+        reached = await link.evaluate((el) => el === document.activeElement);
+    }
+    expect(reached, "Tab reaches the file link").toBe(true);
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".fp-row.fp-target .fp-name")).toHaveText("out.json");
+    await expect(page.getByRole("dialog", { name: "File out.json" })).toBeVisible();
+    await page.close();
+    expect(errors).toEqual([]);
+});
+
 // --- a detached task's ask on the chat page draws the cell's code around the call ---
 
 test("a detached task's ask that carries a site draws the excerpt with the call marked, and the toggle shows and hides the whole cell", async () => {

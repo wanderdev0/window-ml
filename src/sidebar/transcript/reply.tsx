@@ -15,6 +15,7 @@ import type { Session, Turn, Status, AgentStep } from "../store";
 import { pretty, truncate, collapsedPreview, markdown } from "../format";
 import { linkTipFor } from "../links";
 import { finalAttr, linkClick, msgOpt, type MsgLinker } from "./msg-links";
+import { fileOpt } from "./file-links";
 import { annotatedConfig, turnProfile } from "../model";
 import { IconAgent, IconChevron, IconPlay } from "../icons";
 import { cursorTipOn, openCtxMenu, Dot, Stamp, TagBadge, CopyBtn, CopyModel, Code } from "../ui-kit";
@@ -247,7 +248,7 @@ export function ReplyBubble({ content, status, model, profile, ts, reasoning = n
                                 ? <AnswerBody text={content} run={tokenRun} cls="asst-answer" scope={tokenScope} atStep={atStep} msg={msg} />
                                 : streamed.current
                                     ? <StreamingMd content={content} live={!!streaming} msg={msg} />
-                                    : <div class="md" onClick={linkClick(msg)} dangerouslySetInnerHTML={{ __html: markdown(content, { math: true, addr: linkTipFor, msg: msgOpt(msg) }) }} />}
+                                    : <div class="md" onClick={linkClick(msg)} dangerouslySetInnerHTML={{ __html: markdown(content, { math: true, addr: linkTipFor, msg: msgOpt(msg), file: fileOpt(msg) }) }} />}
             </div>
             {/* Bottom-of-answer tool outputs — SAME ResultBlock the HUD card renders (parity). Only on the
                 run's latest answer (s.answer is single-valued) and only in the normal, expanded view. */}
