@@ -80,6 +80,14 @@ test("a page's step event loses viewCopy and viewCopyChars; the event itself is 
     for (const k of ["viewCopy", "viewCopyChars"]) assert.equal(k in withoutPageCuts({ step: 1, [k]: k === "viewCopy" ? BODY : 1 }), false, `${k} alone`);
 });
 
+test("a page's step event loses madeBy, alone or beside the rest, so it cannot claim the worker made its output", () => {
+    for (const ev of [{ step: 1, tool: "exec", madeBy: "worker" }, { step: 1, tool: "exec", madeBy: "worker", viewCopy: BODY }]) {
+        const kept = withoutPageCuts(ev);
+        assert.equal("madeBy" in kept, false);
+        assert.equal(kept.tool, "exec");
+    }
+});
+
 // --- the copy never raises a class: the class is the stored step's tool, whatever text the draw reads ---
 
 test("a step's view copy never changes the class its view draws with: exec and dereference stay COMPUTED, fetch_url VERBATIM, with or without one", async () => {

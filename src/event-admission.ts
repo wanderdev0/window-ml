@@ -52,14 +52,14 @@ export function withoutPageWhy<T>(ev: T): T {
  *  supply one could dress its own diff as the extension's (FILE_ATTACHMENTS.md, "A cell's edits as diffs"). Only the
  *  worker's run host records a compiled view, and a page that could supply one could have its own text drawn with the
  *  copied-value mark (PROVENANCE_TEMPLATES.md, "State"); for the same reason only the worker's loop writes the copy a view
- *  draws against (`viewCopy`, `viewCopyChars`). A copy when anything is removed; the event is untouched. */
+ *  draws against (`viewCopy`, `viewCopyChars`), and only its run host says which side made an output (`madeBy`). A copy when anything is removed; the event is untouched. */
 export function withoutPageCuts<T>(ev: T): T {
-    const e = ev as { redactions?: unknown; strippedInside?: unknown; edits?: unknown; views?: unknown; viewCopy?: unknown; viewCopyChars?: unknown; display?: unknown } | null;
+    const e = ev as { redactions?: unknown; strippedInside?: unknown; edits?: unknown; views?: unknown; viewCopy?: unknown; viewCopyChars?: unknown; madeBy?: unknown; display?: unknown } | null;
     if (!e || typeof e !== "object") return ev;
     const d = e.display as { cuts?: unknown } | null | undefined;
     const displayCut = !!d && typeof d === "object" && "cuts" in d;
-    if (!("redactions" in e) && !("strippedInside" in e) && !("edits" in e) && !("views" in e) && !("viewCopy" in e) && !("viewCopyChars" in e) && !displayCut) return ev;
-    const { redactions: _r, strippedInside: _s, edits: _e, views: _v, viewCopy: _vc, viewCopyChars: _vn, ...rest } = e;
+    if (!("redactions" in e) && !("strippedInside" in e) && !("edits" in e) && !("views" in e) && !("viewCopy" in e) && !("viewCopyChars" in e) && !("madeBy" in e) && !displayCut) return ev;
+    const { redactions: _r, strippedInside: _s, edits: _e, views: _v, viewCopy: _vc, viewCopyChars: _vn, madeBy: _mb, ...rest } = e;
     if (displayCut) { const { cuts: _c, ...dr } = d!; (rest as { display?: unknown }).display = dr; }
     return rest as T;
 }

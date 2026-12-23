@@ -73,6 +73,11 @@ export function unknownHandle(handle: string): string {
     return `unknown handle ${handle}`;
 }
 
+/** The error for the output of an exec that ran in the page's own world: whatever its text or render says, the page can
+ *  have written it (`TokenValue.pageWorld`). */
+export const viewPageWorld = (handle: string): string =>
+    `${handle} is the output of an exec that ran in the page's own world, where the page's scripts can change it, so a view does not bind it. Run that exec again with world: "isolated" and use its @tool:<id>.`;
+
 /**
  * The value a handle names, for the run that names it: parsed JSON or a table bound as `{ columns, rows }`, or the
  * error the answer carries. A stored JSON whole is read under the run's claim; a pointer that holds only its preview is
@@ -87,6 +92,7 @@ export async function resolveHandle(handle: string, held: HeldValues): Promise<{
     if (!m || !isTokenShape(m[1])) return { error: "a handle is one @tool:<id> string, as a step's result names it" };
     const p = held.pointer(m[1]);
     if (!p) return { error: unknownHandle(handle) };
+    if (p.pageWorld) return { error: viewPageWorld(handle) };
     // The run loop types a pointer "table" from the table it stores on it, so a table pointer always holds one.
     if (p.kind === "table" && p.table) {
         if (p.table.columns.length > VIEW_MAX_COLUMNS) return { error: `${handle} ${viewTooWide(p.table.columns.length)}` };
@@ -94,9 +100,10 @@ export async function resolveHandle(handle: string, held: HeldValues): Promise<{
         const f = await faked(handle, data, held);
         return "error" in f ? f : { value: f.value, totals: tableTotals(f.value, total) };
     }
-    if (p.kind !== "json") return { error: `${handle} holds ${p.kind === "image" ? "an image" : p.kind}, not JSON or a table; a view binds a JSON value or a table` };
+    if (p.kind !== "json" && p.returned === undefined) return { error: `${handle} holds ${p.kind === "image" ? "an image" : p.kind}, not JSON or a table; a view binds a JSON value or a table` };
     let text: string;
-    if (p.value) {
+    if (p.returned !== undefined) text = p.returned;
+    else if (p.value) {
         try { text = await held.readStored(p.value); }
         catch { return { error: unknownHandle(handle) }; }
     // Without the notes written to the model alone, as the embed draws it: compile and draw read one text.

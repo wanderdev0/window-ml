@@ -303,7 +303,8 @@ async function isoRun(scripts, { approved = true, us, cdp = false, onDebuggerCom
     const log = JSON.parse(JSON.stringify((await bg.context.__mlRunLog.all()).filter((r) => r.run === hash && r.subsystem === "routing" && /^exec-/.test(r.kind))));
     const injected = bg.userScriptCalls.filter(([k]) => k === "execute").map(([, inj]) => JSON.parse(JSON.stringify(inj)));
     const live = panel.messages.map((m) => m.__mlDebug).filter((e) => e?.kind === "agent-step" && typeof e.streamOutput === "string").map((e) => e.streamOutput);
-    return { bg, hash, toPage, results, log, injected, live, approvals };
+    const steps = [...new Map(panel.messages.map((m) => m.__mlDebug).filter((e) => e?.kind === "agent-step" && e.tool && !e.pending && e.result !== undefined).map((e) => [e.seq, e])).values()];
+    return { bg, hash, toPage, results, log, injected, live, approvals, steps };
 }
 
 const FIRST = "window.a = 1; return 1";
@@ -510,6 +511,13 @@ test("an exec naming ml.view asks the person, runs isolated, and compiles in the
     assert.deepEqual(log.map((r) => [r.kind, r.reason]), [["exec-isolated", "view"]]);
     assert.match(results[0], new RegExp(`unknown handle ${forged}`), results[0]);
     assert.match(results[0], /Ran in an isolated world because it compiles views through ml\.view/);
+});
+
+test("the step says which world the worker sent the exec to, whatever the answer says: the page's, or one of the run's own", T, async () => {
+    const { steps, log } = await isoRun([FIRST, "window.b = 1; return @tool:exec.toUpperCase()"], { us: true });
+    assert.deepEqual(log.map((r) => r.kind), ["exec-main", "exec-isolated"]);
+    assert.deepEqual(steps.map((e) => e.madeBy), ["page", "worker"]);
+    assert.doesNotMatch(steps[0].result, /page-writable/, "this page sent no head line, and the step is still the page's");
 });
 
 test("with no isolated world, an exec naming ml.view is refused and nothing runs, in no world", T, async () => {

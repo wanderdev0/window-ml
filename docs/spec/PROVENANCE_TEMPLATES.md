@@ -245,6 +245,24 @@ A pointer's kind is one of `text`, `json`, `table`, `image`, `code` (`TokenKind`
   unpiped JSON body whole in the value store at any size, only if it parses, and types its pointer `json` by that keep
   rather than by the model's copy, which opens with the tool's "Fetched" line (`POINTER_VALUES.md`, slice 9). A piped,
   `ask` or `schema` fetch, one the fetch clipped, one the store refuses, and a page-hosted run's fetch stay `text`.
+- A `python_exec` or `exec` output whose code returned a JSON object or array binds that value even where its pointer is
+  typed `text` because our own lines surround it (`TokenValue.returned`; [the copy an embed draws](#applying-a-compiled-view)).
+- **A view never binds the output of an exec that ran in the page's own world** (ruled by the coordinator, 2026-12-23):
+  the page's scripts can write both what such an exec returns and the render that reports it, so a copied-value mark on it
+  would vouch for text the page chose. The refusal reads which world the worker sent the script to, recorded by the run
+  host as `madeBy: "page"` (`TokenValue.pageWorld` on the pointer), at the compile and at the embed. It never reads the
+  result's text or its "page-writable" line, which the page can strip or forge. A page's own events lose the field
+  (`withoutPageCuts`). The error names `world: "isolated"`, which every run offered `compile_view` has; a page-built run
+  is offered neither. A step saved before the field has no mark and binds as it did.
+- A view that binds a read-only read of the page (an exec answered on the page's leg, run-log kind `readonly-page`) shows
+  what the page answered, as page data.
+- What the Out render's `value` is, for each source that counts (`madeBy: "worker"`): for an `exec` in an isolated world,
+  what the script returned from that world, which the page's scripts cannot reach; for an `exec` the worker's own
+  read-only interpreter answered, what it evaluated to; for a `python_exec` of a run the worker drives, what the cell
+  returned in the sandbox. The worker writes the render in all three. What such code read from the page is still the
+  page's text: the view shows that the extension copied the output, not that the page told the truth. A `python_exec` of
+  a run the page built runs on its page and is not marked. `ml.pythonExec` called from a page or the console is no step of
+  a run: it has no pointer, so there is no handle to bind.
 - Slice 3, the iteration slice, binds a `table` pointer. A table is held on the pointer as the one `TableLike`
   (`contract-fetch.ts`): `columns`, `shape` (the source's row and column counts), `dtypes`, and `rows` as arrays of
   cells. A view binds it as `data = { columns, rows }` with each row an object keyed by column name, so a cell reads
@@ -1013,7 +1031,12 @@ is a grammar change; the alternative forms are open ([Open](#open)).
   (`viewCopyChars`), and an embed of a view over it draws the output as itself with the line "this output is
   <n> characters, too large to draw here, so view `@view:<id>` is shown as plain output". Neither `compile_view` nor
   `ml.view.compile` compiles such a value (below), so only a record from before that refusal draws the line.
-  Otherwise the embed reads the fuller capture the step's
+  A `python_exec` or `exec` step whose code returned one whole JSON object or array binds and draws that value
+  (`returnedJson`, `src/view/view-returned.ts`), whatever our own lines around it say: the tables the cell read, its
+  printed output, why it asked. It is read from the Out render's `value`, up to `UI_OUT_CAP`, and never cut out of the
+  result's text, which the cell's prints can imitate; the result the model read must hold the value as far as the model
+  was shown it. So a cell that prints one JSON value and returns another binds the returned one. Only a step the
+  worker made has such a value (`AgentStep.madeBy`, below). Otherwise the embed reads the fuller capture the step's
   pointer keeps from its Out render (`capture`, else `stdout`, else an exec's returned `value`, kept up to `UI_OUT_CAP` and scrubbed as the
   cell's copy is; `fullerOutCopy`) where it is longer than the result, never the model's cut. An output longer than
   the model's 500 characters therefore compiles and draws, and compile and draw cannot read different copies. Both

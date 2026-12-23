@@ -4,7 +4,7 @@
 import { withoutModelNotes } from "./model-notes";
 import { ViewDrawn, ViewFallback } from "./view-drawn";
 import { codeOf } from "./summaries";
-import { drawViewEmbed, findViewRecord, stepOrigin, viewNotInSession, viewPastCap, viewTooLargeToDraw, type EmbedDraw } from "../../view/view-embed";
+import { drawViewEmbed, findViewRecord, stepOrigin, viewNotInSession, viewPastCap, viewTooLargeToDraw, viewOfPageWorld, type EmbedDraw } from "../../view/view-embed";
 import { tableOfRender } from "../../table/table-data";
 import type { TableSource } from "../../view/view-table";
 import { VIEW_EMBEDS_PER_ANSWER } from "../../view/view-node";
@@ -14,6 +14,7 @@ import { useRef, useState } from "preact/hooks";
 import type { ReusedGrant } from "../../contract/contract-agent";
 import type { RenderDescriptor, ToolFeedback } from "../../contract/contract-render";
 import { fullerOutCopy } from "../../contract/contract-render";
+import { returnedJson } from "../../view/view-returned";
 import { splitAnswer, hasTokens, resolveTokenStep, answerWithoutShown } from "../../pointers/answer-tokens";
 import type { AnswerSegment } from "../../pointers/answer-tokens";
 import type { Session, AgentStep } from "../store";
@@ -229,6 +230,7 @@ function TokenRef({ seg, run, scope, standalone, viewAt }: { seg: Extract<Answer
         const rec = (viewAt ?? 0) < VIEW_EMBEDS_PER_ANSWER ? findViewRecord(run.steps ?? [], hash, seg.view) : null;
         const out: EmbedDraw = (viewAt ?? 0) >= VIEW_EMBEDS_PER_ANSWER ? { why: viewPastCap(seg.view) }
             : !rec ? { why: viewNotInSession(seg.view) }
+            : step.madeBy === "page" ? { why: viewOfPageWorld(seg.view) }
             : typeof step.viewCopyChars === "number" && typeof step.viewCopy !== "string" ? { why: viewTooLargeToDraw(seg.view, step.viewCopyChars) }
             : drawViewEmbed(rec, seg.view, saved, stepOrigin(step));
         if ("drawn" in out) return <TokBlock node={<ViewDrawn drawn={out.drawn} frame={`view of @tool:${seg.id} · ${name}`} source={{ code: codeOf(step)?.text, jump: (seq) => scrollToStepSeq(seq, run.hash) }} />} label={label} tip={provenance} name={name} onJump={jump} />;
@@ -247,7 +249,7 @@ function TokenRef({ seg, run, scope, standalone, viewAt }: { seg: Extract<Answer
 /**
  * The text a `| view:` embed checks and draws a view against: the step's view copy where the worker wrote one
  * (`AgentStep.viewCopy`: a fetched JSON body without its "Fetched" line, a piped dereference's reduction without its
- * header), which is the text the view's pointer holds; else the fuller Out copy the step's pointer holds
+ * header), which is the text the view's pointer holds; else the JSON the step's code returned ({@link returnedJson}); else the fuller Out copy the step's pointer holds
  * ({@link fullerOutCopy}, kept up to UI_OUT_CAP and scrubbed as the cell's is) where it is longer than the result, else
  * the result, either without the notes written to the model alone ({@link withoutModelNotes}): the same text the view
  * was compiled over. A step saved before the view copy existed has none, and draws as it did then.
@@ -257,6 +259,8 @@ function TokenRef({ seg, run, scope, standalone, viewAt }: { seg: Extract<Answer
 export function viewSavedCopy(step: AgentStep): string {
     if (typeof step.viewCopy === "string") return step.viewCopy;
     const d = step.renderOut;
+    const returned = returnedJson(d, step.result ?? "", step.madeBy);
+    if (returned !== undefined) return returned;
     const full = fullerOutCopy(d);
     return withoutModelNotes(full !== undefined && full.length > (step.result ?? "").length ? full : (step.result ?? ""));
 }

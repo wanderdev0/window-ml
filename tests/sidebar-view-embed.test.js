@@ -195,6 +195,22 @@ test("GONE VALUE: a step with no Out copy draws its result; past the cut that is
     assert.ok(answerEl(ok).querySelector(".view-drawn"));
 });
 
+test("a cell's returned JSON draws from behind our own lines and its prints; a page-world exec's output draws as itself", async () => {
+    const { PAGE_WORLD_HEAD } = await import("../src/agent/output-clip.ts");
+    const { viewOfPageWorld } = await import("../src/view/view-embed.ts");
+    const value = JSON.stringify(VALUE), printed = JSON.stringify({ hotels: [{ name: "Printed", price: 1, url: "https://example.com/p" }] });
+    const r = await record(2);
+    const draw = async (out) => answerEl(await stepRun(`![h](@tool:${OUT} | view:${r.view.slice(6)})`, out, [r]));
+    const cell = await draw({ tool: "python_exec", result: `[ml.table read] "current" (2×3).\n\nstdout:\n${printed}\n\n${value}`, renderOut: { type: "python-out", stdout: printed, value }, madeBy: "worker" });
+    assert.deepEqual(valuesDrawn(cell), ["Ambra", "89", "Borgo", "120"]);
+    assert.ok(!cell.querySelector(".view-fallback"));
+    for (const result of [`${PAGE_WORLD_HEAD}\n${value}`, value]) {
+        const page = await draw({ tool: "exec", result, renderOut: { type: "exec-out", value }, madeBy: "page" });
+        assert.ok(!page.querySelector(".view-drawn"), result.slice(0, 20));
+        assert.ok(page.querySelector(".view-fallback").textContent.includes(viewOfPageWorld(r.view.slice(6))));
+    }
+});
+
 // --- a fetched JSON body: the view draws against the body the worker wrote on the step, not the "Fetched" result ---
 
 /** The real fetch_url tool over a stubbed ml.fetch answering `value` as JSON, with a keep that returns a key: its ToolResult. */

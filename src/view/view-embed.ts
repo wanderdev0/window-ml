@@ -68,6 +68,9 @@ export const viewNotInSession = (id: string): string => `view @view:${id} is not
  *  draw against (`AgentStep.viewCopyChars`). */
 export const viewTooLargeToDraw = (id: string, chars: number): string =>
     `this output is ${chars.toLocaleString("en-US")} characters, too large to draw here, so view @view:${id} is shown as plain output`;
+/** The fallback line for a view over an exec that ran in the page's own world (`AgentStep.madeBy`). */
+export const viewOfPageWorld = (id: string): string =>
+    `this output came from the page's own world, where the page can change it, so view @view:${id} is shown as plain output`;
 /** The fallback line for an answer past `VIEW_EMBEDS_PER_ANSWER`. */
 export const viewPastCap = (id: string): string =>
     `this answer embeds more than ${VIEW_EMBEDS_PER_ANSWER} views, so view @view:${id} is shown as plain output`;

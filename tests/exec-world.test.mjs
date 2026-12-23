@@ -209,7 +209,7 @@ async function worldRun(calls, { us = true, approved = true, config = {}, autoRO
             const c = calls[n++];
             return c === undefined
                 ? jsonResponse({ choices: [{ message: { content: "done" } }] })
-                : jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${n}`, type: "function", function: { name: "exec", arguments: JSON.stringify(c) } }] } }] });
+                : jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${n}`, type: "function", function: { name: c.tool ?? "exec", arguments: JSON.stringify(c.args ?? c) } }] } }] });
         },
         onTabMessage: async (_t, msg) => {
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
@@ -364,6 +364,18 @@ test("world is offered to a run the worker drives and not to one a page started"
     const out = withExecWorld(tools);
     assert.ok(out[0].parameters.properties.world && !tools[0].parameters.properties.world, "a copy, the input untouched");
     assert.equal(out[1], tools[1]);
+});
+
+test("a view over a page's-world exec names world: \"isolated\" to a run offered it; a page-built run, offered neither world nor compile_view, never reads that sentence", T, async () => {
+    const calls = [{ js: PLAIN }, { tool: "compile_view", args: { template: "({ data }) => <Text>{data.a}</Text>", tokens: ["@tool:exec"] } }];
+    const names = (r) => r.tools.map((t) => t.function.name);
+    const worker = await worldRun(calls);
+    assert.ok(names(worker).includes("compile_view"));
+    assert.match(worker.results[1], /ran in the page's own world, .* Run that exec again with world: "isolated" and use its @tool:<id>\.$/, worker.results[1]);
+    const page = await worldRun(calls, { builtBy: "page" });
+    assert.ok(!names(page).includes("compile_view"));
+    assert.equal(page.results.length, 2, "positive control: the page-built run's model called it too");
+    assert.doesNotMatch(page.results[1], /page's own world|world: "isolated"/, page.results[1]);
 });
 
 test("world: null is world omitted", T, async () => {

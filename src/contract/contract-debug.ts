@@ -380,6 +380,11 @@ export interface DebugAgentStep extends DebugBase {
     viewCopy?: string;
     /** A fetched JSON whole's length past the panel's copy (`UI_OUT_CAP`), so a view over it is too large to draw. */
     viewCopyChars?: number;
+    /** Which side made this step's output, for a view over it: `"worker"`, an exec or a Python cell whose value the worker
+     *  took from a world the page cannot write to; `"page"`, an exec that ran in the page's own world, which no view binds
+     *  (docs/spec/PROVENANCE_TEMPLATES.md, "Which values a view binds"). Absent for every other step. Written by the worker's
+     *  run host from the path the call took, never read off an answer, and removed from a page's events. */
+    madeBy?: "worker" | "page";
     /** LIVE partial output streamed by the tool as it runs (`ctx.stream` — console.log / print), for the
      *  in-flight Jupyter-style Out. A delta emit carries ONLY `{ step, seq, streamOutput }` (no `tool`) so the
      *  reducer patches it additively onto the pending row; the DONE (with `result`) supersedes it. */

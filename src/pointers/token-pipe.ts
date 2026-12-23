@@ -43,6 +43,10 @@ export interface TokenValue {
      *  the point of the pointer: the clipped copy is what the model already has, so dereferencing it would be
      *  useless. Reads prefer this, and say how much more it holds. */
     full?: string;
+    /** The JSON the step's code returned, where `out` wraps it in our own lines (`returnedJson`): what a view binds. */
+    returned?: string;
+    /** The step was an exec in the page's own world, which can write what it returns: no view binds it. */
+    pageWorld?: boolean;
     /** The call/arguments — what `@tool:<id>:in` reads. */
     in?: string;
     /** The structural value when there is one, so the pipe needn't reparse a rendered grid. */
