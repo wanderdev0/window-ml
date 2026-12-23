@@ -206,12 +206,13 @@ export class FilesTree {
      * An open folder's listing, paged until it shows `name`, has no page left, or a page fails (its `error`).
      * @param path the open folder, as a shown path
      * @param name the shown name looked for
+     * @param live whether the listing is still wanted: once it is not, no further page is asked for
      * @returns the settled listing, or undefined when the folder is not open
      */
-    async find(path: string, name: string): Promise<DirState | undefined> {
+    async find(path: string, name: string, live: () => boolean = () => true): Promise<DirState | undefined> {
         for (;;) {
             const d = await this.settled(path);
-            if (!d || d.error || !d.next || d.entries.some((e) => e.name === name)) return d;
+            if (!live() || !d || d.error || !d.next || d.entries.some((e) => e.name === name)) return d;
             this.more(path);
         }
     }
@@ -221,15 +222,17 @@ export class FilesTree {
      * it expanded and a view can list it. It only lists: a path that is not a folder of the session's files (see
      * `parsePath`), one that does not exist, a file, or a name two entries share, answers with the sentence for why not
      * and asks for nothing outside the session's files.
+     * Once `live` says the request is no longer wanted, no further folder is opened and no further page read.
      */
-    async reveal(path: string): Promise<{ ok: true } | { ok: false; message: string }> {
+    async reveal(path: string, live: () => boolean = () => true): Promise<{ ok: true } | { ok: false; message: string }> {
         const p = parsePath(path);
         const fail = (message: string) => ({ ok: false as const, message });
         if (p == null) return fail(noSuchFolder(path));
         this.open("");
         let cur = "";
         for (const seg of p === "" ? [] : p.split("/")) {
-            const d = await this.find(cur, seg);
+            const d = await this.find(cur, seg, live);
+            if (!live()) return fail("");   // nobody reads it: the caller asks `live` first
             if (!d) return fail(noSuchFolder(p));
             if (d.error) return fail(d.error);
             const hits = d.entries.filter((e) => e.name === seg);
@@ -502,7 +505,7 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
     };
     /** Go to a folder: open the way to it, make it the view's folder, and in the tree scroll it into view. */
     const go = async (path: string, live?: () => boolean): Promise<string | null> => {
-        const r = await tree.reveal(path);
+        const r = await tree.reveal(path, live);
         if (live && !live()) return null;   // a later "go to" is being answered: this one moves nothing
         if (!r.ok) return r.message;
         const p = parsePath(path) ?? "";
@@ -535,11 +538,13 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
             setTarget(undefined);
             setNote(null);
             const parent = parentOf(path), name = path.slice(parent.length + (parent ? 1 : 0));
+            // a folder on the way that failed to list is asked for again, so a second click is a second try
+            tree.relist([...tree.dirs.value].filter(([p, d]) => d.error && (p === "" || p === parent || parent.startsWith(`${p}/`))).map(([p]) => p));
             const { at, msg } = await goToNearest(go, parent, live);
             if (!live()) return;
             if (msg) { setNote(msg); return; }
             if (at !== parent) { setNote(GO_TO_SENTENCE.missing(name)); return; }
-            const d = await tree.find(parent, name);   // the file may be past the folder's first page
+            const d = await tree.find(parent, name, live);   // the file may be past the folder's first page
             if (!live()) return;
             const same = (d?.entries ?? []).filter((e) => e.name === name);
             if (same.length === 1) {

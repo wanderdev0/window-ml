@@ -365,10 +365,11 @@ for nothing: whether the file exists is not looked up, and the link looks the sa
 different file. With a pointer the tip shows the real path first; on touch the real name is seen only after the tap, on
 the marked row and in the preview.
 
-**What a click does.** What a click on that file's own row does in the files panel, and never more: on the chat page the
-panel opens at the file, and in the DevTools panel and the sidebar the chat page opens at it ("Opening the chat page at
-a file", above, a tab privacy mode covers included). It opens or selects. It never downloads, renames, moves or deletes,
-and never opens a menu with one of those chosen. It opens the file as it is now, not as it was when the message was
+**What a click does.** What opening that file's own row does in the files panel (a double click, or a tap on touch), and
+never more: on the chat page the panel opens at the file, and in the DevTools panel and the sidebar the chat page opens
+at it ("Opening the chat page at a file", above, a tab privacy mode covers included). It marks the row and never selects
+it, since the panel's actions act on the selection. It never downloads, renames, moves or deletes, and never opens a menu
+with one of those chosen. It opens the file as it is now, not as it was when the message was
 written. Nothing about the click, or about whether the file is there or hidden, reaches a page, the run or a model.
 
 - **Hidden from the model**: the row is marked with its hidden mark, and there is no preview.

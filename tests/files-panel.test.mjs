@@ -960,6 +960,46 @@ test("a late answer to an earlier request moves, marks and says nothing over the
     }
 });
 
+test("a request replaced by a later one opens no further folder and reads no further page", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    const names = ["a", "b", "c", "d", "e", "f", "g", "h"].map((n) => file(`${n}.txt`));
+    for (const [first, held, never] of [
+        ["agent/one/two/three/x.txt", (p) => p === "agent/one", (p) => p.startsWith("agent/one/")],
+        ["agent/many/h.txt", (p, cursor) => p === "agent/many" && cursor, (p) => p === "agent/many"],
+    ]) {
+        await setup([dir("agent", [dir("one", [dir("two", [dir("three", [file("x.txt")])])]), dir("many", names)]), dir("attached", [file("top.txt")])], 2);
+        const calls = []; let release, reached; const gate = new Promise((r) => { release = r; }), at = new Promise((r) => { reached = r; });
+        const list = store.listFiles.bind(store);
+        store.listFiles = async (k, p, cursor, m) => { calls.push(p); if (held(p, cursor)) { reached(); await gate; } return list(k, p, cursor, m); };
+        await mountPanel();
+        requestFileGoTo("aaaa0001", first);
+        await at;
+        requestFileGoTo("aaaa0001", "attached/top.txt");
+        await until(() => marked().length > 0);
+        const before = calls.length;
+        release();
+        await flush(20); await frame();
+        assert.deepEqual(calls.slice(before).filter((p) => never(p)), [], first);
+        assert.equal(calls.length, before, `${first}: nothing at all is listed for it`);
+        assert.equal(marked()[0]?.querySelector(".fp-name").textContent, "top.txt", first);
+    }
+});
+
+test("a second request for a file whose folder failed to list asks for the folder again", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    await setup([dir("agent", [file("a.txt")])]);
+    const list = store.listFiles.bind(store); let broken = true;
+    store.listFiles = (k, p, cursor, m) => p === "agent" && broken ? Promise.resolve({ ok: false, error: { code: "internal", message: "not now" } }) : list(k, p, cursor, m);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/a.txt");
+    await until(() => sayings());
+    assert.match(sayings(), /not now/);
+    broken = false;
+    requestFileGoTo("aaaa0001", "agent/a.txt");
+    await until(() => marked().length > 0);
+    assert.equal(sayings(), undefined);
+});
+
 test("a folder that cannot be opened shows go's own message and marks nothing", async () => {
     const { requestFileGoTo } = await goToSignal();
     await setup(GOTO_TREE);

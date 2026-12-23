@@ -1,7 +1,7 @@
 // file-links.ts — which file of its own session a `[label](/files/…)` in the model's own reply names, and the click that opens the files panel at it (docs/spec/LINKS.md, slice 4a).
 //
 // The model wrote both the label and the target. A target names a file of the message's own session or it is not the
-// form; drawing asks nothing about the file; and a click only opens the files panel at it, as a click on its row does.
+// form; drawing asks nothing about the file; and a click only opens the files panel at it, as opening its row does.
 
 import type { MsgLinker } from "./msg-links";
 import { services } from "../services";
