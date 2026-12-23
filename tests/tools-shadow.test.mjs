@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert";
 import { JSDOM } from "jsdom";
 import { makeDomTools, sealedDescribe } from "../src/tools/tools.ts";
-import { verifyInWorker } from "../src/tools/builtin-tools.ts";
+import { setCdpEnabled, verifyInWorker } from "../src/tools/builtin-tools.ts";
 import { iframeStats } from "../src/dom/dom.ts";
 import { pageContext } from "../src/util.ts";
 
@@ -36,12 +36,17 @@ test("describeElement: a `>>>` into a sealed root, in a run the worker drives, a
     assert.deepEqual(describeTool().run({ selector: "sealed-box >>> .inner" }, workerCtx()), { content: "", cdpShadowResolve: { selector: "sealed-box >>> .inner" } });
 });
 
-test("describeElement: any other caller is told the root cannot be entered, and locate is named only when the run offers it", () => {
+test("describeElement: any other caller is told the root cannot be entered, and locate is named only when the run offers it and a point can be acted on", () => {
     sealedBox();
     const say = (ctx) => describeTool().run({ selector: "sealed-box >>> .inner" }, ctx);
     assert.equal(say(undefined), REFUSED);
     assert.equal(say({ hasTool: (n) => n !== "locate" }), REFUSED);
-    assert.equal(say({ hasTool: () => true }), `${REFUSED} Find it with locate, then act on the @pt it returns.`);
+    assert.equal(say({ hasTool: () => true }), REFUSED, "a run the page hosts, or the debugger setting off: no point reaches in");
+    setCdpEnabled(true);
+    try {
+        assert.equal(say({ hasTool: (n) => n !== "locate" }), REFUSED);
+        assert.equal(say({ hasTool: () => true }), `${REFUSED} Find it with locate, then act on the @pt it returns.`);
+    } finally { setCdpEnabled(false); }
 });
 
 test("sealedDescribe: what the worker resolved is listed with indices and how to act on one, or the setting is named", () => {

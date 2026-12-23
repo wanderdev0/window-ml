@@ -5,6 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { JSDOM } from "jsdom";
+import { buildClickTool, buildTypeTool, verifyInWorker } from "../src/tools/builtin-tools.ts";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
@@ -19,7 +21,7 @@ const LINE = "button «Inner-4471»";
 /** CDP over two sealed hosts, `x-host` (two buttons) and `other-host` (an input). Records selectors asked, clicks, keys. */
 function sealed() {
     const seen = { asked: [], clicks: [], keys: [] };
-    const HOSTS = { "x-host": 2, "other-host": 12 }, INNER = { "3 button": [4, 5], "13 input": [14] };
+    const HOSTS = { "x-host": 2, "other-host": 12 }, INNER = { "3 button": [4, 5], "3 button[title=\"it's\"]": [4], "13 input": [14] };
     const BOX = { o4: { line: LINE, cx: 50, cy: 60, w: 40, h: 20 }, o5: { line: "button «Second»", cx: 150, cy: 160, w: 40, h: 20 }, o14: { line: "input «Other»", cx: 250, cy: 260, w: 40, h: 20 } };
     const cmd = (method, params) => {
         if (method === "Input.dispatchMouseEvent") { seen.clicks.push([params.x, params.y]); return {}; }
@@ -40,12 +42,13 @@ function sealed() {
 }
 
 /** One run whose driver calls `call` once and then answers; `reply` is the page's envelope for that call. `by` says who
- *  built it: the person (the worker's own start) or the page (its START_RUN). The call is approved when it asks. */
-async function run(by, call, reply) {
+ *  built it: the person (the worker's own start) or the page (its START_RUN). The call is approved when it asks. `cdp` is the
+ *  debugger setting, `locate` whether a page-built run offers that tool. */
+async function run(by, call, reply, { cdp = true, locate = false } = {}) {
     const { seen, cmd } = sealed();
     let turns = 0, last = null, sent = 0, answer = null;
     const bg = loadBackground({
-        config, openTabs: [SITE], ...(by === "person" ? { siteGate: true } : {}), onDebuggerCommand: cmd,
+        config: { ...config, cdp }, openTabs: [SITE], ...(by === "person" ? { siteGate: true } : {}), onDebuggerCommand: cmd,
         onFetch: (c) => {
             if (!c.url.includes("/chat/completions")) return jsonResponse({});
             last = c.body.messages;
@@ -66,7 +69,7 @@ async function run(by, call, reply) {
     if (by === "person") await bg.context.__mlStartUserRunForTest(SITE.id, { task: "use the form", surface: "hud" });
     else answer = await bg.send({ type: "START_RUN", payload: {
         runId: "pg", task: "use the form", systemPrompt: "S", model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
-        tools: [{ name: call.name, requiresApproval: call.name !== "describeElement", description: "", parameters: { type: "object", properties: { selector: { type: "string" }, index: { type: "number" }, text: { type: "string" } } }, capabilities: [] }],
+        tools: [{ name: call.name, requiresApproval: call.name !== "describeElement", description: "", parameters: { type: "object", properties: { selector: { type: "string" }, index: { type: "number" }, text: { type: "string" } } }, capabilities: [] }, ...(locate ? [{ name: "locate", requiresApproval: false, description: "", parameters: { type: "object", properties: {} }, capabilities: [] }] : [])],
     } }, { tab: { id: SITE.id, url: SITE.url } });
     for (let i = 0; i < 3000 && turns < 2; i++) await tick();
     assert.equal(turns, 2, "control: the run took both its turns");
@@ -112,6 +115,29 @@ for (const [name, call, reply] of [
     assert.match(r.result, /sealed \(closed or declarative\) shadow root that this run's tools cannot enter/);
 });
 
+for (const selector of [[SEL], { a: 1 }, 1, true]) test(`a run a page built: a type the page answers with the selector ${JSON.stringify(selector)} resolves nothing`, T, async () => {
+    const r = await run("page", type(), { result: "sealed", cdpType: { selector, index: 0, text: "hi" } });
+    assert.deepEqual({ asked: r.asked, clicks: r.clicks, keys: r.keys.length }, { asked: [], clicks: [], keys: 0 });
+});
+
+// The refusal points at locate only where acting on the point it returns works: the run offers it and the debugger is on.
+for (const [name, call, reply] of [
+    ["describeElement", { name: "describeElement", args: { selector: SEL } }, { result: "", cdpShadowResolve: { selector: SEL } }],
+    ["click", click(), { result: "sealed", cdpShadowClick: { selector: SEL, index: 0 } }],
+    ["type", type(), { result: "sealed", cdpType: { selector: SEL, index: 0, text: "hi" } }],
+]) test(`a run a page built: ${name}'s refusal names locate only when the run offers it and the debugger setting is on`, T, async () => {
+    const LOCATE = /Find it with locate, then act on the @pt it returns\./;
+    assert.match((await run("page", call, reply, { locate: true })).result, LOCATE);
+    assert.doesNotMatch((await run("page", call, reply)).result, LOCATE);
+    assert.doesNotMatch((await run("page", call, reply, { locate: true, cdp: false })).result, LOCATE);
+});
+
+test("a run a page built, with the debugger setting off: a click and a type at a point act on nothing", T, async () => {
+    const c = await run("page", click({ selector: "@pt:1" }), { result: "", cdpClick: { x: 7, y: 8 } }, { cdp: false });
+    const t = await run("page", type({ selector: "@pt:1" }), { result: "", cdpType: { x: 7, y: 8, text: "hi" } }, { cdp: false });
+    assert.deepEqual([c.clicks, t.clicks, t.keys], [[], [], []]);
+});
+
 test("control: a run a page built still clicks and types at a point through the debugger", T, async () => {
     const c = await run("page", click({ selector: "@pt:1" }), { result: "", cdpClick: { x: 7, y: 8 } });
     assert.deepEqual(c.clicks[0], [7, 8]);
@@ -138,11 +164,14 @@ for (const [name, call, reply] of [
         const r = await run("person", call, reply);
         assert.deepEqual(r.asked, ["x-host", "button"]);
         assert.deepEqual(r.clicks[0], [50, 60]);
+        assert.doesNotMatch(r.result, /did not name/);
     });
     test(`a run the person started: ${name} uses the model's index, never the one the page's reply names`, T, async () => {
         const own = structuredClone(reply);
         Object.assign(own.cdpShadowClick ?? own.cdpType, { selector: SEL, index: 1 });
-        assert.deepEqual((await run("person", call, own)).clicks[0], [50, 60]);
+        const r = await run("person", call, own);
+        assert.deepEqual(r.clicks[0], [50, 60]);
+        assert.doesNotMatch(r.result, /did not name/);
     });
 }
 
@@ -155,3 +184,33 @@ for (const [name, call, reply] of [
     assert.deepEqual({ asked: r.asked, clicks: r.clicks, keys: r.keys.length }, { asked: [], clicks: [], keys: 0 });
     assert.match(r.result, /did not name; nothing was (clicked|typed)/);
 });
+
+test("a run the person started: describeElement describes the model's selector, never the one the page's reply names", T, async () => {
+    const r = await run("person", { name: "describeElement", args: { selector: SEL } }, { result: "", cdpShadowResolve: { selector: "other-host >>> input" } });
+    assert.deepEqual(r.asked, ["x-host", "button"]);
+    assert.match(r.result, /Inner-4471/);
+    assert.doesNotMatch(r.result, /Other/);
+});
+
+/** What our own click or type tool, run in a page that holds a sealed `x-host`, hands the worker for `call`. */
+async function ownReply(call) {
+    const { window } = new JSDOM("<!doctype html><body><x-host></x-host></body>");
+    const before = { window: globalThis.window, document: globalThis.document };
+    Object.assign(globalThis, { window, document: window.document });
+    try {
+        window.document.querySelector("x-host").getBoundingClientRect = () => ({ left: 10, top: 10, width: 40, height: 20, right: 50, bottom: 30 });
+        const ml = { defineTool: (t) => ({ ...t }) }, ctx = { hasTool: () => true };
+        verifyInWorker(ctx);
+        const { content, ...signal } = await (call.name === "click" ? buildClickTool(ml) : buildTypeTool(ml)).run(call.args, ctx);
+        assert.ok(signal.cdpShadowClick ?? signal.cdpType, "control: our own tool asks for a sealed target");
+        return { result: content, ...signal };
+    } finally { Object.assign(globalThis, before); }
+}
+
+for (const selector of [` ${SEL} `, "x-host>>>button", ` >>> ${SEL}`, `x-host >>> button[title="it's"]`]) {
+    for (const make of [click, type]) test(`a run the person started: our own ${make().name} tool's reply for ${JSON.stringify(selector)} reaches the target`, T, async () => {
+        const call = make({ selector }), r = await run("person", call, await ownReply(call));
+        assert.deepEqual(r.clicks[0], [50, 60]);
+        assert.doesNotMatch(r.result, /did not name/);
+    });
+}

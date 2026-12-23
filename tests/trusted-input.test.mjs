@@ -85,6 +85,14 @@ test("click and type into a sealed `>>>` target, for any other caller → told i
         assert.match(await typeTool().run({ selector: "sealed-box >>> .in", text: "q" }, ctx), refused);
         assert.match(await clickTool().run({ selector: "sealed-box >>> .in" }, ctx), refused);
     }
+    // With locate offered: named where a point can be acted on, which a run the page itself hosts cannot do.
+    const ctx = { hasTool: () => true };
+    const calls = () => Promise.all([typeTool().run({ selector: "sealed-box >>> .in", text: "q" }, ctx), clickTool().run({ selector: "sealed-box >>> .in" }, ctx)]);
+    for (const said of await calls()) assert.match(said, refused);
+    setCdpEnabled(true);
+    try {
+        for (const said of await calls()) assert.match(said, /cannot enter\. Find it with locate, then act on the @pt it returns\.$/);
+    } finally { setCdpEnabled(false); }
 });
 
 test("type @box → refused (a region, not a field)", async () => {

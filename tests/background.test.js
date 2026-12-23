@@ -1114,6 +1114,7 @@ async function driveSealedDescribe(cdp, { on = true, selector = "sealed-host >>>
     assert.equal(n, 2, "control: the run took both its turns");
     return { bg, told };
 }
+const hostAsked = (bg) => bg.debuggerCalls.some((c) => c[2] === "DOM.querySelectorAll" && c[3]?.selector === "sealed-host");
 const insideRootAsked = (bg) => bg.debuggerCalls.some((c) => c[2] === "DOM.querySelectorAll" && c[3]?.nodeId === 20);
 
 test("the shadow resolver reads inside a SEALED closed shadow root via CDP (read-only: never clicks)", async () => {
@@ -1124,8 +1125,8 @@ test("the shadow resolver reads inside a SEALED closed shadow root via CDP (read
     assert.ok(bg.debuggerCalls.some(c => c[0] === "attach"), "attached the debugger to read");
 });
 
-// Attack 17: the shell's own roots are CLOSED to the page, and CDP pierces closed roots. A page's reply can name the
-// call but not its selector; still, no selector may walk into one of our hosts: `#ml-sb-card >>> *` would read the card's
+// Attack 17: the shell's own roots are CLOSED to the page, and CDP pierces closed roots. What is resolved
+// is the model's selector (tests/sealed-root-reach.test.mjs); still, no selector may walk into one of our hosts: `#ml-sb-card >>> *` would read the card's
 // DOM (describe lines, text, coordinates) that `host.shadowRoot` no longer gives.
 for (const id of ["ml-sb-root", "ml-sb-card", "ml-sb-root-hl"]) {
     test(`the shadow resolver never descends into the shell's own host #${id}`, async () => {
@@ -1133,7 +1134,7 @@ for (const id of ["ml-sb-root", "ml-sb-card", "ml-sb-root-hl"]) {
             ? { node: { attributes: ["style", "all: initial !important;", "id", id], shadowRoots: [{ nodeId: 20 }] } }
             : shadowCdp(m, p));
         assert.match(told, /found nothing there/, "nothing inside our root is resolved");
-        assert.ok(bg.debuggerCalls.some((c) => c[2] === "DOM.querySelectorAll" && c[3]?.selector === "sealed-host"), "control: the resolver ran");
+        assert.ok(hostAsked(bg), "control: the resolver ran");
         assert.ok(!insideRootAsked(bg), "never queried inside our root");
     });
 }
@@ -1143,11 +1144,13 @@ test("the shadow resolver never descends into our root under a host the page ren
         : (m === "DOM.describeNode" && p.nodeId === 20) ? { node: { children: [{ attributes: ["id", "ml-sb-style"] }, { attributes: ["id", "ml-sb-card-wrap"] }] } }
         : shadowCdp(m, p));
     assert.match(told, /found nothing there/, "nothing inside our root is resolved");
+    assert.ok(hostAsked(bg), "control: the resolver ran");
     assert.ok(!insideRootAsked(bg), "never queried inside our root");
 });
 test("the shadow resolver skips a root it cannot describe (fails closed)", async () => {
     const { bg, told } = await driveSealedDescribe((m, p) => { if (m === "DOM.describeNode" && p.nodeId === 20) throw new Error("No node with given id found"); return shadowCdp(m, p); });
     assert.match(told, /found nothing there/);
+    assert.ok(hostAsked(bg), "control: the resolver ran");
     assert.ok(!insideRootAsked(bg));
 });
 test("the shadow resolver still descends into a page host whose id only resembles ours", async () => {
