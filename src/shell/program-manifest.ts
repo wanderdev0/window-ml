@@ -6,6 +6,7 @@
 // names; the fixtures under tests/fixtures/program-calls/ are the vectors both readers are held to.
 
 import { union, fromProgramEffect, type EffectsData, type ProgramEffect, type Resource } from "../effects";
+import { resolveTarget, type RepoRemote, type ResourceSpec } from "./resource-target";
 import { AWK_ASSIGNMENT, awkProgramRefusal, sedScriptRefusal } from "./script-grammar";
 
 /** One flag of a command: whether it takes a value, and what it adds to the call. A flag absent from its command's
@@ -172,6 +173,9 @@ interface ManifestBase {
     /** The implementations the manifest tells apart (PROGRAM_MANIFEST.md, "Flavours"); absent, one description for
      *  every implementation, as before the field. Only with `version.range` `"*"`. */
     flavours?: ManifestFlavours;
+    /** The kinds of thing the program acts on beyond the filesystem (a repository on an API's server), by the name its
+     *  `{ resource, family, op }` effect terms use (PROGRAM_MANIFEST.md, "Resources"). */
+    resources?: Readonly<Record<string, ResourceSpec>>;
     /** The program's top-level command: its effects, path operands, flags and subcommands. */
     command: CommandSpec;
 }
@@ -290,6 +294,9 @@ export type DescribeOptions = {
     envSet?: readonly string[];
     /** Which implementation runs (`flavourOf`); read only for a manifest that declares `flavours`. Absent is undetected. */
     flavour?: Flavour;
+    /** The remotes of the repository the call runs in (the host's `repo.remotes` fact); absent or null, a resource the
+     *  arguments do not name stays unknown. */
+    remotes?: readonly RepoRemote[] | null;
     resolve?: (p: { arg: number | "cwd" | "repo"; given: string }) => Resource;
 };
 
@@ -345,8 +352,9 @@ const unresolved = (p: { arg: number | "cwd" | "repo"; given: string }): Resourc
 
 /** One effect term of a call before its paths are resolved: the term, and each path it falls on as the argument the host
  *  is asked about (`arg`: an argv index, `"cwd"` or `"repo"`) with the text as given (a flag's attached value already
- *  split off). The order is the order `resolve` is called in. */
-export type PreTerm = { term: ProgramEffect; targets: { arg: number | "cwd" | "repo"; given: string }[] };
+ *  split off). The order is the order `resolve` is called in. A resource term also carries the canonical `target` the call
+ *  names, null when nobody can tell. */
+export type PreTerm = { term: ProgramEffect; targets: { arg: number | "cwd" | "repo"; given: string }[]; target?: string | null };
 
 /**
  * Describes one argv by its program's manifest, BEFORE any path is resolved: the description and the effect terms with
@@ -379,11 +387,15 @@ export function describePre(argv: readonly string[], m: ProgramManifest, opts: D
     let cmd = flavoured(m.command, m, opts.flavour);
     let i = ep ? 2 : 1;
     let operandPaths: number[] = [];
+    // What the argv says about the declared resources: every flag's value at every level, and every operand.
+    const named: Named = { flags: [], operands: [], unread: false };
     if (cmd.harden?.length) d.harden.push({ at: i - 1, args: [...cmd.harden] });
     // Descend through subcommands: options before a subcommand belong to the level above it.
     for (;;) {
-        const r = cmd.syntax === "find" ? parseFind(argv, i, cmd, d, terms, unknown) : parseOptions(argv, i, cmd, d, terms, unknown);
+        const r = cmd.syntax === "find" ? parseFind(argv, i, cmd, d, terms, unknown) : parseOptions(argv, i, cmd, d, terms, unknown, named);
+        if (cmd.syntax === "find") named.unread = true;
         if (!r.sub) {
+            named.operands = r.operands.map((k) => argv[k]);
             operandPaths = finishCommand(argv, cmd, r.operands, r.pathsFrom, d, terms, unknown);
             if (cmd.script) checkScript(argv, cmd.script, r.operands, r.scripts, opts.flavour === "gnu", unknown);
             break;
@@ -420,7 +432,12 @@ export function describePre(argv: readonly string[], m: ProgramManifest, opts: D
     const targetsOf = (term: ProgramEffect): Target[] => !lastOnly ? commandTargets
         : WRITE_TERMS.has(term) ? [...operandRes((i) => i === dest), ...around]
         : term === "read" ? [...operandRes((i) => i !== dest), ...around] : commandTargets;
-    const pre: PreTerm[] = terms.map((t) => ({ term: t.term, targets: t.targets === "command" ? targetsOf(t.term) : t.targets.map((r) => r.kind === "fs" && r.path.startsWith("\0arg:")
+    // Asked once per declared resource; a flag that moves the directory moves the repository, which the cwd's remotes do not name.
+    const targetOf = (name: string): string | null => {
+        const spec = m.resources && Object.hasOwn(m.resources, name) ? m.resources[name] : undefined;
+        return !spec || named.unread ? null : resolveTarget(spec, named, d.dirArg === null ? opts.remotes : null);
+    };
+    const pre: PreTerm[] = terms.map((t) => ({ term: t.term, ...(typeof t.term === "object" && "resource" in t.term ? { target: targetOf(t.term.resource) } : {}), targets: t.targets === "command" ? targetsOf(t.term) : t.targets.map((r) => r.kind === "fs" && r.path.startsWith("\0arg:")
         ? argGiven(r.path, argv) : (() => { throw new Error("a term target that is not an argument placeholder"); })()) }));
     d.effects = [];
     return { description: d, terms: pre };
@@ -428,7 +445,7 @@ export function describePre(argv: readonly string[], m: ProgramManifest, opts: D
 
 /** Resolves a call's pre-resolution terms: each target through `resolve`, each term to its effects, the union of them. */
 export function resolvePre(terms: readonly PreTerm[], resolve: NonNullable<DescribeOptions["resolve"]>): EffectsData {
-    return union(...terms.map((t) => fromProgramEffect(t.term, { paths: t.targets.map((p) => resolve(p)) })));
+    return union(...terms.map((t) => fromProgramEffect(t.term, { paths: t.targets.map((p) => resolve(p)), target: t.target })));
 }
 
 /** Describes one argv by its program's manifest. `argv[0]` is the program as the caller wrote it; its basename must
@@ -466,6 +483,10 @@ export function hardenArgv(argv: readonly string[], d: CallDescription): string[
 
 /** The terms that write a path: bytes in place, or its entry. */
 const WRITE_TERMS: ReadonlySet<ProgramEffect> = new Set<ProgramEffect>(["write", "write-names"]);
+
+/** What an argv says that could name a resource: each flag occurrence with its value (absent when it was given none), and
+ *  each operand. `unread`: part of it was parsed by a grammar that does not collect them. */
+type Named = { flags: { name: string; value?: string }[]; operands: string[]; unread: boolean };
 
 type Terms = { term: ProgramEffect; targets: "command" | Resource[] }[];
 
@@ -543,12 +564,13 @@ export function tokenFlags(cmd: CommandSpec, a: string): { flags: TokenFlag[]; u
 /** Options-then-operands. Returns the operand indices, the path start a flag set, the values of `script` flags, and the
  *  index of a subcommand name when the command has subcommands and one was reached before any operand. */
 function parseOptions(argv: readonly string[], start: number, cmd: CommandSpec & { stop?: boolean }, d: CallDescription, terms: Terms,
-    unknown: (w: string) => void): { operands: number[]; pathsFrom?: number; sub?: number; scripts: string[] } {
+    unknown: (w: string) => void, named: Named): { operands: number[]; pathsFrom?: number; sub?: number; scripts: string[] } {
     const operands: number[] = [];
     const scripts: string[] = [];
     let pathsFrom: number | undefined;
     let afterTerminator = false;
     const apply = (name: string, f: FlagSpec, valueAt: { arg: number; split?: string; attached?: boolean } | null, text?: string) => {
+        named.flags.push({ name, ...(text !== undefined ? { value: text } : {}) });
         if (f.values && (text === undefined || !f.values.includes(text))) unknown(`${name} ${JSON.stringify(text ?? "")} is not a value its manifest describes`);
         if (f.script && text !== undefined) scripts.push(text);
         if (f.effects?.includes("unknown")) unknown(`${name} can make ${d.program} do what no manifest describes`);
@@ -722,7 +744,16 @@ function notLiteralPathspec(a: string): boolean {
 
 const COMMAND_KEYS = new Set(["effects", "paths", "noPaths", "terminator", "numericFlag", "clusters", "maxOperands", "flags", "subcommands", "syntax", "primaries", "okCodes", "echoes", "recursive", "harden", "optionsFirst", "dashIsPath", "repoWide", "pathspecs", "writtenOperands", "flavour", "script"]);
 const VERSION_KEYS = new Set(["range", "args", "pattern"]);
-const MANIFEST_KEYS = new Set(["$schema", "program", "version", "okCodes", "echoes", "env", "entrypoint", "credential", "network", "reveals", "flavours", "command"]);
+const MANIFEST_KEYS = new Set(["$schema", "program", "version", "okCodes", "echoes", "env", "entrypoint", "credential", "network", "reveals", "flavours", "resources", "command"]);
+const RESOURCE_KEYS = new Set(["pattern", "from"]);
+const RESOURCE_TERM_KEYS = new Set(["resource", "family", "op"]);
+const RESOURCE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const FLAG_NAME = /^-{1,2}[A-Za-z0-9][A-Za-z0-9-]*$/;
+/** How many groups a regex captures, or null when it is not one. */
+function groupsOf(p: unknown): number | null {
+    if (typeof p !== "string" || !p) return null;
+    try { return new RegExp(`${p}|`).exec("")!.length - 1; } catch { return null; }
+}
 const OVERLAY_KEYS = new Set(["flags", "argOrder", "harden"]);
 const FLAVOUR_NAMES: ReadonlySet<string> = new Set<FlavourName>(["gnu", "bsd"]);
 
@@ -761,11 +792,19 @@ export function validateManifest(m: unknown): string[] {
     const keys = (o: Record<string, unknown>, allowed: Set<string>, at: string) => {
         for (const k of Object.keys(o)) if (!allowed.has(k)) errs.push(`${at}: unknown key ${k}`);
     };
+    // An effect key joins a resource's name and family with `:` (`write:api:repo:pr.merge:?`), so neither may hold one.
+    const resourceTerm = (t: Record<string, unknown>, at: string) => {
+        keys(t, RESOURCE_TERM_KEYS, at);
+        if (typeof t.resource !== "string" || !isObj(m) || !isObj(m.resources) || !Object.hasOwn(m.resources, t.resource)) errs.push(`${at}.resource: a resource the manifest declares in resources`);
+        if (typeof t.family !== "string" || !RESOURCE_NAME.test(t.family)) errs.push(`${at}.family: a name of letters, digits, . _ and -`);
+        if (t.op !== "read" && t.op !== "write") errs.push(`${at}.op: read or write`);
+    };
     const effects = (x: unknown, at: string) => {
         if (!Array.isArray(x)) return errs.push(`${at}: effects is an array`);
         x.forEach((t, i) => {
             if (typeof t === "string" ? PROGRAM_EFFECT_WORDS.has(t) : isObj(t) && Object.keys(t).length === 1 && isObj(t.network)
                 && Object.keys(t.network).every((k) => k === "direction") && [undefined, "read", "write", "both"].includes(t.network.direction as string)) return;
+            if (isObj(t) && "resource" in t) return resourceTerm(t, `${at}[${i}]`);
             errs.push(`${at}[${i}]: not a program effect: ${JSON.stringify(t)}`);
         });
     };
@@ -775,7 +814,7 @@ export function validateManifest(m: unknown): string[] {
     const flagTable = (flags: Record<string, unknown>, at: string, script: unknown) => {
         for (const [name, f] of Object.entries(flags)) {
             const fa = `${at}.flags[${name}]`;
-            if (!/^-{1,2}[A-Za-z0-9][A-Za-z0-9-]*$/.test(name)) errs.push(`${fa}: a flag name starts with - or --`);
+            if (!FLAG_NAME.test(name)) errs.push(`${fa}: a flag name starts with - or --`);
             if (!isObj(f)) { errs.push(`${fa}: an object`); continue; }
             keys(f, FLAG_KEYS, fa);
             if (f.effects !== undefined) effects(f.effects, `${fa}.effects`);
@@ -918,6 +957,29 @@ export function validateManifest(m: unknown): string[] {
         }
         if (!(isObj(v) && v.range === "*")) errs.push("$.flavours: only with version range \"*\" (the core is written for every implementation; the gnu probe reads the version)");
         if (m.entrypoint !== undefined) errs.push("$.flavours: a script is pinned by its hash, not by its implementation");
+    }
+    if (m.resources !== undefined) {
+        if (!isObj(m.resources)) errs.push("$.resources: an object");
+        else for (const [name, r] of Object.entries(m.resources)) {
+            const ra = `$.resources[${name}]`;
+            if (!RESOURCE_NAME.test(name)) errs.push(`${ra}: a name of letters, digits, . _ and -`);
+            if (!isObj(r)) { errs.push(`${ra}: an object`); continue; }
+            keys(r, RESOURCE_KEYS, ra);
+            if (groupsOf(r.pattern) === null) errs.push(`${ra}.pattern: a regex`);
+            if (!Array.isArray(r.from) || !r.from.length) { errs.push(`${ra}.from: a non-empty list of flag, operand and cwd sources`); continue; }
+            r.from.forEach((f: unknown, i) => {
+                const fa = `${ra}.from[${i}]`;
+                if (!isObj(f) || Object.keys(f).length !== 1) return errs.push(`${fa}: one of flag, operand or cwd`);
+                const strings = (x: unknown, re: RegExp) => Array.isArray(x) && x.length > 0 && x.every((v) => typeof v === "string" && re.test(v));
+                if ("flag" in f) { if (!strings(f.flag, FLAG_NAME)) errs.push(`${fa}.flag: a non-empty list of flag names`); }
+                else if ("operand" in f) {
+                    if (!isObj(f.operand) || Object.keys(f.operand).length !== 1 || !groupsOf(f.operand.pattern)) errs.push(`${fa}.operand: {pattern}, a regex whose group 1 is the name`);
+                } else if ("cwd" in f) {
+                    const g = isObj(f.cwd) && Object.keys(f.cwd).length === 1 ? f.cwd.gitRemote : undefined;
+                    if (!isObj(g) || Object.keys(g).length !== 1 || !strings(g.hosts, /^[a-z0-9.-]+$/)) errs.push(`${fa}.cwd: {gitRemote: {hosts}}, a non-empty list of lowercase host names`);
+                } else errs.push(`${fa}: one of flag, operand or cwd`);
+            });
+        }
     }
     command(m.command, "$.command");
     return errs;
