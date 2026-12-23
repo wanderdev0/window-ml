@@ -60,11 +60,11 @@ test("lookNote: says a driver's route once, again only when it changes, and neve
     assert.equal(lookNote(seen, null, reader), null);
 });
 
-// --- a run's time limit and step budget from the environment (observe: TURN_TIMEOUT_MS, MAX_STEPS) ---
+// --- a run's time limit and step budget from the environment (observe: RUN_TIMEOUT_MS, MAX_STEPS) ---
 
 test("unset or empty sets no limit, and leaves a run's config as it was", () => {
     assert.deepEqual(runLimitsFromEnv({}), {});
-    assert.deepEqual(runLimitsFromEnv({ TURN_TIMEOUT_MS: "", MAX_STEPS: "" }), {});
+    assert.deepEqual(runLimitsFromEnv({ RUN_TIMEOUT_MS: "", MAX_STEPS: "" }), {});
     for (const surface of [null, "hud"]) {
         const cfg = { task: "t", surface };
         assert.deepEqual(withRunLimits(cfg, {}), cfg);
@@ -72,13 +72,13 @@ test("unset or empty sets no limit, and leaves a run's config as it was", () => 
 });
 
 test("a set limit is read as a number", () => {
-    assert.deepEqual(runLimitsFromEnv({ TURN_TIMEOUT_MS: "600000" }), { timeoutMs: 600000 });
+    assert.deepEqual(runLimitsFromEnv({ RUN_TIMEOUT_MS: "600000" }), { timeoutMs: 600000 });
     assert.deepEqual(runLimitsFromEnv({ MAX_STEPS: "30" }), { maxSteps: 30 });
-    assert.deepEqual(runLimitsFromEnv({ TURN_TIMEOUT_MS: "1.5", MAX_STEPS: "1" }), { timeoutMs: 1.5, maxSteps: 1 });
+    assert.deepEqual(runLimitsFromEnv({ RUN_TIMEOUT_MS: "1.5", MAX_STEPS: "1" }), { timeoutMs: 1.5, maxSteps: 1 });
 });
 
 test("a value that is not a positive finite number is refused in one line naming the variable", () => {
-    for (const name of ["TURN_TIMEOUT_MS", "MAX_STEPS"]) {
+    for (const name of ["RUN_TIMEOUT_MS", "MAX_STEPS"]) {
         for (const bad of ["0", "-5", "abc", "NaN", "Infinity", " "]) {
             assert.throws(() => runLimitsFromEnv({ [name]: bad }), (e) => e.message.startsWith(`${name} must be `) && !e.message.includes("\n"), `${name}=${bad}`);
         }

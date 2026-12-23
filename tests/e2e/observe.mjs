@@ -11,7 +11,7 @@
 // step-<n>.png, final.png.
 //
 // Limits, for a model slower than the defaults (run-once.mjs `runLimitsFromEnv`; unset or empty keeps the default):
-//   TURN_TIMEOUT_MS=<ms>   runOnce's `timeoutMs`. NOT per turn despite the name: TASK and FOLLOWUP share ONE such
+//   RUN_TIMEOUT_MS=<ms>   runOnce's `timeoutMs`. Not per turn: TASK and FOLLOWUP share ONE such
 //                          deadline, in total (default 120000, 240000 with a FOLLOWUP).
 //   MAX_STEPS=<n>          the step budget, console or SURFACE run (a SURFACE run's is capped at 200).
 //

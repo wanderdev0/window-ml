@@ -184,7 +184,7 @@ export function lookNote(seen, driver, look) {
 }
 
 /**
- * The limits a person sets on one run from the environment (observe.mjs): `TURN_TIMEOUT_MS`, the run's `timeoutMs`,
+ * The limits a person sets on one run from the environment (observe.mjs): `RUN_TIMEOUT_MS`, the run's `timeoutMs`,
  * and `MAX_STEPS`, its step budget. Read before anything launches, so a typo is refused and does not become a run that
  * times out at once. Unset or empty leaves a limit out, and runOnce's default stands.
  *
@@ -200,7 +200,7 @@ export function runLimitsFromEnv(env = process.env) {
         if (!ok(n)) throw new Error(`${name} must be ${what}, got ${JSON.stringify(raw)}`);
         return n;
     };
-    const timeoutMs = read("TURN_TIMEOUT_MS", (n) => Number.isFinite(n) && n > 0, "a positive number of milliseconds");
+    const timeoutMs = read("RUN_TIMEOUT_MS", (n) => Number.isFinite(n) && n > 0, "a positive number of milliseconds");
     const maxSteps = read("MAX_STEPS", (n) => Number.isSafeInteger(n) && n > 0, "a positive integer");
     return { ...(timeoutMs != null ? { timeoutMs } : {}), ...(maxSteps != null ? { maxSteps } : {}) };
 }
