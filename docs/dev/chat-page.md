@@ -565,6 +565,14 @@ are the composer's own `useImageAttach` and `ThumbStrip`, and the images ride on
 draft key (`drafts.ts`, written through to IndexedDB), so they survive leaving the page, a refused start and a
 reload. On a phone the `＋` sits at the foot beside send: the choices row has no room for a 40px target.
 
+### The files panel's rename, move and delete
+
+`files-actions.tsx` holds what a row offers (`rowActions`, the one place), the commands and the drag; the dialogs and the
+rename field are `files-dialogs.tsx` (the behaviour is `docs/spec/FILE_MANAGE.md`). Commands resolve SHOWN names while a
+row and the move dialog's completion carry STORED ones, so a typed folder goes through `shownFolder`. A drop reads no path
+from the event: the rows are held by the panel from dragstart, and the event must carry that drag's one-off data type.
+Nothing is updated optimistically: `files-changed` re-lists.
+
 ### Attaching files
 
 The `＋`, a drop on the box and a paste take TEXT FILES as well as images (`useImageAttach` with its `files` option,

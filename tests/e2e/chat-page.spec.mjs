@@ -120,13 +120,18 @@ test("a Cmd or Ctrl-click on a changed file in the sidebar opens the chat page w
         }, { timeout: 60000 }).toBe(2);
 
         const frame = await openRunInSidebar(page, { task: "write two files" });
+        // The final answer settling is the transcript at rest: a click while it still streams can land on a row that
+        // re-renders under it, and the worker's delivery to a newly opened chat page has taken over 5 s on loaded
+        // runners (FIRST_DELIVERY_MS).
+        await expect(frame.locator(".msg.asst:not(.streaming)")).toContainText("done", { timeout: FIRST_DELIVERY_MS });
         const row = frame.locator(".stedits");
         if (!await row.count()) await frame.locator(".astep.tool").first().click();
         await row.getByText(/2 files/).click();
         const base = `chrome-extension://${ext.extensionId}/chat.html`;
         const chats = () => ext.context.pages().filter((p) => p.url().startsWith(base));
         await frame.locator(".stedits-path", { hasText: "agent/one.txt" }).click({ modifiers: ["ControlOrMeta"] });
-        await expect.poll(() => chats().length).toBe(1);
+        try { await expect.poll(() => chats().length, { timeout: FIRST_DELIVERY_MS }).toBe(1); }
+        catch (e) { throw new Error(`${e.message}\ncontext pages: ${JSON.stringify(ext.context.pages().map((p) => p.url()))}`); }
         const chat = chats()[0];
         await expect(chat.locator(".fp-target .fp-name")).toHaveText("one.txt", { timeout: 20000 });
         const at = chat.url();
@@ -139,6 +144,62 @@ test("a Cmd or Ctrl-click on a changed file in the sidebar opens the chat page w
         await expect(chat.locator(".fp-target .fp-name")).toHaveText("two.txt", { timeout: 20000 });
         expect(chats().length, "the open chat page is reused").toBe(1);
         expect(decodeURIComponent(chat.url()), "the same session").toBe(decodeURIComponent(at));   // the page writes the key encoded, the worker does not
+    } finally { await ext.context.close(); await fake.stop(); await site.stop(); }
+});
+
+test("the files panel renames and deletes a run's files in the extension's own store", async () => {
+    test.skip(!fs.existsSync(new URL("../../dist/pyodide/pyodide.mjs", import.meta.url)), "needs the Pyodide core in dist/pyodide (npm run fetch-pyodide, then build)");
+    test.setTimeout(120000);
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const site = await startPageServer({});
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "overlay" });
+        const page = await ext.context.newPage();
+        await page.goto(site.url);
+        await waitForMl(page);
+        const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url?.startsWith(u))?.id, site.url);
+        fake.setScript([
+            { tool: "python_exec", args: { code: "for n in ('one', 'two'):\n    with open(f'/files/agent/{n}.txt', 'w') as f:\n        f.write(n + ' here\\n')" } },
+            { content: "done" },
+        ]);
+        await ext.sw.evaluate((id) => globalThis.__mlStartUserRunForTest(id, { task: "write two files", hud: "quiet", surface: "overlay" }, { approvalRouting: "both" }), tabId);
+        await expect.poll(async () => {
+            for (const g of await ext.sw.evaluate(() => globalThis.__mlApprovals.list())) await ext.sw.evaluate((k) => globalThis.__mlApprovals.resolve(k, true), g.key);
+            return fake.calls().length;
+        }, { timeout: 60000 }).toBe(2);
+
+        const frame = await openRunInSidebar(page, { task: "write two files" });
+        const edits = frame.locator(".stedits");
+        if (!await edits.count()) await frame.locator(".astep.tool").first().click();
+        await edits.getByText(/2 files/).click();
+        const base = `chrome-extension://${ext.extensionId}/chat.html`;
+        await frame.locator(".stedits-path", { hasText: "agent/one.txt" }).click({ modifiers: ["ControlOrMeta"] });
+        const chats = () => ext.context.pages().filter((p) => p.url().startsWith(base));
+        await expect.poll(() => chats().length).toBe(1);
+        const chat = chats()[0];
+        await chat.bringToFront();
+        const row = (key) => chat.locator(`[data-sel="${key}"]`);
+        await expect(row("agent/one.txt")).toBeVisible({ timeout: 20000 });
+
+        // The link opened the file's preview over the panel.
+        await expect(chat.locator(".chat-lightbox")).toBeVisible();
+        await chat.keyboard.press("Escape");
+        await expect(chat.locator(".chat-lightbox")).toHaveCount(0);
+
+        // The panel changes its list only when the runtime lists again, so each row below is what the store holds.
+        await row("agent/one.txt").click();
+        await chat.keyboard.press("F2");
+        await chat.locator(".fdlg-rename-input").fill("three.txt");
+        await chat.keyboard.press("Enter");
+        await expect(row("agent/three.txt")).toBeVisible();
+        await expect(row("agent/one.txt")).toHaveCount(0);
+
+        await row("agent/two.txt").click();
+        await chat.keyboard.press("Delete");
+        await chat.locator(".chat-dialog").getByRole("button", { name: "Delete", exact: true }).click();
+        await expect(row("agent/two.txt")).toHaveCount(0);
+        await expect(chat.locator(".chat-dialog")).toHaveCount(0);
     } finally { await ext.context.close(); await fake.stop(); await site.stop(); }
 });
 

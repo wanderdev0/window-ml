@@ -17,7 +17,7 @@ import type { FramedFile } from "../attached-files";
 import type { StartRunPayload, RebuildConfig } from "../contract/contract-messages";
 import { promptSurfaceClause, promptSurfaceOf } from "./prompt-surface";
 import { stepBudget } from "./step-budget";
-import { UNATTENDED_EXEC_NOTE, UNATTENDED_PY_NOTE, AGENT_SYSTEM, CALL_TITLE_CLAUSE, VISION_CLAUSE, tooltokensClause, shadowClause, SHADOW_TRIGGER_TOOLS, IFRAME_CLAUSE, SHADOW_EXEC_NOTE, SELF_CLAUSE, LINKS_CLAUSE, MSG_LINKS_CLAUSE, PIPE_CLAUSE, PYTHON_CLAUSE, lifetimesClause, EXEC_COMPUTE_CLAUSE, shellClause, UNATTENDED_CLAUSE, NAV_OFF_CLAUSE, currentClause, STEP2_TOOLS, STEP2_CODE, HUD_PROSE_QUIET, HUD_PROSE_PROGRESS, framePrompt } from "./prompts";
+import { UNATTENDED_EXEC_NOTE, UNATTENDED_PY_NOTE, AGENT_SYSTEM, CALL_TITLE_CLAUSE, VISION_CLAUSE, tooltokensClause, shadowClause, SHADOW_TRIGGER_TOOLS, IFRAME_CLAUSE, SHADOW_EXEC_NOTE, SELF_CLAUSE, LINKS_CLAUSE, MSG_LINKS_CLAUSE, FILE_LINKS_CLAUSE, PIPE_CLAUSE, PYTHON_CLAUSE, lifetimesClause, EXEC_COMPUTE_CLAUSE, shellClause, UNATTENDED_CLAUSE, NAV_OFF_CLAUSE, currentClause, STEP2_TOOLS, STEP2_CODE, HUD_PROSE_QUIET, HUD_PROSE_PROGRESS, framePrompt } from "./prompts";
 import { buildDereferenceTool, withCodeSurvey, withComposeNote } from "../tools/tools";
 import { dropsFromOffer } from "../tools/tool-registry";
 import { PAGE_CONTEXT_HEAD } from "./output-clip";
@@ -428,6 +428,9 @@ export function composeSystemPrompt(f: PromptFacts): string {
         }
         if (has("agent_api_docs")) systemPrompt += SELF_CLAUSE + LINKS_CLAUSE;
         systemPrompt += MSG_LINKS_CLAUSE;   // a link to its own earlier answer needs no docs (LINKS.md, "Slice 3")
+        // A link to a file, only where the run's code can name a `/files/` path (LINKS.md, "Slice 4a"): a Python cell reads
+        // them in every run, an `exec` only through `ml.fs`, which the read-only dialect an unattended run is held to lacks.
+        if (has("python_exec") || (has("exec") && !f.unattended)) systemPrompt += FILE_LINKS_CLAUSE;
         // The pipe dialect, ONCE, when anything in this toolset actually takes a `pipe`. Detected
         // from the SCHEMA rather than a list of tool names, so a new tool that grows a `pipe`
         // parameter is covered without anyone remembering this line — and a toolset with none of
@@ -460,12 +463,13 @@ export function composeSystemPrompt(f: PromptFacts): string {
 
 /**
  * The system prompt for a run the PAGE hosts: without the self-introspection clause, since a page-hosted survey has no
- * `ml.current` (it would be the run's context in the page's realm). A prompt without the clause is returned as is.
+ * `ml.current` (it would be the run's context in the page's realm), and without the file-links sentence, since it has no
+ * `/files/`. A prompt without them is returned as is.
  * @param systemPrompt as `assembleRun` built it
  * @param toolset the run's tools, which decide the clause's exact text
  */
 export function withoutCurrentClause(systemPrompt: string, toolset: readonly MlTool[]): string {
-    return systemPrompt.replace(currentClause(toolset.some(t => t.name === "agent_api_docs")), "");
+    return systemPrompt.replace(currentClause(toolset.some(t => t.name === "agent_api_docs")), "").replace(FILE_LINKS_CLAUSE, "");
 }
 
 /**

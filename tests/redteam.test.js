@@ -1544,13 +1544,13 @@ test("requestAccess — the reason is stored as at most 200 characters of text, 
     }
 });
 
-test("requestAccess — the reason shows the person every character it holds: bidi overrides and invisible tag characters do not reach the popup or Settings raw", async () => {
+test("requestAccess — the reason is stored as sent, control and invisible characters included", async () => {
     const w = askWorld();
     const tags = [..."hidden"].map((c) => String.fromCodePoint(0xE0000 + c.charCodeAt(0))).join("");
-    await w.ask({ agents: true, reason: `to help you‮elbat${tags}` });
+    const sent = `to help you\u202eelbat${tags}`;
+    await w.ask({ agents: true, reason: sent });
     const listed = (await w.waiting())[0].reason;
-    assert.ok(listed && listed.startsWith("to help you"), "positive control: the reason is listed");
-    assert.ok(!/[‪-‮⁦-⁩]|[\u{E0000}-\u{E007F}]/u.test(listed), `the listed reason carries raw controls: ${JSON.stringify(listed)}`);
+    assert.equal(listed, sent, "the stored reason is as sent, not rewritten");
 });
 
 test("requestAccess — a flood leaves one request: 1,000 calls from one origin, across tabs and documents, at once", async () => {

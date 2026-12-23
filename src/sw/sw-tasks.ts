@@ -174,6 +174,9 @@ export interface StoredTask {
     /** The person pressed Stop on it from the task list. Kept so a fresh worker still leaves it out of the count a
      *  notification reads (`TaskBackground.stopped`); absent on a row stored before it, read as not stopped. */
     personStopped?: true;
+    /** Its site lost the agent level and its cancel was sent. Stored only while the task runs, so a worker that starts before
+     *  the cancel answered sends it again; absent on every row stored before it, read as not lost. */
+    levelLost?: true;
     /** The task was detached with `on_ask: "refuse"`; absent asks (the default, and every row stored before it). */
     onAsk?: "refuse";
     /** The person answered one of its asks with Deny the rest: its later calls that would ask are refused. Stored only while
@@ -207,6 +210,8 @@ interface Task extends Omit<TaskSpec, "exec" | "what" | "onAsk"> {
     localStep?: number;
     /** The person pressed Stop on it: its end, however it comes, starts no turn. */
     personStopped?: boolean;
+    /** {@link StoredTask.levelLost}: its end, however it comes, starts no turn. */
+    levelLost?: boolean;
     /** The person's Stop in flight: a second Stop gets its answer. */
     stopping?: Promise<{ confirmed: boolean }>;
     id: string;
@@ -566,6 +571,7 @@ function rowOf(t: Task): StoredTask {
         ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.stepNo !== undefined ? { stepNo: t.stepNo } : {}),
         ...(t.localStep !== undefined ? { localStep: t.localStep } : {}), ...(t.title ? { title: t.title } : {}),
         ...(t.stopCost ? { stopCost: t.stopCost } : {}), ...(t.personStopped ? { personStopped: true as const } : {}),
+        ...(t.levelLost && t.status === "running" ? { levelLost: true as const } : {}),
         ...(t.onAsk === "refuse" ? { onAsk: "refuse" as const } : {}),
         ...(t.rest && t.status === "running" ? { rest: true as const } : {}), ...(t.askWaiting ? { askWaiting: t.askWaiting } : {}),
     };
@@ -595,6 +601,18 @@ export function taskCounts(runId: string): TaskCounts {
  * @param f the listener; one that throws does not stop the others
  */
 export function onTaskCounts(f: (runId: string, c: TaskCounts) => void): void { countListeners.push(f); }
+
+/**
+ * Whether the run has a task still running, or a result no turn has read (which may start a turn), stored rows included.
+ * Rejects when the stored rows cannot be read, so "cannot tell" is never taken for "none".
+ * @param runId the run
+ */
+export async function hasOpenTasks(runId: string): Promise<boolean> {
+    await hydrateTasks(runId);
+    if (unread.has(runId)) throw new Error("the run's stored task table could not be read");
+    const c = taskCounts(runId);
+    return c.running + c.waiting > 0;
+}
 
 /** How a task ended, as a waiting ask of it records it: its own end, a cancel, its turn's or run's end, or the run's page changing. */
 export type TaskEndKind = "finished" | "cancelled" | "run-ended" | "page-left";
@@ -786,6 +804,7 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
             ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, SUMMARY_MAX) } : {}),
             ...(STOP_COSTS.includes(r.stopCost as TaskStopCost) ? { stopCost: r.stopCost } : {}),
             ...(r.personStopped === true ? { personStopped: true } : {}),
+            ...(r.levelLost === true && r.status === "running" ? { levelLost: true } : {}),
             ...(r.onAsk === "refuse" ? { onAsk: "refuse" as const } : {}),
             ...(r.rest === true && r.status === "running" ? { rest: true as const } : {}),
             ...(storedAsk(r.askWaiting, r.id) ? { askWaiting: storedAsk(r.askWaiting, r.id)!, askRead: true as const } : {}) };
@@ -828,6 +847,9 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
         } else if (t.personStopped) {
             // The person stopped it and the worker died before the cancel left: send it now, as the Stop would have.
             void stopClaimed(runId, t);
+        } else if (t.levelLost) {
+            // Its site lost the agent level and the worker died before the cancel answered: sent again.
+            void stopClaimed(runId, t, LEVEL_LOST_STOP);
         }
     }
     return changed;
@@ -898,7 +920,7 @@ async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
     // No turn is live: the result stays in the table, undelivered, and the next turn's `openTasks` queues it. By default that
     // turn is started now (`startTurnFor`), unless the person asked only to be told, the chain is at its cap, or there is nothing to start it on.
     // A task the person pressed Stop on starts no turn, whichever end came first: a stop never wakes the model.
-    if (!inbox) { recordRunLog(runId, { subsystem: "task", kind: "parked", reason: o.status, ms: endedMs - t.startedMs, detail: { id: t.id, tool: t.tool } }); if (!t.personStopped) void startTurnFor(runId, t).catch(() => { /* the result stays parked */ }); return; }
+    if (!inbox) { recordRunLog(runId, { subsystem: "task", kind: "parked", reason: o.status, ms: endedMs - t.startedMs, detail: { id: t.id, tool: t.tool } }); if (!t.personStopped && !t.levelLost) void startTurnFor(runId, t).catch(() => { /* the result stays parked */ }); return; }
     // Queued only: it is delivered, and drawn, when the loop drains it (`taskDrained`). A turn that ends first leaves it
     // undelivered, and the next turn queues it again.
     inbox.queue.push(inboxItem(t));
@@ -1301,6 +1323,7 @@ export async function stopTaskByPerson(runId: string, id: string): Promise<{ con
  */
 function stopClaimed(runId: string, t: Task, why: StopWhy = PERSON_STOP): Promise<{ confirmed: boolean }> {
     t.claimed = true;
+    if (why === LEVEL_LOST_STOP) t.levelLost = true;
     taskEnded(runId, t.id, "cancelled");
     // Written now, not when the cancel answers: a worker that dies first reads the task back stopped.
     persist(runId);

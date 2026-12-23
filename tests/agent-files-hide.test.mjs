@@ -199,6 +199,7 @@ test("every AgentFiles.commit in src/ passes the reader's snapshot predicate, bu
     }
     assert.deepEqual(calls.map(([f, l]) => [f, (/\{ hidden: (\w+)/.exec(l) ?? [])[1]]).sort(), [
         ["session/ranged-reader.ts", "storeHidden"],
+        ["session/ranged-reader.ts", "storeHidden"],   // the person's delete (`removeTree`), the one with `removeHidden`
         ["sw/sw-agent-files.ts", "hideNothingForTestSeed"],
     ]);
     // The seed's predicate is declared inside the seed function, so no other caller can reach it.
@@ -206,7 +207,23 @@ test("every AgentFiles.commit in src/ passes the reader's snapshot predicate, bu
     const seedFn = sw.slice(sw.indexOf("export async function seedAgentFilesForTest"));
     assert.match(seedFn, /const hideNothingForTestSeed = /);
     assert.equal(sw.indexOf("hideNothingForTestSeed"), sw.indexOf("const hideNothingForTestSeed = ") + "const ".length);
-    // The reader's is the snapshot's: `storeHidden` reads `seen`, which is `hiddenAt`'s answer.
+    // The reader's is the snapshot's: `storeHidden` reads `seen`, which is `hiddenAt`'s answer, at both.
     const rr = readFileSync(new URL("session/ranged-reader.ts", root), "utf8");
-    assert.match(rr, /const storeHidden = \(p: string\): boolean => seen\(`agent\/\$\{p\}`\);/);
+    assert.equal(rr.match(/const storeHidden = \(p: string\): boolean => seen\(`agent\/\$\{p\}`\);/g)?.length, 2);
+});
+
+test("only the person's delete may remove a hidden file: one commit passes removeHidden, on a channel only files.delete's server opens", () => {
+    const { readdirSync } = createRequire(import.meta.url)("node:fs");
+    const root = new URL("../src/", import.meta.url);
+    const uses = { "removeHidden: true": [], "openPersonChannel()": [], ".removeTree(": [] };
+    for (const rel of readdirSync(root, { recursive: true })) {
+        if (!/\.tsx?$/.test(rel) || rel.endsWith(".gen.ts")) continue;
+        const code = readFileSync(new URL(rel, root), "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+        for (const [word, at] of Object.entries(uses)) for (let i = code.indexOf(word); i >= 0; i = code.indexOf(word, i + 1)) at.push(rel);
+    }
+    assert.deepEqual(uses, {
+        "removeHidden: true": ["session/ranged-reader.ts"],
+        "openPersonChannel()": ["offscreen.ts", "session/ranged-reader.ts"],   // the caller, and the declaration
+        ".removeTree(": ["session/files-manage-serve.ts"],
+    });
 });

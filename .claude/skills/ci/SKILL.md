@@ -28,7 +28,7 @@ The body (and every comment or review you post) ENDS with the agent-post lines, 
 which session made them"). `--fill` writes a body without them: use `--body-file`.
 
 `gh pr checks --watch` is the one to use: it exits non-zero when anything failed, so it doubles as the
-gate. For a long e2e run, `--interval 30` keeps the polling quiet.
+gate. For a long e2e run, `--interval 180` keeps the polling quiet, at the 180 s floor every watcher uses.
 
 **Label the PR by topic** (AGENTS.md's rule): every `@` label in `gh label list` that applies, and
 `@hub-compat` / `@model-backend-compat` whenever the change needs a matching one in window-ml-hub or the forked
@@ -41,8 +41,8 @@ looks exactly like success. Sleep ~20s first, or poll until a check exists:
 ```bash
 # Poll for a real STATE, not for output: "no checks reported" is itself a line, so `grep -q .` matches it
 # and the watch exits immediately — the same trap one level down.
-until gh pr checks "$PR" 2>/dev/null | grep -qE "pass|fail|pending"; do sleep 10; done
-gh pr checks "$PR" --watch --interval 30
+until gh pr checks "$PR" 2>/dev/null | grep -qE "pass|fail|pending"; do sleep 180; done
+gh pr checks "$PR" --watch --interval 180
 ```
 
 A push while a run is in flight starts a NEW run and the concurrency group cancels the old one, so the PR
@@ -68,8 +68,8 @@ new run's registration all over again), poll for a TERMINAL state and print it:
 
 ```bash
 # 1. wait for the new run to register, then 2. wait until nothing is pending.
-until gh pr checks "$PR" 2>/dev/null | grep -qE "pass|fail|pending"; do sleep 10; done
-until out=$(gh pr checks "$PR" 2>&1); ! grep -qE "pending" <<<"$out"; do sleep 25; done
+until gh pr checks "$PR" 2>/dev/null | grep -qE "pass|fail|pending"; do sleep 180; done
+until out=$(gh pr checks "$PR" 2>&1); ! grep -qE "pending" <<<"$out"; do sleep 180; done
 echo "$out"    # every line must say pass (or skipping) before merging
 ```
 
@@ -198,10 +198,11 @@ the job's own work, and the arithmetic is written beside the caps in tests.yml. 
 
 | Job | Catches |
 | --- | --- |
-| `unit (N/3)` | one time-balanced third of the fast suite (`npm test -- --shard=N/3`, `scripts/test-shards.mjs`), including real-CPython tests when the pyodide wheels cache hits. Read the failing SHARD's log |
-| `unit (isolated bundle)` | `npm run typecheck` once + the tools' suites against injected-isolated.js |
-| `test (node 26)` | the gate over the unit work: green only when every unit shard and `unit (isolated bundle)` reported success (a failed, cancelled or skipped one fails it on a code change). Its own log says which result it saw |
+| `unit (N/3)` | one time-balanced third of the fast suite (`npm test -- --shard=N/3`, `scripts/test-shards.mjs`), including real-CPython tests when the pyodide wheels cache hits. Shard 1 also runs `npm run typecheck` and the tools' suites against injected-isolated.js (the old `unit (isolated bundle)` job, folded into shard 1 on 2026-12-23). Read the failing SHARD's log |
+| `test (node 26)` | the gate over the unit work: green only when every unit shard reported success (a failed, cancelled or skipped one fails it on a code change). Its own log says which result it saw |
 | `build` | that `dist/` still builds, and uploads a loadable extension |
+| `tools` | the repo checks (index, JSDoc, state, tools, links, sizes) on every change; on a code change also the component gallery's check and `tests/gallery.test.mjs` (the old `gallery` job) |
+| `hub-host` | the hub suite (hub filter matched) and the ml.sh host gate (host filter matched), as separately gated halves of one job |
 | `e2e (N/4)` | the built extension in a real Chromium — navigation, the SW lifecycle, layout, anything jsdom cannot represent. One time-balanced shard of spec files each (`node scripts/e2e-shards.mjs list N/4`, weights in `tests/e2e-shard-weights.json`); read the failing SHARD's log, not the `e2e` job's |
 | `e2e` | the four shards' verdict in one check: red if any shard was not green. Its own log only says which result it saw |
 | `e2e-real-model` | non-blocking, on demand only (paused from nightly 2026-12-21) — a free hosted model, never a gate |

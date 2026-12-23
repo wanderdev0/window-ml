@@ -244,8 +244,8 @@ opens the chat page at that session, with its files panel at that file. On the c
 panel in place, as before.
 
 **It is not an address.** The grammar above gains nothing: `s/<runtime:hash>/file/<path>` in a reply stays a plain
-label, and typed by hand it opens the session only. A model cannot write a link that opens a file; only a person's
-click on a row does.
+label, and typed by hand it opens the session only. A model can write a link that names a file of its own session
+(slice 4a). Only a person's click opens it, and it opens only what the person's own files panel opens.
 
 **The path is never in a URL.** The worker opens or focuses the chat page at `#/s/<runtime:hash>` and holds
 `{ hash, path }` in memory, keyed by the tab it opened. It sends one `file` frame on that tab's `ml-sessions` port:
@@ -330,6 +330,60 @@ defines `__ML_MSG_LINKS_SENTENCE__` as `"off"`. The wording is the coordinator's
 - An older reply that happens to contain the form is drawn as a link by a build with this slice.
 - While a run streams, its prose and its answer share one bubble, so a form in mid-run prose can draw as a link and
   become text when the step settles. A click on it in that window only scrolls.
+
+## Slice 4a: a link to a file of the same session
+
+**Status: built (`src/sidebar/transcript/file-links.ts`); accepted 2026-12-22 (the coordinator).** Like `msg:-N` it is not
+part of the `window-ml:` grammar: it names no view, and it means nothing outside the session it is written in.
+
+**The form.** `[label](/files/agent/<name>)` or `[label](/files/attached/<name>)`, with folders between if there are any.
+The path is always in the message's own session: the form has no place for a session, a runtime or a folder on disk. A
+target that breaks any rule below is not the form, and stays the text it was written as.
+
+- **As written**: it starts with exactly `/files/agent/` or `/files/attached/`, those characters unescaped. It holds no
+  whitespace and no `(` or `)`; a name with one writes it as `%20`, `%28` or `%29`. Every other character the rules
+  below do not refuse is an ordinary character of a name, written raw or escaped: `?`, `#`, `"`, `'`, `<`, `>` and `&`
+  among them. Drawing escapes the path, so none of them can end an attribute or start a tag. A reply's code spans and
+  math are read before its links, so a target one is drawn inside (a pair of backticks or of `$`) stays text: `%60`, `%24`.
+- **Length**: at most 4096 UTF-16 code units (a JavaScript string's `length`, so an astral character counts as two). It
+  is counted on the whole target as written, prefix included, before any escape is decoded.
+- **Escapes**: the target is split at its `/` characters first, then each segment is percent-decoded once, as UTF-8. A
+  malformed escape is not the form. So an escape never makes a separator: `%2F` decodes to a `/` inside a segment, which
+  is refused, and `%252F` decodes to the three characters `%2F`, which name a file called exactly that.
+- **Each decoded segment**: not empty, not `.` or `..`, with no whitespace (what JavaScript's `trim` removes) at its own
+  start or end, and holding no `/`, backslash, control character, line or paragraph separator, or character that draws nothing or changes the
+  direction of the text around it (`INVISIBLE`, `src/agent/security.ts`). So `a%20b.txt` is a name, and `%20x` and `x%20`
+  are not the form in any segment, a folder's included: in the tip they would look like `x`. A target that ends in `/`
+  names a folder and is not the form.
+
+**Where it is drawn.** Exactly where a `msg:-N` link is, and with the same label rules. It is a button, never an `<a>`,
+and it is text until its closing `)` arrives. A surface that can open no files panel draws the label alone. Drawing asks
+for nothing: whether the file exists is not looked up, and the link looks the same either way.
+
+**The tip** is the decoded path that opens, `/files/` included, set as text. The label is the model's and can name a
+different file. With a pointer the tip shows the real path first; on touch the real name is seen only after the tap, on
+the marked row and in the preview.
+
+**What a click does.** What opening that file's own row does in the files panel (a double click, or a tap on touch), and
+never more: on the chat page the panel opens at the file, and in the DevTools panel and the sidebar the chat page opens
+at it ("Opening the chat page at a file", above, a tab privacy mode covers included). It marks the row and never selects
+it, since the panel's actions act on the selection. It never downloads, renames, moves or deletes, and never opens a menu
+with one of those chosen. It opens the file as it is now, not as it was when the message was
+written. Nothing about the click, or about whether the file is there or hidden, reaches a page, the run or a model.
+
+- **Hidden from the model**: the row is marked with its hidden mark, and there is no preview.
+- **Not there**: the nearest folder that exists is listed, with `No file named <name> is listed here.`
+- **A folder segment that is a file** (`agent/report.csv/x.txt`), at any depth: the panel says
+  `“report.csv” is a file, not a folder`, naming that segment, stays at the folder it was showing and marks nothing. The
+  folders before the segment are read to find it, so in the tree they are open afterwards.
+
+**Exports** keep the form byte for byte.
+
+**How the model learns it.** `FILE_LINKS_CLAUSE` (`src/agent/prompts.ts`), one sentence in the default prompt, only where the run's code can name a `/files/` path: a
+run with `python_exec`, or an attended run with `exec`. An unattended `exec` runs only the read-only dialect, which has no
+`ml.fs`. A run the page hosts has no `/files/` and is not told. The wording is the coordinator's.
+
+**Not in this slice**: an embed, `![label](/files/…)`, which stays text.
 
 ## Tests
 
