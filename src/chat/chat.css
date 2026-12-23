@@ -2650,8 +2650,11 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-selbtn { width: 26px; height: 26px; padding: 0; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; color: var(--fg); }
 /* A finger's button is as tall as the bar's row, which does not grow. */
 @media (pointer: coarse) { .fp-selbtn { width: 30px; height: 30px; } }
-.fp-selbtn svg { width: 15px; height: 15px; }
-.fp-selclear svg { width: 13px; height: 13px; }
+/* Even sizes, so an icon is centred in its even button without landing on half pixels. */
+.fp-selbtn svg { width: 16px; height: 16px; }
+.fp-selclear svg { width: 14px; height: 14px; }
+/* The font's own line box draws the words a pixel above the icons beside them. */
+.fp-selcount { line-height: 1; }
 /* A row is selected by a click: no text selection on a double or Shift click, no callout on a long press. */
 .fp-body [data-sel] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .fp-body [data-sel]:hover { background: var(--panel-2); }
