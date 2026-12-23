@@ -236,3 +236,137 @@ test("the task deck shows the class in the reason and in the cell's code", async
         }, false);
     } finally { sessionMap.delete(hash); }
 });
+
+// --- every JSON tree marks, on a surface where nothing is approved too ---
+
+const badJson = (tag) => `${tag}${HIDDEN.join("x")}z`.replace(/[\u202e\u200b\u0085]/g, (c) => `\\u${hex(c).toLowerCase()}`);
+const marksOf = (el) => [...el.querySelectorAll(".ctl-mark")].map((m) => m.textContent);
+/** The element's text holds none of the characters, and has a marker for them. */
+function markedIn(el, what) {
+    assert.ok(el, `${what}: drawn`);
+    assert.deepEqual(hiddenIn(el.textContent), [], `${what}: no raw character`);
+    assert.ok(el.querySelector(".ctl-mark"), `${what}: a marker`);
+}
+const clickAt = (el) => el.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true }));
+/** A returned value, drawn on no approval surface. */
+const value = (props, body) => drawn(h(R.ValueOut, props), async (root) => { await settled(); return body(root); }, false);
+const treeText = JSON.stringify({
+    [bad("key")]: bad("str"),
+    nest: { [bad("nested")]: 1 },
+    long: bad("long") + "y".repeat(400),
+    lines: `${bad("card")}\nsecond`,
+});
+
+test("the returned value's tree marks a key, a string, a preview, a nested key, a cut string and the hover card", async () => {
+    await value({ text: treeText, treeFirst: true }, async (root) => {
+        const tree = () => root.querySelector(".jt-value");
+        markedIn(tree(), "the tree");
+        assert.ok(tree().textContent.includes(`"${badJson("key")}"`), "the key, in the JSON form");
+        assert.ok(tree().textContent.includes(`"${badJson("str")}"`), "the string");
+        const preview = root.querySelector(".jt-preview");
+        markedIn(preview, "the collapsed preview");
+        assert.ok(preview.textContent.includes(badJson("nested")));
+        const cut = [...root.querySelectorAll(".jt-val")].find((v) => v.textContent.includes("long"));
+        assert.ok(cut.textContent.endsWith("…"), "cut");
+        markedIn(cut, "the cut string");
+        clickAt(preview.closest(".jt-branch"));
+        await settled();
+        markedIn([...root.querySelectorAll(".jt-key-text")].find((k) => k.textContent.includes("nested")), "the nested key");
+        const hc = [...root.querySelectorAll(".hc")].find((t) => t.textContent.includes("card"));
+        hc.dispatchEvent(new win.Event("pointerenter"));
+        await new Promise((r) => setTimeout(r, 500));
+        const card = hc.querySelector(".hc-text");
+        markedIn(card, "the hover card");
+        assert.ok(card.textContent.startsWith(shownBad("card")), "the card reads as prose");
+    });
+});
+
+test("a tool's parameter schema marks its keys and strings", async () => {
+    const t = { name: "t", parameters: { [bad("p")]: bad("v") } };
+    await drawn(h(D.ToolDefCard, { t }), async (root) => {
+        clickAt(root.querySelector(".tooldef-head"));
+        await settled();
+        const params = root.querySelector(".tooldef-params");
+        markedIn(params, "the schema, folded");
+        clickAt(params.querySelector(".jt-branch"));
+        await settled();
+        markedIn(params.querySelector(".jt-string"), "the schema's string");
+        markedIn(params.querySelector(".jt-node .jt-node .jt-key-text, .jt-row:not(.jt-branch) .jt-key-text"), "the schema's key");
+        assert.deepEqual(hiddenIn(params.textContent), []);
+    }, false);
+});
+
+// --- the text view of a returned value marks as its tree does ---
+
+test("a JSON value's text is marked in the JSON form", async () => {
+    await value({ text: JSON.stringify({ [bad("key")]: bad("str") }) }, (root) => {
+        markedIn(root.querySelector("pre.code"), "the text");
+        assert.ok(root.querySelector("pre.code").textContent.includes(badJson("str")));
+    });
+});
+
+test("a value that is not JSON is marked in the prose form", async () => {
+    await value({ text: bad("plain") }, (root) => {
+        const code = root.querySelector("pre.code");
+        markedIn(code, "the text");
+        assert.equal(code.textContent, shownBad("plain"));
+    });
+});
+
+// A character a link may hold: a Hangul filler draws nothing, and is no format or control character.
+const LINK = "https://e.example/a\u3164b";
+
+test("a value with a link is marked, the link's visible text too, and its href stays exact", async () => {
+    await value({ text: `${bad("see")} ${LINK}\n${bad("after")}` }, (root) => {
+        const code = root.querySelector("pre.code");
+        markedIn(code, "the text");
+        assert.ok(!code.textContent.includes("\u3164"));
+        const a = code.querySelector("a.out-link");
+        assert.deepEqual(marksOf(a), ["⟨U+3164⟩"]);
+        assert.equal(a.textContent, "https://e.example/a⟨U+3164⟩b");
+        assert.equal(a.getAttribute("href"), new URL(LINK).href);
+    });
+});
+
+test("both halves of a split value are marked, JSON, plain, and plain with a link in one half", async () => {
+    for (const [what, text, at] of [
+        ["JSON", JSON.stringify({ a: bad("first"), b: bad("second") }), JSON.stringify({ a: bad("first") }).length],
+        ["plain", `${bad("first")}\n${bad("second")}`, bad("first").length + 1],
+        ["link first", `${bad("first")} ${LINK}\n${bad("second")}`, bad("first").length + LINK.length + 2],
+        ["link second", `${bad("first")}\n${LINK} ${bad("second")}`, bad("first").length + 1],
+    ]) {
+        await value({ text, seen: at }, (root) => {
+            const [first, second] = root.querySelectorAll("pre.code");
+            assert.ok(root.querySelector(".r-unseen").contains(second), `${what}: split`);
+            markedIn(first, `${what}, sent`);
+            markedIn(second, `${what}, not sent`);
+            assert.ok(!root.textContent.includes("\u3164"), what);
+        });
+    }
+});
+
+test("copying a returned value gives the exact characters, as text and as a tree", async () => {
+    const copied = [];
+    const was = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: async (s) => { copied.push(s); } } } });
+    try {
+        for (const [text, treeFirst] of [[treeText, false], [treeText, true], [`${bad("see")} ${LINK}`, false]]) {
+            await value({ text, treeFirst }, async (root) => {
+                clickAt(root.querySelector('button[aria-label="copy the value"]'));
+                await settled();
+                assert.equal(copied.pop(), text);
+            });
+        }
+    } finally { Object.defineProperty(globalThis, "navigator", was); }
+});
+
+// Green before and after the trees and the value's text began to mark: a console is what a program printed, drawn as it is.
+test("console output and its print notes draw the characters as they are", async () => {
+    const d = { type: "exec-out", stdout: `${bad("out")} ${LINK}\n${bad("rest")}`, seen: bad("out").length + LINK.length + 2, stdoutNotes: [bad("note")] };
+    await drawn(h(R.RenderPanel, { d }), async (root) => {
+        await settled();
+        assert.equal(root.querySelector(".ctl-mark"), null);
+        for (const s of [bad("out"), LINK, bad("rest"), bad("note")]) assert.ok(root.textContent.includes(s), JSON.stringify(s));
+        assert.equal(root.querySelector("a.out-link").textContent, LINK);
+    }, false);
+});
