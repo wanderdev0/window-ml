@@ -584,7 +584,9 @@ An approved `allow` that came from a proposal answers a call only when the progr
 call of a program that has a manifest asks the person, though the rule matches it, and its card names the policy and says
 why. The reason: the card speaks only of what the manifest knows, so the allow reaches no further. It is judged on the
 worker's own facts where every `sh` call is judged (`judgeCall`). Whether a program has a manifest is the judge's own
-fact, which no policy can read; facts that do not say so count as not described. No rule can switch the hold off. It
+fact, which no policy can read: a rule that reads it breaks, as on any field a call does not have, so an `allow` answers
+nothing and a `deny` or an `ask` makes the call ask.
+Facts that do not say so count as not described. No rule can switch the hold off. It
 follows the policy's origin, so it survives an edit of the rule. The card and the policy's row in Settings say it in a
 fixed line. It holds back nothing else: a proposed `deny` or `ask` covers undescribed calls too, a policy the person wrote
 answers whatever it matches, and a program with no manifest keeps its allow, whose card says that nobody annotated its

@@ -770,12 +770,23 @@ test("a rule's probes are counted, not sampled: past the cap it is refused as ov
     const r = PP.checkProposal({ ...SH_RULE, when: many }, SHELL);
     assert.deepEqual(r, { error: SHP.SH_REFUSAL_BREADTH, log: { kind: "over-cap", detail: { atoms: 1 } } });
 });
-test("a rule pinned to gh with any subcommand is checked in under 1 s, and so is one written so that no flag of it is ever admitted", () => {
-    for (const when of ['(c) => c.argv[0] === "gh"', '(c) => c.argv[0] === "gh" && c.argv.length === 24 && c.argv.every((x) => !(/^-/.test(x)))']) {
-        const t0 = performance.now();
-        assert.ok("proposal" in PP.checkProposal({ ...SH_RULE, when }, SHELL), when);
-        const took = performance.now() - t0;
-        assert.ok(took < 1000, `${Math.round(took)} ms: ${when}`);
+/** The tree with every node counting the times it is looked at: the size of a check, the same on any machine. */
+const countedTree = (tree, seen) => {
+    const node = (t) => (Array.isArray(t) ? t.map(node) : t && typeof t === "object"
+        ? Object.defineProperties({}, Object.fromEntries(Object.entries(t).map(([k, v]) => { const x = node(v); return [k, { enumerable: true, get: () => { if (k === "op") seen.n++; return x; } }]; })))
+        : t);
+    return node(tree);
+};
+
+test("a rule pinned to gh with any subcommand is checked in a bounded number of node visits, and so is one written so that no flag of it is ever admitted", async () => {
+    const { judgeProbes } = await import("../src/sw/sh-probes.ts");
+    const { deriveBreadth } = await import("../src/shell/sh-breadth.ts");
+    const { liftPolicy } = await import("../src/readonly-exec/policy-lift.ts");
+    const { SHIPPED_MANIFESTS } = await import("../src/shell/sh-call.ts");
+    for (const [when, most] of [['(c) => c.argv[0] === "gh"', 10_000], ['(c) => c.argv[0] === "gh" && c.argv.length === 24 && c.argv.every((x) => !(/^-/.test(x)))', 2_000_000]]) {
+        const { tree } = liftPolicy(when, "sh"), seen = { n: 0 };
+        assert.equal(judgeProbes(countedTree(tree, seen), when, "allow", deriveBreadth(tree, SHIPPED_MANIFESTS), SHIPPED_MANIFESTS), undefined, `control: accepted: ${when}`);
+        assert.ok(seen.n > 0 && seen.n < most, `${seen.n} visits: ${when}`);
     }
 });
 
@@ -1264,6 +1275,16 @@ test("no policy can read whether the program has a manifest: a hand-written rule
     assert.equal(read.decision, undefined);
     assert.equal(read.broken, madeUp.broken.replace("annotatex", "annotated"));
     assert.deepEqual(evalPolicy('(c) => Object.keys(c).includes("annotated")', facts, "allow").decision, undefined);
+    // What the broken rule does to a call: an allow answers nothing, and a deny makes it ask, naming the rule.
+    const { shFacts } = await import("../src/shell/sh-call.ts");
+    const P = await import("../src/sw/sw-policies.ts");
+    await P.policiesReady;
+    const push = shFacts({ argv: ["git", "push"], program: { path: "/usr/bin/git", inRoot: false, fingerprint: "1:2:3:4" }, cwd: { path: "/w/proj", inRoot: true }, env: { set: [], secrets: [], free: true },
+        paths: [], repo: { root: "/w/proj", reasons: [] }, repoConfigRunsCode: false, mode: "host", sandboxed: true, placement: "host-sandbox" }, "2.50.0", { roots: ["/w/proj"] });
+    const judged = (effect) => { const run = newRun(); P.addRunPolicy(run, { consumer: "sh", effect, source: "(c) => c.annotated === true", label: "Reads it" }); return P.judgeCall(run, "sh", push, "host-sandbox"); };
+    const allow = judged("allow"), deny = judged("deny");
+    assert.deepEqual([allow.decision, allow.broken.map((b) => b.policy.label)], [undefined, ["Reads it"]]);
+    assert.deepEqual([deny.decision, P.askWhyOf(deny)?.cause, P.askWhyOf(deny)?.policy], ["ask", P.BROKEN_POLICY_CAUSE, "Reads it"]);
 });
 
 test("a proposed deny refuses calls the manifest does not describe, with no card", WK_T, async () => {
