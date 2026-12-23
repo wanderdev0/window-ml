@@ -14,6 +14,8 @@
   the summary, and skips the index gutter).
 - Drag to expand (the output cell's `.r-outgrip`).
 
+- Pages ("Pages" below): `<` and `>` under a table longer than 200 rows, over the whole table where it is stored.
+
 Not yet: SUMMARY in the exports (an open question below). Find covers the rows the grid draws, not the whole table.
 
 ## The problem
@@ -136,6 +138,34 @@ Detection is a sniff, so it follows the house rule for sniffs (say what it decid
   surfaced as an option on `fetch_url` and as a control in the view.
 - **It must be visible**: the provenance line above says `no header row — columns are positional`, so a reader
   who sees `0 1 2` knows it was decided rather than lost.
+
+## Pages
+
+ROWS mode draws one page of 200 rows (`PY_DF_ROWS`), and a table longer than that gets a page control under the grid:
+`<`, `>`, and the rows on screen out of the source's count, `201-400 of 50,000`. The control is there because the table
+is long; no call asks for it, and nothing about it reaches the model. A table of 200 rows or fewer is drawn as before.
+
+**Which rows it pages through.** The panel holds at most the first 200 rows of a fetched table. Turning past them, or
+sorting a table of which only a part is held, reads the whole table from the value store: the read the summary and the
+copy control make, shared with them (`readWholeTable`, the last 4 tables kept).
+
+**The bound.** That read answers every row or refuses. It never answers a part. It refuses past 5,000,000 cells, rows
+times columns (`MAX_STORED_READ_CELLS`), and the decoded table is held in the panel's memory while it is one of the 4.
+
+**Where the whole table cannot be read** the control pages the rows held and says what they are: `1-200 of the first 200
+of 50,000`, with the reason on its tip. That is a host with no value store (the chat page), a value the store no longer
+has, a table past the bound, and a table with two columns of one name, because the read finds a column by its name and
+would answer the first one's cells for both.
+
+**A sort orders the whole table or says it did not.** While the whole table loads, the rows stay in the order they
+were and the control says it is reading. Where it cannot be read, the sort orders the rows held and the control reads
+`sorted within the first 200 of 50,000`. A sort returns to the first page. The index gutter keeps each row's place in the source.
+
+**The count** is the source's own (`rowCount`), or the rows held where they are all there is. Where the source's count
+is not known, none is printed.
+
+Find covers the page on screen. The page, like the sort, is the grid's own state: it is not stored, and the exports and
+the model's text are the same whichever page is shown.
 
 ## What "copy CSV" copies
 
