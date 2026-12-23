@@ -40,12 +40,13 @@ const commitsOf = (host) => host.calls.filter((c) => c.call === "commit").map((c
 /**
  * One exec that puts the attached file (or runs `argv`), with a policy saved before the call or while its card waits.
  * @param o `person`: the person's answer to a card still waiting after that
- * @returns the call's value, the asks raised, how many still waited after the policy, the commits by then, and the shell's run-log records
+ * @returns the call's value, the asks raised, how many still waited after the policy, the commits by then, the shell's run-log records and the step's spans
  */
 async function call({ host, argv, policy, when, person }) {
     let hash, started;
     const start = new Promise((r) => (started = r));
     const last = new Map();
+    let spans = [];
     let waiting = null, committedBeforeAnswer = null, saved = null;
     const add = async (bg) => { saved = await bg.send({ type: "POLICIES", payload: { op: "add", consumer: "sh", ...policy } }, EXT); };
     const js = () => `(async () => { try { return JSON.stringify(await ${argv ? `ml.sh.run(${JSON.stringify(argv)})` : `ml.sh.put(${JSON.stringify(`@file:${fileId(hash, 1)}`)}, "notes.txt")`}); } catch (e) { return JSON.stringify({ threw: e.message, code: e.code }); } })()`;
@@ -57,6 +58,7 @@ async function call({ host, argv, policy, when, person }) {
         },
         between: async (_i, { bg: b }) => { await start; if (when === "before") await add(b); },
         onStep: async (b, ev) => {
+            if (ev.shCalls) spans = JSON.parse(JSON.stringify(ev.shCalls));
             for (const a of ev.asks ?? []) last.set(a.id, JSON.parse(JSON.stringify(a)));
             const a = (ev.asks ?? []).find((x) => x.state === "pending");
             if (!a || waiting !== null) return;
@@ -72,7 +74,7 @@ async function call({ host, argv, policy, when, person }) {
     if (policy) assert.equal(saved?.error, undefined, "positive control: the policy was saved");
     const value = JSON.parse(returnedValue(results[0]) ?? /^value: (.*)$/m.exec(results[0])?.[1] ?? "null");
     const log = (await bg.context.__mlRunLog.all()).filter((r) => r.run === hash && r.subsystem === "shell");
-    return { value, asks: [...last.values()], waiting: waiting ?? 0, committedBeforeAnswer, log };
+    return { value, asks: [...last.values()], waiting: waiting ?? 0, committedBeforeAnswer, log, spans };
 }
 const reasonOf = (r, kind) => r.log.filter((x) => x.kind === kind).map((x) => x.reason);
 const allow = (source) => ({ effect: "allow", source, label: "my rule" });
@@ -151,3 +153,18 @@ test("ml.sh.run whose card a policy answered, and whose script changed before th
     assert.equal(host.calls.filter((c) => c.call === "start").length, 1, "nothing started after the change");
     assert.deepEqual(reasonOf(r, "pin-changed"), ["policy"]);
 });
+
+// --- the step's record of a call nobody was asked about: only a call that raised no card has one ---
+
+for (const [name, argv] of [["ml.sh.run", ["python3", "x.py"]], ["ml.sh.put, a new file", undefined]]) {
+    test(`${name}: a card a policy answered is no unasked call, and the same policy saved before the call makes it one`, T, async () => {
+        const of = (when) => call({ host: argv ? fakeNativeHost() : putHost(false), argv, policy: allow(argv ? ANY : IN_ROOT), when, person: false });
+        const carded = await of("waiting"), free = await of("before");
+        assert.deepEqual([carded.asks.map((a) => a.by), free.asks.length], [[{ policy: "my rule" }], 0], "control: one card, answered by the policy, and none");
+        for (const r of [carded, free]) assert.equal(r.value.threw, undefined, "control: the call ran");
+        // A run always leaves a span, for its measurements; a put leaves one only when nobody was asked.
+        assert.deepEqual(carded.spans.map((s) => s.unasked), argv ? [undefined] : []);
+        assert.equal(free.spans.length, 1);
+        assert.deepEqual([free.spans[0].unasked?.by, free.spans[0].unasked?.policy], ["policy", "my rule"]);
+    });
+}
