@@ -454,7 +454,7 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                 verdict = v;
                 // Judged again where the process starts: a policy saved while the card waited still holds.
                 const again = judgeCall(ctx.runId, "sh", asPolicyFacts(f), f.placement);
-                if (again.decision === "deny") { await discard(); return refuse("Denied", `ml.sh: ${denyText(again.by)}`); }
+                if (again.decision === "deny") { await discard(); return refuse("Denied", policyRefusal("ml.sh", again.by)); }
                 if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh: the run was cancelled"); }
                 // Its task ended or was cancelled while the call was judged: nothing starts.
                 if (taskOver(ctx)) { await discard(); return refuse("Denied", taskEndedRefusal("ml.sh")); }
@@ -543,6 +543,9 @@ const denyText = (by: unknown): string => `the policy "${speakable((by as { labe
 /** How a refusal ends, by the call: what did not happen. */
 const NOT_DONE = { "ml.sh": "the program did not run", "ml.sh.put": "nothing was written" };
 
+/** What the model reads when a policy refuses the call, before a card or after one. */
+const policyRefusal = (call: keyof typeof NOT_DONE, by: unknown): string => `${call}: ${denyText(by)}; ${NOT_DONE[call]}`;
+
 /** What the model reads when an ask was not allowed: the person is named only when they declined this card. A policy, a
  *  task's own rule and an ask nobody answered have their sentence in the note. */
 const refusalText = (call: keyof typeof NOT_DONE, o: AskOutcome): string =>
@@ -556,7 +559,7 @@ const refusalText = (call: keyof typeof NOT_DONE, o: AskOutcome): string =>
  */
 export async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: string; policy?: string; waitedMs?: number; askId?: string } | { refused: string }> {
     const j = judgeCall(ctx.runId, "sh", asPolicyFacts(f), f.placement);
-    if (j.decision === "deny") return { refused: `ml.sh: ${denyText(j.by)}; ${NOT_DONE["ml.sh"]}` };
+    if (j.decision === "deny") return { refused: policyRefusal("ml.sh", j.by) };
     if (j.decision === "allow") {
         if (j.by === "builtin") return { by: "builtin" };
         const policy = (j.by as { label?: string } | undefined)?.label ?? "?";
@@ -920,7 +923,7 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
 export async function decidePut(ctx: ShCallContext, f: PutFacts): Promise<{ by: string; policy?: string; askId?: string } | { refused: string }> {
     const c = f as unknown as Record<string, unknown> & { effects: EffectsData };
     const j = judgeCall(ctx.runId, "sh", c, f.placement);
-    if (j.decision === "deny") return { refused: `ml.sh.put: ${denyText(j.by)}; nothing was written` };
+    if (j.decision === "deny") return { refused: policyRefusal("ml.sh.put", j.by) };
     if (j.decision === "allow" && !f.put.exists) {
         if (j.by === "builtin") return { by: "builtin" };
         const policy = (j.by as { label?: string } | undefined)?.label ?? "?";
@@ -931,6 +934,6 @@ export async function decidePut(ctx: ShCallContext, f: PutFacts): Promise<{ by: 
     if (!o.allowed) return { refused: refusalText("ml.sh.put", o) };
     // Judged again: a deny saved while the card waited still holds.
     const again = judgeCall(ctx.runId, "sh", c, f.placement);
-    if (again.decision === "deny") return { refused: `ml.sh.put: ${denyText(again.by)}; nothing was written` };
+    if (again.decision === "deny") return { refused: policyRefusal("ml.sh.put", again.by) };
     return { by: o.answeredBy ?? "person", ...(o.askId ? { askId: o.askId } : {}) };
 }
