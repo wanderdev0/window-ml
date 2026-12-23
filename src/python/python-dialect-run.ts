@@ -53,10 +53,22 @@ def _ml_not_inert(_roots, _cap=2000000):
     _pl = _sys.modules.get("pathlib")
     if _pl is not None:
         _scalar |= {_pl.PurePosixPath, _pl.PosixPath}
-    # ml.Point and ml.Box hold only checked numbers and cannot be changed (ml-points.ts); matched on the exact type too.
+    # ml.Point and ml.Box (ml-points.ts), matched on the exact type, and only while every field holds a plain finite number:
+    # read here through the slot itself, so a field or a class an approved cell changed is refused and runs nothing.
     _pts = _sys.modules.get("_ml_point_types")
-    if _pts is not None:
-        _scalar |= {_pts.Point, _pts.Box}
+    _ptf = {_pts.Point: ("x", "y"), _pts.Box: ("left", "top", "right", "bottom")} if type(_pts) is _t.ModuleType else {}
+    def _pt_sound(_o, _k):
+        for _f in (*_ptf[_k], "_image"):
+            _s = type.__getattribute__(_k, "__dict__").get(_f)
+            if type(_s) is not _t.MemberDescriptorType or _s.__objclass__ is not _k or _s.__name__ != _f:
+                return False
+            try:
+                _v = _s.__get__(_o)
+            except AttributeError:
+                return False
+            if not (_v is None if _f == "_image" else type(_v) in (int, float) and float("-inf") < _v < float("inf")):
+                return False
+        return True
     _pdscalar = {_pd.Timestamp, _pd.Timedelta, type(_pd.NaT), type(_pd.NA), _pd.Period} if _pd else set()
     _pdobj = (_pd.DataFrame, _pd.Series) if _pd else ()
     # Exact types, from the modules' own attributes: numpy's scalar types but object_ and void (either can hold an object),
@@ -76,6 +88,8 @@ def _ml_not_inert(_roots, _cap=2000000):
                 return "it leaves " + _ml_what(_name) + " too large to check for anything but data"
             _ty = type(_x)
             if _ty in _scalar or _ty in _pdscalar or _ty in _npscalar:
+                continue
+            if _ty in _ptf and _pt_sound(_x, _ty):
                 continue
             if _ty in _seq:
                 _stack.extend(_x)

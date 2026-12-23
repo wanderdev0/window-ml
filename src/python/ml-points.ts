@@ -25,18 +25,152 @@ export const POINTS_WITH_IMAGE = "ml.Point and ml.Box are viewport pixels, and t
 export const POINT_TYPE_ERROR = "ml.Point takes two finite numbers, x and y, in viewport pixels";
 /** `ml.Box`'s TypeError. */
 export const BOX_TYPE_ERROR = "ml.Box takes four finite numbers, left, top, right and bottom, in viewport pixels";
-/** `ml.Box`'s ValueError. */
+/** The limit as a person reads it, from the constant: `1,000,000`. */
+const MAX_COORD_TEXT = POINTS_MAX_COORD.toLocaleString("en-US");
+/** `ml.Point`'s ValueError for a finite coordinate past the limit. */
+export const POINT_RANGE_ERROR = `ml.Point takes coordinates in viewport pixels, at most ${MAX_COORD_TEXT} from zero`;
+/** `ml.Box`'s ValueError for a finite coordinate past the limit. */
+export const BOX_RANGE_ERROR = `ml.Box takes coordinates in viewport pixels, at most ${MAX_COORD_TEXT} from zero`;
+/** The result's line after a refused mint inside a list or dict: how many of what the cell returned have no token. */
+export const pointsLeft = (left: number, total: number): string => `Minting stopped there: ${left} of the ${total} points and boxes are left as numbers.`;
+/** `ml.Box`'s ValueError for sides in the wrong order. */
 export const BOX_ORDER_ERROR = "ml.Box takes left, top, right, bottom; right must be greater than left and bottom greater than top (it does not take a width and height)";
 /** `help(ml.Point)`. */
 export const POINT_DOC = "A point on the page, in viewport pixels. Return it to get a clickable @pt.";
 /** `help(ml.Box)`. */
 export const BOX_DOC = "A region of the page, in viewport pixels: left, top, right, bottom. Return it to get a @box.";
 
+/** The module's own source, run once in its own globals: no function in it can see, or keep alive, a cell's namespace. */
+const POINTS_MODULE = /* python */ `
+import sys
+made = False
+_set = object.__setattr__
+_np_real = []
+
+def _num(v):
+    _t = type(v)
+    if _t is not int and _t is not float:
+        _np = sys.modules.get("numpy")
+        if _np is None:
+            return None
+        if not _np_real:
+            _np_real.extend(_k for _k in set(_np.sctypeDict.values()) if issubclass(_k, (_np.integer, _np.floating))
+                            and _k is not _np.longdouble and not issubclass(_k, _np.timedelta64))
+        if not any(_t is _k for _k in _np_real):
+            return None
+        v = v.item()
+    return v if float("-inf") < v < float("inf") else None
+
+def _take(vals, type_error, range_error):
+    # Every value's type before any value's range, so the sentence raised is true of the call.
+    global made
+    _n = [_num(_v) for _v in vals]
+    if any(_v is None for _v in _n):
+        raise TypeError(type_error)
+    if not all(-${POINTS_MAX_COORD} <= _v <= ${POINTS_MAX_COORD} for _v in _n):
+        raise ValueError(range_error)
+    made = True
+    return _n
+
+class _Value:
+    __slots__ = ()
+    def __setattr__(self, k, v): raise AttributeError("a " + type(self).__name__ + " is read-only")
+    def __delattr__(self, k): raise AttributeError("a " + type(self).__name__ + " is read-only")
+    # An operator runs its method under the dialect's gate, so these use only what a cell may, and _hash_of is admitted.
+    def __hash__(self): return _hash_of(self)
+
+class Point(_Value):
+    ${JSON.stringify(POINT_DOC)}
+    __slots__ = ("x", "y", "_image")
+    def __init__(self, x, y):
+        x, y = _take((x, y), ${JSON.stringify(POINT_TYPE_ERROR)}, ${JSON.stringify(POINT_RANGE_ERROR)})
+        _set(self, "x", x); _set(self, "y", y); _set(self, "_image", None)
+    def __repr__(self): return f"ml.Point({self.x!r}, {self.y!r})"
+    # The exact type first, so no other value's code runs. Equal by numbers: 1 and 1.0 are, and hash alike.
+    def __eq__(self, o): return self is o or (type(o) is Point and type(self) is Point and self.x == o.x and self.y == o.y)
+    __hash__ = _Value.__hash__
+
+class Box(_Value):
+    ${JSON.stringify(BOX_DOC)}
+    __slots__ = ("left", "top", "right", "bottom", "_image")
+    def __init__(self, left, top, right, bottom):
+        left, top, right, bottom = _take((left, top, right, bottom), ${JSON.stringify(BOX_TYPE_ERROR)}, ${JSON.stringify(BOX_RANGE_ERROR)})
+        if right <= left or bottom <= top:
+            raise ValueError(${JSON.stringify(BOX_ORDER_ERROR)})
+        _set(self, "left", left); _set(self, "top", top); _set(self, "right", right); _set(self, "bottom", bottom)
+        _set(self, "_image", None)
+    def __repr__(self): return f"ml.Box({self.left!r}, {self.top!r}, {self.right!r}, {self.bottom!r})"
+    def __eq__(self, o):
+        return self is o or (type(o) is Box and type(self) is Box and self.left == o.left and self.top == o.top
+                             and self.right == o.right and self.bottom == o.bottom)
+    __hash__ = _Value.__hash__
+
+for _c in (Point, Box):
+    _c.__module__ = "ml"
+_fields = {Point: ("x", "y"), Box: ("left", "top", "right", "bottom")}
+_reads = {_c: [_c.__dict__[_f].__get__ for _f in _fs] for _c, _fs in _fields.items()}
+
+def _numbers(o):
+    _t = type(o)
+    return [_r(o, _t) for _r in _reads[_t]] if _t is Point or _t is Box else None
+
+def _hash_of(o):
+    _n = _numbers(o)
+    return object.__hash__(o) if _n is None else hash((type(o).__name__, *_n))
+
+def plain(o):
+    _n = _numbers(o)
+    return None if _n is None else dict(zip(_fields[type(o)], _n))
+
+# Functions, so each keeps its own container's path while the search is inside another.
+def _items(path, pairs):
+    for _i, _y in pairs:
+        yield (*path, _i), _y
+
+def _entries(path, d, dumps):
+    # A key as json writes it, so the place is found again in the parsed value. json refuses any other key.
+    for _k, _y in d.items():
+        if type(_k) in (str, int, float, bool, type(None)):
+            yield (*path, _k if type(_k) is str else dumps(_k)), _y
+
+def found(value, dumps):
+    _out, _total, _visited, _cut = [], 0, 0, False
+    _todo = [iter([((), value)])]
+    while _todo:
+        _next = next(_todo[-1], None)
+        if _next is None:
+            _todo.pop()
+            continue
+        _visited += 1
+        if _visited > ${POINTS_MAX_VISITED}:
+            _cut = True
+            break
+        _path, _x = _next
+        _t = type(_x)
+        if _t is Point or _t is Box:
+            _total += 1
+            if len(_out) < ${POINTS_MAX_TOKENS}:
+                _out.append([list(_path), _numbers(_x)])
+        elif len(_path) < ${POINTS_MAX_DEPTH}:
+            if _t is list or _t is tuple:
+                _todo.append(_items(_path, enumerate(_x)))
+            elif _t is dict:
+                _todo.append(_entries(_path, _x, dumps))
+    return dumps({"points": _out, "total": _total, "cut": _cut}) if _total or _cut else None
+
+def admit(rx, facade):
+    rx.allow_kind(facade, ["Point", "Box"])
+    for _c, _fs in _fields.items():
+        rx.allow_kind(_c, list(_fs))
+        rx.allow_call(_c, True, None)
+    rx.allow_call(_hash_of, True, None)
+`;
+
 /**
  * The Python half: defines `_ml_point_types()`, returning the module `sys.modules["_ml_point_types"]`, built on the first
  * call in an interpreter and the same one after. A point kept from one cell is therefore the type the next cell's search
  * looks for, though the `ml` facade is rebuilt each cell. The module holds:
- * - `Point`, `Box`: read-only values. Every argument is matched on its EXACT type before any method of it could run.
+ * - `Point`, `Box`: read-only values, equal when their type and numbers are. Every argument is matched on its EXACT type before any method of it could run.
  * - `made`: whether one was ever built here. With none, a cell's result is not searched.
  * - `found(value, dumps)`: `{"points": [[path, numbers], …], "total": n, "cut": bool}` as JSON text, or None. It compares
  *   types by identity, enters only an exact `list`, `tuple` or `dict`, and calls nothing the cell could have defined.
@@ -47,114 +181,10 @@ export const ML_POINT_TYPES = /* python */ `
 def _ml_point_types():
     import sys, types
     _m = sys.modules.get("_ml_point_types")
-    if type(_m) is types.ModuleType:
-        return _m
-    _m = types.ModuleType("_ml_point_types")
-    _m.made = False
-    _set = object.__setattr__
-    _np_real = []
-
-    def _num(v):
-        _t = type(v)
-        if _t is not int and _t is not float:
-            _np = sys.modules.get("numpy")
-            if _np is None:
-                return None
-            if not _np_real:
-                _np_real.extend(_k for _k in set(_np.sctypeDict.values()) if issubclass(_k, (_np.integer, _np.floating))
-                                and _k is not _np.longdouble and not issubclass(_k, _np.timedelta64))
-            if not any(_t is _k for _k in _np_real):
-                return None
-            v = v.item()
-        return v if -${POINTS_MAX_COORD} <= v <= ${POINTS_MAX_COORD} else None
-
-    class _Value:
-        __slots__ = ()
-        def __setattr__(self, k, v): raise AttributeError("a " + type(self).__name__ + " is read-only")
-        def __delattr__(self, k): raise AttributeError("a " + type(self).__name__ + " is read-only")
-
-    class Point(_Value):
-        ${JSON.stringify(POINT_DOC)}
-        __slots__ = ("x", "y", "_image")
-        def __init__(self, x, y):
-            x, y = _num(x), _num(y)
-            if x is None or y is None:
-                raise TypeError(${JSON.stringify(POINT_TYPE_ERROR)})
-            _set(self, "x", x); _set(self, "y", y); _set(self, "_image", None)
-            _m.made = True
-        def __repr__(self): return f"ml.Point({self.x!r}, {self.y!r})"
-
-    class Box(_Value):
-        ${JSON.stringify(BOX_DOC)}
-        __slots__ = ("left", "top", "right", "bottom", "_image")
-        def __init__(self, left, top, right, bottom):
-            left, top, right, bottom = _num(left), _num(top), _num(right), _num(bottom)
-            if left is None or top is None or right is None or bottom is None:
-                raise TypeError(${JSON.stringify(BOX_TYPE_ERROR)})
-            if right <= left or bottom <= top:
-                raise ValueError(${JSON.stringify(BOX_ORDER_ERROR)})
-            _set(self, "left", left); _set(self, "top", top); _set(self, "right", right); _set(self, "bottom", bottom)
-            _set(self, "_image", None)
-            _m.made = True
-        def __repr__(self): return f"ml.Box({self.left!r}, {self.top!r}, {self.right!r}, {self.bottom!r})"
-
-    for _c in (Point, Box):
-        _c.__module__, _c.__qualname__ = "ml", _c.__name__
-    _fields = {Point: ("x", "y"), Box: ("left", "top", "right", "bottom")}
-    _reads = {_c: [_c.__dict__[_f].__get__ for _f in _fs] for _c, _fs in _fields.items()}
-
-    def _numbers(o):
-        _t = type(o)
-        return [_r(o, _t) for _r in _reads[_t]] if _t is Point or _t is Box else None
-
-    def plain(o):
-        _n = _numbers(o)
-        return None if _n is None else dict(zip(_fields[type(o)], _n))
-
-    # Functions, so each keeps its own container's path while the search is inside another.
-    def _items(path, pairs):
-        for _i, _y in pairs:
-            yield (*path, _i), _y
-
-    def _entries(path, d, dumps):
-        # A key as json writes it, so the place is found again in the parsed value. json refuses any other key.
-        for _k, _y in d.items():
-            if type(_k) in (str, int, float, bool, type(None)):
-                yield (*path, _k if type(_k) is str else dumps(_k)), _y
-
-    def found(value, dumps):
-        _out, _total, _visited, _cut = [], 0, 0, False
-        _todo = [iter([((), value)])]
-        while _todo:
-            _next = next(_todo[-1], None)
-            if _next is None:
-                _todo.pop()
-                continue
-            _visited += 1
-            if _visited > ${POINTS_MAX_VISITED}:
-                _cut = True
-                break
-            _path, _x = _next
-            _t = type(_x)
-            if _t is Point or _t is Box:
-                _total += 1
-                if len(_out) < ${POINTS_MAX_TOKENS}:
-                    _out.append([list(_path), _numbers(_x)])
-            elif len(_path) < ${POINTS_MAX_DEPTH}:
-                if _t is list or _t is tuple:
-                    _todo.append(_items(_path, enumerate(_x)))
-                elif _t is dict:
-                    _todo.append(_entries(_path, _x, dumps))
-        return dumps({"points": _out, "total": _total, "cut": _cut}) if _total or _cut else None
-
-    def admit(rx, facade):
-        rx.allow_kind(facade, ["Point", "Box"])
-        for _c, _fs in _fields.items():
-            rx.allow_kind(_c, list(_fs))
-            rx.allow_call(_c, True, None)
-
-    _m.Point, _m.Box, _m.plain, _m.found, _m.admit = Point, Box, plain, found, admit
-    sys.modules["_ml_point_types"] = _m
+    if type(_m) is not types.ModuleType:
+        _m = types.ModuleType("_ml_point_types")
+        exec(${JSON.stringify(POINTS_MODULE)}, _m.__dict__)
+        sys.modules["_ml_point_types"] = _m
     return _m
 `;
 
@@ -221,7 +251,7 @@ export interface MintedPoints {
 
 /**
  * Mint the checked points, one `mint` call each, in reading order. The first refusal ends it (the page would refuse the
- * rest for the same reason): what was minted stays, the others stay numbers, and one line carries the reason.
+ * rest for the same reason): what was minted stays, the others stay numbers, and one line carries the reason and how many.
  * @param found what {@link readPoints} returned
  * @param value the cell's value, parsed; not changed
  * @param mint mints one token, as `cast` does
@@ -230,6 +260,7 @@ export async function mintPoints(found: FoundPoints, value: unknown, mint: (p: F
     const notes: string[] = [];
     let out = value;
     let failed = false;
+    let minted = 0;
     for (const p of found.points) {
         const kind = p.pt ? "@pt" : "@box";
         let token: string;
@@ -237,11 +268,12 @@ export async function mintPoints(found: FoundPoints, value: unknown, mint: (p: F
         catch (e) {
             const text = `${coords(p)}, but no ${kind} token was minted: ${(e as Error)?.message || e}`;
             if (!p.path.length) return { value, whole: { text }, notes };
-            notes.push(text);
+            notes.push(`${text}. ${pointsLeft(found.total - minted, found.total)}`);
             failed = true;
             break;
         }
         if (!p.path.length) return { value, whole: { token, text: `→ ${token} at ${coords(p)}` }, notes };
+        minted++;
         if (out === value) out = structuredClone(value);
         (at(out, p.path.slice(0, -1)) as Record<string | number, unknown>)[p.path[p.path.length - 1]] = `${token} ${coords(p)}`;
     }

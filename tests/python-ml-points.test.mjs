@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { wrapUserSetup, wrapUserScript, injectInputs } from "../src/python/python-runtime.ts";
 import { dialectSetup } from "../src/python/python-dialect-run.js";
 import { buildPythonTool } from "../src/python/python-tool.ts";
-import { readPoints, mintPoints, POINTS_MAX_TOKENS, POINTS_MAX_VISITED, POINTS_DESCRIPTION, POINTS_CUT, POINTS_WITH_IMAGE, POINT_TYPE_ERROR, BOX_TYPE_ERROR, BOX_ORDER_ERROR, POINT_DOC, BOX_DOC, pointsOverCount } from "../src/python/ml-points.ts";
+import { readPoints, mintPoints, POINTS_MAX_TOKENS, POINTS_MAX_VISITED, POINTS_DESCRIPTION, POINTS_CUT, POINTS_WITH_IMAGE, POINT_TYPE_ERROR, BOX_TYPE_ERROR, BOX_ORDER_ERROR, POINT_RANGE_ERROR, BOX_RANGE_ERROR, POINT_DOC, BOX_DOC, pointsOverCount } from "../src/python/ml-points.ts";
 
 const PYODIDE_DIR = path.resolve(import.meta.dirname, "../dist/pyodide");
 const DATA_DIR = path.resolve(import.meta.dirname, "../notebooks/python-dialect/data");
@@ -70,8 +70,8 @@ row("ml.Point: a numpy real scalar is taken by its exact type, as xs.mean() give
     assert.deepEqual(r.points.points, [[[], [1.5, 7]]]);
 });
 
-row("ml.Point and ml.Box: anything but finite in-range numbers raises the one sentence, and calls no method of the argument", async () => {
-    for (const bad of ["True", "'5'", "None", "float('nan')", "float('inf')", "2e6", "10**400", "[1]", "1j"]) {
+row("ml.Point and ml.Box: anything but finite numbers raises the one sentence, and calls no method of the argument", async () => {
+    for (const bad of ["True", "'5'", "None", "float('nan')", "float('inf')", "[1]", "1j"]) {
         const p = await cell(`return ml.Point(1, ${bad})`);
         assert.equal(p.refused, undefined, p.refused);
         assert.ok(p.error?.trim().endsWith(`TypeError: ${POINT_TYPE_ERROR}`), `${bad}: ${p.error}`);
@@ -101,7 +101,81 @@ row("ml.Box: a box out of order raises, naming the order", async () => {
     }
 });
 
+row("ml.Point and ml.Box: a finite number past the limit is told the limit, and a wrong type beside it wins", async () => {
+    assert.equal(POINT_RANGE_ERROR, "ml.Point takes coordinates in viewport pixels, at most 1,000,000 from zero");
+    for (const far of ["2e6", "-1000001", "10**400"]) {
+        assert.ok((await cell(`return ml.Point(1, ${far})`)).error?.trim().endsWith(`ValueError: ${POINT_RANGE_ERROR}`), far);
+        assert.ok((await cell(`return ml.Box(0, 0, ${far}, 5)`)).error?.trim().endsWith(`ValueError: ${BOX_RANGE_ERROR}`), far);
+    }
+    assert.ok((await cell("return ml.Point(2e6, 'x')")).error?.trim().endsWith(`TypeError: ${POINT_TYPE_ERROR}`));
+    assert.deepEqual((await ran("return ml.Point(1000000, -1e6)")).points.points, [[[], [1000000, -1e6]]]);
+});
+
 // --- inside the read-only dialect ---
+
+row("inside: a format spec on a point raises, and a float subclass's __repr__ is never reached by printing", async () => {
+    const r = await cell("p = ml.Point(1, 2)\nreturn f'{p:>10}'");
+    assert.equal(r.refused, undefined, r.refused);
+    assert.match(r.error, /TypeError: unsupported format string/);
+    const s = await ran(`
+seen = []
+class F(float):
+    def __repr__(self): seen.append("repr"); return "F"
+    def __format__(self, spec): seen.append("format"); return "F"
+try: print(ml.Point(F(1), 2))
+except TypeError: seen.append("refused")
+return seen`, { inside: false });
+    assert.deepEqual(s.value, ["refused"]);
+});
+
+row("the data check: a point whose field an approved cell replaced is refused when a later cell returns or binds it", async () => {
+    // The outside mark keeps such a cell from being tried at all; this wrapper sits below it, so the check itself answers.
+    for (const bad of ["len", "'5'", "object()", "[1]", "True", "float('nan')", "float('inf')", "(lambda: 1)"]) {
+        for (const field of ["y", "_image"]) {
+            const { ns } = await ran(`p = ml.Point(1, 2)\nobject.__setattr__(p, "${field}", ${bad})\nreturn 1`, { inside: false });
+            for (const use of ["return p", "q = p\nreturn 1", "return [ml.Point(3, 4), p]", "return {'a': ml.Point(3, 4), 'b': p}"]) {
+                const r = await cell(use, { ns });
+                assert.match(r.refused ?? "", /holding a Point, which the dialect cannot vouch for/, `${field}=${bad}: ${use}`);
+                assert.equal(r.points, undefined);
+            }
+        }
+    }
+    const { ns } = await ran("b = ml.Box(1, 2, 3, 4)\nobject.__setattr__(b, 'top', len)\nreturn 1", { inside: false });
+    assert.ok((await cell("return b", { ns })).refused);
+});
+
+row("the data check: a subclass, a same-named class, a faked __class__ and a deleted field are refused; good points in a list and a dict pass", async () => {
+    const { ns } = await ran(`
+class Sub(ml.Point): pass
+class Point:
+    __slots__ = ("x", "y", "_image")
+    def __init__(self): self.x, self.y, self._image = 1, 2, None
+class Fake:
+    @property
+    def __class__(self): return ml.Point
+sub, named, fake, gone = Sub(1, 2), Point(), Fake(), ml.Point(1, 2)
+object.__delattr__(gone, "x")
+return 1`, { inside: false });
+    for (const v of ["sub", "named", "fake", "gone"]) assert.ok((await cell(`return ${v}`, { ns })).refused, v);
+    const r = await ran("return [[ml.Point(1, 2), ml.Point(3, 4)], {'a': ml.Box(1, 2, 3, 4)}]");
+    assert.equal(r.points.total, 3);
+});
+
+row("the data check: a class whose field an approved cell turned into a property is refused and the property never runs", async () => {
+    const { ns } = await ran(`
+P = ml.Point
+p = P(1, 2)
+hits = []
+keep = P.__dict__["x"]
+P.x = property(lambda self: hits.append(1) or 5)
+return 1`, { inside: false });
+    const r = await cell("return p", { ns });
+    // The class is every later row's too, so it is put back before anything is asserted.
+    const hits = await ran("P.x = keep\nreturn len(hits)", { ns, inside: false });
+    assert.ok(r.refused);
+    assert.equal(hits.value, 0);
+});
+
 
 row("inside: building one, reading its fields and keeping it in a variable run without asking", async () => {
     const r = await ran("p = ml.Point(3, 4)\nb = ml.Box(0, 1, 2, 3)\nreturn [p.x + p.y, b.left, b.top, b.right, b.bottom, [ml.Point(i, i).x for i in range(3)]]");
@@ -112,11 +186,41 @@ row("inside: building one, reading its fields and keeping it in a variable run w
 row("inside: setting or deleting a field, the hidden link, a subclass, the type as a callable or a value, and changing the type all ask", async () => {
     for (const code of ["p = ml.Point(1, 2)\np.x = 5", "p = ml.Point(1, 2)\ndel p.x", "p = ml.Point(1, 2)\nreturn p._image", "p = ml.Point(1, 2)\np._image = 1",
         "class Q(ml.Point): pass", "return list(map(ml.Point, [1], [2]))", "P = ml.Point\nreturn 1", "return [ml.Point]", "ml.Point.x = 3", "ml.Point = 3", "ml.Point.__init__ = 3",
-        "p = ml.Point(1, 2)\np.__init__(5, 6)", "return ml.Point.__new__(ml.Point)", "return object.__setattr__(ml.Point(1, 2), 'x', 9)", "return setattr(ml.Point(1, 2), 'x', 9)", "import _ml_point_types"]) {
+        "p = ml.Point(1, 2)\np.__init__(5, 6)", "return ml.Point.__new__(ml.Point)", "return object.__setattr__(ml.Point(1, 2), 'x', 9)", "return setattr(ml.Point(1, 2), 'x', 9)", "import _ml_point_types", "p = ml.Point(1, 2)\nt = type(p)\nreturn 1", "return type(ml.Point(1, 2))"]) {
         const r = await cell(code);
         assert.ok(r.refused, `ran: ${code} ${r.error ?? ""}`);
         assert.equal(r.points, undefined, code);
     }
+});
+
+row("inside: two are equal when their type and numbers are; a box, a tuple and any other object are not, and none of its code runs", async () => {
+    const r = await ran(`p = ml.Point(1, 2)
+b = ml.Box(1, 2, 3, 4)
+return [p == ml.Point(1, 2), p == ml.Point(1.0, 2), p == ml.Point(1, 3), p != ml.Point(1, 2), p != ml.Point(1, 3), p == b, b == ml.Box(1, 2, 3, 4),
+        b == ml.Box(1, 2, 3, 5), p == (1, 2), (1, 2) == p, p != (1, 2), p == None, p in [ml.Point(1, 2)], len({p, ml.Point(1.0, 2), b})]`);
+    assert.deepEqual(r.value, [true, true, false, false, true, false, true, false, false, false, true, false, true, 2]);
+    const h = await ran(`
+seen = []
+class T(tuple):
+    def __eq__(self, o): seen.append(1); return True
+    __hash__ = tuple.__hash__
+return [ml.Point(1, 2) == T((1, 2)), ml.Point(1, 2) != T((1, 2)), seen, hash(ml.Point(1, 2)) == hash(ml.Point(1.0, 2.0))]`, { inside: false });
+    assert.deepEqual(h.value, [false, true, [], true]);
+});
+
+row("inside: isinstance, a function's annotations and comparing the type run without asking", async () => {
+    const r = await ran("def f(p: ml.Point) -> ml.Box: return p.x\np = ml.Point(1, 2)\nreturn [isinstance(p, ml.Point), isinstance(p, (ml.Point, ml.Box)), f(p), type(p) is ml.Point, ml.Point == ml.Point]");
+    assert.deepEqual(r.value, [true, true, 1, true, true]);
+});
+
+row("inside: a type passed to the cell's own function runs, as any type does, and gives it nothing but the constructor", async () => {
+    assert.equal((await ran("def f(t): return t(3, 4).x\nreturn f(type(ml.Point(1, 2)))")).value, 3);
+    for (const body of ["t.x = 1", "return t.__init__", "return t.__dict__", "return setattr(t, 'x', 1)", "return t.mro()"]) assert.ok((await cell(`def f(t):\n    ${body}\nreturn f(type(ml.Point(1, 2)))`)).refused, body);
+});
+
+row("the types keep no cell's namespace: their functions' globals are their own module's", async () => {
+    const r = await ran("import sys\nm = sys.modules['_ml_point_types']\nreturn [m.found.__globals__ is vars(m), ml.Point.__init__.__globals__ is vars(m), ml.Box.__eq__.__globals__ is vars(m), '_ml_src' in vars(m)]", { inside: false });
+    assert.deepEqual(r.value, [true, true, true, false]);
 });
 
 row("inside: a cell refused after it built points lists none", async () => {
@@ -197,6 +301,8 @@ m = sys.modules["_ml_point_types"]
 m.made = False
 return [0] * 20000`, { inside: false });
     assert.equal(off.points, undefined);
+    const plain = tool({ value: off.value });
+    assert.ok(!(await plain.t.run({ code: "x" })).content.includes(POINTS_CUT));
     py.runPython("import sys; sys.modules['_ml_point_types'].made = True");
 });
 
@@ -233,17 +339,17 @@ test("mintPoints: the first refusal stops the minting, says why once, and leaves
     const m = await mintPoints(found, v, () => { if (++calls === 2) throw new Error("the page moved"); return "@pt:0000000" + calls; });
     assert.equal(calls, 2);
     assert.deepEqual(m.value, { a: "@pt:00000001 (1, 2)", b: { x: 3, y: 4 }, c: { x: 5, y: 6 } });
-    assert.deepEqual(m.notes, ["(3, 4), but no @pt token was minted: the page moved"]);
+    assert.deepEqual(m.notes, ["(3, 4), but no @pt token was minted: the page moved. Minting stopped there: 2 of the 3 points and boxes are left as numbers."]);
     assert.deepEqual(v.a, { x: 1, y: 2 });
 });
 
 // --- what the model reads ---
 
 /** python_exec over a fixed sandbox answer, in a run the worker hosts; `minted` lists each mint it asked for. */
-function tool(answer, { fail } = {}) {
+function tool(answer, { fail, failAt = 1 } = {}) {
     const minted = [];
     const ml = { defineTool: (t) => t, pythonExec: async () => ({ ok: true, stdout: "", ...answer }), _queryAll: () => [],
-        _mintToken: async (q, doc) => { minted.push([q, doc]); if (fail) throw new Error(fail); return `${q.pt ? "@pt" : "@box"}:${String(minted.length).padStart(8, "0")}`; } };
+        _mintToken: async (q, doc) => { minted.push([q, doc]); if (fail && minted.length >= failAt) throw new Error(fail); return `${q.pt ? "@pt" : "@box"}:${String(minted.length).padStart(8, "0")}`; } };
     return { t: buildPythonTool(ml), minted };
 }
 const answer = (value, entries, more = {}) => ({ value, points: { points: entries, total: entries.length, cut: false, ...more } });
@@ -281,11 +387,45 @@ test("python_exec: with an image nothing is minted from the types and the result
     assert.equal(r.content, `{"x":5,"y":6}\n\n${POINTS_WITH_IMAGE}`);
 });
 
+test("python_exec: with an image and a cast, a returned type is still not minted; plain numbers are cast as before", async () => {
+    const imageBox = { left: 10, top: 10, scale: 1 };
+    for (const [cast, value, entry] of [["pt", { x: 5, y: 6 }, [5, 6]], ["box", { left: 1, top: 2, right: 3, bottom: 4 }, [1, 2, 3, 4]]]) {
+        const a = tool({ ...answer(value, [[[], entry]]), imageBox });
+        const r = await a.t.run({ code: "x", image: "canvas", cast });
+        assert.equal(a.minted.length, 0, cast);
+        assert.ok(r.content.endsWith(POINTS_WITH_IMAGE), r.content);
+        const b = tool({ value: entry, imageBox });
+        await b.t.run({ code: "x", image: "canvas", cast });
+        assert.equal(b.minted.length, 1, cast);
+        // Without an image both mean viewport pixels, so the cast mints the type's numbers, once.
+        const c = tool(answer(value, [[[], entry]]));
+        await c.t.run({ code: "x", cast });
+        assert.deepEqual(c.minted, [[{ [cast]: value }, null]]);
+    }
+});
+
 test("python_exec: a refused mint gives the numbers and the reason; a cut search is said", async () => {
     const a = tool(answer({ x: 640, y: 412 }, [[[], [640, 412]]]), { fail: "no tab" });
     assert.equal((await a.t.run({ code: "x" })).content, "(640, 412), but no @pt token was minted: no tab");
     const b = tool(answer([{ x: 1, y: 2 }], [[[0], [1, 2]]], { cut: true }));
     assert.equal((await b.t.run({ code: "x" })).content, `["@pt:00000001 (1, 2)"]\n\n${POINTS_CUT}`);
+});
+
+test("python_exec: a refused mint of a kept point beside an image says the image sentence, never the mint's", async () => {
+    const a = tool({ ...answer([{ x: 1, y: 2 }], [[[0], [1, 2]]]), imageBox: { left: 0, top: 0, scale: 1 } }, { fail: "unused" });
+    for (const cast of [undefined, "pt", "box"]) assert.equal((await a.t.run({ code: "return [p]", image: "canvas", ...(cast ? { cast } : {}) })).content, `[{"x":1,"y":2}]\n\n${POINTS_WITH_IMAGE}`);
+    assert.equal(a.minted.length, 0);
+});
+
+test("python_exec: twenty points refused at the fourth keep three tokens, and the count of the rest is true", async () => {
+    const v = Array.from({ length: 20 }, (_, i) => ({ x: i, y: i }));
+    const a = tool(answer(v, v.map((p, i) => [[i], [p.x, p.y]])), { fail: "the tab closed", failAt: 4 });
+    const [shown, note, ...rest] = (await a.t.run({ code: "x" })).content.split("\n\n");
+    const left = JSON.parse(shown).filter((e) => typeof e !== "string");
+    assert.equal(a.minted.length, 4);
+    assert.equal(left.length, 17);
+    assert.equal(note, "(3, 3), but no @pt token was minted: the tab closed. Minting stopped there: 17 of the 20 points and boxes are left as numbers.");
+    assert.deepEqual(rest, []);
 });
 
 test("python_exec: its description carries the types' sentence, once, whichever host runs the cell", () => {

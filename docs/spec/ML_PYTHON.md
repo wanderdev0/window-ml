@@ -134,12 +134,13 @@ In both languages:
 
 Python alone:
 
+- **Equal by value.** Two points with the same numbers are equal, and so are two boxes; a point never equals a tuple.
 - **Exact types.** An object is minted only if its type IS one of the two; one that fakes `__class__` is not. A `tuple`
   counts as a list.
 - **One family.** `img.pt` and `img.box` (`ml.image`) return these same types with a link to the image's transform. The
   link is a field a cell cannot set. In this version it is always empty, and an empty link means viewport pixels.
-- **With an `image` argument** nothing is minted from them, a point kept from an earlier cell included: the cell's
-  numbers are the image's pixels. `cast` is the way there until `ml.image` replaces both arguments.
+- **With an `image` argument** nothing is minted from them, with or without `cast`, a point kept from an earlier cell
+  included: the cell's numbers are the image's pixels. `cast` is the way there until `ml.image` replaces both arguments.
 
 JavaScript alone, to be settled in its own plan before it is built: how a returned value is recognised in each place a
 script runs (the read-only dialect, the page's main world, the isolated world), and whether the form takes `new`. Fixed

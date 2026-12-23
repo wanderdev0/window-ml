@@ -233,6 +233,12 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                     const seen = await verifyPyImage(ml, ctx, parts.image);
                     return { ...base, ...seen, content: base.content + (seen.content ?? "") };
                 }
+                const hadImage = typeof image === "string" && image.trim().length > 0;
+                // The cell's own `ml.Point`/`ml.Box` values (ml-points.ts). With an `image` its numbers are the image's
+                // pixels, so none is minted and the model is told how. Before `cast`, which would read a type that means viewport
+                // pixels as the image's and mint a token in the wrong place.
+                const found = readPoints((r as { points?: unknown }).points, v);
+                if (found?.points.length && hadImage) return done(`${pre}${stringify(v)}\n\n${POINTS_WITH_IMAGE}`, valueOut(v));
                 // Coordinates are opt-in via `cast` (auto-detecting [x,y] would mangle a general
                 // script that returns two numbers). A mismatch is an honest error, not a guess.
                 // A cast over an image projects through the rect that was cropped; with none, nothing is minted (checked once
@@ -273,11 +279,6 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                     const proj = r.imageBox ? ` (You passed an image and cast to @box, so your IMAGE-pixel coordinates were AUTOMATICALLY projected to VIEWPORT space — this region is already in on-screen coordinates; don't re-adjust for scale/offset.)` : "";
                     return done(`${pre}→ ${t} (a ${Math.round(bx.right - bx.left)}×${Math.round(bx.bottom - bx.top)}px region).${proj} Scope into it: locate({ selector: "${t}", description: "…" }).`, { token: t });
                 }
-                const hadImage = typeof image === "string" && image.trim().length > 0;
-                // The cell's own `ml.Point`/`ml.Box` values (ml-points.ts). With an `image` its numbers are the image's
-                // pixels, so none is minted and the model is sent to `cast`.
-                const found = readPoints((r as { points?: unknown }).points, v);
-                if (found?.points.length && hadImage) return done(`${pre}${stringify(v)}\n\n${POINTS_WITH_IMAGE}`, valueOut(v));
                 if (found && !hadImage) {
                     const m = await mintPoints(found, v, (p) => mintVia ? mintVia(p.pt ? { pt: p.pt } : { box: p.box! }, null) : p.pt ? mintPoint(p.pt.x, p.pt.y) : mintBox(p.box!));
                     if (m.whole) return done(`${pre}${m.whole.text}`, m.whole.token ? { token: m.whole.token } : valueOut(v));
