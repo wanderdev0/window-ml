@@ -244,6 +244,19 @@ async function documentOn(tabId: number): Promise<string | undefined> {
     return typeof frame?.documentId === "string" ? frame.documentId : undefined;
 }
 
+/** The fields of a page's tool reply that can ask the worker for a target inside a sealed shadow root, one per tool. */
+const SEALED_ASKS = ["cdpShadowResolve", "cdpShadowClick", "cdpType"] as const;
+
+/**
+ * Whether a page's tool reply asks, by this field, for a target inside a sealed shadow root. The refusal of a page-built run
+ * and the branch that resolves the target both ask this, so what one lets through is what the other acts on. A `type` reply
+ * asks once it carries a selector, whatever the value: our own page script sends that key only for a sealed target.
+ * @param env the page's reply
+ * @param field which of {@link SEALED_ASKS}
+ */
+const asksSealed = <E extends { cdpShadowResolve?: unknown; cdpShadowClick?: unknown; cdpType?: { selector?: unknown } }, K extends typeof SEALED_ASKS[number]>(env: E | null | undefined, field: K): env is E & { [P in K]-?: NonNullable<E[P]> } =>
+    field === "cdpType" ? !!env?.cdpType && env.cdpType.selector !== undefined : !!env?.[field];
+
 /**
  * The turn's end for its exec tasks and the debugger: a detached exec of the run is cancelled through the debugger first
  * (sw-exec-task.ts; its cancel pauses and terminates over the attachment), then the attachment is released, which also
@@ -2151,7 +2164,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         // page built resolves nothing in a sealed root, for any of the three tools: see `sealedAsk` below.
                         // Only describeElement asks for it: the page's echo on another tool is dropped, so it cannot drive the debugger.
                         if (env?.cdpShadowResolve && name !== "describeElement") { env = { ...env }; delete env.cdpShadowResolve; }
-                        const sealedAsk = env?.cdpShadowResolve || env?.cdpShadowClick || typeof env?.cdpType?.selector === "string";
+                        const sealedAsk = SEALED_ASKS.some((field) => asksSealed(env, field));
                         // What is resolved in a sealed root is the MODEL's selector and index, the call that was judged: the page's
                         // reply says only that the first hop is sealed. A call with no `>>>` path crosses no boundary: "".
                         const own = args as { selector?: unknown; index?: unknown };
@@ -2161,7 +2174,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const sel = typeof (args as { selector?: unknown }).selector === "string" ? (args as { selector: string }).selector : "";
                             return { result: sealedRefused(sel, (n) => p.tools.some((t) => t.name === n)), renderIn: env!.renderIn, renderOut: env!.renderOut };
                         }
-                        if (env?.cdpShadowResolve) {
+                        if (asksSealed(env, "cdpShadowResolve")) {
                             const sel = typeof (args as { selector?: unknown }).selector === "string" ? (args as { selector: string }).selector : "";
                             // A `>>>` path is all the worker can check: whether its first hop is sealed is the page's DOM's to say.
                             const hops = sel.split(">>>").map((h) => h.trim()).filter(Boolean).length;
@@ -2193,7 +2206,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         // RESOLVES the selector via CDP (which pierces closed roots) to a viewport coordinate, then
                         // CDP-clicks it — so a sealed root never dead-ends at locate/@pt. Same `cdp`-flag gate + verify
                         // ring-back as the reserved cdpClick path above.
-                        if (env?.cdpShadowClick) {
+                        if (asksSealed(env, "cdpShadowClick")) {
                             if (name !== "click" || !ownPath) return { result: `Error: the page asked for a click inside a sealed shadow root the "${name}" call did not name; nothing was clicked.`, renderIn: env.renderIn, renderOut: env.renderOut };
                             const cfg = await getConfig();
                             if (!cfg.cdp) return { result: `${env.result || ""}\n\nReaching a sealed shadow root needs a debugger (CDP) click, which is OFF — enable "Debugger-based actions (CDP)" in window.ml Settings → Advanced.`, renderIn: env.renderIn, renderOut: env.renderOut };
@@ -2226,7 +2239,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             if (name !== "type" || typeof typing.text !== "string") return { result: `Error: the page asked for a trusted (debugger) type the "${name}" call did not make; nothing was typed.`, renderIn: env.renderIn, renderOut: env.renderOut };
                             const text = typing.text, submit = typing.submit === true;
                             let fx = t.x, fy = t.y, where = "the page's current focus";
-                            if (t.selector) {
+                            if (asksSealed(env, "cdpType")) {
                                 if (!ownPath) return { result: `Error: the page asked to type inside a sealed shadow root the call did not name; nothing was typed.`, renderIn: env.renderIn, renderOut: env.renderOut };
                                 const resolved = await cdpShadowResolve(tabId, ownPath);
                                 if ("error" in resolved) return { result: `${env.result || ""}\n\n${resolved.error}`, renderIn: env.renderIn, renderOut: env.renderOut };
