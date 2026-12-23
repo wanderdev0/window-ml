@@ -2752,3 +2752,20 @@ button.fp-tile.fp-file { cursor: pointer; }
 @media (pointer: coarse) { .fp-more-btn { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .fp-more-btn { transition: none; } }
 .fp-menu { position: fixed; z-index: 60; }
+
+/* The files panel's delete and move dialogs and its rename field (files-dialogs.tsx). A name may be long and unbroken:
+   it wraps anywhere rather than widening the card. */
+.fdlg-wrap { overflow-wrap: anywhere; min-width: 0; }
+.chat-dialog .fdlg-body + .fdlg-body { margin-top: -12px; }
+/* The label over a dialog's folder field. */
+.fdlg-label { display: block; font-size: .92em; color: var(--fg-dim); }
+.chat-dialog .fdlg-marked { margin: 0 0 8px; font-size: .9em; color: var(--fg-dim); }
+/* The move dialog's completions, in the card's flow: the card grows and nothing is laid over its buttons. */
+.fdlg-list { margin: 0 0 8px; padding: 4px; list-style: none; max-height: 10em; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+/* The button row of the move dialog, spaced below its completion list. */
+.fdlg-actions { margin-top: 12px; }
+/* Rename in place: a file row's name as a text field, with the marked-character line and a refusal stacked under it. */
+.fdlg-rename { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+/* The rename-in-place text field itself, sized to sit in a file row. */
+.fdlg-rename-input { width: 100%; min-width: 0; box-sizing: border-box; padding: 2px 6px; border: 1px solid var(--fg-dim); border-radius: 5px; background: var(--bg); color: var(--fg); font: inherit; font-size: .92em; }
+.fdlg-rename .fdlg-marked, .fdlg-rename-err { font-size: .86em; color: var(--fg-dim); padding: 0 2px; }

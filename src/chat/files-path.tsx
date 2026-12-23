@@ -29,7 +29,7 @@ export function parsePath(text: string): string | null {
 export const noSuchFolder = (text: string): string => `No such folder: ${text}`;
 
 /** What a typed path completes against: the folder it is inside, and the part of a name typed so far. */
-function splitTyped(value: string): { parent: string; partial: string } {
+export function splitTyped(value: string): { parent: string; partial: string } {
     const i = value.lastIndexOf("/");
     return { parent: i < 0 ? "" : value.slice(0, i), partial: value.slice(i + 1) };
 }
