@@ -65,6 +65,8 @@ export const SH_LIFT_REASONS = [
     `an argument position or count past ${BREADTH_REACH_CAP}`,
     // Not the lifter's: a constant renderPredicate will not write, since the person could not see what it holds.
     "a constant with an invisible, control or text-direction character; write it without that character",
+    // The lifter's for argv, which has no equality on an element: the forms that do lift.
+    '.includes(…) on argv (no exact test for a word anywhere in it; test one place, c.argv[1] === "…", or a prefix, c.argv.some((x) => x.startsWith("…")), which also admits longer words)',
 ] as const;
 
 /** One of {@link SH_LIFT_REASONS}. */
@@ -96,6 +98,9 @@ const QUOTING: readonly [test: (w: string) => boolean, why: ShLiftReason][] = [
     [(w) => w.startsWith("the operator"), "an operator other than &&, || and !"],
     [(w) => w.startsWith("the comparison"), "a comparison other than === and !=="],
     [(w) => w.includes("is not a value of"), "a constant that is not a value of the fact it is compared with"],
+    [(w) => w.startsWith(".includes(…) on the list fact argv "), '.includes(…) on argv (no exact test for a word anywhere in it; test one place, c.argv[1] === "…", or a prefix, c.argv.some((x) => x.startsWith("…")), which also admits longer words)'],
+    // A list of objects: no form of .includes to offer, since an object is not compared with a constant.
+    [(w) => /^\.includes\(…\) on the list fact (?:paths|effects\.(?:pairs|reads|writes)) /.test(w), "a method call the rule language does not have"],
     [(w) => w.startsWith(".includes(…) on the list fact"), ".includes(…) on a list fact (write it as .some((x) => x === …))"],
     [(w) => w.endsWith("of something that is not a string constant"), "a method given something other than a string constant"],
     [(w) => w.includes("with something other than (x)"), "a quantifier given something other than (x) => …"],
