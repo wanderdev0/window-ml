@@ -125,6 +125,7 @@ export const INVENTORY: readonly InventoryEntry[] = [
     // --- never: grants that last one browser session ---
     session("ml_site_session", "grant", "sites allowed for this browser session only"),
     session("ml_start_approved", "grant", "agent starts allowed on a card, this browser session"),
+    session("ml_run_sites", "grant", "the site that started a run whose tab closed, this browser session; approves nothing"),
     session("ml_start_denials", "grant", "declined starts, this browser session"),
     session("ml_agent_opened", "grant", "tabs an agent opened, this browser session"),
     local("ml_site_upgrade_notice", "sites", "a one-time notice about a migration on this machine"),

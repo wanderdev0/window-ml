@@ -94,10 +94,16 @@ export function filesManageServer(deps: FilesManageDeps) {
             try {
                 await onChannel(session, async (ch) => {
                     await ch.stat(from);
-                    missing = "folder";
-                    const txn = await ch.begin();
-                    await ch.rename(from, to, txn, { noReplace: true });
-                    await ch.commitTx(txn);
+                    try {
+                        const txn = await ch.begin();
+                        await ch.rename(from, to, txn, { noReplace: true });
+                        await ch.commitTx(txn);
+                    } catch (e) {
+                        // An ENOENT here is the source, gone since its stat, or the folder it was to land in: ask which.
+                        const gone = (e as Partial<FsError> | undefined)?.code === "ENOENT" && await ch.stat(from).then(() => false, (x: Partial<FsError>) => x.code === "ENOENT");
+                        if (!gone) missing = "folder";
+                        throw e;
+                    }
                 });
                 told(session);
                 const [a, b] = await names(session, from, to) ?? [];
