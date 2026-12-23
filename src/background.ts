@@ -40,7 +40,7 @@ import { executeServerTool, serverToolResult } from "./sw/sw-tools";   // run ON
 import { fetchOllamaInfo, getConfig, fetchLLM, streamLLM, prepareRequest, observeRequests, modelCapabilities, listAvailableModels, listServerTools, setModel, listLoadedModels, unloadModels, modelCapabilitiesBatch, embedTexts } from "./sw/sw-llm";   // LLM request/response layer (config, per-format request build, chat calls, model plumbing)
 import { subscribeResourceEvents, recentFrames, resourceStreamStatus } from "./sw/sw-events";
 import { energyRequest, cutOpenStretches, watchPower, watchSpot } from "./sw/sw-energy";
-import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, sessionsLoaded, saveChatSession, senderPage, serveSessionsPort, sessionServer, runOriginOf, sessionStorageStats, sessionStore, storageReport, workerClaimOf } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
+import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, sessionsLoaded, localRuntimeId, saveChatSession, senderPage, serveSessionsPort, sessionServer, runOriginOf, sessionStorageStats, sessionStore, storageReport, workerClaimOf } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
 import { backupAction, backupFailure } from "./sw/sw-backup";   // backup and restore, for Settings
 import { archiveCall, folderAction } from "./sw/sw-archive";   // the session archive's folder, for Settings
 import { startFilesSweep } from "./sw/sw-agent-files";   // the sweep of run-made files no session holds
@@ -67,7 +67,7 @@ import { __resetBrowserSessionForTest } from "./sw/browser-session";
 import { __resetRowTabsForTest } from "./sw/row-tabs";
 import { isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, senderHostsRunBetweenTurns, reconcileTabPins, startingControllers, abortStart, startingOwnedBy } from "./sw/sw-runs";
 import { personCancel, personTail, taskFeed } from "./sw/sw-task-feed";
-import { cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome } from "./sw/sw-tasks";
+import { cancelLevelLostTasks, cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome } from "./sw/sw-tasks";
 import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from "./sw/sw-task-rows";
 import { onTabClosed, releaseAtOf, restoreReleases } from "./sw/sw-release";
 import { moveTabKey } from "./sw/tab-replaced";
@@ -78,7 +78,7 @@ import { approvalFor, approvalsReady, navigationSettled, configureStartApproval,
 import { panelWaits } from "./sw/sw-badge";   // the toolbar badge: what is waiting for the person, per tab
 import { AGENT_LEVEL_TYPES, PAGE_STARTED_TYPES, PAGE_UNGATED_TYPES, RUN_CONTROL_TYPES } from "./page-relay";
 import type { SiteRunEvent } from "./contract/contract-debug";
-import { START_REFUSED } from "./agent-start";
+import { CANCELLED_NO_LEVEL, START_REFUSED } from "./agent-start";
 import { startUserRun, userRunAction, steerRun, noteRefusedTurn, noteRunLine } from "./sw/sw-run-start";
 import { ImagesRefused } from "./image-gate";
 import { FilesRefused, cleanFiles, isPdfFile, pdfToPageRun, textFiles } from "./attached-files";
@@ -91,7 +91,7 @@ import { secretRegistryOp } from "./sw/sw-secret-registry";
 import { addFilesRule, filesHideList, removeFilesRule, signalFilesHideChanges } from "./sw/sw-files-hide";
 import { pythonPrewarm, pythonExec, pythonInterrupt, relayPyStdout, deletePythonRun, dropPythonLibraries, pythonReaped, filesAttached, filesSecretForms, filesSpliced, filesQuota, filesLost, pythonStarted, pythonDone } from "./sw/sw-python";
 import { focusLineFor } from "./sw/sw-focus";
-import { chatHashFor, openChatPage } from "./sw/sw-open-chat";
+import { chatFileHashFor, chatFileOf, chatHashFor, dropChatFile, holdChatFile, openChatPage } from "./sw/sw-open-chat";
 import { eventSession, pageMayWrite, withoutPageWhy, WORKER_ONLY_KINDS, type WorkerClaim } from "./event-admission";   // what a page may add to a session the worker speaks for
 import { withoutStepEdits } from "./session/step-edits";   // a page's dump carries no step's `edits`
 import { fetchUrlFor, pageFetchCaller } from "./sw/sw-fetch-url";
@@ -216,7 +216,7 @@ startFilesSweep({
 // TEST-ONLY (SW realm only): start a run as the HUD Commander's Send does (sw-run-start.ts). The real route is the
 // extension's own frame through the content-script shell, which a spec cannot click without driving the whole
 // composer; a page cannot reach this, so it is no way in for one.
-(globalThis as unknown as { __mlStartUserRunForTest?: unknown }).__mlStartUserRunForTest = (tabId: number, req: import("./agent/run-assembly").UserRunRequest, opts?: { keep?: boolean; approvalRouting?: "both"; answer?: true; agentFiles?: Record<string, string> }) => startUserRun(tabId, req, opts);
+(globalThis as unknown as { __mlStartUserRunForTest?: unknown }).__mlStartUserRunForTest = (tabId: number, req: import("./agent/run-assembly").UserRunRequest, opts?: { keep?: boolean; approvalRouting?: "both"; answer?: true; agentFiles?: Record<string, string>; sampling?: import("./contract").Sampling }) => startUserRun(tabId, req, opts);
 // TEST-ONLY (SW realm only): send a person's message into, or Continue, a run the worker built, as the sidebar and the
 // HUD do (`userRunAction`). The harness's conversations with a UI-started run (converse.mjs, SURFACE=…) go through it.
 (globalThis as unknown as { __mlUserRunActionForTest?: unknown }).__mlUserRunActionForTest = (hash: string, action: "send" | "continue", body: { text?: string; surface?: string }, origin?: import("./contract/contract-run").PromptOrigin) => userRunAction(hash, action, body, undefined, origin);
@@ -316,6 +316,7 @@ if (typeof chrome !== "undefined" && chrome.tabs?.onRemoved) {
         // not marked interrupted and the list says it is held with no tab.
         const noTab = detachTabRuns(tabId);
         for (const hash of noTab) void refreshTaskRow(hash);
+        dropChatFile(tabId);
         tabPageUrl.delete(tabId); forgetHandOverTab(tabId); forgetArrivalTab(tabId); activeRuns.delete(tabId); navBarrier.forget(tabId); readoptPageInfo.delete(tabId); replayedTo.delete(tabId); forgetTab(tabId); fetchConsent.delete(tabId); credFetchGrants.delete(tabId); runReplayBuffer.delete(tabId); releaseSessionValues(pageValueSession(tabId)); releaseDebugger(tabId); sessionPageGone(tabId, { closed: true, noTab }); void forgetPageBuiltTab(tabId); });
 }
 // THE THIRD THING A TAB CAN DO, besides navigate and close: come back under a new id. A discard the browser
@@ -1327,9 +1328,27 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         // which draws no Settings (docs/spec/LINKS.md). EXTENSION-ORIGIN ONLY, by the sender's URL (the card is our
         // iframe in a page tab, so `sender.tab` is set), and not in HANDLE_MAP, so a page cannot reach it. The URL is
         // `chat.html` and the hash of an address a link resolves (`chatHashFor`), never one the sender sends.
-        const hash = isExtensionSender(sender) ? chatHashFor(message.payload?.address) : null;
+        // A payload with a `file` opens at that file of a listed session (`chatFileHashFor`); it never falls back to the bare page.
+        if (!isExtensionSender(sender)) { sendResponse({ error: "refused" }); return true; }
+        const failed = (e: unknown): void => sendResponse({ error: (e as Error)?.message || String(e) });
+        const { address, file } = message.payload ?? {};
+        if (file !== undefined) {
+            // Nothing of `sender.tab` is read: the click may come from a tab privacy mode covers (docs/spec/LINKS.md).
+            const target = address === undefined ? chatFileOf(file) : null;
+            if (!target) { sendResponse({ error: "refused" }); return true; }
+            // A worker just started has not read its list yet, and would refuse a listed session.
+            void sessionsLoaded.then(async () => {
+                const at = chatFileHashFor(target, (h) => sessionServer.index.get(h) != null, localRuntimeId());
+                if (at == null) { sendResponse({ error: "refused" }); return; }
+                const tabId = await openChatPage(at);
+                if (tabId != null) holdChatFile(tabId, target);
+                sendResponse({ data: true });
+            }).catch(failed);
+            return true;   // async
+        }
+        const hash = chatHashFor(address);
         if (hash == null) { sendResponse({ error: "refused" }); return true; }
-        openChatPage(hash).then(() => sendResponse({ data: true }), (e) => sendResponse({ error: (e as Error)?.message || String(e) }));
+        openChatPage(hash).then(() => sendResponse({ data: true }), failed);
         return true;   // async
     }
     if (message.type === "OPEN_EXTENSIONS_PAGE") {
@@ -1784,9 +1803,9 @@ chrome.runtime.onConnect.addListener(serveSessionsPort);
 
 /**
  * Abort a background-hosted run and close its open gates. Returns whether there was anything live to stop.
- * @param o `tasks`: also settle the waiting asks of the run's detached tasks, which a Stop leaves in place
+ * @param o `levelLost`: also settle the waiting asks of the run's detached tasks, which a Stop leaves in place
  */
-function cancelBackgroundRun(runId: string, o?: { tasks?: boolean }): boolean {
+function cancelBackgroundRun(runId: string, o?: { levelLost?: boolean }): boolean {
     // A start still waiting on the restore, the config or the start card has no controller yet: abort that
     // registration too, or this Stop is dropped and the run starts anyway.
     const starting = abortStart(runId);
@@ -1803,16 +1822,21 @@ function cancelBackgroundRun(runId: string, o?: { tasks?: boolean }): boolean {
     // undefined so the signal never aborts). A bare `false` there read as a DENY → the loop stepped on
     // forever ("auto-denied + can't Stop", the reported bug). A later SET_APPROVAL click finds no entry — a
     // harmless no-op. A detached TASK's ask (its descriptor carries `task`) is not the turn's: a Stop ends the turn only,
-    // never background work, so that ask stays and the task's own end settles it (docs/spec/ASYNC_CALLS.md). `o.tasks` (a site that
-    // loses the agent level during a turn, which is not a Stop) settles those asks too.
+    // never background work, so that ask stays and the task's own end settles it (docs/spec/ASYNC_CALLS.md). `o.levelLost` (a site
+    // that loses the agent level, during a turn or between turns, which is not a Stop) settles those asks too, with the
+    // no-level note; `dropRevoked` then cancels the run's detached tasks.
     for (const [key, entry] of [...pendingApprovals]) {
-        if (key.startsWith(`${runId}:`) && (o?.tasks || !entry.descriptor.task)) { pendingApprovals.delete(key); entry.resolve({ approved: false, cancelled: true }); gates++; }
+        if (!key.startsWith(`${runId}:`)) continue;
+        if (entry.descriptor.task && !o?.levelLost) continue;
+        pendingApprovals.delete(key);
+        entry.resolve({ approved: false, cancelled: true, ...(entry.descriptor.task ? { feedback: CANCELLED_NO_LEVEL } : {}) });
+        gates++;
     }
     return starting || !!ctl || gates > 0;
 }
 
 // A site's agent cancelled because the site lost the agent level while it ran (Q9) is stopped like the Stop button.
-configureStartApproval({ cancelRun: (runId, o) => { cancelBackgroundRun(runId, o); } });
+configureStartApproval({ cancelRun: (runId, o) => { cancelBackgroundRun(runId, o); }, cancelTasks: cancelLevelLostTasks });
 
 // The chat page's commands reach the runs through these; everything else they need is the browser's (sw-sessions.ts).
 configureSessionCommands({

@@ -10,6 +10,10 @@ export interface ViewCompiled {
     view: string;
     /** The handle the view was compiled against, `@tool:<id>`. */
     handle: string;
+    /** The name the compile was given, cleaned: the spelling an embed writes, `![caption](@view:<name>)`. Absent without one. */
+    name?: string;
+    /** Set when a name was given and is not kept: the fixed line saying to embed the view by its id. */
+    note?: string;
     /** The shape the template reads, with the value's own kind at each leaf: `{ region: string, items: { sku: string }[] }`. */
     requires: string;
     /** The outline of what is drawn: components, `lit` for the template's own text, each slot as its chain, a count per iteration. */
@@ -44,4 +48,7 @@ export interface ViewRecord {
     template: string;
     handle: string;
     n: number;
+    /** The name the compile was given, cleaned (view-name.ts): a second way for an embed to name this view, beside `view`,
+     *  which is not minted from it. Absent without one, and on records saved before names existed (2026-12-22). */
+    name?: string;
 }

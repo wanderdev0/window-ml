@@ -67,9 +67,10 @@ jobs:
   # waiting on an apt socket that never answered, and only a hand cancellation ended it. A job with an install
   # step (through .github/actions/retry-install) has that installer's worst case in its cap — two attempts of at
   # most 900 s plus a 15 s pause, 30 min 15 s — on top of its own work: e2e shards 70 (30 + 40, twice the longest
-  # shard measured, 19 min 58 s in run 44513870993), bench 45 (30 + 10) and e2e-real-model 50 (30 + 20), host and build 40 (30 + their 5-6),
-  # gallery 40 (30 + 3, its 12 min runs were the install itself). Every other cap is 2-3x that job's longest run
-  # over the 30 runs before 2026-11-19 (test 35 against 15.4; hub 30 against 12; mobile-ios 60 against 25.8), so
+  # shard measured, 19 min 58 s in run 44513870993), bench 45 (30 + 10) and e2e-real-model 50 (30 + 20), host, build
+  # and tools 40 (30 + their 3-6; tools carries the gallery's browser check), hub-host 40 (the host installer's 30 +
+  # both gates' 2). Every other cap is 2-3x that job's longest run over the 30 runs before 2026-11-19 (test 10
+  # against 0: a gate over results; mobile-ios 60 against 25.8), so
   # a cap can only end a hang, never a slow pass.
   changes:
     runs-on: ubuntu-24.04
@@ -188,11 +189,24 @@ jobs:
   # in any genre joins automatically. A hand-kept list is one that goes stale silently in the direction of running
   # less; the step fails when the grep matches nothing, so a pattern drift is red rather than a green run of zero
   # tests.
-  hub:
+  #
+  # THE ml.sh GATE ALSO LIVES HERE, as the `HOST` half of the job: `tests/e2e/ml-sh-host.spec.mjs` against a REAL
+  # `wmlhost`, the pinned release's binary (scripts/fetch-host.mjs, tools/host-dist.json). The spec self-skips without
+  # a binary, so a broken download would be a green run of skipped tests — the worst possible outcome. The visibility
+  # step fails instead, and E2E_WMLHOST names the binary it found, so the spec's own skip cannot fire in this job: an
+  # unreachable release FAILS, never skips.
+  #
+  # ONE JOB for both, folded 2026-12-23: they run on the same trigger (`changes` matched one or both filters) and
+  # each used to take its own runner slot, checkout and `npm ci` from the account-wide pool. Every step is gated by
+  # `HUB` or `HOST`, so a hub-only change runs no host step and a host-only change runs no hub step.
+  hub-host:
     needs: changes
-    if: needs.changes.outputs.hub == 'true'
+    if: needs.changes.outputs.hub == 'true' || needs.changes.outputs.host == 'true'
+    env:
+      HUB: ${{ needs.changes.outputs.hub }}
+      HOST: ${{ needs.changes.outputs.host }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
@@ -203,19 +217,22 @@ jobs:
       # The pinned tag's published binaries, checksum-verified and run once before anything trusts them
       # (scripts/fetch-hub.mjs). Cached by the tag, so the release is downloaded when the pin moves and not before.
       - name: Cache the hub binary
+        if: env.HUB == 'true'
         id: hubcache
         uses: actions/cache@v6
         with:
           path: ../window-ml-hub-*
           key: wmlhub-${{ hashFiles('tests/fixtures/hub-harness.mjs') }}
-      - if: steps.hubcache.outputs.cache-hit != 'true'
+      - if: env.HUB == 'true' && steps.hubcache.outputs.cache-hit != 'true'
         run: npm run fetch-hub
       # Proof the suite really had a hub: `LIVE` tests SKIP with a reason when there is none, so without this a
       # broken download would show as a green run of skipped tests, which is the worst possible outcome.
       # Through tsx, as the tests are: the harness imports `src/hub/keys.ts`, so plain `node` cannot load it.
       - name: The suite can see it
+        if: env.HUB == 'true'
         run: node --import tsx -e "import('./tests/fixtures/hub-harness.mjs').then((h) => { if (!h.HAVE_HUB) { console.error(h.NO_HUB); process.exit(1); } console.log('hub binary:', h.BIN); })"
       - name: The files that need a hub
+        if: env.HUB == 'true'
         run: |
           files="$(grep -rlE 'hub-harness|HAVE_HUB' tests --include='*.test.mjs' --include='*.test.js' | sort)"
           if [ -z "$files" ]; then
@@ -228,32 +245,17 @@ jobs:
             echo "$files"
             echo "EOF"
           } >> "$GITHUB_ENV"
-      - run: npm test -- --files $HUB_FILES
-
-  # The ml.sh GATE: `tests/e2e/ml-sh-host.spec.mjs` against a REAL `wmlhost`, the pinned release's binary
-  # (scripts/fetch-host.mjs, tools/host-dist.json). The spec self-skips without a binary, so a broken download
-  # would be a green run of skipped tests — the worst possible outcome. The visibility step below fails instead,
-  # and E2E_WMLHOST names the binary it found, so the spec's own skip cannot fire in this job: an unreachable
-  # release FAILS, never skips.
-  host:
-    needs: changes
-    if: needs.changes.outputs.host == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
+      - if: env.HUB == 'true'
+        run: npm test -- --files $HUB_FILES
       - name: Install Playwright Chromium
+        if: env.HOST == 'true'
         uses: ./.github/actions/retry-install
         with:
           run: npx playwright install --with-deps chromium
       # `test:e2e` runs `pretest:e2e` (npm run build:all) first, and the build refuses without the pinned
       # Pyodide core. Cached exactly as the `test` and `e2e-shard` jobs cache it.
       - name: Cache pyodide wheels
+        if: env.HOST == 'true'
         id: pyocache
         uses: actions/cache@v6
         with:
@@ -261,28 +263,31 @@ jobs:
             pyodide-wheels
             pyodide-core
           key: pyodide-wheels-${{ hashFiles('package-lock.json', 'src/python/python-env.ts', 'tools/pyodide-dist.json') }}
-      - if: steps.pyocache.outputs.cache-hit != 'true'
+      - if: env.HOST == 'true' && steps.pyocache.outputs.cache-hit != 'true'
         run: npm run fetch-pyodide
       # The pinned host release, checksum-verified against tools/host-dist.json — the pin is the only trust
       # root — and run once before anything trusts it. Cached by the pin, so the release is downloaded when the
       # pin moves and not before.
       - name: Cache the host binary
+        if: env.HOST == 'true'
         id: hostcache
         uses: actions/cache@v6
         with:
           path: ../window-ml-host-*
           key: wmlhost-${{ hashFiles('tools/host-dist.json') }}
-      - if: steps.hostcache.outputs.cache-hit != 'true'
+      - if: env.HOST == 'true' && steps.hostcache.outputs.cache-hit != 'true'
         run: npm run fetch-host
       # What a host-side release needs on this runner, its two guesses carried as requirements (gh-host,
       # 2026-11-08): glibc >= 2.39 (this image is fine) and bubblewrap at run time, plus the AppArmor userns
       # opt-in window-ml-host's own ci.yml carries — Ubuntu 24.04 confines unprivileged user namespaces until
       # a profile says otherwise, and the sandbox does not start without it.
       - name: Install bubblewrap
+        if: env.HOST == 'true'
         uses: ./.github/actions/retry-install
         with:
           run: sudo apt-get update && sudo apt-get install -y bubblewrap
       - name: Let bubblewrap create user namespaces
+        if: env.HOST == 'true'
         run: |
           sudo tee /etc/apparmor.d/bwrap >/dev/null <<'PROFILE'
           abi <abi/4.0>,
@@ -297,14 +302,16 @@ jobs:
       # Proof the spec will have a host: it self-skips without one, which would turn a broken download into a
       # green run of skipped tests. E2E_WMLHOST names the binary this step found, so the skip cannot fire here.
       - name: The spec can see the host
+        if: env.HOST == 'true'
         run: |
           BIN=$(node -e "import('./tests/e2e/native-host.mjs').then((m) => { const b = m.wmlhostBinary(); if (!b) { console.error('no wmlhost: npm run fetch-host'); process.exit(1); } process.stdout.write(b); })")
           echo "wmlhost binary: $BIN"
           echo "E2E_WMLHOST=$BIN" >> "$GITHUB_ENV"
       - name: Run the ml.sh gate
+        if: env.HOST == 'true'
         run: xvfb-run -a npm run test:e2e -- tests/e2e/ml-sh-host.spec.mjs
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() && env.HOST == 'true'
         with:
           name: e2e-results-host
           path: test-results/
@@ -315,6 +322,11 @@ jobs:
   # each shard uploads its own timing file so the weights can be refreshed (`node scripts/test-shards.mjs build`).
   # Their work is skipped only when `changes` PROVED nothing but prose changed: no test reads a markdown file from
   # the repo (checked when the prose gate was added), and `tools` still runs the format and index checks over it.
+  #
+  # SHARD 1 ALSO CARRIES the one `npm run typecheck` for the unit work and the tools' suites against
+  # injected-isolated.js (SITE_PRESENCE.md step 3), which were a separate `unit (isolated bundle)` job until
+  # 2026-12-23. Shard 1 already has npm ci and the pyodide wheels, and the gate already failed when either of them
+  # failed, so this is one job less waiting for a runner and no second checkout.
   unit-shard:
     name: unit (${{ matrix.shard }}/3)
     needs: changes
@@ -336,7 +348,7 @@ jobs:
           cache: npm
       # Install devDeps (esbuild/typescript/jsdom). `npm test` runs `pretest`
       # (npm run build) first, so tests exercise the built dist/. TS type errors
-      # are caught once, in the `unit-isolated-bundle` job. Live tests self-skip without keys.
+      # are caught once, in shard 1's `Typecheck` step. Live tests self-skip without keys.
       - run: npm ci
       # Fetch the python_exec wheels (numpy/pandas/… from the Pyodide CDN) so the real-CPython
       # tests in tests/python.test.js run instead of self-skipping. Cached by pyodide version +
@@ -362,6 +374,17 @@ jobs:
           path: unit-times-${{ matrix.shard }}.jsonl
           if-no-files-found: ignore
           retention-days: 7
+      # Shard 1 runs the one typecheck and the isolated-bundle suites after its tests pass: if the shard's tests
+      # failed, these are skipped and the shard's own failure stands. No extra checkout, npm ci or pyodide fetch.
+      - name: Typecheck
+        if: matrix.shard == 1
+        run: npm run typecheck
+      - name: Build the bundles
+        if: matrix.shard == 1
+        run: npm run build
+      - name: The tools' suites against the isolated bundle
+        if: matrix.shard == 1
+        run: node scripts/test-isolated-bundle.mjs
       # The legend word-clipping "visual test" notebook — regenerate and upload it even when the run
       # FAILED (if: always()), so a red clip-case can be reviewed by eye: download the artifact, open the
       # HTML, and the failing cell shows the words, the crop box, and expected-vs-actual. Shard 1 uploads it
@@ -382,47 +405,7 @@ jobs:
           {
             echo "### ❌ unit shard ${{ matrix.shard }}/3 failed on Node 26"
             echo ""
-            echo "The failing assertion is in the \`Run npm test -- --shard=${{ matrix.shard }}/3\` step log above. If a **legend** word-clipping case is red, download the **\`legend-notebook-node26\`** artifact from this run (Artifacts, below) — shard 1 uploads it — and open \`legend-notebook.html\`: the failing cell shows the words, the crop box, and expected-vs-actual."
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  # The tools' suites again against injected-isolated.js, the page-side bundle a run on a hidden page gets
-  # (SITE_PRESENCE.md step 3), so the two bundles cannot drift apart. Its own job so its ~70 s does not land on one
-  # shard, and it carries the one `npm run typecheck` for the unit work (the shards do not repeat it; the gate fails
-  # on this job too).
-  unit-isolated-bundle:
-    name: unit (isolated bundle)
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - name: Cache pyodide wheels
-        id: pyocache
-        uses: actions/cache@v6
-        with:
-          path: |
-            pyodide-wheels
-            pyodide-core
-          key: pyodide-wheels-${{ hashFiles('package-lock.json', 'src/python/python-env.ts', 'tools/pyodide-dist.json') }}
-      - if: steps.pyocache.outputs.cache-hit != 'true'
-        run: npm run fetch-pyodide
-      # `npm test` builds through its `pretest`; this job runs `scripts/test.mjs` directly, so build explicitly.
-      - run: npm run build
-      - run: node scripts/test-isolated-bundle.mjs
-      - name: Point to the failure on the summary
-        if: failure()
-        run: |
-          {
-            echo "### ❌ unit (isolated bundle) failed on Node 26"
-            echo ""
-            echo "The failing assertion is in the \`Run npm run typecheck\` or \`Run node scripts/test-isolated-bundle.mjs\` step log above."
+            echo "The failing assertion is in the \`Run npm test -- --shard=${{ matrix.shard }}/3\` step log above (on shard 1 it can also be \`Typecheck\`, \`Build the bundles\` or \`The tools' suites against the isolated bundle\`). If a **legend** word-clipping case is red, download the **\`legend-notebook-node26\`** artifact from this run (Artifacts, below) — shard 1 uploads it — and open \`legend-notebook.html\`: the failing cell shows the words, the crop box, and expected-vs-actual."
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ONE `test (node 26)` status for the unit work, so the required ruleset check keeps its name (the workflow is
@@ -430,9 +413,11 @@ jobs:
   # rule — and the STEP decides: `always()` so a red or cancelled shard cannot skip the gate, the code check so a
   # prose-only change does not demand shards, and every needed job must say `success` (a failed, cancelled or
   # skipped one does not; `changes` too, so a failed probe cannot pass the gate by having no code output).
+  # `unit-shard` alone carries all the unit work since 2026-12-23: shard 1 runs the typecheck and the isolated
+  # bundle's suites, so their failure is a failed shard here.
   test:
     name: test (node ${{ matrix.node }})
-    needs: [changes, unit-shard, unit-isolated-bundle]
+    needs: [changes, unit-shard]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -450,14 +435,13 @@ jobs:
     steps:
       - name: All unit jobs passed
         run: |
-          echo "changes: ${{ needs.changes.result }}; code: ${{ needs.changes.outputs.code }}; unit-shard: ${{ needs.unit-shard.result }}; unit-isolated-bundle: ${{ needs.unit-isolated-bundle.result }}"
+          echo "changes: ${{ needs.changes.result }}; code: ${{ needs.changes.outputs.code }}; unit-shard: ${{ needs.unit-shard.result }}"
           test "${{ needs.changes.result }}" = "success"
           if [ "${{ needs.changes.outputs.code }}" != "true" ]; then
             echo "Only prose changed, so there are no unit jobs to gate."
             exit 0
           fi
           test "${{ needs.unit-shard.result }}" = "success"
-          test "${{ needs.unit-isolated-bundle.result }}" = "success"
 
   # Build the loadable extension and upload it, so users can grab a ready-to-load
   # dist/ from any run instead of building locally (the extension now needs a build).
@@ -465,9 +449,17 @@ jobs:
   # cannot see them at all. These drive the shipped files with `requests` and `pydantic` stubbed —
   # stdlib only, no install step, a couple of seconds — so the streaming contract has a check rather
   # than a deployment and a hope.
+  #
+  # THE COMPONENT GALLERY also rides here, on code changes alone (`CODE == 'true'`), as the last steps: it replaced
+  # the separate `gallery` job on 2026-12-23 so a run submits one job less. A broken `@gallery` example or custom
+  # entry FAILS; a component that does not render from its inferred props is a warning, annotated on the components
+  # this PR touched (docs/spec/COMPONENT_GALLERY.md, "The check").
   tools:
+    needs: changes
+    env:
+      CODE: ${{ needs.changes.outputs.code }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 40
     steps:
       # fetch-depth: 0 so the CSS ratchet below can diff against the merge base. Without it the checkout is
       # shallow, the base ref is missing, and the check SKIPS — quietly, which is the worst of both.
@@ -571,6 +563,20 @@ jobs:
       # 25 commits that changed model-facing text, never a failure.
       - name: Prompt review age (reminder only)
         run: node scripts/check-prompt-review.mjs
+      # The gallery's steps are the only ones gated on CODE, and they run only when the change can reach the page.
+      - if: env.CODE == 'true'
+        run: npm ci
+      - name: Install Playwright Chromium
+        if: env.CODE == 'true'
+        uses: ./.github/actions/retry-install
+        with:
+          run: npx playwright install --with-deps chromium
+      - name: Every gallery example renders
+        if: env.CODE == 'true'
+        run: node scripts/gallery.mjs check --changed "origin/${{ github.base_ref || 'main' }}"
+      - name: The gallery CLI's own browser tests (skipped in the unit job, which has no browser)
+        if: env.CODE == 'true'
+        run: node scripts/test.mjs --files tests/gallery.test.mjs
 
   build:
     # Never skipped on main: the `pages` workflow publishes the `dist-app` artifact this job uploads.
@@ -642,37 +648,12 @@ jobs:
   # (background loop → tool delegation → page) against a scripted fake-LLM — deterministic, no Ollama.
   # Kept minimal on purpose (real browsers are slow); only behaviour that genuinely needs a browser
   # lives here (see CLAUDE.md "End-to-end tests"). Everything else is in the fast `test` job above.
-  # SHARDED across four jobs, each with the config's three workers: the suite is ~94 minutes of worker time, and
-  # one job took ~11 minutes of wall time on every PR. Playwright splits by TEST (fullyParallel), so the two
-  # heavy specs (resource-panel, bench-dock) spread across shards instead of pinning one; a spec pinned with
-  # `mode: "default"` stays whole on one shard. `fail-fast: false` so one red shard does not cancel the others'
+  # SHARDED across four jobs, each with the config's three workers, by TIME rather than test count:
+  # `scripts/e2e-shards.mjs list k/4` partitions the spec files longest-first using the p90 CI ms per spec in
+  # tests/e2e-shard-weights.json. Playwright's own `--shard` splits by test count, and left the four shards 9 to
+  # 39 worker-minutes apart with the slowest setting the wall time. A spec now runs whole on one shard, a spec
+  # pinned with `mode: "default"` included. `fail-fast: false` so one red shard does not cancel the others'
   # report — the failures you need to read may be in all four.
-  # THE COMPONENT GALLERY renders every component and custom entry (scripts/gallery.mjs check). A broken @gallery
-  # example or custom entry FAILS the job; a component that does not render from its inferred props is a warning,
-  # annotated on the components this PR touched (docs/spec/COMPONENT_GALLERY.md, "The check").
-  gallery:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
-      - name: Install Playwright Chromium
-        uses: ./.github/actions/retry-install
-        with:
-          run: npx playwright install --with-deps chromium
-      - name: Every gallery example renders
-        run: node scripts/gallery.mjs check --changed "origin/${{ github.base_ref || 'main' }}"
-      - name: The gallery CLI's own browser tests (skipped in the unit job, which has no browser)
-        run: node scripts/test.mjs --files tests/gallery.test.mjs
-
   e2e-shard:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -709,8 +690,8 @@ jobs:
       - if: steps.pyocache.outputs.cache-hit != 'true'
         run: npm run fetch-pyodide
       # The pinned hub release, for the specs that pair a client to this browser through a real `wmlhub`
-      # (chat-pairing, remote-stream). Without it they SKIP, and they did on every run: the `hub` job fetches the
-      # binary, but runs the node test suite, not Playwright. Cached by the pin, exactly as the `hub` job caches it,
+      # (chat-pairing, remote-stream). Without it they SKIP, and they did on every run: the `hub-host` job fetches the
+      # binary, but runs the node test suite, not Playwright. Cached by the pin, exactly as `hub-host` caches it,
       # and checked the same way, so a broken download is a red step rather than a green run of skipped tests.
       - name: Cache the hub binary
         id: hubcache
@@ -722,11 +703,43 @@ jobs:
         run: npm run fetch-hub
       - name: The specs can see the hub
         run: node --import tsx -e "import('./tests/fixtures/hub-harness.mjs').then((h) => { if (!h.HAVE_HUB) { console.error(h.NO_HUB); process.exit(1); } console.log('hub binary:', h.BIN); })"
+      # A spec that git tracks under tests/e2e and that is in no shard's list would simply never run; `check`
+      # compares the lists with `git ls-files`, so the job fails on that, on a spec in more than one shard, and on
+      # a listed file missing from disk.
+      - name: Every spec file is in exactly one shard
+        run: node scripts/e2e-shards.mjs check
       # `test:e2e` runs `pretest:e2e` (npm run build) first, so it exercises the built dist/. The harness is
       # headless now (full Chromium in --headless=new); xvfb stays as a safety net for anything that asks
       # for a window (the narrated demos, E2E_HEADFUL=1) so such a run fails on its assertion, not on DISPLAY.
       - name: Run E2E
-        run: xvfb-run -a npm run test:e2e -- --shard=${{ matrix.shard }}/4
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: e2e-report.json
+        run: |
+          files=$(node scripts/e2e-shards.mjs list ${{ matrix.shard }}/4)
+          test -n "$files"
+          mapfile -t files <<< "$files"
+          echo "shard ${{ matrix.shard }}/4: ${#files[@]} spec file(s)"
+          printf '%s\n' "${files[@]}"
+          xvfb-run -a npm run test:e2e -- --reporter=list,json "${files[@]}"
+      # Each shard's spec times, read from the JSON report the run above wrote, are the input to
+      # `gh run download <run> -p 'e2e-times-*'` then `node scripts/e2e-shards.mjs build e2e-times-*/*.jsonl`
+      # (rewrites tests/e2e-shard-weights.json). Still
+      # written when a test failed: Playwright writes the report at the end of the run either way.
+      - name: Extract spec times
+        if: always()
+        run: |
+          if [ -f e2e-report.json ]; then
+            node scripts/e2e-shards.mjs times e2e-report.json > e2e-times-${{ matrix.shard }}.jsonl
+          else
+            echo "no e2e-report.json: the run did not reach the reporter"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e2e-times-${{ matrix.shard }}
+          path: e2e-times-${{ matrix.shard }}.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
       # What a failing test SAW: Playwright's error-context snapshot of the page, its trace and screenshots, and the
       # fake-LLM request log fake-log.mjs attaches (every chat request's body and arrival time, and the script step
       # it took) to any test that failed or passed on retry. Uploaded on a flaky-pass run too, where the shard is

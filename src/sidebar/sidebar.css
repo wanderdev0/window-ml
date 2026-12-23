@@ -1758,6 +1758,10 @@ details.io[open] > summary .io-preview { display: none; }
 .r-py-sec:last-child { margin-bottom: 0; }
 .r-py-sec > summary { cursor: pointer; list-style: none; user-select: none; display: flex; align-items: center; gap: 5px; }
 .r-py-sec > summary::-webkit-details-marker { display: none; }
+/* A table's line is one flowing text beside the caret: as separate flex items each part would wrap on its own. */
+.r-py-lbltext { min-width: 0; overflow-wrap: anywhere; }
+/* A table's rows × columns, kept on one line. */
+.r-py-shape { white-space: nowrap; }
 /* A visible disclosure triangle — sized off the ROOT font (not the tiny 0.8em label), so it doesn't
    shrink into uselessness. Darkens on hover. */
 .r-py-sec > summary::before { content: "▶"; color: var(--fg-dim); font-size: 0.62rem; line-height: 1; transition: transform .12s; flex: none; }
@@ -2425,6 +2429,8 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 :where(.jt-key-text) { color: var(--j-key); }
 .jt-brace { color: var(--j-base); }
 /* The `,` after a member that another follows. Pulled back over the row's flex gap so it sits against its value. */
+/* A control, direction or invisible character of a call's arguments or a page's words, written out (visible-text.tsx). The element is what tells it from the same words typed. */
+.ctl-mark { color: var(--warn); outline: 1px solid currentColor; outline-offset: -1px; border-radius: 3px; padding: 0 2px; unicode-bidi: isolate; }
 .jt-comma { color: var(--j-base); margin-left: -4px; }
 /* …inside a scalar's own span (so a string that wraps ends its last line with it), there is no flex gap to pull back over. */
 .jt-val > .jt-comma { margin-left: 0; color: var(--j-base); }   /* the value's own token class would otherwise paint it */
@@ -2665,10 +2671,10 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 /* A markdown link is a `.tt` trigger for its `data-tip`, and must stay an inline run of text, not the tooltip
    primitive's inline-flex box — a link that wraps across two lines would otherwise become a block. */
 .md a.md-link.tt { display: inline; }
-/* A `window-ml:` link (links.ts) is a button that reads as the same inline link. */
-.md button.md-addr, button.md-addr { display: inline; padding: 0; border: none; background: none; font: inherit; color: var(--fg);
+/* A `window-ml:` link (links.ts) and a `msg:-N` one (msg-links.ts) are buttons that read as the same inline link. */
+.md button.md-addr, button.md-addr, .md button.md-msg { display: inline; padding: 0; border: none; background: none; font: inherit; color: var(--fg);
     text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
-.md button.md-addr:hover, button.md-addr:hover { text-decoration-style: solid; }
+.md button.md-addr:hover, button.md-addr:hover, .md button.md-msg:hover { text-decoration-style: solid; }
 .md code { background: var(--panel-2); border-radius: 3px; padding: 0 3px; font: 0.92em ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 /* `--code-bg`/`--code-fg` are the CODE THEME's surface colours (prefs.ts applyCodeTheme), set for any theme but
@@ -5214,3 +5220,12 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .sum-gap span { font-size: 9px; color: var(--fg-dim); background: var(--bg); padding: 0 2px; white-space: nowrap; }
 /* `.sum-scope`: the line over the usage totals saying they cover a selected range, not the whole session. */
 .sum-scope { margin: 6px 0 2px; font-size: .85em; color: var(--fg-dim); }
+/* The page ask card's view toggle (page-ask-card.tsx): the code block's own toolbar button, in the corner of the arguments row, and the inert tree it opens. */
+.page-ask-args { position: relative; }
+.page-ask-view { position: absolute; top: 0; right: 0; }
+/* The tree in the text view's frame: `.code` and `.hljs` give its border and colours, and this the block's padding. */
+.page-ask-tree { white-space: normal; padding: 1em; }
+/* One type in both views: a `<code>` takes the browser's own monospace over the block's font, and a tree row its own smaller size. */
+.page-ask-json .code code, .page-ask-tree .jt-row { font: inherit; }
+/* What a collapsed node of the inert tree hides: the count of its entries, after its preview. */
+.jt-hidden { color: var(--fg-faint); font-size: 0.9em; }

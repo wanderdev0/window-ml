@@ -28,8 +28,9 @@ const { COMPILE_VIEW_ONE_HANDLE, COMPILE_VIEW_BARE_HANDLE } = await import("../s
 
 const HT = { timeout: 60000 };
 /** The ceiling on compile_view's definition, ~tokens per call as sent (the loop's own `title` parameter included; the
- *  schema with empty texts is ~67 of it). PROPOSED to the coordinator in place of the plan's 80, which no text fits. */
-const BUDGET = 150;
+ *  schema with empty texts is ~67 of it). PROPOSED to the coordinator in place of the plan's 80, which no text fits;
+ *  150 before the optional `name`, whose schema and text are ~23. */
+const BUDGET = 175;
 const DATA = "https://data.example/v.json";
 const T = "({ data }) => <Text>{data.a}</Text>";
 /** A secret-free marker in the value: an answer that carries it carries a value. */

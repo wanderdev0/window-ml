@@ -16,7 +16,7 @@ const byName = (n) => manifest.components.find((c) => c.name === n);
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const { chromium } = await import("@playwright/test");
-/** The unit job has no browser; the gallery job installs one and runs this file. */
+/** The unit job has no browser; the `tools` job installs one on code changes and runs this file. */
 const HAVE_BROWSER = existsSync(chromium.executablePath());
 
 // --- discovery ------------------------------------------------------------------------------------------------------

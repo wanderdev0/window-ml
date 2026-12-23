@@ -202,6 +202,22 @@ test("store: a short ring says where paging starts, and each page replays into t
     store.dispose();
 });
 
+test("host services: earlierMore is true while an older page remains, false at the first event and for a session never paged", async () => {
+    const K = "laptop:bbbb0001";
+    const { store } = pagedWorld(50, 5);
+    const svc = hostServices(store, { kind: "web", prefs: { get: () => undefined, set() {} }, openImage() {}, saveFile() {}, copyText: async () => true });
+    assert.equal(svc.earlierMore(K), false, "not opened yet");
+    store.open(K);
+    await flush();
+    assert.equal(svc.earlierMore(K), true, "the ring is short");
+    await store.loadEarlier(K);
+    assert.equal(svc.earlierMore(K), true, "one page back, more before it");
+    await store.loadEarlier(K);
+    assert.equal(svc.earlierMore(K), false, "the first event is loaded");
+    assert.equal(svc.earlierMore("laptop:none0001"), false, "a session never paged");
+    store.dispose();
+});
+
 test("store: live events during paging stay, a second call while loading is ignored, and a failure is kept, not toasted", async () => {
     const K = "laptop:bbbb0001";
     const { fake, store } = pagedWorld(10, 3);

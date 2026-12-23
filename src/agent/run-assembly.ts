@@ -17,7 +17,7 @@ import type { FramedFile } from "../attached-files";
 import type { StartRunPayload, RebuildConfig } from "../contract/contract-messages";
 import { promptSurfaceClause, promptSurfaceOf } from "./prompt-surface";
 import { stepBudget } from "./step-budget";
-import { UNATTENDED_EXEC_NOTE, UNATTENDED_PY_NOTE, AGENT_SYSTEM, CALL_TITLE_CLAUSE, VISION_CLAUSE, tooltokensClause, shadowClause, SHADOW_TRIGGER_TOOLS, IFRAME_CLAUSE, SHADOW_EXEC_NOTE, SELF_CLAUSE, LINKS_CLAUSE, PIPE_CLAUSE, PYTHON_CLAUSE, lifetimesClause, EXEC_COMPUTE_CLAUSE, shellClause, UNATTENDED_CLAUSE, NAV_OFF_CLAUSE, currentClause, STEP2_TOOLS, STEP2_CODE, HUD_PROSE_QUIET, HUD_PROSE_PROGRESS, framePrompt } from "./prompts";
+import { UNATTENDED_EXEC_NOTE, UNATTENDED_PY_NOTE, AGENT_SYSTEM, CALL_TITLE_CLAUSE, VISION_CLAUSE, tooltokensClause, shadowClause, SHADOW_TRIGGER_TOOLS, IFRAME_CLAUSE, SHADOW_EXEC_NOTE, SELF_CLAUSE, LINKS_CLAUSE, MSG_LINKS_CLAUSE, PIPE_CLAUSE, PYTHON_CLAUSE, lifetimesClause, EXEC_COMPUTE_CLAUSE, shellClause, UNATTENDED_CLAUSE, NAV_OFF_CLAUSE, currentClause, STEP2_TOOLS, STEP2_CODE, HUD_PROSE_QUIET, HUD_PROSE_PROGRESS, framePrompt } from "./prompts";
 import { buildDereferenceTool, withCodeSurvey, withComposeNote } from "../tools/tools";
 import { dropsFromOffer } from "../tools/tool-registry";
 import { PAGE_CONTEXT_HEAD } from "./output-clip";
@@ -427,6 +427,7 @@ export function composeSystemPrompt(f: PromptFacts): string {
             if (has("exec")) systemPrompt += SHADOW_EXEC_NOTE;
         }
         if (has("agent_api_docs")) systemPrompt += SELF_CLAUSE + LINKS_CLAUSE;
+        systemPrompt += MSG_LINKS_CLAUSE;   // a link to its own earlier answer needs no docs (LINKS.md, "Slice 3")
         // The pipe dialect, ONCE, when anything in this toolset actually takes a `pipe`. Detected
         // from the SCHEMA rather than a list of tool names, so a new tool that grows a `pipe`
         // parameter is covered without anyone remembering this line — and a toolset with none of
@@ -605,6 +606,7 @@ export interface RunHosting {
     pageContext?: string;
     maxSteps: number;
     think: boolean | null;
+    sampling?: import("../contract/contract-chat").Sampling | null;
     surface: StartRunPayload["surface"];
     stream?: boolean;
     toolTokens?: boolean;
@@ -633,7 +635,7 @@ export function startPayload(asm: AssembledRun, h: RunHosting): StartRunPayload 
     return {
         runId: h.runId, task: asm.task, systemPrompt: h.systemPrompt, ...(h.pageContext ? { pageContext: h.pageContext } : {}),
         tools: toolDescriptors(asm.toolset),
-        model: asm.runModel, think: h.think, maxSteps: h.maxSteps,
+        model: asm.runModel, think: h.think, ...(h.sampling ? { sampling: h.sampling } : {}), maxSteps: h.maxSteps,
         autoApprovePython: asm.autoPy, autoApproveReadonly: asm.autoRO, autoApproveSelfSource: asm.autoSelfSrc, selfIntrospection: asm.selfIntro,
         labelMatch: asm.labelMatch, surface: h.surface,
         stream: h.stream || undefined, toolTokens: h.toolTokens || undefined, origin: h.origin || undefined,

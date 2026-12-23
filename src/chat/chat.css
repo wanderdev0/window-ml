@@ -339,6 +339,11 @@ html, body, #root { height: 100%; }
 /* A narrow header's icons (the ⋮ beside the round back button) match it at any pointer: a mouse on a narrow window
    saw a 22px ⋮ beside a 36px back. */
 @media not (pointer: coarse) { .chat.narrow .chat-head .hbtn { min-width: 36px; min-height: 36px; border-radius: 50%; } }
+/* A DESKTOP WINDOW'S HEADER (wide, and compact: a narrow window with a mouse) is as tall as its two text lines plus a
+   little air, not the phone's 52px bar with 8-10px above and below: the title block's 1.5 line height and the bar's
+   padding made it ~61px, taller than the 36px buttons in it need. The phone keeps its bar, which is a touch target. */
+.chat:not(.phone) .chat-head { padding-top: 4px; padding-bottom: 4px; min-height: 0; }
+.chat:not(.phone) .chat-head-title { line-height: 1.3; }
 /* 44px is the touch minimum (Apple's 44pt), not a two-line row's height: at 56 a title-only row kept a second line's
    worth of empty space under it. A row with two lines grows to fit them. */
 .chat.phone .chat-row { padding: 10px 12px; min-height: 44px; }
@@ -428,8 +433,9 @@ html, body, #root { height: 100%; }
    bubble's own words (it must not eat a click meant for the text); moved out from under them it covers nothing, and
    leaving it transparent meant the pointer crossing the timestamp — a third of the row — counted as leaving, so the
    copy and edit buttons beside it went out. The gap under the bubble is the row's own breathing room: at -1.35em it
-   sat against the words it belongs to. */
-.chat.calm .msg.user .mrow { top: auto; bottom: -1.55em; right: 6px; margin: 0; opacity: .6; pointer-events: auto; }
+   sat against the words it belongs to. Its width is its own (`max-content`): held to the bubble's, a short message
+   wrapped the time and pushed it up over the words. */
+.chat.calm .msg.user .mrow { top: auto; bottom: -1.55em; right: 6px; width: max-content; margin: 0; opacity: .6; pointer-events: auto; }
 .chat.calm .msg.user .utext { line-height: 1.55; }
 /* Your images line up under your bubble, on your side, at its width. */
 .chat.calm .sent-tiles { justify-content: flex-end; margin: -6px 0 16px auto; max-width: min(84%, 34rem); }
@@ -2234,6 +2240,8 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* Not even on hover: a heading that grows a surface under the pointer is a heading pretending to be a button in a
    bar where the real buttons are round. The caret is what says it opens, and it is enough. */
 .tp-pill.chat-head-model:hover .tp-pill-text { color: var(--fg); }
+/* On the phone the model is the bar's first line: pulled left by its own 4px padding, its text starts where the line under it does. */
+.chat.phone .chat-head-title .tp-pill.chat-head-model { margin-left: -4px; }
 
 /* SOMETHING WAITING ON YOU IS THE ACCENT, not the warning yellow the panel uses (`--notice`, sidebar.css).
    TRYING THIS OUT — the phone app draws the same idea in the same accent, and the two surfaces showing one state in
@@ -2617,10 +2625,6 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
    and is the only part that is ours; removing it leaves the base row unchanged. Colours are the page's own tokens, so
    the calm view's light and dark both apply; `mobile/` reads the same tokens and needs nothing new. */
 .chat-more-corner { display: flex; align-items: center; gap: 4px; }
-/* The header button (files-panel.tsx) is an `.hbtn`: a round icon button like the ⋮ beside it, sized by the same header rules, so its
-   hover is a circle. It was a pill of its own (padding and a 15-18px radius), which drew an oval on hover once the count left it. */
-/* The approval bar clears the corner it shares with this button, as it clears the ⋮ alone. */
-.chat-main.has-corner-files > .chat-waiting { padding-right: 132px; }
 
 /* The files panel (files-panel.tsx): a Dock panel (dock.tsx) holding a session's /files/: a path bar, then a tree, a list or a
    grid of rows (name, size, time) with window.ml's marks (hidden, read-only, the name the model sees) after the name. The
@@ -2639,6 +2643,24 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-mode.on { background: var(--panel-2); color: var(--fg); }
 /* The path bar: breadcrumbs that scroll sideways rather than wrap, and an edit control at the end. */
 .fp-pathwrap { position: relative; flex: 0 0 auto; padding: 6px 8px 0; }
+.fp-pathrow { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fp-pathrow > .fp-path { flex: 1 1 auto; }
+/* How many rows are selected, in the path bar's row: never taller than the path box, so the rows below stay where they are. */
+.fp-selbar { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; height: 30px; padding: 0 2px 0 10px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 18%, transparent); font-size: .88em; white-space: nowrap; }
+.fp-selclear { width: 26px; height: 26px; padding: 0; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; color: var(--fg); }
+.fp-selclear svg { width: 13px; height: 13px; }
+/* A row is selected by a click: no text selection on a double or Shift click, no callout on a long press. */
+.fp-body [data-sel] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.fp-body [data-sel]:hover { background: var(--panel-2); }
+.fp-body [data-sel]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* A selected row's tint is on the whole row (a list's name cell is a flex box, shorter than its row), and hovering keeps it. */
+.fp-level li[aria-selected="true"] > .fp-row, .fp-level li[aria-selected="true"] > .fp-row-wrap,
+.fp-lrow[aria-selected="true"], .fp-tilewrap[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.fp-body li[aria-selected="true"] > [data-sel]:hover, .fp-body li[aria-selected="true"] > .fp-row-wrap > [data-sel]:hover,
+.fp-body .fp-tilewrap[aria-selected="true"] [data-sel]:hover { background: transparent; }
+.fp-body .fp-lrow[aria-selected="true"]:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.fp-level li[aria-selected="true"] > .fp-row, .fp-level li[aria-selected="true"] > .fp-row-wrap { border-radius: 6px; }
+.fp-tilewrap { border-radius: 8px; }
 .fp-path { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 4px 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); cursor: text; min-width: 0; }
 .fp-path.editing { padding: 0; border-color: var(--fg-dim); }
 .fp-crumbs { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
@@ -2691,8 +2713,6 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-more:hover { color: var(--fg); }
 /* A row's hide and show menu: the `⋮` beside the row, shown with the pointer or the focus (always on a touch screen), and
    its sheet placed fixed from the button's rect, as the session row's is, because the panel scrolls and clips. */
-.fp-row.fp-file[tabindex="0"] { cursor: pointer; }
-.fp-row.fp-file[tabindex="0"]:hover, .fp-row.fp-file[tabindex="0"]:focus-visible { background: var(--panel-2); outline: none; }
 .fp-row-wrap { display: flex; align-items: center; min-width: 0; }
 .fp-row-wrap > .fp-row { flex: 1 1 auto; }
 /* The list: one folder as a table, the header sorting by its column. */
@@ -2704,8 +2724,7 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-sort-mark { font-size: .7em; margin-left: 4px; }
 .fp-lrow > td { padding: 3px 6px; vertical-align: middle; }
 .fp-lrow.fp-dir:not(.fp-shared) { cursor: pointer; }
-.fp-lrow.fp-file[tabindex="0"] { cursor: pointer; }
-.fp-lrow.fp-dir:not(.fp-shared):hover, .fp-lrow.fp-file[tabindex="0"]:hover, .fp-lrow:focus-visible { background: var(--panel-2); outline: none; }
+.fp-lrow.fp-file { cursor: pointer; }
 .fp-lname { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 14em; }
 .fp-lrow > .fp-size, .fp-lrow > .fp-time, .fp-lkind { white-space: nowrap; }
 .fp-lkind { color: var(--fg-faint); font-size: .86em; }
@@ -2724,7 +2743,8 @@ button.fp-tile.fp-file { cursor: pointer; }
 /* The runtime's thumbnail, in the icon's box once the page has decoded it. */
 .fp-thumb { width: 100%; height: 100%; object-fit: contain; border-radius: 4px; }
 .fp-lrow:hover .fp-more-btn, .fp-lrow:focus-within .fp-more-btn { opacity: 1; }
-.fp-tilewrap > .fp-more-btn { position: absolute; top: 2px; right: 2px; }
+.fp-tilecell { display: contents; }
+.fp-tilecell > .fp-more-btn { position: absolute; top: 2px; right: 2px; }
 .fp-tilewrap:hover .fp-more-btn, .fp-tilewrap:focus-within .fp-more-btn { opacity: 1; }
 .fp-more-btn { width: 24px; height: 24px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; opacity: 0; transition: opacity .15s ease; }
 .fp-more-btn svg { width: 14px; height: 14px; }

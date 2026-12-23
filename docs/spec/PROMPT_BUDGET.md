@@ -352,6 +352,19 @@ of them (`tests/fetch-lease.test.mjs`).
   rendered tab, the `ask` reader's model call), so the cancel has one text, and it claims only the stop it made.
 - The late result is fetch_url's own text through its own formatter: nothing new for the model to read there.
 
+## A link to an earlier answer: `MSG_LINKS_CLAUSE` (2026-12-21)
+
+The model may link one of its own earlier answers in the session as `[label](msg:-N)` (LINKS.md, "Slice 3"). One
+sentence, its own constant after `LINKS_CLAUSE` so each can be measured alone, on unless a bench build defines
+`__ML_MSG_LINKS_SENTENCE__` as `"off"`. Not measured on a backend: the figure is characters and an estimate of tokens at
+four characters each. No run of two spaces (`tests/token-pipe.test.mjs`).
+
+| Where | Who pays | Characters | ~Tokens |
+| --- | --- | --- | --- |
+| `MSG_LINKS_CLAUSE` | every call of an agent run with the default prompt; not a site's own `system`, not a chat | 132 | 33 |
+
+- No bench run gated it (the bench is paused). The links-prompt bench is the model to copy for measuring it.
+
 ## `task` reaches every run with `python_exec` (2026-11-12)
 
 A `python_exec` cell of a worker-hosted run now detaches past its lease (ASYNC_CALLS.md mode 1), so `task` is offered
@@ -803,3 +816,19 @@ characters of the request's JSON and estimated at ~4 characters a token (`estTok
   DEFAULT row in `tests/compile-view-host.test.mjs` asserts on both exec paths. A page-built run, and one handed over to the
   worker, is never offered `compile_view` (`PAGE_RUN_UNUSABLE_BUILTINS`), so `withToolDetails` never has to inline
   compile_view's details for a run that has no docs tool.
+
+## 2026-12-22: `compile_view` takes an optional `name` (docs/spec/PROVENANCE_TEMPLATES.md, "A view's name")
+
+The same request measured the same way: the `person` request of `tests/fixtures/handover-offer-golden.json`, before and
+after the parameter.
+
+| | before | after | added |
+| --- | --- | --- | --- |
+| `compile_view`'s definition | 597 chars, ~150 tokens | 690 chars, ~173 tokens | 93 chars, ~23 tokens |
+| tool definitions | 32,656 chars | 32,749 chars | 93 chars |
+| whole request | 40,969 chars | 41,062 chars | 93 chars |
+
+- This replaces the 2026-12-20 entry's figure for the definition's size. `BUDGET` in `tests/compile-view-host.test.mjs`
+  goes from 150 to 175.
+- The parameter's schema and its one-line description are the whole cost, paid on every request of a run that offers
+  `compile_view`. How to embed by name is in the tool's details, served only when the model asks `agent_api_docs`.

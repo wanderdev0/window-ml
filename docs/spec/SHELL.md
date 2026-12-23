@@ -269,6 +269,11 @@ r.code; r.ok;                              // exit code as a value: grep's 1 and
 ml.pipe(r.stdout, "grep -c '^ '");         // stdout and stderr are pointers, held by the host
 ```
 
+- **The result's facts come before its streams.** Every fact (`code`, `error`, `killed`, `approvedBy`, `envelope`,
+  `protectedChanged`, `hiddenSecrets`, …) precedes `stdout` and `stderr`, and a stream's `text` is its last field, so
+  exec's cap on the model's copy of a returned result cuts output, which has a pointer, before any fact. With a long
+  stdout the cut also drops stderr and its pointer; a script that needs it returns `r.stderr`. The host's sha256 of a
+  stream stays in the worker.
 - **argv, never a string.** The host spawns the vector directly (`shell: false`). Injection and quoting are gone by
   construction, and what is judged is (argv, env, cwd).
 - **The sugar has one fixed rule** for turning `{ stat: true }` into `--stat`, and everything is judged on the final

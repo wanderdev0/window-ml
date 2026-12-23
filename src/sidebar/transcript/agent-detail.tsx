@@ -50,6 +50,8 @@ import { deepestUserLine } from "../../python/py-format";
 import { StartAskCard, SiteWaitPrompt } from "../card/card-start";
 import { hostOf } from "../../agent-start";
 import { JsonNode, type JsonSchemaNode } from "./json-tree";
+import { ApprovalSurface, VisibleText } from "../visible-text";
+import { visibleControls } from "../../agent/security";
 import { LiveCall } from "./live-call";
 import { HeldLive, HeldStep, foldPauseOwed, noteFold } from "./live-hold";
 import { liveCallView } from "./live-call-view";
@@ -83,7 +85,7 @@ const slotOf = (label: string): "in" | "out" | undefined =>
  *  rendered⇄raw toggle. The raw view is the model-facing text VERBATIM and is never optional: that is
  *  the raw-view rule, and this is where it is enforced. Both views carry the slot's `data-cite` anchor,
  *  so a citation lands on the half it named. */
-export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { label: string; tip?: string; preview: string; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
+export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
     const [showRaw, setShowRaw] = useRawView();   // rendered by default when a descriptor targets this block
     // The capped, scrollable, FINDABLE cell wraps the RAW view of either slot — which is the view you go to
     // in order to search for a token, and the one with no structure of its own to cap it. It is also where an
@@ -95,7 +97,7 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
     // the raw JSON, the console and every traceback wrapping anyway — the setting quietly meaning less than
     // it said. (A RENDERED view is not wrapped here at all: its renderer puts its own sections in cells.)
     const cell = (body: ComponentChildren) => (
-        <OutputCell text corner={rawText ? <CopyBtn text={rawText} tip="copy raw" /> : undefined}>{body}</OutputCell>);
+        <OutputCell text tail={live} corner={rawText ? <CopyBtn text={rawText} tip="copy raw" /> : undefined}>{body}</OutputCell>);
     return (
         <details class="io" open>
             <summary class="io-label" {...(tip ? cursorTipPlain(tip) : {})}>{label}: <span class="io-preview">{preview}</span></summary>
@@ -107,7 +109,7 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
                     ? <>
                         <RawToggle raw={showRaw} onRaw={setShowRaw} disabled={!render}
                             tips={render ? { rendered: "A debug visualisation for you — not shown to the model.", raw: "Exactly what the model sent/received. All it knows." } : { rendered: "Available once this step finishes.", raw: "Available once this step finishes." }} />
-                        {render && !showRaw ? <RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} />
+                        {render && !showRaw ? <ApprovalSurface.Provider value={label === "In"}><RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} /></ApprovalSurface.Provider>
                             /* RAW is shared by every tool and has no renderer-specific structure, so it
                                carries the DEFAULT anchor for the slot. A rendered view may declare a finer
                                one (python-in's code, python-out's value) and wins by being the visible
@@ -262,7 +264,7 @@ export function HostAccessNote({ st }: { st: AgentStep }) {
     return (
         <div class="action-host">
             <IconWarn />
-            <span>First-time access to <b class="action-target">{host}</b> — approving asks Chrome to grant this site {why}.</span>
+            <span>First-time access to <b class="action-target"><VisibleText text={host} line /></b> — approving asks Chrome to grant this site {why}.</span>
         </div>
     );
 }
@@ -285,7 +287,7 @@ export function JsBridgeNote({ tool, args, why }: { tool?: string; args?: Record
     return (
         <div class="action-raise js-bridge">
             <IconWarn />
-            <span>{line.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}</span>
+            <span>{line.split("`").map((part, i) => (i % 2 ? <code key={i}><VisibleText text={part} line /></code> : <VisibleText key={i} text={part} line />))}</span>
         </div>
     );
 }
@@ -301,7 +303,7 @@ export function OutputRaiseNote({ tool, args }: { tool?: string; args?: Record<s
     return (
         <div class="action-raise">
             <IconWarn />
-            <span>Raise output limit to <b class="action-submit">{c.cap.toLocaleString()} chars</b> (default {c.def.toLocaleString()}){reason ? <> — <span class="action-target">“{reason}”</span></> : null}.</span>
+            <span>Raise output limit to <b class="action-submit">{c.cap.toLocaleString()} chars</b> (default {c.def.toLocaleString()}){reason ? <> — <span class="action-target">“<VisibleText text={reason} line />”</span></> : null}.</span>
         </div>
     );
 }
@@ -332,7 +334,7 @@ export const KEEP_HINT = (typeof navigator !== "undefined" && /Mac/i.test(naviga
 export function AskWhyLine({ why }: { why: import("../../contract").AskWhy }) {
     // A broken policy: the card says which and offers to open it for editing. It never offers "remember" (askedByPolicy).
     const edit = why.cause === "broken-policy" && why.policyId ? why.policyId : undefined;
-    return <div class="appr-note appr-askwhy" {...cursorTipPlain(why.detail)}><IconWarn /><span>{why.line}</span>
+    return <div class="appr-note appr-askwhy" {...cursorTipPlain(visibleControls(why.detail))}><IconWarn /><span><VisibleText text={why.line} line /></span>
         {edit ? <button class="test-btn appr-askwhy-edit" onClick={() => services().openAddress?.({ tab: "permissions", section: "policies", policy: edit })} {...cursorTipOn("Open this policy in Settings, Permissions, Policies, ready to edit")}>Edit policy</button> : null}
     </div>;
 }
@@ -347,7 +349,7 @@ export function GrantCard({ grants }: { grants: PersistGrant[] }) {
         <details class="appr-grant">
             <summary class="appr-grant-head"><span class="tri" aria-hidden="true"><IconChevron /></span><IconWarn /><span class="appr-grant-sum"><b>Keep</b> lets the agent fetch {summary} WITHOUT approval for the rest of this session</span></summary>
             <div class="appr-grant-detail">
-                {grants.map((g, i) => grantUrlsOf(g).length ? <ul class="grant-url-list" key={i}>{grantUrlsOf(g).map((u, j) => <li key={j}><code>{u}</code></li>)}</ul> : null)}
+                {grants.map((g, i) => grantUrlsOf(g).length ? <ul class="grant-url-list" key={i}>{grantUrlsOf(g).map((u, j) => <li key={j}><code><VisibleText text={u} line /></code></li>)}</ul> : null)}
                 <div class="appr-grant-note">Fetched results are cached and reused — the agent won't re-ask for {grants.length === 1 && grantUrlsOf(grants[0]).length === 1 ? "it" : "them"} until you reload.</div>
             </div>
         </details>
@@ -607,16 +609,16 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     stylesheet decides: expanding a folded run is the gesture that means "I am investigating", and
                     there the line earns its place; watching a run go, it is one more thing per row. */}
                 {toolSummary || saidTitle
-                    ? <span class="tt tool-name-wrap"><span class="tool-name">{st.tool}</span>
+                    ? <span class="tt tool-name-wrap"><span class="tool-name"><VisibleText text={st.tool || ""} line /></span>
                         <span class="tt-pop left" role="tooltip">
-                            {toolSummary}
-                            {saidTitle ? <span class={`tt-said${toolSummary ? "" : " bare"}`}>“{saidTitle}”</span> : null}
+                            {toolSummary ? <VisibleText text={toolSummary} /> : null}
+                            {saidTitle ? <span class={`tt-said${toolSummary ? "" : " bare"}`}>“<VisibleText text={saidTitle} line />”</span> : null}
                         </span></span>
-                    : <span class="tool-name">{st.tool}</span>}
-                {saidTitle ? <span class="astep-said">“{saidTitle}”</span> : null}
+                    : <span class="tool-name"><VisibleText text={st.tool || ""} line /></span>}
+                {saidTitle ? <span class="astep-said">“<VisibleText text={saidTitle} line />”</span> : null}
                 {st.approval ? <ApprovalBadge approval={st.approval} /> : null}
                 {st.elements ? <span class="tt el-count">{st.elements} el<span class="tt-pop wrap" role="tooltip">DOM nodes returned (reach them in the console via onStep).</span></span> : null}
-                {issues ? <span class="arg-warn" {...cursorTipPlain(issues.join("; "))}><IconWarn />{issues.length}</span> : null}
+                {issues ? <span class="arg-warn" {...cursorTipPlain(visibleControls(issues.join("; ")))}><IconWarn />{issues.length}</span> : null}
                 {!open ? <span class="astep-preview">{cut ? <span class="dim">{awaiting ? "never ran" : "never finished"}</span> : awaiting || askWaiting ? <span class="dim">needs approval</span> : gateOnComputer(st) ? <span class="dim">{GATE_ON_COMPUTER}</span> : inFlight ? (st.streamOutput ? <span class="astep-livepreview">{collapsedPreview(st.streamOutput).text}</span> : <span class="dim">running…<RunningFor since={st.ts} /></span>) : collapsedPreview(st.result || "").text}</span> : null}
             </button>
             {open
@@ -627,11 +629,11 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {/* A hub left part of this step out so it fit one message (fit-event.ts): say so, and for a gate sent as the
                         stub, say where it is answered instead of drawing buttons for a call whose arguments are not here. */}
                     {gateOnComputer(st) ? <div class="dim">{GATE_ON_COMPUTER}</div> : st.omitted ? <div class="dim">{OMITTED_NOTE}</div> : null}
-                    {issues ? <div class="tt tt-row arg-issues"><IconWarn /><span>arg schema: {issues.join("; ")}</span><span class="tt-pop wrap left" role="tooltip">The args don't match this tool's parameter schema.</span></div> : null}
+                    {issues ? <div class="tt tt-row arg-issues"><IconWarn /><span>arg schema: <VisibleText text={issues.join("; ")} line /></span><span class="tt-pop wrap left" role="tooltip">The args don't match this tool's parameter schema.</span></div> : null}
                     {st.reused?.length ? <ReusedBlock reused={st.reused} /> : null}
                     {args || inRender
                         ? <IoBlock label="In" tip="The arguments the model passed to this tool call."
-                            preview={inlineJson(args || {})} render={inRender}
+                            preview={<VisibleText text={inlineJson(args || {})} form="json" line />} render={inRender}
                             /* WHERE IT BROKE, from the Out's traceback, marked on the In's code. The step is
                                the only place that holds both halves — the two RenderDescriptors are rendered
                                in separate blocks and neither can see the other. */
@@ -689,7 +691,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
             {gate
                 ? <div class={`astep-approve${fading ? " closing" : ""}`} ref={approveRef}>
                     {sheetGrants.length
-                        ? <div class="appr-note"><IconWarn /><span>Approving grants this run access to {sheetGrants.map((id, i) => <SheetChip key={i} id={id} />)} for the rest of this session — later calls to {sheetGrants.length === 1 ? "it" : "them"} won't re-prompt.</span></div>
+                        ? <ApprovalSurface.Provider value={true}><div class="appr-note"><IconWarn /><span>Approving grants this run access to {sheetGrants.map((id, i) => <SheetChip key={i} id={id} />)} for the rest of this session — later calls to {sheetGrants.length === 1 ? "it" : "them"} won't re-prompt.</span></div></ApprovalSurface.Provider>
                         : null}
                     {st.askWhy ? <AskWhyLine why={st.askWhy} /> : null}
                     <HostAccessNote st={st} />
@@ -702,7 +704,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         in — the rendered arguments are directly above either way. */}
                     {intent
                         ? <IntentSentence intent={intent} />
-                        : <span class="appr-ask">Approve running <b>{st.tool}</b>?</span>}
+                        : <span class="appr-ask">Approve running <b><VisibleText text={st.tool || ""} line /></b>?</span>}
                     {/* THE REQUEST STAYS, THE BUTTONS GO, when the runtime no longer holds this gate. `approval.answer`
                         does not refuse one it has forgotten — it resolves nothing and reports it — so the buttons sat
                         there and silently did nothing, which is worse than being told no. What was ASKED is still
@@ -783,7 +785,7 @@ export function RawArgs({ args, schema }: { args: unknown; schema?: JsonSchemaNo
     try { json = pretty(args ?? {}); } catch { ok = false; }   // circular / non-serialisable → use the fallback
     const tree = ok && !!args && typeof args === "object";
     return <div class="jt-args">
-        {tree ? <JsonNode v={args} schema={schema} allOpen defaultOpen /> : <Code text={ok ? json : String(args)} lang="json" />}
+        {tree ? <JsonNode v={args} schema={schema} allOpen defaultOpen visible /> : <Code text={ok ? json : String(args)} lang="json" visible={typeof args === "string" || !ok ? "prose" : "json"} />}
     </div>;
 }
 
@@ -1114,7 +1116,7 @@ export function AgentRunView({ s }: { s: Session }) {
             // has since moved past, and a live run has nothing to resume.
             ? <ReplyBubble key={key} content="" status="err" model={s.model} profile={sessionProfile(s)} ts={a.ts} error={a.error} label="run failed"
                 retry={a.ts === lastAnswerTs && s.status !== "pending" ? { hash: s.hash } : undefined} />
-            : <ReplyBubble key={key} content={a.text} status={a.status} model={s.model} profile={sessionProfile(s)} ts={a.ts} tokenRun={s} tokenScope={a.ts === lastAnswerTs ? undefined : scopeFor(i)} latest={a.ts === lastAnswerTs}
+            : <ReplyBubble key={key} content={a.text} status={a.status} model={s.model} profile={sessionProfile(s)} ts={a.ts} tokenRun={s} tokenScope={a.ts === lastAnswerTs ? undefined : scopeFor(i)} atStep={a.atStep} latest={a.ts === lastAnswerTs} msg={{ key: s.hash, self: `a${a.ts}` }}
                 label={a.cancelled ? "cancelled" : a.hitCap ? "stopped at its step cap" : undefined} capped={a.hitCap || a.cancelled}
                 // Only the LATEST answer, and only a step-cap stop (not a cancel/error), offers Continue — resuming
                 // an old buried answer would be confusing, and a live run has nothing to resume.
@@ -1236,8 +1238,8 @@ export function LiveStream({ ls, s, rest, leaving }: { ls: NonNullable<Session["
                     {(ls.calls || []).map((c) => <LiveCall key={c.index} call={c} leaving={leaving?.has(c.index)} queued={rest} />)}
                   </div>
                 : null}
-            {ls.content ? <ReplyBubble content={ls.content} status="ok" model={s.model} profile={sessionProfile(s)} ts={ls.step /* unused while streaming */} streaming /> : null}
-            {answerText && !ls.content ? <div class="live-answer"><ReplyBubble content={answerText} status="ok" model={s.model} profile={sessionProfile(s)} ts={ls.step} streaming /></div> : null}
+            {ls.content ? <ReplyBubble content={ls.content} status="ok" model={s.model} profile={sessionProfile(s)} ts={ls.step /* unused while streaming */} msg={{ key: s.hash, self: null }} streaming /> : null}
+            {answerText && !ls.content ? <div class="live-answer"><ReplyBubble content={answerText} status="ok" model={s.model} profile={sessionProfile(s)} ts={ls.step} msg={{ key: s.hash, self: null }} streaming /></div> : null}
         </>
     );
 }

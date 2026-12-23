@@ -13,6 +13,8 @@ import { focusMode, rev, sessionMap } from "../store";
 import { ASK_ID } from "../../approval-key";
 import { decidedSteps, sendApproval, askKey, cursorTipPlain, CardDeck, DeckHead, Code } from "../ui-kit";
 import { ApprovalRow } from "./approval-row";
+import { VisibleText } from "../visible-text";
+import { visibleControls } from "../../agent/security";
 import { services } from "../services";
 import { afterOwnAnimations } from "../after-animations";
 import { FactList, askLines } from "./ask-card";
@@ -261,7 +263,7 @@ function DeckCard({ a, hash, now, held, swap, cardRef, i, count, move }: { a: He
             <span class="task-ask-sub">
                 {at < 0 ? sub : <>{sub.slice(0, at)}<a href="#" class="task-ask-step-link" onClick={reveal}>{stepText}</a>{sub.slice(at + stepText.length)}</>}
             </span>
-            {a.why ? <div class="appr-note" {...cursorTipPlain(a.why.detail)}><IconWarn /><span>{a.why.line}</span></div> : null}
+            {a.why ? <div class="appr-note" {...cursorTipPlain(visibleControls(a.why.detail))}><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
             <FactList lines={askLines(a)} />
             <CellExcerpt key={a.id} a={a} hash={hash} />
             {open && left ? <span class="task-ask-left">{left}</span> : null}
@@ -288,7 +290,7 @@ function CellExcerpt({ a, hash }: { a: HeldTaskAsk; hash: string }) {
     const mark = { line: ex.mark.line, col: ex.mark.col, endLine: ex.mark.endLine, endCol: ex.mark.endCol };
     return (
         <div class="task-ask-excerpt">
-            <Code text={code!} lang="python" slice={whole ? undefined : { first: ex.first, cuts: ex.cuts }} pause={mark} />
+            <Code text={code!} visible="prose" lang="python" slice={whole ? undefined : { first: ex.first, cuts: ex.cuts }} pause={mark} />
             <button type="button" class="task-ask-excerpt-toggle" aria-expanded={whole} onClick={() => setWhole(!whole)}>{whole ? "Hide the whole cell" : "Show the whole cell"}</button>
         </div>
     );

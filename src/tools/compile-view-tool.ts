@@ -15,7 +15,7 @@ import { isTokenShape, TOOL_NAME_SRC } from "../pointers/token-id";
 
 /** What the tool needs of the run host: the compile, bound to the run's held values and this call's place. */
 export interface CompileViewDeps {
-    compile(template: string, handle: string): Promise<ViewCompileResult>;
+    compile(template: string, handle: string, name?: unknown): Promise<ViewCompileResult>;
 }
 
 /** The refusal for a `template` that is not text. */
@@ -68,6 +68,7 @@ export function compileViewTool(define: typeof defineTool, deps?: CompileViewDep
             properties: {
                 template: { type: "string", description: "e.g. ({ data }) => <Text>{data.name}</Text>" },
                 tokens: { type: "array", items: { type: "string" }, description: "One @tool:<id> handle" },
+                name: { type: "string", description: "Optional name to embed the view by, e.g. hotel-list" },
             },
             required: ["template", "tokens"],
         },
@@ -75,7 +76,7 @@ export function compileViewTool(define: typeof defineTool, deps?: CompileViewDep
             const a = compileViewArgs(args);
             if ("error" in a) return a.error;
             if (!deps) return COMPILE_VIEW_NOT_RUN;
-            return compileAnswerText(await deps.compile(a.template, a.handle));
+            return compileAnswerText(await deps.compile(a.template, a.handle, args.name));
         },
     });
 }

@@ -67,8 +67,28 @@ The decisions are exported functions over plain data, tested in `tests/pr-intake
 A lane merges main, then runs `node scripts/pr-intake.mjs <pr>` on every new head.
 
 When the report holds nothing open except the verdict and CI, the head goes straight to a reviewer session with the
-report pasted: a re-review to the reviewer who asked, a first review to the reviewer the desk names (an idle one). A reviewer refuses a head
-sent without a report.
+report pasted. A reviewer refuses a head sent without a report.
+
+First review: the intake report names the reviewer to ask and prints the message to send. Send that message to that
+reviewer; its yes assigns the review. On a no, run `node scripts/review-load.mjs --exclude <name>` and ask the next one.
+Ask the desk only when the report says `ask the desk`, or every reviewer said no. The pick is advice: a reviewer close
+to its compaction point says no. A head that is not open, has a closing keyword, a deleted test, a conflict with
+main or a missing footer gets `review: not yet, clear first: <the flag names>` and no message. A re-review goes to the
+reviewer who asked for the change. A reviewer ends every turn
+with one chat line, `REVIEW-QUEUE: active #n; waiting #n` (or `REVIEW-QUEUE: none`); the script reads that line and
+nothing else of the session. Not picked by the script: a PR the desk holds (the desk names its reviewer), a PR in the
+host, hub or fork repositories and a spec-only, notebook-only or docs-only PR (the coordinator).
+
+`scripts/review-load.mjs` takes `--transcripts <dir>` (the harness's session transcripts) and `--sessions <dir>` (its
+live-session files), or the env vars `REVIEW_LOAD_TRANSCRIPTS` and `REVIEW_LOAD_SESSIONS`; `pr-intake.mjs` takes the
+same two flags and env vars, and there is no default folder. `--exclude <name>` may be repeated, `--json` prints one
+object. It ranks running reviewers by active plus waiting (each unread peer message counts as one active), a fresh line
+before a stale one; a dead reviewer is listed with its PRs and never picked. With no folder, input it does not recognise
+or no usable reviewer it prints `ask: <reason>` and exits 0.
+
+The project's `.claude/settings.json` allows `node scripts/pr-intake.mjs` with any arguments, so a session whose
+permission mode asks or refuses can still run it. The rule matches a command that STARTS with those words: pass the two
+folders as flags, since a command that starts with the env vars is not that command.
 
 The reviewer posts its verdict as the first line of its comment (`Named <full sha>, no change asked.` or `Reviewed at
 <full sha>, change asked.`) and tells the lane.
@@ -107,7 +127,8 @@ disputed finding, a third return of the same PR, a wrong script report.
 
 | What you have | Goes to |
 | --- | --- |
-| A head whose report holds only the verdict and CI open | a reviewer session (`reviews-*`), report pasted; the desk names the reviewer (a first review: an idle one; a re-review: the one who asked) |
+| A head whose report holds only the verdict and CI open | a reviewer session (`reviews-*`), report pasted (a first review: the one the report names; a re-review: the one who asked) |
+| A red-team pass | the coordinator assigns the red-team session in the plan ruling; a builder never picks. `redteam-e3` takes files, the host repository, Python and the policy view; `redteam-e4` takes async calls, views, approval surfaces and the shell proposal reader |
 | A red CI job, a flake, a stuck queue | the `flaky-ci` session, with run id, job and failing row |
 | A UI change for the owner to look at (shots, look feedback, the fix-and-recheck loop); a UI-only PR's body, labels and on-screen strings; a merge conflict; a merge line; "pushed", "waiting on"; an issue draft; the flag "removed test lines" when no assertion changed | the desk session |
 | A rule or architecture question; a spec, plan or notebook; text a MODEL reads; anything that changes what a policy allows or what a page, run or remote device can reach; a red-team row list or a disputed row; a removed, changed or flipped assertion; a new tool, `ml.*` member, message type or surface; a security finding; a host, hub or fork PR; any other intake flag; a dispute between lanes | the coordinator session |

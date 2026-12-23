@@ -159,6 +159,11 @@ export const extensionServices: SidebarServices = {
         try { chrome.runtime.sendMessage({ type: "OPEN_CHAT_PAGE", payload: { address: formatAddress(route) } }); }
         catch { /* no runtime channel: the click does nothing */ }
     },
+    // The worker opens the chat page at the session and hands it the path itself: a path is never in a URL.
+    openChatAtFile: (hash, path) => {
+        try { chrome.runtime.sendMessage({ type: "OPEN_CHAT_PAGE", payload: { file: { hash: hash.slice(hash.lastIndexOf(":") + 1), path } } }, () => void chrome.runtime.lastError); }
+        catch { /* no runtime channel: the click does nothing */ }
+    },
     savePref: (key, value) => { try { chrome.storage.local.set({ [key]: value }); } catch { /* no chrome in a bare render */ } },
     saveFile: (name, data) => downloadBlob(name, data),
     // Print from a REAL browser tab via the background, NOT this frame: `window.print()` is suppressed for a frame

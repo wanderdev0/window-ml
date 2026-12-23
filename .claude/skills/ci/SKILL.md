@@ -130,7 +130,7 @@ reported at all — the ruleset waits on it forever. Both look like "nothing ran
 status name tells them apart.
 
 **Do not run it in the foreground and wait.** Use `run_in_background: true` and carry on; the result
-arrives as a task notification. The e2e suite runs as four shards (`e2e (1/4)` … `e2e (4/4)`, each with 3 workers) plus an `e2e` job that is
+arrives as a task notification. The e2e suite runs as four time-balanced shards of spec files (`e2e (1/4)` … `e2e (4/4)`, each with 3 workers; `scripts/e2e-shards.mjs list k/4`) plus an `e2e` job that is
 green only when all four are; a full run is about 10 minutes, the slowest shard still being the long pole.
 
 **And having backgrounded it, do not then poll its output file.** `until [ -s "$OUT" ]; do sleep 20;
@@ -198,18 +198,19 @@ the job's own work, and the arithmetic is written beside the caps in tests.yml. 
 
 | Job | Catches |
 | --- | --- |
-| `unit (N/3)` | one time-balanced third of the fast suite (`npm test -- --shard=N/3`, `scripts/test-shards.mjs`), including real-CPython tests when the pyodide wheels cache hits. Read the failing SHARD's log |
-| `unit (isolated bundle)` | `npm run typecheck` once + the tools' suites against injected-isolated.js |
-| `test (node 26)` | the gate over the unit work: green only when every unit shard and `unit (isolated bundle)` reported success (a failed, cancelled or skipped one fails it on a code change). Its own log says which result it saw |
+| `unit (N/3)` | one time-balanced third of the fast suite (`npm test -- --shard=N/3`, `scripts/test-shards.mjs`), including real-CPython tests when the pyodide wheels cache hits. Shard 1 also runs `npm run typecheck` and the tools' suites against injected-isolated.js (the old `unit (isolated bundle)` job, folded into shard 1 on 2026-12-23). Read the failing SHARD's log |
+| `test (node 26)` | the gate over the unit work: green only when every unit shard reported success (a failed, cancelled or skipped one fails it on a code change). Its own log says which result it saw |
 | `build` | that `dist/` still builds, and uploads a loadable extension |
-| `e2e (N/4)` | the built extension in a real Chromium — navigation, the SW lifecycle, layout, anything jsdom cannot represent. One quarter of the suite each (`--shard=N/4`); read the failing SHARD's log, not the `e2e` job's |
+| `tools` | the repo checks (index, JSDoc, state, tools, links, sizes) on every change; on a code change also the component gallery's check and `tests/gallery.test.mjs` (the old `gallery` job) |
+| `hub-host` | the hub suite (hub filter matched) and the ml.sh host gate (host filter matched), as separately gated halves of one job |
+| `e2e (N/4)` | the built extension in a real Chromium — navigation, the SW lifecycle, layout, anything jsdom cannot represent. One time-balanced shard of spec files each (`node scripts/e2e-shards.mjs list N/4`, weights in `tests/e2e-shard-weights.json`); read the failing SHARD's log, not the `e2e` job's |
 | `e2e` | the four shards' verdict in one check: red if any shard was not green. Its own log only says which result it saw |
 | `e2e-real-model` | non-blocking, on demand only (paused from nightly 2026-12-21) — a free hosted model, never a gate |
 
 ## When an e2e shard fails: read what the page showed
 
 A failing shard — and a shard that only had a flaky pass — uploads `test-results/` as `e2e-results-<shard>`: each failed or retried test's `fake-calls.json` (the fake-LLM request log: every chat request's body, arrival time and script step), its `error-context.md` (the page's
-accessibility snapshot at the moment it failed), its trace and screenshots.
+accessibility snapshot at the moment it failed), its trace and screenshots. It also uploads `e2e-times-<shard>` (the spec times the weight refresh reads, written on a failed run too).
 
 ```bash
 gh run download <run-id> -n e2e-results-1 -D $SCRATCH/e2e-1 && find $SCRATCH/e2e-1 -name error-context.md

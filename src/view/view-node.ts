@@ -34,7 +34,7 @@ export const VIEW_MAX_ITEMS = RENDER_TABLE_ROWS;
 export interface MapCount { n: number; of: number; atLeast: boolean }
 
 /** What a component's children may be: text and slots, other components, `Li` only, or nothing. */
-export type ChildRule = "cells" | "blocks" | "items" | "none";
+export type ChildRule = "cells" | "flow" | "blocks" | "items" | "none";
 
 /** One component of the vocabulary: its children, its attributes, and which attribute takes a chain. */
 export interface ComponentSpec {
@@ -61,8 +61,8 @@ export const VIEW_COMPONENTS: Readonly<Record<string, ComponentSpec>> = Object.f
         example: "<Stack><Text>{data.name}</Text><List>{data.items.map(x => <Li key={x.id}>{x.name}</Li>)}</List></Stack>",
     },
     Row: {
-        children: "blocks", iterates: false, attrs: {}, required: [],
-        doc: "Row: blocks side by side. Children: Stack, Row, Text, List, Link; no .map.",
+        children: "blocks", iterates: true, attrs: {}, required: [],
+        doc: "Row: blocks side by side. Children: Stack, Row, Text, List, Link, or a .map that returns them.",
         example: "<Row><Text>{h.name}</Text><Text>{h.price}</Text></Row>",
     },
     Text: {
@@ -76,8 +76,8 @@ export const VIEW_COMPONENTS: Readonly<Record<string, ComponentSpec>> = Object.f
         example: "<List>{data.items.map(x => <Li key={x.id}>{x.name}</Li>)}</List>",
     },
     Li: {
-        children: "cells", iterates: false, attrs: {}, required: [],
-        doc: "Li: one item of a List: your words, {chain} slots and <Link>.",
+        children: "flow", iterates: false, attrs: {}, required: [],
+        doc: "Li: one item of a List: your words, {chain} slots, <Link>, <Text>, <Row> and <Stack>, in any mix.",
         example: "<Li key={x.id}>{x.name}</Li>",
     },
     Link: {

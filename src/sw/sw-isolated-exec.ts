@@ -18,9 +18,10 @@ import type { RenderDescriptor } from "../contract";
 import { currentForExec, type CurrentSnapshot, type ExecCurrent } from "../agent/current-context";
 import { splitStages } from "../pointers/text-pipe";
 import { execCodeIn, expandPointers } from "../pointers/pointer-macro";
-import { OUTPUT_CEILING, clipHeadTail, panelHead, ceilingNote, CONSOLE_FORWARDS } from "../agent/output-clip";
+import { OUTPUT_CEILING, clipHeadTail, panelHead, ceilingNote, clampedNote, CONSOLE_FORWARDS } from "../agent/output-clip";
 import { UI_OUT_CAP } from "../contract/contract-chat";
-import { clipOut, type RawCut } from "../dom/dom";
+import { resolveOutputCap } from "../contract/contract-pointers";
+import { clipOut, clipValue, type RawCut } from "../dom/dom";
 import { grantableOrigin } from "../site-access";
 import { pageGlobalHint, type ExecReason, type Isolation } from "./exec-routing";
 import { ensureDebuggerAttached, touchDebugger, holdDebugger, hasDebuggerPermission, stillOn } from "./sw-cdp";
@@ -29,6 +30,7 @@ import { ISOLATED_KIT_SOURCE } from "../isolated-kit.gen";
 import type { IsoAnswer } from "./iso-channel";
 import { coveredNow, PRIVACY_REFUSAL, privacyRefusal, tabCovered } from "./sw-privacy";
 import { execSourceUrl } from "./sw-exec-task";
+import { TURN_STOPPED } from "./sw-call-dispatch";
 import { EXEC_FS_WRITES } from "./sw-current-mounts";
 
 /** What the worker binds in the isolated world: the pointer reads the script names, `ml.current` (or why not), and
@@ -106,7 +108,7 @@ export function onIsolatedMessage(msg: unknown, sender: chrome.runtime.MessageSe
 
 /** What a leased call adds (sw-exec-task.ts): the tag its wrapper's sourceURL carries, by which a cancel tells its frames
  *  from the page's, and who is told the CDP world's context once it exists. */
-export interface IsoLeaseHooks { tag?: string; onContext?: (id: number) => void }
+export interface IsoLeaseHooks { tag?: string; onContext?: (id: number) => void; stopped?: () => boolean }
 
 /** The comment that names a call's script `wml-exec-<tag>`, ending its source; none without a tag. */
 const sourceUrlTail = (tag: string | undefined): string => (tag ? `\n//# sourceURL=${execSourceUrl(tag)}` : "");
@@ -178,7 +180,14 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
         }, set() { return false; } });
     }, set() { return false; } }) : undefined;
     const __view = __B.members.includes("view") && __chanAsk ? Object.freeze({
-        compile(template, data) { return __chanAsk({ op: "view", call: "compile", args: [template, __handleOf(data)] }); },
+        // The name is read off its own data field once, as a handle's token is, so a getter never runs; only text crosses, and
+        // whole: a cut here would hide a registered value from the worker's scrub of the name as written.
+        compile(template, data, opts) {
+            const d = opts !== null && typeof opts === "object" ? Object.getOwnPropertyDescriptor(opts, "name") : undefined;
+            const n = d && ("value" in d ? d.value : false);
+            const name = n === undefined || n === null ? [] : [typeof n === "string" ? n : typeof n === "number" ? String(n) : false];
+            return __chanAsk({ op: "view", call: "compile", args: [template, __handleOf(data), ...name] });
+        },
     }) : undefined;
     const __t0 = {
         dereference(ref, opts) {
@@ -287,6 +296,7 @@ export async function runInUserScriptWorld(tabId: number, documentId: string, ru
     const stream = onStream ? `chrome.runtime.sendMessage({ type: "ISO_EXEC_STREAM", nonce: ${JSON.stringify(n)}, text: __t, ts: __ts })` : "";
     const ask = serve ? `((req) => chrome.runtime.sendMessage({ type: "ISO_EXEC_ASK", nonce: ${JSON.stringify(n)}, req }))` : "";
     const run = async (inner: string): Promise<unknown> => {
+        if (hooks.stopped?.()) return undefined;
         const [res] = await us.execute({ target: { tabId, documentIds: [documentId] }, worldId, injectImmediately: true, js: [{ code: isolatedWrapper(inner, b, n, stream, ask) + sourceUrlTail(hooks.tag) }] });
         return (res as { result?: unknown } | undefined)?.result;
     };
@@ -295,6 +305,7 @@ export async function runInUserScriptWorld(tabId: number, documentId: string, ru
         const [expr, body] = forms(code);
         let out: unknown;
         try { out = await run(expr); } catch { out = undefined; }
+        if (!isWrapped(out) && hooks.stopped?.()) return { error: TURN_STOPPED };
         if (!isWrapped(out)) {
             // Not run, or stopped. Only a script that never started (the expression form did not parse), in the document
             // it was routed for, is tried again: a second run of one that started would repeat what it did, and a new
@@ -385,8 +396,9 @@ export async function runInCdpWorld(tabId: number, documentId: string, runId: st
             { expression: isolatedWrapper(inner, b, n, stream, ask) + sourceUrlTail(hooks.tag), contextId, awaitPromise: true, returnByValue: true, userGesture: true }) as Promise<EvalResult>;
         const syntaxErr = (r: EvalResult) => /SyntaxError/.test(r?.exceptionDetails?.exception?.description || r?.exceptionDetails?.text || "");
         const [expr, body] = forms(code);
+        if (hooks.stopped?.()) return { error: TURN_STOPPED };
         let r = await evaluate(expr);
-        if (syntaxErr(r)) r = await evaluate(body);
+        if (syntaxErr(r)) { if (hooks.stopped?.()) return { error: TURN_STOPPED }; r = await evaluate(body); }
         // A description is V8's stack (the message, then its frames): only the message reaches the model.
         if (r?.exceptionDetails) return { error: `The exec threw: ${(r.exceptionDetails.exception?.description || r.exceptionDetails.text || "error").split("\n    at ")[0]}` };
         const out = r?.result?.value;
@@ -431,9 +443,6 @@ const WHY: Record<ExecReason, string> = {
     plain: "",
 };
 
-/** The output cap a CDP or isolated exec's console gets in the model's result: exec's default per-slot cap. */
-const ISO_EXEC_CAP = 500;
-
 /**
  * Run an approved exec of a worker-built run in an isolated world, and shape what it returns as the page's exec does.
  * @param o the call: its tab, the document its route was decided for (it runs there or nowhere), its run, the approved source, the mechanism and why, the pointer reads it names, and
@@ -459,9 +468,14 @@ export async function runIsolatedExec(o: {
     /** The tag its sourceURL carries and who learns its CDP world's context: given by its lease (sw-exec-task.ts). */
     tag?: string;
     onContext?: (id: number) => void;
+    /** Whether the call was stopped, read right before the script is sent: a stopped one is not. */
+    stopped?: () => boolean;
     /** Where the scrub after the call (the step's hook, `forStored` for the render) would cut each clip of the console
      *  (sw-scrub.ts `cutSnapshot`): absent, the clips cut at their caps. */
     cut?: RawCut;
+    /** The call's `maxChars`: the model's copy of the console and of the value is each cut to the cap it resolves to
+     *  (`resolveOutputCap`), as a page-world exec's is. Absent, the default. */
+    maxChars?: unknown;
 }): Promise<{ result: string; renderIn: RenderDescriptor; renderOut?: RenderDescriptor }> {
     const renderIn = execCodeIn(o.js);
     // Privacy mode (PRIVACY_MODE.md, gate 4): refused before anything is read for the world or sent to the tab.
@@ -480,7 +494,7 @@ export async function runIsolatedExec(o: {
     }
     const code = expandPointers(o.js).code;
     const serve = o.reads.some((r) => r.error === undefined) || b.sh || b.fs || b.view || b.dynamicTools ? o.serve : undefined;
-    const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}) };
+    const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}), ...(o.stopped ? { stopped: o.stopped } : {}) };
     const r = o.how === "userScripts" ? await runInUserScriptWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks) : await runInCdpWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks);
     // A tab covered while the world ran: its result is dropped. The script itself is not stopped (a user-scripts world
     // cannot be, from outside; the CDP world ends when gate 2 lets go of the debugger), but nothing it found reaches the run.
@@ -490,11 +504,14 @@ export async function runIsolatedExec(o: {
     // A page global's miss, where the call could have run in the page's world: the one line that says how.
     const hint = "error" in r ? pageGlobalHint({ where: "isolated", reason: o.reason }, r.error) : "";
     if ("error" in r) return { result: `Error: ${r.error}${hint ? `\n${hint}` : ""}\n\n${note}`, renderIn, renderOut: { type: "exec-out", error: r.error } };
+    const { cap, clamped } = resolveOutputCap("exec", o.maxChars);
     const kept = r.logs.join("\n");
+    const v = clipValue(r.value, cap, UI_OUT_CAP, o.cut);
     const stdout = r.dropped ? `${kept}\n${ceilingNote(r.dropped)}` : kept;
-    const text = r.logs.length ? `console:\n${clipOut(kept, ISO_EXEC_CAP, o.cut)}${r.dropped ? `\n${ceilingNote(r.dropped)}` : ""}\n\nvalue: ${r.value}` : r.value;
+    const text = r.logs.length ? `console:\n${clipOut(kept, cap, o.cut)}${r.dropped ? `\n${ceilingNote(r.dropped)}` : ""}\n\nvalue: ${v.model}` : v.model;
     return {
-        result: `${text}\n\n${note}`, renderIn,
-        renderOut: { type: "exec-out", stdout: clipHeadTail(stdout, UI_OUT_CAP, panelHead(ISO_EXEC_CAP), o.cut), ...(stdout.length > UI_OUT_CAP ? { capture: clipOut(stdout, UI_OUT_CAP, o.cut) } : {}), seen: kept.length > ISO_EXEC_CAP && o.cut ? o.cut(kept, ISO_EXEC_CAP, "head") : Math.min(kept.length, ISO_EXEC_CAP), value: r.value },
+        result: `${text}${clamped ? `\n\n${clampedNote(cap)}` : ""}\n\n${note}`, renderIn,
+        // No console, no `stdout`: an empty one would stand before `value` as the copy the pointer keeps (`fullerOutCopy`).
+        renderOut: { type: "exec-out", ...(stdout ? { stdout: clipHeadTail(stdout, UI_OUT_CAP, panelHead(cap), o.cut), seen: kept.length > cap && o.cut ? o.cut(kept, cap, "head") : Math.min(kept.length, cap) } : {}), ...(stdout.length > UI_OUT_CAP ? { capture: clipOut(stdout, UI_OUT_CAP, o.cut) } : {}), value: v.ui, ...(v.seen != null ? { valueSeen: v.seen } : {}) },
     };
 }

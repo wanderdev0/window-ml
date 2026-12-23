@@ -13,7 +13,8 @@ import type { ExtendProfile } from "../../contract/contract-chat";
 import { view } from "../store";
 import type { Session, Turn, Status, AgentStep } from "../store";
 import { pretty, truncate, collapsedPreview, markdown } from "../format";
-import { linkTipFor, onAddressClick } from "../links";
+import { linkTipFor } from "../links";
+import { finalAttr, linkClick, msgOpt, type MsgLinker } from "./msg-links";
 import { annotatedConfig, turnProfile } from "../model";
 import { IconAgent, IconChevron, IconPlay } from "../icons";
 import { cursorTipOn, openCtxMenu, Dot, Stamp, TagBadge, CopyBtn, CopyModel, Code } from "../ui-kit";
@@ -110,7 +111,7 @@ function useReplyArrival(msg: { current: HTMLDivElement | null }, body: { curren
  *  `@tool:` pointer is clickable and a link target that is neither loses the underline the theme gives it.
  *  @group transcript
  */
-export function ReplyBubble({ content, status, model, profile, ts, reasoning = null, sources = null, error, label, capped, initialRaw, resumeCap, retry, streaming, tokenRun, tokenScope, anchorHash, latest }: {
+export function ReplyBubble({ content, status, model, profile, ts, reasoning = null, sources = null, error, label, capped, initialRaw, resumeCap, retry, streaming, tokenRun, tokenScope, atStep, anchorHash, latest, msg }: {
     content: string; status: Status; model: string | null; profile: "utility" | "default" | null; ts: number;
     reasoning?: string | null; sources?: unknown[] | null; error?: string; label?: string; capped?: boolean; initialRaw?: boolean;
     resumeCap?: { hash: string; steps: number };   // a step-capped run → a "Continue (+N steps)" button (resume, fresh budget)
@@ -118,9 +119,13 @@ export function ReplyBubble({ content, status, model, profile, ts, reasoning = n
     streaming?: boolean;   // the answer is STREAMING live — same bubble as the finished reply (model chip + content) with a live pulse, no copy/raw/stamp yet
     tokenRun?: Session;   // an agent ANSWER: resolve its @tool citations against this run (chat replies pass none). The existing [raw] shows the literal markdown.
     tokenScope?: readonly AgentStep[];
+    /** The step the answer arrived at (`answers[].atStep`): a view's name in it means the latest so named by then. */
+    atStep?: number;
     /** The session this reply belongs to, for the event lane's scroll-to-answer. An agent answer takes it
      *  from `tokenRun`; a chat reply has no run to take it from and must be told. */
     anchorHash?: string;   // narrow a tool-name ALIAS to THIS turn's steps, so a prior answer's `@tool:python_exec` doesn't drift to a later turn's call
+    /** Which message this is, for a `msg:-N` link in it (msg-links.ts): the transcript of its own session passes it, and a surface that does not draws the form as written. */
+    msg?: MsgLinker;
     latest?: boolean;   // this is the run's LATEST answer → render the bottom-of-answer ResultBlock here (s.answer holds only the latest, so earlier turns must not show it)
 }) {
     const [showRaw, setShowRaw] = useState(!!initialRaw);
@@ -171,7 +176,8 @@ export function ReplyBubble({ content, status, model, profile, ts, reasoning = n
     // that bar navigated to the run and then had nothing to scroll to or highlight.
     return (
         <div class={`msg asst ${status}${capped ? " capped" : ""}${streaming ? " streaming" : ""}`} ref={msgRef}
-            {...((tokenRun?.hash || anchorHash) ? { "data-answer-hash": tokenRun?.hash || anchorHash } : {})}>
+            {...((tokenRun?.hash || anchorHash) ? { "data-answer-hash": tokenRun?.hash || anchorHash } : {})}
+            {...(msg?.self ? { "data-final": finalAttr(msg.key, msg.self) } : {})}>
             <div class="mrow">
                 {/* Chevron (collapse affordance) · status dot · an optional label for an exceptional state
                     (e.g. an agent step-cap stop). Same structure while STREAMING — the chevron stays and a live
@@ -238,10 +244,10 @@ export function ReplyBubble({ content, status, model, profile, ts, reasoning = n
                         : showRaw
                             ? <Code text={content} lang="markdown" hash={tokenRun?.hash || anchorHash} />
                             : tokenRun && hasTokens(content, aliasOf(tokenRun))
-                                ? <AnswerBody text={content} run={tokenRun} cls="asst-answer" scope={tokenScope} />
+                                ? <AnswerBody text={content} run={tokenRun} cls="asst-answer" scope={tokenScope} atStep={atStep} msg={msg} />
                                 : streamed.current
-                                    ? <StreamingMd content={content} live={!!streaming} />
-                                    : <div class="md" onClick={onAddressClick} dangerouslySetInnerHTML={{ __html: markdown(content, { math: true, addr: linkTipFor }) }} />}
+                                    ? <StreamingMd content={content} live={!!streaming} msg={msg} />
+                                    : <div class="md" onClick={linkClick(msg)} dangerouslySetInnerHTML={{ __html: markdown(content, { math: true, addr: linkTipFor, msg: msgOpt(msg) }) }} />}
             </div>
             {/* Bottom-of-answer tool outputs — SAME ResultBlock the HUD card renders (parity). Only on the
                 run's latest answer (s.answer is single-valued) and only in the normal, expanded view. */}
@@ -302,6 +308,7 @@ export function MessageTurn({ t, hash, between }: { t: Turn; hash?: string; betw
     // `t.display` the words and the files apart (the rendered view, files as chips under the message).
     const [raw, setRaw] = useRawView();
     const shown = t.display && !raw ? t.display.typed : t.user;
+    const msg: MsgLinker | undefined = hash ? { key: hash, self: `t${t.id}` } : undefined;
     return (
         <>
             <ArrivingMsg ts={t.ts}>
@@ -321,9 +328,9 @@ export function MessageTurn({ t, hash, between }: { t: Turn; hash?: string; betw
                 replaces it in place. */}
             {t.status === "pending" && t.live
                 ? <ReplyBubble content={t.live.content || ""} status="ok" model={t.model ?? t.reqModel ?? null}
-                    profile={turnProfile(t)} ts={t.ts} reasoning={t.live.reasoning ?? null} anchorHash={hash} streaming />
+                    profile={turnProfile(t)} ts={t.ts} reasoning={t.live.reasoning ?? null} anchorHash={hash} msg={msg} streaming />
                 : <ReplyBubble content={t.assistant || ""} status={t.status} model={t.model ?? null}
-                    profile={turnProfile(t)} ts={t.ts} reasoning={t.reasoning} sources={t.sources} anchorHash={hash}
+                    profile={turnProfile(t)} ts={t.ts} reasoning={t.reasoning} sources={t.sources} anchorHash={hash} msg={msg}
                     error={t.status === "err" ? (t.error || "(error)") : undefined} initialRaw={!!t.structured} />}
         </>
     );
