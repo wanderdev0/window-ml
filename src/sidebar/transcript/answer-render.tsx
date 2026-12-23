@@ -5,6 +5,8 @@ import { withoutModelNotes } from "./model-notes";
 import { ViewDrawn, ViewFallback } from "./view-drawn";
 import { codeOf } from "./summaries";
 import { drawViewEmbed, findViewRecord, stepOrigin, viewNotInSession, viewPastCap, viewTooLargeToDraw, type EmbedDraw } from "../../view/view-embed";
+import { tableOfRender } from "../../table/table-data";
+import type { TableSource } from "../../view/view-table";
 import { VIEW_EMBEDS_PER_ANSWER } from "../../view/view-node";
 import type { ComponentChildren } from "preact";
 import { h } from "preact";
@@ -224,7 +226,7 @@ function TokenRef({ seg, run, scope, standalone, viewAt, atStep }: { seg: Extrac
         const hash = run.hash.slice(run.hash.lastIndexOf(":") + 1);
         // The copy the compile read (the pointer's fuller capture, `fullerOutCopy`), not the model's cut of it, so an
         // output past the model's cap still draws. A step without one has its result.
-        const saved = viewSavedCopy(step);
+        const saved = viewSource(step);
         const rec = (viewAt ?? 0) < VIEW_EMBEDS_PER_ANSWER ? findViewRecord(run.steps ?? [], hash, seg.view, atStep) : null;
         const out: EmbedDraw = (viewAt ?? 0) >= VIEW_EMBEDS_PER_ANSWER ? { why: viewPastCap(seg.view) }
             : !rec ? { why: viewNotInSession(seg.view) }
@@ -258,6 +260,20 @@ export function viewSavedCopy(step: AgentStep): string {
     const d = step.renderOut;
     const full = fullerOutCopy(d);
     return withoutModelNotes(full !== undefined && full.length > (step.result ?? "").length ? full : (step.result ?? ""));
+}
+
+/**
+ * What a view over this step draws against: the table its render carries, which its pointer was typed and made from
+ * ({@link tableOfRender}), else its saved text ({@link viewSavedCopy}). A render that is no table it can read counts as none.
+ * @param {AgentStep} step The cited step.
+ * @returns {string | TableSource} The table, or the saved copy.
+ */
+export function viewSource(step: AgentStep): string | TableSource {
+    try {
+        const t = tableOfRender(step.renderOut);
+        if (t) return { columns: t.columns, rows: t.rows, rowCount: t.shape[0] };
+    } catch { /* a page's envelope can carry any shape: read as text below */ }
+    return viewSavedCopy(step);
 }
 
 /** A BARE view embed, `![caption](@view:<id>)`: the view's record from this run's steps, under the same check the `| view:`
