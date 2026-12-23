@@ -479,10 +479,10 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                     catch (e) {
                         if (!(e instanceof HostError && e.code === "PinChanged")) throw e;
                         // The script changed after its facts were read: it is another program than the one judged. Its fresh
-                        // facts no longer match the pin, so the first time it is described afresh and asks. A file the PERSON
-                        // approved that changed before it started is refused: what they approved is not what would run.
+                        // facts no longer match the pin, so the first time it is described afresh and asks. A file whose
+                        // CARD was answered, by the person or a policy, is refused: what the card showed is not what would run.
                         const fresh = await spawn();
-                        if (attempt === 0 && verdict.by !== "person") { facts = fresh; continue; }
+                        if (attempt === 0 && verdict.by !== "person" && verdict.askId === undefined) { facts = fresh; continue; }
                         void h.client.discard(fresh.id).catch(() => { /* gone */ });
                         const hashOf = (x: HostFacts) => x.paths.find((p) => p.sha256 !== undefined);
                         const was = hashOf(facts), now = hashOf(fresh);
@@ -521,7 +521,7 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
             const k = `${ctx.runId}:${ctx.seq}`;
             // A call no one was asked about is drawn under its step from this, in the card's words: what ran without
             // asking is never only in the run log.
-            const unasked: ShUnasked | undefined = verdict.by === "person" ? undefined
+            const unasked: ShUnasked | undefined = verdict.by === "person" || verdict.askId !== undefined ? undefined
                 : { by: verdict.policy !== undefined ? "policy" : "default", ...(verdict.policy !== undefined ? { policy: verdict.policy } : {}),
                     argv: [...f.argv], ...(f.tilde.length ? { tilde: f.tilde } : {}), ...(f.hiddenSecrets.length ? { hiddenSecrets: f.hiddenSecrets } : {}), ...(f.files.length ? { files: f.files } : {}), outcome: shOutcome(result) as unknown as Record<string, unknown> };
             spansByStep.set(k, [...(spansByStep.get(k) ?? []), shSpanOf(f.argv[0] ?? "", result, unasked)]);
@@ -561,7 +561,7 @@ export async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: stri
     if (why) recordRunLog(ctx.runId, { subsystem: "policy", kind: why.cause === BROKEN_POLICY_CAUSE ? BROKEN_POLICY_CAUSE : askedByPolicy(why) ? "ask" : why.cause === REVEALS_CAUSE ? "reveals" : "lapsed", reason: why.cause, detail: { tool: "sh", policy: why.policy ?? "" } });
     const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "sh", consumer: "sh", facts: asPolicyFacts(f), placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
     if (!o.allowed) return { refused: `ml.sh: ${o.state === "denied" ? "the person declined" : o.note || o.state}${o.state === "denied" && o.note ? ` (${o.note})` : ""}${why ? `. ${why.detail}` : ""}` };
-    return { by: "person", waitedMs: o.waitedMs, ...(o.askId ? { askId: o.askId } : {}) };
+    return { by: o.answeredBy ?? "person", waitedMs: o.waitedMs, ...(o.askId ? { askId: o.askId } : {}) };
 }
 
 /**
@@ -891,7 +891,7 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
             recordRunLog(ctx.runId, { subsystem: "shell", kind: "put", reason: v.by === "person" ? "person" : v.by === "builtin" ? "builtin" : "policy",
                 ms: Date.now() - startedMs, detail: { seq: ctx.seq, path: done.rel, size: done.size, ...(replaced ? { replaced: true } : {}) } });
             if (v.askId) await noteAskOutcome(ctx.runId, ctx.seq, v.askId, { put: { path: done.rel, size: done.size, sha256: done.sha256 } });
-            if (v.by !== "person") {
+            if (v.by !== "person" && v.askId === undefined) {
                 const k = `${ctx.runId}:${ctx.seq}`;
                 const unasked: ShUnasked = { by: v.policy !== undefined ? "policy" : "default", ...(v.policy !== undefined ? { policy: v.policy } : {}),
                     argv: ["ml.sh.put", req.ref, done.rel], outcome: { put: { path: done.rel, size: done.size, sha256: done.sha256 } } };
@@ -924,5 +924,5 @@ export async function decidePut(ctx: ShCallContext, f: PutFacts): Promise<{ by: 
     // Judged again: a deny saved while the card waited still holds.
     const again = judgeCall(ctx.runId, "sh", c, f.placement);
     if (again.decision === "deny") return { refused: `ml.sh.put: ${denyText(again.by)}; nothing was written` };
-    return { by: "person", ...(o.askId ? { askId: o.askId } : {}) };
+    return { by: o.answeredBy ?? "person", ...(o.askId ? { askId: o.askId } : {}) };
 }

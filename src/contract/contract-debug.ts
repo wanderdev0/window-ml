@@ -294,7 +294,8 @@ export interface StepAsk {
     taskEnd?: TaskAskEnd;
     /** Set when a policy added or changed while the ask waited answered it (`state` "allowed" or "denied"): the policy's
      *  label as stored, kept through the same scrub as `note`. Only the worker sets it, from its own re-judge; drawn on the
-     *  card and recorded in both exports; the call's outcome (`AskOutcome`) does not carry it. */
+     *  card and recorded in both exports; the call's outcome (`AskOutcome`) says only that a policy answered,
+     *  never which. */
     by?: { policy: string };
     /** Where in the step's code the call was made, while the ask waits; absent when the runtime could not tell (JavaScript
      *  cells, a call made from a frame that is not the cell's). DISPLAY ONLY ({@link AskSite}). Drawn, for a python_exec

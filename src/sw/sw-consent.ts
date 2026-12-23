@@ -141,6 +141,9 @@ export function rejudgeApproval(key: string): boolean {
     if (d.consumer === "setting" && d.facts.class !== "ordinary") return false;
     const j = judgeCall(d.runId, d.consumer, d.facts, d.placement);
     if (!j.by || j.by === "builtin" || (j.decision !== "allow" && j.decision !== "deny")) return false;
+    // Replacing an existing file is answered by the person: a deny may refuse the card, no allow answers it.
+    const put = d.facts.put as { exists?: unknown } | undefined;
+    if (put && put.exists !== false && j.decision === "allow") return false;
     const said = `the policy "${j.by.label}" ${j.decision === "deny" ? "refuses" : "allows"} it`;
     return resolveApproval(key, j.decision === "deny" ? { approved: false, source: "policy", feedback: said, policy: j.by.label } : { approved: true, source: "policy", policy: j.by.label });
 }
