@@ -78,7 +78,7 @@ interface Sink {
 // inlined via the sink's own verbs (a real table/image/code), like the live card does with RenderPanel. A
 // hallucinated / unresolvable id → a visible note (never dropped). Then, per the raw-view rule, a collapsed
 // disclosure keeps the model's LITERAL answer (links unresolved) recoverable. No tokens → just the prose.
-function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel = "Answer"): void {
+function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel = "Answer", atStep = s.answers?.at(-1)?.atStep): void {
     const isAlias = (name: string): boolean => (s.steps || []).some((st: AgentStep) => st.tool === name && !!st.token);
     if (!text || !hasTokens(text, isAlias)) { d.prose(text || "(no answer)", muted); return; }
     // Accumulate prose + INLINE (short-scalar / latex) citations into a running paragraph; FLUSH it before a
@@ -88,8 +88,9 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
     for (const seg of splitAnswer(text, isAlias)) {
         if (seg.kind === "prose") { buf += seg.text; continue; }
         // A bare `@view:` embed exports as the output its record names, as a `| view:` embed does (a view is not drawn
-        // here); an id no step of this run minted is said so.
-        const viewOut = seg.bare ? findViewRecord(s.steps || [], s.hash.slice(s.hash.lastIndexOf(":") + 1), seg.view ?? "")?.handle.match(/^@tool:(\S+)$/)?.[1] : undefined;
+        // here); an id no step of this run minted is said so. A name means the latest view so
+        // named by the step the answer arrived at, as it does live.
+        const viewOut = seg.bare ? findViewRecord(s.steps || [], s.hash.slice(s.hash.lastIndexOf(":") + 1), seg.view ?? "", atStep)?.handle.match(/^@tool:(\S+)$/)?.[1] : undefined;
         if (seg.bare && !viewOut) { buf += ` ⟨${viewNotInSession(seg.view ?? "")}⟩ `; continue; }
         const step = resolveTokenStep(viewOut ?? seg.id, s.steps || []) as AgentStep | null;
         if (!step) { buf += ` ⟨unresolved @tool:${viewOut ?? seg.id}⟩ `; continue; }
@@ -441,7 +442,7 @@ function writeAgent(s: Session, d: Sink): void {
         const a = x.answer;
         d.head(x.last ? (a.hitCap ? "Stopped (step cap)" : a.cancelled ? "Cancelled" : a.error ? "Error" : "Answer") : "Answered");
         if (a.error) d.prose(a.error);
-        else writeAnswer(a.text || "(no answer)", s, d, !a.text);
+        else writeAnswer(a.text || "(no answer)", s, d, !a.text, undefined, a.atStep);
         if (x.last && !a.error) writeResult(s, d);   // the bottom-of-answer tool outputs, after the latest answer
     };
     const flush = (before: number) => { while (ii < inter.length && inter[ii].pos < before) emitInter(inter[ii++]); };

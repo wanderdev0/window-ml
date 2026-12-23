@@ -39,7 +39,7 @@ test("an embed of an output by its id with `| view:<id>` is one token carrying t
     assert.equal(splitAnswer(`![v](@tool:${H} | raw)`).find((s) => s.kind === "token")?.fmt, "raw");
 });
 
-test("every other spelling of `| view:` is no token: the link form, `:in`, an alias, a bad check character, case, a second cast, no id, an over-long id", () => {
+test("every other spelling of `| view:` is no token: the link form, `:in`, an alias, a bad check character, case, a second cast, no id", () => {
     const v = hex(record(COMPILE_STEP));
     const badCheck = v.slice(0, 6) + (v[6] === "0" ? "1" : "0");
     const forms = [
@@ -51,7 +51,6 @@ test("every other spelling of `| view:` is no token: the link form, `:in`, an al
         `![case](@tool:${H} | View:${v})`,
         `![two](@tool:${H} | view:${v} | raw)`,
         `![none](@tool:${H} | view:)`,
-        `![long](@tool:${H} | view:${v}0)`,
         `![lookalike](@tool:${H} | viеw:${v})`,
     ];
     for (const md of forms) {
@@ -59,6 +58,35 @@ test("every other spelling of `| view:` is no token: the link form, `:in`, an al
         assert.ok(segs.every((s) => s.kind === "prose"), `stays prose: ${md}`);
         assert.equal(tokenIdsIn(md).size, 0, `names no output: ${md}`);
     }
+});
+
+test("`| view:@view:<id>` is the same token as `| view:<id>`, an id or a name; one `@view:` at most, and every other refusal stands", () => {
+    const v = hex(record(COMPILE_STEP));
+    const badCheck = v.slice(0, 6) + (v[6] === "0" ? "1" : "0");
+    const tok = (md) => splitAnswer(md, (n) => n === "exec").filter((s) => s.kind === "token");
+    for (const ref of [v, "hotel-list"]) for (const [slot, bar] of [["", " | "], [":out", "|"]]) {
+        const plain = tok(`![c](@tool:${H}${slot}${bar}view:${ref})`);
+        assert.equal(plain.length, 1, "positive control");
+        assert.deepEqual(tok(`![c](@tool:${H}${slot}${bar}view:@view:${ref})`), plain, `${slot}${bar}${ref}`);
+    }
+    assert.deepEqual([...tokenIdsIn(`![c](@tool:${H} | view:@view:${v})`)], [H], "it names its output for the dedup");
+    const refused = [
+        `[link](@tool:${H} | view:@view:${v})`,
+        `![in](@tool:${H}:in | view:@view:${v})`,
+        `![alias](@tool:exec | view:@view:${v})`,
+        `![bad](@tool:${H} | view:@view:${badCheck})`,
+        `![twice](@tool:${H} | view:@view:@view:${v})`,
+        `![tool](@tool:${H} | view:@tool:${v})`,
+        `![noview](@tool:${H} | @view:${v})`,
+        `![none](@tool:${H} | view:@view:)`,
+        `![case](@tool:${H} | view:@VIEW:${v})`,
+        `![second](@tool:${H} | view:@view:${v} | raw)`,
+        `![bare](@view:@view:${v})`,
+        `![mixed](@view:${v} | view:@view:${v})`,
+        "`![code](@tool:" + H + " | view:@view:" + v + ")`",
+        `[see ![x](@tool:${H} | view:@view:${v}) here](https://example.com)`,
+    ];
+    for (const md of refused) assert.equal(tok(md).length, 0, `stays prose: ${md}`);
 });
 
 test("a view embed inside code is being explained, not drawn", () => {
@@ -84,7 +112,7 @@ test("BARE: `![caption](@view:<id>)` is one embed token carrying the view and no
     assert.equal(answerWithoutShown(`![a](@view:${v})`, `![b](@tool:${H})`, (id) => id), `![a](@view:${v})`);
 });
 
-test("BARE: every other spelling stays prose: the link form, a bad check character, a slot, a pipe, the mixed form, a short or long id, case", () => {
+test("BARE: every other spelling stays prose: the link form, a bad check character, a slot, a pipe, the mixed form, case", () => {
     const v = hex(record(COMPILE_STEP));
     const badCheck = v.slice(0, 6) + (v[6] === "0" ? "1" : "0");
     const forms = [
@@ -93,8 +121,6 @@ test("BARE: every other spelling stays prose: the link form, a bad check charact
         `![slot](@view:${v}:out)`,
         `![pipe](@view:${v} | raw)`,
         `![mixed](@view:${v} | view:${v})`,
-        `![short](@view:${v.slice(0, 6)})`,
-        `![long](@view:${v}0)`,
         `![case](@VIEW:${v})`,
         `![space](@view: ${v})`,
         `![lookalike](@viеw:${v})`,

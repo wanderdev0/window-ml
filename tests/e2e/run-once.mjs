@@ -183,6 +183,44 @@ export function lookNote(seen, driver, look) {
     return `  look for ${driver}: ${said}${first ? "" : " (changed)"}`;
 }
 
+/**
+ * The limits a person sets on one run from the environment (observe.mjs): `RUN_TIMEOUT_MS`, the run's `timeoutMs`,
+ * and `MAX_STEPS`, its step budget. Read before anything launches, so a typo is refused and does not become a run that
+ * times out at once. Unset or empty leaves a limit out, and runOnce's default stands.
+ *
+ * @param {Record<string, string|undefined>} [env] the environment
+ * @returns {{timeoutMs?: number, maxSteps?: number}} only the limits that are set
+ * @throws {Error} a one-line message naming the variable whose value is not a positive finite number (`MAX_STEPS`: a positive integer)
+ */
+export function runLimitsFromEnv(env = process.env) {
+    const read = (name, ok, what) => {
+        const raw = env[name];
+        if (!raw) return null;
+        const n = Number(raw);
+        if (!ok(n)) throw new Error(`${name} must be ${what}, got ${JSON.stringify(raw)}`);
+        return n;
+    };
+    const timeoutMs = read("RUN_TIMEOUT_MS", (n) => Number.isFinite(n) && n > 0, "a positive number of milliseconds");
+    const maxSteps = read("MAX_STEPS", (n) => Number.isSafeInteger(n) && n > 0, "a positive integer");
+    return { ...(timeoutMs != null ? { timeoutMs } : {}), ...(maxSteps != null ? { maxSteps } : {}) };
+}
+
+/**
+ * A runOnce config with {@link runLimitsFromEnv}'s limits put where runOnce takes them: a UI run (`surface`) takes the
+ * step budget as `maxSteps`, a console run as `agentOptions.maxSteps` (runOnce refuses `maxSteps` there).
+ *
+ * @param {object} cfg the runOnce config; not changed
+ * @param {{timeoutMs?: number, maxSteps?: number}} limits the limits that are set
+ * @returns {object} the config to run; its other keys, and other `agentOptions`, are kept
+ */
+export function withRunLimits(cfg, { timeoutMs, maxSteps }) {
+    return {
+        ...cfg,
+        ...(timeoutMs != null ? { timeoutMs } : {}),
+        ...(maxSteps == null ? {} : cfg.surface ? { maxSteps } : { agentOptions: { ...cfg.agentOptions, maxSteps } }),
+    };
+}
+
 export async function resolveBackendFromEnv(env = process.env) {
     if (env.E2E_BACKEND) {
         return {
@@ -490,6 +528,10 @@ export function shellNoTabRefusal(cfg = {}) {
  * @param {object} [cfg.agentOptions] extra ml.agent options, merged last (the bench's dimension knob)
  * @param {boolean|null} [cfg.stream] stream the model's turns (`stream` on the run), on a console run and a UI run
  *   alike; null leaves a console run to `agentOptions` and a UI run unstreamed
+ * @param {{temperature?: number, topK?: number, topP?: number, minP?: number, seed?: number, repeatPenalty?: number}|null} [cfg.sampling]
+ *   the sampling settings of every model step, on a console run (ml.agent's `sampling`) and a UI run
+ *   (`__mlStartUserRunForTest`'s TEST-ONLY `sampling`) alike; null sends none. run.json's config records them. A `seed`
+ *   in here is the model's random seed, not `cfg.seed` (a seeded history)
  * @param {{task: string, script: Array}|null} [cfg.seed] SEED A HISTORY before the measured turn. Turn 1 runs
  *   against the scripted fake-LLM (so it can be made to corrupt a pointer, fail a call, or capture data),
  *   then the backend is swapped to `cfg.backend` and `cfg.task` runs as a FOLLOW-UP in the same session —
@@ -560,7 +602,7 @@ export function shellNoTabRefusal(cfg = {}) {
 export async function runOnce(cfg = {}) {
     const {
         task = DEFAULT_TASK, followup = "", start = "/step3", tools = null,
-        python = false, toolTokens = false, agentOptions = {}, stream = null,
+        python = false, toolTokens = false, agentOptions = {}, stream = null, sampling = null,
         backend = null, script = DEFAULT_SCRIPT, warm = true, warmAll = false,
         dist = null, artDir = null, approve = "auto", capture = "failure",
         focusSidebar = true, hold = false, synthetic = true, sharedWatches = [], watchNotes = {}, nextTurn = null, decide = null, surface = null, keep = null, window: windowMode = null, havePrice = null,
@@ -577,6 +619,7 @@ export async function runOnce(cfg = {}) {
         const why = crashRefusal({ crashAt, crashHint, surface, dist: dist ? path.resolve(dist) : process.env.E2E_DIST ? path.resolve(process.env.E2E_DIST) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../dist") });
         if (why) throw new Error(`runOnce: ${why}`);
     }
+    if (sampling && agentOptions.sampling) throw new Error("runOnce: `sampling` is given twice, as itself and in `agentOptions`");
     if (maxSteps != null && !surface) throw new Error("runOnce: `maxSteps` is a UI run's budget; a console run takes `agentOptions.maxSteps`");
 
     if (artDir) await mkdir(artDir, { recursive: true });
@@ -839,7 +882,7 @@ export async function runOnce(cfg = {}) {
             }
             return null;
         };
-        const launchArgs = { task, needsHandle, toolNames: tools, toolTokens, python, extra: agentOptions, stream, factoryTools: FACTORY_TOOLS };
+        const launchArgs = { task, needsHandle, toolNames: tools, toolTokens, python, extra: { ...agentOptions, ...(sampling ? { sampling } : {}) }, stream, factoryTools: FACTORY_TOOLS };
         if (!surface) try {
             await page.evaluate(launchInPage, launchArgs);
         } catch (e) { error = String(e); }
@@ -854,8 +897,8 @@ export async function runOnce(cfg = {}) {
                     const tabId = noTab ? NO_TAB : await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((x) => x.url?.startsWith(u))?.id, site.url);
                     // approvalRouting "both": the gates stay in the UI and are ALSO ruled on through __mlApprovals, as a
                     // console run's are here. Only the SW-realm test hook can ask for it.
-                    ({ hash: uiHash } = await ext.sw.evaluate(({ tabId, req, agentFiles }) => globalThis.__mlStartUserRunForTest(tabId, req, { approvalRouting: "both", ...(agentFiles ? { agentFiles } : {}) }),
-                        { tabId, agentFiles, req: { task: t, surface, hud: "quiet", ...(maxSteps != null ? { maxSteps } : {}), ...(stream ? { stream: true } : {}), ...(files ? { files } : {}) } }));
+                    ({ hash: uiHash } = await ext.sw.evaluate(({ tabId, req, agentFiles, sampling }) => globalThis.__mlStartUserRunForTest(tabId, req, { approvalRouting: "both", ...(agentFiles ? { agentFiles } : {}), ...(sampling ? { sampling } : {}) }),
+                        { tabId, agentFiles, sampling, req: { task: t, surface, hud: "quiet", ...(maxSteps != null ? { maxSteps } : {}), ...(stream ? { stream: true } : {}), ...(files ? { files } : {}) } }));
                     if (sessionWatch && uiHash) await sessionWatch.follow(uiHash);
                 } else {
                     const outcome = await ext.sw.evaluate(({ h, t, surface }) => globalThis.__mlUserRunActionForTest(h, "send", { text: t, surface }), { h: uiHash, t, surface });
@@ -1000,10 +1043,10 @@ export async function runOnce(cfg = {}) {
         if (artDir && agentFilesAfter) await writeFile(path.join(artDir, "agent-files-after.json"), JSON.stringify(agentFilesAfter, null, 2));
 
         transcript.push({ kind: "result", task, finalUrl, steps: stepCount, runMs, error: error || null, result: result ?? null });
-        // A scripted run (the fake LLM) keeps what the box RECEIVED: every chat request's messages and tool names, in
+        // A scripted run (the fake LLM) keeps what the box RECEIVED: every chat request's messages, tool names and `params`, in
         // arrival order, so a check can assert on the requests themselves (the secrets exposure gate). A real backend's
         // requests are not ours to see: its runs are read from the events.
-        if (artDir && fake) await writeFile(path.join(artDir, "llm-requests.json"), JSON.stringify(fake.calls().map((b) => ({ model: b.model, tools: (b.tools ?? []).map((t) => t?.function?.name ?? t?.name), messages: b.messages ?? [] })), null, 2));
+        if (artDir && fake) await writeFile(path.join(artDir, "llm-requests.json"), JSON.stringify(fake.calls().map((b) => ({ model: b.model, tools: (b.tools ?? []).map((t) => t?.function?.name ?? t?.name), messages: b.messages ?? [], ...(b.params ? { params: b.params } : {}) })), null, 2));
         if (artDir) {
             await writeFile(path.join(artDir, "transcript.txt"),
                 transcript.map((t) => t.kind === "step" ? `STEP ${t.n} @ ${t.url}\n  ${t.tool ? `tool ${t.tool}(${JSON.stringify(t.args)})` : `thought: ${t.thought}`}${t.result ? `\n  → ${t.result}` : ""}`

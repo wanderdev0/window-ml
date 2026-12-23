@@ -4455,6 +4455,40 @@ test("ml.fetch: a CSV whose text is a prefix of a body the worker read whole rep
     assert.deepEqual(cut.table.shape, [2, 2], "no whole body read: the prefix is all that is known");
 });
 
+// --- sampling reaches every step of ml.agent ---
+
+test("ml.agent passes sampling to each step (page-hosted) and to START_RUN (worker-hosted); absent sends none", async () => {
+    const s = { temperature: 0, seed: 11 };
+    const page = loadPageWorld({ config: { pageApprovalAllowed: false }, onRuntimeMessage: scriptedModel([toolCall("ping", {}, "c1"), reply("done")]) });
+    const ping = page.ml.defineTool({ name: "ping", run: () => "pong" });
+    const starts = async (world) => { const seen = []; world.fromInjected((e) => { if (e.data?.__mlDebug?.kind === "agent") seen.push(e.data.__mlDebug); }); world.asContent({ __mlSidebar: "ready" }); await new Promise(r => setTimeout(r, 0)); return seen; };
+    const pageStarts = await starts(page);
+    await page.ml.agent("x", { host: "page", tools: [ping], vision: false, sampling: s });
+    assert.deepEqual(pageStarts[0].config.sampling, s, "the start event records it");
+    const llm = page.runtimeCalls.filter(c => c.type === "FETCH_LLM");
+    assert.equal(llm.length, 2);
+    for (const c of llm) assert.deepEqual(c.payload.sampling, s);
+
+    const none = loadPageWorld({ config: { pageApprovalAllowed: false }, onRuntimeMessage: scriptedModel([reply("done")]) });
+    const noneStarts = await starts(none);
+    await none.ml.agent("x", { host: "page", tools: [none.ml.defineTool({ name: "ping", run: () => "pong" })], vision: false });
+    assert.ok(none.runtimeCalls.filter(c => c.type === "FETCH_LLM").every(c => !("sampling" in c.payload)));
+    assert.ok(!("sampling" in noneStarts[0].config));
+
+    const worker = loadPageWorld({ config: { pageApprovalAllowed: false }, onRuntimeMessage: scriptedModel([reply("done")]) });
+    await worker.ml.agent("x", { tools: [worker.ml.defineTool({ name: "ping", run: () => "pong" })], vision: false, sampling: s }).catch(() => null);
+    assert.deepEqual(worker.runtimeCalls.find(c => c.type === "START_RUN").payload.sampling, s);
+});
+
+test("ml.agent refuses a bad sampling as a bad argument naming the field, before any step or START_RUN", async () => {
+    for (const host of ["page", undefined]) {
+        const w = loadPageWorld({ config: { pageApprovalAllowed: false }, onRuntimeMessage: scriptedModel([reply("done")]) });
+        await assert.rejects(w.ml.agent("x", { ...(host ? { host } : {}), tools: [w.ml.defineTool({ name: "ping", run: () => "pong" })], vision: false, sampling: { minP: 2 } }),
+            (e) => e.name === "TypeError" && e.message.startsWith("ml.agent: sampling.minP must be a number in [0, 1]"));
+        assert.ok(!w.runtimeCalls.some(c => c.type === "FETCH_LLM" || c.type === "START_RUN"), `host ${host ?? "worker"}: nothing sent`);
+    }
+});
+
 // --- a re-adopted background run's follow-up that fails reaches the card, as a first turn's does ---
 
 test("a RESUME_RUN of a re-adopted run that is refused emits an error agent-result for that run, and rejects", async () => {
