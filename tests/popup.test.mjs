@@ -3,7 +3,8 @@
 // popup-whitelist.test.js.) It pins the CURRENT behaviour so a rebuild of the popup is checked against what it replaces.
 //
 // The popup bundle runs in jsdom over the real popup.html with the scriptable mock `chrome` of helpers-popup-fixture.mjs.
-// A line marked `NOTE:` pins behaviour that looks wrong; it asserts what the popup does, not what it should do.
+// A test titled `KNOWN BUG, the redesign flips this` pins behaviour nobody wants: it asserts what the popup does, not what it
+// should do, and its `NOTE:` line says why.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CHAT_URL, loadPopup, loadedModel, loadedModel2, ollamaWorld, presets } from "./helpers-popup-fixture.mjs";
@@ -123,11 +124,19 @@ test("popup: a failed model load says why, and leaves the list and the field alo
     assert.deepEqual(status(await loadPopup({ preset: l })), ["Failed to load models: Could not establish connection.", "err"]);
 });
 
-test("popup: a list with no chat model puts the text undefined in an empty Model field", async () => {
+/** Open the popup with an empty Model field over a server that lists no models. */
+const loadNoModels = () => {
     const preset = presets.connected();
     preset.answers.LIST_MODELS = () => ({ data: [], kinds: {} });
-    const p = await loadPopup({ preset, sync: { model: "" } });
-    assert.deepEqual(status(p), ["0 model(s) loaded — pick one in the Model field.", "ok"]);
+    return loadPopup({ preset, sync: { model: "" } });
+};
+
+test("popup: a list with no chat model says 0 model(s) loaded", async () => {
+    assert.deepEqual(status(await loadNoModels()), ["0 model(s) loaded — pick one in the Model field.", "ok"]);
+});
+
+test('popup: KNOWN BUG, the redesign flips this: a model list with no chat model puts the text "undefined" in an empty Model field', async () => {
+    const p = await loadNoModels();
     // NOTE: models[0] of an empty list is assigned unchecked, so the field reads "undefined" (popup.ts:121).
     assert.equal(el(p, "model").value, "undefined");
 });
@@ -182,13 +191,19 @@ test("popup: Free VRAM gives up after four polls when the server keeps listing t
     assert.match(text(p, "vram"), /qwen3:14b/, "the readout shows what the server last said");
 });
 
-test("popup: Free VRAM with nothing loaded says so, saves the form first, and does not poll", async () => {
+test("popup: Free VRAM with nothing loaded says so and does not poll", async () => {
     const p = await loadPopup({ preset: presets.connected({ loaded: [] }), fastTimers: true });
-    el(p, "model").value = "llama3.2:3b";
     el(p, "unload").click();
     await settle(p);
     assert.deepEqual(status(p), ["Nothing was loaded.", "ok"]);
     assert.equal(p.payloads("OLLAMA_PS").length, 2);
+});
+
+test("popup: KNOWN BUG, the redesign flips this: Free VRAM saves the whole form first, so an unsaved edit is saved", async () => {
+    const p = await loadPopup({ preset: presets.connected({ loaded: [] }), fastTimers: true });
+    el(p, "model").value = "llama3.2:3b";
+    el(p, "unload").click();
+    await settle(p);
     // NOTE: Free VRAM writes the whole form to storage before unloading, so an unsaved edit is saved by it (popup.ts:158).
     assert.equal(p.syncStore.model, "llama3.2:3b");
 });
@@ -241,7 +256,7 @@ test("popup: Stop all names the runtime's failure", async () => {
     assert.deepEqual(status(p), ["Failed: worker went away", "err"]);
 });
 
-test("popup: a CANCEL_ALL_RUNS answer that is an error reads as nothing active", async () => {
+test('popup: KNOWN BUG, the redesign flips this: Stop all shows the green "No agent runs were active." when the worker answers with an error', async () => {
     const preset = presets.connected();
     preset.answers.CANCEL_ALL_RUNS = () => ({ error: "cancel failed" });
     const p = await loadPopup({ preset });
@@ -366,14 +381,25 @@ test("popup: Enter in the host box adds it, a bare host with a port is cut to th
 
 test("popup: a host that is not a hostname is refused before anything is requested", async () => {
     const p = await loadPopup({ preset: presets.connected(), grant: true });
-    for (const bad of ["", "nodots", "exa mple.com", "-a.example.com"]) {
+    for (const bad of ["", "exa mple.com", "-a.example.com"]) {
         el(p, "hostDomain").value = bad;
         el(p, "hostAdd").click();
         await p.flush(1);
         assert.deepEqual(status(p), ["Enter a valid hostname, e.g. raw.githubusercontent.com", "err"], JSON.stringify(bad));
     }
     assert.deepEqual(p.calls.permRequested, []);
-    // NOTE: a dotless host cannot be added, so localhost is refused here though the browser could grant it (popup.ts:326).
+});
+
+test("popup: KNOWN BUG, the redesign flips this: the fetch-host list refuses a dotless host such as localhost, though the browser would grant it", async () => {
+    const p = await loadPopup({ preset: presets.connected(), grant: true });
+    for (const host of ["localhost", "nodots"]) {
+        el(p, "hostDomain").value = host;
+        el(p, "hostAdd").click();
+        await p.flush(1);
+        assert.deepEqual(status(p), ["Enter a valid hostname, e.g. raw.githubusercontent.com", "err"], host);
+    }
+    // NOTE: the hostname pattern demands a dot (popup.ts:327), so nothing is even requested.
+    assert.deepEqual(p.calls.permRequested, []);
 });
 
 test("popup: the host list shows the granted hosts, hides the Sheets hosts, and says so when all sites are granted", async () => {
@@ -495,6 +521,13 @@ test("popup: Backup opens the chat page's backup settings", async () => {
     assert.equal(p.closed.value, true);
 });
 
+// --- the self-approval confirmation's words ---
+
+test("popup: the self-approval confirmation names reaching this machine and the local network", async () => {
+    const p = await loadPopup();
+    assert.match(el(p, "selfApproveDialog").querySelector("p.hint").textContent, /reach addresses on your machine and local network, without asking you each time/);
+});
+
 // --- "Open panel" rows ---
 
 const WAITS = [{ tabId: 7, origin: "https://site.example", waiting: 2 }, { tabId: 9, origin: "https://other.example", waiting: 1 }];
@@ -573,7 +606,7 @@ test("popup: a change in another storage area, or a removed key, changes nothing
     assert.equal(el(p, "model").value, "qwen3:14b", "a deleted key keeps what is shown");
 });
 
-test("popup: the HUD settings are not refreshed by a change made elsewhere", async () => {
+test("popup: KNOWN BUG, the redesign flips this: the HUD settings (agentHud, cardCorner, agentHudInDevtools) are not refreshed by a change made elsewhere while the popup is open", async () => {
     const p = await loadPopup({ preset: presets.connected() });
     p.changeSync({ agentHud: "quiet", cardCorner: "top-left", agentHudInDevtools: true });
     // NOTE: only the FIELDS list is mirrored, so the HUD controls keep their old values until the popup reopens (popup.ts:17, :130).
