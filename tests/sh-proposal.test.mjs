@@ -479,6 +479,32 @@ test("a spelling two levels share is judged as what describeCall says it is afte
         assert.deepEqual(deepJudge(r, (w) => own(w) && `${w.kind} ${w.under.join(" ")}` === line), { disagree: "flag" }, `${line} ${flag} left out is found`);
     }
 });
+/** `c.argv[i] === word` for each given place. */
+const at = (words) => Object.entries(words).map(([i, w]) => `c.argv[${i}] === "${w}"`).join(" && ");
+/** Rules that hold options of an upper level, and their values, before the subcommand they pin or leave open. */
+const OPTIONS_FIRST = [
+    at({ 1: "--v0", 2: "V", 3: "a" }),
+    at({ 1: "--v0", 2: "V" }),
+    at({ 1: "--p0", 2: "a" }),
+    at({ 1: "--v0", 2: "V", 3: "--v0", 4: "V", 5: "a" }),
+    at({ 1: "--v0", 2: "V", 3: "--v0", 4: "V", 5: "a", 6: "-s", 7: "--e1" }),
+    at({ 1: "a", 2: "--v1", 3: "V" }),
+    at({ 1: "a", 2: "--v1", 3: "V", 4: "x" }),
+    at({ 1: "a", 2: "--v1", 3: "V", 4: "x", 6: "--e2" }),
+    at({ 1: "--v0", 2: "V", 3: "a", 4: "--v1", 5: "V", 6: "x" }),
+    at({ 1: "--v0", 2: "a", 3: "a" }),
+    '!(c.argv[1] === "a") && c.argv[3] === "a"',
+    'c.argv[1].startsWith("--v0") && c.argv[2] === "V" && ["a", "b"].includes(c.argv[3])',
+];
+for (const rest of OPTIONS_FIRST) test(`options before a subcommand, ${rest}: every warning of the card, left out, is found`, () => {
+    const r = deepRule(rest);
+    assert.ok(r.breadth.warnings.length > 0, "control: the card warns");
+    assert.equal(deepJudge(r), undefined, "control: the true derivation agrees");
+    const line = (w) => `${w.kind} ${[...w.under, w.flag].join(" ")}`;
+    const missed = r.breadth.warnings.filter((w) => deepJudge(r, (x) => x === w)?.disagree !== "flag").map(line);
+    assert.deepEqual(missed, []);
+});
+
 test("the judge finds a nested level's dropped option when the word after it is open, and asks for none when it is pinned", () => {
     const mid = (w) => w.flag === "--e1";
     const pinned = deepRule('c.argv[1] === "a" && c.argv[2] === "x"');
