@@ -32,7 +32,7 @@ const isCall = (m) => m?.type === "RUN_TOOL_IN_PAGE" && !!m.payload?.name && !["
  * @param call the model's call
  * @param o `at(where, detail)`: whether the Stop lands at this await ("document": the read of the tab's document right
  *   before the send; "answer": the page's answer to the call; "command": a debugger command; "hide": a click's hide;
- *   "geometry": the page's answer to one of the worker's questions; "state": the read of a sleeping tab's state; "attach": the debugger's attach; "later": the model's second request; "permission": the read of the debugger's permission, right before an attach; "read": the document read before a cell's page table is
+ *   "geometry": the page's answer to one of the worker's questions; "state": the read of a sleeping tab's state; "attach": the debugger's attach; "later": the model's second request; "permission": a read of the debugger's permission, whose detail is its stack; "read": the document read before a cell's page table is
  *   asked for; "frame": any read of the tab's document, whose detail is the stack it is made from; "select": the page's
  *   answer to an `answer` call's selector);
  *   `answer`: what the page answers the call with; `debug(method)`: what a debugger command answers; `table`: a page
@@ -72,7 +72,7 @@ async function runCall(call, o = {}) {
             bg = b;
             const dbg = b.context.chrome.debugger, attach = dbg.attach;
             const perms = b.context.chrome.permissions, contains = perms.contains;
-            perms.contains = async (...a) => { if (a[0]?.permissions?.includes("debugger")) await pass("permission"); return contains.apply(perms, a); };
+            perms.contains = async (...a) => { if (a[0]?.permissions?.includes("debugger")) await pass("permission", String(new Error().stack)); return contains.apply(perms, a); };
             dbg.attach = async (...a) => { attaches++; note("attach"); await pass("attach"); return attach.apply(dbg, a); };
             const nav = b.context.chrome.webNavigation, getFrame = nav.getFrame;
             nav.getFrame = (...a) => (/againIfHandedOver/.test(String(new Error().stack)) ? pass("document") : reading ? pass("read") : pass("frame", String(new Error().stack))).then(() => getFrame.apply(nav, a));
@@ -234,7 +234,7 @@ for (const [what, call, o] of [
     ["a look", { name: "look", args: { selector: "h1" } }, { extra: SEES }],
     ["a rendered fetch's own tab", { name: "fetch_url", args: { url: "https://data.example/report", credentials: true, rendered: true } }, {}],
 ]) test(`Stop right before the debugger attaches for ${what}: it is not attached`, T, async () => {
-    const all = { ...o, count: /^attach$/, at: (w) => w === "permission" };
+    const all = { ...o, count: /^attach$/, at: (w, stack) => w === "permission" && stack.includes("ensureDebuggerAttached") };
     const whole = await runCall(call, { ...all, hold: true });
     assert.ok(whole.counted[0] < ROUNDS / 4, `control: held there with no Stop, it attaches soon after (${whole.counted})`);
     const run = await runCall(call, all);
