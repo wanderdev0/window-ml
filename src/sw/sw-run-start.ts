@@ -9,6 +9,7 @@
 
 import { pageUrlShown } from "./page-url-shown";
 import type { ElementContext } from "../contract";
+import { assertSampling, type Sampling } from "../contract/contract-chat";
 import type { StartRunPayload } from "../contract/contract-messages";
 import { imagesRefusal, shortHash, type AttachedFile, type PromptDisplay, type PromptOrigin, type SentFile } from "../contract/contract-run";
 import { FilesRefused, checkFilesField, cleanFiles, isPdfFile, pdfToPageRun } from "../attached-files";
@@ -81,10 +82,13 @@ const DEFAULT_MAX_STEPS = 10;
  *   `answer`: TEST-ONLY, the same way: give the run the `answer` tool, which no surface's kit has
  *   `agentFiles`: TEST-ONLY, the same way: files put in the session's `/files/agent/` before the first model call
  *   (`seedAgentFilesForTest`), text by `agent/<path>`
+ *   `sampling`: TEST-ONLY, the same way: the sampling settings of every model step (a harness that fixes the seed). No
+ *   surface's request carries it: `req` has no such field
  * @returns the run's session hash
  * @throws when the tab is not an ordinary web page, there is nothing to do, or the page cannot host the run
  */
-export async function startUserRun(tabId: number, req: UserRunRequest, opts: { keep?: boolean; approvalRouting?: "both"; answer?: true; agentFiles?: Record<string, string>; sender?: Omit<PromptOrigin, "surface"> } = {}): Promise<{ hash: string }> {
+export async function startUserRun(tabId: number, req: UserRunRequest, opts: { keep?: boolean; approvalRouting?: "both"; answer?: true; agentFiles?: Record<string, string>; sampling?: Sampling; sender?: Omit<PromptOrigin, "surface"> } = {}): Promise<{ hash: string }> {
+    assertSampling("startUserRun", opts.sampling);
     // The URL and title are the BROWSER's, never something the page said about itself. A run with NO tab (no-tab.ts) has neither.
     // Privacy mode (PRIVACY_MODE.md, gate 7): no run is placed on a covered tab. The person is told; a run with no tab is not.
     const covered = isNoTab(tabId) ? null : await placementRefusal(tabId);
@@ -116,7 +120,7 @@ export async function startUserRun(tabId: number, req: UserRunRequest, opts: { k
 }
 
 /** {@link startUserRun} once the run has its id: attach the files, assemble, adopt, host. */
-async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url: string, ml: ReturnType<typeof workerMl>, runId: string, req: UserRunRequest, files: SentFile[] | undefined, opts: { keep?: boolean; approvalRouting?: "both"; answer?: true; sender?: Omit<PromptOrigin, "surface"> }): Promise<{ hash: string }> {
+async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url: string, ml: ReturnType<typeof workerMl>, runId: string, req: UserRunRequest, files: SentFile[] | undefined, opts: { keep?: boolean; approvalRouting?: "both"; answer?: true; sampling?: Sampling; sender?: Omit<PromptOrigin, "surface"> }): Promise<{ hash: string }> {
     const shelf = sessionTokens(runId).files;
     // What the person sends is scrubbed by registered value where it becomes the turn (ruling 39): the task as framed, its
     // files at rest, a long paste's pointer and the page context. Read first, so a store that cannot be read refuses the
@@ -183,7 +187,7 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     const surface: StartRunPayload["surface"] = cfg.debugMode === "overlay" || cfg.debugMode === "devtools" ? cfg.debugMode : "off";
     const payload: StartRunPayload = {
         ...startPayload(asm, {
-            runId, systemPrompt: asm.systemPrompt, pageContext: scrubbedContext(scrub, capPageContext(adopted.pageInfo, true, await cutSnapshot() ?? undefined)), think: null,
+            runId, systemPrompt: asm.systemPrompt, pageContext: scrubbedContext(scrub, capPageContext(adopted.pageInfo, true, await cutSnapshot() ?? undefined)), think: null, ...(opts.sampling ? { sampling: opts.sampling } : {}),
             maxSteps: recipe.maxSteps ?? DEFAULT_MAX_STEPS, surface, stream: recipe.stream, toolTokens: true, origin: recipe.origin,
             navigate: true, crossOrigin: true, approvalRouting: opts.approvalRouting ?? "ui",
             ...(tab ? { page: { origin: new URL(url).origin, url, title: tab.title || undefined } } : {}),

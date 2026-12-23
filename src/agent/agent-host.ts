@@ -36,6 +36,7 @@ export interface RunAgentConfig {
     tools: ToolMeta[];
     model?: string | null;
     think?: boolean | null;
+    sampling?: import("../contract/contract-chat").Sampling | null;
     maxSteps?: number;
     autoApprovePython?: boolean;   // the trusted config flag, read background-side
     autoApproveSelfSource?: boolean;       // default on: auto-approve an uncredentialed read of the agent's OWN repo source
@@ -56,7 +57,7 @@ export interface RunAgentHostDeps {
     // One model turn (background fetchLLM) → a normalized assistant message.
     callModel(
         messages: NeutralMessage[],
-        opts: { tools: ToolMeta[]; model?: string | null; think?: boolean | null; step: number; after?: "human" | "tool" },
+        opts: { tools: ToolMeta[]; model?: string | null; think?: boolean | null; sampling?: import("../contract/contract-chat").Sampling | null; step: number; after?: "human" | "tool" },
     ): Promise<{ content?: string | null; tool_calls?: ToolCall[]; usage?: unknown; reasoning?: unknown }>;
     // Delegate a tool call to the page (RUN_TOOL_IN_PAGE) → its serializable result string. Reached for
     // a requiresApproval tool ONLY after the gate — the untrusted execution point.
@@ -216,7 +217,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
     };
 
     const loopDeps: AgentLoopDeps = {
-        callModel: (messages, o) => deps.callModel(messages as NeutralMessage[], { tools: o.tools, model: cfg.model, think: cfg.think, step: o.step, ...(o.after ? { after: o.after } : {}) }),
+        callModel: (messages, o) => deps.callModel(messages as NeutralMessage[], { tools: o.tools, model: cfg.model, think: cfg.think, ...(cfg.sampling ? { sampling: cfg.sampling } : {}), step: o.step, ...(o.after ? { after: o.after } : {}) }),
         // Live tool output on the background path: `onStream` rides to the PAGE tool as its ctx.stream
         // (RUN_TOOL_IN_PAGE `stream` → the page posts PAGE_TOOL_STREAM chunks back, correlated by runId).
         // The call is in flight from here: past its gate, about to run. A call at its gate, refused there, or answered by
@@ -281,6 +282,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
             // session) call ALWAYS gates — never auto-approved, never remembered. An UNCREDENTIALED url (a raw
             // GET, or an INCOGNITO rendered load — no session, lower risk) already approved this session
             // auto-approves; a new one gates once, then is remembered.
+            // Each branch here that lets a call run is named in the fetch default row's words (`DEFAULT_ROWS`, sw-policies.ts): add one, name it there.
             if (name === "fetch_url") {
                 const url = String((args as { url?: unknown }).url ?? "");
                 // A POLICY first: a `deny` wins over every free tier below, as it wins over any `allow`.

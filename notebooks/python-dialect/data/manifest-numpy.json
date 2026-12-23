@@ -28,12 +28,8 @@
   ],
   "kinds": {
     "ndarray": [
-      "any",
       "astype",
       "copy",
-      "max",
-      "mean",
-      "sum",
       "tolist"
     ]
   },
@@ -73,12 +69,6 @@
   },
   "note": "effects, return marking (fresh/alias(i)/internal) and cost shapes: leafpass.py, second pass 2026-10-18 (docs/spec/READONLY_LIBRARY_MANIFEST.md); a listed name is admitted only with its row",
   "leaves": {
-    "ndarray.any": {
-      "effects": "pure",
-      "returns": "fresh",
-      "cost": "size",
-      "why": "a new bool"
-    },
     "ndarray.astype": {
       "effects": "pure",
       "returns": "fresh; alias(0) when copy=False",
@@ -90,24 +80,6 @@
       "returns": "fresh",
       "cost": "size",
       "why": "an unconditional copy"
-    },
-    "ndarray.max": {
-      "effects": "pure",
-      "returns": "fresh",
-      "cost": "size",
-      "why": "a new scalar"
-    },
-    "ndarray.mean": {
-      "effects": "pure",
-      "returns": "fresh",
-      "cost": "size",
-      "why": "a new scalar"
-    },
-    "ndarray.sum": {
-      "effects": "pure",
-      "returns": "fresh",
-      "cost": "size",
-      "why": "a new scalar"
     },
     "ndarray.tolist": {
       "effects": "pure",

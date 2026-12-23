@@ -924,8 +924,8 @@ test("a run's gate is not answered by a sender with no tab and no extension URL;
 // human approves it (via the fanned gate), the delegated page-side eval is CSP-BLOCKED and hands back a
 // cdpExec signal, and the background re-runs it via the debugger. The page echoes a DECOY source to prove the
 // background runs only the human-APPROVED args.js (unforgeable), never the page's value.
-async function driveCdpExec({ cdp, debuggerPermission = true, pageEcho, approvedJs = "await ml.fetch('https://api.example/x').then(r => r.type)", simulateLogs = [], realEval = false }) {
-    const evals = [];
+async function driveCdpExec({ cdp, debuggerPermission = true, pageEcho, approvedJs = "await ml.fetch('https://api.example/x').then(r => r.type)", simulateLogs = [], realEval = false, execArgs = {} }) {
+    const evals = [], steps = [];
     let toolResult = null, n = 0, bg;
     bg = loadBackground({
         config: baseConfig({ cdp }),
@@ -945,13 +945,14 @@ async function driveCdpExec({ cdp, debuggerPermission = true, pageEcho, approved
         },
         onFetch: (call) => {
             n++;
-            if (n === 1) return jsonResponse({ choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "exec", arguments: JSON.stringify({ js: approvedJs }) } }] } }] });
+            if (n === 1) return jsonResponse({ choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "exec", arguments: JSON.stringify({ js: approvedJs, ...execArgs }) } }] } }] });
             const msgs = call.body?.messages || [];
             const tr = [...msgs].reverse().find(m => m.role === "tool");
             toolResult = tr ? (typeof tr.content === "string" ? tr.content : JSON.stringify(tr.content)) : null;
             return jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
         onTabMessage: async (tabId, msg) => {
+            if (msg?.type === "ML_DEBUG_TO_PAGE" && msg.event?.tool === "exec" && msg.event.result !== undefined) steps.push(msg.event);
             if (msg?.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) {
                 await bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
             }
@@ -969,7 +970,7 @@ async function driveCdpExec({ cdp, debuggerPermission = true, pageEcho, approved
         model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
     } }, { tab: { id: 8 } });
     await new Promise(r => setTimeout(r, 0));   // let the run's .finally (releaseDebugger → detach) settle after sendResponse
-    return { res, evals, toolResult, approvedJs, attached: bg.debuggerCalls.some(c => c[0] === "attach"), detached: bg.debuggerCalls.some(c => c[0] === "detach") };
+    return { res, evals, steps, toolResult, approvedJs, attached: bg.debuggerCalls.some(c => c[0] === "attach"), detached: bg.debuggerCalls.some(c => c[0] === "detach") };
 }
 
 test("CDP exec (ON + granted): a CSP-blocked exec re-runs the APPROVED source via the debugger — never the page's echo", async () => {
@@ -995,6 +996,30 @@ test("CDP exec: console.log output is captured and prefixed onto the value (not 
     assert.match(toolResult, /page-writable \(ran in page world\):\nconsole:/, "console output is surfaced");
     assert.match(toolResult, /before: 3/, "the logged lines reach the model");
     assert.match(toolResult, /value: CDP-RAN/, "the completion value is still there, after the logs");
+});
+
+test("CDP exec: a long returned value is cut as the page-world exec cuts it: exec's cap for the model, raised by maxChars, UI_OUT_CAP for the panel and the pointer", async () => {
+    const { fullerOutCopy } = await import("../src/contract/contract-render.ts");
+    const { UI_OUT_CAP } = await import("../src/contract/contract-chat.ts");
+    const { OUTPUT_CAP } = await import("../src/contract/contract-pointers.ts");
+    const { default: DEF, ceiling: CEIL } = OUTPUT_CAP.exec;
+    const HEAD = "page-writable (ran in page world):\n", note = (n) => `… [first ${n} of 20000 chars]`;
+    const drive = (approvedJs, execArgs) => driveCdpExec({ cdp: true, debuggerPermission: true, pageEcho: "x", realEval: true, approvedJs, execArgs });
+    const long = await drive(`return "y".repeat(20000);`);
+    assert.equal(long.toolResult, HEAD + "y".repeat(DEF) + note(DEF));
+    const out = long.steps.at(-1).renderOut;
+    assert.equal(out.value, "y".repeat(UI_OUT_CAP) + note(UI_OUT_CAP));
+    assert.equal(out.valueSeen, DEF, "the panel marks where the model's copy ended");
+    assert.equal((await drive(`return "y".repeat(${DEF});`)).toolResult, HEAD + "y".repeat(DEF), "a value at the cap is unchanged");
+    const both = `console.log("c".repeat(20000)); return "y".repeat(20000);`;
+    const raised = await drive(both, { maxChars: 3000, maxCharsReason: "the list is long" });
+    assert.equal(raised.toolResult, `${HEAD}console:\n${"c".repeat(3000)}${note(3000)}\n\nvalue: ${"y".repeat(3000)}${note(3000)}`);
+    assert.equal(raised.steps.at(-1).renderOut.valueSeen, 3000);
+    assert.equal(raised.steps.at(-1).renderOut.seen, 3000);
+    const over = await drive(both, { maxChars: CEIL + 1, maxCharsReason: "the list is long" });
+    assert.ok(over.toolResult.endsWith(`${note(CEIL)}\n\n(output limit clamped to ${CEIL} chars — the hard ceiling.)`));
+    // With no console output the step's pointer keeps the value's copy.
+    assert.equal(fullerOutCopy(out), out.value);
 });
 
 test("CDP exec past the output ceiling: the page-side capture stops at it, and the model is told after its clip", async () => {
@@ -5550,6 +5575,183 @@ test("USER_FOCUS says where the user is relative to the sender's tab, never name
     const off = loadBackground({ config: { ...baseConfig(), agentSeesFocus: false }, focusedWindow: () => win });
     assert.equal((await off.send({ type: "USER_FOCUS", payload: { hash: "abc12345" } }, { tab: { id: 7 } })).data, null);
 });
+
+// --- sampling: temperature, topK, topP, minP, seed, repeatPenalty placed per API format ---
+
+const ALL_SAMPLING = { temperature: 0.2, topK: 40, topP: 0.9, minP: 0.05, seed: 7, repeatPenalty: 1.1 };
+const sendSampling = async (cfg, sampling) => {
+    let sawBody;
+    const bg = loadBackground({
+        config: baseConfig(cfg),
+        onFetch: (call) => { sawBody = call.body; return jsonResponse({ choices: [{ message: { content: "ok" } }], message: { content: "ok" } }); }
+    });
+    await bg.send({ type: "FETCH_LLM", payload: { messages: [{ role: "user", content: "hi" }], ...(sampling === undefined ? {} : { sampling }) } });
+    return sawBody;
+};
+/** A request body without its per-request id (`hint.request` is fresh on every call), for comparing two bodies. */
+const withoutRequestId = (body) => ({ ...body, hint: { ...body.hint, request: undefined } });
+const ollamaCfg ={ apiFormat: "ollama", chatUrl: "http://host/ollama/api/chat" };
+
+test("sampling: the ollama format puts all six keys in options", async () => {
+    const body = await sendSampling(ollamaCfg, ALL_SAMPLING);
+    assert.deepEqual(body.options, { temperature: 0.2, top_k: 40, top_p: 0.9, min_p: 0.05, seed: 7, repeat_penalty: 1.1 });
+});
+
+test("sampling: the openai format puts all six keys in params, none top-level (OpenWebUI drops a top-level one for an Ollama model)", async () => {
+    const body = await sendSampling({}, ALL_SAMPLING);
+    assert.deepEqual(body.params, { temperature: 0.2, top_k: 40, top_p: 0.9, min_p: 0.05, seed: 7, repeat_penalty: 1.1 });
+    for (const k of ["temperature", "top_k", "top_p", "min_p", "seed", "repeat_penalty"]) assert.ok(!(k in body), `${k} not top-level`);
+});
+
+// One row per format per key: the wire name and channel docs/API.md states for each.
+const SAMPLING_WIRE = [["temperature", "temperature", 0.3], ["topK", "top_k", 20], ["topP", "top_p", 0.8], ["minP", "min_p", 0.1], ["seed", "seed", 11], ["repeatPenalty", "repeat_penalty", 1.2]];
+for (const [fmt, cfg, channel] of [["ollama", ollamaCfg, "options"], ["openai", {}, "params"]]) {
+    for (const [key, wire, value] of SAMPLING_WIRE) {
+        test(`sampling: ${fmt} sends ${key} alone as ${channel}.${wire}`, async () => {
+            const body = await sendSampling(cfg, { [key]: value });
+            assert.deepEqual(body[channel], { [wire]: value });
+            assert.ok(!(wire in body), `${wire} not top-level`);
+        });
+    }
+}
+
+test("sampling: only the keys that are set are sent, and temperature 0 and seed 0 count as set", async () => {
+    const o = await sendSampling(ollamaCfg, { temperature: 0, seed: 0 });
+    assert.deepEqual(o.options, { temperature: 0, seed: 0 });
+    const b = await sendSampling({}, { temperature: 0, seed: 0 });
+    assert.deepEqual(b.params, { temperature: 0, seed: 0 });
+});
+
+test("sampling: an unknown key, a wrong type or an out-of-range value is refused with an error naming the field, and nothing is sent", async () => {
+    const cases = [
+        [{ temperature: -1 }, /sampling\.temperature must be a number >= 0 \(got -1\)/], [{ topK: 1.5 }, /sampling\.topK must be an integer >= 0/],
+        [{ topK: -1 }, /sampling\.topK must be an integer >= 0/], [{ topP: 1.5 }, /sampling\.topP must be a number in \[0, 1\]/],
+        [{ minP: -0.1 }, /sampling\.minP must be a number in \[0, 1\]/], [{ seed: 1.5 }, /sampling\.seed must be an integer/],
+        [{ seed: "1" }, /sampling\.seed must be an integer \(got string\)/], [{ repeatPenalty: 0 }, /sampling\.repeatPenalty must be a number > 0/],
+        [{ temperature: NaN }, /sampling\.temperature must be/], [{ temperature: Infinity }, /sampling\.temperature must be/], [{ repeatPenalty: Infinity }, /sampling\.repeatPenalty must be/], [{ topP: Infinity }, /sampling\.topP must be/], [{ minP: {} }, /sampling\.minP must be/],
+        [{ repeatPenalty: null }, /sampling\.repeatPenalty must be/], [{ top_p: 0.5 }, /sampling\.top_p is not a sampling setting/],
+        [{ temperature: 0.5, topP: 2 }, /sampling\.topP/], ["greedy", /sampling must be an object/], [5, /sampling must be an object/], [[1], /sampling must be an object/],
+        [true, /sampling must be an object/],
+    ];
+    for (const cfg of [{}, ollamaCfg]) for (const [sampling, want] of cases) {
+        let fetched = false;
+        const bg = loadBackground({ config: baseConfig(cfg), onFetch: () => { fetched = true; return jsonResponse({ choices: [{ message: { content: "ok" } }], message: { content: "ok" } }); } });
+        const res = await bg.send({ type: "FETCH_LLM", payload: { messages: [{ role: "user", content: "hi" }], sampling } });
+        assert.match(res.error ?? "", want, `${JSON.stringify(sampling)} on ${cfg.apiFormat ?? "openai"}`);
+        assert.equal(fetched, false, `${JSON.stringify(sampling)}: nothing sent`);
+    }
+});
+
+test("sampling: the boundary values of each range are accepted", async () => {
+    const body = await sendSampling(ollamaCfg, { temperature: 0, topK: 0, topP: 1, minP: 0, seed: -3, repeatPenalty: 0.01 });
+    assert.deepEqual(body.options, { temperature: 0, top_k: 0, top_p: 1, min_p: 0, seed: -3, repeat_penalty: 0.01 });
+});
+
+test("sampling: absent or null sampling leaves the request body identical to one without it", async () => {
+    for (const cfg of [{}, ollamaCfg]) {
+        const plain = withoutRequestId(await sendSampling(cfg, undefined));
+        assert.deepEqual(withoutRequestId(await sendSampling(cfg, null)), plain);
+        assert.deepEqual(withoutRequestId(await sendSampling(cfg, {})), plain);
+    }
+});
+
+test("sampling: an absent, null or empty sampling sends exactly the body main sent before sampling existed, on both formats", async () => {
+    // The fixture was recorded from main at cfa17f55 with the same payloads; a bench cell run before sampling must
+    // mean the same thing after it.
+    const { bodies } = require("./fixtures/llm-bodies-before-sampling.json");
+    const formats = { openai: {}, ollama: ollamaCfg };
+    const msgs = [{ role: "user", content: "hi" }];
+    const payloads = {
+        plain: { messages: msgs },
+        numCtx: { messages: msgs, numCtx: 4096, maxTokens: 9 },
+        thinkOff: { messages: msgs, think: false },
+        thinkOn: { messages: msgs, think: true },
+        all: { messages: [{ role: "system", content: "s" }, ...msgs], numCtx: 8192, maxTokens: 64, think: false },
+    };
+    assert.equal(Object.keys(bodies).length, 10, "every format × payload is in the fixture");
+    for (const [f, cfg] of Object.entries(formats)) for (const [p, payload] of Object.entries(payloads)) for (const sampling of [undefined, null, {}]) {
+        let body;
+        const bg = loadBackground({ config: baseConfig(cfg), onFetch: (c) => { body = c.body; return jsonResponse({ choices: [{ message: { content: "ok" } }], message: { content: "ok" } }); } });
+        await bg.send({ type: "FETCH_LLM", payload: { ...payload, ...(sampling === undefined ? {} : { sampling }) } });
+        assert.deepEqual(JSON.parse(JSON.stringify(withoutRequestId(body))), bodies[`${f}/${p}`], `${f}/${p} with sampling ${JSON.stringify(sampling)}`);
+    }
+});
+
+test("sampling: it merges with num_ctx/num_gpu and think rather than replacing them", async () => {
+    let sawBody;
+    const bg = loadBackground({
+        config: baseConfig(ollamaCfg),
+        onFetch: (call) => { sawBody = call.body; return jsonResponse({ message: { content: "ok" } }); }
+    });
+    await bg.send({ type: "FETCH_LLM", payload: { messages: [{ role: "user", content: "hi" }], numCtx: 4096, maxTokens: 9, sampling: { topK: 5 } } });
+    assert.equal(sawBody.options.num_ctx, 4096);
+    assert.equal(sawBody.options.num_predict, 9);
+    assert.equal(sawBody.options.top_k, 5);
+});
+
+test("sampling: on the openai format it shares params with num_ctx and think", async () => {
+    let sawBody;
+    const bg = loadBackground({ config: baseConfig(), onFetch: (call) => { sawBody = call.body; return jsonResponse({ choices: [{ message: { content: "ok" } }] }); } });
+    await bg.send({ type: "FETCH_LLM", payload: { messages: [{ role: "user", content: "hi" }], numCtx: 4096, think: false, sampling: { temperature: 0.3 } } });
+    assert.deepEqual(sawBody.params, { temperature: 0.3, num_ctx: 4096, think: false });
+});
+
+test("sampling: a saved chat keeps a valid sampling, stores a bad one as null, and leaves an absent one out", async () => {
+    const page = { tab: { id: 7, url: "https://example.com/a" }, url: "https://example.com/a", origin: "https://example.com" };
+    const bg = loadBackground({ config: baseConfig() });
+    const saveAndRead = async (hash, extra) => {
+        const saved = await bg.send({ type: "SAVE_SESSION", payload: { hash, session: { messages: [{ role: "user", content: "hi" }], ...extra } } }, page);
+        assert.equal(saved.data, true, JSON.stringify(saved));
+        return (await bg.send({ type: "GET_SESSION", payload: { hash } }, page)).data;
+    };
+    const good = { temperature: 0, seed: 42 };
+    assert.deepEqual((await saveAndRead("aaaa0001", { sampling: good })).sampling, good);
+    for (const [i, bad] of [{ temperature: -1 }, { top_p: 0.5 }, "greedy", [1]].entries()) {
+        assert.equal((await saveAndRead(`aaaa001${i}`, { sampling: bad })).sampling, null, JSON.stringify(bad));
+    }
+    assert.ok(!("sampling" in await saveAndRead("aaaa0002", {})));
+});
+
+for (const stream of [true, false]) {
+    test(`sampling: a worker-hosted run (stream: ${stream}) sends it on every step's model request and records it in the run's config; absent sends none`, async () => {
+        const drive = async (sampling) => {
+            const bodies = [];
+            const delta = (d, finish) => `data: ${JSON.stringify({ choices: [{ delta: d, ...(finish ? { finish_reason: finish } : {}) }] })}\n`;
+            const ping = [{ index: 0, id: "c1", type: "function", function: { name: "ping", arguments: "{}" } }];
+            const bg = loadBackground({
+                config: baseConfig(),
+                onTabMessage: (_tabId, msg) => (msg?.type === "RUN_TOOL_IN_PAGE" ? { result: "pong" } : undefined),
+                onFetch: (call) => {
+                    bodies.push(call.body);
+                    const first = bodies.length === 1;
+                    if (stream) return streamResponse([first ? delta({ tool_calls: ping }, "tool_calls") : delta({ content: "done" }), "data: [DONE]\n"]);
+                    return jsonResponse({ choices: [{ message: first ? { content: "", tool_calls: ping } : { content: "done" } }] });
+                },
+            });
+            const panel = bg.connect("ml-devtools");
+            panel.send({ type: "ml-devtools-init", tabId: 7 });
+            const res = await bg.send({ type: "START_RUN", payload: {
+                runId: "samp1", task: "x", systemPrompt: "s",
+                tools: [{ name: "ping", description: "", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] }],
+                model: "m", think: null, maxSteps: 3, autoApprovePython: false, autoApproveReadonly: false, surface: "off", stream,   // off: the worker announces the run itself
+                ...(sampling ? { sampling } : {}),
+            } }, { tab: { id: 7 } });
+            assert.equal(res.data?.summary, "done", JSON.stringify(res));
+            assert.equal(bodies.length, 2, "two steps, two model requests");
+            for (const b of bodies) assert.equal(!!b.stream, stream, "the request took the path under test");
+            return { bodies, config: panel.messages.map((m) => m.__mlDebug).find((e) => e?.kind === "agent").config };
+        };
+        const sampling = { temperature: 0, topK: 20, seed: 7 };
+        const set = await drive(sampling);
+        for (const b of set.bodies) {
+            assert.deepEqual([b.params?.temperature, b.params?.top_k, b.params?.seed], [0, 20, 7], JSON.stringify(b.params));
+        }
+        assert.deepEqual(set.config.sampling, sampling, "the run's start event records it");
+        const none = await drive(null);
+        for (const b of none.bodies) for (const k of ["temperature", "top_k", "seed"]) assert.ok(!(k in (b.params ?? {})), k);
+        assert.ok(!("sampling" in none.config));
+    });
+}
 
 // --- an image entry that is not a data URL never reaches the wire ---
 

@@ -6,6 +6,7 @@ import { senderTrust, tabGrants } from "./sw-consent";
 import { isExtensionSender } from "./sw-site-access";
 import { recordHousekeeping, sessionArea } from "./sw-housekeeping";
 import { ensureOffscreen, forgetOffscreen, isOffscreenSender } from "./sw-offscreen";
+import { TURN_STOPPED } from "./sw-call-dispatch";
 import { cutSnapshot, secretFormsNow } from "./sw-scrub";
 import { maskName } from "../secret-mask";
 import { fakeValue, type FakedForm } from "../secret-fake";
@@ -169,6 +170,8 @@ export interface PythonCaller {
     /** A LEASED cell's id (py-lease.ts): a worker-hosted run's python_exec, whose start the offscreen document reports
      *  (`PY_STARTED`, to {@link onPyCellStarted}) and which a cancel and a tail reach by it. Set only by worker code. */
     cell?: string;
+    /** Whether the call's turn is stopped, read right before the cell is sent: a cancel that comes earlier finds no cell. */
+    stopped?: () => boolean;
     /** The cap on how long the leased cell may run detached, in ms (the person's `detachedTaskMaxMin`): sent with its PY_RUN,
      *  which the offscreen document clamps to its ceiling. Set only by worker code, with `cell`. */
     detachedMaxMs?: number;
@@ -376,6 +379,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
         // Every cell of a worker-hosted run says whether its turn is live, so the offscreen document knows the run is not between turns.
         if (caller.wireRun && runControllers.has(caller.wireRun)) Object.assign(run, { turnLive: true });
         else { delete (run as { keep?: boolean }).keep; delete (run as { turnLive?: boolean }).turnLive; }
+        if (caller.stopped?.()) throw new Error(TURN_STOPPED);
         return chrome.runtime.sendMessage(run);
     });
     try {

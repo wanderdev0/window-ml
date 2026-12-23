@@ -38,7 +38,9 @@ test("the arguments draw in the shared code block, and the block's text is exact
         assert.ok(root, "the args row is drawn");
         const block = root.querySelector("pre.code code.hljs");
         assert.ok(block, "the args are in the shared code block (pre.code code.hljs)");
-        assert.equal(block.textContent, line.shown, "the block's text is exactly shown");
+        // Shown exactly, but for a character that draws nothing or reorders: it is written as its JSON escape (visible-text.tsx).
+        assert.equal(block.textContent, line.shown.replaceAll("\u2028", "\\u2028"), "the block's text is exactly shown");
+        assert.deepEqual(JSON.parse(block.textContent), JSON.parse(line.shown), "and reads as the same arguments");
         assert.ok(block.querySelector("span[class^='hljs-']"), "valid JSON is highlighted as JSON");
         assert.equal(root.querySelectorAll("pre.code").length, 1, "no whole-view block when nothing was cut");
         assert.equal(line.fullLabel ?? null, null);
