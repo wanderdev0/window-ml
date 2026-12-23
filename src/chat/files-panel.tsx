@@ -26,7 +26,7 @@ import { fileGoTo, takeFileGoTo } from "../sidebar/transcript/file-goto";
 import type { ChatStore } from "./chat-store";
 import type { PlatformPrefs } from "./platform";
 import { FileRowMenu, FileShowConfirm, fileAction } from "./files-menu";
-import { rowLabel, rowOf, IconFolder, truncated, RowNotes, join, storedOf, canPreview, dragProps, GO_TO_SENTENCE, type RowExtra, type RowExtras } from "./files-rows";
+import { labelPath, rowLabel, rowOf, IconFolder, truncated, RowNotes, join, storedOf, canPreview, dragProps, GO_TO_SENTENCE, type RowExtra, type RowExtras } from "./files-rows";
 import { findRow, inertActs, isTargetFolder, offerAt, useFileActions, type FileActs } from "./files-actions";
 import { FileRenameField } from "./files-dialogs";
 import { VisibleText } from "../sidebar/visible-text";
@@ -458,7 +458,7 @@ function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, co
             </div>
             <ModeToggle mode={mode} onMode={onMode} />
         </div></PanelHead>
-        <PathBar cwd={cwd} root={mountLabel(mount)} onGo={onGo} complete={complete} onEnd={onPathEnd} editing={editing} note={note}
+        <PathBar cwd={cwd} cwdText={labelPath(dirs, cwd)} root={mountLabel(mount)} onGo={onGo} complete={complete} onEnd={onPathEnd} editing={editing} note={note}
             takesDrop={takesDrop} dropOn={acts?.dropOn}
             trailing={sel.selected.size ? <SelectionBar n={sel.selected.size} onClear={sel.clear} onMove={bar.move} onDelete={bar.remove} /> : null} />
         {acts?.notes.map((n, i) => <div key={i} class="fp-path-err fp-act-note" role="alert">

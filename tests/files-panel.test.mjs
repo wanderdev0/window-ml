@@ -677,9 +677,78 @@ test("a typed name is a row's stored name before it is another's shown one, and 
     assert.deepEqual([crumbs(), lnames()], [["Files", "agent", "a"], ["stored-b.txt"]]);
     assert.equal(await goTo("agent/t1"), null, "a shown name no row stores still opens");
     assert.deepEqual(crumbs(), ["Files", "agent", "t1"]);
+    await editPath();
+    assert.equal(pbInput().value, "agent/same", "the field says its stored name, which another row has too");
+    await press("Enter");
+    await until(() => !pbInput() || alertText());
+    assert.deepEqual([alertText(), crumbs()], [null, ["Files", "agent", "t1"]], "Enter with nothing typed stays all the same");
+    assert.equal(await goTo("agent"), null);
     assert.equal(await goTo("agent/same"), "Two entries are named “same”, so it cannot be opened");
     assert.equal(await goTo("agent/one"), "Two entries are named “one”, so it cannot be opened");
-    assert.deepEqual(crumbs(), ["Files", "agent", "t1"], "and goes nowhere");
+    assert.deepEqual(crumbs(), ["Files", "agent"], "and goes nowhere");
+});
+
+// Two folders of `agent/`: the one shown to the model as `b` is `c` to the person, and `b` to the person is `z`.
+const CROSSED = () => [dir("agent", [dir("b", [dir("in", [file("deep.txt")]), file("of-c.txt")], { realName: "c" }), dir("z", [file("of-b.txt")], { realName: "b" })])];
+
+test("the field opens on the names the rows show, and Enter with nothing typed stays in the folder", async () => {
+    for (const mode of ["List", "Tree"]) {
+        await setup(CROSSED());
+        loadFilesOpen(prefs());
+        await mountPanel();
+        await click(modeBtn(mode));
+        await editPath();
+        await typeInto("agent/c");
+        await press("Enter");
+        await until(() => !pbInput());
+        assert.deepEqual(crumbs(), ["Files", "agent", "b"], mode);
+        for (const open of [editPath, async () => { await click(root.querySelector(".fp-path")); await flush(8); }]) {
+            await open();
+            assert.equal(pbInput().value, "agent/c", mode);
+            await press("Enter");
+            await until(() => !pbInput());
+            assert.deepEqual(crumbs(), ["Files", "agent", "b"], `${mode}: Enter stays`);
+        }
+        await editPath();
+        await typeInto(`${pbInput().value}/i`);
+        await until(() => opts().length);
+        assert.deepEqual(opts(), ["in"], `${mode}: what is appended completes in this folder`);
+        await press("Escape");
+    }
+});
+
+test("a shown path is paged for by shown names: an earlier row with that stored name does not end the search", async () => {
+    await setup([dir("agent", [dir("a", [], { realName: "b" }), dir("b", [file("of-c.txt")], { realName: "c" })])], 1);
+    const { FilesTree } = await import("../src/chat/files-panel.tsx");
+    const tree = new FilesTree(store, KEY);
+    assert.deepEqual(await tree.reveal("agent/b"), { ok: true, path: "agent/b" });
+    assert.deepEqual(tree.dirs.value.get("agent/b").entries.map((e) => e.name), ["of-c.txt"]);
+});
+
+test("a crumb and Back go to the folder they show, not to another whose stored name is that", async () => {
+    for (const pageSize of [undefined, 1]) {
+        await setup(CROSSED(), pageSize);
+        loadFilesOpen(prefs());
+        await mountPanel();
+        await click(modeBtn("List"));
+        const at = `pages of ${pageSize ?? "any size"}`;
+        const openNamed = async (name) => { await until(() => lnames().includes(name)); await openRow([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === name)); };
+        const inB = async (how) => {
+            await until(() => crumbs().length === 3 && lnames().length);
+            assert.deepEqual([crumbs(), lnames()[0]], [["Files", "agent", "b"], "in"], `${at}: ${how}`);
+        };
+        await openNamed("agent");
+        await openNamed("c");
+        await inB("by its row");
+        await openNamed("in");
+        await until(() => crumbs().length === 4);
+        await click(root.querySelectorAll(".fp-crumb")[2]);
+        await inB("by its crumb");
+        await openNamed("in");
+        await until(() => crumbs().length === 4);
+        await click(document.querySelector('[aria-label="Back"]'));
+        await inB("by Back");
+    }
 });
 
 // --- the path bar only navigates, inside the session's files ---

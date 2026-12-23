@@ -52,7 +52,7 @@ const IconPathEdit = () => (
  * @gallery root {"cwd": ""}
  * @gallery editing {"cwd": "agent", "editing": "agent/p"}
  */
-export function PathBar({ cwd, root = "Files", onGo, complete, onEnd, editing: startEditing, note, trailing, takesDrop, dropOn }: {
+export function PathBar({ cwd, cwdText = cwd, root = "Files", onGo, complete, onEnd, editing: startEditing, note, trailing, takesDrop, dropOn }: {
     /** whether rows can be dropped on this part of the path */
     takesDrop?: (path: string) => boolean;
     /** the part of the path a drag of rows is over */
@@ -62,6 +62,8 @@ export function PathBar({ cwd, root = "Files", onGo, complete, onEnd, editing: s
     /** a sentence shown where `onGo`'s message is, when nothing of the bar's own is (a "go to" that found no one file) */
     note?: string | null;
     cwd: string;
+    /** `cwd` as the rows name its folders: what the field opens on */
+    cwdText?: string;
     /** the root segment's label: the mount's (the shelf is "Files") */
     root?: string;
     /** go to a path: null when it worked, else the sentence for why not; `typed` when a person wrote it, by the names rows show */
@@ -97,8 +99,8 @@ export function PathBar({ cwd, root = "Files", onGo, complete, onEnd, editing: s
         return () => { live = false; };
     }, [text]);
     const end = () => { setText(null); setErr(null); setSugg([]); onEnd?.(); };
-    const go = async (path: string) => {
-        const msg = await (onGo ? onGo(path, true) : Promise.resolve(null));
+    const go = async (path: string, typed = true) => {
+        const msg = await (onGo ? onGo(path, typed) : Promise.resolve(null));
         if (msg) setErr(msg); else end();
         return msg;
     };
@@ -118,15 +120,19 @@ export function PathBar({ cwd, root = "Files", onGo, complete, onEnd, editing: s
         else if (e.key === "Enter") {
             e.preventDefault();
             if (active >= 0) accept(active);
+            else if (from.current && text === from.current.text) void go(from.current.cwd, false);
             else {
                 const p = parsePath(text ?? "");
                 if (p == null) setErr(noSuchFolder(text ?? "")); else void go(p);
             }
         }
     };
+    // The path the field opened on. Left as it is, Enter goes to that folder itself: its text is not looked up by name.
+    const from = useRef<{ text: string; cwd: string } | null>(null);
+    const openField = () => { from.current = { text: cwdText, cwd }; setText(cwdText); };
     const barDown = (e: MouseEvent) => {
         if (editing || (e.target as Element).closest(".fp-crumb")) return;
-        setText(cwd);
+        openField();
     };
     return (
         <div class="fp-pathwrap">
@@ -165,7 +171,7 @@ export function PathBar({ cwd, root = "Files", onGo, complete, onEnd, editing: s
                                 );
                             })}
                         </nav>
-                        <button class="hbtn fp-path-edit" aria-label="Edit path" onClick={() => setText(cwd)}><IconPathEdit /></button>
+                        <button class="hbtn fp-path-edit" aria-label="Edit path" onClick={openField}><IconPathEdit /></button>
                     </div>
                 )}
     {trailing}
