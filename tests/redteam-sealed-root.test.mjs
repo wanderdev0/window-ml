@@ -142,8 +142,7 @@ test("a page resolves nothing in a nested sealed root inside a page-attached roo
 });
 
 // Positive controls on the same fake: a run the person started gets the token through cdpThatResolves, one-hop and two-hop.
-// They exercise the worker's handling of a cdpShadowResolve reply from the page; on a build without it they fail, and on
-// the fixed build they must be green.
+// They exercise the worker's handling of a cdpShadowResolve reply from the page, and are green with and without the change.
 function oneHopCdp() { return cdpThatResolves([{ selector: "sealed-widget", parent: 1, nodeId: 10, shadow: 20 }], `span.sealed-inner "${TOKEN}"`); }
 function twoHopCdp() { return cdpThatResolves([{ selector: "owned-widget", parent: 1, nodeId: 10, shadow: 20 }, { selector: "inner-widget", parent: 20, nodeId: 21, shadow: 22 }], `span.inner-secret "${INNER_TOKEN}"`, ".inner-secret"); }
 
