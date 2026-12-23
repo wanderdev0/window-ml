@@ -1,0 +1,173 @@
+// When a citation in a reply is only MENTIONED, and so stays the text it was written as: inside code, or inside an outer
+// `[…](` or `![…](` (docs/spec/TOOL_TOKENS.md, "Token model"). Every row that draws runs the real renderer, markdown().
+import { test } from "node:test";
+import assert from "node:assert/strict";
+const F = await import("../src/sidebar/format.ts");
+const { splitAnswer, hasTokens, tokenIdsIn } = await import("../src/pointers/answer-tokens.ts");
+const { splitProse } = await import("../src/sidebar/transcript/prose.tsx");
+const { setAsideTokens } = await import("../src/sidebar/transcript/streaming-md.tsx");
+const { toolToken } = await import("../src/util.ts");
+const { markdown } = F;
+
+const A = toolToken("citation-mention-a"), B = toolToken("citation-mention-b"), V = toolToken("citation-mention-v");
+/** Every token form, as the model writes it. */
+const TOKENS = { embed: `![x](@tool:${A})`, link: `[x](@tool:${A}:out)`, view: `![x](@tool:${A} | view:${V})`, bare: `![x](@view:${V})` };
+/** A target for each form the renderer draws. The FORMS are the renderer's own (`DRAWN_LINKS`); the row below fails for one with no target here. */
+const TARGETS = { web: "https://example.com/a", msg: "msg:-1", address: "window-ml:settings" };
+const FORMS = Object.keys(F.DRAWN_LINKS ?? {});
+const OPTS = { math: true, addr: () => "tip", msg: () => true };
+/** The mark a cut-out citation leaves in the text the renderer gets (a private-use pair, as AnswerBody's). */
+const MARK = /\uE000\d+\uE001/;
+/** The reply as AnswerBody draws it: citations cut out for marks, then markdown(). */
+const draw = (md) => { let n = 0; return markdown(splitAnswer(md).map((s) => s.kind === "prose" ? s.text : `\uE000${n++}\uE001`).join(""), OPTS); };
+/** The inside of every link and button drawn. */
+const linked = (html) => [...html.matchAll(/<(a|button)\b[^>]*>([\s\S]*?)<\/\1>/g)].map((m) => m[2]);
+const tokens = (md) => splitAnswer(md).filter((s) => s.kind === "token");
+const prose = (md, why = md) => {
+    assert.deepEqual(splitAnswer(md), [{ kind: "prose", text: md }], why);
+    assert.equal(hasTokens(md), false, `hasTokens: ${why}`);
+    assert.deepEqual([...tokenIdsIn(md)], [], `tokenIdsIn: ${why}`);
+};
+
+// --- the rule against every form the renderer draws ---
+
+test("every form the renderer draws as a link has a target here, and is drawn with it", () => {
+    assert.ok(FORMS.length >= 3, "format.ts exports the patterns markdown() draws links from");
+    for (const form of FORMS) {
+        assert.ok(TARGETS[form], `a new drawn form, ${form}: give it a target, so the rows below cover it`);
+        assert.deepEqual(linked(markdown(`[see this](${TARGETS[form]})`, OPTS)), ["see this"], form);
+    }
+});
+
+test("a citation in the label of any drawn link or image stays prose, and no citation is drawn inside a link", () => {
+    for (const form of FORMS) for (const bang of ["", "!"]) for (const [name, tok] of Object.entries(TOKENS)) {
+        for (const label of [tok, `see ${tok} here`, `see ${tok} and ${tok}`, `a [b] ${tok}`, `a [b ${tok} c] d`]) {
+            const md = `${bang}[${label}](${TARGETS[form]})`;
+            prose(md, `${form}, ${name}: ${md}`);
+            assert.ok(!linked(draw(md)).some((h) => MARK.test(h)), md);
+        }
+    }
+});
+
+test("the target does not matter: an outer form the renderer does not draw keeps its citation as prose too", () => {
+    for (const to of ["url", "a.png", "/files/a.txt", "mailto:person@example.com", ""]) for (const tok of Object.values(TOKENS)) prose(`[see ${tok}](${to})`);
+});
+
+// --- which brackets count ---
+
+test("an outer bracket that closes nothing is text: the citation after it is drawn, under its own label", () => {
+    for (const before of ["on [0, 1) there are ", "[note: ", "a [b [c ", "[1] and ", "see [docs](https://example.com/a), "]) for (const tok of Object.values(TOKENS)) {
+        const segs = splitAnswer(`${before}${tok} roots`);
+        assert.deepEqual(segs.map((s) => s.kind), ["prose", "token", "prose"], before + tok);
+        assert.equal(segs[0].text, before);
+        assert.equal(segs[1].label, "x", "the label starts at its own bracket");
+    }
+    assert.equal(tokens(`[a ${TOKENS.embed} b] (https://example.com/a)`).length, 1, "a space before the target: no link");
+    assert.equal(tokens(`[a ${TOKENS.embed} b][ref]`).length, 1, "a reference link is not drawn");
+});
+
+test("a bracket inside code or math does not count, and an escaped one does", () => {
+    const T = TOKENS.embed, to = "](https://example.com/a)";
+    for (const skip of ["`a]`", "`[b`", "$(0,1]$", "$$(0,1]$$", "$$x\n\n(0,1]$$", "\\((0,1]\\)", "\\[ (0,1] \\]"]) {
+        prose(`[see ${skip} ${T}${to}`);
+        assert.equal(tokens(`${skip} ${T} b${to}`).length, 1, `${skip}: opens no outer link`);
+    }
+    prose(`[a \\[ ${T} b${to}`, "an escaped [ opens");
+    assert.equal(tokens(`[a \\] ${T} b${to}`).length, 1, "an escaped ] closes, so the last ] closes nothing");
+    assert.ok(!linked(draw(`[a \\] ${T} b${to}`)).some((h) => MARK.test(h)));
+});
+
+test("a citation inside code is mentioned", () => {
+    for (const tok of Object.values(TOKENS)) { prose(`\`${tok}\``); prose(`\`\`\`\n${tok}\n\`\`\``); }
+});
+
+// --- where a paragraph ends ---
+
+/** A label's two halves on the two sides of each block boundary the renderer has. `T` is the citation, `u` the closing bracket and target. */
+const SPLIT = {
+    "a blank line": (T, u) => `[a ${T}\n\nb${u}`, "a line of spaces": (T, u) => `[a ${T}\n \t \nb${u}`, "a CRLF blank line": (T, u) => `[a ${T}\r\n\r\nb${u}`,
+    "an empty quote line": (T, u) => `> [a ${T}\n>\n> b${u}`, "an empty quote line in a list": (T, u) => `- > [a ${T}\n  >\n  > b${u}`,
+    "a list item": (T, u) => `- [a ${T}\n- b${u}`, "an ordered item": (T, u) => `1. [a ${T}\n2. b${u}`, "a nested item": (T, u) => `- [a ${T}\n  - b${u}`, "an item's second paragraph": (T, u) => `- [a ${T}\n\n  b${u}`,
+    "a heading after": (T, u) => `[a ${T}\n# b${u}`, "a heading before": (T, u) => `# [a ${T}\nb${u}`,
+    "a table row": (T, u) => `| h | i |\n| - | - |\n| [a ${T} | x |\n| b${u} | y |`, "a table cell": (T, u) => `| h | i |\n| - | - |\n| [a ${T} | b${u} |`, "a table head": (T, u) => `| [a ${T} | i |\n| - | - |\n| b${u} | y |`,
+    "a rule": (T, u) => `[a ${T}\n---\nb${u}`, "a fence": (T, u) => `[a ${T}\n\`\`\`js\nx\n\`\`\`\nb${u}`, "a tilde fence": (T, u) => `[a ${T}\n~~~\nx\n~~~\nb${u}`, "a fence within a line": (T, u) => `[a ${T} \`\`\`x\ny\`\`\` b${u}`,
+    "leaving a quote": (T, u) => `> [a ${T}\nb${u}`, "entering a quote": (T, u) => `[a ${T}\n> b${u}`, "a line break": (T, u) => `[a ${T}\nb${u}`,
+};
+/** The boundaries of {@link SPLIT} that end a paragraph for the rule: the citation before one is drawn. */
+const ENDS = ["a blank line", "a line of spaces", "a CRLF blank line", "an empty quote line", "an empty quote line in a list", "an item's second paragraph"];
+
+test("no drawn link spans a block boundary, so ending the pairing at a paragraph's end is safe", () => {
+    for (const [name, at] of Object.entries(SPLIT)) for (const form of FORMS)
+        assert.deepEqual(linked(markdown(at("tok", `](${TARGETS[form]})`), OPTS)), [], `${name}, ${form}`);
+});
+
+test("a citation is drawn when only a paragraph's end parts it from the closing bracket, and stays prose across any other line break", () => {
+    for (const [name, at] of Object.entries(SPLIT)) for (const tok of Object.values(TOKENS))
+        assert.equal(tokens(at(tok, "](https://example.com/a)")).length, ENDS.includes(name) ? 1 : 0, `${name}: ${tok}`);
+});
+
+test("a label over the joined lines of a quote, or over math holding a blank line, is one link: its citation stays prose", () => {
+    const T = TOKENS.embed, u = "](https://example.com/a)";
+    for (const at of [(t) => `> [a ${t}\n> b${u}`, (t) => `> > [a ${t}\n> >\n> > b${u}`, (t) => `[a ${t} $$x\n\ny$$ b${u}`]) {
+        assert.equal(linked(markdown(at("tok"), OPTS)).length, 1, `the renderer draws ${JSON.stringify(at("tok"))}`);
+        prose(at(T));
+    }
+});
+
+test("a backtick or `$$` pairs only where the renderer pairs it: not into the next line, another table cell or past a fence", () => {
+    const T = TOKENS.embed, u = "](https://example.com/a)", tick = "`";
+    const shapes = [
+        (t) => "[" + t + tick + u + "\n> " + tick,
+        (t) => tick + tick + "[" + t + u + "|" + tick + "\n- ",
+        (t) => "[" + t + tick + u + tick.repeat(8),
+        (t) => "[$$" + t + "\n" + tick.repeat(3) + "\n$$" + u,
+    ];
+    for (const at of shapes) {
+        assert.equal(linked(markdown(at("tok"), OPTS)).length, 1, `the renderer draws ${JSON.stringify(at("tok"))}`);
+        prose(at(T));
+    }
+});
+
+// --- the other readers of a reply ---
+
+test("model prose (a step's note) follows the same rule for its pointer links", () => {
+    const L = TOKENS.link;
+    assert.deepEqual(splitProse(`on [0, 1) see ${L} now`), [{ text: "on [0, 1) see " }, { label: "x", id: A, slot: "out" }, { text: " now" }]);
+    assert.deepEqual(splitProse(`[see ${L} now](https://example.com/a)`), [{ text: `[see ${L} now](https://example.com/a)` }]);
+});
+
+test("the streaming reply sets aside exactly what the settled one draws", () => {
+    assert.equal(setAsideTokens(`[see ${TOKENS.embed}](https://example.com/a)`).md, `[see ${TOKENS.embed}](https://example.com/a)`);
+    assert.equal(setAsideTokens(`on [0, 1) see ${TOKENS.link}`).md, "on [0, 1) see @@TOK0@@");
+});
+
+test("tokenIdsIn names the citations drawn, and not the one mentioned beside them", () =>
+    assert.deepEqual([...tokenIdsIn(`[a ![x](@tool:${A})](https://example.com/a) and ![y](@tool:${B})`)], [B]));
+
+// --- any mixture ---
+
+test("no mixture of brackets, code, math, quotes and links draws a citation inside a link", () => {
+    let seed = 2614;
+    const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 8) % n; };
+    const bits = ["[", "[", "![", "]", "](https://e.co)", "](https://e.co)", "](msg:-1)", "](window-ml:settings)", "](url)", "`", "``", "$", "$", "$$", "\\[", "\\]", "\\(", "\\)", " ", " a ", "b", "\n", "\n\n", "\n> ", "\n>\n> ", "> ", "\n- ", "|", "```", "\n```\n", "~~~", "*", "1",
+        ...Object.values(TOKENS), ...Object.values(TOKENS), `![$q](@tool:${A})`, `[\`q](@tool:${A})`, `![q$](@tool:${B})`, `![a\nb](@tool:${A})`];
+    let drawn = 0, inLink = 0;
+    for (let i = 0; i < 40_000; i++) {
+        const md = Array.from({ length: 3 + rnd(12) }, () => bits[rnd(bits.length)]).join("");
+        const html = draw(md);
+        if (MARK.test(html)) drawn++;
+        const found = linked(html);
+        if (found.length) inLink++;
+        assert.ok(!found.some((h) => MARK.test(h)), `drawn inside a link: ${JSON.stringify(md)}`);
+        const ids = new Set(tokens(md).filter((t) => t.id).map((t) => t.id));
+        assert.deepEqual([...tokenIdsIn(md)].sort(), [...ids].sort(), `tokenIdsIn disagrees: ${JSON.stringify(md)}`);
+        assert.equal(hasTokens(md), tokens(md).length > 0);
+    }
+    assert.ok(drawn > 1000 && inLink > 1000, `the mixtures reach both sides: ${drawn} with a citation drawn, ${inLink} with a link`);
+});
+
+test("a long run of brackets is read in linear time", () => {
+    const t = performance.now();
+    for (const md of ["[".repeat(200_000) + TOKENS.embed, `[${TOKENS.embed} `.repeat(4000) + "](https://e.co)".repeat(4000), "$".repeat(50_000) + TOKENS.embed, `![$q](@tool:${A})$ ](u) [`.repeat(3000)]) hasTokens(md);
+    assert.ok(performance.now() - t < 5000, `${Math.round(performance.now() - t)} ms`);
+});
