@@ -18,8 +18,9 @@ import { hhmmss, fmtDur } from "./timestamps";
 import { services } from "./services";
 import { useTipPlacement } from "./use-tip";
 import { watchTrigger } from "./tooltip-layer";
-import { IconCopy, IconCheck, IconSheet } from "./icons";
+import { IconCopy, IconCheck, IconSheet, IconChevron } from "./icons";
 import { useCopy } from "./copy-hash";
+import { afterOwnAnimations } from "./after-animations";
 import { CodeProps, CodeBlock } from "./code-block";
 import { pkgCardRows } from "./card/pkg-card-view";
 
@@ -71,12 +72,12 @@ export const panelCodeLinks = (hash?: string): CodeLinks => ({
     },
     open: (url) => services().openLink(url),
     jump: (seq, slot) => scrollToStepSeq(seq, hash, slot),
-    tip: cursorTipOn,
+    tip: cursorTipPlain,
 });
 
 /** A code block as the panel draws one, with the panel's line-number setting and its cursor tooltip on a marked line, and
  *  an address or `@tool:` pointer in it clickable (`hash` is the run a pointer is resolved in). */
-export const Code = ({ hash, ...props }: CodeProps & { hash?: string }) => <CodeBlock {...props} lineNumbers={codeLineNumbers.value} markTip={cursorTipOn} links={panelCodeLinks(hash)} />;
+export const Code = ({ hash, ...props }: CodeProps & { hash?: string }) => <CodeBlock {...props} lineNumbers={codeLineNumbers.value} markTip={cursorTipPlain} links={panelCodeLinks(hash)} />;
 
 /** THE POINTER CHIP — the one shell every `@tool:` reference is drawn in: the copy chip under a step, the
  *  "revises" pill on a retry's diff, and whatever names a pointer next. It was a CSS copy for a while and
@@ -240,8 +241,8 @@ export const tokenHover = (s?: string): { onPointerEnter?: () => void; onPointer
 // (e.source === frame.contentWindow, unforgeable by the page) — forwards it to the background as
 // SET_APPROVAL. That authentication is the whole point: the decision is made HERE and the page can't
 // spoof it. Keyed by the run hash + the step's seq.
-export const sendApproval = (hash: string, seq: number, decision: boolean, persist = false, feedback?: string, ask?: string, files?: PkgRow[]) =>
-    services().answerApproval(hash, seq, decision, persist, feedback, ask, files);
+export const sendApproval = (hash: string, seq: number, decision: boolean, persist = false, feedback?: string, ask?: string, files?: PkgRow[], rest?: boolean) =>
+    services().answerApproval(hash, seq, decision, persist, feedback, ask, files, rest);
 
 // The "https://host/*" host-permission pattern a step needs granted before it can run: a fetch_url's URL
 // (the background SW fetch needs the host) OR a navigate's destination (a cross-origin nav must RE-INJECT the
@@ -295,14 +296,13 @@ export function CursorRule({ frac, label, snapped = false }: { frac: number; lab
 
 /** The one floating tip. `text` is MARKDOWN (escaped, rendered inline); `node` is authored JSX. Exactly
  *  one of them is set — see cursorTipOn, which picks by the type of what it was given. */
-export const cursorTip = signal<{ x: number; y: number; text?: string; node?: ComponentChildren } | null>(null);
+export const cursorTip = signal<{ x: number; y: number; text?: string; plain?: boolean; node?: ComponentChildren } | null>(null);
 
 /** Handlers for a trigger. Spread onto the element that should show `text` while the pointer is over it. */
-/** Tooltip PROSE that came from data — a JSON Schema's `description`, a tool result, a model's own text.
- *  Rendered as markdown for the same reason the cursor tip renders a string that way: our parameter docs are
- *  full of backticked identifiers (`@tool:abc1234`, `pd.read_csv`), and showing the backticks is the tell
- *  that something is being printed rather than rendered. It escapes, so text we did not author cannot
- *  inject markup. Our OWN tooltips stay JSX children and need none of this. */
+/** Tooltip PROSE we wrote, rendered as markdown (`code`, **bold**, $math$). For OUR OWN words only (ruling 160): text
+ *  from outside — a tool's or a server's schema, a page, a model, a name someone typed — goes in as a text node
+ *  (`<span>{text}</span>`), since markdown would make its links live and its formatting ours. It escapes HTML, but a
+ *  link it draws is a link. `tests/tooltip-text.test.mjs` enumerates every `md=` it is given. */
 export const TipText = ({ md }: { md: string }) => <span dangerouslySetInnerHTML={{ __html: mdInline(md) }} />;
 
 /** Attach the panel's cursor-following tooltip to an element.
@@ -310,16 +310,15 @@ export const TipText = ({ md }: { md: string }) => <span dangerouslySetInnerHTML
  *  `opts.delayMs` is the DELAYED mode: the tip appears only once the pointer has rested that long, and only when
  *  `opts.onlyIf(trigger)` is true at that moment (say, the text is cut off). The default is at once, always.
  *
- *  TWO RENDER MODES, told apart by the TYPE of what you pass, so there is one function and no way to pick
- *  the wrong one:
- *   · a STRING is markdown TEXT — escaped, then rendered inline (`code`, *emphasis*, $math$). This is the
- *     default because it is where content from OUTSIDE comes in: a JSON Schema's `description`, a tool
- *     result, a model's own prose. Treating a string as markup would make that an injection.
- *   · anything else is JSX — our own authored tooltip, with whatever structure it needs. Children, never an
- *     HTML string, so there is no way to hand this something unescaped by accident. */
-export const cursorTipOn = (content: string | ComponentChildren, opts?: { delayMs?: number; onlyIf?: (el: Element) => boolean }) => {
+ *  TWO RENDER MODES, told apart by the TYPE of what you pass:
+ *   · a STRING is markdown TEXT, escaped, then rendered inline (`code`, *emphasis*, $math$, links). For OUR OWN
+ *     words only (ruling 160): a literal, or a constant we wrote. Text from outside (a page, a model, a tool or
+ *     server, a name or label someone typed) goes through {@link cursorTipPlain} or in a node: as markdown its
+ *     link would be live in the tip. `tests/tooltip-text.test.mjs` enumerates every argument.
+ *   · anything else is JSX, drawn as children: text inside it is text. */
+export const cursorTipOn = (content: string | ComponentChildren, opts?: { delayMs?: number; onlyIf?: (el: Element) => boolean; plain?: boolean }) => {
     const show = (el: Element | null, x: number, y: number): void => {
-        cursorTip.value = typeof content === "string" ? { x, y, text: content } : { x, y, node: content };
+        cursorTip.value = typeof content === "string" ? { x, y, text: content, ...(opts?.plain ? { plain: true } : {}) } : { x, y, node: content };
         // A trigger that UNMOUNTS under a still pointer raises no pointer-leave, so the tip would stay up over
         // nothing. Watched the same way the anchored layer watches its triggers.
         if (el && el !== tipTrigger) {
@@ -360,6 +359,15 @@ export const cursorTipOn = (content: string | ComponentChildren, opts?: { delayM
         "data-tip": "",
     };
 };
+
+/** The panel's cursor tooltip for text from OUTSIDE (ruling 160): a page's, a model's, a tool's or a server's words, a
+ *  file or a site's name, a label someone typed. Drawn as a text node, never markdown, so a link in it is text.
+ *  {@link cursorTipOn} with a string is for our own words. A node is drawn as itself, as there; so this is the one
+ *  to hand on as a value (`markTip`, a code block's `tip`), whatever the receiver passes.
+ *  @param text the tip's text, shown as it is
+ *  @param opts as {@link cursorTipOn}'s
+ *  @returns the handlers to spread onto the trigger */
+export const cursorTipPlain = (text: string | ComponentChildren, opts?: { delayMs?: number; onlyIf?: (el: Element) => boolean }) => cursorTipOn(text, { ...opts, plain: true });
 /** The delayed mode's one pending tip: its trigger, its timer, and where the pointer last was over it. */
 let pendingEl: Element | null = null;
 let pendingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -397,11 +405,11 @@ export function CursorTipLayer() {
         return () => document.removeEventListener("keydown", onKey, true);
     }, [up]);
     if (!t) return null;
-    // A NODE renders as itself; a STRING goes through the inline markdown renderer — a tip explaining code
-    // says `df['total']` and *why*, and a tip is exactly where backticks-as-literal-backticks look like a
-    // bug. Same renderer the margin notes use, so the two cannot drift, and it escapes, so a tip built from
-    // a tool result or a JSON Schema's description cannot inject markup.
+    // A NODE renders as itself, and a PLAIN string (cursorTipPlain: text from outside, ruling 160) as a text node. Any
+    // other string is ours and goes through the inline markdown renderer: a tip explaining code says `df['total']`
+    // and *why*, and backticks-as-literal-backticks look like a bug. Same renderer the margin notes use.
     if (t.node !== undefined) return <div class="rc-tip cursor-tip" role="tooltip" ref={ref} style={style}>{t.node}</div>;
+    if (t.plain) return <div class="rc-tip cursor-tip" role="tooltip" ref={ref} style={style}>{t.text}</div>;
     return <div class="rc-tip cursor-tip" role="tooltip" ref={ref} style={style}
         dangerouslySetInnerHTML={{ __html: mdInline(t.text ?? "") }} />;
 }
@@ -517,7 +525,7 @@ export function CopyModel({ model }: { model: string }) {
 }
 
 // Grey one-line preview for a collapsed In/Out: minified args, or newline-collapsed output.
-export const inlineJson = (v: unknown): string => truncate(pretty(v).replace(/\s+/g, " "), 64);
+export const inlineJson = (v: unknown): string => truncate(pretty(v).replace(/[ \n\t]+/g, " "), 64);
 /** Flatten text to ONE line for a collapsed preview — newlines collapsed, truncated. */
 export const inlineText = (s: string): string => truncate(s.replace(/\s+/g, " ").trim(), 72);
 
@@ -616,5 +624,81 @@ export function InlineFold({ text, class: cls }: { text: string; class?: string 
         <span class={`ifold${text ? "" : " off"}${cls ? ` ${cls}` : ""}`} aria-hidden={text ? undefined : "true"}>
             {last.current ? <Ticking text={last.current} /> : null}
         </span>
+    );
+}
+
+/** A horizontal wheel moves one card once its |deltaX| reaches this, and only when it outweighs deltaY. */
+const WHEEL_STEP = 40;
+
+/** Wheel events this soon after a wheel move are the same gesture and move nothing more. */
+const WHEEL_GESTURE_MS = 300;
+
+
+/**
+ * A card deck's head: previous, "i of m", next. Drawn by {@link CardDeck} above the shown card, or by a caller inside each card (`headIn`). `go` is the deck's move, which ignores a target outside the deck.
+ * @group primitives, controls
+ * @gallery none drawn by CardDeck and by the task-ask deck's card, which the gallery shows
+ */
+export function DeckHead({ index, count, go, prevLabel, nextLabel, cls }: { index: number; count: number; go: (to: number) => void; prevLabel: string; nextLabel: string; cls?: string }) {
+    const part = (p: string): string => (cls ? `card-deck${p} ${cls}${p}` : `card-deck${p}`);
+    return (
+        <div class={part("-head")}>
+            <button class={part("-prev")} aria-label={prevLabel} {...cursorTipOn(prevLabel)} disabled={index <= 0} onClick={() => go(index - 1)}><IconChevron /></button>
+            <span class={part("-count")}>{index + 1} of {count}</span>
+            <button class={part("-next")} aria-label={nextLabel} {...cursorTipOn(nextLabel)} disabled={index >= count - 1} onClick={() => go(index + 1)}><IconChevron /></button>
+        </div>
+    );
+}
+
+/**
+ * A DECK of cards with one shown at a time: "{i} of {m}" between previous and next above the shown card (drawn only
+ * with two or more cards, by default; the root then also carries `has-head`, so a caller can lay the head out by CSS), moved by
+ * those buttons, by ←/→ while the deck has focus, or by a horizontal wheel (one card per gesture). It is CONTROLLED:
+ * the caller holds which card is shown and draws it as `children`, and a move asks `onMove(to)` with `to` always a
+ * card of the deck other than the shown one.
+ * @param index the shown card, from 0
+ * @param count how many cards
+ * @param label the deck's accessible name
+ * @param prevLabel the previous button's name and tip; nextLabel the next one's
+ * @param cls the caller's class prefix: root, head, previous, count and next also carry `cls`, `cls-head`, `cls-prev`,
+ *   `cls-count` and `cls-next`
+ * @param headIn the caller draws the head itself, inside each card, with {@link DeckHead} (the task-ask deck: a card that slides away carries its own count); the root still carries `has-head`
+ * @param leaving the deck is on its way out: the root carries `leaving` (the stylesheet animates it away), is inert and hidden from
+ *   assistive technology, and `onGone` is called once its own animations have ended or stalled ({@link afterOwnAnimations})
+ * @param onGone what to do when a leaving deck's exit is over (the caller stops drawing it); called more than once is harmless
+ * @group primitives, controls
+ * @gallery {"index": 1, "count": 3, "label": "Example cards", "prevLabel": "Previous card", "nextLabel": "Next card", "children": "The second card of three"}
+ * @gallery at the first card {"index": 0, "count": 2, "label": "Example cards", "prevLabel": "Previous card", "nextLabel": "Next card", "children": "The first card of two"}
+ */
+export function CardDeck({ index, count, onMove, label, prevLabel, nextLabel, cls, leaving, onGone, headIn, children }: {
+    index: number; count: number; onMove(to: number): void; label: string; prevLabel: string; nextLabel: string;
+    cls?: string; headIn?: boolean; leaving?: boolean; onGone?: () => void; children?: ComponentChildren;
+}) {
+    const lastWheel = useRef(-Infinity);   // state: ui — when the last wheel move happened, so one gesture moves one card
+    const root = useRef<HTMLDivElement>(null);   // state: plumbing — the root, for the exit's animations
+    // The exit keeps the deck mounted until its own animation ends; `afterOwnAnimations` also lets go of one that stalls or of a hidden document.
+    useEffect(() => {
+        if (!leaving || !onGone) return;
+        return afterOwnAnimations(root.current, onGone);
+    }, [leaving]);
+    const part = (p: string): string => (cls ? `card-deck${p} ${cls}${p}` : `card-deck${p}`);
+    const go = (to: number): void => { if (to >= 0 && to < count && to !== index) onMove(to); };
+    const onKey = (e: KeyboardEvent): void => {
+        if (e.key === "ArrowRight") { e.preventDefault(); go(index + 1); }
+        else if (e.key === "ArrowLeft") { e.preventDefault(); go(index - 1); }
+    };
+    const onWheel = (e: WheelEvent): void => {
+        if (Math.abs(e.deltaX) < WHEEL_STEP || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+        const t = Date.now();
+        if (t - lastWheel.current < WHEEL_GESTURE_MS) return;
+        lastWheel.current = t;
+        go(e.deltaX > 0 ? index + 1 : index - 1);
+    };
+    return (
+        <div ref={root} class={`${count > 1 ? `${part("")} has-head` : part("")}${leaving ? " leaving" : ""}`} role="region" aria-label={label} tabIndex={0} onKeyDown={onKey} onWheel={onWheel}
+            {...(leaving ? { inert: true, "aria-hidden": "true" } : {})}>
+            {count > 1 && !headIn ? <DeckHead index={index} count={count} go={go} prevLabel={prevLabel} nextLabel={nextLabel} cls={cls} /> : null}
+            {children}
+        </div>
     );
 }

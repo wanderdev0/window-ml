@@ -18,9 +18,9 @@ const T = { timeout: 10000 };
 // --- deleted with the session, and only that session ---
 
 test("forgetAgentFiles deletes the session's files and discard notes, and leaves another session's", T, async () => {
-    await writer.commit("gone", [{ op: "mkdir", path: "d" }, { op: "put", path: "d/a.txt", data: new Blob(["a"]) }]);
+    await writer.commit("gone", [{ op: "mkdir", path: "d" }, { op: "put", path: "d/a.txt", data: new Blob(["a"]) }], { hidden: () => false });
     await writer.noteLost({ session: "gone", path: "agent/b.txt", at: 1, reason: "channel-ended" });
-    await writer.commit("kept", [{ op: "put", path: "k.txt", data: new Blob(["k"]) }]);
+    await writer.commit("kept", [{ op: "put", path: "k.txt", data: new Blob(["k"]) }], { hidden: () => false });
     await forgetAgentFiles("gone");
     assert.deepEqual(await writer.all("gone"), []);
     assert.deepEqual(await writer.lost("gone"), []);
@@ -32,7 +32,7 @@ test("forgetAgentFiles deletes the session's files and discard notes, and leaves
 // --- the state inspector ---
 
 test("session.files lists the session's files and discards for a person, and nothing for a session with none", T, async () => {
-    await writer.commit("seen", [{ op: "put", path: "w.npy", data: new Blob(["0123"]) }]);
+    await writer.commit("seen", [{ op: "put", path: "w.npy", data: new Blob(["0123"]) }], { hidden: () => false });
     await writer.noteLost({ session: "seen", path: "agent/x.bin", at: 7, reason: "channel-ended" });
     const entry = (await readState({ runId: "seen" }, "human", "worker")).find((e) => e.id === "session.files");
     assert.deepEqual(entry?.value, { files: [{ path: "agent/w.npy", kind: "file", size: 4 }], lost: [{ path: "agent/x.bin", at: 7 }] });

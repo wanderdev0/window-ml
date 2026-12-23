@@ -1700,6 +1700,38 @@ test("requestAccess — a page a running agent opened is refused and recorded on
     assert.deepEqual(raPlain(other.data), { state: "pending" });
 });
 
+// --- files.thumbnail (FILE_THUMBNAILS.md, slice 1): the extension pages' command only, no page's route ---
+
+test("RED TEAM (thumbnail): a page's main world and its content script cannot reach files.thumbnail, and this browser's command is a type the worker answers", { todo: "slice 1 of FILE_THUMBNAILS.md: `files.thumbnail` has no handler on main, so the dispatcher answers it as an unknown type (session-commands.ts:1029) — the hostile halves below hold today, the control is the half this row is red for" }, async () => {
+    const bg = loadBackground({ config: baseConfig() });
+    // No HANDLE_MAP entry names it, and it is no page-started type: the relay's table is a page's only road to the worker.
+    const mapped = Object.entries(HANDLE_MAP).flatMap(([k, v]) => [k, v.type, v.responseType]).join(" ");
+    assert.doesNotMatch(mapped, /THUMB|thumbnail/i);
+    assert.ok(!PAGE_STARTED_TYPES.has("FILES_THUMB"));
+    assert.ok(!PAGE_STARTED_TYPES.has("FILES_THUMB_REQUEST"));
+    // A content script's port is disconnected (the index is the extension pages' alone), so a page hears nothing.
+    const page = bg.connect("ml-sessions", { url: "https://news.example/article", tab: { id: 7, url: "https://news.example/article" } });
+    page.send({ type: "cmd", id: 1, command: { type: "files.thumbnail", session: { runtime: "local", hash: "aaaa0001" }, path: "agent/x.png" } });
+    await tick();
+    assert.equal(page.wasDisconnected(), true);
+    assert.deepEqual(page.messages, [], "a page that opens the index port hears nothing, not even an error");
+    // Control: the person's own page IS the channel, and the command reaches a files.thumbnail handler. That handler
+    // refuses a session this device does not hold with the spec's own sentence (FILE_THUMBNAILS.md, "Failures, and
+    // their text"); today the runtime answers an unknown type instead ("this runtime does not know that command",
+    // session-server.ts:213), which is the half this row is written against. Binding to the exact sentence, not to a
+    // code, is what keeps this from passing on today's answer or on any other `unsupported`.
+    const ext = bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
+    ext.send({ type: "cmd", id: 2, command: { type: "files.thumbnail", session: { runtime: "local", hash: "aaaa0001" }, path: "agent/x.png" } });
+    for (let i = 0; i < 50 && !ext.messages.some((m) => m.id === 2); i++) await tick();
+    const reply = ext.messages.find((m) => m.id === 2);
+    assert.ok(reply, "the extension page's command is answered");
+    assert.deepEqual(
+        [reply.result?.ok, reply.result?.error?.code, reply.result?.error?.message],
+        [false, "not-found", "no such session on this browser"],
+        "the runtime routed files.thumbnail to its handler, whose refusal of an unheld session is the spec's sentence",
+    );
+});
+
 test("PROBED AND NOT GOTTEN: the shapes this pass tried against ml.requestAccess and why each is not pinned further", () => {
     const reasons = [
         "markup in the reason (<b>, <img onerror>): already pinned, popup-whitelist.test.js 'site's words never become markup' and sidebar-settings.test.js the same, both textContent/JSX",
@@ -1716,4 +1748,39 @@ test("PROBED AND NOT GOTTEN: the shapes this pass tried against ml.requestAccess
     ];
     assert.equal(reasons.length, 11);
     assert.ok(reasons.every((s) => s.length > 20));
+});
+
+// --- ml.offerTools (page-offer-tools PR A): the offer is page-channel only, never page-startable ---
+
+test("RED TEAM (offerTools): OFFER_TOOLS_REQUEST/RESPONSE and PAGE_TOOLS_READ are no page-started type and no relay entry, and ml.offerTools sends the worker nothing", async () => {
+    const types = ["OFFER_TOOLS_REQUEST", "OFFER_TOOLS_RESPONSE", "PAGE_TOOLS_READ"];
+    assert.ok(PAGE_STARTED_TYPES.size >= 30, "the enumerated set was not read");
+    const mapped = Object.entries(HANDLE_MAP).flatMap(([k, v]) => [k, v.type, v.responseType]);
+    for (const t of types) {
+        assert.ok(!PAGE_STARTED_TYPES.has(t), `${t} is page-startable`);
+        assert.ok(!mapped.includes(t), `${t} is in HANDLE_MAP`);
+    }
+    // A joined, visible page: the member resolves over the page channel; nothing it does reaches chrome.runtime.
+    const world = loadPageWorld({ onRuntimeMessage: () => ({ data: null }) });
+    await tick();
+    const boot = world.runtimeCalls.length;
+    const posts = world.windowPosts.length;
+    const ml = world.ml;
+    assert.equal(typeof ml?.offerTools, "function", "an approved page has ml.offerTools");
+    assert.deepEqual(await ml.offerTools([]), { offered: 0 }, "an empty offer resolves { offered: 0 }");
+    const marker = `offer-redteam-${Math.random().toString(36).slice(2)}`;
+    assert.deepEqual(await ml.offerTools([{ name: "ok_tool", capabilities: [] }]), { offered: 1 }, "a valid offer resolves { offered: 1 }");
+    try { await ml.offerTools([{ name: "over_tool", description: marker + "x".repeat(200000), capabilities: [] }]); } catch { /* refused: nothing sent */ }
+    assert.ok(!JSON.stringify(world.windowPosts.slice(posts)).includes(marker), "an offer posted page text on the window");
+    // The raw message shapes, injected's way: the content script's page-message handler drops them.
+    for (const m of [
+        { type: "OFFER_TOOLS_REQUEST", requestId: "raw-1", payload: { tools: [{ name: "raw_tool", capabilities: [] }] } },
+        { type: "PAGE_TOOLS_READ", requestId: "raw-2" },
+    ]) world.asInjected(m);
+    await tick();
+    assert.deepEqual(world.runtimeCalls.slice(boot).map((c) => c.type), [], "ml.offerTools or a raw offer message reached chrome.runtime");
+    // Positive control: a real request type from the same world does relay.
+    world.asInjected({ type: "CONFIG_REQUEST", requestId: "ctrl-1", payload: {} });
+    await tick();
+    assert.deepEqual(world.runtimeCalls.slice(boot).map((c) => c.type), ["GET_CONFIG"], "positive control: CONFIG_REQUEST relays");
 });

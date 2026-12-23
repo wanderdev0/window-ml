@@ -21,7 +21,7 @@ import { Role } from "../hub/wire";
 import { COMMAND_SCOPE, type AttachedFileRef, type Command, type CommandResult, type CommandType, type SendOptions, type WireFile } from "../session/session-host";
 import type { SentFile } from "../contract/contract-run";
 import { PDF_ATTACH_MAX, sentWhole, utf8Length } from "../attached-files";
-import { b64ToBytes } from "../pdf/pdf-wire";
+import { b64ToBytes } from "../contract/bytes-b64";
 import { FILE_PUT_WINDOW, chunkSize, fileCap, frameChunk, sha256Hex, uploadFraction } from "../hub/file-frame";
 
 /** How long a sealed command waits for its result before the caller is told the runtime did not answer. */

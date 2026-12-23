@@ -91,10 +91,12 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
     // `'current'` is named only where it resolves (currentHint), as above.
     const tableClause = `Read a table with \`df = ml.table(src)\`, a pandas DataFrame you own: src is a CSS selector${currentHint ? " or 'current'" : ""} (a page table), ` +
         "a URL fetch_url read, a Google Sheets URL, an @tool: table pointer" + (mintVia ? ", an @file: pointer or a /files/ path. " : ". Write src as a quoted literal: it is read before the cell runs. ");
+    // `ml.fetch` is named only where the member exists: a run the worker built (sw-ml-fetch.ts, `fetchMemberFor`).
     // A worker-hosted run's worker mounts the session's files at /files (files-mount.ts): attached/ read-only, agent/ the
-    // run's to write and the working directory (ruling 86); every other principal has no /files.
+    // run's to write and the working directory (ruling 86); every other principal has no /files. Such a run's worker is
+    // the readonly one, whose /shared/packages is marked read-only (shared-packages.ts).
     const filesClause = mintVia
-        ? "No network here: use fetch_url for that. Files the person attached to this session are under /files/attached/ (read-only; list it with os.listdir); write yours in /files/agent/, the working directory."
+        ? "`r = ml.fetch(url)` reads an http(s) URL into a dict (`r[\"text\"]`, `r[\"json\"]`; no await); a URL the person has not approved asks them once. No other network here. Files the person attached to this session are under /files/attached/ (read-only; list it with os.listdir); write yours in /files/agent/, the working directory. The installed packages' source is under /shared/packages/ (read-only; a compiled package also shows its binary files)."
         : "No network or filesystem here: use fetch_url for that.";
     // Only a worker-hosted run keeps a namespace across its cells (root C), and only the worker's `ml` has `_mintToken`;
     // a page-hosted agent's cells have no run, so they stay stateless.
@@ -162,12 +164,13 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
             }
             if (tableNote) tableNote += "\n";
             // How a cell's answer becomes what the model reads: the call's own return, and a detached cell's late result.
-            const format = async (r: PyExecResult, verify: boolean): Promise<string | ToolResult> => {
+            const formatBody = async (r: PyExecResult, verify: boolean): Promise<string | ToolResult> => {
                 // Cap stdout/value/error fed back to the model so a runaway result (e.g. a
                 // string-concat blowup) can't flood the context — with a "[+N truncated]" note.
                 // Past the ceiling the model is told AFTER its clip, and the panel's last line says the same (output-clip.ts).
                 const overNote = r.stdoutDropped ? ceilingNote(r.stdoutDropped) : "";
-                const stdoutClipped = clipOut(r.stdout || "", PY_OUT_MAX) + (overNote ? `\n${overNote}` : "");
+                const cut = ctx?.cut;   // where a clip splits no secret, in a run the worker hosts (ToolContext.cut)
+                const stdoutClipped = clipOut(r.stdout || "", PY_OUT_MAX, cut) + (overNote ? `\n${overNote}` : "");
                 // What the cell was handed and what it read, stated at the top: the image is PRE-loaded as `img`, and each
                 // table the cell read with `ml.table` is listed with its size.
                 // `rowCount` is the WHOLE table's when the render holds only its preview (a stored table): the model is told the size it has.
@@ -176,10 +179,10 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                     (read.length ? `[ml.table read] ${read.join(", ")}.\n` : "") + (r.inputImage || read.length ? "\n" : "");
                 const capNote = capClamped ? `(output limit clamped to ${PY_OUT_MAX} chars — the hard ceiling.)\n\n` : "";
                 const pre = capNote + tableNote + loadedNote + (stdoutClipped ? `stdout:\n${stdoutClipped}\n\n` : "");
-                const stringify = (x: unknown) => clipOut(typeof x === "string" ? x : JSON.stringify(x), PY_OUT_MAX);
+                const stringify = (x: unknown) => clipOut(typeof x === "string" ? x : JSON.stringify(x), PY_OUT_MAX, cut);
                 // The value for the PANEL: more of it than the model's cap, with where the model's copy ended.
                 const valueOut = (x: unknown): { value: string; valueSeen?: number } => {
-                    const v = clipValue(typeof x === "string" ? x : JSON.stringify(x), PY_OUT_MAX, UI_OUT_CAP);
+                    const v = clipValue(typeof x === "string" ? x : JSON.stringify(x), PY_OUT_MAX, UI_OUT_CAP, cut);
                     return { value: v.ui, ...(v.seen != null ? { valueSeen: v.seen } : {}) };
                 };
                 // The In slot: a notebook-cell header (cell mode + input image/table + source). Shared
@@ -193,9 +196,10 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                 // UI keeps far more than the model's cap (PY_OUT_MAX) so a watched stream doesn't SHRINK when the
                 // step lands; `seen` marks where the model-facing view ended (the surplus renders marked).
                 const stdoutFull = (r.stdout || "") + (overNote ? `\n${overNote}` : "");
-                const stdout = stdoutFull ? clipHeadTail(stdoutFull, UI_OUT_CAP, panelHead(PY_OUT_MAX)) : undefined;   // the start the model read, and the LATEST
-                const capture = stdoutFull.length > UI_OUT_CAP ? clipOut(stdoutFull, UI_OUT_CAP) : undefined;   // what a pointer reads, in one piece
-                const seen = stdoutFull ? Math.min((r.stdout || "").length, PY_OUT_MAX) : undefined;
+                const stdout = stdoutFull ? clipHeadTail(stdoutFull, UI_OUT_CAP, panelHead(PY_OUT_MAX), cut) : undefined;   // the start the model read, and the LATEST
+                const capture = stdoutFull.length > UI_OUT_CAP ? clipOut(stdoutFull, UI_OUT_CAP, cut) : undefined;   // what a pointer reads, in one piece
+                const outRaw = r.stdout || "";
+                const seen = stdoutFull ? (outRaw.length > PY_OUT_MAX && cut ? cut(outRaw, PY_OUT_MAX, "head") : Math.min(outRaw.length, PY_OUT_MAX)) : undefined;
                 // The SANDBOX'S OWN CLOCK, kept apart from our wall time around the dispatch: `durationMs` is the
                 // script, `bootMs` the cold start it had to pay for first (absent on every warm call). Without
                 // the split a first run reports four seconds and blames the script for time it never spent.
@@ -206,7 +210,7 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                     ({ content, renderIn, render: { type: "python-out", stdout, ...(capture ? { capture } : {}), seen, ...out }, ...(remoteMs ? { remoteMs } : {}) });
 
                 if (!r.ok) {
-                    const err = clipOut(r.error || "", PY_OUT_MAX);
+                    const err = clipOut(r.error || "", PY_OUT_MAX, cut);
                     // Don't fight a hallucinated load pattern with docs alone — when the image was PRELOADED
                     // and the code errored trying to (re)load it (Image.open/open/requests/…), redirect to the
                     // preloaded var. Fires on the failure, so it covers every variant instead of enumerating them.
@@ -300,6 +304,14 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                 if (parts.latex) return done(`${pre}${text}`, parts);
                 return done(`${pre}${text}${castHint}${nullWarn}`, valueOut(v));
             };
+            // The cell's edits to the session's files (FILE_ATTACHMENTS.md, "A cell's edits as diffs"): one line the worker
+            // built from the masked edits, at the end of whatever the cell's answer reads as, on every path.
+            const format = async (r: PyExecResult, verify: boolean): Promise<string | ToolResult> => {
+                const out = await formatBody(r, verify);
+                const line = (r as { filesLine?: unknown }).filesLine;
+                if (typeof line !== "string" || !line) return out;
+                return typeof out === "string" ? `${out}\n\n${line}` : { ...out, content: `${out.content}\n\n${line}` };
+            };
             // A worker-hosted run's cell may DETACH past its lease (sw-python-task.ts): its result then comes back later,
             // through this same formatter, as a task's text, with what the step would have kept: the fuller capture a pointer
             // holds (the task table stores it when the text was cut) and the figure. `verify` is not run on a late result:
@@ -319,7 +331,11 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                 ...(late ? { late, ...(typeof expect_ms === "number" ? { expectMs: expect_ms } : {}) } : {}) } as Parameters<MlApi["pythonExec"]>[1]);
             const detached = (r as { detached?: { text: string; redactions?: import("../secret-registry").RedactionCut[] } }).detached;
             if (detached) return detached.redactions?.length ? { content: detached.text, redactions: detached.redactions } : detached.text;
-            return format(r, verify);
+            const out = await format(r, verify);
+            // The person's rows of the cell's edits, for the step's `edits` field (never in `content`: the model reads the line).
+            const edits = (r as { stepEdits?: import("../session/step-edits").StepEdits }).stepEdits;
+            if (!edits) return out;
+            return typeof out === "string" ? { content: out, edits } : { ...out, edits };
         },
     });
 };

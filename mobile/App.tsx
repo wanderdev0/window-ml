@@ -8,10 +8,11 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
-import { BottomSheetModalProvider, useBottomSheetModal } from "@gorhom/bottom-sheet";
+import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { DarkTheme, DefaultTheme, NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { loadDrafts } from "./src/drafts";
+import { loadEach } from "./src/start-loads";
 import { loadPinnedModels } from "./src/pinned-models";
 import { loadPinnedOrder } from "./src/pinned-order";
 import { loadReadMarks } from "./src/read-marks";
@@ -31,6 +32,7 @@ import { RuntimeScreen } from "./src/screens/RuntimeScreen";
 import { UpdateScreen } from "./src/screens/UpdateScreen";
 import { ThemeChoiceContext, usePalette, type ThemeChoice } from "./src/theme";
 import { Toast, useSheetOpen } from "./src/ui";
+import { backToSheet } from "./src/sheet-open";
 import { ImageViewer } from "./src/viewer";
 
 const Stack = createNativeStackNavigator<Routes>();
@@ -41,7 +43,10 @@ export default function App() {
     const [loaded, setLoaded] = useState(false);
     const [choice, setChoiceState] = useState<ThemeChoice>("system");
     useEffect(() => {
-        void Promise.all([loadDrafts(), loadPinnedModels(), loadPinnedOrder(), loadReadMarks(), loadCodeSize(), AsyncStorage.getItem(THEME_KEY)]).then(([, , , , , t]) => {
+        // Each load is caught on its own (start-loads.ts): a storage failure leaves that feature empty, never the app blank.
+        void loadEach([loadDrafts, loadPinnedModels, loadPinnedOrder, loadReadMarks, loadCodeSize, () => AsyncStorage.getItem(THEME_KEY)],
+            (err, i) => console.warn(`start: load ${i} failed`, err)).then((r) => {
+            const t = r[5];
             if (t === "light" || t === "dark" || t === "system") setChoiceState(t);
             setLoaded(true);
         });
@@ -81,15 +86,14 @@ function Shell() {
     const nav = p.scheme === "dark" ? DarkTheme : DefaultTheme;
     const firstRun = e.account === null && !e.demo;
     const behindSheet = useSheetOpen();
-    const sheets = useBottomSheetModal();
-    // Android's back closes the open sheet first. Without this it went to the session layer behind, which closed
-    // under a sheet that stayed presented, and the list it uncovered stayed hidden from a screen reader. Added when a
-    // sheet opens, so after the layer's own handler, and the later one is asked first.
+    // Android's back closes the newest sheet first. Without this it went to the session layer behind, which closed
+    // under a sheet that stayed presented, and the list it uncovered stayed hidden from a screen reader. Registered once
+    // and deciding at press time: added when a sheet opened, it came a render late, and a Back could fall in between.
+    // The layer's own handler, asked first, passes Back on while a sheet is on screen.
     useEffect(() => {
-        if (!behindSheet) return;
-        const sub = BackHandler.addEventListener("hardwareBackPress", () => { sheets.dismiss(); return true; });
+        const sub = BackHandler.addEventListener("hardwareBackPress", backToSheet);
         return () => sub.remove();
-    }, [behindSheet, sheets]);
+    }, []);
     return (
         <View style={{ flex: 1, backgroundColor: p.bg }}>
             <StatusBar barStyle={p.scheme === "dark" ? "light-content" : "dark-content"} />

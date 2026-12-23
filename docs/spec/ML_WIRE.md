@@ -96,9 +96,21 @@ optional ask id under today's origin check, drawn as a card inside the running s
 with a note), showing the resolved facts and never the script, recorded in the run log and both exports. The ask's
 `facts` IS the policy's `c` object, one shape for the card, `judgeCall` and the log, so a pending ask is re-judged when
 a policy changes with no extra plumbing. An unattended run refuses an ask at once; one unanswered past the wall-clock cap
-is denied; cancelling the run denies its pending asks with that reason. A nested ask rides the same approval event the
-chat page and the phone render, or the phone could not answer it. Rejected: a synthetic sub-step with its own `seq`,
-because `seq` is the model's call index and nothing may put a call the model never made into it.
+is denied; cancelling the run denies its pending asks with that reason. An approve that lands after the ask's step has
+ended (code that started the call and returned without awaiting it) settles the ask `ended` with the note "no step of
+this run is running under that seq", and the call is not made; a deny or a cancel keeps its own outcome. The arrival
+cards are the exception (`outlivesStep`, `sw-run-host.ts`): each is raised under the step running when the tab committed
+and is answered while the next call waits on it, so its answer stands whichever step of that turn is running; when the
+run's turn ends it ends as every ask does. A nested ask rides the same approval event the chat page and the phone
+render, or the phone could not answer it. Rejected: a synthetic sub-step with its own `seq`, because `seq` is the
+model's call index and nothing may put a call the model never made into it.
+
+**Where the cell paused (`site`, display only).** A Python cell's request may carry `site`, the span of the call in the cell's
+own text (`AskSite`: 1-based lines, 0-based UTF-16 columns, the end exclusive), which the facade reads off the cell's frame
+(`co_positions()` of the CALL instruction). The worker checks it (`askSiteOf`, a bad one is ignored, never refused), the
+member that raises the ask (`sh.*`, `fetch`, `table`'s Sheet) puts it on the ask's `site`, and the sidebar's step card (and the chat page) draws
+it on the cell's code while the ask waits: an arrow in the gutter, the rows tinted, the expression boxed. Nothing decides on
+it, no model reads it, and neither export carries it. The chat page draws it through the same shared step view; the phone ignores it for now. JavaScript cells send none.
 
 ## One budget a cell
 
@@ -140,7 +152,7 @@ approved; the read-only realm's members have no Python caller yet.
 | `sh.run`, `sh.read`, `sh.put` | built | served to an approved client that a running step of its run opened; never inside the dialect | none |
 | `names` | no member (JS has `ml.state`) | NOT built; ruling 99 | packages, step 2 |
 | `table` | built (#2043) | built, synchronous (2026-11-24; [`ML_TABLE.md`](ML_TABLE.md), "Page callers"); red-team rows: `tests/redteam-python-table.test.mjs`, `tests/redteam-ml-table.test.mjs` | packages, step 3 |
-| `fetch` | built | NOT built; specified in [`ML_TABLE.md`](ML_TABLE.md), "The member" | packages, step 3 |
+| `fetch` | built | built for an approved cell of a run the worker built, synchronous (PF-1; [`ML_TABLE.md`](ML_TABLE.md), "The member"); a dialect cell reaches the run's fetch cache only once PF-2 admits it; a page-started cell has none | packages, step 3 |
 | `current` | built | NOT built and not specified; [`ASYNC_CALLS.md`](ASYNC_CALLS.md) records it as open. Its `tasks` are reached today by the `Detached` error on `sh.run` and the `task` tool | no owner; a spec section first |
 | `state` | built (the page heap) | NOT built; [`PYTHON_DIALECT.md`](PYTHON_DIALECT.md) specifies the read, by copy or as a pointer | no owner; after `table` |
 | `queryAll`, `a11y` | built | absent: they read the page, and the worker's realm has no page | not planned |

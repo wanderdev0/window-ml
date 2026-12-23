@@ -8,6 +8,11 @@ import { getConfig } from "./sw-llm";
 import { defaultExecWorld, type ExecWorld } from "../contract/contract-config";
 import { activeRuns, bgRuns, tabPageUrl } from "./sw-runs";
 import type { CurrentEnv, CurrentSnapshot, ExecWhere } from "../agent/current-context";
+import { runCovered } from "./run-covered";
+import { isNoTab } from "./no-tab";
+import { tabNow } from "./top-frame";
+import { cutSnapshot } from "./sw-scrub";
+import type { RawCut } from "../dom/dom";
 
 /** One script for each thing routing tells apart: it reads neither, `ml.current`, or a pointer (execNames). */
 const PROBES = { readsNeither: "document.title", readsCurrent: "ml.current.run.step", readsPointer: "ml.dereference('x')" } as const;
@@ -24,15 +29,21 @@ const whereOf = (r: ExecRoute): ExecWhere => (r.where === "main" ? "page" : r.wh
  * @param tabId the run's tab (passed in: the worker records a run in `bgRuns` only when a turn ends)
  * @param readonlyAutoApprove the run's `autoApproveReadonly`
  * @param pageBuilt a run a page drives: its exec runs in the page's world, so the default world is not used (nor told)
+ * @param runId the run, whose recorded pages privacy mode is judged by too (`runCovered`)
  */
-export async function currentEnv(tabId: number, readonlyAutoApprove: boolean, pageBuilt = false): Promise<CurrentEnv> {
+export async function currentEnv(tabId: number, readonlyAutoApprove: boolean, pageBuilt = false, runId?: string): Promise<CurrentEnv> {
+    // A run with NO tab (TABLESS_RUN.md): no page, and no approved exec runs anywhere; its read-only survey is the worker's.
+    if (isNoTab(tabId)) return noTabEnv(readonlyAutoApprove, !!(await getConfig()).cdp);
     // A tab the browser no longer has is not approved on the strength of the URL the worker last saw it at: fail closed.
-    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    // A run privacy mode covers reads as no page (gate 6): its URL is not the model's to read, nor approved on it. Judged
+    // by the run's recorded pages too and the tab's live URL, so a stale id (a missed rebind, a reused id) reads as none.
+    let tab = await runCovered(runId, tabId) ? null : await tabNow(tabId);
+    if (tab && tab.url && await runCovered(runId, tabId, [tab.url])) tab = null;
     const url = tab ? (tab.url || tabPageUrl.get(tabId) || "") : "";
     const config = await getConfig();
-    const [approved, isolation] = await Promise.all([pageApproved(url), isolationAvailable(!!config.cdp)]);
+    const [approved, isolation, cut] = await Promise.all([pageApproved(url), isolationAvailable(!!config.cdp), cutSnapshot()]);
     // A run a page started runs its exec in that page's world, whatever the default: neither wrong there nor the page's to learn.
-    return envOf(url, approved, isolation, readonlyAutoApprove, pageBuilt ? "page" : defaultExecWorld(config.execDefaultWorld));
+    return envOf(url, approved, isolation, readonlyAutoApprove, pageBuilt ? "page" : defaultExecWorld(config.execDefaultWorld), cut ?? undefined);
 }
 
 /**
@@ -42,17 +53,29 @@ export async function currentEnv(tabId: number, readonlyAutoApprove: boolean, pa
  * @param isolation what the browser offers
  * @param readonlyAutoApprove the run's `autoApproveReadonly`
  * @param defaultWorld where an exec that names no `world` runs (the column is for such an exec)
+ * @param cut where a long URL is cut (the scrub's `cutSnapshot`), so the cut never splits a registered value it holds
  */
-export function envOf(url: string, approved: boolean, isolation: { userScripts: boolean; cdp: boolean }, readonlyAutoApprove: boolean, defaultWorld: ExecWorld = "page"): CurrentEnv {
+export function envOf(url: string, approved: boolean, isolation: { userScripts: boolean; cdp: boolean }, readonlyAutoApprove: boolean, defaultWorld: ExecWorld = "page", cut?: RawCut): CurrentEnv {
     const route = (js: string) => whereOf(routeExec(js, approved, isolation, { defaultWorld }));
     return {
         // The page controls its URL (pushState makes it megabytes): a long one is cut, so it cannot push ml.current
         // over what an approved exec is sent (EXEC_CURRENT_CHARS). Approval was decided on the whole URL above.
-        page: { url: url.length > MAX_URL ? `${url.slice(0, MAX_URL)}…` : url, approved },
+        page: { url: url.length > MAX_URL ? `${url.slice(0, cut ? cut(url, MAX_URL, "head") : MAX_URL)}…` : url, approved },
         isolation: { ...isolation },
         exec: { readsNeither: route(PROBES.readsNeither), readsCurrent: route(PROBES.readsCurrent), readsPointer: route(PROBES.readsPointer) },
         readonlyAutoApprove,
     };
+}
+
+/**
+ * The environment of a run with no tab: `page` null, every exec route `refused` (an approved exec has no page or world to
+ * run in), the browser's isolation as it is.
+ * @param readonlyAutoApprove the run's `autoApproveReadonly`
+ * @param cdp whether Debugger-based actions are on in Settings
+ * @returns the environment
+ */
+async function noTabEnv(readonlyAutoApprove: boolean, cdp: boolean): Promise<CurrentEnv> {
+    return { page: null, isolation: { ...await isolationAvailable(cdp) }, exec: { readsNeither: "refused", readsCurrent: "refused", readsPointer: "refused" }, readonlyAutoApprove };
 }
 
 /**
@@ -62,8 +85,8 @@ export function envOf(url: string, approved: boolean, isolation: { userScripts: 
  * @param readonlyAutoApprove the run's `autoApproveReadonly`
  * @param pageBuilt a run a page drives now (see currentEnv)
  */
-export async function withEnv(current: CurrentSnapshot, tabId: number, readonlyAutoApprove: boolean, pageBuilt = false): Promise<CurrentSnapshot> {
-    return { ...current, env: await currentEnv(tabId, readonlyAutoApprove, pageBuilt) };
+export async function withEnv(current: CurrentSnapshot, tabId: number, readonlyAutoApprove: boolean, pageBuilt = false, runId?: string): Promise<CurrentSnapshot> {
+    return { ...current, env: await currentEnv(tabId, readonlyAutoApprove, pageBuilt, runId) };
 }
 
 defineState({
@@ -74,6 +97,6 @@ defineState({
     // takes it at its start, so this differs only if it was changed during the run).
     read: async ({ runId, tabId }) => {
         const tab = tabId ?? (runId ? [...activeRuns].find(([, ids]) => ids.has(runId))?.[0] : undefined) ?? (runId ? bgRuns.get(runId)?.tabId : undefined);
-        return tab === undefined ? undefined : currentEnv(tab, !!(await getConfig()).autoApproveReadonly);
+        return tab === undefined ? undefined : currentEnv(tab, !!(await getConfig()).autoApproveReadonly, false, runId);
     },
 });

@@ -4,7 +4,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hostAsks, raiseAsk, canAsk, stepAsks, noteAskOutcome, MAX_ASKS_PER_STEP } from "../src/sw/sw-asks.ts";
+import { hostAsks, raiseAsk, canAsk, stepAsks, noteAskOutcome, ASK_DEADLINE_MARGIN_MS, ASK_WAIT_MS, deadlineNote } from "../src/sw/sw-asks.ts";
+import { MAX_ASKS_PER_STEP } from "../src/task-asks.js";
+import { cellLimitMs, clampDetachedMs, PY_TIMEOUT_MS } from "../src/python/py-lease.ts";
 import { ASK_ID, approvalKey, approvalPayload } from "../src/approval-key.ts";
 import { externalApprovals, pendingApprovals, resolveApproval } from "../src/sw/sw-consent.ts";
 
@@ -200,6 +202,187 @@ test("a step that has asked MAX_ASKS_PER_STEP times is refused without a card", 
     await Promise.all(all);
 });
 
+// --- an answer that lands after the ask's step ended: an approve performs nothing (e3's F2, ruled 2026-12-18) ---
+
+/** The note a step ask ends with when its step is not running, at its raise or at an approve. */
+const STEP_ENDED = "no step of this run is running under that seq";
+/** An ask raised on step 7 while it runs; `end()` ends the step and leaves the card waiting. */
+function lateAsk(ask = { kind: "sh", facts: FACTS }) {
+    let live = true;
+    const h = run({ running: () => live });
+    const p = raiseAsk(h.r.runId, 7, ask);
+    const [key] = keysOf(h.r.runId);
+    assert.ok(key, "positive control: raised while its step ran, so a card waits");
+    return { ...h, p, key, end: () => { live = false; } };
+}
+
+test("an approve that lands after the ask's step ended settles ended with the raise-time note: not allowed, the card shows ended", async () => {
+    const a = lateAsk();
+    try {
+        a.end();
+        assert.equal(resolveApproval(a.key, { approved: true, source: "user" }), true);
+        const o = await a.p;
+        assert.deepEqual([o.allowed, o.state, o.note], [false, "ended", STEP_ENDED]);
+        assert.deepEqual(a.emitted.at(-1).asks.map((x) => [x.state, x.note]), [["ended", STEP_ENDED]], "the card shows ended, with the note");
+        assert.equal(keysOf(a.r.runId).length, 0, "nothing left in the store");
+    } finally { a.unhost(); }
+});
+
+test("an approve that lands while a LATER step runs settles ended: the run running is not the ask's step running (the shape of e3's R6c)", async () => {
+    let current = 7;
+    const h = run({ running: (seq) => seq === current });
+    try {
+        const p = raiseAsk(h.r.runId, 7, { kind: "sh", facts: FACTS });
+        const [key] = keysOf(h.r.runId);
+        assert.ok(key, "positive control: raised while step 7 ran, so a card waits");
+        current = 8;
+        assert.ok(h.r.running(8), "positive control: step 8 of the same run is running");
+        assert.deepEqual(h.emitted.at(-1).asks.map((x) => x.state), [h.emitted[0].asks[0].state], "the card stays shown as it was raised until it is answered");
+        assert.equal(resolveApproval(key, { approved: true, source: "user" }), true);
+        const o = await p;
+        assert.deepEqual([o.allowed, o.state, o.note], [false, "ended", STEP_ENDED]);
+    } finally { h.unhost(); }
+});
+
+test("against it: the same approve while the ask's step still runs is allowed", async () => {
+    const a = lateAsk();
+    try {
+        resolveApproval(a.key, { approved: true, source: "user" });
+        assert.deepEqual([(await a.p).allowed, (await a.p).state], [true, "allowed"]);
+    } finally { a.unhost(); }
+});
+
+test("a deny after the step ended stays denied with the person's note, and a cancel after it stays cancelled", async () => {
+    const d = lateAsk();
+    try {
+        d.end();
+        resolveApproval(d.key, { approved: false, feedback: "not now", source: "user" });
+        const o = await d.p;
+        assert.deepEqual([o.allowed, o.state, o.note], [false, "denied", "not now"]);
+    } finally { d.unhost(); }
+    const c = lateAsk();
+    try {
+        c.end();
+        resolveApproval(c.key, { approved: false, cancelled: true });
+        const o = await c.p;
+        assert.deepEqual([o.allowed, o.state, o.note], [false, "cancelled", "the run was cancelled"]);
+    } finally { c.unhost(); }
+});
+
+test("an ask raised with outlivesStep (the arrival cards) is allowed when approved after its step ended", async () => {
+    const a = lateAsk({ kind: "arrival", facts: { url: "https://b.example/" }, outlivesStep: true });
+    try {
+        a.end();
+        resolveApproval(a.key, { approved: true, source: "user" });
+        const o = await a.p;
+        assert.deepEqual([o.allowed, o.state], [true, "allowed"]);
+    } finally { a.unhost(); }
+});
+
+test("outlivesStep counts only on the request itself: facts carrying it, a truthy non-true value, do not exempt the ask", async () => {
+    for (const ask of [
+        { kind: "sh", facts: { ...FACTS, outlivesStep: true } },
+        { kind: "sh", facts: { ...FACTS, ask: { outlivesStep: true } } },
+        { kind: "sh", facts: FACTS, outlivesStep: "true" },
+        { kind: "sh", facts: FACTS, outlivesStep: 1 },
+    ]) {
+        const a = lateAsk(ask);
+        try {
+            a.end();
+            resolveApproval(a.key, { approved: true, source: "user" });
+            const o = await a.p;
+            assert.deepEqual([o.allowed, o.state, o.note], [false, "ended", STEP_ENDED], JSON.stringify(ask));
+        } finally { a.unhost(); }
+    }
+});
+
+test("an outlivesStep ask still waiting when the run's turn ends ends there as every ask does, and a later approve reaches nothing", async () => {
+    const a = lateAsk({ kind: "arrival", facts: { url: "https://b.example/" }, outlivesStep: true });
+    a.end();
+    a.unhost();
+    const o = await a.p;
+    assert.deepEqual([o.allowed, o.state, o.note], [false, "ended", "the run's turn ended before anyone answered"]);
+    const shown = a.emitted.length;
+    assert.equal(resolveApproval(a.key, { approved: true, source: "user" }), false, "the approve finds no card");
+    assert.equal(a.emitted.length, shown, "and changes nothing the step shows");
+});
+
+// --- the caller's kill: an ask from a cell ends before the cell does (ruled 2026-12-08) ---
+
+/** A deadline whose margin leaves `roomMs` for the card, for a cell whose whole limit is `limitMs`. */
+const deadlineIn = (roomMs, limitMs = 60_000) => ({ at: Date.now() + ASK_DEADLINE_MARGIN_MS + roomMs, limitMs });
+
+test("a card still unanswered when its cell's limit is near ends as a timeout before the kill, saying nobody declined it", async () => {
+    const { r, emitted, unhost } = run();
+    const deadline = deadlineIn(40);
+    const o = await raiseAsk(r.runId, 2, { kind: "sh", facts: FACTS, deadline });
+    assert.deepEqual([o.allowed, o.state], [false, "timeout"]);
+    assert.equal(o.note, deadlineNote(60_000, true));
+    assert.match(o.note, /time limit \(1 min\)/);
+    assert.match(o.note, /nobody declined it/);
+    assert.doesNotMatch(o.note, /\bdeclined\b(?! it)|\bdenied\b|the person (declined|denied)/, "it never says the person decided");
+    assert.ok(o.answeredAt <= deadline.at - ASK_DEADLINE_MARGIN_MS + 50, "it ended a margin before the kill");
+    assert.ok(o.answeredAt + ASK_DEADLINE_MARGIN_MS - 50 <= deadline.at, "so the cell is alive to read it");
+    assert.equal(keysOf(r.runId).length, 0, "the card left the store");
+    assert.deepEqual(emitted.at(-1).asks.map((a) => [a.state, a.note]), [["timeout", deadlineNote(60_000, true)]], "the step shows how it ended");
+    unhost();
+});
+
+test("a deny before the cell's limit is near answers Denied as always", async () => {
+    const { r, unhost } = run();
+    const p = raiseAsk(r.runId, 2, { kind: "sh", facts: FACTS, deadline: deadlineIn(60_000) });
+    resolveApproval(keysOf(r.runId)[0], { approved: false, feedback: "no", source: "user" });
+    const o = await p;
+    assert.deepEqual([o.allowed, o.state, o.note], [false, "denied", "no"]);
+    unhost();
+});
+
+test("with no deadline nearer than the wait, the card times out at the wait as before, with the old note", async () => {
+    for (const deadline of [undefined, { at: Date.now() + ASK_WAIT_MS + 60_000, limitMs: 60 * 60_000 }]) {
+        const { r, unhost } = run({ waitMs: 5 });
+        const o = await raiseAsk(r.runId, 2, { kind: "sh", facts: FACTS, ...(deadline ? { deadline } : {}) });
+        assert.deepEqual([o.state, o.note], ["timeout", "nobody answered in time"], JSON.stringify(deadline));
+        unhost();
+    }
+});
+
+test("a cell whose limit is already within the margin is refused at once: no card, nothing on the step", async () => {
+    for (const roomMs of [0, -1, -60_000]) {
+        const { r, emitted, unhost } = run();
+        const o = await raiseAsk(r.runId, 2, { kind: "sh", facts: FACTS, deadline: deadlineIn(roomMs, 15_000) });
+        assert.deepEqual([o.allowed, o.state, o.waitedMs], [false, "timeout", 0], String(roomMs));
+        assert.equal(o.note, deadlineNote(15_000, false));
+        assert.match(o.note, /^not asked: this cell's time limit \(15 s\)/);
+        assert.equal(keysOf(r.runId).length, 0, "no card");
+        assert.deepEqual(emitted, [], "nothing emitted");
+        assert.deepEqual(stepAsks(r.runId, 2) ?? [], [], "nothing on the step");
+        unhost();
+    }
+});
+
+test("a click on a card the clamp already ended reaches nothing and changes nothing the step says", async () => {
+    const { r, emitted, unhost } = run();
+    const p = raiseAsk(r.runId, 2, { kind: "sh", facts: FACTS, deadline: deadlineIn(30) });
+    const [key] = keysOf(r.runId);
+    const o = await p;
+    const before = emitted.length;
+    assert.equal(resolveApproval(key, { approved: true, source: "user" }), false, "the late click resolves no gate");
+    await tick();
+    assert.equal(emitted.length, before, "nothing re-emitted");
+    assert.deepEqual(stepAsks(r.runId, 2).map((a) => a.state), ["timeout"], "the step still says it timed out");
+    assert.equal(o.allowed, false);
+    unhost();
+});
+
+test("the cell's limit the worker hands an ask is the one the offscreen document kills by", () => {
+    // offscreen.ts: a leased cell is killed at clampDetachedMs(entry.detachedMaxMs), any other at PY_TIMEOUT_MS, a bench
+    // run with noTimeout never.
+    for (const v of [undefined, 60_000, 30 * 60_000, 0, -5, 999 * 60_000, "x"]) assert.equal(cellLimitMs(true, v, false), clampDetachedMs(v), String(v));
+    assert.equal(cellLimitMs(false, 60_000, false), PY_TIMEOUT_MS);
+    assert.equal(cellLimitMs(true, 60_000, true), undefined);
+    assert.equal(cellLimitMs(false, undefined, true), undefined);
+});
+
 // --- a policy change and a pending ask (rejudgePending, sw-consent.ts) ---
 
 test("a policy added while an ask waits answers it only when its facts carry resolved effects; without them the person decides", async () => {
@@ -279,7 +462,7 @@ test("the sidebar hosts' payload carries the denial's note and the ask, and noth
 
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey } = require("./helpers");
 const SITE = { id: 7, windowId: 1, active: true, url: "https://site.example/", title: "Site" };
 const T = { timeout: 30000 };
 
@@ -557,7 +740,9 @@ test("upgrade: an ask a kept session stored with its raw facts (the code before 
     const old = { kind: "agent-step", id: hash, ts: 2, save: false, session: { hash, turn: 1 }, step: 1, seq: 1, tool: "exec", pending: false, result: "ok",
         asks: [{ id: "a0123456789abcdef01234567", kind: "sh", state: "allowed", raisedAt: 1, answeredAt: 2, note: `ran with ${VALUE}`, facts: SECRET_FACTS, outcome: { ran: "host-sandbox", protectedChanged: [{ root: "/w", name: VALUE, change: "created" }] } }] };
     const first = loadBackground({ config, indexedDB: idb, local: REG });
-    first.context.__mlKeepSessionForTest(hash);
+    // The page's session is kept under its site's key (pageSessionKey, docs/dev/state.md); the store is read by it.
+    const key = pageKey("https://site9.example", hash);
+    first.context.__mlKeepSessionForTest(key);
     void first.send({ type: "ML_DEBUG_EVENT", event: { kind: "agent", id: hash, ts: 1, save: false, session: { hash, turn: 0 }, task: "t", model: "m", maxSteps: 5, config: null } }, tab);
     void first.send({ type: "ML_DEBUG_EVENT", event: old }, tab);
     for (let i = 0; i < 50; i++) await tick();
@@ -566,7 +751,7 @@ test("upgrade: an ask a kept session stored with its raw facts (the code before 
     let port;
     for (let i = 0; i < 200; i++) {
         await tick();
-        if (i % 20 === 19) { port = backfill(bg, hash); for (let j = 0; j < 20; j++) await tick(); if (holds(port.messages, "a0123456789abcdef01234567")) break; }
+        if (i % 20 === 19) { port = backfill(bg, key); for (let j = 0; j < 20; j++) await tick(); if (holds(port.messages, "a0123456789abcdef01234567")) break; }
     }
     const steps = (port?.messages ?? []).flatMap((m) => m.message?.events ?? (m.message?.event ? [m.message.event] : [])).filter((e) => e?.asks);
     assert.ok(steps.length, "positive control: the stored step came back from the store");

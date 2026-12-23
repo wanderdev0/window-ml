@@ -122,6 +122,24 @@ requestId), and `background.js` `onConnect`'s `port.onDisconnect` aborts the str
 `closed` guard stops posting to the dead port). Non-streaming `ml.chat`/`ml.step` cancel the same
 way but via `ABORT_TASK` → the `inflight` `FETCH_LLM` controller (no port). Both kill the fetch.
 
+**How a stream ends.** A body read to its end is judged by `streamEnd` (`sw-llm.ts`) before its text is an answer.
+Each wire has an end marker: SSE a `finish_reason` or `data: [DONE]` (either one, since a proxy may drop the sentinel),
+Ollama's NDJSON `done: true`, protobuf the `End` frame. NDJSON and protobuf define their end, so a body that closes
+without it, after at least one byte, fails as `StreamEndedEarly`. SSE is held to its marker only for a `chatUrl` and model
+that have ended a stream with one before (`ml_stream_end_seen` in `chrome.storage.local`, at most 64 pairs with the
+first seen dropped, declared as `llm.streamEndSeen`): one OpenWebUI URL fronts many models and upstreams, and a marker
+from one says nothing about another. So a server that never sends either is never failed. The limit: the first answer
+an unseen pair closes early is accepted as before, and so is one from a pair dropped at the bound. `StreamEndedEarly` is a `StreamCut`: a run fails, stores and retries it exactly as
+a connection cut mid-answer. A cancel is never judged, a body with no bytes keeps its own handling, and the
+protobuf marker was not measured on a real server, being ours by definition.
+
+Measured on mlbox (2026-12-08; qwen3.5:2b; ollama b614c130, llama.cpp 99696f48c, open-webui 594c1297b), a marker was
+seen on all four routes: Ollama `/api/chat` and OpenWebUI's `/ollama/api/chat` end on `"done": true`; Ollama
+`/v1/chat/completions` sends a `finish_reason` chunk, a usage-only chunk (`choices: []`), then `[DONE]`; OpenWebUI's
+`/api/chat/completions` sends one `finish_reason` chunk carrying the usage, then `[DONE]`. Every end measured was
+`length` (an 8-token cap): a natural stop, a tool-call end and an error mid-stream were not, so the SSE rule stays
+"after a marker was seen" rather than "always".
+
 ## Tools (ml.step / toolIds) and cancellation
 
 `FETCH_LLM` payload gained `tools` (client-side defs → `body.tools`), `toolIds`
@@ -161,6 +179,62 @@ cancel — no waiting on a slow local generation. A TOOL call running when Stop 
 waited for either: the loop races each call against the signal (`orStopped`), ends the step
 saying so, and a read-only survey's interpreter is halted where it runs
 (docs/dev/readonly-exec.md, "Stopped by the run").
+
+## The cut call
+
+A worker-hosted run is snapshotted to `ml_bgrun_<runId>` as it goes (`persistRun`), so a worker evicted mid-run (MV3,
+~30 s idle) or a browser restart can resume it. A step can be cut anywhere: after the model's reply and before its first
+call, while a call runs, between two calls. The rule the resume keeps: **what the model is sent never holds a tool call
+without a result after it**, and the model is never told a call ran when it may not have.
+
+- **When the snapshot is written** (`checkpoint`, agent-host.ts): at the turn's start, at a step's thought, as each
+  call starts to run with `inFlight` (the call's tool name, never its arguments, and the step and seq its START was
+  emitted under), and after each result is in the history (`pushToolResult`). The mark is written in `runTool`, past the
+  gate: a call waiting at its approval card, refused there, or answered by the read-only try (which changes nothing)
+  cannot have taken effect, so a cut there leaves it out as never started. Not on a START, a DONE or a stream delta: the
+  result is not in the history yet at any of them. The in-flight write is the snapshot alone (the saved session's history does not change); the
+  others also write the saved session's history (`saveRunHistory`). Before, every emit that was not pending checkpointed
+  both, the DONE (which lacked the result) and each streamed-output chunk included. A step with text and one call now
+  writes three snapshots and two histories, against two and two plus two per streamed chunk.
+- **The step and seq a snapshot carries** are past every step and seq the turn has emitted so far (`reachedP`,
+  sw-run-host.ts). With the turn-start bases, a resurrected turn numbered its steps over the cut turn's, and the reducer,
+  which patches a row by seq, overwrote them.
+- **The call in flight** (`repairCut`, cut-call.ts): on a RESUME_RUN whose snapshot names a call (checked with
+  `isInFlightCall`: storage gives it back), and that call is the first unanswered one of the last reply with the same
+  tool, the resume APPENDS a result for it, `CUT_RESULT`: "no result: this call was in flight when the run stopped and may
+  or may not have taken effect: check before repeating it". The model keeps the call's arguments, so it can check. The
+  turn-start snapshot then stores the repaired history without the mark, so the result is written once.
+- **The calls that never started** stay in the history as written and are left out of what the model is sent by a
+  projection, `sendable` (cut-call.ts): a call with no result after it is dropped, and a reply left with no call keeps
+  its text (without its thinking) or is dropped when it has none. A pure function that builds new objects, so every
+  later turn, resume and fork sends the same thing. It runs in `prepareRequest` (sw-llm.ts), the one point every model
+  request passes (`fetchLLM`, `streamLLM`, `streamAgentTurn`; a page's `ml.step` too), and not in the agent loop: the
+  worker's `callModel` edits the history in place (the secret scrub, the archive and moved notes), and a copy taken
+  before it would lose those edits. A chat's tool calls stay inside one turn, so a chat is never cut between them.
+- **What a person sees**: the cut call's row is re-emitted under its own step and seq with `result: CUT_RESULT` and
+  `resumeResult: true`, and the calls that never started are named on it (`neverStarted`). With no call in flight, a
+  resurrected run names them on a row of its own (no seq). Both exports carry both fields.
+- **Not covered**: a saved session resumed from its stored history after its snapshot is gone has no mark, so no result
+  is written; its unanswered calls are only left out. The images a call returns (`pushToolImages`) are snapshotted at the
+  next thought.
+
+## A browser restart
+
+The rule and what the model reads: TABLESS_RUN.md, "A run live when the browser restarted".
+
+- **The mark** (`browserSession`, browser-session.ts): `ml_sessions_browser_seen` in `chrome.storage.session`, read
+  and set once per worker, one promise for every caller: `{ fresh, unread }`. A failed read is `fresh`; a failed set
+  is not retried. Privacy mode's `privacyModeSession` is a separate mark on purpose (state.md).
+- **Hydrate** (`hydratePersistedRuns`, sw-runs.ts): when `fresh`, a snapshot becomes `{ ...snap, tabId: NO_TAB,
+  restarted: true }`, written back with its original `ts`, and is neither tracked against a tab nor added to
+  `hydratedRuns`.
+- **The resume** (`resumeDetached`, sw-sessions.ts): a held run with `restarted`, no controller and no inbox continues
+  from its snapshot, which keeps `inFlight` for the cut-call repair; `restarted` is cleared once resumed. With no
+  stored history, `session-commands.ts` takes the snapshot's payload through the `restartHeld` dep, and an empty
+  `messages` starts the turn from `[{ role: "user", content: p.task }]`. The note is `resumedNoTabNote` with
+  `restarted` (no-tab.ts); its URL goes through `urlCovered` like today's form.
+- **An unlisted one** (`dropUnlistedRestart`, sw-sessions.ts): after the index is restored, a `restarted` run no saved
+  row lists is deleted (`deleteRun`) with `run-state/drop`, reason `restarted`.
 
 ## Rate-limit backoff
 
@@ -210,6 +284,15 @@ Learned against real servers.
 - Cross-origin `<img>` without CORS **taints the canvas**, so pixel readback
   fails even for already-rendered images — hence image fetching goes through the
   background worker, not a canvas.
+- `sampling` placement (`applySampling`; `samplingIssue` (contract-chat.ts) refuses an unknown key, a wrong type or a
+  value out of range, on the page in `ml.chat`/`createChat`/`ml.step`/`ml.agent`, in `prepareRequest` and in the
+  START_RUN payload check, so a bad value is never sent as the server's default while reported as set): the ollama route puts all six in `options` (`temperature`, `top_k`, `top_p`, `min_p`, `seed`,
+  `repeat_penalty`). The openai route puts all six in `params`, the channel `num_ctx` and `think` use: OpenWebUI's
+  `apply_params_to_form_data` moves `params` into `options` for a model it serves from Ollama (where a top-level
+  `temperature`, `top_p` or `seed` is dropped by `convert_payload_openai_to_ollama`), and copies each to the top level
+  for any other connection. Checked on the box (2026-12-01, gemma4:31b): temperature 0 and seed 42 in `params` gave
+  the same reply twice; the same two top-level gave two different replies. It travels `ml.chat`/`createChat`/`ml.step`/`ml.agent` -> the payload's
+  `sampling` (absent when none, so a request without it is byte-identical to before) -> `prepareRequest`.
 - `think` placement: Like `num_ctx`, OpenWebUI's OpenAI route reads `think` from the request-body **`params`**
   object, not top-level — a top-level `think:false` is silently dropped (reasoning keeps coming). `applyThink`
   places it per format: `params.think` (openai) vs a top-level `think` (ollama native).

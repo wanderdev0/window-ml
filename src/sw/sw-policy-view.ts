@@ -32,7 +32,7 @@ export interface PolicyRow {
     wins: boolean;
     /** The ids of the rows this one beats on a call both match: stricter effects only. Never the default. */
     overrides: string[];
-    /** The ids of the rows that beat this one on a call both match. */
+    /** The ids of the rows that beat this one on a call both match: for the default, every stored row of its consumer. */
     overriddenBy: string[];
     /** Absent on the default row, which cannot be removed. */
     removal?: PolicyRemoval;
@@ -83,28 +83,35 @@ export interface PolicyInput extends PolicyEntry { consumer: string }
  * The session's effective rows: the default row of every consumer that has a policy, the global rows, then the session's, each
  * placed against the others of its consumer. The layers never change a verdict (`judgeCall` takes the strictest across them),
  * so "overrides" follows strictness, or the order a consumer registered (`registerPrecedence`); a layer only decides which of two
- * rows of the same effect is named.
+ * rows of the same effect is named. The default is outside that order: it answers only a call no stored policy matches, so every
+ * stored row beats it, an allow included, whatever its own effect.
  * @param globals the person's global policies, in the store's order
  * @param session the session's own policies, in the store's order
  * @param builtin the default policy's words
+ * @param defaultRow a consumer's own default row: its effect, and its words where they are not the built-in's. `allow` with the built-in words when absent, the free tier's verdict on a call it frees
  * @returns the rows, default first
  */
-export function effectiveRows(globals: readonly PolicyInput[], session: readonly PolicyInput[], builtin: { label: string; source: string }): PolicyRow[] {
+export function effectiveRows(globals: readonly PolicyInput[], session: readonly PolicyInput[], builtin: { label: string; source: string },
+    defaultRow: (consumer: string) => { effect: PolicyEffect; label?: string; source?: string } = () => ({ effect: "allow" })): PolicyRow[] {
     const placed: { consumer: string; layer: PolicyLayer; entry: PolicyEntry }[] = [];
     const consumers = [...new Set([...globals, ...session].map((p) => p.consumer))];
-    for (const consumer of consumers) placed.push({ consumer, layer: "default", entry: { id: DEFAULT_ROW_ID, label: builtin.label, source: builtin.source, effect: "allow" } });
+    for (const consumer of consumers) {
+        const d = defaultRow(consumer);
+        placed.push({ consumer, layer: "default", entry: { id: DEFAULT_ROW_ID, label: d.label ?? builtin.label, source: d.source ?? builtin.source, effect: d.effect } });
+    }
     for (const p of globals) placed.push({ consumer: p.consumer, layer: "global", entry: entryOf(p) });
     for (const p of session) placed.push({ consumer: p.consumer, layer: "session", entry: entryOf(p) });
     // Each consumer's order, checked pair by pair: an unusable pair is read by strictness, and any such pair makes every removal widen.
     const checked = new Map(consumers.map((c) => [c, checkedOrder(c, placed.filter((o) => o.consumer === c).map((o) => o.entry))]));
     const doubtful = [...checked.values()].some((o) => !o.sound);
     return placed.map((r) => {
-        const beats = checked.get(r.consumer)!.beats;
+        const order = checked.get(r.consumer)!.beats;
+        const beats: Precedence = (a, b) => a.id !== DEFAULT_ROW_ID && (b.id === DEFAULT_ROW_ID || order(a, b));
         const mates = placed.filter((o) => o.consumer === r.consumer && o !== r);
         const overrides = r.layer === "default" ? [] : mates.filter((o) => o.layer !== "default" && beats(r.entry, o.entry)).map((o) => o.entry.id);
         const overriddenBy = mates.filter((o) => beats(o.entry, r.entry)).map((o) => o.entry.id);
         const row: PolicyRow = { consumer: r.consumer, layer: r.layer, entry: r.entry, wins: !mates.some((o) => beats(o.entry, r.entry)), overrides, overriddenBy };
-        if (r.layer !== "default") row.removal = removal(r, mates, beats, doubtful);
+        if (r.layer !== "default") row.removal = removal(r, mates, beats, order, doubtful);
         return row;
     });
 }
@@ -144,14 +151,18 @@ function entryOf(p: PolicyInput): PolicyEntry {
 
 /** What removing `r` does, given the other rows of its consumer. A classifier can only make a removal WIDEN: one that answers "narrows"
  *  for an entry that is not an allow and whose removal leaves any other row (the built-in default included) to decide is overruled,
- *  and a classifier that throws, or any order in the view that could not be trusted (`doubtful`), makes it widen. */
-function removal(r: { consumer: string; layer: PolicyLayer; entry: PolicyEntry }, mates: { layer: PolicyLayer; entry: PolicyEntry }[], beats: Precedence, doubtful: boolean): PolicyRemoval {
+ *  and a classifier that throws, or any order in the view that could not be trusted (`doubtful`), makes it widen. The default is
+ *  named in `exposes` beside a remaining allow, which may not match every call this row decided: only a row `order` puts above the
+ *  default's own effect hides it, or an ask beside an asking default, where every such call asks either way. */
+function removal(r: { consumer: string; layer: PolicyLayer; entry: PolicyEntry }, mates: { layer: PolicyLayer; entry: PolicyEntry }[], beats: Precedence, order: Precedence, doubtful: boolean): PolicyRemoval {
     let said: "narrows" | "widens";
     try { said = (classifiers.get(r.consumer) ?? byEffect)(r.entry); } catch { said = "widens"; }
     const reach = r.layer === "global" ? "all" : "session";
     // The rows left to decide what this one decided: the ones it beats that nothing else remaining beats.
+    const hides = (x: PolicyEntry, o: { layer: PolicyLayer; entry: PolicyEntry }): boolean =>
+        o.layer === "default" ? order(x, o.entry) || (x.effect === "ask" && o.entry.effect === "ask") : beats(x, o.entry);
     const exposes = mates
-        .filter((o) => beats(r.entry, o.entry) && !mates.some((x) => x !== o && beats(x.entry, o.entry)))
+        .filter((o) => beats(r.entry, o.entry) && !mates.some((x) => x !== o && hides(x.entry, o)))
         .map((o) => ({ id: o.entry.id, label: o.entry.label, effect: o.entry.effect }));
     const opens = r.entry.effect !== "allow" && exposes.length > 0;
     if (said === "narrows" && !opens && !doubtful) return { class: "narrows", exposes: [], reach };

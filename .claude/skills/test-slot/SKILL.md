@@ -25,6 +25,7 @@ node scripts/test-slot.mjs submit [--kind unit|e2e|batch] [--workers N] [--max-t
 node scripts/test-slot.mjs wait <ticket>                            # block until it ends; prints the log's tail, exits with its code
 node scripts/test-slot.mjs status                                   # what runs, what waits, the last finished jobs
 node scripts/test-slot.mjs cancel <ticket>                          # take a queued job out, or stop a running one
+node scripts/test-slot.mjs raise-floor                              # owner only, from a clone at main: write this copy's SCRIPT_VERSION as the queue's floor
 node scripts/test-slot.mjs run [--kind unit|e2e|batch] [--workers N] [--max-time MIN] -- <command…>      # wait in the FOREGROUND, then run the command here
 ```
 
@@ -60,7 +61,10 @@ slot ahead of tests). The rule of 2026-11-09:
   submit (or `run`) exits 2 with the figures when N exceeds the machine's worker cap (cores less two: 2 on a 4-core box),
   or when nothing runs and N workers' memory exceeds the room above the reserve; ask for fewer. Waiting would never end
   on a small box, and granting fewer breaks all-or-nothing. Submitted while something runs, it queues and waits for both.
-- The same command submitted with a different N is a different job (the dedupe key carries N).
+- The same command submitted with a different N is a different job (the dedupe key carries N). It also carries the
+  recorded environment subset (the variables a detached job is given, sorted, secrets excluded), so a submit that
+  differs in one of them (say `E2E_MODEL`) is a different job too. A variable the job is never given does not separate
+  two submits.
 - Every queued test job is judged before any batch job, whatever the submit order; at most ONE batch job runs at a time.
 - It counts toward the 3-run and 13-worker caps like any run.
 - Chunk it to about five minutes or less (guidance, not enforced). A run past 15 minutes is marked `overran: true` in
@@ -74,14 +78,36 @@ Every job, of every kind, is stopped once it has run past its cap (rule of 2026-
 50 minutes (test.mjs's own 45-minute watchdog plus five, so a stuck suite fails there first, with its diagnostic) and 5×
 the p90 duration of that kind's footprints. `--max-time <minutes>` on `submit` or `run` (1 to 1440), or
 `TEST_SLOT_MAX_TIME=<minutes>` for `npm test` and Playwright, replaces it; two sessions sharing one queued job get the
-longer ask. Past the cap, the job's process group gets SIGTERM (an attached runner gets it itself and stops its children),
-then SIGKILL 30 s later for anything still alive. The record ends `timedout` (`wait` exits 124), the log says why, and
-no footprint is written. The check runs on every read of the queue, like reclaiming a dead holder. A running job granted
-before the cap existed gets the default on the next read. `status` shows each running job's cap and marks it SLOW once
-it has run 3× its kind's usual. Why: on 2026-11-11 a detached loop of direct `node --test` runs with
-`--test-timeout=0` spun in a file's `before()` for 19.6 hours. It held three workers and a 5.4 GB plan, so every queued
-suite waited and every bench sweep found no room. A multi-run repro either declares `--max-time` or goes in as one job
-per run.
+longer ask. Every job owns a RECORDED process group: a detached job's `__job` leads its own group, and an attached job
+runs its command under a detached supervisor that leads the group (`pgid` = supervisor pid) with stdio and the exit
+status forwarded to the waiting runner. Past the cap, the recorded group gets SIGTERM once, then SIGKILL 30 s later for
+anything still alive; the slot is freed once the group is gone (or the final SIGKILL has been sent). The record ends
+`timedout` (`wait` exits 124), the log says why, and no footprint is written. The check runs on every read of the queue,
+like reclaiming a dead holder. A running job granted before the cap existed gets the default on the next read. `status`
+shows each running job's cap and marks it SLOW once it has run 3× its kind's usual. Why: on 2026-11-11 a detached loop of
+direct `node --test` runs with `--test-timeout=0` spun in a file's `before()` for 19.6 hours. It held three workers and a
+5.4 GB plan, so every queued suite waited and every bench sweep found no room. A multi-run repro either declares
+`--max-time` or goes in as one job per run.
+
+Attached runners keep their terminal: while queued, a terminal signal ends the waiting process and its ticket is
+abandoned on the next read; once granted, the waiting parent forwards SIGINT/SIGTERM/SIGHUP to the supervisor's group,
+and the supervisor ends the group if the waiting parent dies (SIGKILL included), detected when the IPC channel to the
+parent closes. A command that exits leaves no child alive in
+its group: the leader of the group stops surviving members before the ticket ends. Only the RECORDED `pgid` is ever
+signalled, never a pattern and never pid 0, 1 or the caller's own group; a reused pid (leader alive at a different start
+identity) is skipped, while a dead leader whose group still has members stops those original members. An ended record is
+never signalled again: the first read that finds its group empty records `groupGoneAt`, and `finish` sets it once the
+group is stopped. Old records with no `pgid` are read as `pgid = pid` for a detached job while live (the base code
+spawned `__job` detached), under the same guards as any `pgid`; an old attached record with no `pgid` is signalled by
+its recorded leader pid alone.
+
+## The script-version floor
+
+`scripts/test-slot.mjs` carries `SCRIPT_VERSION` at its top; the queue folder stores a floor in `script-version`, a plain non-negative integer in its own file (never a field of `queue.json`, which an old copy rewrites without reading it). A copy whose `SCRIPT_VERSION` is below the floor refuses to queue: `submit` and `run` exit 2, `acquire` throws `TEST_SLOT_REFUSED`, and the line names this copy's version, the floor, and the update command — `git fetch origin && git merge origin/main` (merge main into that clone, do not re-clone) — then says to retry. `submit` never writes the floor file.
+
+The floor is raised only by an explicit `node scripts/test-slot.mjs raise-floor`, run by the owner of the script from a clone at main after the version bump has merged. A branch copy must not raise it before merging: it would refuse every lane with no way to comply, and an abandoned branch would leave it raised. `raise-floor` refuses, writing nothing, when the working tree's copy differs from origin/main's (`git diff --quiet origin/main -- scripts/test-slot.mjs` exits 1) or when that check cannot run (says why); otherwise it takes the queue's lock, writes its `SCRIPT_VERSION` when above the stored floor by tmp+rename, never lowers, and prints old and new floor (`test-slot: script-version floor 0 -> 1`; at or below the floor it writes nothing and says `stays N`).
+
+A missing floor file means floor 0, silently; an unreadable or malformed one warns once per folder per process and is read as 0, so it never blocks a run. Only a well-formed integer above this copy's version refuses. `wait`, `cancel` and `status` never check the floor, so a stale copy can always cancel its ticket. Every job submitted by a versioned copy carries `sv`; a live ticket without an integer `sv` (written by a copy that predates the check) is named once in a warning and every such row is tagged `unversioned copy` in `status`, but nothing is refused, cancelled or signalled.
 
 ## Opt-outs
 
@@ -94,9 +120,22 @@ per run.
 ## State and sizing
 
 State lives in `~/.cache/window-ml/test-queue/` (`TEST_SLOT_DIR` overrides): `queue.json`, `<ticket>.log` per job,
-`footprints.jsonl` (each line has `runs`, the most runs that shared the machine with it, and `shape`, the command with the clone's path made
+`script-version` (the floor), `footprints.jsonl` (each line has `runs`, the most runs that shared the machine with it, and `shape`, the command with the clone's path made
 relative, so `scripts/test.mjs core` is one shape in every clone, and past 200 characters whole arguments ending `…+<n> #<hash>`;
 `class`, read from the whole command at submit; `perWorker` is still written, for comparison).
+
+A finished record and its log are pruned by when they ENDED, never by submit order: the newest `KEEP_DONE` (20) by
+`endedAt`, and nothing that ended within the last hour, whatever the count. Before 2026-12-07 the prune took the oldest
+in submission order, so a long suite submitted before twenty short batch jobs was deleted in the pass that marked it
+done, and nine `wait`s found "no ticket". A `wait` on a record that IS pruned reads the ticket's footprint and names its
+ending in the error instead — the end time and duration, and the exit code when the footprint has one (`exit` was added
+to the line on 2026-12-07; a footprint from before says it records none). The log is not deleted: the prune moves it to
+`pruned/<ticket>.log` and appends one line to `pruned.jsonl` (ticket, `endedAt`, `prunedBy`, `why`), and a `wait` on a
+pruned ticket names that archived log when the record is in the index. The archive is bounded to the newest `ARCHIVE_KEEP`
+(200) logs and index lines, so it cannot become a second queue. Each queue read also names, once per folder, a finished
+ticket whose footprint says it ended within the hour and that is in neither the records nor the archive: a copy older
+than #2294 pruned it (its prune keeps 20 by submission order and knows no hour) and that clone must merge main. A record
+inside either bound keeps its log where it is.
 
 The price is measured (rule of 2026-11-18): a run costs `base + slope × workers`, from `priceFor`. The sample is the
 last 40 footprints of the same shape when there are 3 or more, else of the same CLASS (`classOf`: `suite` or
@@ -123,11 +162,36 @@ A DETACHED job runs in its own process, in the ticket's cwd, with a RECORDED sub
 `E2E_*`, `BENCH_*`, `PW_*` and a few more) and nothing named like a secret (`KEY`, `TOKEN`, `SECRET`, `PASS`, `CRED`,
 `AUTH`). A job that needs `E2E_KEY` uses `USE_ENV=1` instead, which reads `.env` in the job's cwd.
 
+## Mutants and experiments: never against the shared queue
+
+`scripts/test-slot.mjs` reaps and starts the shared queue on every read, so a mutant or an experimental copy of it never
+runs against that queue: on 2026-12-02 a review's mutants did, and two other sessions' tickets were lost. Submit through
+an UNMUTATED copy (`node <an unmutated clone>/scripts/test-slot.mjs submit -- …`), so the slot is still reserved in the
+real queue, and give the mutant a private queue for anything that reads the default directory: the setting exists, and
+it moves the queue, its logs and its footprints, `TEST_SLOT_DIR=<your own empty dir>` (a job does not inherit it, so put
+it on the command: `sh -c 'TEST_SLOT_DIR=… node --test tests/test-slot.test.mjs'`). Mutate the copy the test IMPORTS
+(tests import `scripts/test-slot.mjs` by path); leave the submitting copy untouched.
+
 ## The limit
 
-It covers only the runners above, in clones that have pulled it. A direct `node --import tsx --test <file>` does not
-queue, and a runner in a clone whose copy predates 2026-11-22 does worse than ignore the queue: it reaps this machine's
-queue under its own locale, reads live jobs as a reused pid and frees their slots (2026-11-29 14:07:28Z: two running
-suites `lost`, three waiting tickets `abandoned`, a run granted while both suites still ran). Before either, check
-`pgrep -f 'node --import tsx --test'` and wait if another run is going. A current copy names such a writer once per
-queue folder, and `grep -c sameStart scripts/test-slot.mjs` is 0 on a clone that must pull.
+The process group stops everything that stays in the job's group. A descendant that starts its own process group or
+session (setsid, a detached child — Playwright launches its Chromium detached) is outside the recorded group and is not
+reached, yet a cancel still ends Playwright's browsers because Playwright closes them on SIGTERM, measured gone at
+1.5 s and 4.5 s after the cancel. It covers only the runners above, in clones that have pulled it. A direct `node --import tsx --test <file>` does not
+queue. A copy below the script-version floor refuses to submit (see that section); one that predates the check and
+the 2026-11-22 fix does worse than ignore the queue: it reaps this machine's queue under its own locale, reads live
+jobs as a reused pid and frees their slots (2026-11-29 14:07:28Z: two running suites `lost`, three waiting tickets
+`abandoned`, a run granted while both suites still ran). Before either, check `pgrep -f 'node --import tsx --test'`
+and wait if another run is going, and merge main in that clone; a current copy names such a writer once per queue
+folder (`grep -c sameStart scripts/test-slot.mjs` is 0 on a clone that must pull).
+
+The zone does not travel in a record's `started` or its key: both are the writer's INHERITED-zone `ps` read (what every
+copy before 2026-12-03 compares them as — `started` as text before #2207, `startedKey` after), and `startedUtcKey`
+rides beside them as the same instant under the pin. A copy that has `startedUtcKey` compares under the pin only, so
+it reads a record from any zone correctly; one that does not compares its own inherited-zone read with the record, so
+a record read from a different zone than its writer's reads live as dead: a running job is marked `lost` and restored
+by the next read whose zones match (a flap between sessions), but a queued attached ticket is marked `abandoned`, which
+nothing restores — its waiting runner throws "ticket … was abandoned before it ran". This copy's records are exposed to
+an unpulled copy in another zone the same way; while such a job is not running, its planned memory counts as free. A
+record a reap ends carries `reapedBy` (`pid`, `script`, `at`): the process and the copy whose read made the call, so
+the next silent abandon has an author.

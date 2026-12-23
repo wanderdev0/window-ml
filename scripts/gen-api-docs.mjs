@@ -45,8 +45,9 @@ export const SKIP_TYPES = new Set([
 // Public MlApi members the CONSOLE user has but the MODEL should NOT see in its doc — kept in the API, stripped
 // from agent_api_docs (they'd only spend tokens on things the agent never uses from exec): `step` (writing your
 // own tool loop is too complex to do on the fly), `ready` (a load-timing promise, user-only), `pythonExec`
-// (the model uses the `python_exec` TOOL, not this console method).
-export const AGENT_HIDDEN = new Set(["step", "ready", "pythonExec"]);
+// (the model uses the `python_exec` TOOL, not this console method), `offerTools` (a site's own script offers its tools
+// with it; no code a model writes has a use for it).
+export const AGENT_HIDDEN = new Set(["step", "ready", "pythonExec", "offerTools"]);
 
 // The framing the interface itself can't carry — what window.ml IS and where it
 // lives. Everything after this point is lifted from the source.
@@ -475,6 +476,13 @@ function memberLines(body) {
 }
 
 /**
+ * `ml.current`'s members kept OUT of the system prompt's signature, though `agent_api_docs` documents them: Shane's
+ * decision of 2026-12-07 that the limits tooling is ask-only and adds nothing to the system prompt (MEMORY_LIMITS.md,
+ * "The standing constraints"). `ml.current.limits` joins this list when it lands; only Shane lifts the rule.
+ */
+export const ASK_ONLY_CURRENT = ["mounts"];
+
+/**
  * `ml.current`'s top-level members as one line, lifted from `CurrentSnapshot` itself, so the system prompt's
  * self-introspection clause (`currentClause`, prompts.ts) can never describe a shape the code no longer has. Each type it
  * names is followed by its FIELD NAMES (`MessageMeta[] (id, ts, tokens, …)`), from that type's declaration: the real
@@ -501,7 +509,7 @@ export function currentSignature(resolve) {
         const f = fieldsOf(n);
         return f.length ? `${n}${arr ?? ""} (${f.join(", ")})` : all;
     });
-    return `{ ${memberLines(d.body).map(annotate).join("; ")} }`;
+    return `{ ${memberLines(d.body).filter((m) => !ASK_ONLY_CURRENT.includes(m.match(/^\w+/)?.[0])).map(annotate).join("; ")} }`;
 }
 
 /** Join the parts back into the single flat reference (the shape older callers/tests expect). */

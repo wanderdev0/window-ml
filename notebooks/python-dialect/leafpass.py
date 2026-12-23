@@ -68,13 +68,9 @@ LEAVES: dict[str, dict[str, Any]] = {
                     "why": "a new scalar, from a pass over the input, or the out array written in place"},
     "numpy.where": {"effects": "pure", "returns": "fresh", "cost": "size", "why": "a new array selected from the two inputs"},
     # --- numpy: ndarray methods ---
-    "ndarray.any": {"effects": "pure", "returns": "fresh", "cost": "size", "why": "a new bool"},
     "ndarray.astype": {"effects": "pure", "returns": "fresh; alias(0) when copy=False", "cost": "size",
                        "why": "a converted copy; copy=False returns self when the dtype already matches"},
     "ndarray.copy": {"effects": "pure", "returns": "fresh", "cost": "size", "why": "an unconditional copy"},
-    "ndarray.max": {"effects": "pure", "returns": "fresh", "cost": "size", "why": "a new scalar"},
-    "ndarray.mean": {"effects": "pure", "returns": "fresh", "cost": "size", "why": "a new scalar"},
-    "ndarray.sum": {"effects": "pure", "returns": "fresh", "cost": "size", "why": "a new scalar"},
     "ndarray.tolist": {"effects": "pure", "returns": "fresh", "cost": "size",
                        "why": "a new list; object-dtype items alias the receiver's contents, and writes to those items are refused unless they are owned"},
 

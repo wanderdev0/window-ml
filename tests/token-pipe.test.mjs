@@ -654,6 +654,23 @@ test("the links sentence ships on, once, and only in a toolset with agent_api_do
     assert.equal(count(composeSystemPrompt({ names: ["agent_api_docs"], system: "You are a pirate." })), 0, "a site's own prompt is left alone");
 });
 
+test("the message-links sentence ships on, once, in every default prompt and never in a site's own (LINKS.md, Slice 3)", async () => {
+    const { MSG_LINKS_CLAUSE, LINKS_CLAUSE } = await import("../src/agent/prompts.ts");
+    const { composeSystemPrompt } = await import("../src/agent/run-assembly.ts");
+    const { siteInstructions } = await import("../src/agent/site-instructions.ts");
+    // The coordinator's wording, whole: an edit to it is a model-read change and must fail here.
+    assert.equal(MSG_LINKS_CLAUSE, " To point back at an earlier answer of yours in this session, link it as `[label](msg:-N)`: `msg:-1` is your answer before this one.");
+    assert.doesNotMatch(MSG_LINKS_CLAUSE, / {2}/, "no run of two spaces");
+    const count = (p) => p.split(MSG_LINKS_CLAUSE).length - 1;
+    const withDocs = composeSystemPrompt({ names: ["agent_api_docs", "exec", "read_page"] });
+    assert.equal(count(withDocs), 1);
+    assert.ok(withDocs.indexOf(LINKS_CLAUSE) < withDocs.indexOf(MSG_LINKS_CLAUSE), "after the settings-link sentence");
+    assert.equal(count(composeSystemPrompt({ names: ["exec", "read_page"] })), 1, "it names no keys, so it needs no docs");
+    assert.equal(count(composeSystemPrompt({ names: ["agent_api_docs"], system: "You are a pirate." })), 0, "a site's own prompt is left alone");
+    // The start card shows only what the site wrote: our sentence is recognised as ours.
+    assert.equal(siteInstructions(withDocs, ["agent_api_docs", "exec", "read_page"]), "");
+});
+
 test("the tool-output-tokens section keeps every behaviour the bench measured it on (prompt budget step 3)", async () => {
     const { tooltokensClause } = await import("../src/agent/prompts.ts");
     const [withAnswer, without] = [tooltokensClause(true), tooltokensClause(false)];

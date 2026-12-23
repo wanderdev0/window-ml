@@ -16,6 +16,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { RangedReader } from "../src/session/ranged-reader.ts";
 import { AgentFiles } from "../src/session/agent-files.ts";
+import { snapshotOf } from "./hide-snapshot.mjs";
 
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 const T = { timeout: 5000 };
@@ -39,7 +40,7 @@ function setup(over = {}) {
         blob: async (key) => new Blob([data[key] ?? new Uint8Array()]),
         secretForms: async () => source.forms,
     };
-    const reader = new RangedReader({ source, now: () => 123, onLost: () => {}, agent });
+    const reader = new RangedReader({ source, now: () => 123, onLost: () => {}, agent, hiddenAt: snapshotOf(() => false) });
     const ch = reader.openChannel("files");
     ch.setSession("s1");
     return { agent, reader, ch, source, forms };
@@ -204,7 +205,7 @@ test("RED TEAM (name mask): the tie order under one shown name is not the stored
             { op: "put", path: "zsecret", data: new Blob(["z"]) },
             { op: "put", path: "asecret", data: new Blob(["aa"]) },
             { op: "put", path: "secretm", data: new Blob(["mmm"]) },
-        ]);
+        ], { hidden: () => false });
         forms.push(f("zsecret", "S"), f("asecret", "S"), f("secretm", "S"));
         const page = await ch.opendir("agent", { limit: 10 });
         // Positive control: all three are listed, under one shown name, with the same birth time.

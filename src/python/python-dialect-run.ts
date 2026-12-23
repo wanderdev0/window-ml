@@ -149,12 +149,21 @@ def _ml_inside_run(_src, _g):
     # Decimal arithmetic sets the thread context's sticky flags (Inexact, Rounded) from C, a write the ownership check
     # never sees, so a later cell would read what an inside cell computed. The context's flags and traps are put back
     # as they were, whatever the run did; its other fields an inside cell cannot set (the context is never owned).
-    import decimal as _dc, os as _os
+    # The two are recorded in the slot first (CTX_HEAL) and cleared only once both are back, so a put-back cut short is
+    # finished by the next cell's wrapper before anything of that cell runs.
+    import decimal as _dc, os as _os, sys as _sys, types as _ty
     _ctx = _dc.getcontext()
     _flags, _traps = dict(_ctx.flags), dict(_ctx.traps)
+    _slot = _sys.modules.get("_ml_ctx_slot")
+    if type(_slot) is not _ty.ModuleType:
+        _slot = _sys.modules["_ml_ctx_slot"] = _ty.ModuleType("_ml_ctx_slot")
+    _slot.saved = (_flags, _traps)
     # The os subset writes two things outside the namespace: the working directory and the environment. A refused
-    # cell's are put back, so its approved rerun starts from what was there.
+    # cell's are put back, so its approved rerun starts from what was there. They are recorded in the slot before the
+    # run (CTX_HEAL) and cleared once the put-back is complete or the cell is kept, so a refusal cut short anywhere
+    # before that is put back by the next cell's wrapper.
     _cwd, _environ = _os.getcwd(), dict(_os.environ)
+    _slot.put_back = (_cwd, _environ)
     def _put_back():
         try:
             _os.chdir(_cwd)
@@ -163,6 +172,7 @@ def _ml_inside_run(_src, _g):
         for _k in [_k for _k in _os.environ if _k not in _environ]:
             del _os.environ[_k]
         _os.environ.update(_environ)
+        _slot.put_back = None
     try:
         try:
             _v = _rs.run_cell(_ml_trailing_return(_src), _ns, frozenset(${JSON.stringify(nodes)}))
@@ -171,6 +181,7 @@ def _ml_inside_run(_src, _g):
                 _ctx.flags[_s] = _on
             for _s, _on in _traps.items():
                 _ctx.traps[_s] = _on
+            _slot.saved = None
     except (_r.NotInDialect, SystemError) as _e:
         # SystemError: the undo log did not replay cleanly, so nothing about the run is trusted.
         _msg = str(_e) or type(_e).__name__
@@ -187,6 +198,10 @@ def _ml_inside_run(_src, _g):
         _ml_not_in_dialect = _msg
         _put_back()
         return None
+    except BaseException:
+        # An ordinary error, or an interrupt of the run itself: the cell keeps what it changed, as a finished one does.
+        _slot.put_back = None
+        raise
     # A finished run's new bindings, and its value, must be DATA: a function, class or generator it made carries a body
     # the gate never ran, and a builtin it captured (f = open) is a call the gate refused, either of which a later
     # full-path cell would run ungated. Anything not shown to be data puts the cell outside, so it asks. The one
@@ -199,12 +214,85 @@ def _ml_inside_run(_src, _g):
         _ml_not_in_dialect = _bad
         _put_back()
         return None
+    _slot.put_back = None
     for _k, _x in _ns.items():
         if _keep(_k) and (_k not in _g or _g[_k] is not _x):
             _g[_k] = _x
     for _k in [_k for _k in _g if _keep(_k) and _k not in _ns]:
         del _g[_k]
     return _v
+`;
+
+/**
+ * The first thing every cell's wrapper runs inside its try, on the full path and inside, before any of the cell's code:
+ * finish a put-back of the decimal context an inside
+ * run recorded in the slot (`sys.modules["_ml_ctx_slot"].saved`, its flags and traps) and did not clear. Written into each
+ * wrapper's source, never called through the slot, so nothing a cell leaves there runs. The slot is cleared only after
+ * both are put back. A slot of the wrong type or a record of the wrong shape (a full cell can write anything there) puts
+ * the stock context back (no flag set; InvalidOperation, DivisionByZero and Overflow trapped) and an empty slot in its
+ * place, as does a record whose put-back raises. Keys are matched to the signals by identity, never by == or hash. With no
+ * slot (the stock core, or a worker that never ran a cell inside) it does nothing. An interrupt during it
+ * is the cell's error (the cell never runs), and the slot, still holding the record, is finished by the next cell's.
+ * First it finishes the same way a refused inside cell's put-back of the working directory and the environment
+ * (`put_back`, `(cwd, environ)`), recorded before the run and cleared once complete or once the cell is kept: a
+ * record of exactly `(str, {str: str})` is put back, any other is dropped, and so is one whose put-back raises (what it
+ * put back stays); a directory that is gone is skipped and the environment still put back.
+ */
+export const CTX_HEAL = /* python */ `
+def _ml_ctx_heal():
+    import sys as _sys, types as _ty
+    _slot = _sys.modules.get("_ml_ctx_slot")
+    if _slot is None:
+        return
+    _pb = vars(_slot).get("put_back") if type(_slot) is _ty.ModuleType else None
+    if _pb is not None:
+        # Exactly (str, {str: str}), so nothing a full cell leaves there runs; any other record is dropped unread.
+        if (type(_pb) is tuple and len(_pb) == 2 and type(_pb[0]) is str and type(_pb[1]) is dict
+                and all(type(_k) is str and type(_v) is str for _k, _v in _pb[1].items())):
+            # A put-back that raises (a NUL, "A=B" or "" as a key: only a full cell writes one) is dropped with what
+            # it put back left in place, so it never wedges the cells after it; an interrupt leaves the record.
+            try:
+                import os as _os
+                try:
+                    _os.chdir(_pb[0])
+                except OSError:
+                    pass
+                for _k in [_k for _k in _os.environ if _k not in _pb[1]]:
+                    del _os.environ[_k]
+                _os.environ.update(_pb[1])
+            except Exception:
+                pass
+        _slot.put_back = None
+    _saved = vars(_slot).get("saved") if type(_slot) is _ty.ModuleType else False
+    if _saved is None:
+        return
+    import decimal as _dc
+    _ctx = _dc.getcontext()
+    _stock = (_dc.InvalidOperation, _dc.DivisionByZero, _dc.Overflow)
+    _sigs = list(_ctx.flags)
+    try:
+        # Keys by identity, never by == or hash: a full cell's key can compare equal to any signal.
+        _ok = (type(_saved) is tuple and len(_saved) == 2
+               and all(type(_d) is dict and len(_d) == len(_sigs) and {id(_k) for _k in _d} == {id(_s) for _s in _sigs}
+                       and all(type(_v) is bool for _v in _d.values()) for _d in _saved))
+    except Exception:
+        _ok = False
+    try:
+        if not _ok:
+            raise ValueError
+        for _s, _on in _saved[0].items():
+            _ctx.flags[_s] = _on
+        for _s, _on in _saved[1].items():
+            _ctx.traps[_s] = _on
+    except Exception:
+        for _s in _sigs:
+            _ctx.flags[_s] = False
+            _ctx.traps[_s] = _s in _stock
+    if type(_slot) is _ty.ModuleType:
+        _slot.saved = None
+    else:
+        _sys.modules["_ml_ctx_slot"] = _ty.ModuleType("_ml_ctx_slot")
+        _sys.modules["_ml_ctx_slot"].saved = None
 `;
 
 /** The lifted leaves that write the file or buffer one parameter names, as [module, kind, method, parameter]: refused
@@ -304,6 +392,10 @@ def _ml_dialect_setup(_files):
     _restricted.reset()
     # What the gate admitted, kept for a library's shape rule: it judges imports by exactly these tables.
     import sys, types
+    # The decimal context's put-back record, empty until an inside run fills it (CTX_HEAL).
+    if "_ml_ctx_slot" not in sys.modules:
+        sys.modules["_ml_ctx_slot"] = types.ModuleType("_ml_ctx_slot")
+        sys.modules["_ml_ctx_slot"].saved = None
     _done = restricted.load_manifests(_dir)
     sys.modules.setdefault("_ml_libraries", types.SimpleNamespace(pins={})).admitted = _done["modules"]
     return (_ml_stdlib(_restricted, restricted, json.loads(_files["manifest-stdlib.json"]))

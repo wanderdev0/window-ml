@@ -7,7 +7,7 @@
 // mock of the thing under test. The INTERLEAVED case is the one that matters: a model that resumes reasoning
 // after emitting tool-call fragments must produce four phases in order, because bucketing by kind would
 // collapse the re-entry and draw a block that never happened.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, watchRunEvents } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

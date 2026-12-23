@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { RangedReader } from "../src/session/ranged-reader.ts";
 import { AgentFiles } from "../src/session/agent-files.ts";
+import { snapshotOf } from "./hide-snapshot.mjs";
 import { deriveFakes, sessionFakeKey } from "../src/secret-fake.ts";
 
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
@@ -23,7 +24,7 @@ function setup(wrap = (a) => a, forms = FORMS) {
     const agent = new AgentFiles({ idb: new IDBFactory(), dbName: "t" });
     const records = [];
     const source = { attached: async () => [], blob: async () => { throw new Error("none"); }, secretForms: async () => forms };
-    const reader = new RangedReader({ source, now: () => 1, agent: wrap(agent), onSplice: (r) => records.push(r) });
+    const reader = new RangedReader({ source, now: () => 1, agent: wrap(agent), hiddenAt: snapshotOf(() => false), onSplice: (r) => records.push(r) });
     const ch = reader.openChannel("files");
     ch.setSession("s1");
     return { agent, records, ch };
@@ -129,7 +130,7 @@ test("P changed once between the read and the commit: re-spliced, and the second
     const { ch, records, agent } = setup(wrapStore(async (a, n) => {
         if (!armed || counts.commit - base !== 1) return;
         versions.push((await a.node("s1", "cfg.txt")).version);
-        await a.commit("s1", [{ op: "put", path: "cfg.txt", data: new Blob([`key=${VALUE}\nother=9\n`]) }]);
+        await a.commit("s1", [{ op: "put", path: "cfg.txt", data: new Blob([`key=${VALUE}\nother=9\n`]) }], { hidden: () => false });
         versions.push((await a.node("s1", "cfg.txt")).version);
     }, counts));
     await put(ch, P, `key=${VALUE}\nother=1\n`);
@@ -145,7 +146,7 @@ test("P changed once between the read and the commit: re-spliced, and the second
 test("P changed twice: the commit is EAGAIN, P holds the other writer's content, and the record says refused", T, async () => {
     let n = 0;
     const { ch, records, agent } = setup(wrapStore(async (a) => {
-        await a.commit("s1", [{ op: "put", path: "cfg.txt", data: new Blob([`key=${VALUE}\nwinner=${++n}\n`]) }]);
+        await a.commit("s1", [{ op: "put", path: "cfg.txt", data: new Blob([`key=${VALUE}\nwinner=${++n}\n`]) }], { hidden: () => false });
     }));
     await put(ch, P, `key=${VALUE}\nother=1\n`);
     n = 0;

@@ -137,10 +137,12 @@ value:
 type Domain =
   | { kind: "boolean" }
   | { kind: "enum"; words: readonly string[] }          // CONFIG_ENUMS' words
-  | { kind: "number"; min: number; max?: number; integer?: true }   // no max: unbounded above
+  | { kind: "number"; min: number; max?: number; below?: number; integer?: true; fraction?: true }   // no max or below: unbounded above
   | { kind: "model" }                                    // on the server's list and modelFilterAllows, as setModel
   | { kind: "hours" }                                    // electricityOffPeakHours' hour range, its parser by name
-  | { kind: "currency" };                                // an ISO 4217 code the runtime knows (Intl.supportedValuesOf)
+  | { kind: "currency" }                                 // an ISO 4217 code the runtime knows (Intl.supportedValuesOf)
+  | { kind: "timezone" }                                 // an IANA zone the runtime knows, or "" (this device's)
+  | { kind: "zone-code" };                               // 1 to 32 of [A-Za-z0-9_-], first not - or _, or ""
 ```
 
 `currency` was added when the declaration was built: `electricityCurrency` is free text in the panel, and threat item 1
@@ -148,6 +150,12 @@ already counted "a currency code" as a closed domain. None of the six admits an 
 `*Template`, `*Prompt` or `*Header` key cannot be declared ordinary without a new member of the union, which a reviewer
 sees; it is classified guarded or secret instead. A guarded, gate or secret key declares no domain here: its value is
 validated as today (`configTypeOk`, `CONFIG_ENUMS`).
+
+`timezone`, `zone-code` and `number`'s `below` and `fraction` were added with the dynamic electricity settings
+(`docs/spec/DYNAMIC_ELECTRICITY.md`, section 6): the contract's clock, the bidding zone's label and a VAT fraction under 1.
+`fraction` marks a percent stored as a fraction, so what the key takes reads "a fraction from 0 to under 1 (0.37 for
+37 %)": the Settings field shows the percent, and a bare range invites 37.
+Neither new kind admits an arbitrary string: a zone code is a short token, and a time zone one the runtime lists.
 
 **What the model may change is derived, not declared a second time.** `modelWritable(key, places)` is true when the
 key is classified, is neither secret nor gate, and has a place in `places`, the table beside `DEFAULT_CONFIG` naming
@@ -211,6 +219,7 @@ and the direction of a change is not always decidable for a list or a path key.
 | `apiFormat` | both | changes how every request to the server is written. Guarded to protect the person from a broken connection, not from the model: a wrong value cuts every run off from its model, and the run that made the change cannot change it back |
 | `serverToolsOff`, `commanderServerTools` | a tool turned on | which server-side tools a run is given |
 | `agentSeesFocus`, `selfIntrospection` | on | what the model is told about the person and its own run |
+| `functionSurface` | both | which builtin tools a run the extension builds is offered (`FUNCTION_SURFACE.md`) |
 | `debugMode` | both | decides whether a page's `ml.agent` runs in the worker's loop or the page's (`MlPublicConfig`'s JSDoc) |
 | `siteRequests`, `listPageSessions` | on | what pages may ask for, and what wakes on a page |
 | `persistUiRuns`, `sessionArchive`, `sessionRetentionDays`, `sessionStoreBudgetMB`, `valueStoreBudgetMB`, `exportToolDefs` | off; a shorter retention; a smaller budget | the person's record of what the model did; a model must not be able to shorten its own audit trail without a card |
@@ -397,6 +406,8 @@ An ordinary key is measured over its declared domain (`SettingDomain`, `src/sett
 | `number`, any other | `min`, `max` where declared, the default, and 4 drawn at random | the current value and 4 drawn at random | sampled |
 | `hours` | every valid `a-b` pair (552) | the current value and 4 drawn at random | sampled |
 | `currency` | every code `Intl.supportedValuesOf("currency")` lists | the current value and 4 drawn at random | sampled |
+| `timezone` | "", "UTC" and 4 zones drawn at random from those `Intl.supportedValuesOf("timeZone")` lists; a string the rule names is matched against the whole list | the current value and 4 drawn at random | sampled |
+| `zone-code` | "" and 4 codes drawn at random | the current value and 4 drawn at random | sampled |
 | `model` | every id the server lists that the model filter allows | the current value and 4 drawn from that list | sampled; with no list, **could not be measured** |
 
 A guarded key has no domain (its values are checked by type in `checkSettingChange`); it is measured from samples by
@@ -582,8 +593,8 @@ still says so, it has no `value` field, and `held` tells the model the value is 
 `ml.settings`, which asks. A hidden key is `{ mode: "hidden", class }`. Today the held keys are the guarded
 `shellEnabled`, `shellRoots`, `shellPath`, `shellSandbox`, `execDefaultWorld`, `agentStartPage`, `agentSeesFocus`,
 `siteRequests`, `listPageSessions`, `persistUiRuns`, `sessionArchive`, `sessionRetentionDays`, `sessionStoreBudgetMB`,
-`valueStoreBudgetMB`, `exportToolDefs`, `taskNotifyOnly`, `taskTurnChainMax`, `filesQuotaMB` and the gates `shellRevealsAllow` and
-`scrubPersonInput`, twenty in all. The
+`valueStoreBudgetMB`, `exportToolDefs`, `taskNotifyOnly`, `taskTurnChainMax`, `filesQuotaMB`, `functionSurface` and the gates
+`shellRevealsAllow` and `scrubPersonInput`, twenty-one in all. The
 guarded and gate keys read free are `apiFormat`, `serverToolsOff`, `commanderServerTools`, `selfIntrospection`,
 `pierceClosedShadow`, `cdp`, `debugMode` and the three `autoApprove*` keys.
 

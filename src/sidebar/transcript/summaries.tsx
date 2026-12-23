@@ -8,6 +8,9 @@ import type { AgentStep } from "../store";
 import { stepKey } from "../ui-kit";
 import { truncate } from "../format";
 import { IconWarn } from "../icons";
+import { VisibleText } from "../visible-text";
+import { localHostOf } from "../../local-address";
+import { fetchKey } from "../../fetch-canon";
 import { NOTES_SCHEMA, notesMessages, parseNotes, type LineNote } from "../code/annotate";
 
 // Utility-model auto-summaries (card title, code/action approval summaries) are gated on BOTH the host being able
@@ -148,7 +151,7 @@ export const CODE_INTENT: Record<string, { verb: string; kind: string }> = {
 };
 /** WHAT A PENDING CALL WILL DO, deterministically: the verb, what it acts on, and the facts that change what
  *  approving it MEANS — reaching into a cross-origin frame, leaving this machine, or going out as the user. */
-export interface Intent { verb: string; kind?: string; target?: string; selector?: string; input?: string; note?: string; submit?: boolean; crossOrigin?: string; offMachine?: string; asYou?: string; link?: boolean; }
+export interface Intent { verb: string; kind?: string; target?: string; selector?: string; input?: string; note?: string; submit?: boolean; crossOrigin?: string; offMachine?: string; asYou?: string; link?: boolean; local?: string; }
 /** WHAT THIS CALL WILL DO, for the approval card — deterministic, from the tool's own `action` render
  *  rather than from a model's description of itself. Null when the tool supplies none, which is when the
  *  utility model is asked to paraphrase instead. */
@@ -168,7 +171,7 @@ export interface Intent { verb: string; kind?: string; target?: string; selector
 function ActionLink({ url }: { url: string }) {
     return (
         <a class="action-link" href={url} target="_blank" rel="noopener noreferrer"
-            onClick={(e) => { e.preventDefault(); services().openLink(url); }}>{url}</a>
+            onClick={(e) => { e.preventDefault(); services().openLink(url); }}><VisibleText text={url} line /></a>
     );
 }
 
@@ -188,22 +191,48 @@ export function IntentSentence({ intent }: { intent: Intent }) {
     return (
         <div class="action-sentence">
             {intent.link
-                ? <>Agent wants to <span class="action-verb">{intent.verb.toLowerCase()}</span> <ActionLink url={intent.target || ""} /></>
-                : <>Agent wants to <span class="action-verb">{intent.verb.toLowerCase()}</span>
-                    {isType ? <> “<b class="action-target">{truncate(intent.input || "", 100)}</b>” into</> : null}
-                    {" the "}{intent.kind || "element"}
-                    {intent.target ? <> <b class="action-target">“{intent.target}”</b></> : null}
+                ? <>Agent wants to <span class="action-verb"><VisibleText text={intent.verb.toLowerCase()} line /></span> <ActionLink url={intent.target || ""} /></>
+                : <>Agent wants to <span class="action-verb"><VisibleText text={intent.verb.toLowerCase()} line /></span>
+                    {isType ? <> “<b class="action-target"><VisibleText text={truncate(intent.input || "", 100)} line /></b>” into</> : null}
+                    {" the "}<VisibleText text={intent.kind || "element"} line />
+                    {intent.target ? <> <b class="action-target">“<VisibleText text={intent.target} line />”</b></> : null}
                     {isType && intent.submit ? <> and <span class="action-submit">submit</span> it</> : null}</>}
-            {intent.note ? <span class="action-note"> · {intent.note}</span> : null}.
+            {intent.note ? <span class="action-note"> · <VisibleText text={intent.note} line /></span> : null}.
             {/* FETCHING AS THE USER changes what a yes means: it spends their identity on that site, so the agent
                 reads whatever they can read while signed in there. It used to ride the trailing note, which is
                 DIMMED — the faintest thing on the card carrying the most consequential fact on it. It is its own
                 line now, like the other two facts that change the meaning of approving. */}
             {intent.asYou
-                ? <div class="action-xorigin"><IconWarn /><span><b>This runs as you</b> — it sends your cookies for <b class="xorigin-host">{intent.asYou}</b>, so it reads whatever you can read there while signed in.</span></div>
+                ? <div class="action-xorigin"><IconWarn /><span><b>This runs as you</b> — it sends your cookies for <b class="xorigin-host"><VisibleText text={intent.asYou} line /></b>, so it reads whatever you can read there while signed in.</span></div>
                 : null}
+            {intent.local ? <LocalAddressLine host={intent.local} /> : null}
         </div>
     );
+}
+
+/**
+ * The card's line for a fetch whose URL names this machine or a local network: such a target is fetched like any other
+ * approved URL, under the extension's host permissions, so it reaches what the page itself cannot. Drawn on the
+ * approval and on the step's In render.
+ * @group approval
+ * @gallery {"host": "127.0.0.1:8080"}
+ */
+export function LocalAddressLine({ host }: { host: string }) {
+    return <div class="action-xorigin"><IconWarn /><span><b>This reaches your machine or local network</b>: <b class="xorigin-host"><VisibleText text={host} line /></b> is not a public address.</span></div>;
+}
+
+/**
+ * The host a `fetch_url` step's card names as not public, from the URLs alone: the render's target and the call's
+ * `url`, either of them, so a render a page built cannot leave the line off by naming another URL or omitting a field.
+ * @param st the step
+ * @returns the host, or undefined for a public target or another tool
+ */
+function localTargetOf(st: AgentStep): string | undefined {
+    if (st.tool !== "fetch_url") return undefined;
+    const ri = st.renderIn;
+    const urls = [typeof st.arguments?.url === "string" ? st.arguments.url : "", ri && ri.type === "action" && typeof ri.target === "string" ? ri.target : ""];
+    for (const u of urls) { const h = u ? localHostOf(u) : null; if (h) return h; }
+    return undefined;
 }
 
 export function intentFor(st: AgentStep): Intent | null {
@@ -217,7 +246,10 @@ export function intentFor(st: AgentStep): Intent | null {
     const ri = st.renderIn;
     // `link` renders the target as a significant URL (warm-yellow + dotted, like navigate/submit) rather than
     // "the element …" — a fetch's URL is leaving-the-page-worthy, so style it the same as navigate's.
-    if (ri && ri.type === "action") return { verb: ri.verb, kind: ri.kind, target: ri.target, selector: ri.selector, input: ri.input, note: ri.note, submit, crossOrigin: ri.crossOrigin, offMachine: ri.offMachine, asYou: ri.asYou, link: st.tool === "navigate" || st.tool === "fetch_url" };
+    if (ri && ri.type === "action") return { verb: ri.verb, kind: ri.kind, target: ri.target, selector: ri.selector, input: ri.input, note: ri.note, submit, crossOrigin: ri.crossOrigin, offMachine: ri.offMachine, asYou: ri.asYou, link: st.tool === "navigate" || st.tool === "fetch_url", local: localTargetOf(st) };
+    // A fetch whose render is not an action (a page-built run supplies its own): the sentence from the call's URL.
+    // Named as it will be approved and fetched: an absolute URL in its canonical form (fetch-canon.ts).
+    if (st.tool === "fetch_url" && typeof st.arguments?.url === "string") return { verb: "fetch", target: fetchKey(st.arguments.url), link: true, local: localTargetOf(st) };
     if (ri && ri.type === "elements" && ri.items[0])   // an older/other target render still gives a target + selector
         return { verb: st.tool === "click" ? "Click" : st.tool === "type" ? "Type" : `Run ${st.tool}`, target: ri.items[0].text || ri.items[0].path, selector: ri.items[0].path, submit };
     const sel = typeof st.arguments?.selector === "string" ? (st.arguments.selector as string) : undefined;

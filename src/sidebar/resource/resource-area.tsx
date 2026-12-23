@@ -6,7 +6,7 @@
 
 import { useMemo } from "preact/hooks";
 import { runFrac } from "../../resource/resource-axis";
-import { type Band, bandOrder, pendingAllocation, stepBands, bandEdge } from "../../resource/resource-bands";
+import { type Band, bandOrder, pendingAllocation, stepBands, bandEdge, reservationSeries } from "../../resource/resource-bands";
 import { kvFill } from "../../resource/resource-gens";
 import { type ResourceSample, type MemoryBreakdown, memoryParts, MEMORY_PARTS } from "../../resource/resource-model";
 import { type ResourceEvent } from "../../resource/resource-timeline";
@@ -421,10 +421,38 @@ export function StackedArea({ frames, all = frames, times, ceiling, hidden, scop
                          ...(model ? { background: colorFor(model) } : {}) }} />;
         });
     })();
+    // THE HOST RESERVATION (RESOURCE_PANEL.md §4.11): outside the stack, above "used", stepped like the bands. Only a
+    // frame whose band carries `host` (a server that sends host_memory) has one, so an old server's track is unchanged.
+    const reservations = reservationSeries(frames, hidden, ceiling).flatMap((r) => {
+        // ONE SHAPE PER STRETCH the model holds a reservation in, running one frame past it so the drop lands where the
+        // next reading says it is gone, as the stepped bands do. A zero-height shape across the frames it is absent from
+        // would draw its outline as a line along the top of the stack.
+        const dim = hoverModel.value && hoverModel.value !== r.model;
+        const out: preact.JSX.Element[] = [];
+        for (let a = 0; a < frames.length; a++) {
+            if (r.top[a] <= r.floor[a]) continue;
+            let z = a;
+            while (z + 1 < frames.length && r.top[z + 1] > r.floor[z + 1]) z++;
+            const end = Math.min(frames.length - 1, z + 1);
+            const edge = (series: number[]) => bandEdge(series.slice(a, end + 1), true, null)
+                .map(([i, v]) => `${x(i + a).toFixed(1)},${y(v).toFixed(1)}`);
+            const floor = edge(r.floor.slice(0, frames.length));
+            out.push(
+                <g key={`resv:${r.model}:${a}`} class="rc-resv" style={{ "--model": colorFor(r.model) }} opacity={dim ? 0.25 : 1}>
+                    {r.filled ? <polygon class="rc-resv-fill" points={[...edge(r.fill), ...[...floor].reverse()].join(" ")}
+                        vector-effect="non-scaling-stroke" /> : null}
+                    <polygon class="rc-resv-line" points={[...edge(r.top), ...[...floor].reverse()].join(" ")}
+                        vector-effect="non-scaling-stroke" />
+                </g>);
+            a = z;
+        }
+        return out;
+    });
     return (
         <>
             <svg class="rc-area" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
                 {areas}
+                {reservations}
                 {split}
             </svg>
             {dots}

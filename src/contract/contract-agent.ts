@@ -12,10 +12,16 @@ import type { AnswerSet } from "../pointers/answer-set";
 import type { JsonSchema } from "../contract";
 import type { RequestHint } from "./contract-run";
 import type { DerefRead } from "./contract-pointers";
-import type { NeutralMessage } from "./contract-chat";
+import type { NeutralMessage, Sampling } from "./contract-chat";
 import type { AnswerMedia, RenderDescriptor, ToolFeedback, ToolRenderInput, TokenRender } from "./contract-render";
 
-/** What ONE tool call returns. `content` is the string the MODEL sees and is the only required field; every
+/** A tool's return: a string, or an envelope also carrying live DOM nodes
+ *  (`elements`, debug-only) and/or a screenshot (`image`, inline vision). A tool
+ *  that computes its own visualization (e.g. `locate`'s badged Set-of-Marks
+ *  image) returns a `render` descriptor directly — shown in the sidebar but, unlike
+ *  `image`, NOT injected into the model's history (it's a debug artifact).
+ *
+ *  What ONE tool call returns. `content` is the string the MODEL sees and is the only required field; every
  *  other field is for the humans watching -- the nodes it designated, their serialized visuals, and the
  *  descriptor that draws a pretty view. Whatever is drawn, `content` stays recoverable beside it. */
 export interface ToolResult {
@@ -80,10 +86,35 @@ export interface ToolResult {
     /** The length in characters of the whole `textValue` names, so the loop can tell the model how much its cut copy
      *  leaves out (the cut line). Set beside `textValue`, and trusted on the same terms. */
     textChars?: number;
+    /** `"json"`: the whole `textValue` names was kept as JSON (the keep parsed it), so the step's pointer is a JSON value
+     *  whatever its model-facing copy opens with (fetch_url's "Fetched" line). Set beside `textValue`, trusted on the
+     *  same terms, and read only with it. */
+    textKind?: "json";
+    /** The JSON text the whole `textValue` names, when it is no longer than the panel's copy (`UI_OUT_CAP`): what a
+     *  `| view:` embed over this step draws against, the same text a view compiled over its pointer read, where the
+     *  model-facing copy opens with the "Fetched" line (docs/spec/PROVENANCE_TEMPLATES.md). Set beside `textKind`,
+     *  trusted on the same terms, and read only with it. */
+    viewCopy?: string;
+    /** The whole's length in characters when it is past `UI_OUT_CAP`, so the embed can say it is too large to draw
+     *  where it has no `viewCopy`. Set beside `textKind`, trusted on the same terms, and read only with it. */
+    viewCopyChars?: number;
     /** Where a scrub INSIDE the tool cut a registered value out of `content` (a detached cell's tail, a task's tail or
      *  outcome): offsets in `content`, which the loop's own scrub carries into the step's `redactions`. Trusted on the same
      *  terms as `textValue` (SECRET_HANDLES.md, "Cuts made inside a tool"). */
     redactions?: import("../secret-registry").RedactionCut[];
+    /** What a mask INSIDE the tool took out of the text it worked on (fetch_url's piped body), for the host's one
+     *  `tool/scrubbed` record, and the markers of each name `content` shows (at most what the mask took), for the count
+     *  line the model reads. Trusted on the same terms as `textValue`. */
+    scrubbed?: PipeScrub;
+    /** Mint this step's pointer and name it to the model, as `token: true` would: a `task` tail of a RUNNING task, the
+     *  snapshot a person may need shown (a sign-in prompt; docs/dev/async-calls.md, "A running task's tail gets a pointer
+     *  (sign-in piece 1)"). The value is the key a later byte-identical result reuses the same pointer under (the task's id). The
+     *  loop honours it only for a builtin the worker runs, and the run host only off an envelope the worker made itself. */
+    cite?: string;
+    /** The person's rows of what a python_exec cell changed under `/files/agent/`, for the step's `edits` field (FILE_ATTACHMENTS.md,
+     *  "A cell's edits as diffs"). Read only off a result the worker made itself; the model reads the `[files:]` line in
+     *  `content`, never these. */
+    edits?: import("../session/step-edits").StepEdits;
 }
 
 /** What a page asks the worker to picture after an action, as plain data: the area around a point (the element's
@@ -149,7 +180,23 @@ export interface ToolContext {
      *  crossed to reach us. Omit it only when the producer IS this realm (exec's console patch) — the fan then
      *  stamps `Date.now()`, which is the same instant. The UI only decides whether to SHOW these. */
     stream?: (text: string, ts?: number) => void;
+    /** Where a clip of the tool's own text should cut so it splits no secret: the end of the head kept (`"head"`) or the
+     *  start of the tail (`"tail"`), at or inside `n` characters of `raw`. Present only for a tool the worker runs, with
+     *  the secrets read; absent → cut at `n`. The scrub the result crosses next masks what the clip keeps. */
+    cut?: (raw: string, n: number, side: "head" | "tail") => number;
+    /** Masks a text before the tool's own pipe reads it, so a stage that slices, edits or measures a registered value meets
+     *  only its marker. Present only for a tool the worker runs; absent → the pipe reads the text as it is. */
+    mask?: SourceMask;
 }
+
+/** A text masked before a pipe reads it (sw-scrub.ts `maskSource`): the config's secrets and every registered value
+ *  replaced in one pass, the names and counts taken, and the person's key of the raw text (registered values masked, the
+ *  backend's own secrets kept). `failed` when the secrets could not be read: `text` is then the failure sentence. */
+export type SourceMask = (text: string) => Promise<{ text: string; counts: Record<string, number>; key: string; failed?: true }>;
+
+/** What a mask before a pipe changed: the names it took and how often, the person's key of the raw source, and the
+ *  markers of each name the piped text shows, at most what the mask took (`shownCounts`). */
+export interface PipeScrub { counts: Record<string, number>; key: string; shown: Record<string, number> }
 
 /** `agent_api_docs`'s per-run memory: which reference chunks have been shown in the CURRENT burst of docs
  *  calls, plus how many non-docs tool calls have happened since the last one (for the leniency reset). */
@@ -303,6 +350,13 @@ export type ApprovalDecision =
          *  the cancel channel that works even when the run's AbortController is gone (an evicted/re-adopted run),
          *  where aborting the signal can't reach the loop — resolving the gate cancelled still stops it. */
         cancelled?: boolean;
+        /** "Deny the rest" on a detached task's ask: a denial that also refuses the task's later calls that would ask.
+         *  Only read with `approved: false`. */
+        rest?: boolean;
+        /** With `source` "policy" only: the label of the policy that answered, as the worker's re-judge read it from the
+         *  store (`rejudgePending`). Read by the ask waiting on this decision, a detached task's or a running step's, to set
+         *  its `by`; never honoured on a decision the worker did not make itself, and ignored with any other `source`. */
+        policy?: string;
         /** python_install: the rows the approving surface showed, as SET_APPROVAL carried them. Untrusted: the worker
          *  rebuilds and compares them with the rows it froze, and denies on any difference or when they are absent. */
         files?: unknown };
@@ -358,6 +412,8 @@ export interface AgentResult {
     hitCap?: boolean;
     /** the caller aborted via opts.signal (partial transcript preserved) */
     cancelled?: boolean;
+    /** the page in the run's tab crashed under one of its tools, which ended the turn: reload the tab or move the run */
+    pageCrashed?: boolean;
     /** the run's session hash — pass to ml.agent(task, { resume }) to continue it */
     hash: string;
     /** Structured, ready-to-use JS data for every tool output the model surfaced in its final answer (cited
@@ -407,6 +463,8 @@ export interface StepOptions {
     tools?: unknown[];
     model?: string | null;
     think?: boolean | null;
+    /** Sampling settings ({@link Sampling}) for this turn; null or absent sends none. */
+    sampling?: Sampling | null;
     /** abort kills the in-flight model fetch and rejects the call */
     signal?: AbortSignal | null;
     /** What this request is for ({@link RequestHint}). Default: an agent step (a program acts on the reply), in the
@@ -443,6 +501,8 @@ export interface AgentOptions {
     /** Toggle the model's separate reasoning pass: true = think before each step, false = don't;
      *  null = omit the param (Ollama-only — some cloud models reject it). */
     think?: boolean | null;
+    /** Sampling settings ({@link Sampling}) for every model step of the run; null or absent sends none. */
+    sampling?: Sampling | null;
     approve?: (req: ApprovalRequest) => boolean | ApprovalDecision | Promise<boolean | ApprovalDecision>;
     onStep?: ((ev: AgentStepEvent) => void) | null;
     /** prepend page-context note to the system prompt */

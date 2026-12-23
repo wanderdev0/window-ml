@@ -98,7 +98,7 @@ view froze on its first lines while a "[+N chars]" count ticked up beside it.
 (src/sidebar/transcript/render-panel.tsx) — a future code-ish tool (a `bash_exec`, say) wraps its own sections in it and
 inherits everything: a height cap (Settings → Appearance, per-cell drag-to-resize), scrolling, **tail-follow**
 (new output scrolls into view only while you're parked at the bottom; scroll up and it holds; a find reveal's own scroll event never re-arms
-following (`judgeScroll`, measured by `tests/output-cell.test.mjs:72`); only the reader returning to the bottom does), and an in-cell
+following (`judgeScroll`, measured by `tests/output-cell.test.mjs:72`); only the reader returning to the bottom does), an output complete at its first draw opens at its TOP (`firstDrawFollow`: tail-follow arms then only if it fits, or when the caller marks the cell `tail`; the tail cells are still-streaming output, the housekeeping and execution logs, and a python traceback, whose exception is its last line), and an in-cell
 **Ctrl+F find** (substring only — no regex — with a case toggle, match count, ↑/↓ navigation, painted via the
 CSS Custom Highlight API so the syntax highlighting underneath is untouched). `exec`'s Out is a rendered cell
 too (console / value / error sections), matching python's instead of a raw blob.
@@ -185,6 +185,17 @@ When it cannot account for the source it returns it untouched: a formatter that 
 that declines, since the reader would be looking at code that is not what ran with no way to tell. It
 declines on an unterminated string, an unbalanced bracket (which otherwise JOINED the following line onto
 it) and a triple-quoted string (whose statement it truncated) — all three found by writing the tests.
+
+**Where a python_exec cell paused is drawn on its code (`pause` on `CodeBlock`).** While an ask of the step waits and carries a
+`site` (ml-facade.ts, `_site`), the In block's code shows an amber arrow in that line's gutter, tints the rows the span covers
+and boxes the exact expression (`boxLineHtml` cuts the highlighted HTML at the columns, closing the box at each tag). The
+span is in the code as the model wrote it; the block shows it reflowed, and columns do not survive a reflow, so
+`siteInFormatted` (line-map.ts) carries it by the count of non-space characters before each end. A span that starts outside
+the code draws nothing, and one that ends past it stops at the code's end. The worker keeps a site only when it is a call of the asking member in the code it holds for that python_exec step (`askSiteIn`, the only code `cellCodeOf` hands it), read by `tokenizePy`'s tokens: the span starts on a name token equal to the member's name, `(` follows, and the span ends at the `)` matching it; a comment, a string, a longer name, an alias or code that does not tokenize drops the site. The readers take only the four numbers (`askSiteOf` in `pausedSites`), and a badge is markup from whole numbers only. Display only; the sidebar and the chat page draw it (one shared view), the phone does not yet. Once answered the marks go.
+
+**Several asks waiting at once** (`await asyncio.gather(ml.sh.run(a), ml.sh.run(b))`): `pausedSites` (ask-card.tsx) gives every waiting ask's site, by the same `askWaiting` + `live` reading as the card, and `pause` takes a list. Each gets its box, every row that holds a call its tint, and every row that STARTS a call one arrow (two calls on a row share it). With 2+ asks waiting a small number (`PauseBadge`) marks each box and its card, in the order `AskList` lists the cards; a lone ask carries none. Hovering or focusing a card sets `hotAsk` and its box gains `.is-hot`. A site is drawn on its own step's code only: `pausedSites` reads the step's own asks, and the key that ties a card to its box (`markKey`) names the step, because the wire counter restarts per cell and two steps waiting at once (concurrent rounds) can carry equal ask ids; badge numbers count a step's asks, never the run's. No ask, and so no box, waits after its turn: `sw-asks.ts` settles the pending ones `ended` when the turn closes, and a detached cell raises no ask (`raiseAsk` answers `ended` with no card once the step's seq is no longer pending, which it is not from the detach on).
+
+**The `_ml_src` limit.** The facade reads the cell's text from `_ml_src`, a namespace global, so the span it sends is right only while one cell runs per kernel (`python_exec` is refused while another holds it, ASYNC_CALLS.md). That holds today, under the cell queue and call handles too. It would break only under background Python tasks, if one interleaved with the next cell, because `_ml_src` names the latest cell. The worker checks every span against the code it holds for THIS step (`askSiteIn`), so the failure is a DROPPED site, never a box on something that is not a call of that member (pinned in tests/pause-site.test.mjs, "a site computed against a different cell's text").
 
 **Line numbers survive any reformat (`src/line-map.ts`).** Every pretty-printer we show code through moves
 them, and a stack trace's whole content is a line number — so the rendered view and the error silently stop

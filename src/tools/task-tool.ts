@@ -5,6 +5,7 @@
 
 import type { MlTool } from "../contract/contract-agent";
 import type { defineTool } from "../ml/ml-tool-factories";
+import { PY_LEASE_MAX_MS } from "../python/py-lease";
 
 /** What the tool needs of the worker. Absent: the descriptor alone, whose run refuses (only the worker runs it). */
 export interface TaskToolDeps {
@@ -23,9 +24,10 @@ export function taskTool(define: typeof defineTool, deps?: TaskToolDeps): MlTool
     return define({
         name: "task",
         summary: "Await, cancel or tail a call that outran its lease and was detached.",
-        description: "Act on a detached call by its task id (ml.current.tasks). await: wait up to timeout_ms (your estimate) for its result; " +
+        // The await's cap is TASK_AWAIT_MAX_MS, which is PY_LEASE_MAX_MS (sw-tasks.ts, which this descriptor does not import).
+        description: `Act on a detached call by its task id (ml.current.tasks). await: wait up to timeout_ms (your estimate, at most ${PY_LEASE_MAX_MS / 1000} s) for its result; ` +
             "if it is still running then, you are told so and it runs on. cancel: stop it; the answer says what happened. " +
-            "tail: its latest output lines (a stream past 8 KiB is cut to its end; a pointer reads every line the peek returned). A task runs on after your answer until it finishes, its deadline or a cancel. Its result arrives on its own as a [task <id> …] message, at the start of the next turn if it comes after your answer.",
+            "tail: its latest output lines, with a pointer to embed them in your answer (a stream past 8 KiB is cut to its end; the pointer reads every line the peek returned). A python_exec or ml.sh task runs on after your answer until it finishes, its deadline or a cancel; an exec or fetch_url task ends with your answer. Its result arrives on its own as a [task <id> …] message, at the start of the next turn if it comes after your answer.",
         parameters: {
             type: "object",
             properties: {
@@ -44,11 +46,12 @@ export function taskTool(define: typeof defineTool, deps?: TaskToolDeps): MlTool
 }
 
 /**
- * Whether a run is offered `task`: wherever one of its calls can detach, an `ml.sh` call (the run offered it) or a
- * `python_exec` cell past its lease (sw-python-task.ts).
+ * Whether a run is offered `task`: wherever one of its calls can detach, an `ml.sh` call (the run offered it), a
+ * `python_exec` cell past its lease (sw-python-task.ts) or an isolated-world `exec` past its (sw-exec-task.ts). Only a run
+ * the worker builds asks: a page-built run's exec runs in the page's world, which never detaches.
  * @param shellOn the run is offered `ml.sh` (sw-shell.ts `shellOffered`)
  * @param toolNames the run's tools before `task` is added
  */
 export function offersTask(shellOn: boolean, toolNames: readonly string[]): boolean {
-    return shellOn || toolNames.includes("python_exec");
+    return shellOn || toolNames.includes("python_exec") || toolNames.includes("exec");
 }

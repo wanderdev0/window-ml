@@ -6,7 +6,8 @@ import { senderTrust, tabGrants } from "./sw-consent";
 import { isExtensionSender } from "./sw-site-access";
 import { recordHousekeeping, sessionArea } from "./sw-housekeeping";
 import { ensureOffscreen, forgetOffscreen, isOffscreenSender } from "./sw-offscreen";
-import { secretFormsNow } from "./sw-scrub";
+import { TURN_STOPPED } from "./sw-call-dispatch";
+import { cutSnapshot, secretFormsNow } from "./sw-scrub";
 import { maskName } from "../secret-mask";
 import { fakeValue, type FakedForm } from "../secret-fake";
 import { sessionFakeForms } from "./sw-fake-key";
@@ -16,15 +17,16 @@ import { PY_PACKAGE_LOADS } from "../python/python-env";
 import { defineJob } from "../job-registry";
 import { pyCodeCovers } from "./grant-extract";
 import { pythonCellInDialect } from "../agent/python-dialect";
-import { fakeKeyOf, openWireClient } from "./ml-wire-serve";
+import { anchorDeadline, fakeKeyOf, openWireClient } from "./ml-wire-serve";
 import { hoistKey, tableOpts } from "../python/table-answer";
 import type { HoistedAnswer, TableAnswer, TableReadOpts } from "../python/table-answer";
 import { recordRunLog } from "./sw-run-log";
+import { lostEntry, parkFilesLost } from "./sw-files-lost";
 import { hydrateTasks, rehydratedCellTask } from "./sw-tasks";
 import { plainPyOutcome } from "./sw-python-late";
 import { dialectLibraries } from "./sw-libraries";
 import type { DialectLibrary } from "../python/python-dialect-run";
-import type { CellCancel } from "../python/py-lease";
+import { cellLimitMs, type CellCancelAnswer } from "../python/py-lease";
 import { defineState } from "../state-registry";
 import { DEFAULT_CONFIG, filesQuotaBytes } from "../contract/contract-config";
 import { idleMinutes } from "../python/py-reap";
@@ -144,6 +146,10 @@ export interface PythonCaller {
     /** A run the worker drives, whose own gate decided an inside-the-dialect cell (autoApprovePython or the person): no tab grant
      *  is asked for it. Absent: a page-started cell, which runs only under a grant. */
     runGated?: boolean;
+    /** Ask the offscreen document for the cell's edits to the session's files (FILE_ATTACHMENTS.md, "A cell's edits as
+     *  diffs"): a run's own python_exec, set only by workerPython. Honoured only with `wireRun` and `runGated`, never for
+     *  a completion. */
+    edits?: boolean;
     /** Whether this caller may read a stored table held by `holders`. Absent: a run hosted on its tab, or the tab the
      *  key was disclosed to. */
     valueOk?: (holders: string[], key: string) => boolean;
@@ -157,11 +163,15 @@ export interface PythonCaller {
     wireRun?: string;
     /** The running step of `wireRun` that started the cell, recorded on its wire client: where an ask it raises is shown. */
     wireStep?: { seq: number; local: { step: number; seq: number } };
+    /** Told the cell's wire client handle once it is open: a leased cell's caller marks it at the detach (`markWireTask`). */
+    onWire?: (handle: string) => void;
     /** The cell's tab URL now, for its `ml.config()`. */
     tabUrl?: () => string;
     /** A LEASED cell's id (py-lease.ts): a worker-hosted run's python_exec, whose start the offscreen document reports
      *  (`PY_STARTED`, to {@link onPyCellStarted}) and which a cancel and a tail reach by it. Set only by worker code. */
     cell?: string;
+    /** Whether the call's turn is stopped, read right before the cell is sent: a cancel that comes earlier finds no cell. */
+    stopped?: () => boolean;
     /** The cap on how long the leased cell may run detached, in ms (the person's `detachedTaskMaxMin`): sent with its PY_RUN,
      *  which the offscreen document clamps to its ceiling. Set only by worker code, with `cell`. */
     detachedMaxMs?: number;
@@ -335,16 +345,22 @@ export async function runPython(payload: any, requestId: string | undefined, cal
         : caller.wireRun ? `run:${caller.wireRun}`
         : caller.tabId != null ? `page:${caller.tabId}`
         : "own";
-    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(hoisted ? { tables: hoisted } : {}) });
-    // A KEEP holds a worker-hosted run's sandbox through long idle gaps until the turn ends (py-reap.ts); it is told in
-    // the run log once per turn, so the person sees the model asked for it.
+    // When the offscreen document kills this cell, which no card may outlast (sw-asks.ts): a leased cell's cap, the
+    // person's `detachedTaskMaxMin` clamped as the document clamps it, else the 15 s. Counted from now, before the cell
+    // starts, so the deadline is never later than the kill.
     // A LEASED cell (py-lease.ts): only a worker-hosted run's.
     const cell = caller.cell && caller.wireRun ? caller.cell : null;
+    const limitMs = cellLimitMs(!!cell, caller.detachedMaxMs, noTimeout);
+    const deadline = limitMs === undefined ? undefined : { at: Date.now() + limitMs, limitMs };
+    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}) });
+    if (wire) caller.onWire?.(wire.handle);
+    // A KEEP holds a worker-hosted run's sandbox through long idle gaps until the turn ends (py-reap.ts); it is told in
+    // the run log once per turn, so the person sees the model asked for it.
     const keep = payload?.keep === true && !!caller.wireRun;
     // The lift, only for the exact code the person approved, and only outside the dialect (an inside cell needs none).
     const bridges = outside && caller.bridges === true && !!caller.pyCodeOk?.(String(payload?.code ?? ""));
     if (keep && !keptRuns.has(caller.wireRun!)) { keptRuns.add(caller.wireRun!); recordRunLog(caller.wireRun!, { subsystem: "python", kind: "keep" }); }
-    const run = { type: "PY_RUN", principal, ...(wire ? { wire: { client: wire.handle, run: caller.wireRun ?? null } } : {}), ...(valueBudget ? { valueBudget } : {}), code: payload?.code, image: payload?.image ?? null, hardened: true, stream: !!streamId, streamId, ...(noTimeout ? { noTimeout: true } : {}), ...(payload?.env ? { env: true } : {}), ...(complete ? { complete } : {}), ...(persist ? { persist: true } : {}), ...(benchReset ? { benchReset: true } : {}), ...(inside ? { inside: true } : {}), ...(keep ? { keep: true } : {}), ...(bridges ? { bridges: true } : {}), ...(cell ? { cell, ...(typeof caller.detachedMaxMs === "number" ? { detachedMaxMs: caller.detachedMaxMs } : {}) } : {}) };
+    const run = { type: "PY_RUN", principal, ...(wire ? { wire: { client: wire.handle, run: caller.wireRun ?? null } } : {}), ...(valueBudget ? { valueBudget } : {}), code: payload?.code, image: payload?.image ?? null, hardened: true, stream: !!streamId, streamId, ...(noTimeout ? { noTimeout: true } : {}), ...(payload?.env ? { env: true } : {}), ...(complete ? { complete } : {}), ...(persist ? { persist: true } : {}), ...(benchReset ? { benchReset: true } : {}), ...(inside ? { inside: true } : {}), ...(keep ? { keep: true } : {}), ...(bridges ? { bridges: true } : {}), ...(caller.edits && caller.wireRun && caller.runGated && !complete ? { edits: true } : {}), ...(cell ? { cell, ...(typeof caller.detachedMaxMs === "number" ? { detachedMaxMs: caller.detachedMaxMs } : {}) } : {}) };
     // A cell inside the dialect may import the person's approved tier 3 libraries: they ride every inside run, and the
     // sandbox loads each pin once.
     if (inside) { const libraries = await dialectLibraries(); if (libraries.length) Object.assign(run, { libraries }); }
@@ -352,6 +368,9 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     if (caller.wireRun && principal === `run:${caller.wireRun}` && !complete) {
         const installs = await runInstalls(caller.wireRun).catch(() => []);
         if (installs.length) Object.assign(run, { installs: installs.map(({ filename, sha256 }) => ({ filename, sha256 })) });
+        // A loss the run was not told, from the session's record: the offscreen document's own word may have closed with it.
+        const loss = await lossSource?.untold(caller.wireRun).catch(() => undefined);
+        if (loss) Object.assign(run, { loss });
     }
     // A keep is a LIVE turn's: checked again at every send, since the awaits above and the retry below can cross the turn's
     // end (`endPythonTurn`), and a keep landing after it would outlive its turn in the offscreen document.
@@ -360,6 +379,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
         // Every cell of a worker-hosted run says whether its turn is live, so the offscreen document knows the run is not between turns.
         if (caller.wireRun && runControllers.has(caller.wireRun)) Object.assign(run, { turnLive: true });
         else { delete (run as { keep?: boolean }).keep; delete (run as { turnLive?: boolean }).turnLive; }
+        if (caller.stopped?.()) throw new Error(TURN_STOPPED);
         return chrome.runtime.sendMessage(run);
     });
     try {
@@ -379,6 +399,9 @@ export async function runPython(payload: any, requestId: string | undefined, cal
         // The offscreen document marked this cell's worker before posting it (py-mark.ts): no later cell there runs inside.
         if ((res as { markSet?: unknown } | undefined)?.markSet === true && caller.wireRun) recordRunLog(caller.wireRun, { subsystem: "python", kind: "outside-mark", reason: "outside-cell", detail: { principal } });
         if (key && caller.disclose && caller.tabId != null) claimValue(key, pageValueSession(caller.tabId));
+        // The cell opened with a loss line: that loss is told, whichever side held it.
+        const resetAt = (res as { nsResetAt?: unknown } | undefined)?.nsResetAt;
+        if (typeof resetAt === "number" && caller.wireRun && principal === `run:${caller.wireRun}`) lossSource?.told(caller.wireRun, resetAt);
         caller.onCellFacts?.({ wire: wire?.calls() ?? [], markSet: (res as { markSet?: unknown } | undefined)?.markSet === true });
         // A page-started cell's tables as the cell read them, faked (ruling 133), for the page's `inputTables`: what the
         // page hoisted is its own read, which the cell never saw.
@@ -547,7 +570,8 @@ export async function filesQuota(sender: chrome.runtime.MessageSender): Promise<
  * FILES_LOST: the offscreen document discarded a file a run was writing, because the channel it came over ended with
  * the file still open (FILE_ATTACHMENTS.md, "A worker evicted mid-file"). Recorded in the session's run log; the
  * document keeps the readable note itself (agent-files.ts). Only from the offscreen document. The path is recorded
- * with its secrets masked, as `/files` lists it.
+ * with its secrets masked, as `/files` lists it, and parked for the run's model, which reads a line naming it at its
+ * next step (sw-files-lost.ts).
  * @param message `{ session, path, at, reason }`
  * @param sender who sent it
  */
@@ -558,6 +582,7 @@ export async function filesLost(message: any, sender: chrome.runtime.MessageSend
     let path: string;
     try { path = maskName(message.path, await secretFormsNow()); } catch { path = "agent/…"; }
     recordRunLog(message.session, { subsystem: "files", kind: "discarded", level: "error", reason: "channel-ended", detail: { path: path.slice(0, 512) } });
+    await parkFilesLost(message.session, lostEntry(path, Number.isFinite(message.at) ? message.at : Date.now()));
 }
 
 /** The leased cells this worker sent and is still waiting on, and the last ones it settled: a `PY_DONE` naming neither
@@ -590,7 +615,7 @@ export async function pythonDone(message: any, sender: chrome.runtime.MessageSen
         settle({ status: "failed", result: null, text: PY_RESULT_LOST });
         return;
     }
-    settle(plainPyOutcome(held));
+    settle(plainPyOutcome(held, (await cutSnapshot()) ?? undefined));
 }
 
 /** A rebuilt cell's text when it ended and the offscreen document no longer holds its result. */
@@ -620,13 +645,17 @@ export function onPyCellStarted(cell: string, fn: () => void): () => void {
 }
 
 /**
- * PY_STARTED: the offscreen document says a leased cell has started. Only from our own documents, and only for a cell
- * this worker leased: a page cannot start or shorten another run's lease.
- * @param message `{ cell }`
+ * PY_STARTED: the offscreen document says a cell has started. Only from our own documents. A leased cell's (`cell`, one
+ * this worker leased) starts its lease; a cell's wire client (`client`, with the document's `startedAt`) has its ask
+ * deadline moved to the start, once (`anchorDeadline`). A page cannot start or shorten another run's lease, or move a
+ * deadline.
+ * @param message `{ cell?, client?, startedAt? }`
  * @param sender who sent it
  */
 export function pythonStarted(message: any, sender: chrome.runtime.MessageSender): void {
-    if (!isExtensionSender(sender) || sender.tab || typeof message?.cell !== "string") return;
+    if (!isExtensionSender(sender) || sender.tab) return;
+    if (typeof message?.client === "string") anchorDeadline(message.client, message.startedAt);
+    if (typeof message?.cell !== "string") return;
     const fn = pyCellStarts.get(message.cell);
     if (!fn) return;
     pyCellStarts.delete(message.cell);
@@ -637,13 +666,14 @@ export function pythonStarted(message: any, sender: chrome.runtime.MessageSender
  * Cancel a leased cell: its interrupt, then its sandbox's kill if the interrupt has not ended it in time
  * (offscreen.ts `interruptCell`). With no offscreen document listening, nothing is running.
  * @param cell the cell's id
- * @returns how it ended
+ * @returns how it ended, and for a kill why the sandbox's interrupt did not end it
  */
-export async function cancelPyCell(cell: string): Promise<CellCancel> {
+export async function cancelPyCell(cell: string): Promise<CellCancelAnswer> {
     try {
-        const r = await chrome.runtime.sendMessage({ type: "PY_CANCEL", cell }) as { how?: CellCancel } | undefined;
-        return r?.how ?? "ended";
-    } catch { return "ended"; }
+        const r = await chrome.runtime.sendMessage({ type: "PY_CANCEL", cell }) as CellCancelAnswer | undefined;
+        if (!r?.how) return { how: "ended" };
+        return { how: r.how, ...(r.why ? { why: r.why } : {}) };
+    } catch { return { how: "ended" }; }
 }
 
 /**
@@ -706,16 +736,33 @@ export function pythonBundlePresent(): Promise<boolean> {
 }
 
 /**
- * Whether the run's Python namespace is still held in the offscreen document (offscreen.ts `PY_HAS_RUN`). With no
- * offscreen document open there is none, and none is opened to ask.
+ * Whether the run's Python namespace is still held in the offscreen document (offscreen.ts `PY_HAS_RUN`), and how many
+ * names its last cell reported. With no offscreen document open there is none, and none is opened to ask.
  * @param runId the run
- * @returns true when some worker holds a dict for it; false when none does or the sandbox did not answer
+ * @returns `held` true when some worker holds a dict for it, false when none does or the sandbox did not answer;
+ *   `count` when held and a cell reported its names
  */
-export async function pythonNamespaceHeld(runId: string): Promise<boolean> {
-    if (!(await chrome.offscreen?.hasDocument?.().catch(() => false))) return false;
-    const res = await Promise.resolve(chrome.runtime.sendMessage({ type: "PY_HAS_RUN", run: runId })).catch(() => undefined) as { held?: boolean } | undefined;
-    return res?.held === true;
+export async function pythonNamespace(runId: string): Promise<{ held: boolean; count?: number }> {
+    if (!(await chrome.offscreen?.hasDocument?.().catch(() => false))) return { held: false };
+    const res = await Promise.resolve(chrome.runtime.sendMessage({ type: "PY_HAS_RUN", run: runId })).catch(() => undefined) as { held?: boolean; count?: unknown } | undefined;
+    if (res?.held !== true) return { held: false };
+    return { held: true, ...(typeof res.count === "number" && Number.isSafeInteger(res.count) && res.count >= 0 ? { count: res.count } : {}) };
 }
+
+/** A namespace loss the session's record holds and its run has not been told, as a cell carries it to the offscreen document. */
+export type PythonLoss = { at: number; reason: string };
+
+/**
+ * Where a worker-hosted run's untold loss is read and its telling recorded: sw-sessions.ts binds both (the session's
+ * stored drop record, the run's `nsToldAt`). Unbound, no cell carries a loss.
+ */
+let lossSource: { untold(runId: string): Promise<PythonLoss | undefined>; told(runId: string, at: number): void } | null = null;   // state: plumbing — bound once at worker start
+
+/**
+ * Bind where a run's untold namespace loss comes from, and where its telling is recorded (TABLESS_RUN.md, "As built, part 6").
+ * @param src the reader and the recorder
+ */
+export function setPythonLossSource(src: typeof lossSource): void { lossSource = src; }
 
 /**
  * A tier 3 library op in a sandbox of its own (principal `library`, never a run's or a page's): `shape`, the card's

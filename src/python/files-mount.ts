@@ -1,7 +1,7 @@
 // files-mount.ts — Python's `/files`: an Emscripten file system type whose every operation is a request to the
 // offscreen document's ranged reader over the synchronous channel (files-wire.ts), so no file is ever held whole.
 
-import { FILES_CHUNK } from "./files-reader";
+import { FILES_CHUNK, statFsOf, type FsSpace } from "./files-reader";
 import { FilesReplyError, type FilesOp } from "./files-wire";
 
 /** Where the mount sits in the Python worker's file system. */
@@ -129,6 +129,10 @@ export function makeFilesMount(deps: FilesMountDeps) {
     // reader said the file is hidden, and the model acts on the text. The mount keeps the reader's message by the
     // Python path the call named, for the cell's RAISE hook (`refusal`), emptied every cell.
     const refusals: Array<{ path: string | null; message: string }> = [];   // state: cache — this cell's refusals, newest first
+    // THE READER'S ENOSPC LINE: the quota or the browser full, and the ways out, which "OSError: [Errno 51] No space left on
+    // device" does not say. The newest of this cell's, emptied with the refusals at every cell's start (`remount`), so a
+    // later cell never shows an older one; `inWords` appends it once to a cell that failed on it.
+    let noSpace: string | undefined;   // state: cache — this cell's, emptied with the refusals
 
     /** One request, its refusal raised as the errno Python sees. */
     function req(op: FilesOp, args: unknown[], bytes?: Uint8Array): any {
@@ -140,6 +144,7 @@ export function makeFilesMount(deps: FilesMountDeps) {
                     refusals.unshift({ path: typeof args[0] === "string" ? (args[0] ? `${FILES_AT}/${args[0]}` : FILES_AT) : null, message: e.message });
                     refusals.length = Math.min(refusals.length, REFUSALS_KEPT);
                 }
+                if (e.code === "ENOSPC" && e.message.startsWith("ENOSPC: ")) noSpace = e.message;
                 throw new FS.ErrnoError(ERRNO_CODES[e.code] ?? ERRNO_CODES.EIO);
             }
             if (e instanceof Interrupted) throw new FS.ErrnoError(ERRNO_CODES.EINTR);
@@ -218,6 +223,13 @@ export function makeFilesMount(deps: FilesMountDeps) {
             return makeNode(null, "/", { kind: "dir", size: 0, mtimeMs: Date.now(), hidden: false, readonly: true });
         },
         node_ops: {
+            // os.statvfs and shutil.disk_usage on /files: the figures ml.fs.statfs gives (FILE_ATTACHMENTS.md, "Space
+            // and mounts"), in blocks of one byte. Emscripten asks with the mount's root, not the node, and the figures
+            // are the mount's, so the root is what is asked. Without it Emscripten makes up 1e6 blocks, half free.
+            statfs(_root: unknown) {
+                const f = statFsOf(req("statfs", [""]) as FsSpace);
+                return { bsize: f.bsize, frsize: f.bsize, blocks: f.blocks, bfree: f.bfree, bavail: f.bavail, files: f.files, ffree: f.ffree };
+            },
             getattr(node: any) {
                 const p = pathOf(node);
                 const st: Stat = node.st ?? (node.st = req("stat", [p]) as Stat);
@@ -425,6 +437,7 @@ export function makeFilesMount(deps: FilesMountDeps) {
     function remount() {
         dropCache();
         refusals.length = 0;
+        noSpace = undefined;
         try { FS.unmount(FILES_AT); } catch { /* not mounted yet */ }
         FS.mkdirTree(FILES_AT);
         FS.mount(type, {}, FILES_AT);
@@ -440,10 +453,20 @@ export function makeFilesMount(deps: FilesMountDeps) {
         return hit?.message;
     }
     /**
-     * A failed cell's error text with each `PermissionError` the mount caused in the reader's words: the fallback for
-     * a refusal no wrapped `open` saw (a read through a descriptor opened before the file was hidden).
+     * A failed cell's error text with each `PermissionError` the mount caused in the reader's words (the fallback for
+     * a refusal no wrapped `open` saw: a read through a descriptor opened before the file was hidden), and the reader's
+     * ENOSPC line after a cell that failed on it.
      */
     function inWords(error: string): string {
+        const out = withReaderRefusals(error);
+        // The reader's ENOSPC line, once, only when the cell's own failure (the traceback's last line) is that errno, by
+        // the core's own number (51 in Pyodide, not Linux's 28): a cell that caught it and failed on something else, or
+        // whose text merely holds the errno, gets nothing.
+        const last = out.trimEnd().split("\n").pop() ?? "";
+        return noSpace && last.startsWith(`OSError: [Errno ${ERRNO_CODES.ENOSPC}] `) && !out.includes(noSpace) ? `${out.trimEnd()}\n${noSpace}` : out;
+    }
+    /** {@link inWords}'s first part: each PermissionError the mount caused, in the reader's words. */
+    function withReaderRefusals(error: string): string {
         if (!refusals.length) return error;
         return error.replace(/(PermissionError: \[Errno \d+\] )Permission denied(?:: '([^']*)')?/g, (all, head: string, file?: string) => {
             const message = refusal(file && file.startsWith(FILES_AT) ? file : null);

@@ -1,14 +1,16 @@
 // sw-scrub.ts — the worker's crossings for text that leaves it: a page's answer (its error strings: the config's secrets, and each registered value as a bare `[REDACTED]`), a page-started model request (every message, bare `[REDACTED]`), a run's model input, a script's input, the run's stored renders and pointers (the config's secrets and each registered value as `[REDACTED:<NAME>]`), the live output and the run log's key (registered values only), and what a person or a page sends where it becomes a turn (`forTurn`: registered values and the extension's own key). `GET_CONFIG`'s data is not among them (SECRET_HANDLES.md, Known limits).
 
 import { getConfig } from "./sw-llm";
-import { API_KEY_SLUG, mapErrorStrings, mergeSecrets, scrubSecrets, secretFieldsOf, secretsOf, type SecretField, type SecretSub } from "../secret-scrub";
+import { API_KEY_SLUG, mapErrorStrings, mergeSecrets, secretFieldsOf, secretsOf, type SecretField, type SecretSub } from "../secret-scrub";
 import type { MlConfig } from "../contract/contract-config";
+import type { SourceMask } from "../contract/contract-agent";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
-import { findSpans, heldTail, redactedLine, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
+import { findSpans, heldCut, heldTail, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
 import { registryIsReady, registryReady, registrySubsNow } from "./sw-secret-registry";
 import type { SecretForm } from "../secret-mask";
 import { rowForEgress, textForEgress } from "../session/session-row-scrub";
 import type { SessionSummary } from "../session/session-host";
+import type { RawCut } from "../dom/dom";
 
 /** The settings `secretsOf` reads. With the legacy site list, exactly the `secret` class of
  *  setting-class.ts (tests/setting-class.test.mjs holds the two together). */
@@ -32,7 +34,7 @@ if (typeof chrome !== "undefined") chrome.storage?.onChanged?.addListener((chang
 
 /** The secrets in the stored config now, read at the crossing so a URL changed a moment ago is the one scrubbed, and
  *  those of the settings it replaced. */
-async function configSecrets(): Promise<SecretSub[]> {
+export async function configSecrets(): Promise<SecretSub[]> {
     return mergeSecrets([secretsOf(await getConfig()), ...retired.map(secretsOf)]);
 }
 
@@ -76,7 +78,7 @@ export async function forPage<T>(response: T): Promise<T> {
         const secrets = await configSecrets();
         await registryReady();
         const subs = bareSubs();
-        return mapErrorStrings(response, (s) => scrubRegistry(scrubSecrets(s, secrets), subs).text);
+        return mapErrorStrings(response, (s) => scrubAll(s, secrets, subs).text);
     } catch { return (response && typeof response === "object" && "error" in response ? { error: "The request failed." } : response) as T; }
 }
 
@@ -101,7 +103,7 @@ export async function forStored<T>(value: T): Promise<T> {
         const secrets = await configSecrets();
         await registryReady();
         const subs = registrySubsNow();
-        f = (s) => scrubRegistry(scrubSecrets(s, secrets), subs).text;
+        f = (s) => scrubAll(s, secrets, subs).text;
         key = f;
     } catch {
         f = () => STORED_WITHHELD;
@@ -170,19 +172,102 @@ function mapStrings<T>(value: T, f: (s: string) => string, key: (k: string) => s
 }
 
 /**
- * A text bound for a script or a run's model, scrubbed: the config's secrets (`scrubSecrets`), then every registered
- * secret's value in each of its forms, as `[REDACTED:<NAME>]` (SECRET_HANDLES.md, "The scrub as built"). The caller
+ * A text bound for a script or a run's model, scrubbed in one scan of the raw text (`scrubAll`): the config's secrets,
+ * the GitHub token by its shape, and every registered secret's value in each of its forms, as `[REDACTED:<NAME>]`,
+ * hits that overlap merged (SECRET_HANDLES.md, "The scrub as built"). The caller
  * keeps the text as the tool wrote it, less the registered values, where only the person reads it (the run log's
  * `key`, {@link forPerson}).
  * @param text the tool's result
- * @returns the text the model may read, whether it differs from `text`, how many registered values each name had, and
- *  where each cut landed in the returned text
+ * @param loose whether the registered values also take the whitespace-tolerant match (a result read from the page)
+ * @returns the text the model may read, whether it differs from `text`, how many registered values each name had,
+ *  where each cut landed in the returned text, and `spread`, the cuts the whitespace-tolerant match found (absent when none)
  */
-export async function forModel(text: string): Promise<{ text: string; changed: boolean; counts: Record<string, number>; cuts: RedactionCut[] }> {
+export async function forModel(text: string, loose = false): Promise<{ text: string; changed: boolean; counts: Record<string, number>; cuts: RedactionCut[]; spread?: number; failed?: true }> {
     let secrets: SecretSub[];
-    try { secrets = await configSecrets(); await registryReady(); } catch { return { text: "Error: the tool failed (its message could not be checked).", changed: true, counts: {}, cuts: [] }; }
-    const reg = scrubRegistry(scrubSecrets(text, secrets), registrySubsNow());
-    return { text: reg.text, changed: reg.text !== text, counts: reg.counts, cuts: reg.cuts };
+    try { secrets = await configSecrets(); await registryReady(); } catch { return { text: UNCHECKED, changed: true, counts: {}, cuts: [], failed: true }; }
+    const reg = scrubAll(text, secrets, registrySubsNow(), true, loose);
+    return { text: reg.text, changed: reg.text !== text, counts: reg.counts, cuts: reg.cuts, ...(reg.spread ? { spread: reg.spread } : {}) };
+}
+
+/**
+ * A text masked before a pipe the model wrote reads it (fetch_url's `pipe`, dereference's): {@link forModel}'s text,
+ * so a stage that slices, edits or measures a registered value meets only its marker, and the person's key of the raw
+ * text ({@link forPerson}) for the call's record.
+ * @param text the source, raw
+ * @returns the masked text, the names and counts taken, the key; `failed` with forModel's failure sentence as `text`
+ *  when the secrets cannot be read
+ */
+export const maskSource: SourceMask = async (text) => {
+    let secrets: SecretSub[];
+    try { secrets = await configSecrets(); await registryReady(); } catch { return { text: UNCHECKED, counts: {}, key: "", failed: true }; }
+    // One scan of the source and one registry snapshot for both: the model's text and the person's key.
+    const { model, person } = scrubBoth(text, secrets, registrySubsNow());
+    return { text: model.text, counts: model.counts, key: person.text };
+};
+
+/** forModel's and maskSource's text when the secrets cannot be read: nothing of the raw text. */
+const UNCHECKED = "Error: the tool failed (its message could not be checked).";
+
+/**
+ * A tool's text clipped to `n` characters for the model (`scrubClip`): the config and the registry are read ONCE, and
+ * the model's text (config secrets, registered values, token shapes) and the person's key (registered values only, as
+ * {@link forPerson}) are both built from that one snapshot, each scrubbing only a window around its own cut.
+ * @param raw the tool's text, unclipped
+ * @param n the most characters the model's text may hold
+ * @param side which end is kept
+ * @returns the model's text, whether it differs from the raw span it covers, the kept names and cuts, that span
+ *  [from, to) of `whole` raw characters, and the key; forModel's failure sentence when the secrets cannot be read
+ */
+export async function clipForModel(raw: string, n: number, side: "head" | "tail"): Promise<ModelClip> {
+    return (await clipSnapshot())(raw, n, side);
+}
+
+/** What {@link clipForModel} returns: the model's text, whether it differs from the raw span it covers, the kept names
+ *  and cuts, that span [from, to) of `whole` raw characters, and the person's key. */
+export type ModelClip = { text: string; changed: boolean; counts: Record<string, number>; cuts: RedactionCut[]; from: number; to: number; whole: number; key: string };
+
+/**
+ * The config and the registry read ONCE, as a clip {@link clipForModel} makes, for a caller that clips synchronously
+ * (page-answer-caps.ts) or clips several texts of one answer from the same snapshot.
+ * @returns the clip over that snapshot; every call gives forModel's failure sentence when either could not be read
+ */
+export async function clipSnapshot(): Promise<(raw: string, n: number, side: "head" | "tail") => ModelClip> {
+    let secrets: SecretSub[] | null = null, registry = true;
+    try { secrets = await configSecrets(); } catch { secrets = null; }
+    try { await registryReady(); } catch { registry = false; }
+    const subs = registrySubsNow();
+    return (raw, n, side) => {
+        const key = registry ? scrubClip(raw, n, side, [], subs, false).text : REGISTRY_NOT_READ;
+        if (!secrets || !registry) return { text: "Error: the tool failed (its message could not be checked).", changed: true, counts: {}, cuts: [], from: 0, to: 0, whole: raw.length, key };
+        const m = scrubClip(raw, n, side, secrets, subs, true);
+        return { text: m.text, changed: m.text !== raw.slice(m.from, m.to), counts: m.counts, cuts: m.cuts, from: m.from, to: m.to, whole: m.whole, key };
+    };
+}
+
+/**
+ * Where a clip of a text the worker holds whole should cut it, with the config and the registry read ONCE: the end (a
+ * head) or the start (a tail) of the raw span {@link clipForModel}'s text covers, so the cut never falls inside a value (a value straddling it is
+ * dropped whole) and the scrub the text crosses next (the tool hook, a turn's scrub) masks what is kept, records it, and
+ * gives at most `n` characters, as `scrubClip` does from the same snapshot. Only a window around the cut is read.
+ * @param loose whether the registered values also take the whitespace-tolerant match (a text read from the page), as
+ *  the scrub after the clip does: the cut then moves off any span that match finds, read on the whole text
+ * @returns the cut over that snapshot, or null when either could not be read (the scrub after the clip then fails closed)
+ */
+export async function cutSnapshot(loose = false): Promise<RawCut | null> {
+    let secrets: SecretSub[];
+    try { secrets = await configSecrets(); await registryReady(); } catch { return null; }
+    const subs = registrySubsNow();
+    return (raw, n, side) => { const m = scrubClip(raw, n, side, secrets, subs, true, loose); return side === "head" ? m.to : m.from; };
+}
+
+/**
+ * Where a cut ml.sh head's raw text stops (`heldCut`), with the config's secrets and the registry as they are now.
+ * @param raw the head's text, decoded
+ * @returns the cut, in UTF-16 code units of `raw`; `raw.length` when the secrets cannot be read, since the head is then
+ *  scrubbed by {@link forModel}, which fails closed on its own
+ */
+export async function headCut(raw: string): Promise<number> {
+    try { const secrets = await configSecrets(); await registryReady(); return heldCut(raw, secrets, registrySubsNow()); } catch { return raw.length; }
 }
 
 /**
@@ -201,7 +286,7 @@ export async function forModelMessages(messages: NeutralMessage[]): Promise<Neut
     // A message is text or nothing (NeutralMessage). Content of any other shape (an array of parts an asker built) is
     // refused rather than sent unread: the scrub reads only strings.
     if (messages.some((m) => m.content != null && typeof m.content !== "string")) throw new Error("The request was not sent: a message's content was not text.");
-    const scrub = (t: string): string => scrubRegistry(scrubSecrets(t, secrets), subs).text;
+    const scrub = (t: string): string => scrubAll(t, secrets, subs).text;
     // The content, and an assistant turn's thinking, which a backend that asks for it is sent too.
     // An assistant turn's calls carry their arguments as text (or an object whose string leaves are text) too.
     const deep = (v: unknown): unknown => typeof v === "string" ? scrub(v) : Array.isArray(v) ? v.map(deep) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) : v;
@@ -426,11 +511,12 @@ export function withAsIs<T extends { typed: string; context: unknown[] }>(displa
  * A text the person reads (the run log's `key`, which keeps an error's raw text for extension pages): the registered
  * values taken out, the backend's own secrets left as they are.
  * @param text the raw text
+ * @param loose whether the registered values also take the whitespace-tolerant match (a result read from the page)
  * @returns the text without a registered value
  */
-export function forPerson(text: string): string {
+export function forPerson(text: string, loose = false): string {
     if (!registryIsReady()) { void registryReady().catch(() => {}); return REGISTRY_NOT_READ; }
-    return scrubRegistry(text, registrySubsNow()).text;
+    return scrubRegistry(text, registrySubsNow(), loose).text;
 }
 
 /** What a crossing that cannot wait shows in place of its text before the registry is read. */
@@ -457,8 +543,12 @@ function bareSubs(): RegistrySub[] {
 }
 
 /**
- * A page-started model request, scrubbed where it leaves the worker for the backend: every message's text, in every
- * role (the page composed all of them), has each registered value replaced by `[REDACTED]`, with no name and no count.
+ * A page-started model request, scrubbed where it leaves the worker for the backend: every string and every key in it
+ * (every message's text in every role, a call's id, name and arguments, a tool result's `tool_call_id`, the model, the
+ * tools and their parameters, the schema, the server tool ids: the page composed all of them) has each registered value
+ * replaced by `[REDACTED]`, with no name and no count, matched as a result read from the page is: with whitespace
+ * ignored as well. Image bytes (a message's `images`, a content part's `image_url`) are left as they are, and so are
+ * the request's own field names and its `extend` profile. Two keys of one object that scrub to one text leave the later.
  * Nothing about it is reported to the page.
  * @param payload the request as the page sent it
  * @returns the request the backend may get (the same object when nothing matched)
@@ -467,47 +557,88 @@ export async function forBackendFromPage<T>(payload: T): Promise<T> {
     await registryReady();
     const subs = bareSubs();
     if (!subs.length || !payload || typeof payload !== "object") return payload;
-    const msgs = (payload as { messages?: unknown }).messages;
-    if (!Array.isArray(msgs)) return payload;
     let changed = false;
-    const scrub = (t: string): string => { const r = scrubRegistry(t, subs).text; if (r !== t) changed = true; return r; };
-    const next = msgs.map((m) => {
-        if (!m || typeof m !== "object") return m;
-        const c = (m as { content?: unknown }).content;
-        let out = m as Record<string, unknown>;
-        if (typeof c === "string") out = { ...out, content: scrub(c) };
-        else if (Array.isArray(c)) out = { ...out, content: c.map((part) => part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string" ? { ...part, text: scrub((part as { text: string }).text) } : part) };
-        // An assistant turn carries its calls' arguments as text too: in the neutral shape every sender here builds
-        // (`{ id, name, arguments }`, a string or an object, which API_FORMATS converts at send time), and in OpenAI's
-        // wire shape (`function.arguments`) a page may send as it is.
-        const calls = (m as { tool_calls?: unknown }).tool_calls;
-        if (Array.isArray(calls)) out = { ...out, tool_calls: calls.map((tc) => {
-            if (!tc || typeof tc !== "object") return tc;
-            let call = tc as Record<string, unknown>;
-            if ("arguments" in call) call = { ...call, arguments: scrubArgs(call.arguments, scrub) };
-            const f = call.function as { arguments?: unknown } | undefined;
-            if (f && typeof f === "object" && "arguments" in f) call = { ...call, function: { ...f, arguments: scrubArgs(f.arguments, scrub) } };
-            return call;
-        }) };
+    // Every string is page-composed: the whitespace-tolerant match too, as for a result read from the page.
+    const scrub = (t: string): string => { const r = scrubRegistry(t, subs, true).text; if (r !== t) changed = true; return r; };
+    // A request's own fields, a message's and a call's are read by name (API_FORMATS rebuilds them), so their names
+    // are kept; what a field holds is the page's.
+    const fields = (o: object, each: (k: string, v: unknown) => unknown): Record<string, unknown> => {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(o)) own(out, k, each(k, v));
         return out;
-    });
-    return changed ? { ...payload, messages: next } : payload;
+    };
+    const call = (tc: unknown): unknown => !tc || typeof tc !== "object" || Array.isArray(tc) ? scrubDecoded(tc, scrub) : fields(tc, (k, v) =>
+        k === "arguments" ? scrubArgs(v, scrub)
+        // OpenAI's wire shape (`function: { name, arguments }`), which a page may send as it is.
+        : k === "function" && v && typeof v === "object" && !Array.isArray(v) ? fields(v, (fk, fv) => (fk === "arguments" ? scrubArgs(fv, scrub) : scrubDecoded(fv, scrub)))
+        : scrubDecoded(v, scrub));
+    // A content part is sent as it is, its keys included; an image part's bytes are not text.
+    const part = (p: unknown): unknown => !p || typeof p !== "object" || Array.isArray(p) ? scrubDecoded(p, scrub) : partFields(p);
+    const partFields = (p: object): Record<string, unknown> => {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(p)) own(out, scrub(k), k === "image_url" ? v : scrubDecoded(v, scrub));
+        return out;
+    };
+    const message = (m: unknown): unknown => !m || typeof m !== "object" || Array.isArray(m) ? scrubDecoded(m, scrub) : fields(m, (k, v) =>
+        k === "images" ? v
+        : k === "content" && Array.isArray(v) ? v.map(part)
+        : k === "tool_calls" && Array.isArray(v) ? v.map(call)
+        : scrubDecoded(v, scrub));
+    const next = fields(payload, (k, v) => (k === "extend" ? v : k === "messages" && Array.isArray(v) ? v.map(message) : scrubDecoded(v, scrub)));
+    return changed ? next as T : payload;
+}
+
+/** Sets an own property, `__proto__` included (which an assignment would take as the prototype). */
+function own(o: Record<string, unknown>, k: string, v: unknown): void {
+    Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
 }
 
 /**
- * A tool call's arguments, scrubbed: a string as text, an object through its JSON (keys included) and back. A scrubbed
- * JSON that no longer parses is sent as the scrubbed text, which holds no value either.
+ * A tool call's arguments, scrubbed on their DECODED strings: an object's keys and string values, and a string argument
+ * that parses as JSON, are matched as the decoded text (so a JSON escape such as `\n` or `\u2028` is the whitespace it
+ * stands for) and written back as JSON; the JSON text is then scrubbed as well. A string that does not parse is
+ * matched as text. A scrubbed JSON that no longer parses is sent as the scrubbed text, which holds no value either.
  * @param args the arguments, a string or an object
  * @param scrub the text scrub
  * @returns the arguments, the same value when nothing changed
  */
 function scrubArgs(args: unknown, scrub: (t: string) => string): unknown {
-    if (typeof args === "string") return scrub(args);
+    if (typeof args === "string") {
+        let parsed: unknown;
+        try { parsed = JSON.parse(args); } catch { return scrub(args); }
+        const walked = scrubDecoded(parsed, scrub);
+        return scrub(walked === parsed ? args : JSON.stringify(walked));
+    }
     if (!args || typeof args !== "object") return args;
-    const text = JSON.stringify(args);
+    const walked = scrubDecoded(args, scrub);
+    const text = JSON.stringify(walked);
     const out = scrub(text);
-    if (out === text) return args;
+    if (out === text) return walked;
     try { return JSON.parse(out); } catch { return out; }
+}
+
+/**
+ * A parsed JSON value with every string in it, keys included, scrubbed as decoded text.
+ * @param v the value
+ * @param scrub the text scrub
+ * @returns the value, the same one when nothing changed
+ */
+function scrubDecoded(v: unknown, scrub: (t: string) => string): unknown {
+    if (typeof v === "string") return scrub(v);
+    if (Array.isArray(v)) {
+        const out = v.map((x) => scrubDecoded(x, scrub));
+        return out.some((x, i) => x !== v[i]) ? out : v;
+    }
+    if (!v || typeof v !== "object") return v;
+    let changed = false;
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) {
+        const k2 = scrub(k), x2 = scrubDecoded(x, scrub);
+        if (k2 !== k || x2 !== x) changed = true;
+        // An own `__proto__` key is set as a key, not as the prototype; two keys that scrub to one leave the later.
+        own(out, k2, x2);
+    }
+    return changed ? out : v;
 }
 
 /**

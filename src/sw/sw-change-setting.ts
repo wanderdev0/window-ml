@@ -7,11 +7,10 @@
 // card showed, over the value it showed as current, or nothing.
 
 import { DEFAULT_CONFIG, SETTING_PLACES, modelFilterAllows, publicConfig, type MlConfig, type SettingPlace } from "../contract/contract-config";
-import type { EffectsData } from "../effects";
-import { configTypeOk, domainAllows, modelWritable, settingDecl, settingWidens, type SettingClass } from "../setting-class";
+import { configTypeOk, domainAllows, modelWritable, settingDecl, settingTakes, settingWidens, type SettingClass } from "../setting-class";
 import { SETTING_TEXT } from "../setting-text";
 import { defineState } from "../state-registry";
-import { judgeCall, navigateFacts } from "./sw-policies";
+import { judgeCall, navigateFacts, settingFacts } from "./sw-policies";
 import { getConfig, listAvailableModels } from "./sw-llm";
 import { recordRunLog } from "./sw-run-log";
 
@@ -86,11 +85,14 @@ export async function checkSettingChange(args: Record<string, unknown>, deps: Se
     if (!("value" in args)) return { error: `Error: change_setting needs \`value\`, the new value of ${key}.` };
     const to = args.value;
     const k = key as keyof MlConfig & string;
-    if (!configTypeOk(k, to)) return { error: `Error: ${key} takes ${shown(DEFAULT_CONFIG[k]).length > 40 ? typeof DEFAULT_CONFIG[k] : `a value like ${shown(DEFAULT_CONFIG[k])}`}; ${shown(to)?.slice(0, 80)} is not one.` };
+    // An ordinary key's domain says what it takes in words, so a value of the wrong type and one outside the domain get
+    // the same sentence; a model key's list is the server's, and a guarded key has no domain.
+    const takes = decl.class === "ordinary" && decl.domain.kind !== "model" ? `Error: ${shown(to)?.slice(0, 80)} is not a value ${key} takes: it takes ${settingTakes(key)}.` : null;
+    if (!configTypeOk(k, to)) return { error: takes ?? `Error: ${key} takes ${shown(DEFAULT_CONFIG[k]).length > 40 ? typeof DEFAULT_CONFIG[k] : `a value like ${shown(DEFAULT_CONFIG[k])}`}; ${shown(to)?.slice(0, 80)} is not one.` };
     if (typeof to === "string" && to.length > SETTING_STRING_MAX) return { error: `Error: ${key} takes at most ${SETTING_STRING_MAX} characters.` };
     if (decl.class === "ordinary") {
         const ok = domainAllows(decl.domain, to);
-        if (ok === false) return { error: `Error: ${shown(to).slice(0, 80)} is not a value ${key} takes.` };
+        if (ok === false) return { error: takes ?? `Error: ${shown(to)?.slice(0, 80)} is not a value ${key} takes.` };
         if (ok === null && !(to === "" && DEFAULT_CONFIG[k] === "")) {
             const ids = await deps.modelIds().catch(() => null);
             if (!ids) return { error: `Error: the server's model list could not be read, so ${key} cannot be checked. Nothing was changed.` };
@@ -103,15 +105,6 @@ export async function checkSettingChange(args: Record<string, unknown>, deps: Se
     const from = (deps.config as unknown as Record<string, unknown>)[key] ?? DEFAULT_CONFIG[k];
     if (sameValue(from, to)) return { error: `Error: ${key} is already ${shown(to)}. Nothing was changed.` };
     return { change: { key: k, from, to, class: decl.class, widens: settingWidens(k, from, to) } };
-}
-
-/**
- * The facts a `setting` policy sees (POLICIES.md): the key, both values, the class, whether this change widens, and an
- * effect nobody resolved, so the built-in default frees nothing.
- * @param c the checked change
- */
-export function settingFacts(c: SettingChange): Record<string, unknown> & { effects: EffectsData } {
-    return { kind: "setting", key: c.key, from: c.from, to: c.to, class: c.class, widens: c.widens, effects: "unknown" };
 }
 
 // --- a declined guarded change, for the rest of the run ---

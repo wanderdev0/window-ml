@@ -3,7 +3,7 @@
 // tab does to the sessions it hosted. Against the built bundle, like background.test.js.
 const { test } = require("node:test");
 const assert = require("node:assert");
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey } = require("./helpers");
 
 const PAGE = { url: "chrome-extension://test/chat.html" };
 const config = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "" };
@@ -15,6 +15,9 @@ const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((
 const tab = (id, url = `https://site${id}.example/`) => ({ tab: { id, url, title: `Site ${id}` }, url });
 const ev = (hash, kind, over = {}) => ({ kind, id: hash, ts: 1, save: false, session: { hash, turn: 0 }, ...over });
 const start = (hash) => ev(hash, "agent", { task: "look it up", model: "m", maxSteps: 5, config: null });
+// A page's own session is filed under its origin's key (docs/dev/state.md, "A page's sessions: its origin's namespace"),
+// mapped after an async digest: a row naming one looks it up here, after a flush.
+const pk = (id, hash) => pageKey(`https://site${id}.example`, hash);
 
 /** An extension page's connection, subscribed to the index. */
 function openPage(bg) {
@@ -56,20 +59,23 @@ test("a page's forwarded events land in the index under its own tab, and another
     const { port, rows } = openPage(bg);
     await bg.send({ type: "ML_SESSION_EVENT", event: start("aaaa0001") }, tab(7));
     await bg.send({ type: "ML_DEBUG_EVENT", event: ev("cccc0003", "chat", { request: { model: "m", messages: [{ role: "user", content: "hi" }] }, config: {} }) }, tab(7));
-    const row = rows().get("aaaa0001");
+    await flush();
+    const row = rows().get(pk(7, "aaaa0001"));
     assert.equal(row.status, "running");
     assert.deepEqual(row.page, { url: "https://site7.example/", title: "Site 7", tabId: 7 }, "the page is the browser's report of the tab, not the event's claim");
-    assert.equal(rows().get("cccc0003").task, "hi", "the DevTools forward feeds the index too");
+    assert.equal(rows().get(pk(7, "cccc0003")).task, "hi", "the DevTools forward feeds the index too");
 
-    port.send({ type: "events", sub: 1, hash: "aaaa0001" });
+    port.send({ type: "events", sub: 1, hash: pk(7, "aaaa0001") });
     await bg.send({ type: "ML_SESSION_EVENT", event: ev("aaaa0001", "agent-result", { summary: "forged", steps: 1, hitCap: false }) }, tab(8));
     await bg.send({ type: "ML_SESSION_EVENT", event: ev("aaaa0001", "agent-result", { summary: "real", steps: 1, hitCap: false }) }, tab(7));
+    await flush();
     const results = port.messages.filter((m) => m.type === "stream" && m.message.type === "event" && m.message.event.kind === "agent-result");
     assert.deepEqual(results.map((m) => m.message.event.summary), ["real"]);
-    assert.equal(rows().get("aaaa0001").status, "done");
+    assert.equal(rows().get(pk(7, "aaaa0001")).status, "done");
     // An event with no tab behind it (not from a content script) is ignored.
     void bg.send({ type: "ML_SESSION_EVENT", event: start("dddd0004") }, { url: "https://x/" });
-    assert.equal(rows().has("dddd0004"), false);
+    await flush();
+    assert.equal(rows().has("dddd0004") || rows().has(pageKey("https://x", "dddd0004")), false);
 });
 
 test("a background run's own events reach the index, and the page's copy of its start is not doubled", T, async () => {
@@ -101,12 +107,15 @@ test("a closed tab or a new document interrupts the page-hosted runs it held", T
     const { rows } = openPage(bg);
     await bg.send({ type: "ML_SESSION_EVENT", event: start("aaaa0001") }, tab(7));
     await bg.send({ type: "ML_SESSION_EVENT", event: start("bbbb0002") }, tab(8));
+    // No flush before the reset: it lands after the tab's events still being mapped (afterTabEvents).
     void bg.send({ type: "ML_DEBUG_RESET" }, tab(7));
-    assert.equal(rows().get("aaaa0001").status, "interrupted");
-    assert.equal(rows().get("bbbb0002").status, "running");
+    await flush();
+    assert.equal(rows().get(pk(7, "aaaa0001")).status, "interrupted");
+    assert.equal(rows().get(pk(8, "bbbb0002")).status, "running");
     bg.closeTab(8);
-    assert.equal(rows().get("bbbb0002").status, "interrupted");
-    assert.equal(rows().get("bbbb0002").page.tabId, undefined);
+    await flush();
+    assert.equal(rows().get(pk(8, "bbbb0002")).status, "interrupted");
+    assert.equal(rows().get(pk(8, "bbbb0002")).page.tabId, undefined);
 });
 
 test("an unknown command is answered unsupported", T, async () => {
@@ -131,7 +140,7 @@ test("an unknown command is answered unsupported", T, async () => {
     });
     // `detached`: `agent.start` takes a target with no tab at all (TABLESS_RUN.md), which needs nothing of the harness.
     // `detachedResume`: `session.resume` takes one too, for a saved run whose tab closed.
-    assert.deepEqual({ ...caps, blankStart: undefined }, { chat: true, agent: true, tabs: true, highlight: true, screenshots: true, sideCalls: false, persistence: false, resourcePanel: true, pythonBench: false, localSettings: true, switchModel: true, detached: true, detachedResume: true, attachFiles: true, attachPdf: true, listFiles: true, blankStart: undefined });
+    assert.deepEqual({ ...caps, blankStart: undefined }, { chat: true, agent: true, tabs: true, highlight: true, screenshots: true, sideCalls: false, persistence: false, resourcePanel: true, pythonBench: false, localSettings: true, switchModel: true, detached: true, detachedResume: true, detachTab: true, releaseGraceMin: 10, attachFiles: true, attachPdf: true, listFiles: true, fileThumbnails: true, filePreview: true, blankStart: undefined });
 });
 
 test("a live background run, driven from the chat page: steered while its gate is open, then approved through approval.answer", T, async () => {
@@ -270,19 +279,21 @@ test("a page's { save: true } chat is written ONCE, to both the record resumeCha
 
     void bg.send({ type: "ML_DEBUG_EVENT", event: ev("dddd0001", "chat", { request: { model: "m", messages: session.messages }, config: {} }) }, tab(7));
     await flush();
-    const saved = await bg.send({ type: "SAVE_SESSION", payload: { hash: "dddd0001", session } });
+    const saved = await bg.send({ type: "SAVE_SESSION", payload: { hash: "dddd0001", session } }, tab(7));
     await flush();
 
-    // The page's own contract, unchanged.
+    // The page's own contract, unchanged; the record and the row are both under the page's origin's key.
+    const key = pk(7, "dddd0001");
     assert.deepEqual(saved, { data: true });
-    assert.deepEqual(bg.localStore.ml_session_dddd0001, session);
+    assert.deepEqual(bg.localStore[`ml_session_${key}`], session);
+    assert.deepEqual((await bg.send({ type: "GET_SESSION", payload: { hash: "dddd0001" } }, tab(7))).data, session, "the page reads back its own name");
 
     // A chat that persists itself is a session to KEEP, so the history has a row to live on.
-    assert.equal(page.rows().get("dddd0001").saved, true);
-    const row = await storedRow(idb, "dddd0001");
+    assert.equal(page.rows().get(key).saved, true);
+    const row = await storedRow(idb, key);
     assert.equal(row?.form, 2);
     assert.equal(row.history, undefined, "the row carries no history, the records do");
-    const stored = await storedHistory(idb, "dddd0001");
+    const stored = await storedHistory(idb, key);
     assert.equal(stored.meta?.kind, "chat");
     assert.deepEqual(stored.messages, session.messages);
 });
@@ -324,6 +335,33 @@ test("a run's history is kept for a session the store holds, and dropped for one
     assert.equal(await storedRow(idb, "run00011", 3), null);
 });
 
+test("a kept run whose first turn FAILED after a tool step stores the history it reached, with bases past that step", T, async () => {
+    // What Retry from the stored session resumes from once the worker is gone: without this write the store held
+    // only the per-step checkpoint, taken before the step's result was in and with the turn's own bases.
+    const { IDBFactory } = require("fake-indexeddb");
+    const idb = new IDBFactory();
+    let n = 0;
+    const bg = loadBackground({ config, indexedDB: idb, onFetch: () => (++n === 1
+        ? jsonResponse({ choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "no_such_tool", arguments: "{}" } }] } }] })
+        : jsonResponse({ error: { message: "model runner crashed" } }, 500)) });
+    const port = bg.connect("ml-sessions", PAGE);
+    port.send({ type: "sessions" });
+    bg.context.__mlKeepSessionForTest("run00020");
+    const res = await bg.send({ type: "START_RUN", payload: {
+        runId: "run00020", task: "look it up", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 5,
+        autoApprovePython: false, autoApproveReadonly: false, surface: "off",
+    } }, tab(7));
+    assert.match(res.error || "", /500/, "the turn failed on the second model call");
+    await flush();
+    const stored = await storedHistory(idb, "run00020");
+    assert.equal(stored.meta?.kind, "agent");
+    const last = stored.messages.at(-1);
+    assert.equal(last.role, "tool", "the reached history ends on the finished step's result");
+    assert.equal(last.tool_call_id, "c1");
+    assert.equal(stored.meta.payload.stepBase, 1, "the next turn's steps are numbered after this one");
+    assert.equal(stored.meta.payload.seqBase, 1);
+});
+
 test("session.pin keeps an unsaved session, writes the pin, and a restarted worker lists it pinned", T, async () => {
     const { IDBFactory } = await import("fake-indexeddb");
     const idb = new IDBFactory();
@@ -331,25 +369,26 @@ test("session.pin keeps an unsaved session, writes the pin, and a restarted work
     const page = openPage(bg);
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("eeee0001") }, tab(7));
     void bg.send({ type: "ML_DEBUG_EVENT", event: ev("eeee0001", "agent-result", { answer: "done", steps: 1, status: "done" }) }, tab(7));
-    await flush();
-    assert.equal(page.rows().get("eeee0001").saved, false, "a page script's session, not kept");
+    const key = pk(7, "eeee0001");
+    for (let i = 0; i < 100 && !page.rows().get(key); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(page.rows().get(key).saved, false, "a page script's session, not kept");
 
-    page.port.send({ type: "cmd", id: 1, command: { type: "session.pin", session: { runtime: "local", hash: "eeee0001" }, pinned: true } });
+    page.port.send({ type: "cmd", id: 1, command: { type: "session.pin", session: { runtime: "local", hash: key }, pinned: true } });
     await flush();
     assert.deepEqual(page.port.messages.find((m) => m.type === "result" && m.id === 1)?.result, { ok: true, data: {} });
-    const row = page.rows().get("eeee0001");
+    const row = page.rows().get(key);
     assert.equal(row.pinned, true);
     assert.equal(row.saved, true, "a pin on something that dies with the worker would keep nothing");
 
     // What a restart reads: the stored row carries the pin, and the events the session had before it was pinned.
-    const stored = await storedRow(idb, "eeee0001");
+    const stored = await storedRow(idb, key);
     assert.equal(stored?.summary?.pinned, true);
     assert.ok(stored.count >= 2, "the ring reached the store with the pin");
 
     const next = loadBackground({ config, indexedDB: idb });
     const again = openPage(next);
     let restored;
-    for (let i = 0; i < 30 && !restored; i++) { await flush(); restored = again.rows().get("eeee0001"); }
+    for (let i = 0; i < 30 && !restored; i++) { await flush(); restored = again.rows().get(key); }
     assert.equal(restored?.pinned, true);
 });
 
@@ -369,6 +408,10 @@ async function rowsOnTabs() {
     return idb;
 }
 
+/** storage.session as the worker that wrote those rows left it in this browser session: the mark, and the tab each row
+ *  was given here (row-tabs.ts), which a restore requires before it keeps a row's tab id. */
+const SEEN_WITH_ROWS = { ml_sessions_browser_seen: true, ml_row_tabs: { tabs0041: 41, tabs0042: 42 } };
+
 /** The rows a worker lists once both stored ones are back. */
 async function listedRows(bg) {
     const page = openPage(bg);
@@ -379,7 +422,7 @@ async function listedRows(bg) {
 test("a worker back from an EVICTION drops a stored row's tab that closed meanwhile, and keeps one still open", T, async () => {
     // The mark a worker leaves in storage.session outlives an eviction, so the ids are this browser's and are
     // checked against its open tabs: 41 closed while no worker was there, 42 is still open.
-    const bg = loadBackground({ config, indexedDB: await rowsOnTabs(), session: { ml_sessions_browser_seen: true }, openTabs: [{ id: 42, url: "https://example.com/42", title: "42" }] });
+    const bg = loadBackground({ config, indexedDB: await rowsOnTabs(), session: SEEN_WITH_ROWS, openTabs: [{ id: 42, url: "https://example.com/42", title: "42" }] });
     const rows = await listedRows(bg);
     assert.equal(rows.get("tabs0041").page.tabId, undefined, "a closed tab is not offered");
     assert.equal(rows.get("tabs0041").page.url, "https://example.com/41", "the page it worked on still is");
@@ -411,7 +454,7 @@ test("a dropped tab id is written back: the next start in the same browser does 
 
 test("a restored row's tab closing is written to the store, not only sent", T, async () => {
     const idb = await rowsOnTabs();
-    const bg = loadBackground({ config, indexedDB: idb, session: { ml_sessions_browser_seen: true }, openTabs: [{ id: 41, url: "https://example.com/41" }, { id: 42, url: "https://example.com/42" }] });
+    const bg = loadBackground({ config, indexedDB: idb, session: SEEN_WITH_ROWS, openTabs: [{ id: 41, url: "https://example.com/41" }, { id: 42, url: "https://example.com/42" }] });
     assert.equal((await listedRows(bg)).get("tabs0042").page.tabId, 42, "positive control: an open tab's id is kept");
     bg.closeTab(42);
     for (let i = 0; i < 30 && (await storedRow(idb, "tabs0042"))?.summary?.page?.tabId != null; i++) await new Promise((r) => setTimeout(r, 20));
@@ -436,6 +479,90 @@ test("an unarchived session comes back with no tab id: an archive has no live ta
     assert.ok(rows().has("arch0042"), JSON.stringify(answer));
     assert.equal(rows().get("arch0042").page.tabId, undefined, "tab 42 is another page now, and is not named");
     assert.equal(rows().get("arch0042").page.url, "https://example.com/42");
+});
+
+/** A worker whose archive holds `held` (archive key → record), and the archive ops it was sent. */
+function archiveWorld(held, opts = {}) {
+    const ops = [];
+    const bg = loadBackground({
+        config: { ...config, sessionArchive: true }, indexedDB: opts.idb,
+        onArchiveOp: async (msg) => { ops.push(msg.op); return msg.op === "read" ? { ok: true, result: held[msg.args?.hash] ?? null } : { ok: true, result: msg.op === "list" ? [] : null }; },
+    });
+    return { bg, ops };
+}
+
+test("unarchive onto an id the store already holds leaves the archived record in the archive (defect a)", T, async () => {
+    // The archive's key and the id its summary names can differ (a month file edited by something else). The old code's
+    // restoreSession skipped the stored id, and then removed the archive's copy: the archived session was lost.
+    const { IDBFactory } = require("fake-indexeddb");
+    const { indexedDbBackend } = await import("../src/session/session-store.ts");
+    const idb = new IDBFactory();
+    const now = Date.now();
+    const live = { id: { runtime: "local", hash: "f00d0050" }, kind: "agent", status: "done", createdTs: now, lastTs: now, pendingApprovals: 0, saved: true };
+    await indexedDbBackend(idb).append({ hash: "f00d0050", summary: live, lastTs: now, createdTs: now, bytes: 10, count: 1 }, 0, [start("f00d0050")]);
+    const archived = { summary: { ...live, kind: "chat" }, events: [ev("f00d0050", "chat"), ev("f00d0050", "chat-result")], history: null };
+    const { bg, ops } = archiveWorld({ arch0050: archived }, { idb });
+    const { port } = openPage(bg);
+    for (let i = 0; i < 20; i++) await flush();
+    port.send({ type: "cmd", id: 50, command: { type: "session.unarchive", session: { runtime: "local", hash: "arch0050" } } });
+    let answer;
+    for (let i = 0; i < 100 && !(answer = port.messages.find((m) => m.type === "result" && m.id === 50)?.result); i++) await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 20; i++) await flush();
+    assert.ok(ops.includes("read"), "positive control: the archive was read");
+    assert.ok(!ops.includes("remove"), `the archived record was removed while the store kept another session under its id: ${JSON.stringify(ops)}`);
+    assert.equal(answer?.error?.code, "conflict", `the person was not told: ${JSON.stringify(answer)}`);
+    assert.equal((await storedRow(idb, "f00d0050")).summary.kind, "agent", "the stored session is untouched");
+});
+
+test("unarchive onto an id a live, unsaved session holds moves nothing into the store (defect b)", T, async () => {
+    // Only the index holds the id (a session not saved yet). The old code wrote the archived record into the store under
+    // it, and the live session's own events were appended there when it was saved: two sessions in one record.
+    const { IDBFactory } = require("fake-indexeddb");
+    const idb = new IDBFactory();
+    const now = Date.now();
+    // A page's chat, filed under its origin's key, is a live session the index holds and the store does not.
+    const key = pk(7, "live0051");
+    const archived = { summary: { id: { runtime: "local", hash: key }, kind: "agent", status: "done", createdTs: now, lastTs: now, pendingApprovals: 0, saved: true }, events: [start(key)], history: null };
+    const { bg, ops } = archiveWorld({ arch0051: archived }, { idb });
+    const { port, rows } = openPage(bg);
+    for (let i = 0; i < 20; i++) await flush();
+    bg.send({ type: "ML_SESSION_EVENT", event: ev("live0051", "chat", { request: { model: "m", messages: [{ role: "user", content: "live" }] } }) }, tab(7));
+    for (let i = 0; i < 50 && !rows().has(key); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(rows().has(key), "positive control: the live session is in the index");
+    port.send({ type: "cmd", id: 51, command: { type: "session.unarchive", session: { runtime: "local", hash: "arch0051" } } });
+    let answer;
+    for (let i = 0; i < 100 && !(answer = port.messages.find((m) => m.type === "result" && m.id === 51)?.result); i++) await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 20; i++) await flush();
+    assert.ok(ops.includes("read"), "positive control: the archive was read");
+    assert.equal(await storedRow(idb, key, 5), null, "the archived record was written into the store under the live session's id");
+    assert.ok(!ops.includes("remove"), `the archived record was removed: ${JSON.stringify(ops)}`);
+    assert.equal(answer?.error?.code, "conflict", `the person was not told: ${JSON.stringify(answer)}`);
+});
+test("an archived session moves with its own folder, and comes back with it only when it is that session's", T, async () => {
+    const now = Date.now();
+    const summary = (hash) => ({ id: { runtime: "local", hash }, kind: "agent", status: "done", createdTs: now, lastTs: now, pendingApprovals: 0, saved: true });
+    const ws = "/Users/p/git/proj";
+    // arch0043's archive row (a month file edited by something else) names arch0044's folder; arch0045's summary
+    // carries another id than the key it was read under.
+    const held = {
+        arch0042: { summary: summary("arch0042"), events: [start("arch0042")], history: null, folder: { root: ws, name: "2026-11-20-q3-arch00" } },
+        arch0043: { summary: summary("arch0043"), events: [start("arch0043")], history: null, folder: { root: ws, name: "2026-11-20-q3-9f00aa" } },
+        arch0045: { summary: summary("f00d0045"), events: [start("f00d0045")], history: null, folder: { root: ws, name: "2026-11-20-q3-arch00" } },
+    };
+    const { IDBFactory } = require("fake-indexeddb");
+    const idb = new IDBFactory();
+    const bg = loadBackground({
+        config: { ...config, sessionArchive: true }, indexedDB: idb,
+        onArchiveOp: async (msg) => (msg.op === "read" ? { ok: true, result: held[msg.args?.hash] ?? null } : { ok: true, result: msg.op === "list" ? [] : null }),
+    });
+    const { port, rows } = openPage(bg);
+    for (let i = 0; i < 20; i++) await flush();
+    for (const [i, h] of ["arch0042", "arch0043", "arch0045"].entries()) port.send({ type: "cmd", id: 20 + i, command: { type: "session.unarchive", session: { runtime: "local", hash: h } } });
+    for (let i = 0; i < 100 && !(rows().has("arch0042") && rows().has("arch0043") && rows().has("f00d0045")); i++) await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 20; i++) await flush();
+    assert.deepEqual((await storedRow(idb, "arch0042")).folder, { root: ws, name: "2026-11-20-q3-arch00" });
+    assert.equal((await storedRow(idb, "arch0043")).folder, undefined, "another session's folder is not taken");
+    assert.equal((await storedRow(idb, "f00d0045")).folder, undefined, "checked against the id the row is kept under");
 });
 
 test("every command the contract defines reaches the handler through the port", T, async () => {
@@ -494,11 +621,11 @@ test("every event of a saved session reaches the store, not only the ones that c
     const { IDBFactory } = require("fake-indexeddb");
     const idb = new IDBFactory();
     const bg = loadBackground({ config, indexedDB: idb });
-    bg.context.__mlKeepSessionForTest("cccc0001");
+    bg.context.__mlKeepSessionForTest(pk(7, "cccc0001"));
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("cccc0001") }, tab(7));
     for (let i = 1; i <= 6; i++) void bg.send({ type: "ML_DEBUG_EVENT", event: ev("cccc0001", "agent-step", { step: i, seq: i, tool: "exec", result: `r${i}` }) }, tab(7));
     let row = null;
-    for (let i = 0; i < 100 && !(row?.count >= 7); i++) { await new Promise((r) => setTimeout(r, 20)); row = await storedRow(idb, "cccc0001", 1); }
+    for (let i = 0; i < 100 && !(row?.count >= 7); i++) { await new Promise((r) => setTimeout(r, 20)); row = await storedRow(idb, pk(7, "cccc0001"), 1); }
     assert.equal(row?.count, 7);
 });
 
@@ -508,16 +635,17 @@ test("a kept session's live events say where they sit, and session.backfill coun
     const { IDBFactory } = require("fake-indexeddb");
     const bg = loadBackground({ config, indexedDB: new IDBFactory() });
     const { port } = openPage(bg);
-    bg.context.__mlKeepSessionForTest("dddd0001");
+    bg.context.__mlKeepSessionForTest(pk(7, "dddd0001"));
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("dddd0001") }, tab(7));
     await flush();
-    port.send({ type: "events", sub: 1, hash: "dddd0001" });
+    port.send({ type: "events", sub: 1, hash: pk(7, "dddd0001") });
     await flush();
     for (let i = 1; i <= 4; i++) void bg.send({ type: "ML_DEBUG_EVENT", event: ev("dddd0001", "agent-step", { step: i, seq: i, tool: "exec", result: `r${i}` }) }, tab(7));
     // An unkept session's events carry a position too, counted by the INDEX rather than the store: its history is
     // the ring, and `session.backfill` pages that, so a client can read back to its start as long as it is held.
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("eeee0001") }, tab(8));
-    port.send({ type: "events", sub: 2, hash: "eeee0001" });
+    await flush();
+    port.send({ type: "events", sub: 2, hash: pk(8, "eeee0001") });
     void bg.send({ type: "ML_DEBUG_EVENT", event: ev("eeee0001", "agent-step", { step: 1, seq: 1, tool: "exec", result: "x" }) }, tab(8));
     let live = [];
     for (let i = 0; i < 100 && live.length < 4; i++) {
@@ -529,7 +657,7 @@ test("a kept session's live events say where they sit, and session.backfill coun
     assert.equal(other.length, 1);
     assert.equal(other[0].message.pos, 1, "the second event of a session the runtime does not keep");
 
-    port.send({ type: "cmd", id: 8, command: { type: "session.backfill", session: { runtime: "local", hash: "eeee0001" } } });
+    port.send({ type: "cmd", id: 8, command: { type: "session.backfill", session: { runtime: "local", hash: pk(8, "eeee0001") } } });
     let unkept = null;
     for (let i = 0; i < 100 && !unkept; i++) { await flush(); unkept = port.messages.find((m) => m.type === "result" && m.id === 8)?.result; }
     assert.equal(unkept.ok, true, JSON.stringify(unkept));
@@ -537,7 +665,7 @@ test("a kept session's live events say where they sit, and session.backfill coun
     assert.equal(unkept.data.from, 0);
     assert.equal(unkept.data.truncated, false, "nothing of it has been lost, so nothing is reported lost");
 
-    port.send({ type: "cmd", id: 9, command: { type: "session.backfill", session: { runtime: "local", hash: "dddd0001" }, before: 3, limit: 2 } });
+    port.send({ type: "cmd", id: 9, command: { type: "session.backfill", session: { runtime: "local", hash: pk(7, "dddd0001") }, before: 3, limit: 2 } });
     let page = null;
     for (let i = 0; i < 100 && !page; i++) { await flush(); page = port.messages.find((m) => m.type === "result" && m.id === 9)?.result; }
     assert.equal(page.ok, true, JSON.stringify(page));
@@ -637,10 +765,10 @@ test("session storage stats answer an extension page and refuse a page", T, asyn
     const { IDBFactory } = require("fake-indexeddb");
     const idb = new IDBFactory();
     const bg = loadBackground({ config, indexedDB: idb });
-    bg.context.__mlKeepSessionForTest("ffff0001");
+    bg.context.__mlKeepSessionForTest(pk(7, "ffff0001"));
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("ffff0001") }, tab(7));
     void bg.send({ type: "ML_DEBUG_EVENT", event: ev("ffff0001", "agent-step", { step: 1, seq: 1, tool: "exec", result: "r".repeat(300) }) }, tab(7));
-    for (let i = 0; i < 100 && !((await storedRow(idb, "ffff0001", 1))?.count >= 2); i++) await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 100 && !((await storedRow(idb, pk(7, "ffff0001"), 1))?.count >= 2); i++) await new Promise((r) => setTimeout(r, 20));
 
     const refused = await bg.send({ type: "SESSION_STORAGE_STATS" }, tab(7));
     assert.match(refused.error, /Refused/);
@@ -649,7 +777,7 @@ test("session storage stats answer an extension page and refuse a page", T, asyn
     assert.equal(data.sessions, 1);
     assert.equal(data.events, 2);
     assert.ok(data.toolOutput >= 300);
-    assert.equal(data.top[0].hash, "ffff0001");
+    assert.equal(data.top[0].hash, pk(7, "ffff0001"));
 });
 
 test("the store budget: 0 caps nothing, and a lowered budget applies at once", T, async () => {
@@ -689,26 +817,26 @@ test("the runtime titles a session it keeps, once, never one it does not, and a 
     });
     const page = openPage(bg);
     await flush();
-    bg.context.__mlKeepSessionForTest("abcd0001");
+    bg.context.__mlKeepSessionForTest(pk(7, "abcd0001"));
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("abcd0001") }, tab(7));
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("abcd0002") }, tab(8));   // a page script's: not kept
-    for (let i = 0; i < 100 && !page.rows().get("abcd0001")?.title; i++) await new Promise((r) => setTimeout(r, 20));
-    assert.equal(page.rows().get("abcd0001").title, "Lamp hunt 1");
+    for (let i = 0; i < 100 && !page.rows().get(pk(7, "abcd0001"))?.title; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(page.rows().get(pk(7, "abcd0001")).title, "Lamp hunt 1");
     void bg.send({ type: "ML_DEBUG_EVENT", event: ev("abcd0001", "agent-step", { step: 1, seq: 1, tool: "exec", result: "r" }) }, tab(7));
     await flush();
     assert.equal(titleCalls.length, 1, "once, not per event, and never for the session nobody kept");
     assert.match(titleCalls[0], /look it up/);
 
-    const rename = (id, title) => { page.port.send({ type: "cmd", id, command: { type: "session.rename", session: { runtime: "local", hash: "abcd0001" }, title } }); };
+    const rename = (id, title) => { page.port.send({ type: "cmd", id, command: { type: "session.rename", session: { runtime: "local", hash: pk(7, "abcd0001") }, title } }); };
     rename(1, "My lamp");
     await flush();
-    assert.equal(page.rows().get("abcd0001").title, "My lamp");
-    assert.equal(page.rows().get("abcd0001").renamed, true);
+    assert.equal(page.rows().get(pk(7, "abcd0001")).title, "My lamp");
+    assert.equal(page.rows().get(pk(7, "abcd0001")).renamed, true);
 
     rename(2, "");
-    for (let i = 0; i < 100 && page.rows().get("abcd0001")?.title !== "Lamp hunt 2"; i++) await new Promise((r) => setTimeout(r, 20));
-    assert.equal(page.rows().get("abcd0001").title, "Lamp hunt 2", "cleared: generated again");
-    assert.equal(page.rows().get("abcd0001").renamed, undefined);
+    for (let i = 0; i < 100 && page.rows().get(pk(7, "abcd0001"))?.title !== "Lamp hunt 2"; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(page.rows().get(pk(7, "abcd0001")).title, "Lamp hunt 2", "cleared: generated again");
+    assert.equal(page.rows().get(pk(7, "abcd0001")).renamed, undefined);
 });
 
 test("a session's title has one owner: every surface asking gets the worker's one name, from one model call", T, async () => {
@@ -728,21 +856,21 @@ test("a session's title has one owner: every surface asking gets the worker's on
     const messages = [{ role: "system", content: "You write short titles for a request." }, { role: "user", content: "look it up" }];
     const ext = { url: "chrome-extension://test/sidebar/sidebar.html" };
     // The overlay sidebar, the DevTools panel and the chat page, all at once.
-    page.port.send({ type: "cmd", id: 1, command: { type: "side.call", runtime: "local", purpose: "title", session: { runtime: "local", hash: "abcd0003" }, messages, maxTokens: 32 } });
+    page.port.send({ type: "cmd", id: 1, command: { type: "side.call", runtime: "local", purpose: "title", session: { runtime: "local", hash: pk(9, "abcd0003") }, messages, maxTokens: 32 } });
     const [a, b] = await Promise.all([
-        bg.send({ type: "SESSION_TITLE", payload: { hash: "abcd0003", messages } }, ext),
-        bg.send({ type: "SESSION_TITLE", payload: { hash: "abcd0003", messages } }, { url: "chrome-extension://test/sidebar/devtools.html" }),
+        bg.send({ type: "SESSION_TITLE", payload: { hash: pk(9, "abcd0003"), messages } }, ext),
+        bg.send({ type: "SESSION_TITLE", payload: { hash: pk(9, "abcd0003"), messages } }, { url: "chrome-extension://test/sidebar/devtools.html" }),
     ]);
     let reply;
     for (let i = 0; i < 100 && !reply; i++) { await new Promise((r) => setTimeout(r, 10)); reply = page.port.messages.find((m) => m.type === "result" && m.id === 1); }
     assert.equal(titleCalls, 1, "asked once, however many surfaces asked");
     assert.deepEqual([a.data, b.data, reply.result.data.content], ["Lamp hunt 1", "Lamp hunt 1", "Lamp hunt 1"]);
-    assert.equal(page.rows().get("abcd0003").title, "Lamp hunt 1", "kept in the index, so the chat page shows the same name");
+    assert.equal(page.rows().get(pk(9, "abcd0003")).title, "Lamp hunt 1", "kept in the index, so the chat page shows the same name");
     // Asked again later: the kept one, with no second call.
-    assert.equal((await bg.send({ type: "SESSION_TITLE", payload: { hash: "abcd0003", messages } }, ext)).data, "Lamp hunt 1");
+    assert.equal((await bg.send({ type: "SESSION_TITLE", payload: { hash: pk(9, "abcd0003"), messages } }, ext)).data, "Lamp hunt 1");
     assert.equal(titleCalls, 1);
     // A page may not spend utility calls naming sessions.
-    assert.match((await bg.send({ type: "SESSION_TITLE", payload: { hash: "abcd0003", messages } }, tab(9))).error, /Refused/);
+    assert.match((await bg.send({ type: "SESSION_TITLE", payload: { hash: pk(9, "abcd0003"), messages } }, tab(9))).error, /Refused/);
 });
 
 // --- the utility model's calls (titles, side.call) cross the by-value scrub like every other model-bound text ---
@@ -772,10 +900,10 @@ function utilityWorld(local = { ml_secret_registry: [SECRET] }) {
 test("a registered value in a saved session's task never reaches the utility model in its title call", T, async () => {
     const { bg, bodies, page } = utilityWorld();
     await flush();
-    bg.context.__mlKeepSessionForTest(KEPT);
+    bg.context.__mlKeepSessionForTest(pk(7, KEPT));
     void bg.send({ type: "ML_DEBUG_EVENT", event: { ...start(KEPT), task: `log in with ${SECRET.value} please` } }, tab(7));
-    for (let i = 0; i < 100 && !page.rows().get(KEPT)?.title; i++) await new Promise((r) => setTimeout(r, 20));
-    assert.equal(page.rows().get(KEPT).title, "Lamp hunt", "the title call was made");
+    for (let i = 0; i < 100 && !page.rows().get(pk(7, KEPT))?.title; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(page.rows().get(pk(7, KEPT)).title, "Lamp hunt", "the title call was made");
     const sent = bodies.find((b) => /titles for a request/.test(b));
     assert.ok(sent.includes(`[REDACTED:${SECRET.name}]`), sent);
     assert.ok(!bodies.some((b) => b.includes(SECRET.value)), "no request carried the value");
@@ -800,15 +928,15 @@ test("with the registry unreadable the utility model is not called at all, for a
     // A value storage cannot clone makes every read of the registry throw.
     const { bg, bodies, page } = utilityWorld({ ml_secret_registry: () => {} });
     await flush();
-    bg.context.__mlKeepSessionForTest(KEPT);
+    bg.context.__mlKeepSessionForTest(pk(7, KEPT));
     void bg.send({ type: "ML_DEBUG_EVENT", event: { ...start(KEPT), task: `log in with ${SECRET.value} please` } }, tab(7));
-    page.port.send({ type: "cmd", id: 1, command: { type: "side.call", runtime: "local", purpose: "summary", session: SESSION, messages: [{ role: "user", content: `x ${SECRET.value}` }], maxTokens: 32 } });
+    page.port.send({ type: "cmd", id: 1, command: { type: "side.call", runtime: "local", purpose: "summary", session: { runtime: "local", hash: pk(7, KEPT) }, messages: [{ role: "user", content: `x ${SECRET.value}` }], maxTokens: 32 } });
     let reply;
     for (let i = 0; i < 100 && !reply; i++) { await new Promise((r) => setTimeout(r, 10)); reply = page.port.messages.find((m) => m.type === "result" && m.id === 1); }
     await flush();
     assert.equal(reply.result.ok, false, "the side call failed rather than went out");
     assert.ok(!JSON.stringify(reply).includes(SECRET.value));
-    assert.equal(page.rows().get(KEPT)?.title, undefined, "no title: the list shows the task");
+    assert.equal(page.rows().get(pk(7, KEPT))?.title, undefined, "no title: the list shows the task");
     assert.deepEqual(bodies, [], "nothing reached the backend");
 });
 
@@ -851,6 +979,42 @@ test("an extension frame's utility FETCH_LLM (the HUD summary) sends no register
     assert.deepEqual(messages, sent, "the asker's messages are as they were");
 });
 
+test("a page-composed request's registered value split by whitespace is sent as one [REDACTED], the whitespace around it kept", T, async () => {
+    const { bg, bodies } = utilityWorld();
+    await flush();
+    const split = `${SECRET.value.slice(0, 6)}\n  ${SECRET.value.slice(6)}`;
+    const r = await bg.send({ type: "FETCH_LLM", payload: { messages: [{ role: "user", content: `summarise: password ${split} \n done` }], extend: "utility", maxTokens: 48, think: false } }, { url: "chrome-extension://test/sidebar/sidebar.html" });
+    await flush();
+    assert.equal(r.data, "Lamp hunt", "the call was made");
+    const body = bodies.find((b) => b.includes("summarise"));
+    assert.equal(JSON.parse(body).messages.at(-1).content, "summarise: password [REDACTED] \n done");
+});
+
+test("a registered value split by whitespace is sent as one [REDACTED] from a content part's text and from a call's arguments", T, async () => {
+    const { bg, bodies } = utilityWorld();
+    await flush();
+    // Spaces, not a newline: JSON writes a newline in a call's arguments as the escape `\n`, which is not whitespace.
+    const split = `${SECRET.value.slice(0, 6)}   ${SECRET.value.slice(6)}`;
+    const tail = SECRET.value.slice(6);
+    const places = {
+        "a content part's text": [{ role: "user", content: [{ type: "text", text: `see ${split} here` }] }],
+        "a call's arguments": [
+            { role: "user", content: "go" },
+            { role: "assistant", content: "", tool_calls: [{ id: "c1", name: "type", arguments: JSON.stringify({ text: split }) }] },
+            { role: "tool", tool_call_id: "c1", content: "ok" },
+        ],
+    };
+    for (const [where, messages] of Object.entries(places)) {
+        const before = bodies.length;
+        const r = await bg.send({ type: "FETCH_LLM", payload: { messages, extend: "utility", maxTokens: 48 } }, { url: "chrome-extension://test/sidebar/sidebar.html" });
+        await flush();
+        assert.equal(r.data, "Lamp hunt", `${where}: the call was made`);
+        const sent = bodies.slice(before);
+        assert.ok(sent.length > 0, `${where}: a body was sent`);
+        for (const b of sent) assert.ok(!b.includes(tail) && b.includes("[REDACTED]"), `${where}: ${b}`);
+    }
+});
+
 test("a utility FETCH_LLM's tool call with OBJECT arguments sends no registered value, in a value or a key, and stays an object", T, async () => {
     const { bg, bodies } = utilityWorld();
     await flush();
@@ -883,6 +1047,9 @@ test("a title or side.call turn's tool_calls arguments are scrubbed too, and the
     await flush();
     const messages = [
         { role: "assistant", content: "", tool_calls: [{ id: "c1", name: "type", arguments: `{"text":"${SECRET.value}"}` }, { id: "c2", name: "type", arguments: { text: SECRET.value, nested: [SECRET.value] } }] },
+        // Answered, so the calls are sent: a call with no result after it is left out of every request (cut-call.ts `sendable`).
+        { role: "tool", tool_call_id: "c1", content: "ok" },
+        { role: "tool", tool_call_id: "c2", content: "ok" },
         { role: "user", content: "name this" },
     ];
     const sent = structuredClone(messages);
@@ -942,10 +1109,10 @@ test("the storage history is recorded at startup, answered over the contract, an
     const { IDBFactory } = require("fake-indexeddb");
     const idb = new IDBFactory();
     const bg = loadBackground({ config, indexedDB: idb });
-    bg.context.__mlKeepSessionForTest("5709a001");
+    bg.context.__mlKeepSessionForTest(pk(7, "5709a001"));
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("5709a001") }, tab(7));
     void bg.send({ type: "ML_DEBUG_EVENT", event: ev("5709a001", "agent-step", { step: 1, seq: 1, tool: "exec", result: "r".repeat(500) }) }, tab(7));
-    for (let i = 0; i < 100 && !((await storedRow(idb, "5709a001", 1))?.count >= 2); i++) await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 100 && !((await storedRow(idb, pk(7, "5709a001"), 1))?.count >= 2); i++) await new Promise((r) => setTimeout(r, 20));
 
     // A second worker over the same disk records its first snapshot as it starts.
     const next = loadBackground({ config, indexedDB: idb });
@@ -961,7 +1128,7 @@ test("the storage history is recorded at startup, answered over the contract, an
     for (let i = 0; i < 100 && !reply; i++) { await new Promise((r) => setTimeout(r, 10)); reply = page.port.messages.find((m) => m.type === "result" && m.id === 1); }
     assert.equal(reply.result.ok, true);
     assert.equal(reply.result.data.history.length, 1);
-    assert.equal(reply.result.data.largest[0].hash, "5709a001");
+    assert.equal(reply.result.data.largest[0].hash, pk(7, "5709a001"));
 
     assert.match((await next.send({ type: "STORAGE_HISTORY" }, tab(7))).error, /Refused/);
 });
@@ -976,15 +1143,15 @@ test("the storage report resolves without its archive part when the archive neve
         config: { ...config, sessionArchive: true }, indexedDB: idb,
         onArchiveOp: (msg) => (msg.op === "stats" ? new Promise(() => {}) : { ok: true, result: msg.op === "list" ? [] : null }),
     });
-    bg.context.__mlKeepSessionForTest("5709b001");
+    bg.context.__mlKeepSessionForTest(pk(7, "5709b001"));
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("5709b001") }, tab(7));
-    for (let i = 0; i < 100 && !((await storedRow(idb, "5709b001", 1))?.count >= 1); i++) await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 100 && !((await storedRow(idb, pk(7, "5709b001"), 1))?.count >= 1); i++) await new Promise((r) => setTimeout(r, 20));
     const reply = await Promise.race([
         bg.send({ type: "STORAGE_HISTORY" }, { url: "chrome-extension://test/settings.html" }),
         new Promise((r) => setTimeout(() => r("HUNG"), 9000)),
     ]);
     assert.notEqual(reply, "HUNG", "the report must not wait forever on the archive");
-    assert.equal(reply.data.largest[0].hash, "5709b001");
+    assert.equal(reply.data.largest[0].hash, pk(7, "5709b001"));
     assert.equal(reply.data.archive, undefined, "unknown, not zero");
 });
 
@@ -1035,6 +1202,13 @@ test("capabilities.attention: what needs a hand on this runtime, as codes, sent 
     await until(["python-packages-missing", "spend-no-electricity-price"]);
     bg.setSync({ electricityPerKwh: 0.3 });
     await until(["python-packages-missing"]);
+    // Dynamic mode: a zone is what sets a price; the flat price does not, and naming the zone clears the item again.
+    bg.setSync({ electricityMode: "dynamic" });
+    await until(["python-packages-missing", "spend-no-electricity-price"]);
+    bg.setSync({ electricityZone: "ZZ" });
+    await until(["python-packages-missing"]);
+    bg.setSync({ electricityMode: "auto", electricityZone: "" });
+    await until(["python-packages-missing"]);
 
     // The server went away and the URL was changed: asked again at once, not at the next page.
     answering = false;
@@ -1071,8 +1245,8 @@ test("host-not-connected goes when the last session is deleted, and is back with
     // A running session cannot be deleted: finish it first.
     void bg.send({ type: "ML_DEBUG_EVENT", event: ev("ffff0002", "agent-result", { answer: "done", steps: 1, status: "done" }) }, tab(7));
     await new Promise((r) => setTimeout(r, 50));
-    bg.localStore["ml_session_ffff0002"] = { messages: [] };
-    port.send({ type: "cmd", id: 1, command: { type: "session.delete", session: { runtime: "local", hash: "ffff0002" } } });
+    bg.localStore[`ml_session_${pk(7, "ffff0002")}`] = { messages: [] };
+    port.send({ type: "cmd", id: 1, command: { type: "session.delete", session: { runtime: "local", hash: pk(7, "ffff0002") } } });
     await new Promise((r) => setTimeout(r, 50));
     assert.deepEqual(port.messages.find((m) => m.type === "result" && m.id === 1)?.result?.ok, true, "the delete itself was accepted");
     assert.ok(!(await until((a) => !a.includes("host-not-connected"))).includes("host-not-connected"), "no session left: a fresh install's quiet again");
@@ -1102,6 +1276,43 @@ test("HUB_RUNTIME: refused to a web page, and an unpaired browser says so to its
     assert.deepEqual(data, { state: "unpaired" });
     assert.deepEqual((await bg.send({ type: "HUB_RUNTIME", payload: { action: "devices" } }, PAGE)).data, [], "no allowlist while unpaired");
     assert.equal((await bg.send({ type: "HUB_RUNTIME", payload: { action: "revoke", principal: "ab".repeat(32) } }, PAGE)).data, "unpaired");
+});
+
+// --- the files sweep waits for the session store's load (background.ts `ready`, sw-sessions.ts `sessionsLoaded`) ---
+
+/**
+ * Boot a worker on `idb` once so the saved-session database exists, optionally put `row` straight into its sessions store,
+ * then boot a second worker on it, as a restart does, and wait for that worker's first files sweep pass to end.
+ * @returns the second worker's `files` housekeeping records
+ */
+async function sweepAfterRestart(row) {
+    const { IDBFactory } = require("fake-indexeddb");
+    const idb = new IDBFactory();
+    loadBackground({ config, indexedDB: idb });
+    await flush(20);
+    if (row) {
+        const db = await new Promise((res, rej) => { const r = idb.open("ml-saved-sessions"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+        await new Promise((res, rej) => { const tx = db.transaction("sessions", "readwrite"); tx.objectStore("sessions").put(row); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+        db.close();
+    }
+    const bg = loadBackground({ config, indexedDB: idb });
+    const files = () => (bg.sessionStore.ml_hk_log ?? []).filter((e) => e.subsystem === "files");
+    for (let i = 0; i < 200 && !files().some((e) => e.kind === "sweep-done" || e.kind === "sweep-skipped"); i++) await flush(5);
+    return files();
+}
+
+test("a session store whose load fails after it opened skips the files sweep with not-hydrated", T, async () => {
+    // A row with no summary: the store opens and reads it, and the restore after the open throws on it, so the load
+    // chain ends in its catch and `sessionsLoaded` is false. The pass must not read that half-loaded index.
+    const recs = await sweepAfterRestart({ hash: "corrupt0", lastTs: 1 });
+    assert.deepEqual(recs.map((e) => e.kind), ["sweep", "sweep-skipped"], JSON.stringify(recs));
+    assert.equal(recs[1].reason, "not-hydrated");
+});
+
+test("the same restart with a store that loads runs the files sweep to its end", T, async () => {
+    // The control for the row above: the harness reaches a pass at all, and a pass there is not skipped for readiness.
+    const recs = await sweepAfterRestart(null);
+    assert.deepEqual(recs.map((e) => e.kind), ["sweep", "sweep-done"], JSON.stringify(recs));
 });
 
 // --- BACKUP: create, offer and restore, for extension pages only ---
@@ -1138,7 +1349,7 @@ test("BACKUP from a page is refused for every action: no archive op, no storage 
     }
     assert.deepEqual(worker.ops, [], "the archive worker was not asked");
     assert.equal(JSON.stringify(bg.stored), before, "no setting was written");
-    assert.ok(Object.keys(bg.localStore).every((k) => /^ml_site_/.test(k)), "only the test harness's own site approval is in local storage");
+    assert.ok(Object.keys(bg.localStore).every((k) => /^ml_site_/.test(k) || k === "ml_files_sweep_at"), "only the test harness's own site approval, and the stamp the files sweep writes at worker start, are in local storage");
 });
 
 // --- ARCHIVE_FOLDER form: the archive folder's form, for extension pages only ---
@@ -1290,4 +1501,92 @@ test("a start page the person TYPED is theirs, the old published URL included: k
     await flush();
     const caps = port.messages.filter((m) => m.runtime).at(-1)?.runtime.capabilities;
     assert.deepEqual([caps.blankStart.url, caps.blankStart.granted], [START_OLD, false]);
+});
+
+// --- the release grace the "No tab" tip states (`capabilities.releaseGraceMin`) ---
+
+test("the runtime reports closedRunGraceMin as releaseGraceMin, and a changed setting is announced without a reload", T, async () => {
+    const bg = loadBackground({ config });
+    const port = bg.connect("ml-sessions", PAGE);
+    await flush();
+    const last = () => port.messages.filter((m) => m.runtime).at(-1)?.runtime.capabilities.releaseGraceMin;
+    assert.equal(last(), 10, "the default when nothing is stored");
+    const before = port.messages.filter((m) => m.runtime).length;
+    bg.setSync({ closedRunGraceMin: 3 });
+    await flush();
+    assert.ok(port.messages.filter((m) => m.runtime).length > before, "runtimeChanged reached the connected client");
+    assert.equal(last(), 3);
+    bg.setSync({ closedRunGraceMin: 0 });
+    await flush();
+    assert.equal(last(), 0, "0 is reported as 0, not as absent");
+    bg.setSync({ closedRunGraceMin: 99999 });
+    await flush();
+    assert.equal(last(), 1440, "held to a day, like the release itself");
+});
+
+test("an unknown key named with a registered value at the request, a message or a call reaches no wire body, in either format, from either sender", T, async () => {
+    const V = SECRET.value;
+    const senders = { page: { tab: { id: 7, url: "https://site.example/page" }, url: "https://site.example/page", origin: "https://site.example", frameId: 0 }, utility: { url: "chrome-extension://test/sidebar/sidebar.html" } };
+    const formats = { openai: { apiFormat: "openai" }, ollama: { apiFormat: "ollama", chatUrl: "http://host/ollama/api/chat" } };
+    for (const [fmt, over] of Object.entries(formats)) for (const [who, sender] of Object.entries(senders)) {
+        const bodies = [];
+        const bg = loadBackground({ config: { ...config, ...over, utilityModel: "tiny" }, local: { ml_secret_registry: [SECRET] }, onFetch: (call) => {
+            if (call.body) bodies.push(JSON.stringify(call.body));
+            return jsonResponse({ choices: [{ message: { content: "Lamp hunt" } }], message: { content: "Lamp hunt" }, data: [{ id: "default-model" }, { id: "tiny" }], models: [{ name: "default-model" }, { name: "tiny" }] });
+        } });
+        await flush();
+        const payload = {
+            [`req_${V}`]: "x", [`r_${V}_k`]: V,
+            messages: [
+                { role: "user", content: "go", [`msg_${V}`]: "x", [`m_${V}_k`]: V },
+                { role: "assistant", content: "", tool_calls: [
+                    { id: "c1", name: "type", arguments: {}, [`call_${V}`]: "x", [`c_${V}_k`]: V },
+                    { id: "c2", type: "function", function: { name: "type", arguments: "{}", [`fn_${V}`]: V }, [`w_${V}`]: V },
+                ] },
+                { role: "tool", tool_call_id: "c1", content: "ok", [`tool_${V}`]: V },
+                { role: "tool", tool_call_id: "c2", content: "ok" },
+            ],
+            ...(who === "utility" ? { extend: "utility" } : {}),
+            maxTokens: 16,
+        };
+        const before = bodies.length;
+        const r = await bg.send({ type: "FETCH_LLM", payload }, structuredClone(sender));
+        await flush();
+        const sent = bodies.slice(before).filter((b) => b.includes("\"messages\""));
+        assert.ok(sent.length > 0, `${fmt}/${who}: the call was made (${JSON.stringify(r).slice(0, 200)})`);
+        for (const b of sent) assert.ok(!b.includes(V.slice(0, 10)), `${fmt}/${who}: ${b}`);
+    }
+});
+
+test("a bare string part and a nested array part of a message's content array reach the wire body as the marker, and a non-object message or call reaches it not at all, in either format, from either sender", T, async () => {
+    const V = SECRET.value;
+    const senders = { page: { tab: { id: 7, url: "https://site.example/page" }, url: "https://site.example/page", origin: "https://site.example", frameId: 0 }, utility: { url: "chrome-extension://test/sidebar/sidebar.html" } };
+    const formats = { openai: { apiFormat: "openai" }, ollama: { apiFormat: "ollama", chatUrl: "http://host/ollama/api/chat" } };
+    for (const [fmt, over] of Object.entries(formats)) for (const [who, sender] of Object.entries(senders)) {
+        const bodies = [];
+        const bg = loadBackground({ config: { ...config, ...over, utilityModel: "tiny" }, local: { ml_secret_registry: [SECRET] }, onFetch: (call) => {
+            if (call.body) bodies.push(JSON.stringify(call.body));
+            return jsonResponse({ choices: [{ message: { content: "ok" } }], message: { content: "ok" }, data: [{ id: "default-model" }, { id: "tiny" }], models: [{ name: "default-model" }, { name: "tiny" }] });
+        } });
+        await flush();
+        const payload = {
+            messages: [
+                { role: "user", content: [{ type: "text", text: "go" }, `bare ${V} part`, [`nested ${V} part`, { text: `deep ${V}` }]] },
+                `a message ${V}`, [`a message ${V}`],
+                { role: "assistant", content: "", tool_calls: [`a call ${V}`, [`a call ${V}`]] },
+            ],
+            ...(who === "utility" ? { extend: "utility" } : {}),
+            maxTokens: 16,
+        };
+        const before = bodies.length;
+        const r = await bg.send({ type: "FETCH_LLM", payload }, structuredClone(sender));
+        await flush();
+        const sent = bodies.slice(before).filter((b) => b.includes("\"messages\""));
+        assert.ok(sent.length > 0, `${fmt}/${who}: the call was made (${JSON.stringify(r).slice(0, 200)})`);
+        for (const b of sent) {
+            assert.ok(!b.includes(V.slice(0, 10)), `${fmt}/${who}: ${b}`);
+            for (const kept of ["bare [REDACTED] part", "nested [REDACTED] part", "deep [REDACTED]"]) assert.ok(b.includes(kept), `${fmt}/${who}: ${kept} in ${b}`);
+            assert.ok(!b.includes("a message") && !b.includes("a call"), `${fmt}/${who}: a non-object message or call reaches no wire body: ${b}`);
+        }
+    }
 });

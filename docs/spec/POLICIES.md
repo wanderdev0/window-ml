@@ -114,7 +114,9 @@ have ruled out by design, and a policy is exactly where a quiet mistake becomes 
 
 **The policy realm** (decided 2026-10-15). A policy is evaluated in a third realm of the dialect beside `page` and
 `worker` (`ReadonlyRealm` in `src/readonly-exec/policy.ts`): no `ml`, no `document`, only `c`. Two rules differ from a
-survey there:
+survey there. Three realms are built: `page`, `worker` and this one. Two more are PROPOSED, neither built: the artifact
+realm ([`ARTIFACTS.md`](ARTIFACTS.md)) and the view realm, modelled on this one
+([`PROVENANCE_TEMPLATES.md`](PROVENANCE_TEMPLATES.md), "The evaluator"):
 
 - **`c` is a facade that REFUSES an absent field.** In a survey an absent member reads as `undefined`, which is right for
   an existence guard. In a policy it is wrong in the dangerous direction: a typo'd `deny` (`c.arg[0]`) evaluates to no
@@ -355,7 +357,13 @@ separate piece of work; this section is the worker's contract.
   effect across every scope (`deny`, then `ask`, then `allow`), so a session `allow` does not override a global `deny`.
   `overrides` follows that order: a row beats the rows of the same consumer with a weaker effect, on a call both match; equal
   effects override nothing. `wins` is true when no row of the consumer beats it. The layer only decides which of two rows of the
-  same effect `judgeCall` names. The default never overrides (it is the weakest) and is beaten by any `ask` or `deny`.
+  same effect `judgeCall` names. The default is what happens when no stored policy matches, so it overrides nothing and
+  every stored policy that matches beats it, an `allow` included.
+- **The default row says what `judgeCall` does with an unmatched call.** Its effect is the built-in default's answer to a call
+  built by the consumer's own facts function (`DEFAULT_ROWS`, `sw-policies.ts`): `ask` for `fetch`, `act`, `setting` and `page`,
+  whose calls the free tier never frees, and the built-in rule for `sh`, whose calls it frees by their effects. `navigate` is judged
+  as a fetch and takes the `fetch` row. The words of the `fetch` and `act` rows also name what runs unasked below the judge.
+  They are written by hand: a test drives each exception they name, but a new exception nobody adds to the words is not caught.
 - **A consumer with another order registers it.** The hide and show consumer of ruling 34 orders by most specific, a tie hides,
   and a session `show` beats a default `hide`; it calls `registerPrecedence(consumer, (a, b) => …)` beside its judge, and `wins`,
   `overrides`, `overriddenBy` and a removal's `exposes` follow it. The enumeration test for such a consumer runs against its OWN
@@ -413,8 +421,9 @@ On every call not yet started:
   carries the consumer's resolved facts, effects included; a descriptor without them is left to the person, never judged
   with `effects` read as `unknown`. Reading it as the top element is right for the built-in default, which allows no
   unknown, but a person's `allow` that never looks at `c.effects` would then answer a call whose effects were never
-  resolved, which is the case the universal default exists to send to a card. Today the consumers re-judged are `fetch`
-  and `sh`; the descriptor type makes `effects` required for both (lane 4's seam).
+  resolved, which is the case the universal default exists to send to a card. Today the consumers re-judged are `fetch`,
+  `sh`, and a `setting` of the ordinary class (a guarded setting's card is the person's alone; `rejudgePending`,
+  `src/sw/sw-consent.ts`); the descriptor type makes `effects` required for `fetch` and `sh` (lane 4's seam).
 - **A store not yet loaded means ASK, free tiers included** (lane 2, 2026-10-15). After a worker wake the saved policies
   are read asynchronously; until they are, every gated call asks, because an unloaded `deny` is an unenforced one and
   an unloaded `allow` costs only a card. The consumer's gate (`judgeCall`) carries this rule itself, so a consumer added
@@ -1059,6 +1068,74 @@ layers, not a store of its own.
   `ml.settings`. Whether the model may propose one on a card, as for `show`, is open (Open questions).
 - **Without a host** it is out of the first cut: the browser copies have no shared tree, and a session reads another's
   files only once a host is connected.
+
+## A call that sends the person's credential (2026-12-20)
+
+A call whose facts say the host will inject a credential (`ShFacts.credential.held`; for now, gh's GitHub token) ASKED
+on every call until this change. No allow policy and no free tier answered it ([`SHELL.md`](SHELL.md), the 2026-11-08
+ruling and its amendment). Three rulings change that, for a policy that says so in a way the call can check. All three
+are by Shane, in the coordinator's session, on 2026-12-20; nothing is built yet.
+
+- **An allow may answer a credentialed call, under three conditions.**
+  - The call is described.
+  - Every `api` resource it carries has a non-null `target` ([`PROGRAM_MANIFEST.md`](PROGRAM_MANIFEST.md),
+    "Resources").
+  - The allow's evaluation READ the `credential` fact (below).
+
+  Otherwise the call asks, as before. A deny or an ask policy decides as it does for any call.
+- **The gate is origin-blind.** A policy the person accepted is the person's, whoever drafted it. `person`, `card` and
+  `proposed` allows answer alike. Today none of the latter two can carry such an allow, though:
+  - `propose_policy` refuses consumer `sh` outright, and #2512 (the widening, an open issue) refuses an `sh` proposal
+    its lifter cannot lift. That lift grammar has no `credential` and no `api` atom.
+  - The `ml.sh` ask card saves no policy, and its "Always allow" for a program that reveals other processes writes
+    `shellRevealsAllow`, not a policy.
+  - The only card that writes an `origin: card` policy is the fetch card's, which is consumer `fetch`.
+
+  Adding those atoms and their card lines is a later slice.
+- **A credentialed read is free only through an allow that reads the credential, never through the built-in free
+  tier.** The token leaves on every read, and the free tier's bound knows nothing of credentials.
+
+**Reading the credential is what gives a policy an opinion.**
+- The evaluator counts a member read of `credential` on the call's ROOT facade, the way it tracks a read of a `null`
+  fact ("The policy realm"). An alias of `c` counts. `evalPolicy` returns `readCredential` beside its decision.
+- These do not count: `JSON.stringify(c)`, `Object.values(c)`, `Object.entries(c)`, a spread of `c`, and
+  `"credential" in c`. A miss there asks, never allows. Whether destructuring counts is measured, and a row records the
+  answer.
+- The check is dynamic. A policy that reads `c.credential` only on a branch it did not take has no opinion that time.
+- There is no source scan and no stored field. Every allow saved before this change never read the fact, so it keeps
+  asking with no migration.
+
+The reads case and the one scoped write look like this:
+
+```js
+// gh's reads, with the token
+(c) => c.credential.provider === "github" && c.program.path.endsWith("/gh") && c.effects.writes.length === 0
+
+// one write family on one owner's repositories
+(c) => c.credential.provider === "github" && c.effects.writes.every((r) =>
+    r.kind === "api" ? r.family === "pr.merge" && r.target.startsWith("wanderdev0/")
+    : r.kind === "net" ? true
+    : r.kind === "fs" && r.inRoot === true)
+```
+
+A `null` target is a null fact, so the second allow never fires on it. `r.target.startsWith` on `null` throws, which
+breaks the allow; a broken allow is no opinion. Either way the call asks.
+
+**Decided, not enforced: what the card and the policies page say.**
+- The card shows one Scope line per `api` resource, naming the target and the family and who enforces it: "merges a
+  pull request in wanderdev0/window-ml (decided by your policy, not enforced: the token sent reaches every repository
+  it can)".
+- The note comes from the credential provider's `scopeEnforced` (`false` for github), never from a manifest, so a
+  manifest cannot claim enforcement.
+- The policies page marks a policy whose source reads an `api` field with "Decided here, not enforced by the sandbox
+  or the credential". Its tip names what does bound the call: the proxy's hosts, and the sandbox's write roots.
+- The residuals are listed in [`PROGRAM_MANIFEST.md`](PROGRAM_MANIFEST.md), "Resources".
+
+**Upgrade.**
+- A policy saved by today's build that reads `c.effects.writes` with no `api` case meets an `api` element and holds
+  false. That is no opinion, so the call asks, never wider.
+- A newer host with an older extension: credentialed calls ask as today.
+- An older host with a newer extension: there is no `remotes` fact, so the cwd source is `null`.
 
 ## Open questions
 

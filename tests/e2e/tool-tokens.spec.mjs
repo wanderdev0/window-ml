@@ -4,7 +4,7 @@
 // synthetic events rather than executing the real loop / finalize / resolve). Deterministic via the scriptable
 // fake-LLM, whose final step reads the minted id out of the tool result and cites it — exactly what a real model
 // does (there is NO auto-fallback: an uncited output is never surfaced).
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { TOKEN_HEX_SRC } from "../../src/pointers/token-id.ts";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";

@@ -10,6 +10,7 @@
 // output it held. The next call reconnects and configures afresh.
 
 import { HostClient, HostError, HOST_NAME, HOST_PROTOCOL, type HostConfigured, type HostHello, type HostPort } from "../shell/host-protocol";
+import { heldNotice } from "../shell/held-notice";
 import { formatHostVersion, hostOutdated, parseHostVersion, pinnedHostVersion, type HostVersion } from "../shell/host-install";
 import { getConfig } from "./sw-llm";
 import { defineState } from "../state-registry";
@@ -58,6 +59,9 @@ export interface ShellStatus {
     hostOutdated?: boolean;
     /** The version this build pins, for the update line's wording. */
     pinnedHostVersion?: string;
+    /** What Settings says when the connected host is not keeping its record of hidden files (`heldNotice`), from its
+     *  last hello; absent when it keeps it or is older than 0.13.1. For Settings only: never in the capabilities. */
+    heldNotice?: string;
 }
 
 let current: ShellHost | null = null;   // state: declared below as "shell.host"
@@ -104,6 +108,10 @@ export const hostMissing = (): boolean => !(hostAnswers ?? hostSeen);
 /** Whether the host's last reported version is older than the one this build pins (unknown is not outdated). */
 export const hostIsOutdated = (): boolean => hostOutdated(hostVersion);
 
+/** Whether the connected host said it is not keeping its record of hidden files: exactly when Settings shows
+ *  `heldNotice`, so the attention list and Settings never disagree. Only this yes/no leaves for the list, never the why. */
+export const hostRecordNotKept = (): boolean => !!status.heldNotice;
+
 /**
  * A hello got an answer (or did not): remember it, and tell the status's listeners when the offer changes. An answer
  * carries the host's version; only its strict parse is kept (stored beside the flag), and a version that does not parse
@@ -138,6 +146,7 @@ function nativePort(port: chrome.runtime.Port): HostPort {
         send: (m) => port.postMessage(m),
         onMessage: (cb) => port.onMessage.addListener((m) => cb(m)),
         onClose: (cb) => port.onDisconnect.addListener(() => cb(chrome.runtime.lastError?.message || "the process host closed the connection")),
+        close: () => port.disconnect(),
     };
 }
 
@@ -201,10 +210,13 @@ async function connect(cfg: ShellSettings, key: string): Promise<ShellHost> {
         return fail("config", `The process host refused the settings: ${(e as Error)?.message || e}`);
     }
     current = { client, hello, configured, key };
-    setStatus({ enabled, ready: true, sandboxed: configured.sandboxed, host: { version: parseHostVersion(hello.version) ? formatHostVersion(parseHostVersion(hello.version)!) : "unknown", platform: hello.platform, sandbox: hello.sandbox, ...(hello.tilde === true ? { tilde: true } : {}) }, roots: configured.roots });
+    setStatus({ enabled, ready: true, sandboxed: configured.sandboxed, host: { version: parseHostVersion(hello.version) ? formatHostVersion(parseHostVersion(hello.version)!) : "unknown", platform: hello.platform, sandbox: hello.sandbox, ...(hello.tilde === true ? { tilde: true } : {}) }, roots: configured.roots, ...notice(heldNotice(hello)) });
     touch();
     return current;
 }
+
+/** `{ heldNotice }` when there is one to show, else nothing. */
+const notice = (text: string | null): { heldNotice?: string } => (text ? { heldNotice: text } : {});
 
 /** What a port that would not start says, turned into what to do about it. */
 function notInstalledText(why: string | undefined): string {
@@ -262,10 +274,12 @@ export async function shellStatusRead(): Promise<ShellStatus> {
 /**
  * Ask whether a host answers, whatever the settings say: connect, say hello, close. For the "Check again" the person
  * presses in the installer guide, so ml.sh can be off and no folder set. Nothing is configured and nothing runs; extension
- * pages only (background.ts). A port already open answers without a second one.
+ * pages only (background.ts). A port already open answers without a second one, and so does a connect in flight: the
+ * probe waits for it, whatever it ends in, before deciding.
  */
 export async function probeShell(): Promise<ShellStatus> {
     await hostSeenRead;
+    if (connecting) await connecting.catch(() => undefined);
     if (current && !current.client.isClosed) {
         // An old host stays running after its binary is replaced: with nothing in flight, drop the port so this hello is
         // the new binary's, and the update guide can retire on "Check again".

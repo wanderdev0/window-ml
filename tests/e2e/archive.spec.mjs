@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension } from "./harness.mjs";
 import sqliteInit from "@sqlite.org/sqlite-wasm";
 import { exportMonth, migrate, prepareSession, wasmDb, writeSession } from "../../src/archive/db.ts";

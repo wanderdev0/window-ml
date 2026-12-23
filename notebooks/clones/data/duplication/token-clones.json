@@ -1,0 +1,7995 @@
+{
+  "commit": "043f2e34a7a5f8af3d6ace3db37a14b5e57acb26",
+  "extracted_at": "2026-12-07T12:12:06+00:00",
+  "rows": [
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1673,
+          "to": 1677
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1678,
+          "to": 1682
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1687,
+          "to": 1691
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1735,
+          "to": 1739
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1741,
+          "to": 1745
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1782,
+          "to": 1786
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1795,
+          "to": 1799
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1838,
+          "to": 1842
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1890,
+          "to": 1894
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1906,
+          "to": 1910
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1946,
+          "to": 1950
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1966,
+          "to": 1970
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1986,
+          "to": 1990
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1995,
+          "to": 1999
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 2026,
+          "to": 2030
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 2067,
+          "to": 2071
+        }
+      ],
+      "instances": 16,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 2,
+      "row": "group",
+      "score": 690,
+      "tokens": 54
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/app.tsx",
+          "from": 112,
+          "to": 124
+        },
+        {
+          "file": "src/sidebar/app.tsx",
+          "from": 157,
+          "to": 166
+        },
+        {
+          "file": "src/sidebar/run-log-view.tsx",
+          "from": 174,
+          "to": 183
+        },
+        {
+          "file": "src/sidebar/session-menu.tsx",
+          "from": 61,
+          "to": 70
+        }
+      ],
+      "instances": 4,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 432,
+      "tokens": 144
+    },
+    {
+      "at": [
+        {
+          "file": "src/pointers/value-store.ts",
+          "from": 197,
+          "to": 199
+        },
+        {
+          "file": "src/session/agent-files.ts",
+          "from": 65,
+          "to": 67
+        },
+        {
+          "file": "src/session/session-store.ts",
+          "from": 901,
+          "to": 902
+        },
+        {
+          "file": "src/sidebar/drafts.ts",
+          "from": 93,
+          "to": 94
+        }
+      ],
+      "instances": 4,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 357,
+      "tokens": 127
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1747,
+          "to": 1750
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1752,
+          "to": 1755
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1924,
+          "to": 1926
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1951,
+          "to": 1954
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1977,
+          "to": 1980
+        }
+      ],
+      "instances": 5,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 5,
+      "row": "group",
+      "score": 272,
+      "tokens": 88
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-consent.ts",
+          "from": 162,
+          "to": 174
+        },
+        {
+          "file": "src/sw/sw-consent.ts",
+          "from": 180,
+          "to": 192
+        },
+        {
+          "file": "src/sw/sw-consent.ts",
+          "from": 205,
+          "to": 217
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 262,
+      "tokens": 147
+    },
+    {
+      "at": [
+        {
+          "file": "src/pointers/value-store.ts",
+          "from": 197,
+          "to": 197
+        },
+        {
+          "file": "src/python/pkg-mirror-db.ts",
+          "from": 24,
+          "to": 24
+        },
+        {
+          "file": "src/session/agent-files.ts",
+          "from": 65,
+          "to": 65
+        },
+        {
+          "file": "src/session/session-store.ts",
+          "from": 901,
+          "to": 901
+        },
+        {
+          "file": "src/sidebar/drafts.ts",
+          "from": 93,
+          "to": 93
+        },
+        {
+          "file": "src/sw/sw-prices.ts",
+          "from": 28,
+          "to": 28
+        }
+      ],
+      "instances": 6,
+      "kind": "renamed",
+      "label": "VariableDeclarationList",
+      "params": 2,
+      "row": "group",
+      "score": 260,
+      "tokens": 60
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 57,
+          "to": 61
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 84,
+          "to": 88
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 97,
+          "to": 101
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 122,
+          "to": 126
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 135,
+          "to": 139
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 208,
+          "to": 212
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 293,
+          "to": 297
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 377,
+          "to": 381
+        }
+      ],
+      "instances": 8,
+      "kind": "renamed",
+      "label": "FirstStatement",
+      "params": 4,
+      "row": "group",
+      "score": 245,
+      "tokens": 51
+    },
+    {
+      "at": [
+        {
+          "file": "src/ml/ml-agent-handle.ts",
+          "from": 169,
+          "to": 174
+        },
+        {
+          "file": "src/ml/ml-agent-run.ts",
+          "from": 265,
+          "to": 270
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 236,
+      "tokens": 240
+    },
+    {
+      "at": [
+        {
+          "file": "src/dom/locate.ts",
+          "from": 646,
+          "to": 648
+        },
+        {
+          "file": "src/dom/locate.ts",
+          "from": 662,
+          "to": 664
+        },
+        {
+          "file": "src/dom/locate.ts",
+          "from": 679,
+          "to": 681
+        }
+      ],
+      "instances": 3,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 234,
+      "tokens": 117
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1747,
+          "to": 1751
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1752,
+          "to": 1756
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1951,
+          "to": 1955
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1977,
+          "to": 1981
+        }
+      ],
+      "instances": 4,
+      "kind": "renamed",
+      "label": "run",
+      "params": 6,
+      "row": "group",
+      "score": 225,
+      "tokens": 99
+    },
+    {
+      "at": [
+        {
+          "file": "src/ml/ml-agent-handle.ts",
+          "from": 173,
+          "to": 173
+        },
+        {
+          "file": "src/ml/ml-agent-run.ts",
+          "from": 269,
+          "to": 269
+        },
+        {
+          "file": "src/ml/ml-agent-run.ts",
+          "from": 328,
+          "to": 328
+        },
+        {
+          "file": "src/ml/ml-agent-run.ts",
+          "from": 625,
+          "to": 625
+        },
+        {
+          "file": "src/sw/sw-run-host.ts",
+          "from": 2468,
+          "to": 2469
+        }
+      ],
+      "instances": 5,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 212,
+      "tokens": 61
+    },
+    {
+      "at": [
+        {
+          "file": "src/pointers/value-store.ts",
+          "from": 197,
+          "to": 197
+        },
+        {
+          "file": "src/session/agent-files.ts",
+          "from": 65,
+          "to": 65
+        },
+        {
+          "file": "src/session/session-store.ts",
+          "from": 901,
+          "to": 901
+        },
+        {
+          "file": "src/sidebar/drafts.ts",
+          "from": 93,
+          "to": 93
+        },
+        {
+          "file": "src/sw/sw-prices.ts",
+          "from": 28,
+          "to": 28
+        }
+      ],
+      "instances": 5,
+      "kind": "renamed",
+      "label": "FirstStatement",
+      "params": 2,
+      "row": "group",
+      "score": 212,
+      "tokens": 61
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/resource-box-views.tsx",
+          "from": 43,
+          "to": 54
+        },
+        {
+          "file": "src/sidebar/resource/resource-box-views.tsx",
+          "from": 294,
+          "to": 304
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "FirstStatement",
+      "params": 2,
+      "row": "group",
+      "score": 206,
+      "tokens": 214
+    },
+    {
+      "at": [
+        {
+          "file": "src/ml/ml-agent-handle.ts",
+          "from": 173,
+          "to": 173
+        },
+        {
+          "file": "src/ml/ml-agent-run.ts",
+          "from": 269,
+          "to": 269
+        },
+        {
+          "file": "src/ml/ml-agent-run.ts",
+          "from": 328,
+          "to": 328
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "ExpressionStatement",
+      "params": 1,
+      "row": "group",
+      "score": 202,
+      "tokens": 105
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-consent.ts",
+          "from": 180,
+          "to": 201
+        },
+        {
+          "file": "src/sw/sw-consent.ts",
+          "from": 205,
+          "to": 226
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 5,
+      "row": "group",
+      "score": 190,
+      "tokens": 210
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/track-editor.tsx",
+          "from": 56,
+          "to": 73
+        },
+        {
+          "file": "src/sidebar/resource/track-editor.tsx",
+          "from": 72,
+          "to": 85
+        },
+        {
+          "file": "src/sidebar/resource/track-editor.tsx",
+          "from": 84,
+          "to": 102
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 5,
+      "row": "group",
+      "score": 186,
+      "tokens": 113
+    },
+    {
+      "at": [
+        {
+          "file": "src/injected.ts",
+          "from": 427,
+          "to": 436
+        },
+        {
+          "file": "src/injected.ts",
+          "from": 451,
+          "to": 458
+        },
+        {
+          "file": "src/injected.ts",
+          "from": 474,
+          "to": 481
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 186,
+      "tokens": 101
+    },
+    {
+      "at": [
+        {
+          "file": "src/archive/db.ts",
+          "from": 341,
+          "to": 345
+        },
+        {
+          "file": "src/backup/backup-format.ts",
+          "from": 137,
+          "to": 141
+        },
+        {
+          "file": "src/raster.ts",
+          "from": 58,
+          "to": 62
+        },
+        {
+          "file": "src/session/fs-serve.ts",
+          "from": 21,
+          "to": 25
+        },
+        {
+          "file": "src/sw/tab-favicons.ts",
+          "from": 15,
+          "to": 19
+        }
+      ],
+      "instances": 5,
+      "kind": "renamed",
+      "label": "FunctionDeclaration",
+      "params": 3,
+      "row": "group",
+      "score": 184,
+      "tokens": 58
+    },
+    {
+      "at": [
+        {
+          "file": "src/ml/ml-agent-run.ts",
+          "from": 271,
+          "to": 282
+        },
+        {
+          "file": "src/ml/ml-agent-run.ts",
+          "from": 330,
+          "to": 343
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "CatchClause",
+      "params": 0,
+      "row": "group",
+      "score": 180,
+      "tokens": 180
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 153,
+          "to": 163
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 215,
+          "to": 225
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 281,
+          "to": 291
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 317,
+          "to": 327
+        }
+      ],
+      "instances": 4,
+      "kind": "renamed",
+      "label": "run",
+      "params": 9,
+      "row": "group",
+      "score": 180,
+      "tokens": 96
+    },
+    {
+      "at": [
+        {
+          "file": "src/resource/resource-capacity.ts",
+          "from": 326,
+          "to": 329
+        },
+        {
+          "file": "src/resource/resource-decode.ts",
+          "from": 38,
+          "to": 41
+        },
+        {
+          "file": "src/resource/resource-gens.ts",
+          "from": 38,
+          "to": 41
+        },
+        {
+          "file": "src/resource/resource-gens.ts",
+          "from": 218,
+          "to": 219
+        }
+      ],
+      "instances": 4,
+      "kind": "renamed",
+      "label": "run",
+      "params": 10,
+      "row": "group",
+      "score": 165,
+      "tokens": 95
+    },
+    {
+      "at": [
+        {
+          "file": "src/readonly-exec/parser.ts",
+          "from": 286,
+          "to": 291
+        },
+        {
+          "file": "src/readonly-exec/parser.ts",
+          "from": 340,
+          "to": 345
+        },
+        {
+          "file": "src/readonly-exec/parser.ts",
+          "from": 364,
+          "to": 369
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 150,
+      "tokens": 83
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/card/files-rule-card-view.tsx",
+          "from": 13,
+          "to": 16
+        },
+        {
+          "file": "src/sidebar/card/pkg-card-view.tsx",
+          "from": 12,
+          "to": 15
+        },
+        {
+          "file": "src/sidebar/card/setting-card-view.tsx",
+          "from": 14,
+          "to": 17
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "FunctionDeclaration",
+      "params": 1,
+      "row": "group",
+      "score": 148,
+      "tokens": 78
+    },
+    {
+      "at": [
+        {
+          "file": "src/bridge.ts",
+          "from": 80,
+          "to": 90
+        },
+        {
+          "file": "src/bridge.ts",
+          "from": 117,
+          "to": 126
+        },
+        {
+          "file": "src/bridge.ts",
+          "from": 171,
+          "to": 181
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 142,
+      "tokens": 75
+    },
+    {
+      "at": [
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 48,
+          "to": 51
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 52,
+          "to": 55
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 56,
+          "to": 59
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 71,
+          "to": 72
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 73,
+          "to": 74
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 75,
+          "to": 76
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 77,
+          "to": 80
+        }
+      ],
+      "instances": 7,
+      "kind": "renamed",
+      "label": "run",
+      "params": 8,
+      "row": "group",
+      "score": 138,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/services-ext.ts",
+          "from": 90,
+          "to": 93
+        },
+        {
+          "file": "src/sidebar/services-ext.ts",
+          "from": 95,
+          "to": 98
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "PropertyAssignment",
+      "params": 3,
+      "row": "group",
+      "score": 137,
+      "tokens": 149
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/backup-section.tsx",
+          "from": 149,
+          "to": 151
+        },
+        {
+          "file": "src/sidebar/settings/backup-section.tsx",
+          "from": 538,
+          "to": 540
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 136,
+      "tokens": 140
+    },
+    {
+      "at": [
+        {
+          "file": "src/session/session-commands.ts",
+          "from": 518,
+          "to": 525
+        },
+        {
+          "file": "src/session/session-commands.ts",
+          "from": 649,
+          "to": 656
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 134,
+      "tokens": 150
+    },
+    {
+      "at": [
+        {
+          "file": "src/agent/run-delegation.ts",
+          "from": 202,
+          "to": 204
+        },
+        {
+          "file": "src/agent/run-delegation.ts",
+          "from": 214,
+          "to": 216
+        },
+        {
+          "file": "src/agent/run-delegation.ts",
+          "from": 233,
+          "to": 235
+        }
+      ],
+      "instances": 3,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 134,
+      "tokens": 67
+    },
+    {
+      "at": [
+        {
+          "file": "src/agent/agent-loop.ts",
+          "from": 836,
+          "to": 840
+        },
+        {
+          "file": "src/resource/resource-events.ts",
+          "from": 109,
+          "to": 112
+        },
+        {
+          "file": "src/session/session-store.ts",
+          "from": 282,
+          "to": 282
+        },
+        {
+          "file": "src/session/session-store.ts",
+          "from": 287,
+          "to": 287
+        },
+        {
+          "file": "src/sidebar/debug-reducer.ts",
+          "from": 433,
+          "to": 433
+        }
+      ],
+      "instances": 5,
+      "kind": "renamed",
+      "label": "run",
+      "params": 5,
+      "row": "group",
+      "score": 132,
+      "tokens": 53
+    },
+    {
+      "at": [
+        {
+          "file": "src/ml/ml-agent-run.ts",
+          "from": 280,
+          "to": 280
+        },
+        {
+          "file": "src/ml/ml-agent-run.ts",
+          "from": 341,
+          "to": 341
+        },
+        {
+          "file": "src/ml/ml-agent-run.ts",
+          "from": 630,
+          "to": 630
+        }
+      ],
+      "instances": 3,
+      "kind": "exact",
+      "label": "ExpressionStatement",
+      "params": 0,
+      "row": "group",
+      "score": 128,
+      "tokens": 64
+    },
+    {
+      "at": [
+        {
+          "file": "src/ml/ml-agent-handle.ts",
+          "from": 169,
+          "to": 172
+        },
+        {
+          "file": "src/ml/ml-agent-run.ts",
+          "from": 265,
+          "to": 268
+        },
+        {
+          "file": "src/ml/ml-agent-run.ts",
+          "from": 323,
+          "to": 326
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 126,
+      "tokens": 67
+    },
+    {
+      "at": [
+        {
+          "file": "src/ml/ml-agent-handle.ts",
+          "from": 174,
+          "to": 174
+        },
+        {
+          "file": "src/ml/ml-agent-run.ts",
+          "from": 270,
+          "to": 270
+        },
+        {
+          "file": "src/ml/ml-agent-run.ts",
+          "from": 327,
+          "to": 327
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "ObjectLiteralExpression",
+      "params": 1,
+      "row": "group",
+      "score": 124,
+      "tokens": 66
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1862,
+          "to": 1866
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1876,
+          "to": 1880
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1881,
+          "to": 1885
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 3,
+      "row": "group",
+      "score": 122,
+      "tokens": 73
+    },
+    {
+      "at": [
+        {
+          "file": "src/hub/seal.ts",
+          "from": 224,
+          "to": 241
+        },
+        {
+          "file": "src/hub/seal.ts",
+          "from": 262,
+          "to": 278
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 121,
+      "tokens": 137
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/shell.ts",
+          "from": 1089,
+          "to": 1099
+        },
+        {
+          "file": "src/sidebar/sidepanel.ts",
+          "from": 69,
+          "to": 77
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 121,
+      "tokens": 121
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-llm.ts",
+          "from": 996,
+          "to": 1007
+        },
+        {
+          "file": "src/sw/sw-llm.ts",
+          "from": 1241,
+          "to": 1252
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 117,
+      "tokens": 117
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/fake-host.ts",
+          "from": 588,
+          "to": 593
+        },
+        {
+          "file": "src/chat/fake-host.ts",
+          "from": 610,
+          "to": 615
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 3,
+      "row": "group",
+      "score": 116,
+      "tokens": 128
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/card/card-composer.tsx",
+          "from": 242,
+          "to": 244
+        },
+        {
+          "file": "src/sidebar/transcript/composer.tsx",
+          "from": 369,
+          "to": 371
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 116,
+      "tokens": 120
+    },
+    {
+      "at": [
+        {
+          "file": "src/agent/run-delegation.ts",
+          "from": 126,
+          "to": 126
+        },
+        {
+          "file": "src/agent/run-delegation.ts",
+          "from": 130,
+          "to": 130
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "Parameter",
+      "params": 0,
+      "row": "group",
+      "score": 116,
+      "tokens": 116
+    },
+    {
+      "at": [
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 48,
+          "to": 52
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 53,
+          "to": 57
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 71,
+          "to": 73
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 73,
+          "to": 75
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 76,
+          "to": 79
+        }
+      ],
+      "instances": 5,
+      "kind": "renamed",
+      "label": "run",
+      "params": 10,
+      "row": "group",
+      "score": 116,
+      "tokens": 69
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/manifests-section.tsx",
+          "from": 113,
+          "to": 117
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1175,
+          "to": 1179
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 114,
+      "tokens": 122
+    },
+    {
+      "at": [
+        {
+          "file": "src/table/table-brand.ts",
+          "from": 16,
+          "to": 27
+        },
+        {
+          "file": "src/table/table-brand.ts",
+          "from": 73,
+          "to": 84
+        },
+        {
+          "file": "src/table/table-brand.ts",
+          "from": 89,
+          "to": 100
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 3,
+      "row": "group",
+      "score": 114,
+      "tokens": 69
+    },
+    {
+      "at": [
+        {
+          "file": "src/session/ranged-reader.ts",
+          "from": 511,
+          "to": 514
+        },
+        {
+          "file": "src/session/ranged-reader.ts",
+          "from": 518,
+          "to": 521
+        },
+        {
+          "file": "src/session/ranged-reader.ts",
+          "from": 564,
+          "to": 567
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 114,
+      "tokens": 65
+    },
+    {
+      "at": [
+        {
+          "file": "src/pointers/pointer-macro.ts",
+          "from": 123,
+          "to": 130
+        },
+        {
+          "file": "src/pointers/pointer-macro.ts",
+          "from": 137,
+          "to": 144
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 113,
+      "tokens": 113
+    },
+    {
+      "at": [
+        {
+          "file": "src/readonly-exec/evaluator.ts",
+          "from": 1103,
+          "to": 1112
+        },
+        {
+          "file": "src/readonly-exec/evaluator.ts",
+          "from": 1128,
+          "to": 1134
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 110,
+      "tokens": 118
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/new-session.tsx",
+          "from": 320,
+          "to": 324
+        },
+        {
+          "file": "src/chat/start-page.tsx",
+          "from": 301,
+          "to": 305
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "JsxExpression",
+      "params": 0,
+      "row": "group",
+      "score": 110,
+      "tokens": 110
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/files-menu.tsx",
+          "from": 80,
+          "to": 85
+        },
+        {
+          "file": "src/chat/row-menu.tsx",
+          "from": 115,
+          "to": 121
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 109,
+      "tokens": 117
+    },
+    {
+      "at": [
+        {
+          "file": "src/tools/tool-registry.ts",
+          "from": 69,
+          "to": 70
+        },
+        {
+          "file": "src/tools/tool-registry.ts",
+          "from": 71,
+          "to": 72
+        },
+        {
+          "file": "src/tools/tool-registry.ts",
+          "from": 73,
+          "to": 74
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 108,
+      "tokens": 62
+    },
+    {
+      "at": [
+        {
+          "file": "src/session/session-commands.ts",
+          "from": 518,
+          "to": 519
+        },
+        {
+          "file": "src/session/session-commands.ts",
+          "from": 649,
+          "to": 650
+        },
+        {
+          "file": "src/session/session-commands.ts",
+          "from": 685,
+          "to": 686
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 108,
+      "tokens": 58
+    },
+    {
+      "at": [
+        {
+          "file": "src/contract/contract-agent.ts",
+          "from": 69,
+          "to": 69
+        },
+        {
+          "file": "src/contract/contract-messages.ts",
+          "from": 452,
+          "to": 452
+        },
+        {
+          "file": "src/tools/tool-exec.ts",
+          "from": 144,
+          "to": 144
+        }
+      ],
+      "instances": 3,
+      "kind": "exact",
+      "label": "PropertySignature",
+      "params": 0,
+      "row": "group",
+      "score": 108,
+      "tokens": 54
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/settings-page.tsx",
+          "from": 83,
+          "to": 94
+        },
+        {
+          "file": "src/chat/settings-page.tsx",
+          "from": 109,
+          "to": 120
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 6,
+      "row": "group",
+      "score": 107,
+      "tokens": 131
+    },
+    {
+      "at": [
+        {
+          "file": "src/agent/run-delegation.ts",
+          "from": 365,
+          "to": 375
+        },
+        {
+          "file": "src/tools/tool-exec.ts",
+          "from": 212,
+          "to": 212
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 105,
+      "tokens": 113
+    },
+    {
+      "at": [
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 48,
+          "to": 53
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 54,
+          "to": 59
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 71,
+          "to": 73
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 74,
+          "to": 76
+        }
+      ],
+      "instances": 4,
+      "kind": "renamed",
+      "label": "run",
+      "params": 12,
+      "row": "group",
+      "score": 105,
+      "tokens": 83
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/app.tsx",
+          "from": 135,
+          "to": 143
+        },
+        {
+          "file": "src/sidebar/card/card-showwork.tsx",
+          "from": 85,
+          "to": 87
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 104,
+      "tokens": 108
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/runtime-sheet.tsx",
+          "from": 40,
+          "to": 45
+        },
+        {
+          "file": "src/chat/settings-page.tsx",
+          "from": 88,
+          "to": 93
+        },
+        {
+          "file": "src/chat/settings-page.tsx",
+          "from": 114,
+          "to": 119
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 10,
+      "row": "group",
+      "score": 104,
+      "tokens": 92
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 47,
+          "to": 52
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 233,
+          "to": 237
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 299,
+          "to": 304
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 365,
+          "to": 369
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 389,
+          "to": 393
+        }
+      ],
+      "instances": 5,
+      "kind": "renamed",
+      "label": "FirstStatement",
+      "params": 8,
+      "row": "group",
+      "score": 104,
+      "tokens": 58
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/session-resources.tsx",
+          "from": 305,
+          "to": 305
+        },
+        {
+          "file": "src/chat/session-summary.tsx",
+          "from": 90,
+          "to": 90
+        },
+        {
+          "file": "src/chat/session-summary.tsx",
+          "from": 128,
+          "to": 128
+        }
+      ],
+      "instances": 3,
+      "kind": "exact",
+      "label": "ArrowFunction",
+      "params": 0,
+      "row": "group",
+      "score": 104,
+      "tokens": 52
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-fetch.ts",
+          "from": 249,
+          "to": 258
+        },
+        {
+          "file": "src/sw/sw-fetch.ts",
+          "from": 285,
+          "to": 294
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "FunctionDeclaration",
+      "params": 4,
+      "row": "group",
+      "score": 102,
+      "tokens": 118
+    },
+    {
+      "at": [
+        {
+          "file": "src/backup/backup-format.ts",
+          "from": 128,
+          "to": 133
+        },
+        {
+          "file": "src/hub/hpke.ts",
+          "from": 62,
+          "to": 67
+        },
+        {
+          "file": "src/secret-registry.ts",
+          "from": 452,
+          "to": 454
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 102,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/resource/residency.ts",
+          "from": 27,
+          "to": 31
+        },
+        {
+          "file": "src/resource/resource-model.ts",
+          "from": 472,
+          "to": 476
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 100,
+      "tokens": 104
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/composite-host.ts",
+          "from": 73,
+          "to": 78
+        },
+        {
+          "file": "src/chat/composite-host.ts",
+          "from": 80,
+          "to": 85
+        },
+        {
+          "file": "src/chat/hub-host.ts",
+          "from": 331,
+          "to": 336
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "Block",
+      "params": 2,
+      "row": "group",
+      "score": 100,
+      "tokens": 58
+    },
+    {
+      "at": [
+        {
+          "file": "src/native/store-bridge.ts",
+          "from": 28,
+          "to": 35
+        },
+        {
+          "file": "src/native/vault-bridge.ts",
+          "from": 20,
+          "to": 27
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 99,
+      "tokens": 115
+    },
+    {
+      "at": [
+        {
+          "file": "src/ml/ml-vision.ts",
+          "from": 493,
+          "to": 497
+        },
+        {
+          "file": "src/tools/builtin-tools.ts",
+          "from": 271,
+          "to": 278
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 99,
+      "tokens": 99
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/card/card-composer.tsx",
+          "from": 225,
+          "to": 227
+        },
+        {
+          "file": "src/sidebar/transcript/composer.tsx",
+          "from": 364,
+          "to": 366
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 98,
+      "tokens": 98
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/demo-world.ts",
+          "from": 136,
+          "to": 142
+        },
+        {
+          "file": "src/chat/demo-world.ts",
+          "from": 151,
+          "to": 157
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 5,
+      "row": "group",
+      "score": 98,
+      "tokens": 118
+    },
+    {
+      "at": [
+        {
+          "file": "src/popup.ts",
+          "from": 322,
+          "to": 328
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 702,
+          "to": 708
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "FunctionDeclaration",
+      "params": 0,
+      "row": "group",
+      "score": 98,
+      "tokens": 98
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1795,
+          "to": 1800
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1890,
+          "to": 1895
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1966,
+          "to": 1971
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 98,
+      "tokens": 65
+    },
+    {
+      "at": [
+        {
+          "file": "src/contract.ts",
+          "from": 447,
+          "to": 447
+        },
+        {
+          "file": "src/ml/ml-python.ts",
+          "from": 26,
+          "to": 26
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "TypeLiteral",
+      "params": 0,
+      "row": "group",
+      "score": 97,
+      "tokens": 97
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-fake-key.ts",
+          "from": 33,
+          "to": 38
+        },
+        {
+          "file": "src/sw/sw-scrub.ts",
+          "from": 294,
+          "to": 299
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 3,
+      "row": "group",
+      "score": 96,
+      "tokens": 108
+    },
+    {
+      "at": [
+        {
+          "file": "src/offscreen.ts",
+          "from": 1110,
+          "to": 1112
+        },
+        {
+          "file": "src/offscreen.ts",
+          "from": 1145,
+          "to": 1147
+        },
+        {
+          "file": "src/offscreen.ts",
+          "from": 1161,
+          "to": 1163
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 96,
+      "tokens": 52
+    },
+    {
+      "at": [
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 48,
+          "to": 55
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 71,
+          "to": 74
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 75,
+          "to": 80
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 16,
+      "row": "group",
+      "score": 94,
+      "tokens": 111
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/libraries-section.tsx",
+          "from": 74,
+          "to": 76
+        },
+        {
+          "file": "src/sidebar/settings/manifests-section.tsx",
+          "from": 112,
+          "to": 114
+        },
+        {
+          "file": "src/sidebar/settings/secrets-section.tsx",
+          "from": 46,
+          "to": 48
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 94,
+      "tokens": 51
+    },
+    {
+      "at": [
+        {
+          "file": "src/ml/ml-vision.ts",
+          "from": 174,
+          "to": 177
+        },
+        {
+          "file": "src/ml/ml-vision.ts",
+          "from": 196,
+          "to": 199
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 6,
+      "row": "group",
+      "score": 93,
+      "tokens": 117
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1955,
+          "to": 1960
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1971,
+          "to": 1976
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 6,
+      "row": "group",
+      "score": 93,
+      "tokens": 117
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/track-editor.tsx",
+          "from": 56,
+          "to": 73
+        },
+        {
+          "file": "src/sidebar/resource/track-editor.tsx",
+          "from": 84,
+          "to": 102
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 5,
+      "row": "group",
+      "score": 93,
+      "tokens": 113
+    },
+    {
+      "at": [
+        {
+          "file": "src/native/store-bridge.ts",
+          "from": 37,
+          "to": 48
+        },
+        {
+          "file": "src/native/vault-bridge.ts",
+          "from": 29,
+          "to": 40
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "ReturnStatement",
+      "params": 1,
+      "row": "group",
+      "score": 92,
+      "tokens": 96
+    },
+    {
+      "at": [
+        {
+          "file": "src/offscreen.ts",
+          "from": 79,
+          "to": 79
+        },
+        {
+          "file": "src/sw/sw-values.ts",
+          "from": 51,
+          "to": 51
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "PropertyAssignment",
+      "params": 1,
+      "row": "group",
+      "score": 92,
+      "tokens": 96
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-run-host.ts",
+          "from": 1161,
+          "to": 1161
+        },
+        {
+          "file": "src/sw/sw-run-host.ts",
+          "from": 2306,
+          "to": 2306
+        },
+        {
+          "file": "src/sw/sw-run-host.ts",
+          "from": 2341,
+          "to": 2341
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "ForOfStatement",
+      "params": 1,
+      "row": "group",
+      "score": 92,
+      "tokens": 50
+    },
+    {
+      "at": [
+        {
+          "file": "src/ml/ml-python.ts",
+          "from": 142,
+          "to": 146
+        },
+        {
+          "file": "src/sw/worker-tools.ts",
+          "from": 428,
+          "to": 432
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 91,
+      "tokens": 91
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-run-host.ts",
+          "from": 315,
+          "to": 320
+        },
+        {
+          "file": "src/sw/sw-run-host.ts",
+          "from": 350,
+          "to": 355
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 90,
+      "tokens": 90
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 333,
+          "to": 339
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 371,
+          "to": 375
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 383,
+          "to": 387
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "FirstStatement",
+      "params": 5,
+      "row": "group",
+      "score": 90,
+      "tokens": 65
+    },
+    {
+      "at": [
+        {
+          "file": "src/session/session-commands.ts",
+          "from": 612,
+          "to": 617
+        },
+        {
+          "file": "src/session/session-commands.ts",
+          "from": 637,
+          "to": 643
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 89,
+      "tokens": 93
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/demo-world.ts",
+          "from": 257,
+          "to": 260
+        },
+        {
+          "file": "src/chat/demo-world.ts",
+          "from": 270,
+          "to": 273
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "FirstStatement",
+      "params": 0,
+      "row": "group",
+      "score": 88,
+      "tokens": 88
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/demo-world.ts",
+          "from": 125,
+          "to": 135
+        },
+        {
+          "file": "src/chat/demo-world.ts",
+          "from": 190,
+          "to": 195
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "ObjectLiteralExpression",
+      "params": 7,
+      "row": "group",
+      "score": 86,
+      "tokens": 114
+    },
+    {
+      "at": [
+        {
+          "file": "src/shell/sh-call.ts",
+          "from": 554,
+          "to": 554
+        },
+        {
+          "file": "src/sw/sw-shell-call.ts",
+          "from": 128,
+          "to": 130
+        },
+        {
+          "file": "src/sw/sw-shell-call.ts",
+          "from": 460,
+          "to": 462
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 86,
+      "tokens": 59
+    },
+    {
+      "at": [
+        {
+          "file": "src/session/session-commands.ts",
+          "from": 528,
+          "to": 529
+        },
+        {
+          "file": "src/session/session-commands.ts",
+          "from": 663,
+          "to": 664
+        },
+        {
+          "file": "src/session/session-commands.ts",
+          "from": 721,
+          "to": 721
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 86,
+      "tokens": 51
+    },
+    {
+      "at": [
+        {
+          "file": "src/readonly-exec/parser.ts",
+          "from": 285,
+          "to": 291
+        },
+        {
+          "file": "src/readonly-exec/parser.ts",
+          "from": 363,
+          "to": 369
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 85,
+      "tokens": 93
+    },
+    {
+      "at": [
+        {
+          "file": "src/dom/dom.ts",
+          "from": 508,
+          "to": 513
+        },
+        {
+          "file": "src/dom/dom.ts",
+          "from": 530,
+          "to": 535
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "IfStatement",
+      "params": 2,
+      "row": "group",
+      "score": 84,
+      "tokens": 92
+    },
+    {
+      "at": [
+        {
+          "file": "src/bridge.ts",
+          "from": 117,
+          "to": 127
+        },
+        {
+          "file": "src/bridge.ts",
+          "from": 171,
+          "to": 182
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 84,
+      "tokens": 88
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/card/card-start.tsx",
+          "from": 192,
+          "to": 200
+        },
+        {
+          "file": "src/sidebar/transcript/approval-row.tsx",
+          "from": 102,
+          "to": 110
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxExpression",
+      "params": 1,
+      "row": "group",
+      "score": 84,
+      "tokens": 88
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/view-mode.tsx",
+          "from": 342,
+          "to": 347
+        },
+        {
+          "file": "src/chat/view-mode.tsx",
+          "from": 350,
+          "to": 355
+        },
+        {
+          "file": "src/chat/view-mode.tsx",
+          "from": 381,
+          "to": 386
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "FunctionDeclaration",
+      "params": 4,
+      "row": "group",
+      "score": 84,
+      "tokens": 58
+    },
+    {
+      "at": [
+        {
+          "file": "src/popup.ts",
+          "from": 550,
+          "to": 555
+        },
+        {
+          "file": "src/popup.ts",
+          "from": 616,
+          "to": 621
+        },
+        {
+          "file": "src/popup.ts",
+          "from": 652,
+          "to": 657
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 84,
+      "tokens": 50
+    },
+    {
+      "at": [
+        {
+          "file": "src/tools/builtin-tools.ts",
+          "from": 1199,
+          "to": 1205
+        },
+        {
+          "file": "src/tools/builtin-tools.ts",
+          "from": 1322,
+          "to": 1326
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 83,
+      "tokens": 87
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/card/files-rule-card-view.tsx",
+          "from": 8,
+          "to": 16
+        },
+        {
+          "file": "src/sidebar/card/setting-card-view.tsx",
+          "from": 9,
+          "to": 17
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 83,
+      "tokens": 99
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-run-host.ts",
+          "from": 2305,
+          "to": 2307
+        },
+        {
+          "file": "src/sw/sw-run-host.ts",
+          "from": 2340,
+          "to": 2342
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 83,
+      "tokens": 87
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat-console.ts",
+          "from": 46,
+          "to": 47
+        },
+        {
+          "file": "src/content.ts",
+          "from": 91,
+          "to": 97
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "IfStatement",
+      "params": 1,
+      "row": "group",
+      "score": 83,
+      "tokens": 87
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1751,
+          "to": 1756
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1976,
+          "to": 1981
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 7,
+      "row": "group",
+      "score": 82,
+      "tokens": 110
+    },
+    {
+      "at": [
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 48,
+          "to": 54
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 71,
+          "to": 74
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 74,
+          "to": 78
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 14,
+      "row": "group",
+      "score": 82,
+      "tokens": 97
+    },
+    {
+      "at": [
+        {
+          "file": "src/tools/tool-registry.ts",
+          "from": 69,
+          "to": 71
+        },
+        {
+          "file": "src/tools/tool-registry.ts",
+          "from": 72,
+          "to": 74
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 3,
+      "row": "group",
+      "score": 81,
+      "tokens": 93
+    },
+    {
+      "at": [
+        {
+          "file": "src/resource/resource-capacity.ts",
+          "from": 305,
+          "to": 306
+        },
+        {
+          "file": "src/resource/resource-capacity.ts",
+          "from": 323,
+          "to": 324
+        },
+        {
+          "file": "src/resource/resource-gens.ts",
+          "from": 77,
+          "to": 78
+        },
+        {
+          "file": "src/resource/resource-gens.ts",
+          "from": 84,
+          "to": 85
+        }
+      ],
+      "instances": 4,
+      "kind": "renamed",
+      "label": "run",
+      "params": 6,
+      "row": "group",
+      "score": 81,
+      "tokens": 51
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/fake-host.ts",
+          "from": 596,
+          "to": 597
+        },
+        {
+          "file": "src/chat/fake-host.ts",
+          "from": 664,
+          "to": 665
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 80,
+      "tokens": 80
+    },
+    {
+      "at": [
+        {
+          "file": "src/json-path.ts",
+          "from": 217,
+          "to": 227
+        },
+        {
+          "file": "src/json-path.ts",
+          "from": 229,
+          "to": 239
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "MethodDeclaration",
+      "params": 4,
+      "row": "group",
+      "score": 80,
+      "tokens": 96
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat-ext.tsx",
+          "from": 182,
+          "to": 185
+        },
+        {
+          "file": "src/sidebar/services-ext.ts",
+          "from": 122,
+          "to": 125
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "PropertyAssignment",
+      "params": 1,
+      "row": "group",
+      "score": 80,
+      "tokens": 84
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/card/card-approval.tsx",
+          "from": 53,
+          "to": 57
+        },
+        {
+          "file": "src/sidebar/card/card-approval.tsx",
+          "from": 58,
+          "to": 62
+        },
+        {
+          "file": "src/sidebar/transcript/summaries.tsx",
+          "from": 199,
+          "to": 205
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 80,
+      "tokens": 56
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-fetch.ts",
+          "from": 397,
+          "to": 400
+        },
+        {
+          "file": "src/sw/sw-fetch.ts",
+          "from": 420,
+          "to": 423
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 78,
+      "tokens": 86
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/backup-section.tsx",
+          "from": 149,
+          "to": 149
+        },
+        {
+          "file": "src/sidebar/settings/backup-section.tsx",
+          "from": 537,
+          "to": 537
+        },
+        {
+          "file": "src/sidebar/settings/backup-section.tsx",
+          "from": 538,
+          "to": 538
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 4,
+      "row": "group",
+      "score": 78,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-policy-view.ts",
+          "from": 142,
+          "to": 142
+        },
+        {
+          "file": "src/sw/sw-tasks.ts",
+          "from": 352,
+          "to": 352
+        },
+        {
+          "file": "src/sw/sw-tasks.ts",
+          "from": 461,
+          "to": 461
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 78,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/readonly-exec/evaluator.ts",
+          "from": 784,
+          "to": 788
+        },
+        {
+          "file": "src/readonly-exec/evaluator.ts",
+          "from": 812,
+          "to": 816
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 77,
+      "tokens": 77
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1770,
+          "to": 1773
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1774,
+          "to": 1777
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 3,
+      "row": "group",
+      "score": 77,
+      "tokens": 89
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/transcript/render-panel.tsx",
+          "from": 1554,
+          "to": 1554
+        },
+        {
+          "file": "src/sidebar/transcript/render-panel.tsx",
+          "from": 1885,
+          "to": 1885
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "Parameter",
+      "params": 1,
+      "row": "group",
+      "score": 77,
+      "tokens": 81
+    },
+    {
+      "at": [
+        {
+          "file": "src/pairing/pairing-ui.tsx",
+          "from": 156,
+          "to": 160
+        },
+        {
+          "file": "src/pairing/pairing-ui.tsx",
+          "from": 196,
+          "to": 200
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 3,
+      "row": "group",
+      "score": 76,
+      "tokens": 88
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/app-host.ts",
+          "from": 64,
+          "to": 66
+        },
+        {
+          "file": "src/sidebar/shell.ts",
+          "from": 1077,
+          "to": 1078
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "ExpressionStatement",
+      "params": 0,
+      "row": "group",
+      "score": 76,
+      "tokens": 76
+    },
+    {
+      "at": [
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 60,
+          "to": 61
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 62,
+          "to": 63
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 64,
+          "to": 65
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 66,
+          "to": 67
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 68,
+          "to": 69
+        }
+      ],
+      "instances": 5,
+      "kind": "renamed",
+      "label": "run",
+      "params": 8,
+      "row": "group",
+      "score": 76,
+      "tokens": 51
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/resource-box-views.tsx",
+          "from": 128,
+          "to": 135
+        },
+        {
+          "file": "src/sidebar/resource/resource-box-views.tsx",
+          "from": 240,
+          "to": 243
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "JsxOpeningElement",
+      "params": 0,
+      "row": "group",
+      "score": 75,
+      "tokens": 75
+    },
+    {
+      "at": [
+        {
+          "file": "src/resource/resource-capacity.ts",
+          "from": 326,
+          "to": 330
+        },
+        {
+          "file": "src/resource/resource-decode.ts",
+          "from": 38,
+          "to": 42
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 11,
+      "row": "group",
+      "score": 75,
+      "tokens": 119
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-python-task.ts",
+          "from": 128,
+          "to": 131
+        },
+        {
+          "file": "src/sw/sw-shell-call.ts",
+          "from": 294,
+          "to": 298
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 75,
+      "tokens": 79
+    },
+    {
+      "at": [
+        {
+          "file": "src/ml/ml-fs.ts",
+          "from": 217,
+          "to": 223
+        },
+        {
+          "file": "src/ml/ml-fs.ts",
+          "from": 231,
+          "to": 237
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 75,
+      "tokens": 75
+    },
+    {
+      "at": [
+        {
+          "file": "src/resource/resource-decode.ts",
+          "from": 37,
+          "to": 41
+        },
+        {
+          "file": "src/resource/resource-gens.ts",
+          "from": 37,
+          "to": 41
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 10,
+      "row": "group",
+      "score": 74,
+      "tokens": 114
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/demo-world.ts",
+          "from": 126,
+          "to": 133
+        },
+        {
+          "file": "src/chat/demo-world.ts",
+          "from": 191,
+          "to": 193
+        },
+        {
+          "file": "src/chat/demo-world.ts",
+          "from": 197,
+          "to": 199
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 8,
+      "row": "group",
+      "score": 74,
+      "tokens": 69
+    },
+    {
+      "at": [
+        {
+          "file": "src/agent/agent-loop.ts",
+          "from": 463,
+          "to": 464
+        },
+        {
+          "file": "src/agent/agent-loop.ts",
+          "from": 484,
+          "to": 485
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 73,
+      "tokens": 73
+    },
+    {
+      "at": [
+        {
+          "file": "src/tools/builtin-tools.ts",
+          "from": 511,
+          "to": 515
+        },
+        {
+          "file": "src/tools/builtin-tools.ts",
+          "from": 527,
+          "to": 531
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 8,
+      "row": "group",
+      "score": 72,
+      "tokens": 104
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/chart-paint.ts",
+          "from": 38,
+          "to": 42
+        },
+        {
+          "file": "src/sidebar/resource/chart-paint.ts",
+          "from": 48,
+          "to": 52
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "FunctionDeclaration",
+      "params": 2,
+      "row": "group",
+      "score": 72,
+      "tokens": 80
+    },
+    {
+      "at": [
+        {
+          "file": "src/resource/resource-decode.ts",
+          "from": 31,
+          "to": 34
+        },
+        {
+          "file": "src/resource/resource-decode.ts",
+          "from": 135,
+          "to": 138
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 72,
+      "tokens": 76
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-runs.ts",
+          "from": 179,
+          "to": 183
+        },
+        {
+          "file": "src/sw/sw-sessions.ts",
+          "from": 737,
+          "to": 741
+        },
+        {
+          "file": "src/sw/sw-sessions.ts",
+          "from": 743,
+          "to": 747
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "ExpressionStatement",
+      "params": 5,
+      "row": "group",
+      "score": 72,
+      "tokens": 56
+    },
+    {
+      "at": [
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 48,
+          "to": 59
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 71,
+          "to": 76
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 24,
+      "row": "group",
+      "score": 71,
+      "tokens": 167
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/shell-section.tsx",
+          "from": 91,
+          "to": 96
+        },
+        {
+          "file": "src/sidebar/settings/shell-section.tsx",
+          "from": 101,
+          "to": 106
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 6,
+      "row": "group",
+      "score": 71,
+      "tokens": 95
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-sessions.ts",
+          "from": 461,
+          "to": 466
+        },
+        {
+          "file": "src/sw/sw-sessions.ts",
+          "from": 468,
+          "to": 473
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "Block",
+      "params": 1,
+      "row": "group",
+      "score": 71,
+      "tokens": 75
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-tasks.ts",
+          "from": 680,
+          "to": 681
+        },
+        {
+          "file": "src/sw/sw-tasks.ts",
+          "from": 713,
+          "to": 714
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 71,
+      "tokens": 75
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1557,
+          "to": 1561
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1564,
+          "to": 1568
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxExpression",
+      "params": 1,
+      "row": "group",
+      "score": 70,
+      "tokens": 74
+    },
+    {
+      "at": [
+        {
+          "file": "src/python/python-tool.ts",
+          "from": 237,
+          "to": 248
+        },
+        {
+          "file": "src/python/python-tool.ts",
+          "from": 257,
+          "to": 265
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 7,
+      "row": "group",
+      "score": 70,
+      "tokens": 98
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/event-tip.tsx",
+          "from": 101,
+          "to": 101
+        },
+        {
+          "file": "src/sidebar/resource/event-tip.tsx",
+          "from": 102,
+          "to": 102
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxExpression",
+      "params": 2,
+      "row": "group",
+      "score": 70,
+      "tokens": 78
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/composite-host.ts",
+          "from": 80,
+          "to": 85
+        },
+        {
+          "file": "src/chat/hub-host.ts",
+          "from": 331,
+          "to": 336
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "MethodDeclaration",
+      "params": 1,
+      "row": "group",
+      "score": 70,
+      "tokens": 74
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/hub-host.ts",
+          "from": 324,
+          "to": 329
+        },
+        {
+          "file": "src/chat/local-host.ts",
+          "from": 175,
+          "to": 180
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "MethodDeclaration",
+      "params": 0,
+      "row": "group",
+      "score": 70,
+      "tokens": 70
+    },
+    {
+      "at": [
+        {
+          "file": "src/resource/resource-gens.ts",
+          "from": 38,
+          "to": 42
+        },
+        {
+          "file": "src/resource/resource-gens.ts",
+          "from": 218,
+          "to": 220
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 11,
+      "row": "group",
+      "score": 69,
+      "tokens": 113
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-tasks.ts",
+          "from": 352,
+          "to": 353
+        },
+        {
+          "file": "src/sw/sw-tasks.ts",
+          "from": 461,
+          "to": 461
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 69,
+      "tokens": 73
+    },
+    {
+      "at": [
+        {
+          "file": "src/dom/locate.ts",
+          "from": 125,
+          "to": 130
+        },
+        {
+          "file": "src/dom/locate.ts",
+          "from": 721,
+          "to": 725
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 69,
+      "tokens": 69
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/event-tip.tsx",
+          "from": 41,
+          "to": 42
+        },
+        {
+          "file": "src/sidebar/resource/resource-area.tsx",
+          "from": 49,
+          "to": 52
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "FirstStatement",
+      "params": 1,
+      "row": "group",
+      "score": 68,
+      "tokens": 72
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/libraries-section.tsx",
+          "from": 76,
+          "to": 79
+        },
+        {
+          "file": "src/sidebar/settings/requests-section.tsx",
+          "from": 40,
+          "to": 43
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 68,
+      "tokens": 72
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 200,
+          "to": 212
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 287,
+          "to": 297
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 8,
+      "row": "group",
+      "score": 67,
+      "tokens": 99
+    },
+    {
+      "at": [
+        {
+          "file": "src/files-hide.ts",
+          "from": 114,
+          "to": 120
+        },
+        {
+          "file": "src/files-hide.ts",
+          "from": 330,
+          "to": 336
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "FunctionDeclaration",
+      "params": 5,
+      "row": "group",
+      "score": 67,
+      "tokens": 87
+    },
+    {
+      "at": [
+        {
+          "file": "src/pdf/pdf-measure.ts",
+          "from": 255,
+          "to": 258
+        },
+        {
+          "file": "src/pdf/pdf-measure.ts",
+          "from": 258,
+          "to": 261
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "Block",
+      "params": 2,
+      "row": "group",
+      "score": 67,
+      "tokens": 75
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/client.tsx",
+          "from": 36,
+          "to": 37
+        },
+        {
+          "file": "src/pairing/extension-pairing.ts",
+          "from": 20,
+          "to": 21
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 67,
+      "tokens": 67
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-image-compact.ts",
+          "from": 86,
+          "to": 93
+        },
+        {
+          "file": "src/sw/sw-image-compact.ts",
+          "from": 177,
+          "to": 184
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 67,
+      "tokens": 67
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/resource-box-views.tsx",
+          "from": 95,
+          "to": 96
+        },
+        {
+          "file": "src/sidebar/resource/resource-box-views.tsx",
+          "from": 305,
+          "to": 306
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "FirstStatement",
+      "params": 1,
+      "row": "group",
+      "score": 66,
+      "tokens": 70
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/resource-box-views.tsx",
+          "from": 117,
+          "to": 119
+        },
+        {
+          "file": "src/sidebar/resource/resource-box-views.tsx",
+          "from": 341,
+          "to": 343
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 66,
+      "tokens": 66
+    },
+    {
+      "at": [
+        {
+          "file": "src/resource/resource-gens.ts",
+          "from": 40,
+          "to": 42
+        },
+        {
+          "file": "src/resource/resource-gens.ts",
+          "from": 86,
+          "to": 88
+        },
+        {
+          "file": "src/resource/resource-gens.ts",
+          "from": 219,
+          "to": 220
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 8,
+      "row": "group",
+      "score": 66,
+      "tokens": 65
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1223,
+          "to": 1227
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1324,
+          "to": 1328
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 1,
+      "row": "group",
+      "score": 65,
+      "tokens": 69
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/session-resources.tsx",
+          "from": 305,
+          "to": 305
+        },
+        {
+          "file": "src/chat/session-summary.tsx",
+          "from": 90,
+          "to": 90
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 1,
+      "row": "group",
+      "score": 65,
+      "tokens": 69
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/secrets-section.tsx",
+          "from": 68,
+          "to": 72
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1291,
+          "to": 1295
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "FirstStatement",
+      "params": 1,
+      "row": "group",
+      "score": 65,
+      "tokens": 69
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/menu.tsx",
+          "from": 164,
+          "to": 167
+        },
+        {
+          "file": "src/chat/menu.tsx",
+          "from": 191,
+          "to": 194
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 65,
+      "tokens": 65
+    },
+    {
+      "at": [
+        {
+          "file": "src/shell/sh-tail.ts",
+          "from": 73,
+          "to": 80
+        },
+        {
+          "file": "src/sw/sw-python-task.ts",
+          "from": 96,
+          "to": 98
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 65,
+      "tokens": 65
+    },
+    {
+      "at": [
+        {
+          "file": "src/util.ts",
+          "from": 276,
+          "to": 282
+        },
+        {
+          "file": "src/util.ts",
+          "from": 333,
+          "to": 339
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 6,
+      "row": "group",
+      "score": 64,
+      "tokens": 88
+    },
+    {
+      "at": [
+        {
+          "file": "src/shell/sh-call.ts",
+          "from": 224,
+          "to": 227
+        },
+        {
+          "file": "src/shell/sh-call.ts",
+          "from": 228,
+          "to": 231
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "IfStatement",
+      "params": 2,
+      "row": "group",
+      "score": 64,
+      "tokens": 72
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/model-picker.tsx",
+          "from": 105,
+          "to": 108
+        },
+        {
+          "file": "src/chat/model-picker.tsx",
+          "from": 177,
+          "to": 180
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 7,
+      "row": "group",
+      "score": 63,
+      "tokens": 91
+    },
+    {
+      "at": [
+        {
+          "file": "src/agent/approval.ts",
+          "from": 177,
+          "to": 181
+        },
+        {
+          "file": "src/tools/tools.ts",
+          "from": 709,
+          "to": 716
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 63,
+      "tokens": 67
+    },
+    {
+      "at": [
+        {
+          "file": "src/hub/client.ts",
+          "from": 156,
+          "to": 165
+        },
+        {
+          "file": "src/hub/pairing.ts",
+          "from": 260,
+          "to": 265
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 63,
+      "tokens": 67
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/move-run.ts",
+          "from": 178,
+          "to": 180
+        },
+        {
+          "file": "src/sw/move-run.ts",
+          "from": 394,
+          "to": 396
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 63,
+      "tokens": 63
+    },
+    {
+      "at": [
+        {
+          "file": "src/agent/run-delegation.ts",
+          "from": 325,
+          "to": 325
+        },
+        {
+          "file": "src/ml/ml-agent-run.ts",
+          "from": 417,
+          "to": 417
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "ObjectLiteralExpression",
+      "params": 1,
+      "row": "group",
+      "score": 62,
+      "tokens": 66
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/nav.tsx",
+          "from": 74,
+          "to": 77
+        },
+        {
+          "file": "src/chat/session-list.tsx",
+          "from": 231,
+          "to": 234
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 62,
+      "tokens": 62
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-prices.ts",
+          "from": 145,
+          "to": 147
+        },
+        {
+          "file": "src/sw/sw-prices.ts",
+          "from": 163,
+          "to": 165
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 62,
+      "tokens": 62
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-values.ts",
+          "from": 89,
+          "to": 93
+        },
+        {
+          "file": "src/sw/sw-values.ts",
+          "from": 105,
+          "to": 109
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 62,
+      "tokens": 62
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/move-run.ts",
+          "from": 80,
+          "to": 84
+        },
+        {
+          "file": "src/sw/move-run.ts",
+          "from": 86,
+          "to": 90
+        },
+        {
+          "file": "src/sw/sw-runs.ts",
+          "from": 141,
+          "to": 145
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "ExpressionStatement",
+      "params": 6,
+      "row": "group",
+      "score": 62,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/readonly-exec/evaluator.ts",
+          "from": 1021,
+          "to": 1024
+        },
+        {
+          "file": "src/readonly-exec/evaluator.ts",
+          "from": 1222,
+          "to": 1225
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "Block",
+      "params": 2,
+      "row": "group",
+      "score": 61,
+      "tokens": 69
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-llm.ts",
+          "from": 1047,
+          "to": 1050
+        },
+        {
+          "file": "src/sw/sw-llm.ts",
+          "from": 1233,
+          "to": 1235
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 61,
+      "tokens": 61
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat-console.ts",
+          "from": 52,
+          "to": 57
+        },
+        {
+          "file": "src/content.ts",
+          "from": 303,
+          "to": 311
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "IfStatement",
+      "params": 0,
+      "row": "group",
+      "score": 61,
+      "tokens": 61
+    },
+    {
+      "at": [
+        {
+          "file": "src/pointers/label-match.ts",
+          "from": 53,
+          "to": 57
+        },
+        {
+          "file": "src/pointers/label-match.ts",
+          "from": 69,
+          "to": 73
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 61,
+      "tokens": 69
+    },
+    {
+      "at": [
+        {
+          "file": "src/agent/approval.ts",
+          "from": 157,
+          "to": 159
+        },
+        {
+          "file": "src/tools/tools.ts",
+          "from": 650,
+          "to": 654
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 61,
+      "tokens": 65
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1637,
+          "to": 1641
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1642,
+          "to": 1646
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 2,
+      "row": "group",
+      "score": 60,
+      "tokens": 68
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/shell.ts",
+          "from": 401,
+          "to": 403
+        },
+        {
+          "file": "src/sidebar/shell.ts",
+          "from": 1234,
+          "to": 1236
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 3,
+      "row": "group",
+      "score": 60,
+      "tokens": 72
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/chat-store.ts",
+          "from": 402,
+          "to": 407
+        },
+        {
+          "file": "src/chat/chat-store.ts",
+          "from": 409,
+          "to": 414
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "MethodDeclaration",
+      "params": 3,
+      "row": "group",
+      "score": 60,
+      "tokens": 72
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/tab-picker.tsx",
+          "from": 183,
+          "to": 187
+        },
+        {
+          "file": "src/chat/tab-picker.tsx",
+          "from": 227,
+          "to": 231
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 3,
+      "row": "group",
+      "score": 60,
+      "tokens": 72
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/export/download.ts",
+          "from": 16,
+          "to": 20
+        },
+        {
+          "file": "src/sidebar/settings/backup-section.tsx",
+          "from": 588,
+          "to": 592
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 60,
+      "tokens": 68
+    },
+    {
+      "at": [
+        {
+          "file": "src/json-path.ts",
+          "from": 501,
+          "to": 504
+        },
+        {
+          "file": "src/json-path.ts",
+          "from": 510,
+          "to": 513
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 59,
+      "tokens": 63
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/panel-state.ts",
+          "from": 37,
+          "to": 44
+        },
+        {
+          "file": "src/sidebar/resource/panel-state.ts",
+          "from": 178,
+          "to": 186
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 3,
+      "row": "group",
+      "score": 59,
+      "tokens": 71
+    },
+    {
+      "at": [
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 60,
+          "to": 62
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 63,
+          "to": 65
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 66,
+          "to": 68
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 12,
+      "row": "group",
+      "score": 58,
+      "tokens": 77
+    },
+    {
+      "at": [
+        {
+          "file": "src/popup.ts",
+          "from": 273,
+          "to": 279
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 776,
+          "to": 782
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 58,
+      "tokens": 58
+    },
+    {
+      "at": [
+        {
+          "file": "src/agent/approval.ts",
+          "from": 168,
+          "to": 172
+        },
+        {
+          "file": "src/tools/tools.ts",
+          "from": 699,
+          "to": 704
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "ParenthesizedExpression",
+      "params": 0,
+      "row": "group",
+      "score": 58,
+      "tokens": 58
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/chat-app.tsx",
+          "from": 572,
+          "to": 573
+        },
+        {
+          "file": "src/chat/chat-app.tsx",
+          "from": 584,
+          "to": 585
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "JsxSelfClosingElement",
+      "params": 0,
+      "row": "group",
+      "score": 58,
+      "tokens": 58
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-python.ts",
+          "from": 530,
+          "to": 532
+        },
+        {
+          "file": "src/sw/sw-python.ts",
+          "from": 561,
+          "to": 565
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 58,
+      "tokens": 58
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 140,
+          "to": 145
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 185,
+          "to": 190
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 192,
+          "to": 197
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 418,
+          "to": 422
+        }
+      ],
+      "instances": 4,
+      "kind": "renamed",
+      "label": "FirstStatement",
+      "params": 9,
+      "row": "group",
+      "score": 57,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/shell-shot.ts",
+          "from": 389,
+          "to": 390
+        },
+        {
+          "file": "src/sidebar/shell-shot.ts",
+          "from": 435,
+          "to": 436
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 57,
+      "tokens": 61
+    },
+    {
+      "at": [
+        {
+          "file": "src/injected.ts",
+          "from": 250,
+          "to": 251
+        },
+        {
+          "file": "src/isolated-kit.ts",
+          "from": 61,
+          "to": 62
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "PropertyAssignment",
+      "params": 0,
+      "row": "group",
+      "score": 57,
+      "tokens": 57
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/worker-tools.ts",
+          "from": 373,
+          "to": 373
+        },
+        {
+          "file": "src/sw/worker-tools.ts",
+          "from": 529,
+          "to": 529
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "TypeLiteral",
+      "params": 0,
+      "row": "group",
+      "score": 56,
+      "tokens": 56
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/shell.ts",
+          "from": 1396,
+          "to": 1413
+        },
+        {
+          "file": "src/sidebar/shell.ts",
+          "from": 1454,
+          "to": 1462
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 3,
+      "row": "group",
+      "score": 56,
+      "tokens": 68
+    },
+    {
+      "at": [
+        {
+          "file": "src/backup/backup-format.ts",
+          "from": 127,
+          "to": 135
+        },
+        {
+          "file": "src/hub/hpke.ts",
+          "from": 61,
+          "to": 69
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "Block",
+      "params": 1,
+      "row": "group",
+      "score": 56,
+      "tokens": 60
+    },
+    {
+      "at": [
+        {
+          "file": "src/archive/db.ts",
+          "from": 234,
+          "to": 236
+        },
+        {
+          "file": "src/archive/db.ts",
+          "from": 291,
+          "to": 293
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 56,
+      "tokens": 56
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/backup-section.tsx",
+          "from": 336,
+          "to": 336
+        },
+        {
+          "file": "src/sidebar/settings/backup-section.tsx",
+          "from": 337,
+          "to": 337
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxExpression",
+      "params": 2,
+      "row": "group",
+      "score": 55,
+      "tokens": 63
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/transcript/render-panel.tsx",
+          "from": 98,
+          "to": 98
+        },
+        {
+          "file": "src/sidebar/transcript/render-panel.tsx",
+          "from": 106,
+          "to": 106
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 2,
+      "row": "group",
+      "score": 55,
+      "tokens": 63
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/app.tsx",
+          "from": 128,
+          "to": 132
+        },
+        {
+          "file": "src/sidebar/app.tsx",
+          "from": 170,
+          "to": 174
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 3,
+      "row": "group",
+      "score": 55,
+      "tokens": 67
+    },
+    {
+      "at": [
+        {
+          "file": "src/archive/db.ts",
+          "from": 227,
+          "to": 230
+        },
+        {
+          "file": "src/archive/db.ts",
+          "from": 297,
+          "to": 300
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "ForOfStatement",
+      "params": 1,
+      "row": "group",
+      "score": 55,
+      "tokens": 59
+    },
+    {
+      "at": [
+        {
+          "file": "src/pdf/pdf-wire.ts",
+          "from": 27,
+          "to": 31
+        },
+        {
+          "file": "src/shell/sh-put.ts",
+          "from": 137,
+          "to": 141
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "FunctionDeclaration",
+      "params": 1,
+      "row": "group",
+      "score": 55,
+      "tokens": 59
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/export/export.ts",
+          "from": 467,
+          "to": 468
+        },
+        {
+          "file": "src/sidebar/export/export.ts",
+          "from": 477,
+          "to": 478
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 55,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/housekeeping-log.tsx",
+          "from": 107,
+          "to": 107
+        },
+        {
+          "file": "src/sidebar/run-log-view.tsx",
+          "from": 186,
+          "to": 186
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "FirstStatement",
+      "params": 0,
+      "row": "group",
+      "score": 55,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/resource-box-views.tsx",
+          "from": 40,
+          "to": 40
+        },
+        {
+          "file": "src/sidebar/resource/resource-box-views.tsx",
+          "from": 290,
+          "to": 290
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "Parameter",
+      "params": 0,
+      "row": "group",
+      "score": 54,
+      "tokens": 54
+    },
+    {
+      "at": [
+        {
+          "file": "src/tools/builtin-tools.ts",
+          "from": 783,
+          "to": 783
+        },
+        {
+          "file": "src/tools/builtin-tools.ts",
+          "from": 922,
+          "to": 922
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "PropertyAssignment",
+      "params": 3,
+      "row": "group",
+      "score": 54,
+      "tokens": 66
+    },
+    {
+      "at": [
+        {
+          "file": "src/ml/ml-vision.ts",
+          "from": 476,
+          "to": 481
+        },
+        {
+          "file": "src/tools/builtin-tools.ts",
+          "from": 238,
+          "to": 243
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 54,
+      "tokens": 62
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/shell.ts",
+          "from": 508,
+          "to": 514
+        },
+        {
+          "file": "src/sidebar/shell.ts",
+          "from": 536,
+          "to": 542
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 5,
+      "row": "group",
+      "score": 54,
+      "tokens": 74
+    },
+    {
+      "at": [
+        {
+          "file": "src/dom/locate.ts",
+          "from": 252,
+          "to": 255
+        },
+        {
+          "file": "src/dom/locate.ts",
+          "from": 272,
+          "to": 275
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 54,
+      "tokens": 58
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-image-compact.ts",
+          "from": 79,
+          "to": 84
+        },
+        {
+          "file": "src/sw/sw-image-compact.ts",
+          "from": 170,
+          "to": 175
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "FirstStatement",
+      "params": 0,
+      "row": "group",
+      "score": 54,
+      "tokens": 54
+    },
+    {
+      "at": [
+        {
+          "file": "src/session/files-list-serve.ts",
+          "from": 14,
+          "to": 28
+        },
+        {
+          "file": "src/session/session-host.ts",
+          "from": 706,
+          "to": 727
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "InterfaceDeclaration",
+      "params": 1,
+      "row": "group",
+      "score": 54,
+      "tokens": 58
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-site-access.ts",
+          "from": 222,
+          "to": 225
+        },
+        {
+          "file": "src/sw/sw-site-access.ts",
+          "from": 242,
+          "to": 245
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 54,
+      "tokens": 58
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-exec-task.ts",
+          "from": 133,
+          "to": 135
+        },
+        {
+          "file": "src/sw/sw-python-task.ts",
+          "from": 94,
+          "to": 96
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 54,
+      "tokens": 54
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-presence.ts",
+          "from": 129,
+          "to": 130
+        },
+        {
+          "file": "src/sw/sw-presence.ts",
+          "from": 217,
+          "to": 218
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 54,
+      "tokens": 54
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1815,
+          "to": 1815
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1816,
+          "to": 1816
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxAttribute",
+      "params": 2,
+      "row": "group",
+      "score": 53,
+      "tokens": 61
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/event-tip.tsx",
+          "from": 98,
+          "to": 98
+        },
+        {
+          "file": "src/sidebar/resource/event-tip.tsx",
+          "from": 99,
+          "to": 99
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxExpression",
+      "params": 2,
+      "row": "group",
+      "score": 53,
+      "tokens": 61
+    },
+    {
+      "at": [
+        {
+          "file": "src/dom/locate.ts",
+          "from": 66,
+          "to": 69
+        },
+        {
+          "file": "src/dom/locate.ts",
+          "from": 73,
+          "to": 76
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 53,
+      "tokens": 57
+    },
+    {
+      "at": [
+        {
+          "file": "src/dom/locate.ts",
+          "from": 420,
+          "to": 423
+        },
+        {
+          "file": "src/dom/locate.ts",
+          "from": 566,
+          "to": 569
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 53,
+      "tokens": 57
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-image-compact.ts",
+          "from": 53,
+          "to": 56
+        },
+        {
+          "file": "src/sw/sw-image-compact.ts",
+          "from": 137,
+          "to": 140
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 53,
+      "tokens": 53
+    },
+    {
+      "at": [
+        {
+          "file": "src/agent/site-instructions.ts",
+          "from": 41,
+          "to": 44
+        },
+        {
+          "file": "src/archive/db.ts",
+          "from": 156,
+          "to": 159
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "Block",
+      "params": 2,
+      "row": "group",
+      "score": 53,
+      "tokens": 61
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-cdp.ts",
+          "from": 427,
+          "to": 429
+        },
+        {
+          "file": "src/sw/sw-cdp.ts",
+          "from": 509,
+          "to": 511
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 53,
+      "tokens": 53
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/fake-host.ts",
+          "from": 727,
+          "to": 729
+        },
+        {
+          "file": "src/chat/fake-host.ts",
+          "from": 746,
+          "to": 748
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 52,
+      "tokens": 52
+    },
+    {
+      "at": [
+        {
+          "file": "src/readonly-exec/evaluator.ts",
+          "from": 809,
+          "to": 811
+        },
+        {
+          "file": "src/readonly-exec/evaluator.ts",
+          "from": 1257,
+          "to": 1259
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 52,
+      "tokens": 56
+    },
+    {
+      "at": [
+        {
+          "file": "src/tools/builtin-tools.ts",
+          "from": 1107,
+          "to": 1109
+        },
+        {
+          "file": "src/tools/builtin-tools.ts",
+          "from": 1139,
+          "to": 1141
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 52,
+      "tokens": 52
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-tasks.ts",
+          "from": 673,
+          "to": 675
+        },
+        {
+          "file": "src/sw/sw-tasks.ts",
+          "from": 708,
+          "to": 709
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 52,
+      "tokens": 52
+    },
+    {
+      "at": [
+        {
+          "file": "src/shell/sh-call.ts",
+          "from": 522,
+          "to": 522
+        },
+        {
+          "file": "src/shell/sh-call.ts",
+          "from": 526,
+          "to": 526
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "ReturnStatement",
+      "params": 0,
+      "row": "group",
+      "score": 52,
+      "tokens": 52
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-secret-registry.ts",
+          "from": 49,
+          "to": 63
+        },
+        {
+          "file": "src/sw/sw-side-panel.ts",
+          "from": 32,
+          "to": 40
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 3,
+      "row": "group",
+      "score": 52,
+      "tokens": 64
+    },
+    {
+      "at": [
+        {
+          "file": "src/gallery/gallery.tsx",
+          "from": 202,
+          "to": 203
+        },
+        {
+          "file": "src/gallery/gallery.tsx",
+          "from": 219,
+          "to": 220
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 52,
+      "tokens": 60
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/transcript/composer.tsx",
+          "from": 64,
+          "to": 64
+        },
+        {
+          "file": "src/sidebar/transcript/composer.tsx",
+          "from": 68,
+          "to": 68
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "ExpressionStatement",
+      "params": 2,
+      "row": "group",
+      "score": 52,
+      "tokens": 60
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/use-dismiss.ts",
+          "from": 29,
+          "to": 33
+        },
+        {
+          "file": "src/sidebar/use-dismiss.ts",
+          "from": 55,
+          "to": 59
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 52,
+      "tokens": 56
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-run-host.ts",
+          "from": 180,
+          "to": 181
+        },
+        {
+          "file": "src/sw/sw-start-approval.ts",
+          "from": 166,
+          "to": 167
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 52,
+      "tokens": 56
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-exec-task.ts",
+          "from": 32,
+          "to": 35
+        },
+        {
+          "file": "src/sw/sw-python-task.ts",
+          "from": 42,
+          "to": 45
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 52,
+      "tokens": 52
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-fetch.ts",
+          "from": 146,
+          "to": 147
+        },
+        {
+          "file": "src/sw/sw-fetch.ts",
+          "from": 156,
+          "to": 157
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 51,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-fetch.ts",
+          "from": 238,
+          "to": 240
+        },
+        {
+          "file": "src/sw/sw-fetch.ts",
+          "from": 266,
+          "to": 269
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 51,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/agent/agent-host.ts",
+          "from": 64,
+          "to": 64
+        },
+        {
+          "file": "src/agent/agent-loop.ts",
+          "from": 84,
+          "to": 84
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "MethodSignature",
+      "params": 1,
+      "row": "group",
+      "score": 51,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/python/pkg-verdict.ts",
+          "from": 373,
+          "to": 374
+        },
+        {
+          "file": "src/python/pkg-verdict.ts",
+          "from": 387,
+          "to": 388
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 51,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/resource-device-view.tsx",
+          "from": 212,
+          "to": 212
+        },
+        {
+          "file": "src/sidebar/resource/resource-tips.tsx",
+          "from": 344,
+          "to": 344
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "FirstStatement",
+      "params": 0,
+      "row": "group",
+      "score": 51,
+      "tokens": 51
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-archive.ts",
+          "from": 14,
+          "to": 20
+        },
+        {
+          "file": "src/sw/sw-image-compact.ts",
+          "from": 24,
+          "to": 30
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "TryStatement",
+      "params": 0,
+      "row": "group",
+      "score": 51,
+      "tokens": 51
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1686,
+          "to": 1691
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 2066,
+          "to": 2071
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 15,
+      "row": "group",
+      "score": 50,
+      "tokens": 110
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/card/card-start.tsx",
+          "from": 183,
+          "to": 185
+        },
+        {
+          "file": "src/sidebar/transcript/approval-row.tsx",
+          "from": 64,
+          "to": 66
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "run",
+      "params": 0,
+      "row": "group",
+      "score": 50,
+      "tokens": 50
+    },
+    {
+      "at": [
+        {
+          "file": "src/resource/resource-capacity.ts",
+          "from": 295,
+          "to": 297
+        },
+        {
+          "file": "src/resource/resource-gens.ts",
+          "from": 32,
+          "to": 34
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 50,
+      "tokens": 54
+    },
+    {
+      "at": [
+        {
+          "file": "src/agent/page-run-state.ts",
+          "from": 61,
+          "to": 65
+        },
+        {
+          "file": "src/agent/page-run-state.ts",
+          "from": 66,
+          "to": 70
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "ExpressionStatement",
+      "params": 4,
+      "row": "group",
+      "score": 50,
+      "tokens": 66
+    },
+    {
+      "at": [
+        {
+          "file": "src/lab/gradient/gradient-linalg.ts",
+          "from": 43,
+          "to": 46
+        },
+        {
+          "file": "src/lab/gradient/gradient-linalg.ts",
+          "from": 49,
+          "to": 52
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "Block",
+      "params": 1,
+      "row": "group",
+      "score": 50,
+      "tokens": 54
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-shell-call.ts",
+          "from": 501,
+          "to": 505
+        },
+        {
+          "file": "src/sw/sw-shell-call.ts",
+          "from": 846,
+          "to": 850
+        }
+      ],
+      "instances": 2,
+      "kind": "exact",
+      "label": "Block",
+      "params": 0,
+      "row": "group",
+      "score": 50,
+      "tokens": 50
+    },
+    {
+      "at": [
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 60,
+          "to": 64
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 65,
+          "to": 69
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 20,
+      "row": "group",
+      "score": 49,
+      "tokens": 129
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1758,
+          "to": 1761
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1766,
+          "to": 1769
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 3,
+      "row": "group",
+      "score": 49,
+      "tokens": 61
+    },
+    {
+      "at": [
+        {
+          "file": "src/popup.ts",
+          "from": 616,
+          "to": 622
+        },
+        {
+          "file": "src/popup.ts",
+          "from": 652,
+          "to": 658
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 3,
+      "row": "group",
+      "score": 49,
+      "tokens": 61
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/view-mode.tsx",
+          "from": 289,
+          "to": 295
+        },
+        {
+          "file": "src/chat/view-mode.tsx",
+          "from": 395,
+          "to": 401
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "FunctionDeclaration",
+      "params": 3,
+      "row": "group",
+      "score": 49,
+      "tokens": 61
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/start-page.tsx",
+          "from": 203,
+          "to": 203
+        },
+        {
+          "file": "src/chat/start-page.tsx",
+          "from": 204,
+          "to": 204
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 49,
+      "tokens": 57
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/card/hud-card.tsx",
+          "from": 698,
+          "to": 699
+        },
+        {
+          "file": "src/sidebar/card/hud-card.tsx",
+          "from": 757,
+          "to": 760
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 2,
+      "row": "group",
+      "score": 49,
+      "tokens": 57
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/model-status.tsx",
+          "from": 12,
+          "to": 16
+        },
+        {
+          "file": "src/sidebar/resource/panel-facts.tsx",
+          "from": 43,
+          "to": 47
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 49,
+      "tokens": 57
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/resource-overlays.tsx",
+          "from": 112,
+          "to": 113
+        },
+        {
+          "file": "src/sidebar/resource/vram.tsx",
+          "from": 610,
+          "to": 611
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 49,
+      "tokens": 53
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/fake-host.ts",
+          "from": 393,
+          "to": 397
+        },
+        {
+          "file": "src/chat/fake-host.ts",
+          "from": 406,
+          "to": 410
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "Block",
+      "params": 2,
+      "row": "group",
+      "score": 48,
+      "tokens": 56
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/model-picker.tsx",
+          "from": 127,
+          "to": 129
+        },
+        {
+          "file": "src/chat/model-picker.tsx",
+          "from": 190,
+          "to": 192
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 48,
+      "tokens": 52
+    },
+    {
+      "at": [
+        {
+          "file": "src/popup.ts",
+          "from": 263,
+          "to": 266
+        },
+        {
+          "file": "src/popup.ts",
+          "from": 409,
+          "to": 412
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "Block",
+      "params": 1,
+      "row": "group",
+      "score": 48,
+      "tokens": 52
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-runs.ts",
+          "from": 618,
+          "to": 622
+        },
+        {
+          "file": "src/sw/sw-runs.ts",
+          "from": 623,
+          "to": 627
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "ExpressionStatement",
+      "params": 4,
+      "row": "group",
+      "score": 48,
+      "tokens": 64
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-libraries.ts",
+          "from": 18,
+          "to": 22
+        },
+        {
+          "file": "src/sw/sw-manifests.ts",
+          "from": 23,
+          "to": 27
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "ExpressionStatement",
+      "params": 3,
+      "row": "group",
+      "score": 48,
+      "tokens": 60
+    },
+    {
+      "at": [
+        {
+          "file": "src/session/ranged-reader.ts",
+          "from": 662,
+          "to": 662
+        },
+        {
+          "file": "src/session/ranged-reader.ts",
+          "from": 669,
+          "to": 669
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "PropertyAssignment",
+      "params": 2,
+      "row": "group",
+      "score": 48,
+      "tokens": 56
+    },
+    {
+      "at": [
+        {
+          "file": "src/pdf/pdf-measure.ts",
+          "from": 140,
+          "to": 140
+        },
+        {
+          "file": "src/pdf/pdf-measure.ts",
+          "from": 141,
+          "to": 141
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "FirstStatement",
+      "params": 5,
+      "row": "group",
+      "score": 47,
+      "tokens": 67
+    },
+    {
+      "at": [
+        {
+          "file": "src/page-channel.ts",
+          "from": 129,
+          "to": 141
+        },
+        {
+          "file": "src/page-channel.ts",
+          "from": 186,
+          "to": 198
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 47,
+      "tokens": 63
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/native-embed.tsx",
+          "from": 115,
+          "to": 117
+        },
+        {
+          "file": "src/session/image-worker.ts",
+          "from": 51,
+          "to": 53
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 47,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/card/card-showwork.tsx",
+          "from": 51,
+          "to": 51
+        },
+        {
+          "file": "src/sidebar/card/card-showwork.tsx",
+          "from": 177,
+          "to": 177
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxSelfClosingElement",
+      "params": 2,
+      "row": "group",
+      "score": 47,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/resource-lane-ui.tsx",
+          "from": 74,
+          "to": 75
+        },
+        {
+          "file": "src/sidebar/resource/resource-scrub.tsx",
+          "from": 102,
+          "to": 103
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 1,
+      "row": "group",
+      "score": 47,
+      "tokens": 51
+    },
+    {
+      "at": [
+        {
+          "file": "src/ml/ml-vision.ts",
+          "from": 181,
+          "to": 181
+        },
+        {
+          "file": "src/ml/ml-vision.ts",
+          "from": 203,
+          "to": 203
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "FirstStatement",
+      "params": 1,
+      "row": "group",
+      "score": 46,
+      "tokens": 50
+    },
+    {
+      "at": [
+        {
+          "file": "src/tools/tool-registry.ts",
+          "from": 95,
+          "to": 97
+        },
+        {
+          "file": "src/tools/tool-registry.ts",
+          "from": 100,
+          "to": 103
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 46,
+      "tokens": 62
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/tooltip-layer.ts",
+          "from": 218,
+          "to": 223
+        },
+        {
+          "file": "src/sidebar/tooltip-layer.ts",
+          "from": 231,
+          "to": 236
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 5,
+      "row": "group",
+      "score": 46,
+      "tokens": 66
+    },
+    {
+      "at": [
+        {
+          "file": "src/popup.ts",
+          "from": 369,
+          "to": 370
+        },
+        {
+          "file": "src/popup.ts",
+          "from": 371,
+          "to": 372
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 5,
+      "row": "group",
+      "score": 46,
+      "tokens": 66
+    },
+    {
+      "at": [
+        {
+          "file": "src/hub/hpke.ts",
+          "from": 164,
+          "to": 167
+        },
+        {
+          "file": "src/hub/hpke.ts",
+          "from": 173,
+          "to": 176
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 3,
+      "row": "group",
+      "score": 46,
+      "tokens": 58
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/archive-section.tsx",
+          "from": 278,
+          "to": 278
+        },
+        {
+          "file": "src/sidebar/settings/archive-section.tsx",
+          "from": 291,
+          "to": 291
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 2,
+      "row": "group",
+      "score": 46,
+      "tokens": 54
+    },
+    {
+      "at": [
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 299,
+          "to": 300
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 301,
+          "to": 302
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 45,
+      "tokens": 53
+    },
+    {
+      "at": [
+        {
+          "file": "src/resource/resource-capacity.ts",
+          "from": 305,
+          "to": 307
+        },
+        {
+          "file": "src/resource/resource-gens.ts",
+          "from": 77,
+          "to": 79
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 8,
+      "row": "group",
+      "score": 45,
+      "tokens": 77
+    },
+    {
+      "at": [
+        {
+          "file": "src/resource/residency.ts",
+          "from": 31,
+          "to": 32
+        },
+        {
+          "file": "src/resource/residency.ts",
+          "from": 33,
+          "to": 34
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 6,
+      "row": "group",
+      "score": 45,
+      "tokens": 69
+    },
+    {
+      "at": [
+        {
+          "file": "src/session/agent-files.ts",
+          "from": 122,
+          "to": 125
+        },
+        {
+          "file": "src/session/agent-files.ts",
+          "from": 269,
+          "to": 272
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "MethodDeclaration",
+      "params": 3,
+      "row": "group",
+      "score": 45,
+      "tokens": 57
+    },
+    {
+      "at": [
+        {
+          "file": "src/pointers/file-pointer.ts",
+          "from": 220,
+          "to": 222
+        },
+        {
+          "file": "src/pointers/token-pipe.ts",
+          "from": 317,
+          "to": 319
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 45,
+      "tokens": 53
+    },
+    {
+      "at": [
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 235,
+          "to": 246
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 268,
+          "to": 279
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 2,
+      "row": "group",
+      "score": 43,
+      "tokens": 51
+    },
+    {
+      "at": [
+        {
+          "file": "src/shell/program-manifest.ts",
+          "from": 510,
+          "to": 513
+        },
+        {
+          "file": "src/shell/program-manifest.ts",
+          "from": 620,
+          "to": 623
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "ForOfStatement",
+      "params": 2,
+      "row": "group",
+      "score": 43,
+      "tokens": 51
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/host-services.ts",
+          "from": 74,
+          "to": 77
+        },
+        {
+          "file": "src/chat/host-services.ts",
+          "from": 78,
+          "to": 81
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "PropertyAssignment",
+      "params": 2,
+      "row": "group",
+      "score": 42,
+      "tokens": 50
+    },
+    {
+      "at": [
+        {
+          "file": "src/lab/user-dynamics/user-dynamics.ts",
+          "from": 122,
+          "to": 126
+        },
+        {
+          "file": "src/lab/user-dynamics/user-dynamics.ts",
+          "from": 130,
+          "to": 134
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "MethodDeclaration",
+      "params": 2,
+      "row": "group",
+      "score": 42,
+      "tokens": 50
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/backup-section.tsx",
+          "from": 176,
+          "to": 180
+        },
+        {
+          "file": "src/sidebar/settings/backup-section.tsx",
+          "from": 445,
+          "to": 449
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 41,
+      "tokens": 57
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/tooltip-layer.ts",
+          "from": 218,
+          "to": 224
+        },
+        {
+          "file": "src/sidebar/tooltip-layer.ts",
+          "from": 232,
+          "to": 238
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 9,
+      "row": "group",
+      "score": 41,
+      "tokens": 77
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-policy-view.ts",
+          "from": 142,
+          "to": 142
+        },
+        {
+          "file": "src/sw/sw-tasks.ts",
+          "from": 351,
+          "to": 352
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 5,
+      "row": "group",
+      "score": 41,
+      "tokens": 61
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1716,
+          "to": 1721
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1727,
+          "to": 1732
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 9,
+      "row": "group",
+      "score": 40,
+      "tokens": 76
+    },
+    {
+      "at": [
+        {
+          "file": "src/hub/runtime/session-relay.ts",
+          "from": 54,
+          "to": 56
+        },
+        {
+          "file": "src/hub/runtime/session-relay.ts",
+          "from": 162,
+          "to": 164
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 5,
+      "row": "group",
+      "score": 40,
+      "tokens": 60
+    },
+    {
+      "at": [
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 60,
+          "to": 63
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 64,
+          "to": 67
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 16,
+      "row": "group",
+      "score": 39,
+      "tokens": 103
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/manifests-section.tsx",
+          "from": 152,
+          "to": 153
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1335,
+          "to": 1336
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 5,
+      "row": "group",
+      "score": 39,
+      "tokens": 59
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/long-session.ts",
+          "from": 42,
+          "to": 42
+        },
+        {
+          "file": "src/chat/long-session.ts",
+          "from": 67,
+          "to": 67
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "ReturnStatement",
+      "params": 3,
+      "row": "group",
+      "score": 39,
+      "tokens": 51
+    },
+    {
+      "at": [
+        {
+          "file": "src/ml/ml-agent.ts",
+          "from": 78,
+          "to": 78
+        },
+        {
+          "file": "src/ml/ml-agent.ts",
+          "from": 91,
+          "to": 91
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "IfStatement",
+      "params": 3,
+      "row": "group",
+      "score": 39,
+      "tokens": 51
+    },
+    {
+      "at": [
+        {
+          "file": "src/tools/tool-registry.ts",
+          "from": 79,
+          "to": 81
+        },
+        {
+          "file": "src/tools/tool-registry.ts",
+          "from": 91,
+          "to": 92
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 6,
+      "row": "group",
+      "score": 38,
+      "tokens": 62
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/app.tsx",
+          "from": 409,
+          "to": 409
+        },
+        {
+          "file": "src/sidebar/resource/vram.tsx",
+          "from": 581,
+          "to": 584
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 5,
+      "row": "group",
+      "score": 38,
+      "tokens": 58
+    },
+    {
+      "at": [
+        {
+          "file": "src/pairing/pairing-ui.tsx",
+          "from": 47,
+          "to": 51
+        },
+        {
+          "file": "src/sidebar/transcript/render-panel.tsx",
+          "from": 1435,
+          "to": 1441
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "ExpressionStatement",
+      "params": 3,
+      "row": "group",
+      "score": 38,
+      "tokens": 50
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-access-requests.ts",
+          "from": 21,
+          "to": 25
+        },
+        {
+          "file": "src/sw/sw-release.ts",
+          "from": 34,
+          "to": 38
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "FunctionDeclaration",
+      "params": 3,
+      "row": "group",
+      "score": 38,
+      "tokens": 50
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1584,
+          "to": 1588
+        },
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 1831,
+          "to": 1835
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 7,
+      "row": "group",
+      "score": 37,
+      "tokens": 65
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-session-folder.ts",
+          "from": 28,
+          "to": 32
+        },
+        {
+          "file": "src/sw/sw-tasks.ts",
+          "from": 191,
+          "to": 195
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "ExpressionStatement",
+      "params": 4,
+      "row": "group",
+      "score": 37,
+      "tokens": 53
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/demo-world.ts",
+          "from": 314,
+          "to": 314
+        },
+        {
+          "file": "src/chat/demo-world.ts",
+          "from": 315,
+          "to": 315
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "ObjectLiteralExpression",
+      "params": 7,
+      "row": "group",
+      "score": 36,
+      "tokens": 64
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-fetch.ts",
+          "from": 371,
+          "to": 373
+        },
+        {
+          "file": "src/sw/sw-fetch.ts",
+          "from": 402,
+          "to": 404
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 36,
+      "tokens": 52
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/model-picker.tsx",
+          "from": 23,
+          "to": 25
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 90,
+          "to": 95
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "VariableDeclarationList",
+      "params": 8,
+      "row": "group",
+      "score": 36,
+      "tokens": 68
+    },
+    {
+      "at": [
+        {
+          "file": "src/shell/sh-call.ts",
+          "from": 917,
+          "to": 919
+        },
+        {
+          "file": "src/sw/sw-shell-call.ts",
+          "from": 639,
+          "to": 644
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 36,
+      "tokens": 52
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-manifests.ts",
+          "from": 55,
+          "to": 57
+        },
+        {
+          "file": "src/sw/sw-policies.ts",
+          "from": 224,
+          "to": 226
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "FunctionDeclaration",
+      "params": 4,
+      "row": "group",
+      "score": 36,
+      "tokens": 52
+    },
+    {
+      "at": [
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 81,
+          "to": 84
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 85,
+          "to": 88
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 9,
+      "row": "group",
+      "score": 35,
+      "tokens": 71
+    },
+    {
+      "at": [
+        {
+          "file": "src/setting-class.ts",
+          "from": 84,
+          "to": 89
+        },
+        {
+          "file": "src/setting-class.ts",
+          "from": 99,
+          "to": 104
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 15,
+      "row": "group",
+      "score": 35,
+      "tokens": 95
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-run-host.ts",
+          "from": 1750,
+          "to": 1751
+        },
+        {
+          "file": "src/sw/sw-run-host.ts",
+          "from": 1753,
+          "to": 1754
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 35,
+      "tokens": 51
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/native-embed-demo.tsx",
+          "from": 17,
+          "to": 19
+        },
+        {
+          "file": "src/chat/native-embed-demo.tsx",
+          "from": 24,
+          "to": 26
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 5,
+      "row": "group",
+      "score": 35,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/offscreen.ts",
+          "from": 730,
+          "to": 730
+        },
+        {
+          "file": "src/sw/sw-sessions.ts",
+          "from": 309,
+          "to": 309
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 35,
+      "tokens": 51
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-run-host.ts",
+          "from": 641,
+          "to": 644
+        },
+        {
+          "file": "src/sw/sw-run-host.ts",
+          "from": 647,
+          "to": 649
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 4,
+      "row": "group",
+      "score": 34,
+      "tokens": 50
+    },
+    {
+      "at": [
+        {
+          "file": "src/agent/agent-host.ts",
+          "from": 317,
+          "to": 317
+        },
+        {
+          "file": "src/sw/sw-run-host.ts",
+          "from": 1327,
+          "to": 1327
+        },
+        {
+          "file": "src/tools/tool-exec.ts",
+          "from": 212,
+          "to": 212
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 12,
+      "row": "group",
+      "score": 34,
+      "tokens": 65
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/native-embed-demo.tsx",
+          "from": 45,
+          "to": 47
+        },
+        {
+          "file": "src/chat/web.tsx",
+          "from": 57,
+          "to": 59
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 6,
+      "row": "group",
+      "score": 34,
+      "tokens": 58
+    },
+    {
+      "at": [
+        {
+          "file": "src/dom/legend.ts",
+          "from": 227,
+          "to": 227
+        },
+        {
+          "file": "src/dom/legend.ts",
+          "from": 228,
+          "to": 228
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "IfStatement",
+      "params": 5,
+      "row": "group",
+      "score": 34,
+      "tokens": 54
+    },
+    {
+      "at": [
+        {
+          "file": "src/agent/agent-host.ts",
+          "from": 317,
+          "to": 317
+        },
+        {
+          "file": "src/agent/run-delegation.ts",
+          "from": 360,
+          "to": 370
+        },
+        {
+          "file": "src/tools/tool-exec.ts",
+          "from": 212,
+          "to": 212
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 9,
+      "row": "group",
+      "score": 34,
+      "tokens": 53
+    },
+    {
+      "at": [
+        {
+          "file": "src/ml/ml-vision.ts",
+          "from": 170,
+          "to": 172
+        },
+        {
+          "file": "src/ml/ml-vision.ts",
+          "from": 189,
+          "to": 191
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 5,
+      "row": "group",
+      "score": 33,
+      "tokens": 53
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/native-embed-demo.tsx",
+          "from": 18,
+          "to": 20
+        },
+        {
+          "file": "src/chat/native-embed-demo.tsx",
+          "from": 21,
+          "to": 23
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 5,
+      "row": "group",
+      "score": 33,
+      "tokens": 53
+    },
+    {
+      "at": [
+        {
+          "file": "src/resource/resource-events.ts",
+          "from": 93,
+          "to": 96
+        },
+        {
+          "file": "src/sw/sw-tasks.ts",
+          "from": 461,
+          "to": 462
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 6,
+      "row": "group",
+      "score": 32,
+      "tokens": 56
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/model-stats.ts",
+          "from": 218,
+          "to": 220
+        },
+        {
+          "file": "src/sidebar/resource/resource-feed.ts",
+          "from": 330,
+          "to": 336
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 7,
+      "row": "group",
+      "score": 31,
+      "tokens": 59
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/native-embed-demo.tsx",
+          "from": 25,
+          "to": 27
+        },
+        {
+          "file": "src/chat/native-embed-demo.tsx",
+          "from": 28,
+          "to": 30
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 5,
+      "row": "group",
+      "score": 31,
+      "tokens": 51
+    },
+    {
+      "at": [
+        {
+          "file": "src/hub/hpke.ts",
+          "from": 44,
+          "to": 52
+        },
+        {
+          "file": "src/hub/keys.ts",
+          "from": 81,
+          "to": 89
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 6,
+      "row": "group",
+      "score": 31,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/manifests-section.tsx",
+          "from": 106,
+          "to": 109
+        },
+        {
+          "file": "src/sidebar/settings/secrets-section.tsx",
+          "from": 41,
+          "to": 44
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 6,
+      "row": "group",
+      "score": 31,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/pointer-gone.ts",
+          "from": 34,
+          "to": 36
+        },
+        {
+          "file": "src/sidebar/vram-bench.tsx",
+          "from": 234,
+          "to": 239
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 5,
+      "row": "group",
+      "score": 31,
+      "tokens": 51
+    },
+    {
+      "at": [
+        {
+          "file": "src/python/pkg-archive.ts",
+          "from": 106,
+          "to": 110
+        },
+        {
+          "file": "src/python/pkg-archive.ts",
+          "from": 111,
+          "to": 115
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 10,
+      "row": "group",
+      "score": 30,
+      "tokens": 70
+    },
+    {
+      "at": [
+        {
+          "file": "src/pointers/text-pipe.ts",
+          "from": 286,
+          "to": 288
+        },
+        {
+          "file": "src/pointers/text-pipe.ts",
+          "from": 433,
+          "to": 435
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 7,
+      "row": "group",
+      "score": 30,
+      "tokens": 58
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/view-mode.tsx",
+          "from": 115,
+          "to": 117
+        },
+        {
+          "file": "src/native/text-size.ts",
+          "from": 19,
+          "to": 22
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 6,
+      "row": "group",
+      "score": 30,
+      "tokens": 54
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/files-panel.tsx",
+          "from": 185,
+          "to": 189
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 227,
+          "to": 231
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "VariableDeclarationList",
+      "params": 9,
+      "row": "group",
+      "score": 29,
+      "tokens": 65
+    },
+    {
+      "at": [
+        {
+          "file": "src/lab/gradient/gradient-mesh.ts",
+          "from": 110,
+          "to": 111
+        },
+        {
+          "file": "src/lab/gradient/gradient-mesh.ts",
+          "from": 112,
+          "to": 113
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 11,
+      "row": "group",
+      "score": 28,
+      "tokens": 72
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/resource/model-stats.ts",
+          "from": 312,
+          "to": 313
+        },
+        {
+          "file": "src/sidebar/resource/model-stats.ts",
+          "from": 331,
+          "to": 332
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 6,
+      "row": "group",
+      "score": 28,
+      "tokens": 52
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/debug-reducer.ts",
+          "from": 391,
+          "to": 391
+        },
+        {
+          "file": "src/sidebar/resource/model-stats.ts",
+          "from": 215,
+          "to": 219
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 9,
+      "row": "group",
+      "score": 27,
+      "tokens": 63
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/demo-world.ts",
+          "from": 71,
+          "to": 74
+        },
+        {
+          "file": "src/chat/demo-world.ts",
+          "from": 126,
+          "to": 132
+        },
+        {
+          "file": "src/chat/demo-world.ts",
+          "from": 191,
+          "to": 192
+        },
+        {
+          "file": "src/chat/demo-world.ts",
+          "from": 197,
+          "to": 198
+        }
+      ],
+      "instances": 4,
+      "kind": "renamed",
+      "label": "run",
+      "params": 11,
+      "row": "group",
+      "score": 27,
+      "tokens": 53
+    },
+    {
+      "at": [
+        {
+          "file": "src/agent/agent-host.ts",
+          "from": 317,
+          "to": 317
+        },
+        {
+          "file": "src/tools/tool-exec.ts",
+          "from": 212,
+          "to": 212
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 16,
+      "row": "group",
+      "score": 25,
+      "tokens": 89
+    },
+    {
+      "at": [
+        {
+          "file": "src/contract/contract-chat.ts",
+          "from": 285,
+          "to": 285
+        },
+        {
+          "file": "src/pdf/pdf-read.ts",
+          "from": 111,
+          "to": 113
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 7,
+      "row": "group",
+      "score": 25,
+      "tokens": 53
+    },
+    {
+      "at": [
+        {
+          "file": "src/setting-class.ts",
+          "from": 87,
+          "to": 90
+        },
+        {
+          "file": "src/setting-class.ts",
+          "from": 95,
+          "to": 98
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 9,
+      "row": "group",
+      "score": 23,
+      "tokens": 59
+    },
+    {
+      "at": [
+        {
+          "file": "src/backup/backup-inventory.ts",
+          "from": 51,
+          "to": 53
+        },
+        {
+          "file": "src/backup/backup-inventory.ts",
+          "from": 55,
+          "to": 57
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 7,
+      "row": "group",
+      "score": 22,
+      "tokens": 50
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/sw-consent.ts",
+          "from": 263,
+          "to": 265
+        },
+        {
+          "file": "src/sw/sw-run-host.ts",
+          "from": 1538,
+          "to": 1540
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 8,
+      "row": "group",
+      "score": 22,
+      "tokens": 54
+    },
+    {
+      "at": [
+        {
+          "file": "src/sw/run-payload-check.ts",
+          "from": 82,
+          "to": 83
+        },
+        {
+          "file": "src/sw/run-payload-check.ts",
+          "from": 90,
+          "to": 91
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 7,
+      "row": "group",
+      "score": 22,
+      "tokens": 50
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/attention.ts",
+          "from": 156,
+          "to": 167
+        },
+        {
+          "file": "src/chat/attention.ts",
+          "from": 181,
+          "to": 198
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 9,
+      "row": "group",
+      "score": 21,
+      "tokens": 57
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 19,
+          "to": 24
+        },
+        {
+          "file": "src/sidebar/icons.tsx",
+          "from": 70,
+          "to": 75
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "FirstStatement",
+      "params": 11,
+      "row": "group",
+      "score": 20,
+      "tokens": 64
+    },
+    {
+      "at": [
+        {
+          "file": "src/chat/task-fixture.ts",
+          "from": 20,
+          "to": 20
+        },
+        {
+          "file": "src/chat/task-fixture.ts",
+          "from": 21,
+          "to": 21
+        },
+        {
+          "file": "src/chat/task-fixture.ts",
+          "from": 26,
+          "to": 26
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "ObjectLiteralExpression",
+      "params": 10,
+      "row": "group",
+      "score": 20,
+      "tokens": 50
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/card/composer-bring.gallery.tsx",
+          "from": 15,
+          "to": 17
+        },
+        {
+          "file": "src/sidebar/card/composer-bring.gallery.tsx",
+          "from": 23,
+          "to": 25
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 12,
+      "row": "group",
+      "score": 17,
+      "tokens": 65
+    },
+    {
+      "at": [
+        {
+          "file": "src/tools/tools.ts",
+          "from": 144,
+          "to": 156
+        },
+        {
+          "file": "src/tools/tools.ts",
+          "from": 291,
+          "to": 303
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 10,
+      "row": "group",
+      "score": 17,
+      "tokens": 57
+    },
+    {
+      "at": [
+        {
+          "file": "src/ml/ml-chat.ts",
+          "from": 166,
+          "to": 168
+        },
+        {
+          "file": "src/ml/ml-chat.ts",
+          "from": 180,
+          "to": 180
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 9,
+      "row": "group",
+      "score": 17,
+      "tokens": 53
+    },
+    {
+      "at": [
+        {
+          "file": "src/python/pkg-archive.ts",
+          "from": 106,
+          "to": 109
+        },
+        {
+          "file": "src/python/pkg-archive.ts",
+          "from": 110,
+          "to": 113
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 10,
+      "row": "group",
+      "score": 16,
+      "tokens": 56
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/code/annotate.ts",
+          "from": 29,
+          "to": 38
+        },
+        {
+          "file": "src/tools/read-pages-tool.ts",
+          "from": 25,
+          "to": 34
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 10,
+      "row": "group",
+      "score": 13,
+      "tokens": 53
+    },
+    {
+      "at": [
+        {
+          "file": "src/sidebar/settings/settings.tsx",
+          "from": 2025,
+          "to": 2025
+        },
+        {
+          "file": "src/sidebar/settings/shell-section.tsx",
+          "from": 85,
+          "to": 85
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "JsxElement",
+      "params": 11,
+      "row": "group",
+      "score": 11,
+      "tokens": 55
+    },
+    {
+      "at": [
+        {
+          "file": "src/code-themes.ts",
+          "from": 314,
+          "to": 316
+        },
+        {
+          "file": "src/code-themes.ts",
+          "from": 317,
+          "to": 319
+        },
+        {
+          "file": "src/code-themes.ts",
+          "from": 320,
+          "to": 322
+        }
+      ],
+      "instances": 3,
+      "kind": "renamed",
+      "label": "run",
+      "params": 12,
+      "row": "group",
+      "score": 10,
+      "tokens": 53
+    },
+    {
+      "at": [
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 81,
+          "to": 83
+        },
+        {
+          "file": "src/input-dispatch.ts",
+          "from": 84,
+          "to": 86
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 11,
+      "row": "group",
+      "score": 9,
+      "tokens": 53
+    },
+    {
+      "at": [
+        {
+          "file": "src/code-themes.ts",
+          "from": 314,
+          "to": 318
+        },
+        {
+          "file": "src/code-themes.ts",
+          "from": 319,
+          "to": 323
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 20,
+      "row": "group",
+      "score": 9,
+      "tokens": 89
+    },
+    {
+      "at": [
+        {
+          "file": "src/resource/resource-model.ts",
+          "from": 396,
+          "to": 402
+        },
+        {
+          "file": "src/sidebar/resource/resource-lane-ui.tsx",
+          "from": 354,
+          "to": 356
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 15,
+      "row": "group",
+      "score": 9,
+      "tokens": 69
+    },
+    {
+      "at": [
+        {
+          "file": "src/code-themes.ts",
+          "from": 314,
+          "to": 317
+        },
+        {
+          "file": "src/code-themes.ts",
+          "from": 318,
+          "to": 321
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 16,
+      "row": "group",
+      "score": 7,
+      "tokens": 71
+    },
+    {
+      "at": [
+        {
+          "file": "src/agent/agent-host.ts",
+          "from": 317,
+          "to": 317
+        },
+        {
+          "file": "src/sidebar/debug-reducer.ts",
+          "from": 223,
+          "to": 223
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 13,
+      "row": "group",
+      "score": 7,
+      "tokens": 59
+    },
+    {
+      "at": [
+        {
+          "file": "src/python/ns-reset.ts",
+          "from": 7,
+          "to": 11
+        },
+        {
+          "file": "src/python/ns-reset.ts",
+          "from": 12,
+          "to": 16
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 13,
+      "row": "group",
+      "score": 7,
+      "tokens": 59
+    },
+    {
+      "at": [
+        {
+          "file": "src/gallery/gradient.gallery.ts",
+          "from": 43,
+          "to": 44
+        },
+        {
+          "file": "src/gallery/gradient.gallery.ts",
+          "from": 56,
+          "to": 56
+        }
+      ],
+      "instances": 2,
+      "kind": "renamed",
+      "label": "run",
+      "params": 19,
+      "row": "group",
+      "score": 3,
+      "tokens": 79
+    },
+    {
+      "a": {
+        "file": "src/native/store-bridge.ts",
+        "from": 23,
+        "name": "bridgeStore",
+        "to": 49
+      },
+      "b": {
+        "file": "src/native/vault-bridge.ts",
+        "from": 15,
+        "name": "bridgeVault",
+        "to": 41
+      },
+      "jaccard": 0.939,
+      "row": "near",
+      "score": 331
+    },
+    {
+      "a": {
+        "file": "src/chat/files-menu.tsx",
+        "from": 79,
+        "name": "(anonymous)",
+        "to": 92
+      },
+      "b": {
+        "file": "src/chat/row-menu.tsx",
+        "from": 114,
+        "name": "(anonymous)",
+        "to": 131
+      },
+      "jaccard": 1,
+      "row": "near",
+      "score": 169
+    },
+    {
+      "a": {
+        "file": "src/chat/demo-world.ts",
+        "from": 253,
+        "name": "(anonymous)",
+        "to": 262
+      },
+      "b": {
+        "file": "src/chat/demo-world.ts",
+        "from": 266,
+        "name": "(anonymous)",
+        "to": 275
+      },
+      "jaccard": 0.755,
+      "row": "near",
+      "score": 151
+    },
+    {
+      "a": {
+        "file": "src/sidebar/settings/libraries-section.tsx",
+        "from": 21,
+        "name": "askLibraries",
+        "to": 31
+      },
+      "b": {
+        "file": "src/sidebar/settings/manifests-section.tsx",
+        "from": 25,
+        "name": "askManifests",
+        "to": 35
+      },
+      "jaccard": 1,
+      "row": "near",
+      "score": 149
+    },
+    {
+      "a": {
+        "file": "src/sidebar/settings/manifests-section.tsx",
+        "from": 25,
+        "name": "askManifests",
+        "to": 35
+      },
+      "b": {
+        "file": "src/sidebar/settings/secrets-section.tsx",
+        "from": 22,
+        "name": "askSecrets",
+        "to": 32
+      },
+      "jaccard": 0.909,
+      "row": "near",
+      "score": 137
+    },
+    {
+      "a": {
+        "file": "src/sidebar/settings/libraries-section.tsx",
+        "from": 21,
+        "name": "askLibraries",
+        "to": 31
+      },
+      "b": {
+        "file": "src/sidebar/settings/secrets-section.tsx",
+        "from": 22,
+        "name": "askSecrets",
+        "to": 32
+      },
+      "jaccard": 0.909,
+      "row": "near",
+      "score": 135
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-fake-key.ts",
+        "from": 31,
+        "name": "masterKey",
+        "to": 42
+      },
+      "b": {
+        "file": "src/sw/sw-scrub.ts",
+        "from": 292,
+        "name": "tokenKey",
+        "to": 304
+      },
+      "jaccard": 0.75,
+      "row": "near",
+      "score": 134
+    },
+    {
+      "a": {
+        "file": "src/sidebar/services-ext.ts",
+        "from": 90,
+        "name": "bringHere",
+        "to": 93
+      },
+      "b": {
+        "file": "src/sidebar/services-ext.ts",
+        "from": 95,
+        "name": "(anonymous)",
+        "to": 98
+      },
+      "jaccard": 0.943,
+      "row": "near",
+      "score": 131
+    },
+    {
+      "a": {
+        "file": "src/sidebar/services-ext.ts",
+        "from": 90,
+        "name": "(anonymous)",
+        "to": 93
+      },
+      "b": {
+        "file": "src/sidebar/services-ext.ts",
+        "from": 95,
+        "name": "detachRun",
+        "to": 98
+      },
+      "jaccard": 0.943,
+      "row": "near",
+      "score": 131
+    },
+    {
+      "a": {
+        "file": "src/injected.ts",
+        "from": 449,
+        "name": "__housekeeping",
+        "to": 459
+      },
+      "b": {
+        "file": "src/injected.ts",
+        "from": 472,
+        "name": "__loads",
+        "to": 482
+      },
+      "jaccard": 0.818,
+      "row": "near",
+      "score": 115
+    },
+    {
+      "a": {
+        "file": "src/sidebar/settings/manifests-section.tsx",
+        "from": 111,
+        "name": "(anonymous)",
+        "to": 118
+      },
+      "b": {
+        "file": "src/sidebar/settings/settings.tsx",
+        "from": 1174,
+        "name": "(anonymous)",
+        "to": 1180
+      },
+      "jaccard": 0.882,
+      "row": "near",
+      "score": 112
+    },
+    {
+      "a": {
+        "file": "src/tools/change-setting-tool.ts",
+        "from": 24,
+        "name": "changeSettingTool",
+        "to": 46
+      },
+      "b": {
+        "file": "src/tools/task-tool.ts",
+        "from": 22,
+        "name": "taskTool",
+        "to": 44
+      },
+      "jaccard": 0.752,
+      "row": "near",
+      "score": 102
+    },
+    {
+      "a": {
+        "file": "src/sidebar/settings/libraries-section.tsx",
+        "from": 73,
+        "name": "(anonymous)",
+        "to": 80
+      },
+      "b": {
+        "file": "src/sidebar/settings/manifests-section.tsx",
+        "from": 111,
+        "name": "(anonymous)",
+        "to": 118
+      },
+      "jaccard": 0.805,
+      "row": "near",
+      "score": 100
+    },
+    {
+      "a": {
+        "file": "src/sidebar/settings/libraries-section.tsx",
+        "from": 73,
+        "name": "(anonymous)",
+        "to": 80
+      },
+      "b": {
+        "file": "src/sidebar/settings/secrets-section.tsx",
+        "from": 45,
+        "name": "(anonymous)",
+        "to": 52
+      },
+      "jaccard": 0.756,
+      "row": "near",
+      "score": 94
+    },
+    {
+      "a": {
+        "file": "src/ml/ml-python.ts",
+        "from": 75,
+        "name": "(anonymous)",
+        "to": 78
+      },
+      "b": {
+        "file": "src/sw/worker-tools.ts",
+        "from": 591,
+        "name": "(anonymous)",
+        "to": 594
+      },
+      "jaccard": 0.865,
+      "row": "near",
+      "score": 92
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-exec-task.ts",
+        "from": 70,
+        "name": "execDetachedText",
+        "to": 79
+      },
+      "b": {
+        "file": "src/sw/sw-python-task.ts",
+        "from": 74,
+        "name": "pyDetachedText",
+        "to": 83
+      },
+      "jaccard": 0.87,
+      "row": "near",
+      "score": 87
+    },
+    {
+      "a": {
+        "file": "src/input-dispatch.ts",
+        "from": 225,
+        "name": "pointerInit",
+        "to": 254
+      },
+      "b": {
+        "file": "src/input-dispatch.ts",
+        "from": 258,
+        "name": "mouseInit",
+        "to": 281
+      },
+      "jaccard": 0.791,
+      "row": "near",
+      "score": 78
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-sessions.ts",
+        "from": 461,
+        "name": "startAgent",
+        "to": 466
+      },
+      "b": {
+        "file": "src/sw/sw-sessions.ts",
+        "from": 468,
+        "name": "startDetached",
+        "to": 473
+      },
+      "jaccard": 0.924,
+      "row": "near",
+      "score": 76
+    },
+    {
+      "a": {
+        "file": "src/offscreen.ts",
+        "from": 77,
+        "name": "store",
+        "to": 80
+      },
+      "b": {
+        "file": "src/sw/sw-values.ts",
+        "from": 51,
+        "name": "onEvict",
+        "to": 51
+      },
+      "jaccard": 0.772,
+      "row": "near",
+      "score": 73
+    },
+    {
+      "files": 679,
+      "redundant": 27515,
+      "row": "meta",
+      "tokens": 1332258
+    }
+  ],
+  "source": {
+    "cmd": "node scripts/find-clones.mjs --json --top 1000000 --top-near 1000000"
+  }
+}

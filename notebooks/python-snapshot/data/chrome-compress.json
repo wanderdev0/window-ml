@@ -1,0 +1,2376 @@
+{
+  "commit": "34040461478123a1c026707c3a1eaf97f050326b",
+  "extracted_at": "2026-12-18T20:32:28+00:00",
+  "rows": {
+    "env": {
+      "coi": false,
+      "cores": 15,
+      "deviceMemory": 16,
+      "sab": true,
+      "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.0.0 Safari/537.36"
+    },
+    "item": "compress",
+    "machine": {
+      "arch": "arm64",
+      "cores": 15,
+      "cpu": "Apple M5 Pro",
+      "load1": 13.87,
+      "memGB": 24,
+      "platform": "darwin"
+    },
+    "pids": 1,
+    "runs": [
+      {
+        "kind": "compress",
+        "out": {
+          "bootHiwire": {
+            "hash": "112b241a5032e5bd",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "bootHiwireCount": 14,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ModuleNotFoundError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "formats": {
+            "deflate": {
+              "bytes": 6872789,
+              "compressMs": 245.9,
+              "decompressMs": 34,
+              "roundTrip": true
+            },
+            "deflate-raw": {
+              "bytes": 6872783,
+              "compressMs": 245.8,
+              "decompressMs": 30.6,
+              "roundTrip": true
+            },
+            "gzip": {
+              "bytes": 6872801,
+              "compressMs": 246,
+              "decompressMs": 33.7,
+              "roundTrip": true
+            }
+          },
+          "harnessPtr": 20353000,
+          "hiwire": {
+            "hash": "d17e98dd470a282d",
+            "immortals": 2,
+            "keys": 7,
+            "kinds": {
+              "boot": 7
+            }
+          },
+          "hiwireNow": {
+            "hash": "112b241a5032e5bd",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 1",
+          "job": {
+            "files": true,
+            "formats": true,
+            "hashImage": true,
+            "lazy": true,
+            "lockdown": true,
+            "role": "make",
+            "scan": 200,
+            "seed": 0,
+            "seq": true,
+            "stage": "a"
+          },
+          "layout": {
+            "heap": 31457280,
+            "layoutHash": "ccecdc1a6cfb1635",
+            "libs": 1,
+            "mainDict": 15797984,
+            "orderHash": "c99d554ab7b6ed35",
+            "table": 14207
+          },
+          "loadOrder": [
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 31457280,
+          "ok": true,
+          "scan": {
+            "hits": 0,
+            "ms": 139.6,
+            "values": 200
+          },
+          "sha256": "583fd6350c6194bf213fb1209c264cb935b7f048693b82a3c34a6e986c427fa7",
+          "size": {
+            "gzip": 6872801,
+            "raw": 31457280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 856.6,
+            "copy": 2.9,
+            "gzip": 248.1,
+            "load": 203.4,
+            "lockdown": 36.5,
+            "setup": 3.8,
+            "sha256": 15.1,
+            "total": 2365
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          },
+          "zeroPages": {
+            "pages": 480,
+            "zero": 193
+          }
+        },
+        "stage": "a"
+      },
+      {
+        "kind": "compress",
+        "out": {
+          "bootHiwire": {
+            "hash": "112b241a5032e5bd",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "bootHiwireCount": 14,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ModuleNotFoundError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "formats": {
+            "deflate": {
+              "bytes": 6872792,
+              "compressMs": 282.4,
+              "decompressMs": 35.3,
+              "roundTrip": true
+            },
+            "deflate-raw": {
+              "bytes": 6872786,
+              "compressMs": 285.7,
+              "decompressMs": 36.7,
+              "roundTrip": true
+            },
+            "gzip": {
+              "bytes": 6872804,
+              "compressMs": 274.2,
+              "decompressMs": 36.4,
+              "roundTrip": true
+            }
+          },
+          "harnessPtr": 20353000,
+          "hiwire": {
+            "hash": "d17e98dd470a282d",
+            "immortals": 2,
+            "keys": 7,
+            "kinds": {
+              "boot": 7
+            }
+          },
+          "hiwireNow": {
+            "hash": "112b241a5032e5bd",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 1",
+          "job": {
+            "files": true,
+            "formats": true,
+            "hashImage": true,
+            "lazy": true,
+            "lockdown": true,
+            "role": "make",
+            "scan": 200,
+            "seed": 0,
+            "seq": true,
+            "stage": "a"
+          },
+          "layout": {
+            "heap": 31457280,
+            "layoutHash": "ccecdc1a6cfb1635",
+            "libs": 1,
+            "mainDict": 15797984,
+            "orderHash": "c99d554ab7b6ed35",
+            "table": 14207
+          },
+          "loadOrder": [
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 31457280,
+          "ok": true,
+          "scan": {
+            "hits": 0,
+            "ms": 157.6,
+            "values": 200
+          },
+          "sha256": "deb5f051f9424acdb37eb1cfe84183b78bf9eef540eeb9091c75ead4967405de",
+          "size": {
+            "gzip": 6872804,
+            "raw": 31457280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 885.1,
+            "copy": 3.2,
+            "gzip": 274.9,
+            "load": 226.8,
+            "lockdown": 38.5,
+            "setup": 4,
+            "sha256": 14.5,
+            "total": 2580.8
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          },
+          "zeroPages": {
+            "pages": 480,
+            "zero": 193
+          }
+        },
+        "stage": "a"
+      },
+      {
+        "kind": "compress",
+        "out": {
+          "bootHiwire": {
+            "hash": "112b241a5032e5bd",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "bootHiwireCount": 14,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ModuleNotFoundError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "formats": {
+            "deflate": {
+              "bytes": 6872789,
+              "compressMs": 246.7,
+              "decompressMs": 31.1,
+              "roundTrip": true
+            },
+            "deflate-raw": {
+              "bytes": 6872783,
+              "compressMs": 239.7,
+              "decompressMs": 29.3,
+              "roundTrip": true
+            },
+            "gzip": {
+              "bytes": 6872801,
+              "compressMs": 258.9,
+              "decompressMs": 32.4,
+              "roundTrip": true
+            }
+          },
+          "harnessPtr": 20353000,
+          "hiwire": {
+            "hash": "d17e98dd470a282d",
+            "immortals": 2,
+            "keys": 7,
+            "kinds": {
+              "boot": 7
+            }
+          },
+          "hiwireNow": {
+            "hash": "112b241a5032e5bd",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 1",
+          "job": {
+            "files": true,
+            "formats": true,
+            "hashImage": true,
+            "lazy": true,
+            "lockdown": true,
+            "role": "make",
+            "scan": 200,
+            "seed": 0,
+            "seq": true,
+            "stage": "a"
+          },
+          "layout": {
+            "heap": 31457280,
+            "layoutHash": "ccecdc1a6cfb1635",
+            "libs": 1,
+            "mainDict": 15797984,
+            "orderHash": "c99d554ab7b6ed35",
+            "table": 14207
+          },
+          "loadOrder": [
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 31457280,
+          "ok": true,
+          "scan": {
+            "hits": 0,
+            "ms": 129.2,
+            "values": 200
+          },
+          "sha256": "eb901b86610dc7820acbeeacb23733b5f3d4c76837c0e757e8934915d7e9a04a",
+          "size": {
+            "gzip": 6872801,
+            "raw": 31457280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 820.1,
+            "copy": 3.3,
+            "gzip": 276.7,
+            "load": 241.3,
+            "lockdown": 40.7,
+            "setup": 4.2,
+            "sha256": 13.2,
+            "total": 2390.1
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          },
+          "zeroPages": {
+            "pages": 480,
+            "zero": 193
+          }
+        },
+        "stage": "a"
+      },
+      {
+        "kind": "compress",
+        "out": {
+          "bootHiwire": {
+            "hash": "accf79f5b4b6fcbc",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "bootHiwireCount": 14,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ModuleNotFoundError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "formats": {
+            "deflate": {
+              "bytes": 15600300,
+              "compressMs": 1161.7,
+              "decompressMs": 69.4,
+              "roundTrip": true
+            },
+            "deflate-raw": {
+              "bytes": 15600294,
+              "compressMs": 1093.8,
+              "decompressMs": 71.1,
+              "roundTrip": true
+            },
+            "gzip": {
+              "bytes": 15600312,
+              "compressMs": 1481.9,
+              "decompressMs": 88.1,
+              "roundTrip": true
+            }
+          },
+          "harnessPtr": 21160488,
+          "hiwire": {
+            "hash": "d17e98dd470a282d",
+            "immortals": 2,
+            "keys": 7,
+            "kinds": {
+              "boot": 7
+            }
+          },
+          "hiwireNow": {
+            "hash": "accf79f5b4b6fcbc",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 1",
+          "job": {
+            "files": true,
+            "formats": true,
+            "hashImage": true,
+            "lazy": true,
+            "lockdown": true,
+            "role": "make",
+            "scan": 200,
+            "seed": 0,
+            "seq": true,
+            "stage": "c"
+          },
+          "layout": {
+            "heap": 37748736,
+            "layoutHash": "5fbd24ee0f9c233e",
+            "libs": 14,
+            "mainDict": 15797984,
+            "orderHash": "9d1b70d09612fbd6",
+            "table": 20590
+          },
+          "loadOrder": [
+            "numpy",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 65404928,
+          "ok": true,
+          "scan": {
+            "hits": 0,
+            "ms": 332.2,
+            "values": 200
+          },
+          "sha256": "563f8e0abb758477b0d8317a1532a06087d74a327e9a4c0b7a19f3a9133c04b3",
+          "size": {
+            "gzip": 15600312,
+            "raw": 65404928
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 740.9,
+            "copy": 7.3,
+            "gzip": 1393.7,
+            "load": 314.9,
+            "lockdown": 39.9,
+            "setup": 289.6,
+            "sha256": 28.5,
+            "total": 7161.9
+          },
+          "tableAdded": {
+            "n": 1,
+            "named": 0,
+            "unknown": 0
+          },
+          "zeroPages": {
+            "pages": 998,
+            "zero": 192
+          }
+        },
+        "stage": "c"
+      },
+      {
+        "kind": "compress",
+        "out": {
+          "bootHiwire": {
+            "hash": "accf79f5b4b6fcbc",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "bootHiwireCount": 14,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ModuleNotFoundError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "formats": {
+            "deflate": {
+              "bytes": 15600302,
+              "compressMs": 1037,
+              "decompressMs": 66.1,
+              "roundTrip": true
+            },
+            "deflate-raw": {
+              "bytes": 15600296,
+              "compressMs": 1015.2,
+              "decompressMs": 65.3,
+              "roundTrip": true
+            },
+            "gzip": {
+              "bytes": 15600314,
+              "compressMs": 1260.3,
+              "decompressMs": 72.9,
+              "roundTrip": true
+            }
+          },
+          "harnessPtr": 21160488,
+          "hiwire": {
+            "hash": "d17e98dd470a282d",
+            "immortals": 2,
+            "keys": 7,
+            "kinds": {
+              "boot": 7
+            }
+          },
+          "hiwireNow": {
+            "hash": "accf79f5b4b6fcbc",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 1",
+          "job": {
+            "files": true,
+            "formats": true,
+            "hashImage": true,
+            "lazy": true,
+            "lockdown": true,
+            "role": "make",
+            "scan": 200,
+            "seed": 0,
+            "seq": true,
+            "stage": "c"
+          },
+          "layout": {
+            "heap": 37748736,
+            "layoutHash": "5fbd24ee0f9c233e",
+            "libs": 14,
+            "mainDict": 15797984,
+            "orderHash": "9d1b70d09612fbd6",
+            "table": 20590
+          },
+          "loadOrder": [
+            "numpy",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 65404928,
+          "ok": true,
+          "scan": {
+            "hits": 0,
+            "ms": 302.4,
+            "values": 200
+          },
+          "sha256": "363d28665e1b9d368bc4b5ed37d313318c8ed69dfacdd5581f1fc61aca011d2c",
+          "size": {
+            "gzip": 15600314,
+            "raw": 65404928
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 824.5,
+            "copy": 6.6,
+            "gzip": 1246.7,
+            "load": 327.6,
+            "lockdown": 40.3,
+            "setup": 280.2,
+            "sha256": 25,
+            "total": 6617.6
+          },
+          "tableAdded": {
+            "n": 1,
+            "named": 0,
+            "unknown": 0
+          },
+          "zeroPages": {
+            "pages": 998,
+            "zero": 192
+          }
+        },
+        "stage": "c"
+      },
+      {
+        "kind": "compress",
+        "out": {
+          "bootHiwire": {
+            "hash": "accf79f5b4b6fcbc",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "bootHiwireCount": 14,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ModuleNotFoundError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "formats": {
+            "deflate": {
+              "bytes": 15600336,
+              "compressMs": 990.9,
+              "decompressMs": 62.6,
+              "roundTrip": true
+            },
+            "deflate-raw": {
+              "bytes": 15600330,
+              "compressMs": 989.6,
+              "decompressMs": 65.4,
+              "roundTrip": true
+            },
+            "gzip": {
+              "bytes": 15600348,
+              "compressMs": 986.6,
+              "decompressMs": 68.4,
+              "roundTrip": true
+            }
+          },
+          "harnessPtr": 21160488,
+          "hiwire": {
+            "hash": "d17e98dd470a282d",
+            "immortals": 2,
+            "keys": 7,
+            "kinds": {
+              "boot": 7
+            }
+          },
+          "hiwireNow": {
+            "hash": "accf79f5b4b6fcbc",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 1",
+          "job": {
+            "files": true,
+            "formats": true,
+            "hashImage": true,
+            "lazy": true,
+            "lockdown": true,
+            "role": "make",
+            "scan": 200,
+            "seed": 0,
+            "seq": true,
+            "stage": "c"
+          },
+          "layout": {
+            "heap": 37748736,
+            "layoutHash": "5fbd24ee0f9c233e",
+            "libs": 14,
+            "mainDict": 15797984,
+            "orderHash": "9d1b70d09612fbd6",
+            "table": 20590
+          },
+          "loadOrder": [
+            "numpy",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 65404928,
+          "ok": true,
+          "scan": {
+            "hits": 0,
+            "ms": 317,
+            "values": 200
+          },
+          "sha256": "e5a3538a570213849ecb66260e9e504b521bfff246df2a685bd6a282947d568a",
+          "size": {
+            "gzip": 15600348,
+            "raw": 65404928
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 657.8,
+            "copy": 4.7,
+            "gzip": 994.3,
+            "load": 262.2,
+            "lockdown": 32,
+            "setup": 222.5,
+            "sha256": 27.8,
+            "total": 5727.6
+          },
+          "tableAdded": {
+            "n": 1,
+            "named": 0,
+            "unknown": 0
+          },
+          "zeroPages": {
+            "pages": 998,
+            "zero": 192
+          }
+        },
+        "stage": "c"
+      },
+      {
+        "kind": "compress",
+        "out": {
+          "bootHiwire": {
+            "hash": "accf79f5b4b6fcbc",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "bootHiwireCount": 14,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ModuleNotFoundError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "formats": {
+            "deflate": {
+              "bytes": 26793188,
+              "compressMs": 1011.1,
+              "decompressMs": 113.1,
+              "roundTrip": true
+            },
+            "deflate-raw": {
+              "bytes": 26793182,
+              "compressMs": 1007.1,
+              "decompressMs": 116.9,
+              "roundTrip": true
+            },
+            "gzip": {
+              "bytes": 26793200,
+              "compressMs": 1010,
+              "decompressMs": 118.8,
+              "roundTrip": true
+            }
+          },
+          "harnessPtr": 21160488,
+          "hiwire": {
+            "hash": "d17e98dd470a282d",
+            "immortals": 2,
+            "keys": 7,
+            "kinds": {
+              "boot": 7
+            }
+          },
+          "hiwireNow": {
+            "hash": "accf79f5b4b6fcbc",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 1",
+          "job": {
+            "files": true,
+            "formats": true,
+            "hashImage": true,
+            "lazy": true,
+            "lockdown": true,
+            "role": "make",
+            "scan": 200,
+            "seed": 0,
+            "seq": true,
+            "stage": "d"
+          },
+          "layout": {
+            "heap": 45350912,
+            "layoutHash": "ce8ffe73100bcd0b",
+            "libs": 59,
+            "mainDict": 15797984,
+            "orderHash": "f4351e01df46aacb",
+            "table": 25946
+          },
+          "loadOrder": [
+            "numpy",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 113115136,
+          "ok": true,
+          "scan": {
+            "hits": 0,
+            "ms": 556.8,
+            "values": 200
+          },
+          "sha256": "58ee75a730f4eff111d71947218e596b4724a7cd12b95bc9540c56d16d4dd1f8",
+          "size": {
+            "gzip": 26793200,
+            "raw": 113115136
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 672.6,
+            "copy": 9.5,
+            "gzip": 1012.7,
+            "load": 443,
+            "lockdown": 30.9,
+            "setup": 1249.9,
+            "sha256": 46.7,
+            "total": 7438.9
+          },
+          "tableAdded": {
+            "n": 1,
+            "named": 0,
+            "unknown": 0
+          },
+          "zeroPages": {
+            "pages": 1726,
+            "zero": 462
+          }
+        },
+        "stage": "d"
+      },
+      {
+        "kind": "compress",
+        "out": {
+          "bootHiwire": {
+            "hash": "accf79f5b4b6fcbc",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "bootHiwireCount": 14,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ModuleNotFoundError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "formats": {
+            "deflate": {
+              "bytes": 26793159,
+              "compressMs": 1009.4,
+              "decompressMs": 110.7,
+              "roundTrip": true
+            },
+            "deflate-raw": {
+              "bytes": 26793153,
+              "compressMs": 1007,
+              "decompressMs": 112.2,
+              "roundTrip": true
+            },
+            "gzip": {
+              "bytes": 26793171,
+              "compressMs": 1017.8,
+              "decompressMs": 118.2,
+              "roundTrip": true
+            }
+          },
+          "harnessPtr": 21160488,
+          "hiwire": {
+            "hash": "d17e98dd470a282d",
+            "immortals": 2,
+            "keys": 7,
+            "kinds": {
+              "boot": 7
+            }
+          },
+          "hiwireNow": {
+            "hash": "accf79f5b4b6fcbc",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 1",
+          "job": {
+            "files": true,
+            "formats": true,
+            "hashImage": true,
+            "lazy": true,
+            "lockdown": true,
+            "role": "make",
+            "scan": 200,
+            "seed": 0,
+            "seq": true,
+            "stage": "d"
+          },
+          "layout": {
+            "heap": 45350912,
+            "layoutHash": "ce8ffe73100bcd0b",
+            "libs": 59,
+            "mainDict": 15797984,
+            "orderHash": "f4351e01df46aacb",
+            "table": 25946
+          },
+          "loadOrder": [
+            "numpy",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 113115136,
+          "ok": true,
+          "scan": {
+            "hits": 0,
+            "ms": 549,
+            "values": 200
+          },
+          "sha256": "605f3f1e51c89607b3bd67ff0c390d1cfe0b4fb5988ea9c5213710f3cc68e016",
+          "size": {
+            "gzip": 26793171,
+            "raw": 113115136
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 705.7,
+            "copy": 8.4,
+            "gzip": 1004.2,
+            "load": 447.5,
+            "lockdown": 32.6,
+            "setup": 1210.2,
+            "sha256": 41.7,
+            "total": 7413.8
+          },
+          "tableAdded": {
+            "n": 1,
+            "named": 0,
+            "unknown": 0
+          },
+          "zeroPages": {
+            "pages": 1726,
+            "zero": 462
+          }
+        },
+        "stage": "d"
+      },
+      {
+        "kind": "compress",
+        "out": {
+          "bootHiwire": {
+            "hash": "accf79f5b4b6fcbc",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "bootHiwireCount": 14,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ModuleNotFoundError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "formats": {
+            "deflate": {
+              "bytes": 26822346,
+              "compressMs": 1007.2,
+              "decompressMs": 117.2,
+              "roundTrip": true
+            },
+            "deflate-raw": {
+              "bytes": 26822340,
+              "compressMs": 1016.8,
+              "decompressMs": 111.4,
+              "roundTrip": true
+            },
+            "gzip": {
+              "bytes": 26822358,
+              "compressMs": 1008.1,
+              "decompressMs": 118.4,
+              "roundTrip": true
+            }
+          },
+          "harnessPtr": 21160488,
+          "hiwire": {
+            "hash": "d17e98dd470a282d",
+            "immortals": 2,
+            "keys": 7,
+            "kinds": {
+              "boot": 7
+            }
+          },
+          "hiwireNow": {
+            "hash": "accf79f5b4b6fcbc",
+            "kinds": [
+              [
+                "null",
+                7
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 1",
+          "job": {
+            "files": true,
+            "formats": true,
+            "hashImage": true,
+            "lazy": true,
+            "lockdown": true,
+            "role": "make",
+            "scan": 200,
+            "seed": 0,
+            "seq": true,
+            "stage": "d"
+          },
+          "layout": {
+            "heap": 45350912,
+            "layoutHash": "ce8ffe73100bcd0b",
+            "libs": 59,
+            "mainDict": 15797984,
+            "orderHash": "f4351e01df46aacb",
+            "table": 25946
+          },
+          "loadOrder": [
+            "numpy",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 113115136,
+          "ok": true,
+          "scan": {
+            "hits": 0,
+            "ms": 581.5,
+            "values": 200
+          },
+          "sha256": "1cfaa25fa481da31723b603b20cc1117ace328ffb45ea11de1a3e20c2a7f7dfc",
+          "size": {
+            "gzip": 26822358,
+            "raw": 113115136
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 676,
+            "copy": 13.2,
+            "gzip": 1011.4,
+            "load": 478.1,
+            "lockdown": 38,
+            "setup": 1175.5,
+            "sha256": 45,
+            "total": 7440.1
+          },
+          "tableAdded": {
+            "n": 1,
+            "named": 0,
+            "unknown": 0
+          },
+          "zeroPages": {
+            "pages": 1726,
+            "zero": 461
+          }
+        },
+        "stage": "d"
+      },
+      {
+        "kind": "compress",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "formats": {
+            "deflate": {
+              "bytes": 72325028,
+              "compressMs": 2627.2,
+              "decompressMs": 308.2,
+              "roundTrip": true
+            },
+            "deflate-raw": {
+              "bytes": 72325022,
+              "compressMs": 2620.1,
+              "decompressMs": 294.5,
+              "roundTrip": true
+            },
+            "gzip": {
+              "bytes": 72325040,
+              "compressMs": 2632.1,
+              "decompressMs": 311.7,
+              "roundTrip": true
+            }
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a0e732a70442c9a1",
+            "immortals": 2,
+            "keys": 10,
+            "kinds": {
+              "boot": 10
+            }
+          },
+          "hiwireNow": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "files": true,
+            "formats": true,
+            "hashImage": true,
+            "lazy": true,
+            "lockdown": true,
+            "role": "make",
+            "scan": 200,
+            "seed": 0,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 252641280,
+          "ok": true,
+          "scan": {
+            "hits": 0,
+            "ms": 1456.2,
+            "values": 200
+          },
+          "sha256": "2e45c3823057654b532af5025f84a77adf03cb8fa70b820527135433c9bbe251",
+          "size": {
+            "gzip": 72325040,
+            "raw": 252641280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "t": {
+            "boot": 670.7,
+            "copy": 18.8,
+            "gzip": 2646.3,
+            "load": 1982.5,
+            "lockdown": 27.1,
+            "setup": 4033.7,
+            "sha256": 98.2,
+            "total": 20234.4
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          },
+          "zeroPages": {
+            "pages": 3855,
+            "zero": 327
+          }
+        },
+        "stage": "e"
+      },
+      {
+        "kind": "compress",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "formats": {
+            "deflate": {
+              "bytes": 72159654,
+              "compressMs": 2600.8,
+              "decompressMs": 299.2,
+              "roundTrip": true
+            },
+            "deflate-raw": {
+              "bytes": 72159648,
+              "compressMs": 2596.3,
+              "decompressMs": 294,
+              "roundTrip": true
+            },
+            "gzip": {
+              "bytes": 72159666,
+              "compressMs": 2616.4,
+              "decompressMs": 312,
+              "roundTrip": true
+            }
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a0e732a70442c9a1",
+            "immortals": 2,
+            "keys": 10,
+            "kinds": {
+              "boot": 10
+            }
+          },
+          "hiwireNow": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "files": true,
+            "formats": true,
+            "hashImage": true,
+            "lazy": true,
+            "lockdown": true,
+            "role": "make",
+            "scan": 200,
+            "seed": 0,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 252641280,
+          "ok": true,
+          "scan": {
+            "hits": 0,
+            "ms": 1419.5,
+            "values": 200
+          },
+          "sha256": "7ec4582beb7f4e6ee1c6e73583fb1ecb2c090c25cb1f85876d9640ec460cb38c",
+          "size": {
+            "gzip": 72159666,
+            "raw": 252641280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "t": {
+            "boot": 640.9,
+            "copy": 16.6,
+            "gzip": 2637.1,
+            "load": 1854.9,
+            "lockdown": 24.6,
+            "setup": 3772.3,
+            "sha256": 93.3,
+            "total": 19660.6
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          },
+          "zeroPages": {
+            "pages": 3855,
+            "zero": 327
+          }
+        },
+        "stage": "e"
+      },
+      {
+        "kind": "compress",
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "formats": {
+            "deflate": {
+              "bytes": 72159661,
+              "compressMs": 2674.7,
+              "decompressMs": 307.8,
+              "roundTrip": true
+            },
+            "deflate-raw": {
+              "bytes": 72159655,
+              "compressMs": 2647.2,
+              "decompressMs": 290.6,
+              "roundTrip": true
+            },
+            "gzip": {
+              "bytes": 72159673,
+              "compressMs": 2623.7,
+              "decompressMs": 307.8,
+              "roundTrip": true
+            }
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a0e732a70442c9a1",
+            "immortals": 2,
+            "keys": 10,
+            "kinds": {
+              "boot": 10
+            }
+          },
+          "hiwireNow": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "files": true,
+            "formats": true,
+            "hashImage": true,
+            "lazy": true,
+            "lockdown": true,
+            "role": "make",
+            "scan": 200,
+            "seed": 0,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 252641280,
+          "ok": true,
+          "scan": {
+            "hits": 0,
+            "ms": 1457.7,
+            "values": 200
+          },
+          "sha256": "cd346536a7d170e6341e1d95fafac24bfad331180198e5d8e93314a3f49df917",
+          "size": {
+            "gzip": 72159673,
+            "raw": 252641280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "t": {
+            "boot": 651.7,
+            "copy": 18.1,
+            "gzip": 2606.2,
+            "load": 1964,
+            "lockdown": 23.6,
+            "setup": 3801.9,
+            "sha256": 102.1,
+            "total": 19964.1
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          },
+          "zeroPages": {
+            "pages": 3855,
+            "zero": 327
+          }
+        },
+        "stage": "e"
+      }
+    ]
+  },
+  "source": {
+    "item": "compress",
+    "raw": "$SNAP_SCRATCH/raw/chrome-compress.json",
+    "script": "notebooks/python-snapshot/chrome-harness.mjs"
+  }
+}

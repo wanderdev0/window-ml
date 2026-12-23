@@ -18,6 +18,7 @@ import { parse } from "acorn";
 import type { PersistGrant } from "../contract/contract-agent";
 import { externalSheetIds } from "../dom/dom";
 import { pythonCellInDialect } from "../agent/python-dialect";
+import { fetchKey } from "../fetch-canon";
 
 /** Minimal acorn-node shape — we only read `type`, member/call fields, and literal values. */
 type Node = { type: string; [k: string]: unknown };
@@ -34,7 +35,8 @@ const EXTRACTORS: Record<string, (args: Record<string, unknown>) => PersistGrant
     // `exec` runs arbitrary JS; its inline `ml.fetch("…")` literals are the persistable egress.
     exec: (args) => {
         const js = typeof args.js === "string" ? args.js : "";
-        const urls = fetchUrlLiterals(js);
+        // The card names each URL as it will be approved and fetched: an absolute literal in its canonical form.
+        const urls = [...new Set(fetchUrlLiterals(js).map(fetchKey))];
         return urls.length ? [{ kind: "fetch-url", urls }] : [];
     },
 };
@@ -139,7 +141,8 @@ export interface TabCallGrants { fetchUrls?: string[]; serverTools: string[]; sh
  */
 export function tabGrantsForCall(c: { name: string; args: Record<string, unknown>; builtByWorker: boolean; pyInWorker: boolean; remoteKey?: string; fetchJudgedAs?: (url: string) => string }): TabCallGrants {
     const out: TabCallGrants = { serverTools: [], sheets: [], pyCode: [] };
-    if (c.name === "exec") out.fetchUrls = fetchUrlLiterals(String(c.args.js ?? "")).map(c.fetchJudgedAs ?? ((u) => u));
+    // Keyed canonical, as the fetch that reads them is (fetch-canon.ts); `fetchJudgedAs` also resolves a relative literal.
+    if (c.name === "exec") out.fetchUrls = fetchUrlLiterals(String(c.args.js ?? "")).map(c.fetchJudgedAs ?? fetchKey);
     if (c.remoteKey) out.serverTools.push(c.remoteKey);
     if (c.name === "python_exec" && !c.pyInWorker) {
         if (!c.builtByWorker) out.sheets.push(...externalSheetIds(c.args));

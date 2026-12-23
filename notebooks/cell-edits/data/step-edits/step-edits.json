@@ -1,0 +1,275 @@
+{
+  "at": "2026-12-19T16:22:33.493Z",
+  "node": "v26.12.1",
+  "platform": "darwin 27.3.0 arm64",
+  "cpu": "Apple M5 Pro",
+  "cpus": 15,
+  "ramGiB": 24,
+  "loadAvg": [
+    5.72,
+    3.91,
+    3.67
+  ],
+  "repeats": 50,
+  "bounds": {
+    "bytes": 131072,
+    "rows": 2000,
+    "rowFiles": 10,
+    "entries": 100,
+    "diffMaxLines": 400
+  },
+  "cases": [
+    {
+      "id": "py200-1",
+      "group": "ordinary",
+      "what": "1 file, 200-line Python script, 1 changed line",
+      "files": 1,
+      "rowsIn": 8,
+      "rowBytesIn": 564,
+      "rowsInPerFile": 8,
+      "rowBytesInPerFile": 564,
+      "rowsKept": 8,
+      "filesWithRows": 1,
+      "jsonBytes": 653,
+      "cutFiles": 0,
+      "cutStats": [],
+      "cutBy": [],
+      "medianMs": 0.0017,
+      "p90Ms": 0.0037,
+      "maxMs": 0.0078
+    },
+    {
+      "id": "py200-5",
+      "group": "ordinary",
+      "what": "1 file, 200-line Python script, 5 changed lines",
+      "files": 1,
+      "rowsIn": 36,
+      "rowBytesIn": 2680,
+      "rowsInPerFile": 36,
+      "rowBytesInPerFile": 2680,
+      "rowsKept": 36,
+      "filesWithRows": 1,
+      "jsonBytes": 2769,
+      "cutFiles": 0,
+      "cutStats": [],
+      "cutBy": [],
+      "medianMs": 0.0047,
+      "p90Ms": 0.006,
+      "maxMs": 0.0074
+    },
+    {
+      "id": "py200-20",
+      "group": "ordinary",
+      "what": "1 file, 200-line Python script, 20 changed lines",
+      "files": 1,
+      "rowsIn": 141,
+      "rowBytesIn": 12746,
+      "rowsInPerFile": 141,
+      "rowBytesInPerFile": 12746,
+      "rowsKept": 141,
+      "filesWithRows": 1,
+      "jsonBytes": 12835,
+      "cutFiles": 0,
+      "cutStats": [],
+      "cutBy": [],
+      "medianMs": 0.0177,
+      "p90Ms": 0.0185,
+      "maxMs": 0.0268
+    },
+    {
+      "id": "py200x3",
+      "group": "ordinary",
+      "what": "3 files, each a 200-line script with 5 changed lines",
+      "files": 3,
+      "rowsIn": 108,
+      "rowBytesIn": 8040,
+      "rowsInPerFile": 36,
+      "rowBytesInPerFile": 2680,
+      "rowsKept": 108,
+      "filesWithRows": 3,
+      "jsonBytes": 8285,
+      "cutFiles": 0,
+      "cutStats": [],
+      "cutBy": [],
+      "medianMs": 0.0143,
+      "p90Ms": 0.016,
+      "maxMs": 0.0331
+    },
+    {
+      "id": "csv300",
+      "group": "ordinary",
+      "what": "a new 300-line CSV written whole",
+      "files": 1,
+      "rowsIn": 301,
+      "rowBytesIn": 19028,
+      "rowsInPerFile": 301,
+      "rowBytesInPerFile": 19028,
+      "rowsKept": 301,
+      "filesWithRows": 1,
+      "jsonBytes": 19099,
+      "cutFiles": 0,
+      "cutStats": [],
+      "cutBy": [],
+      "medianMs": 0.0288,
+      "p90Ms": 0.0366,
+      "maxMs": 0.0555
+    },
+    {
+      "id": "py2000-50",
+      "group": "ordinary",
+      "what": "a 50-line contiguous edit in a 2000-line file (after collapse)",
+      "files": 1,
+      "rowsIn": 106,
+      "rowBytesIn": 8890,
+      "rowsInPerFile": 106,
+      "rowBytesInPerFile": 8890,
+      "rowsKept": 106,
+      "filesWithRows": 1,
+      "jsonBytes": 8981,
+      "cutFiles": 0,
+      "cutStats": [],
+      "cutBy": [],
+      "medianMs": 0.013,
+      "p90Ms": 0.0165,
+      "maxMs": 0.024
+    },
+    {
+      "id": "worst-80",
+      "group": "worst",
+      "what": "10 files x 400 all-differing lines, 80 ASCII chars wide",
+      "files": 10,
+      "rowsIn": 8000,
+      "rowBytesIn": 901850,
+      "rowsInPerFile": 800,
+      "rowBytesInPerFile": 90185,
+      "rowsKept": 800,
+      "filesWithRows": 1,
+      "jsonBytes": 91030,
+      "cutFiles": 9,
+      "cutStats": [
+        "long"
+      ],
+      "cutBy": [
+        "bytes"
+      ],
+      "medianMs": 0.9662,
+      "p90Ms": 1.0517,
+      "maxMs": 1.242
+    },
+    {
+      "id": "worst-400",
+      "group": "worst",
+      "what": "10 files x 400 all-differing lines, 400 ASCII chars wide",
+      "files": 10,
+      "rowsIn": 8000,
+      "rowBytesIn": 3461850,
+      "rowsInPerFile": 800,
+      "rowBytesInPerFile": 346185,
+      "rowsKept": 0,
+      "filesWithRows": 0,
+      "jsonBytes": 871,
+      "cutFiles": 10,
+      "cutStats": [
+        "long"
+      ],
+      "cutBy": [
+        "bytes"
+      ],
+      "medianMs": 2.2312,
+      "p90Ms": 2.5823,
+      "maxMs": 2.7686
+    },
+    {
+      "id": "worst-1000",
+      "group": "worst",
+      "what": "10 files x 400 all-differing lines, 1000 ASCII chars wide",
+      "files": 10,
+      "rowsIn": 8000,
+      "rowBytesIn": 8261850,
+      "rowsInPerFile": 800,
+      "rowBytesInPerFile": 826185,
+      "rowsKept": 0,
+      "filesWithRows": 0,
+      "jsonBytes": 871,
+      "cutFiles": 10,
+      "cutStats": [
+        "long"
+      ],
+      "cutBy": [
+        "bytes"
+      ],
+      "medianMs": 4.9753,
+      "p90Ms": 5.8073,
+      "maxMs": 6.1635
+    },
+    {
+      "id": "worst-80eur",
+      "group": "worst",
+      "what": "10 files x 400 all-differing lines, 80 x €(3 bytes) wide",
+      "files": 10,
+      "rowsIn": 8000,
+      "rowBytesIn": 2074250,
+      "rowsInPerFile": 800,
+      "rowBytesInPerFile": 207425,
+      "rowsKept": 0,
+      "filesWithRows": 0,
+      "jsonBytes": 851,
+      "cutFiles": 10,
+      "cutStats": [
+        "long"
+      ],
+      "cutBy": [
+        "bytes"
+      ],
+      "medianMs": 1.5299,
+      "p90Ms": 1.6856,
+      "maxMs": 2.3131
+    },
+    {
+      "id": "worst-400eur",
+      "group": "worst",
+      "what": "10 files x 400 all-differing lines, 400 x €(3 bytes) wide",
+      "files": 10,
+      "rowsIn": 8000,
+      "rowBytesIn": 9754250,
+      "rowsInPerFile": 800,
+      "rowBytesInPerFile": 975425,
+      "rowsKept": 0,
+      "filesWithRows": 0,
+      "jsonBytes": 871,
+      "cutFiles": 10,
+      "cutStats": [
+        "long"
+      ],
+      "cutBy": [
+        "bytes"
+      ],
+      "medianMs": 4.9774,
+      "p90Ms": 5.3834,
+      "maxMs": 5.4602
+    },
+    {
+      "id": "worst-1000eur",
+      "group": "worst",
+      "what": "10 files x 400 all-differing lines, 1000 x €(3 bytes) wide",
+      "files": 10,
+      "rowsIn": 8000,
+      "rowBytesIn": 24154250,
+      "rowsInPerFile": 800,
+      "rowBytesInPerFile": 2415425,
+      "rowsKept": 0,
+      "filesWithRows": 0,
+      "jsonBytes": 891,
+      "cutFiles": 10,
+      "cutStats": [
+        "long"
+      ],
+      "cutBy": [
+        "bytes"
+      ],
+      "medianMs": 12.2017,
+      "p90Ms": 14.6068,
+      "maxMs": 26.616
+    }
+  ]
+}

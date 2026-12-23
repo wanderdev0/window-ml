@@ -261,12 +261,21 @@ A task (or a cell, through `apply`) can set `surface: "hud"` to start the run th
 kit and prompt a UI run gets) instead of a console `ml.agent`; `tools`, `python`, `toolTokens`, `agentOptions` and
 `seed` are console knobs and do not apply to it. `sharedWatches`/`watchNotes` go to `ml.current` as in observe.
 
+A task's `policies: { global: [{ consumer, effect, source, label }] }` seeds GLOBAL policies before the run (the worker is restarted
+to read them; each rule is logged KEPT or DROPPED); it is part of the task's hash.
+
 A `surface` task can also seed the run's files and secrets, each part of the task's hash: `files` attaches files to the
 first message as the HUD does (`/files/attached/`); `agentFiles` puts files at rest in `/files/agent/` before the first
 model call (a state no attachment makes, such as a hidden `.env`); `secrets` fills the secret registry, so every crossing
 scrubs those values. A secret fixture is a fixed fake string, never a real credential (`examples/secrets/fixtures.mjs`).
 `display` sets the viewport and device pixel ratio, and a cell's `startParams` adds query parameters to the start route
 (a page drawn per cell); both are also `apply` effects. `specs/secrets.bench.ts` and `specs/marker.bench.ts` use them.
+
+A `surface` task can also cap its steps (`maxSteps`, the start request's budget) and crash its tab: `crashAt: N` sends
+CDP `Page.crash` when the run's Nth page tool call starts (`bench/crash-arm.mjs` `PAGE_TOOLS`), and the run writes
+`crash.json`. A crash cell must be built as the arm it names (`__CRASH_ERROR_HINT__`, read back from the bundle), or
+run-once refuses it. Both fields are part of the cache key only when set. `specs/crash-arms.bench.ts` uses them, scored
+by `crash-extract.mjs` and `check-crash.mjs` (notebooks/move-run/crash-arms/README.md).
 
 `incognito: true` on a task (or a cell's `apply`) turns on the extension's "Allow in Incognito" before the run. A
 fresh install has it off, and so does every other run here: a private rendered fetch (`fetch_url({ rendered: true })`
@@ -310,8 +319,9 @@ something the next run is held to. For a model reading results, `panel.mjs` is t
 | `--only k=v` | Select cells. Works on any dimension, plus `task=<id>` and `repeat=<n>`. Repeatable, ANDed. |
 | `--skip k=v` | The inverse. |
 | `--repeats N` | Override the spec's repeat count — use `--repeats 1` while iterating on a spec. |
+| `--seed N` | The order seed of a spec with `interleave: "random"` (a sitting draws one and writes it to sittings.jsonl before the first run); with `--dry`, prints the order a seed gives. |
 | `--dry` | Print the matrix and its cell keys, and against a real backend (`USE_ENV=1`) the spend estimate, run nothing. Do this before any long sweep. |
-| `--no-cache` | Re-run cells that are already measured. |
+| `--no-cache` | Re-run cells that are already measured. Refused for a spec with `reruns`. |
 | `--serve` | Serve the live page and print its URL. Costs nothing when nobody opens it; SSE, and the page is bundled from source in memory (no dist to rebuild). |
 | `--open` | `--serve` plus launch a browser. |
 | `--port N` | Serve on a specific port. The default (7331) is STABLE on purpose, so a browser tab can just reload between sweeps instead of needing a new URL. Falls back to any free port if taken. |
@@ -468,11 +478,41 @@ So a surprising row is always readable down to the transcript that produced it. 
 table is the index: the aggregate says which CELL is interesting, that says which of its repeats to open —
 a mean of five hides the one that went wrong, which is usually the one worth reading.
 
+## A confirmatory sweep: reruns, interleaved arms, sittings
+
+A sweep a decision rests on (`specs/secrets-arms.bench.ts`) sets three spec fields; a spec without them runs as before.
+
+- **`reruns: { transport?, other? }`** reruns a failed cell IN THE SAME INVOCATION by the class of its failure
+  (`failureClass`, metrics.mjs): `transport` (the server or the network: the worker's offline error, a refused or reset
+  connection, and a stream cut mid-turn, which the browser reports as the bare `network error` and the worker does NOT
+  retry) after a wait of 30 s doubling to 10 minutes, unlimited unless `transport` is set; anything else (a harness
+  timeout, an HTTP error) at once, at most `other` times, after which the cell is FINAL and failed and later
+  invocations serve it as it is. Attempts are counted over the cell's history under its cache key, so the limit holds
+  across resumes. Every attempt stays in `history/`. Such a spec REFUSES `--no-cache`: it would run a completed cell
+  again and score the later attempt, where the sweep is scored from the first completed one. A new commit gives every
+  cell a new key, so a check spec runs afresh at each commit without it.
+- **`interleave: "<dimension>"`** runs that dimension's values side by side, repeat by repeat and task by task, the
+  first value rotating (`interleave`, cells.mjs), so a drift over a sitting falls on every arm. `--dry` prints the order.
+- **`preflight: { files?, texts? }`** runs the sweep in SITTINGS. Before a sitting builds or runs anything it reads the
+  commit, each selected model's digest and served sampling defaults (Ollama's `/api/show` parameters, Open WebUI's
+  per-model params) and the sha256 of each named file and text, and REFUSES on a dirty tree, a commit other than the
+  first sitting's, or any change against the earlier sittings (sitting.mjs). A sitting that passes is a line of
+  `sittings.jsonl` in the sweep folder, never holding the server's address.
+
+Run each sitting awake and on AC power, one model each: `USE_ENV=1 caffeinate -i -s node --import tsx
+tests/e2e/bench/run.mjs <spec> --only model=<id>`. `caffeinate -i -s` keeps the laptop from sleeping (`-s` holds only on
+AC power) for exactly the life of the command; a sleep mid-run is a transport failure at best and a harness timeout at
+worst. What each class does is checked against the fake LLM by three scripted specs and one script: `sweep-harness-check`,
+`sweep-reruns-check`, `secrets-arms-check`, then `node --import tsx tests/e2e/bench/check-sweep-harness.mjs` (each spec's header).
+
 ## Things that will bite you
 
 - **Repeats or it is noise.** Models are stochastic; one run per cell measures sampling. The default is
   5 and the report shows `mean ±sd` for a reason — if the spread swamps the difference, there is no
   difference yet.
+- **A stream cut mid-turn is not retried by the worker.** It ends the run at once with the bare error `network error`
+  (measured against the fake, `sweep-harness-check`). Without `reruns` such a cell runs again only on the next
+  invocation; a rule that classes failures must count it as transport (`failureClass` does).
 - **The cache key includes the BUILD**, commit plus a digest of uncommitted changes. Edit the extension
   and previously measured cells correctly re-run rather than silently mixing two builds into one table.
   A dirty tree does not block a sweep but is stated in the report.

@@ -234,7 +234,8 @@ or `cleanup` option anymore; the reply `content` is stored verbatim.
 
 ## The current page and local files
 
-- **The page you are ON is free in every fetch mode; a local file is never read** (`isCurrentPage`, dom.ts).
+- **The page you are ON is free in every fetch mode; a local file is never read** (`isCurrentPage`, dom.ts). A run with no tab
+  is on no page: the page it was on frees nothing (TABLESS_RUN.md, "A run with no tab is on no page").
   - Every `fetch_url` mode aimed at the current page (fragment ignored, query not) auto-approves, AS-YOU
     INCLUDED, on both loop paths: the page already holds it and can `fetch(location.href, {credentials:
     "include"})` itself. The credentials rule is about the REST of the origin. At the choke point, an as-you GET
@@ -249,6 +250,10 @@ or `cleanup` option anymore; the reply `content` is stored verbatim.
     read-only dialect hands `_fetchCached` the MODE (a sanitized copy) instead of dropping it, and serves a
     non-default mode only as a live read — it had been answering `rendered`/`format: "html"` from the
     default-mode cache.
+  - **A URL is judged, approved and requested in its canonical form** (`fetch-canon.ts`, through `fetchTarget`):
+    `HTTPS://DATA.example:443/a/./b` is `https://data.example/a/b`, so a second spelling of a URL gets the first's
+    answer, and a redirect's hop is compared the same way. What does not parse is refused before anything is judged.
+    docs/dev/policies.md, "The first consumer: remembered URLs", has the host and trailing-dot rules.
   - The background refuses every non-http(s) URL: a `file:` read could be any file on the machine (`~/.ssh`, a
     `.env` holding the API key), a hostile page reaches that handler directly, and Chrome's fetch has no file
     scheme anyway. On a `file://` page the refusal names `rendered + credentials` as the one mode that works.

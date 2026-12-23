@@ -5,7 +5,7 @@
 // has to land on that message. The long prompt has to start folded, scroll inside its box when opened, keep its
 // collapse button in reach, and come back to its first line, in view, when closed. prompt-pin.tsx and user-text.tsx
 // say why each of those.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, openRunInSidebar } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

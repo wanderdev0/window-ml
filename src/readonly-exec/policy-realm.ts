@@ -45,7 +45,7 @@ function parse(source: string): Node {
             const loop = findNode(ast, (n) => n.type === "While" || n.type === "DoWhile");
             hit = loose ? { error: `not allowed in a policy: ${loose.op} coerces; compare with ${loose.op}=` }
                 : loop ? { error: LOOP_REFUSAL } : { ast };
-        } catch (e) { hit = { error: reason(e) }; }
+        } catch (e) { hit = { error: brokenReason(e) }; }
         parsed.set(source, hit);
         if (parsed.size > PARSE_CACHE_SIZE) parsed.delete(parsed.keys().next().value as string);
     }
@@ -73,8 +73,9 @@ const LOOP_REFUSAL = "not allowed in a policy: `while` and `do…while` are for 
 
 /** The text stored against a broken policy. A {@link ResourceStop} is worded for a policy, not as a script's error: a
  *  loop stop (a constant-true `while`) is the same refusal as any `while`; every other bound keeps its own text, which names the
- *  bound and the way on, without the class name. */
-function reason(e: unknown): string {
+ *  bound and the way on, without the class name.
+ * @param e what the evaluation threw */
+export function brokenReason(e: unknown): string {
     if (e instanceof PolicyParseError) return e.message;
     if (e instanceof ResourceStop) return e.kind === "loop" ? LOOP_REFUSAL : e.message;
     if (e instanceof NotInDialect || e instanceof Denied) return `not allowed in a policy: ${e.message}`;
@@ -159,6 +160,6 @@ export function evalPolicy(source: string, facts: Record<string, unknown>, effec
         return { decision: out ? effect : undefined };
     } catch (e) {
         spent();
-        return { decision: undefined, broken: reason(e) };
+        return { decision: undefined, broken: brokenReason(e) };
     }
 }

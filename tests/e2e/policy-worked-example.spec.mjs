@@ -4,7 +4,7 @@
 // Two local origins (A: the page the run starts on; B: the demo site, tests/e2e/fixtures/demo-site/server.mjs, whose server-side
 // log says what HAPPENED). The model is scripted (fake-llm); the person's answers are given through the SW-side approvals channel.
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, watchRunEvents } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

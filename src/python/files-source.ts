@@ -1,6 +1,6 @@
 // files-source.ts — the offscreen document's FilesSource: a session's attachments asked of the service worker, their bytes read from the document's own value store.
 
-import type { AttachedFile, FilesSource } from "../session/ranged-reader";
+import type { AttachedFile, FilesSource } from "../session/files-volume";
 import { FAKE_SHAPE, type FakedForm } from "../secret-fake";
 import type { ValueRow } from "../pointers/value-store";
 

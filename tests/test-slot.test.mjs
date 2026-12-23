@@ -8,14 +8,17 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+// Read through createRequire so both this file and scripts/test-slot.mjs share one loaded instance under tsx.
+const { ALL, GENRES } = createRequire(import.meta.url)("../scripts/test-genres.mjs");
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
 // The bench's ledger, which a granted job joins: this file's own, set before the import reads it.
 process.env.BENCH_LEDGER_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "test-slot-ledger-")), "ledger.json");
 const { ledger, register, unregister } = await import("../tests/e2e/bench/memory-budget.mjs");
-const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, batchRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN } = await import(SLOT);
+const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, batchRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
 
 process.env.TEST_SLOT_POLL_MS = "50";
 process.env.TEST_SLOT_MAX_RUNS = "1";
@@ -27,7 +30,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** A pid that existed and has exited. */
 const deadPid = () => spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout.trim() * 1;
 const writeQueue = (dir, jobs) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify({ jobs })); };
-const holder = (pid, started, extra = {}) => ({ ticket: "held", mode: "attached", kind: "unit", cmd: ["x"], cwd: "/", key: "k0", clone: "/other", by: { pid, started }, state: "running", pid, started, grantedAt: new Date().toISOString(), jobs: 2, ...extra });
+const holder = (pid, started, extra = {}) => ({ ticket: "held", mode: "attached", kind: "unit", cmd: ["x"], cwd: "/", key: "k0", clone: "/other", by: { pid, started }, state: "running", sv: SCRIPT_VERSION, pid, started, grantedAt: new Date().toISOString(), jobs: 2, ...extra });
 /** Until `pred()` holds, or fail after `ms`. */
 async function until(pred, ms = 10_000, what = "condition") {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (await pred()) return;
@@ -250,6 +253,180 @@ test("a job's class is read from its WHOLE command, so a long file run whose pat
     assert.equal(job.sizing.from, "default", "priced as a file run with no history, not from the suites");
 });
 
+// --- booking: the files and jobs a unit command names ---
+
+const TEST_MJS_PATH = path.join(ROOT, "scripts", "test.mjs");
+const testMjs = (...args) => [process.execPath, TEST_MJS_PATH, ...args];
+const runOf = (cmd, opts = {}) => runShape(cmd, { cwd: ROOT, ...opts });
+
+test("runShape: --files counts the distinct test files named, with or without the tests/ prefix and in any order", () => {
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs")), { files: 1, jobs: null });
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "a.test.mjs", "b.test.mjs")), { files: 2, jobs: null }, "tests/a.test.mjs and a.test.mjs are one file, as the runner's node --test dedupes them");
+    assert.deepEqual(runOf(["node", "scripts/test.mjs", "--files", "tests/a.test.mjs", "tests/b.test.mjs"]), { files: 2, jobs: null }, "the relative runner path from the repo root");
+});
+
+test("runShape: --files counts a path the runner refuses as missing, and a -- before or between files keeps the count", () => {
+    assert.deepEqual(runOf(testMjs("--files", "tests/zz-no-such.test.mjs")), { files: 1, jobs: null }, "named, so the job is booked for 1 worker; the runner exits before running it");
+    assert.deepEqual(runOf(testMjs("--files", "--", "tests/a.test.mjs", "tests/b.test.mjs")), { files: 2, jobs: null });
+    assert.deepEqual(runOf(testMjs("--", "--files", "tests/a.test.mjs")), { files: 1, jobs: null });
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "--", "tests/b.test.mjs")), { files: 2, jobs: null });
+});
+
+test("runShape: --test-name-pattern beside files leaves the count at the file count", () => {
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "tests/b.test.mjs", "--test-name-pattern=foo")), { files: 2, jobs: null });
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "--test-name-pattern", "foo")), { files: 1, jobs: null });
+    assert.deepEqual(runOf(["node", "--test", "--test-name-pattern", "foo", "tests/a.test.mjs"]), { files: 1, jobs: null });
+    assert.deepEqual(runOf(["node", "--test", "tests/a.test.mjs", "--test-name-pattern=x"]), { files: null, jobs: null }, "an option after a file is an order the parser does not vouch for");
+});
+
+test("runShape: a genre expands through the GENRES table, no argument is all of tests/, and a bare number or unknown name is unknown", () => {
+    assert.deepEqual(runOf(testMjs("runner")), { files: 5, jobs: null });
+    assert.deepEqual(GENRES.runner.files, ["test-slot.test.mjs", "test-index.test.mjs", "test-cover.test.mjs", "test-times.test.mjs", "live-rows.test.mjs"], "the runner genre holds the runner's five tests, not files another genre owns");
+    assert.deepEqual(runOf(testMjs("live")), { files: 1, jobs: null });
+    assert.deepEqual(runOf(testMjs("core", "live", "core")), { files: new Set([...GENRES.core.files, ...GENRES.live.files]).size, jobs: null }, "genres union their files; a repeated genre adds none");
+    assert.deepEqual(runOf(testMjs()), { files: ALL.length, jobs: null });
+    assert.deepEqual(runOf(testMjs("2")), { files: null, jobs: null });
+    assert.deepEqual(runOf(testMjs("no-such-genre")), { files: null, jobs: null });
+    assert.deepEqual(runOf(testMjs("core", "--test-timeout=5")), { files: null, jobs: null }, "an option the runner does not have is not placed");
+});
+
+test("runShape: --jobs N and --jobs=N is a ceiling, alone or beside --files; a value that is not a positive whole number is unknown", () => {
+    for (const a of [["--jobs", "1"], ["--jobs=1"]]) assert.deepEqual(runOf(testMjs(...a, "core")), { files: GENRES.core.files.length, jobs: 1 }, a.join(" "));
+    assert.deepEqual(runOf(testMjs("--jobs=4", "--files", "tests/a.test.mjs")), { files: 1, jobs: 4 }, "a ceiling above the file count keeps both figures");
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "--jobs", "3")), { files: 1, jobs: 3 });
+    assert.deepEqual(runOf(testMjs("--jobs", "2")), { files: ALL.length, jobs: 2 });
+    for (const bad of ["0", "-1", "x", "1.5", ""]) assert.deepEqual(runOf(testMjs(`--jobs=${bad}`, "core")), { files: null, jobs: null }, `--jobs=${bad}`);
+});
+
+test("runShape: node --test counts its explicit test files, the coverage shape included, with --test-concurrency as its ceiling", () => {
+    assert.deepEqual(runOf(["node", "--test", "tests/a.test.mjs"]), { files: 1, jobs: null });
+    assert.deepEqual(runOf(["node", "--import", "tsx", "--test", "tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.js"]), { files: 3, jobs: null });
+    const coverage = ["node", "--import", "tsx", "--import", "./tests/no-cdn-fetch.mjs", "--test", "--enable-source-maps", "--experimental-test-coverage", "--test-reporter=lcov", "--test-reporter-destination=coverage/lcov.info", "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-concurrency=1", "tests/a.test.js", "tests/b.test.mjs"];
+    assert.deepEqual(runOf(coverage), { files: 2, jobs: 1 });
+    assert.deepEqual(runOf(["node", "--test", "--", "tests/a.test.mjs"]), { files: 1, jobs: null });
+    assert.deepEqual(runOf(["node", "--import", "tsx", "--test", "--test-timeout=20000", "--test-concurrency", "2", "tests/a.test.mjs"]), { files: 1, jobs: 2 });
+});
+
+test("runShape: npm test unwraps to the runner, npm test -- passes its arguments, and other npm forms are unknown", () => {
+    assert.deepEqual(runOf(["npm", "test"]), { files: ALL.length, jobs: null });
+    assert.deepEqual(runOf(["npm", "test", "--", "--files", "tests/a.test.mjs", "tests/b.test.mjs"]), { files: 2, jobs: null });
+    assert.deepEqual(runOf(["npm", "test", "--", "--jobs", "1", "--files", "tests/a.test.mjs"]), { files: 1, jobs: 1 });
+    assert.deepEqual(runOf(["npm", "run", "test", "--", "--files", "tests/a.test.mjs"]), { files: 1, jobs: null });
+    assert.deepEqual(runOf(["npm", "run", "test:core"]), { files: null, jobs: null });
+    assert.deepEqual(runOf(["npm", "test"], { cwd: tmpDir() }), { files: null, jobs: null }, "npm test outside this repo's root is not this runner");
+});
+
+test("runShape: an unknown shape answers unknown: no files, a glob, a directory, a script, another kind, a runner in another clone", () => {
+    assert.deepEqual(runOf(["node", "--test"]), { files: null, jobs: null });
+    assert.deepEqual(runOf(["node", "--test", "tests/*.test.mjs"]), { files: null, jobs: null }, "an unexpanded glob");
+    assert.deepEqual(runOf(["node", "--test", "tests"]), { files: null, jobs: null }, "a directory is expanded by node, not by this parser");
+    assert.deepEqual(runOf(["node", "build.mjs"]), { files: null, jobs: null });
+    assert.deepEqual(runOf([process.execPath, "-e", "0"]), { files: null, jobs: null });
+    assert.deepEqual(runOf(["npx", "playwright", "test"], { kind: "e2e" }), { files: null, jobs: null });
+    assert.deepEqual(runOf(["node", "--test", "tests/a.test.mjs"], { kind: "e2e" }), { files: null, jobs: null }, "another kind is never booked by files");
+    assert.deepEqual(runOf(testMjs("core"), { kind: "batch" }), { files: null, jobs: null });
+    assert.deepEqual(runOf([process.execPath, "/work/other-clone/scripts/test.mjs", "core"]), { files: null, jobs: null }, "a runner path outside this clone");
+    assert.deepEqual(runOf(testMjs("--files")), { files: null, jobs: null }, "--files with nothing after it");
+    assert.deepEqual(runOf(testMjs("--files", "not-a-test.txt")), { files: null, jobs: null });
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "--test-timeout=5")), { files: null, jobs: null }, "an option the runner itself does not know is not passed on");
+});
+
+test("runShape: an extglob argument is unknown, not one file", () => {
+    for (const p of ["@(t1|t2).test.mjs", "+(t1|t2).test.mjs", "!(t9).test.mjs"]) {
+        assert.deepEqual(runOf(["node", "--test", p]), { files: null, jobs: null }, `node --test ${p}`);
+        assert.deepEqual(runOf(testMjs("--files", p)), { files: null, jobs: null }, `--files ${p}`);
+    }
+});
+
+test("a broken genres file leaves status and cancel working, and a runner shape books the kind cap", () => {
+    // A copy of scripts/ in a temp repo whose test-genres.mjs lists live twice, so loading it throws.
+    // realpath: Node resolves the entry script's import.meta.url through /private/var, and the CLI guard compares it
+    // with argv[1], so an unresolved tmpdir path would make the copy print nothing.
+    const base = fs.realpathSync(tmpDir()), scripts = path.join(base, "scripts");
+    fs.mkdirSync(scripts, { recursive: true });
+    for (const name of fs.readdirSync(path.join(ROOT, "scripts"))) {
+        if (name === "test-slot.mjs" || name === "test-genres.mjs") continue;
+        fs.symlinkSync(path.join(ROOT, "scripts", name), path.join(scripts, name));
+    }
+    fs.copyFileSync(SLOT, path.join(scripts, "test-slot.mjs"));
+    fs.symlinkSync(path.join(ROOT, "tests"), path.join(base, "tests"));
+    const src = fs.readFileSync(path.join(ROOT, "scripts", "test-genres.mjs"), "utf8"), anchor = "    live: {";
+    assert.ok(src.includes(anchor), "the probe anchor exists in scripts/test-genres.mjs");
+    fs.writeFileSync(path.join(scripts, "test-genres.mjs"), src.replace(anchor, '    live: { about: "duplicate probe", files: [] },\n' + anchor));
+    const brokenSlot = path.join(scripts, "test-slot.mjs");
+    // status and cancel run in a child process: neither may load the broken table.
+    const dir = tmpDir(), started = startTime(process.pid);
+    const running = holder(process.pid, started, { ticket: "20261219T000000-r00001", sizing: { base: 0, slope: GB } });
+    const queued = { ticket: "20261219T000000-q00001", mode: "attached", kind: "unit", cmd: ["x"], cwd: "/", key: "k1", clone: "/c", by: { pid: process.pid, started }, state: "queued", sv: SCRIPT_VERSION, submittedAt: new Date().toISOString() };
+    writeQueue(dir, [running, queued]);
+    const env = slotEnv(dir);
+    const st = spawnSync(process.execPath, [brokenSlot, "status"], { cwd: base, env, encoding: "utf8" });
+    assert.equal(st.status, 0, st.stderr);
+    assert.ok(!/GENRES lists/.test(`${st.stdout}${st.stderr}`), "status never loaded the broken table");
+    assert.match(st.stdout, new RegExp(queued.ticket));
+    const c = spawnSync(process.execPath, [brokenSlot, "cancel", queued.ticket], { cwd: base, env, encoding: "utf8" });
+    assert.equal(c.status, 0, c.stderr);
+    assert.match(c.stdout, new RegExp(`cancelled ${queued.ticket}`));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs.find((j) => j.ticket === queued.ticket).state, "cancelled");
+    // submit in the broken copy: the genre run is unknown because the table throws, so it books the kind cap.
+    const dir2 = tmpDir();
+    const probe = `
+        const m = await import(${JSON.stringify(pathToFileURL(brokenSlot).href)});
+        const cmd = [process.execPath, "scripts/test.mjs", "core"];
+        const shape = m.runShape(cmd, { cwd: ${JSON.stringify(base)} });
+        const deps = { memory: () => ({ available: 40 * ${GB}, coming: 0, total: 48 * ${GB}, cores: 15 }), maxRuns: 1, resident: () => 0, joinBench: () => {} };
+        const out = m.submit({ cmd, mode: "attached", cwd: ${JSON.stringify(base)}, dir: ${JSON.stringify(dir2)}, deps, tree: { clone: ${JSON.stringify(base)}, head: "h", dirty: null } });
+        console.log(JSON.stringify({ shape, ticket: out.ticket ?? null, refused: out.refused ?? null }));
+    `;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", probe], { cwd: base, env, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout.trim().split("\n").pop());
+    assert.deepEqual(out.shape, { files: null, jobs: null }, "a genre run is unknown while the table cannot load");
+    const job = JSON.parse(fs.readFileSync(path.join(dir2, "queue.json"), "utf8")).jobs.find((j) => j.ticket === out.ticket);
+    assert.equal("files" in job, false);
+    assert.equal("workerCap" in job, false);
+    assert.equal(job.jobs, 8, "booked at the kind cap, not a file count");
+});
+
+test("test.mjs and test-slot.mjs read one GENRES table: every genre the runner lists matches the table and test-slot's count, enumerated", async () => {
+    // A temp copy with a snapshot tests/ of symlinks: genre-claims.test.mjs writes probe rows into the real tests/
+    // while another test file runs beside it, so both readings come from a directory no one is writing to.
+    // The probe names are excluded from the snapshot; they are never part of the tree the table describes.
+    const base = fs.realpathSync(tmpDir()), scripts = path.join(base, "scripts"), tests = path.join(base, "tests");
+    fs.mkdirSync(scripts, { recursive: true });
+    fs.mkdirSync(tests, { recursive: true });
+    for (const name of fs.readdirSync(path.join(ROOT, "scripts"))) {
+        if (name === "test-slot.mjs" || name === "test-genres.mjs" || name === "test.mjs") continue;
+        fs.symlinkSync(path.join(ROOT, "scripts", name), path.join(scripts, name));
+    }
+    for (const name of ["test-slot.mjs", "test-genres.mjs", "test.mjs"]) fs.copyFileSync(path.join(ROOT, "scripts", name), path.join(scripts, name));
+    fs.copyFileSync(path.join(ROOT, ".nvmrc"), path.join(base, ".nvmrc"));
+    for (const name of fs.readdirSync(path.join(ROOT, "tests"))) {
+        if (/zz-(?:genre|python)-probe\.test\.mjs$/.test(name)) continue;
+        fs.symlinkSync(path.join(ROOT, "tests", name), path.join(tests, name));
+    }
+    const out = spawnSync(process.execPath, [path.join(scripts, "test.mjs"), "--list"], { cwd: base, encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    const listed = new Map();
+    let name = null;
+    for (const line of out.stdout.split("\n")) {
+        const header = line.match(/^(\S+) — .* \((\d+) files\)$/);
+        if (header) { name = header[1]; listed.set(name, new Set()); continue; }
+        if (name && line.startsWith("  ")) for (const f of line.trim().split(/\s+/)) if (f) listed.get(name).add(f);
+    }
+    // Imported from the temp copy, and runShape called on it, so the table and the count both come from that copy.
+    const slot = await import(pathToFileURL(path.join(scripts, "test-slot.mjs")).href);
+    const table = createRequire(path.join(scripts, "test-slot.mjs"))("./test-genres.mjs");
+    assert.deepEqual([...listed.keys()].sort(), Object.keys(table.GENRES).sort(), "the runner lists exactly the table's genres");
+    for (const [g, files] of listed) {
+        assert.deepEqual([...files].sort(), [...new Set(table.GENRES[g].files)].sort(), `${g}: the runner's --list expansion equals the table's`);
+        assert.deepEqual(slot.runShape([process.execPath, path.join(scripts, "test.mjs"), g], { cwd: base }), { files: files.size, jobs: null }, `${g}: test-slot counts that same expansion`);
+    }
+    assert.equal(slot.runShape([process.execPath, path.join(scripts, "test.mjs")], { cwd: base }).files, table.ALL.length, "no argument is ALL");
+    // The real tree's table is the copy's, apart from the excluded probes.
+    assert.deepEqual(Object.keys(table.GENRES).sort(), Object.keys(GENRES).sort());
+});
+
 test("the worker cap follows the reading's cores, not the machine the queue runs on", () => {
     // Review of #1953: the grant took its cap from os.cpus(), so a 15-core reading got 2 workers on a 4-vCPU runner.
     for (const cores of [1, 2, 3, 4, 8, 10, 15, 32]) {
@@ -325,6 +502,150 @@ test("a run the alone rule started below its kind's floor says so on the grant l
     const e2e = look(e.ticket, { dir: e2eDir, deps }).job;
     assert.equal(e2e.jobs, 1);
     assert.doesNotMatch(grantLine(e2e), /started alone/);
+});
+
+// --- booking: a grant no wider than the files and worker ceiling the command names ---
+
+const bookDeps = (available = 20 * GB) => ({ ...laptop(available), resident: () => 0, joinBench: () => {} });
+
+test("booking: a one-file unit job is granted 1 worker alone and beside another run (floor 1); a two-file job beside it still needs 2", () => {
+    const alone = { ...laptop(20 * GB), resident: () => 0 }, dir0 = tmpDir();
+    const t1 = submit({ cmd: testMjs("--files", "tests/a.test.mjs"), mode: "attached", dir: dir0, deps: alone, tree: tree() });
+    const j1 = look(t1.ticket, { dir: dir0, deps: alone }).job;
+    assert.deepEqual([j1.files, j1.workerCap, j1.jobs], [1, 1, 1], "alone, a one-file job is booked for its one file, not the kind's 8");
+    assert.match(grantLine(j1), /^test-slot: 1 worker \(~1\.0 GB for the run: 1\.0 GB a worker/);
+    assert.equal(ledger().find((e) => e.ticket === t1.ticket)?.planned, priceAt(priceOfSizing(j1.sizing), 1), "the ledger's planned figure is the granted 1 worker's");
+    assert.equal(ledger().find((e) => e.ticket === t1.ticket)?.planned, GB);
+    finish(t1.ticket, 0, { dir: dir0, deps: alone });
+
+    // 11 GB free, 6 reserved: 5 GB of room. The holder takes 4, leaving 1 GB: enough for a one-file job's floor of 1,
+    // not for a two-file job's floor of 2.
+    const dir = tmpDir(), deps = bookDeps(11 * GB);
+    const holderJob = submit({ kind: "batch", workers: 4, cmd: ["four"], mode: "attached", dir, deps, tree: tree() });
+    assert.equal(look(holderJob.ticket, { dir, deps }).job.jobs, 4, "the holder runs on 4 workers");
+    const one = submit({ cmd: testMjs("--files", "tests/a.test.mjs"), mode: "attached", dir, deps, tree: tree() });
+    const oneJob = look(one.ticket, { dir, deps }).job;
+    assert.deepEqual([oneJob.state, oneJob.jobs], ["running", 1], "1 GB of room starts a one-file job beside another run");
+    assert.doesNotMatch(grantLine(oneJob), /started alone/);
+    const two = submit({ cmd: testMjs("--files", "tests/a.test.mjs", "tests/b.test.mjs"), mode: "attached", dir, deps, tree: tree() });
+    const twoJob = look(two.ticket, { dir, deps }).job;
+    assert.deepEqual([twoJob.state, twoJob.jobs, twoJob.workerCap], ["queued", undefined, 2], "a two-file job waits for its 2-worker floor");
+});
+
+test("booking: a one-worker unit booking is never below what a node:test tree measures (the shape floor)", () => {
+    // The shape's flat history at 7-8 workers: slope clamps to SLOPE_MIN (0.1 GB) and base is 0, which priced a
+    // one-worker booking at 102 MB against a 408 MB tree.
+    const dir = tmpDir(), shape = "node scripts/test.mjs --files tests/test-slot.test.mjs";
+    const line = (jobs) => JSON.stringify({ at: "2026-12-19T10:00:00Z", kind: "unit", jobs, peakRss: 428048384, durationMs: 25_000, exit: 0, shape, class: "suite:tests/test-slot.test.mjs", ticket: "t", runs: 1 });
+    fs.writeFileSync(path.join(dir, "footprints.jsonl"), Array.from({ length: 10 }, (_, i) => line(i % 2 ? 7 : 8)).join("\n") + "\n");
+    const deps = { memory: () => ({ available: 20 * GB, coming: 0, total: 24 * GB, cores: 15 }), maxRuns: MAX_RUNS, resident: () => 0, startTime: () => startTime(process.pid) };
+    const t = submit({ cmd: testMjs("--files", "tests/test-slot.test.mjs"), mode: "attached", dir, deps, tree: { clone: ROOT, head: "h", dirty: null } }).ticket;
+    const job = look(t, { dir, deps }).job;
+    assert.deepEqual([job.sizing.from, job.sizing.slope, job.jobs], ["shape", SLOPE_MIN, 1], "the flat sample's slope is clamped to SLOPE_MIN and the job books 1 worker");
+    assert.equal(job.sizing.base, UNIT_ONE_WORKER_MIN - SLOPE_MIN, "base is raised so base + slope reaches the tree floor");
+    assert.equal(priceAt(priceOfSizing(job.sizing), job.jobs), UNIT_ONE_WORKER_MIN, "the one-worker booking is the floor, not 0.1 GB");
+    assert.ok(priceAt(priceOfSizing(job.sizing), job.jobs) >= 0.5 * GB, "never below 0.5 GB, the measured node:test tree floor");
+    assert.match(grantLine(job), /~512 MB for the run: 410 MB \+ 102 MB a worker/);
+    assert.equal(ledger().find((e) => e.ticket === t)?.planned, UNIT_ONE_WORKER_MIN, "the ledger's planned figure is the floored booking");
+    finish(t, 0, { dir, deps });
+});
+
+test("booking: a three-file job is granted 3 workers, not the kind's 8; its grant line and the ledger's planned figure use the 3", () => {
+    const dir = tmpDir(), deps = { ...laptop(20 * GB), resident: () => 0 };
+    const t = submit({ cmd: testMjs("--files", "tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.mjs"), mode: "attached", dir, deps, tree: tree() });
+    const job = look(t.ticket, { dir, deps }).job;
+    assert.deepEqual([job.files, job.workerCap, job.jobs], [3, 3, 3]);
+    assert.match(grantLine(job), /^test-slot: 3 workers \(~3\.0 GB for the run: 1\.0 GB a worker/);
+    assert.equal(ledger().find((e) => e.ticket === t.ticket)?.planned, priceAt(priceOfSizing(job.sizing), 3));
+    assert.equal(ledger().find((e) => e.ticket === t.ticket)?.planned, 3 * GB);
+    finish(t.ticket, 0, { dir, deps });
+});
+
+test("booking: genre runs, no argument, node --test and npm test -- --files are each booked for their file count (or kind cap)", () => {
+    const coverage = ["node", "--import", "tsx", "--import", "./tests/no-cdn-fetch.mjs", "--test", "--enable-source-maps", "--experimental-test-coverage", "--test-reporter=lcov", "--test-reporter-destination=coverage/lcov.info", "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-concurrency=1", "tests/a.test.js", "tests/b.test.mjs"];
+    const cases = [
+        [testMjs("runner"), [5, 5, 5]],
+        [testMjs("live"), [1, 1, 1]],
+        [testMjs(), [ALL.length, 8, 8]],
+        [["node", "--import", "tsx", "--test", "tests/a.test.mjs"], [1, 1, 1]],
+        [["node", "--import", "tsx", "--test", "tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.mjs"], [3, 3, 3]],
+        [coverage, [2, 1, 1]],
+        [["npm", "test", "--", "--files", "tests/a.test.mjs", "tests/b.test.mjs"], [2, 2, 2]],
+        [["npm", "test"], [ALL.length, 8, 8]],
+    ];
+    for (const [cmd, want] of cases) {
+        const dir = tmpDir(), deps = bookDeps();
+        const job = look(submit({ cmd, mode: "attached", dir, deps, tree: tree() }).ticket, { dir, deps }).job;
+        assert.deepEqual([job.files, job.workerCap, job.jobs], want, cmd.join(" "));
+    }
+    // A detached job is booked the same at submit: the record itself carries the files and effective cap.
+    const dir = tmpDir();
+    submit({ cmd: testMjs("--files", "tests/a.test.mjs"), mode: "detached", dir, deps: bookDeps(), tree: tree(), env: {} });
+    const rec = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs[0];
+    assert.deepEqual([rec.mode, rec.files, rec.workerCap], ["detached", 1, 1]);
+});
+
+test("booking: --jobs and --test-concurrency are ceilings below the file count, above it and above the kind's cap", () => {
+    const cases = [
+        [testMjs("--jobs", "1", "--files", "tests/a.test.mjs", "tests/b.test.mjs"), [2, 1, 1]],
+        [testMjs("--jobs=2", "--files", "tests/a.test.mjs"), [1, 1, 1]],
+        [testMjs("--jobs=4", "--files", "tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.mjs"), [3, 3, 3]],
+        [testMjs("--jobs=1", "core"), [GENRES.core.files.length, 1, 1]],
+        [testMjs("--jobs=12", "core"), [GENRES.core.files.length, 8, 8]],
+        [["node", "--test", "--test-concurrency=2", "tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.mjs"], [3, 2, 2]],
+        [["node", "--test", "--test-concurrency", "6", "tests/a.test.mjs", "tests/b.test.mjs"], [2, 2, 2]],
+    ];
+    for (const [cmd, want] of cases) {
+        const dir = tmpDir(), deps = bookDeps();
+        const job = look(submit({ cmd, mode: "attached", dir, deps, tree: tree() }).ticket, { dir, deps }).job;
+        assert.deepEqual([job.files, job.workerCap, job.jobs], want, cmd.join(" "));
+    }
+    // The kind's cap from the READING still holds below the command's own ceiling: --jobs=5 on 4 cores (cap 2).
+    const dir = tmpDir(), four = { memory: () => ({ available: 40 * GB, coming: 0, total: 48 * GB, cores: 4 }), maxRuns: MAX_RUNS, resident: () => 0, joinBench: () => {}, startTime: () => startTime(process.pid) };
+    const job = look(submit({ cmd: testMjs("--jobs=5", "core"), mode: "attached", dir, deps: four, tree: tree() }).ticket, { dir, deps: four }).job;
+    assert.deepEqual([job.workerCap, job.jobs], [2, 2], "booked 2 by the 4-core reading, below its --jobs=5 ceiling");
+});
+
+test("booking: an unknown shape records neither files nor workerCap and keeps today's cap and floor; admit takes a floor", () => {
+    const cases = [
+        [["node", "--test"], "unit", 8],
+        [["node", "build.mjs"], "unit", 8],
+        [["scripts/test.mjs"], "unit", 8],
+        [["node", "--test", "tests/*.test.mjs"], "unit", 8],
+        [["x"], "batch", 1],
+        [["npx", "playwright", "test"], "e2e", 7],
+    ];
+    for (const [cmd, kind, want] of cases) {
+        const dir = tmpDir(), deps = bookDeps();
+        const t = submit({ cmd, kind, ...(kind === "batch" ? { workers: 1 } : {}), mode: "attached", dir, deps, tree: tree() });
+        const job = look(t.ticket, { dir, deps }).job;
+        assert.equal("files" in job, false, `${kind} ${cmd.join(" ")} has no files`);
+        assert.equal("workerCap" in job, false, `${kind} ${cmd.join(" ")} has no workerCap`);
+        assert.equal(job.jobs, want, `${kind} ${cmd.join(" ")} keeps the kind's cap`);
+    }
+    const args = { kind: "unit", running: 1, workers: 4, room: GB, price: { base: 0, slope: GB }, cap: 1, maxWorkers: 13 };
+    assert.equal(admit({ ...args, floor: 1 }).jobs, 1, "floor 1 starts beside another run on 1 GB");
+    assert.equal(admit(args).jobs, 0, "with no floor the kind's minimum of 2 still applies");
+});
+
+test("upgrade: a version-1 record with no files or workerCap, running or queued, is read by version 2 as it was booked", () => {
+    const deps = bookDeps(13 * GB); // 13 GB free, 6 reserved: 7 GB above the reserve
+    const dir = tmpDir(), started = startTime(process.pid);
+    const by = { pid: process.pid, started, startedKey: startKey(started), startedUtcKey: startKey(started) };
+    const cmd = testMjs("--files", "tests/a.test.mjs");
+    // A running record written by version 1: perWorker only, no files or workerCap, jobs 4.
+    const running = { ...holder(process.pid, started, { ticket: "20261219T000000-v10000", jobs: 4, sizing: { available: 20 * GB, coming: 0, total: 24 * GB, perWorker: GB, runs: 1, workers: 4 } }), sv: 1 };
+    delete running.workerCap; delete running.files;
+    // A queued record written by version 1 whose command version 2 would parse as a ONE-file run.
+    const queued = { ticket: "20261219T000000-v10001", mode: "attached", kind: "unit", cmd, shape: shapeOf(cmd, "/c"), class: "files", cwd: ROOT, key: "k1", clone: "/c", head: "h", dirty: null, by, state: "queued", sv: 1, submittedAt: "2026-12-19T00:00:00.000Z" };
+    assert.equal("workerCap" in queued, false, "the v1 record carries no file count or effective cap");
+    writeQueue(dir, [running, queued]);
+    const q = look(queued.ticket, { dir, deps });
+    assert.equal(q.job.jobs, 3, "7 GB above the reserve, less the running v1 record's 4 GB plan: 3 workers by the kind's cap and floor, not the 1 file its command names (version 2 does not re-read old records)");
+    assert.equal("workerCap" in q.job, false, "reading the v1 record writes no workerCap into it");
+    assert.equal(q.job.sizing.from ?? null, null, "its price came from the kind's default, not a shape");
+    const kept = q.state.jobs.find((j) => j.ticket === running.ticket);
+    assert.deepEqual([kept.state, kept.jobs, "workerCap" in kept], ["running", 4, false], "the running v1 record is untouched and still counted");
 });
 
 // --- admission: a few runs at once under the budget ---
@@ -478,6 +799,29 @@ test("a footprint records how many runs shared the machine with it", () => {
     backdate(c);
     finish(c, 0, { dir, deps, peak: GB });
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "footprints.jsonl"), "utf8").trim().split("\n")[1]).runs, 1);
+});
+
+test("a footprint logs how late in the run the peak arrived (peakAtMs); a line without it still prices", () => {
+    const dir = tmpDir(), deps = laptop(20 * GB, { cap: 2 });
+    const backdate = (t) => { const s = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")); s.jobs.find((j) => j.ticket === t).grantedAt = new Date(Date.now() - 60_000).toISOString(); fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify(s)); };
+    const a = submit({ cmd: ["a"], mode: "attached", dir, deps, tree: tree() }).ticket;
+    backdate(a);
+    finish(a, 0, { dir, deps, peak: 2 * GB, peakAtMs: 12_000 });
+    assert.equal(look(a, { dir, deps }).job.peakAtMs, 12_000, "the record keeps the offset");
+    const lineA = JSON.parse(fs.readFileSync(path.join(dir, "footprints.jsonl"), "utf8").trim());
+    assert.equal(lineA.peakAtMs, 12_000, "the footprint carries the offset in ms from grantedAt");
+    const b = submit({ cmd: ["b"], mode: "attached", dir, deps, tree: tree() }).ticket;
+    backdate(b);
+    finish(b, 0, { dir, deps, peak: 2 * GB });
+    const lineB = JSON.parse(fs.readFileSync(path.join(dir, "footprints.jsonl"), "utf8").trim().split("\n")[1]);
+    assert.equal("peakAtMs" in lineB, false, "no offset passed: no field written");
+    assert.equal("peakAtMs" in look(b, { dir, deps }).job, false);
+    // An old footprint line with no peakAtMs is still a footprint for pricing.
+    const old = tmpDir();
+    fs.writeFileSync(path.join(old, "footprints.jsonl"), [...Array(3)].map((_, i) => JSON.stringify({ at: "2026-12-01T00:00:00Z", kind: "unit", jobs: 2, peakRss: 2 * GB, perWorker: GB, shape: "node scripts/test.mjs", runs: 1, durationMs: 60_000, exit: 0, ticket: "old" + i })).join("\n") + "\n");
+    const p = priceIn("unit", "node scripts/test.mjs", old, null);
+    assert.deepEqual([p.measured, p.from, p.slope], [3, "shape", SLOPE_DEFAULT], "old lines without peakAtMs price the shape as before");
+    assert.equal(p.base, 2 * GB - SLOPE_DEFAULT * 2, "base is the p90 of peak less slope times workers");
 });
 
 // --- batch jobs: not tests, after tests ---
@@ -733,7 +1077,7 @@ test("a run stopped at its cap ends `timedout` with no footprint, and the next s
 });
 
 test("the upgrade: a running record from before the cap (no capMs) gets its kind's default on the next read and is stopped past it", () => {
-    const dir = tmpDir(), probe = { alive: () => true, startTime: () => "then" };
+    const dir = tmpDir(), probe = { alive: () => true, startTime: () => "then", groupAlive: () => true };
     // What the code before the cap wrote: a detached job granted 20 hours ago with no capMs, beside a fresh one.
     const rec = (ticket, pid, ago, extra = {}) => ({ ticket, mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: ticket, clone: "/c", by: { pid: 1, started: "then" }, state: "running", pid, started: "then", grantedAt: new Date(Date.now() - ago).toISOString(), jobs: 2, ...extra });
     writeQueue(dir, [rec("old", 424242, 20 * 60 * MIN, { jobs: 3, sizing: { perWorker: 1.8 * GB } }), rec("fresh", 424243, 0)]);
@@ -741,7 +1085,7 @@ test("the upgrade: a running record from before the cap (no capMs) gets its kind
     const { state } = look("old", { dir, deps: { ...laptop(20 * GB), probe, kill } });
     assert.deepEqual(sent, [["old", "SIGTERM"]], "only the one past the default");
     assert.deepEqual(state.jobs.map((j) => [j.ticket, j.state, j.capMs, !!j.termAt]), [["old", "running", 50 * MIN, true], ["fresh", "running", 50 * MIN, false]]);
-    const gone = look("old", { dir, deps: { ...laptop(20 * GB), probe: { alive: (pid) => pid !== 424242, startTime: () => "then" }, kill } });
+    const gone = look("old", { dir, deps: { ...laptop(20 * GB), probe: { alive: (pid) => pid !== 424242, startTime: () => "then", groupAlive: (g) => g === 424243 }, kill } });
     assert.deepEqual([gone.job.state, gone.job.exit], ["timedout", null], "once it is gone it is `timedout`, not `lost`");
 });
 
@@ -786,8 +1130,9 @@ test("a job that ignores SIGTERM: what is left of its process group gets SIGKILL
 
 test("an attached run past its cap: its stderr says it was stopped at the cap, the record ends timedout, and it exits 143", { timeout: 15_000 }, async () => {
     const dir = tmpDir(), started = path.join(dir, "started");
-    // acquire's own process is the job (what test.mjs is): this test's polling is what reaches the cap and signals it.
-    const holder = `import fs from "node:fs"; import { acquire } from ${JSON.stringify(SLOT)}; await acquire({ cmd: ["holder"], maxTimeMs: 1200 }); fs.writeFileSync(${JSON.stringify(started)}, ""); setInterval(() => {}, 1000);`;
+    // The supervisor runs the command in the ticket's group; this test's polling reaches the cap and stops that group.
+    const command = `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(started)}, ""); setInterval(() => {}, 1000);`;
+    const holder = `import { acquire } from ${JSON.stringify(SLOT)}; const r = await acquire({ cmd: [process.execPath, "--input-type=module", "-e", ${JSON.stringify(command)}], maxTimeMs: 1200 }); process.exit(r.code);`;
     const env = { ...process.env, TEST_SLOT_DIR: dir };
     for (const k of ["TEST_SLOT_TICKET", "TEST_SLOT", "CI", "GITHUB_ACTIONS"]) delete env[k]; // each would skip the queue
     const child = spawn(process.execPath, ["--input-type=module", "-e", holder], { cwd: ROOT, env, stdio: ["ignore", "ignore", "pipe"] });
@@ -801,6 +1146,7 @@ test("an attached run past its cap: its stderr says it was stopped at the cap, t
     await until(() => (look(null, { dir }), code !== null), 8000, "the run to be stopped at its cap");
     assert.equal(code, 143, stderr);
     assert.match(stderr, /test-slot: stopped: this run passed its cap of 0 min; TEST_SLOT_MAX_TIME=<minutes> gives it longer/);
+    assert.doesNotMatch(stderr, /test-slot: cancelled:/, "a cap stop is not reported as a cancel");
     assert.equal(look(ticket, { dir }).job.state, "timedout");
 });
 
@@ -855,18 +1201,30 @@ test("jobEnv: a detached job gets the named variables and none named like a secr
 // --- reclaiming a dead holder ---
 
 test("a holder whose process has died is reclaimed and the next run is granted at once", { timeout: 10_000 }, async (t) => {
-    const dir = tmpDir(), dead = deadPid(), said = [];
+    const dir = tmpDir(), dead = deadPid(), said = [], gate = path.join(dir, "go");
     assert.equal(procLive(dead, null), false);
     writeQueue(dir, [holder(dead, "Sat Nov  7 00:00:00 2026")]);
-    const r = await acquire({ cmd: ["me"], env: { TEST_SLOT_DIR: dir }, log: (s) => said.push(s), signal: t.signal });
-    assert.equal(typeof r.ticket, "string");
-    assert.ok(said.some((s) => s.includes(`reclaimed the slot from pid ${dead}`)), said.join("\n"));
-    const q = look(r.ticket, { dir });
-    assert.equal(q.job.state, "running");
-    assert.equal(q.job.pid, process.pid);
-    assert.equal(q.state.jobs.find((j) => j.ticket === "held").state, "lost");
-    finish(r.ticket, 0, { dir });
-    delete process.env.TEST_SLOT_TICKET; delete process.env.TEST_SLOT_JOBS;
+    const env = { ...process.env, TEST_SLOT_DIR: dir };
+    for (const k of ["TEST_SLOT_TICKET", "TEST_SLOT", "CI", "GITHUB_ACTIONS"]) delete env[k];
+    const command = `setInterval(() => { if (require("fs").existsSync(${JSON.stringify(gate)})) process.exit(0); }, 25)`;
+    const running = acquire({ cmd: [process.execPath, "-e", command], env, log: (s) => said.push(s), signal: t.signal });
+    let ticket = null;
+    try {
+        await until(() => { const q = look(null, { dir }); ticket = q.running[0]?.ticket ?? null; return ticket; }, 5000, "the supervised run to be granted");
+        assert.ok(said.some((s) => s.includes(`reclaimed the slot from pid ${dead}`)), said.join("\n"));
+        const q = look(ticket, { dir });
+        assert.equal(q.job.state, "running");
+        assert.equal(q.job.pid, q.job.pgid, "the supervisor leads the recorded group");
+        assert.notEqual(q.job.pid, process.pid);
+        assert.equal(q.state.jobs.find((j) => j.ticket === "held").state, "lost");
+        fs.writeFileSync(gate, "");
+        const r = await running;
+        assert.deepEqual([r.ticket, r.supervised, r.code], [ticket, true, 0]);
+        assert.equal(look(ticket, { dir }).job.state, "done");
+    } finally {
+        try { fs.writeFileSync(gate, ""); } catch { /* dir gone */ }
+        await running.catch(() => {});
+    }
 });
 
 test("a holder's pid reused by another process is reclaimed: the start time does not match", () => {
@@ -915,6 +1273,25 @@ test("startTime answers one form whatever the session's locale is", () => {
         assert.equal(gb, us, `one process read under two locales: ${JSON.stringify([gb, us])}`);
     } finally {
         for (const [k, v] of Object.entries(before)) { if (v == null) delete process.env[k]; else process.env[k] = v; }
+    }
+});
+
+// THE CLOCK `lstart` PRINTS IS THE SESSION'S TZ AS WELL AS ITS LOCALE. `ps -o lstart=` prints LOCAL time; startTime
+// pins LANG/LC_ALL/LC_TIME but not TZ, so one process reads `21:18:14` under TZ=UTC and `06:18:14` the NEXT DAY under
+// TZ=Asia/Tokyo. Sessions carry both, and a record written under one zone is a REUSED pid to a read under the other:
+// the same loss as the locale made on 2026-11-22 (queued tickets `abandoned`, running jobs `lost`, a slot freed under
+// a live suite), from the same kind of inherited session state.
+test("startTime answers one instant whatever the session's time zone is", () => {
+    const before = process.env.TZ;
+    try {
+        process.env.TZ = "UTC";
+        const utc = startTime(process.pid);
+        process.env.TZ = "Asia/Tokyo";
+        const tokyo = startTime(process.pid);
+        assert.ok(utc && tokyo, "both reads answer");
+        assert.equal(utc, tokyo, `one process read under two zones: ${JSON.stringify([utc, tokyo])}`);
+    } finally {
+        if (before == null) delete process.env.TZ; else process.env.TZ = before;
     }
 });
 
@@ -972,16 +1349,87 @@ test("procLive with a startedKey compares the parsed forms: another locale's tex
     assert.equal(procLive(1, "Sat Nov 29 14:07:28 2026", probe(null), key), true, "an unreadable start time is unknown, not dead");
 });
 
-test("a submit records its own start time parsed, and the grant copies the key onto the running job", () => {
-    const started = "Sat Nov 29 14:07:28 2026", dir = tmpDir();
-    // The probe answers the same instant: submit's own reap consults it before the grant, so a fake pid time alone would
-    // abandon the ticket on the way in.
-    const deps = { memory, startTime: () => started, probe: { alive: () => true, startTime: () => started } };
+// #2207 ADDED `startedKey` WHILE `startTime` STILL PINNED ONLY THE LOCALE, so every key those copies wrote is the
+// writer's LOCAL read, and under any other zone the pinned read alone makes a live job a REUSED pid. This copy keeps
+// writing that key, so a copy from before it still reads what it always read, and writes `startedUtcKey` beside it:
+// the same instant under the pin. A record with that key is compared under the pin ONLY — the inherited-zone read
+// could match a pid reused at the recorded clock reading in another zone, which is exactly what the pin exists to
+// refuse.
+test("procLive reads a local key under the inherited zone, and a pinned key never from a second read", () => {
+    // One instant, two zones: the pinned read and the zone the session inherited (here Tokyo).
+    const utc = "Tue Dec  1 20:25:13 2026", local = "Wed Dec  2 05:25:13 2026";
+    const probe = (u = utc, l = local) => ({ alive: () => true, startTime: () => u, startTimeLocal: () => l });
+    assert.equal(procLive(1, local, probe(), startKey(local)), true, "a #2207 record's key is its local text: the inherited read matches");
+    assert.equal(procLive(1, local, probe(), startKey(local), startKey(local)), false, "a record with the pin's key is compared under the pin: a matching local read must not rescue it");
+    assert.equal(procLive(1, utc, probe(), startKey(local), startKey(utc)), true, "the pin's key that matches the pinned read is the process");
+    assert.equal(procLive(1, "then", probe("Mon Jan  1 00:00:00 2001", "Mon Jan  1 09:00:00 2001"), startKey("Sat Nov 29 14:07:28 2026")), false, "neither read matches: a reused pid");
+    assert.equal(procLive(1, local, { alive: () => true, startTime: () => utc }, startKey(local)), false, "no inherited read to take: the pinned mismatch stands");
+});
+
+test("a submit records the local read as `started` and both reads parsed, and the grant copies all three", () => {
+    const utc = "Tue Dec  1 20:25:13 2026", local = "Wed Dec  2 05:25:13 2026", dir = tmpDir();
+    // The probe answers the pinned instant: submit's own reap consults it before the grant, so a fake pid time alone
+    // would abandon the ticket on the way in.
+    const deps = { memory, startTime: () => utc, startTimeLocal: () => local, probe: { alive: () => true, startTime: () => utc } };
     const { ticket } = submit({ cmd: ["x"], mode: "attached", dir, deps, tree: tree() });
     const q = look(ticket, { dir, deps });
     assert.equal(q.job.state, "running");
-    assert.deepEqual([q.job.by.started, q.job.by.startedKey], [started, startKey(started)]);
-    assert.deepEqual([q.job.started, q.job.startedKey], [started, startKey(started)], "the running record carries the key, so no reader compares its text");
+    assert.deepEqual([q.job.by.started, q.job.by.startedKey, q.job.by.startedUtcKey], [local, startKey(local), startKey(utc)], "`started` and the local key are what a copy without the pin reads; the pinned key rides beside them");
+    assert.deepEqual([q.job.started, q.job.startedKey, q.job.startedUtcKey], [local, startKey(local), startKey(utc)], "the grant copies all three onto the running job");
+});
+
+// THE UPGRADE IS TWO-WAY. A queue is shared by clones on both copies at once, so a record this copy writes must still
+// read live to one that has not pulled: that copy compares its own INHERITED-zone read with `startedKey` and never looks
+// at `startedUtcKey`. This row is main's `procLive` verbatim over a record this copy wrote.
+test("a record this copy writes still reads live to a copy from before it", () => {
+    const utc = "Tue Dec  1 20:25:13 2026", local = "Wed Dec  2 05:25:13 2026", dir = tmpDir();
+    const deps = { memory, startTime: () => utc, startTimeLocal: () => local, probe: { alive: () => true, startTime: () => utc } };
+    const { ticket } = submit({ cmd: ["x"], mode: "attached", dir, deps, tree: tree() });
+    const j = look(ticket, { dir, deps }).job;
+    const mainLive = (seen) => (j.startedKey != null && startKey(seen) != null ? startKey(seen) === j.startedKey : sameStart(seen, j.started));
+    assert.equal(mainLive(local), true, "the inherited zone's read agrees with the key main compares");
+    assert.equal(mainLive(utc), false, "and the pin's key does not stand in for it: those copies read local");
+    // The copy from before #2207 has no key at all: the 11-22 one compares `started` through sameStart, the 11-18 one
+    // compares it as text against its own unpinned `ps` read. Both need the record's `started` in the writer's zone.
+    const before2207 = (seen) => j.started == null || sameStart(seen, j.started);
+    assert.equal(before2207(local), true, "a pre-#2207 copy's unpinned read is the record's `started`");
+    assert.equal(before2207(utc), false, "the pin's text is hours off from it, and would reap a live ticket");
+    assert.equal(j.started, local, "the 11-18 copy compares the text exactly: an unpinned read of this pid is the same string");
+});
+
+// THE OTHER DIRECTION OF THE SAME REPAIR, OVER RECORDS THE REPAIRED WRITER ITSELF WROTE. It records `started` and its
+// key in the zone it inherited, and `startedUtcKey` under the pin; a current copy reading in ANOTHER zone compares the
+// pinned key, so neither the writer's offset nor the reader's can free a live slot. Real submits under a real zone
+// change, so a writer that fills `startedUtcKey` from the local read fails here (the fixture version of this row could
+// not: it hand-wrote the field).
+test("a record the repaired writer wrote under one zone stays live when a copy in another zone reads it", () => {
+    const before = process.env.TZ, dir = tmpDir();
+    try {
+        process.env.TZ = "Asia/Tokyo";
+        // An attached submit: its granted record holds the one slot, so the second waits with its own `by` record.
+        const first = submit({ cmd: ["x"], mode: "attached", dir, deps: { memory } }).ticket;
+        const second = submit({ cmd: ["x"], mode: "attached", dir, deps: { memory } }).ticket;
+        const tokyo = look(first, { dir, deps: { memory } }).job;
+        assert.equal(tokyo.state, "running", "the first submit is granted");
+        assert.equal(tokyo.started, startTimeLocal(process.pid), "it was written in the writer's zone");
+        process.env.TZ = "America/New_York";
+        assert.notEqual(startTimeLocal(process.pid), tokyo.started, "the reader is in another zone: its own read differs");
+        assert.equal(look(first, { dir, deps: { memory } }).job.state, "running", "the pinned key names the live process from the reader's zone");
+        assert.equal(look(second, { dir, deps: { memory } }).job.state, "queued", "and a waiting ticket keeps its place");
+    } finally {
+        if (before == null) delete process.env.TZ; else process.env.TZ = before;
+    }
+});
+
+test("a reap names itself in the record it ends: the reaper's pid and script copy", () => {
+    const dir = tmpDir(), dead = deadPid();
+    const waiting = { ticket: "wait", mode: "attached", kind: "unit", cmd: ["x"], cwd: "/", key: "k-wait", clone: "/c", by: { pid: dead, started: "Sat 29 Nov 14:07:28 2026" }, state: "queued", jobs: 2 };
+    writeQueue(dir, [holder(dead, "Sat 29 Nov 14:07:28 2026"), waiting]);
+    for (const j of [look("held", { dir }).job, look("wait", { dir }).job]) {
+        assert.equal(j.reapedBy.pid, process.pid, "the record names the process whose reap ended it");
+        assert.equal(j.reapedBy.script, SLOT, "and the copy it ran, so a stale clone's verdict can be traced to it");
+        assert.ok(!Number.isNaN(Date.parse(j.reapedBy.at)), `with when: ${JSON.stringify(j.reapedBy)}`);
+    }
 });
 
 test("the queue names a stale writer once per folder, and reaps the folder as ever", () => {
@@ -995,12 +1443,283 @@ test("the queue names a stale writer once per folder, and reaps the folder as ev
     look("held", { dir, deps });
     assert.equal(said.length, 1, `one line for one folder: ${JSON.stringify(said)}`);
     assert.match(said[0], /held's start time "Sat 29 Nov 14:07:28 2026" was written by a copy from before 2026-11-22/);
-    assert.match(said[0], /grep -c sameStart scripts\/test-slot\.mjs is 0/);
+    assert.match(said[0], /A copy older than #2294 also keeps only the newest 20 finished records, by submission order, so it deletes records and logs this copy keeps/);
+    assert.match(said[0], /an old copy prints 0 for grep -c sameStart scripts\/test-slot\.mjs, and 0 for grep -c PRUNE_AGE_MS scripts\/test-slot\.mjs/);
     // A clean folder says nothing.
     const clean = tmpDir(), quiet = [];
     writeQueue(clean, [holder(process.pid, "Sat Nov 29 14:07:28 2026")]);
     look("held", { dir: clean, deps: { ...deps, warn: (s) => quiet.push(s) } });
     assert.deepEqual(quiet, []);
+});
+
+// A RECORD THAT VANISHES INSIDE THE HOUR IS A FOREIGN PRUNE, AND THE QUEUE CAN NAME IT. This copy archives what it
+// prunes (pruned.jsonl); a ticket whose footprint says it ended inside the hour and that is in neither the records
+// nor the archive was removed by a copy older than #2294, whose prune keeps 20 by submission order and knows no hour
+// (2026-12-08: a record eight minutes old was gone with its log before its waiter read it). Named once per folder,
+// and the exit code is untouched.
+test("the queue names a finished record it should still hold but does not: once per folder, never for its own prune", () => {
+    const dir = tmpDir(), said = [], ended = new Date(Date.now() - 5 * 60_000).toISOString();
+    writeQueue(dir, []);
+    fs.writeFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: ended, ticket: "gone", durationMs: 1000, exit: 0 })}\n`);
+    const warn = (s) => said.push(s);
+    look("gone", { dir, deps: { memory, warn } });
+    look("gone", { dir, deps: { memory, warn } });
+    assert.equal(said.length, 1, `one line for one folder: ${JSON.stringify(said)}`);
+    assert.match(said[0], /the record of ticket gone, which ended 5m\d\ds ago, is gone from the queue/);
+    assert.match(said[0], /older than #2294 deleted it: that copy keeps only the newest 20 finished records, by submission order, so a record that ended minutes ago can be deleted/);
+    assert.match(said[0], /An old copy prints 0 for: grep -c PRUNE_AGE_MS scripts\/test-slot\.mjs/);
+    // Archived by this copy: its own prune, not a loss.
+    const kept = tmpDir(), quiet = [];
+    writeQueue(kept, []);
+    fs.writeFileSync(path.join(kept, "footprints.jsonl"), `${JSON.stringify({ at: ended, ticket: "gone" })}\n`);
+    fs.writeFileSync(path.join(kept, "pruned.jsonl"), `${JSON.stringify({ ticket: "gone", endedAt: ended })}\n`);
+    look("gone", { dir: kept, deps: { memory, warn: (s) => quiet.push(s) } });
+    assert.deepEqual(quiet, []);
+    // Ended outside the hour: any copy may prune it, so its absence says nothing about a stale one.
+    const aged = tmpDir(), old = [];
+    writeQueue(aged, []);
+    fs.writeFileSync(path.join(aged, "footprints.jsonl"), `${JSON.stringify({ at: new Date(Date.now() - 2 * 60 * 60_000).toISOString(), ticket: "gone" })}\n`);
+    look("gone", { dir: aged, deps: { memory, warn: (s) => old.push(s) } });
+    assert.deepEqual(old, []);
+});
+
+// THE LOST-RECORD WARNING READS THE RECENT FOOTPRINTS, NOT ONLY THE NEWEST: a burst of short runs ends more than one
+// between two reads, so a kept ticket's footprint above the lost one must not hide it.
+test("the lost-record warning names a lost ticket whose footprint is not the newest", () => {
+    const dir = tmpDir(), said = [], ended = new Date(Date.now() - 5 * 60_000).toISOString();
+    writeQueue(dir, [finishedRec("kept", Date.now())]);
+    fs.writeFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: ended, ticket: "gone", durationMs: 1000, exit: 0 })}\n${JSON.stringify({ at: ended, ticket: "kept", durationMs: 1000, exit: 0 })}\n`);
+    look("gone", { dir, deps: { memory, warn: (s) => said.push(s) } });
+    assert.equal(said.length, 1, `the older lost footprint is named: ${JSON.stringify(said)}`);
+    assert.match(said[0], /the record of ticket gone/);
+});
+
+// AND A FOOTPRINT WHOSE TICKET THE QUEUE STILL HOLDS IS NOT A LOSS: the record is where it should be.
+test("a footprint whose ticket the queue still holds is not named as lost", () => {
+    const dir = tmpDir(), said = [], ended = new Date(Date.now() - 5 * 60_000).toISOString();
+    writeQueue(dir, [finishedRec("held", Date.now())]);
+    fs.writeFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: ended, ticket: "held", durationMs: 1000, exit: 0 })}\n`);
+    look("held", { dir, deps: { memory, warn: (s) => said.push(s) } });
+    assert.deepEqual(said, []);
+});
+
+// A VERDICT OF `lost` IS NOT A DEATH CERTIFICATE, AND A CURRENT COPY CAN SEE THE ERROR. The record keeps the pid and
+// the start, so a read that finds the process ALIVE at that start has found a foreign reader's mistake — the
+// 2026-11-29 14:07:28Z shape, where a copy from before 2026-11-22 compared raw text and marked two live suites lost.
+// Left `lost`, the memory is counted as free and the queue admits runs underneath the live suite; the record is
+// reap-written (no `durationMs`), and that is the one a read may put back. A `finish`-written `lost` says the runner
+// itself reported the end, and is never restored.
+test("a job marked lost whose process is provably the same one still running is put back", () => {
+    const dir = tmpDir(), started = startTime(process.pid);
+    writeQueue(dir, [holder(process.pid, started, { state: "lost", endedAt: new Date().toISOString(), exit: null })]);
+    const q = look("held", { dir });
+    assert.equal(q.job.state, "running", "the process is alive at its recorded start: a foreign reader's `lost`, not a death");
+});
+// THE OTHER TWO KINDS OF `lost` ARE NOT OURS TO UNDO. A `finish`-written lost is the runner's own report of the end, and
+// carries `durationMs`; and a record whose pid is alive at a DIFFERENT start names a reused pid, not this process.
+test("a lost the runner's finish wrote is its report, and is not restored", () => {
+    const dir = tmpDir();
+    writeQueue(dir, [holder(process.pid, startTime(process.pid), { state: "lost", endedAt: new Date().toISOString(), exit: null, durationMs: 5_000 })]);
+    assert.equal(look("held", { dir }).job.state, "lost");
+});
+
+test("a lost whose pid is alive at another start is a reused pid, and is not restored", () => {
+    const dir = tmpDir();
+    writeQueue(dir, [holder(process.pid, "Mon Jan  1 00:00:00 2001", { state: "lost", endedAt: new Date().toISOString(), exit: null })]);
+    assert.equal(look("held", { dir }).job.state, "lost");
+});
+
+// THE UPGRADE: A QUEUE WRITTEN BY THE OLD CODE UNDER A NON-UTC ZONE. Every record from before the zone pin holds the
+// writer's local time and no `startedKey`, so the new code's pinned read is hours off. It reads once more under the zone
+// it inherited, which in the session that upgrades is the writer's own zone: a live job stays running, and a dead one
+// is still reaped (the second read must not resurrect it).
+test("a queue written under a non-UTC zone, read after the upgrade: live stays running, dead is reaped", () => {
+    const before = process.env.TZ, dir = tmpDir(), dead = deadPid();
+    try {
+        process.env.TZ = "Asia/Tokyo";
+        const started = startTimeLocal(process.pid);   // what the old code recorded: local time, no startedKey
+        assert.ok(started, "the old code's read answers");
+        assert.notEqual(started, startTime(process.pid), "the fixture is from another zone: the pinned read differs");
+        writeQueue(dir, [holder(process.pid, started), holder(dead, started, { ticket: "gone" })]);
+        assert.equal(look("held", { dir }).job.state, "running", "the writer's zone is the reader's inherited zone");
+        assert.equal(look("gone", { dir }).job.state, "lost", "a dead pid stays dead under the second read");
+    } finally {
+        if (before == null) delete process.env.TZ; else process.env.TZ = before;
+    }
+});
+
+// THE UPGRADE ACROSS THE OTHER COPY IN THE FIELD: main since #2207 writes `startedKey`, parsed from its LOCAL read, and
+// none beside it. Under this copy's pin every such key is the writer's offset away from the read, so a first puller on
+// a CET machine frees every slot a main clone still holds unless a key without a pinned twin is compared against the
+// inherited zone. A dead pid stays dead under that second read; and a record carrying the pin's key is compared under
+// the pin only, never rescued by a local read that happens to match.
+test("a running record whose startedKey is a main copy's local read is live; a dead pid stays lost", () => {
+    const before = process.env.TZ, dir = tmpDir(), dead = deadPid();
+    try {
+        process.env.TZ = "Asia/Tokyo";
+        const started = startTimeLocal(process.pid);   // what main's copy records: local time, parsed, no pinned twin
+        assert.notEqual(startTime(process.pid), started, "the fixture is from another zone: the pinned read differs");
+        const key = startKey(started);
+        assert.ok(key, "main's record parses");
+        writeQueue(dir, [
+            holder(process.pid, started, { startedKey: key }),
+            holder(dead, started, { startedKey: key, ticket: "gone" }),
+            holder(process.pid, started, { startedKey: key, startedUtcKey: key, ticket: "pinned" }),   // names another instant under the pin
+        ]);
+        assert.equal(look("held", { dir }).job.state, "running", "the key alone is the writer's local read, and this read inherits its zone");
+        assert.equal(look("gone", { dir }).job.state, "lost", "a dead pid stays dead under the second read");
+        assert.equal(look("pinned", { dir }).job.state, "lost", "a pinned key is compared under the pin only: the matching local text is not consulted");
+    } finally {
+        if (before == null) delete process.env.TZ; else process.env.TZ = before;
+    }
+});
+
+// THE RESTORE IS FOR A REAP-WRITTEN `lost` AND NOTHING ELSE. Its condition reads `j.state === "lost"` beside "no
+// `durationMs`"; drop the state half and every finished record with a pid still alive at its start — `done`, the common
+// one — is put back running on the next read, holding a slot forever. This row goes red if the state check widens.
+test("the restore touches only a lost: a done record with a live pid and no duration is left alone", () => {
+    const dir = tmpDir();
+    writeQueue(dir, [holder(process.pid, startTime(process.pid), { state: "done", exit: 0, endedAt: new Date().toISOString() })]);
+    assert.equal(look("held", { dir }).job.state, "done");
+});
+
+// --- pruning: a finished record and its log survive by AGE and by END order, not submission order ---
+
+/** A record of a job that ended at `at`, in the shape `finish` keeps, so a pass's prune can be watched. */
+const finishedRec = (ticket, at, extra = {}) => ({ ticket, mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: `k-${ticket}`, clone: "/c", state: "done", exit: 0, endedAt: new Date(at).toISOString(), durationMs: 60_000, jobs: 1, ...extra });
+/** Give `rec` a log file on disk, so a surviving record can be seen to keep it. */
+const logOf = (dir, rec) => { rec.log = path.join(dir, `${rec.ticket}.log`); fs.writeFileSync(rec.log, "x"); return rec; };
+
+// On 2026-12-07 the queue dropped seven to nine finished tickets from `wait`: `reap` pruned every non-live record beyond
+// the newest KEEP_DONE (20) in SUBMISSION order, and a long suite submitted before a batch of short ones is the OLDEST
+// in that order while being the NEWEST end. Its own finish runs the pass that deletes it, so `wait` found no record at
+// all. End order decides which 20, and an hour on the clock decides whether any may go.
+test("a job submitted before twenty short ones that finishes LAST keeps its record and its log", () => {
+    const dir = tmpDir(), now = Date.now();
+    // The shorts ended 2h..1h41m ago (past the hour, so the oldest of them may go); the long job just now.
+    const shorts = Array.from({ length: 20 }, (_, i) => finishedRec(`s${String(i + 1).padStart(2, "0")}`, now - 120 * 60_000 + i * 60_000));
+    const long = finishedRec("long", now - 30_000);
+    for (const r of [long, ...shorts]) logOf(dir, r);
+    writeQueue(dir, [long, ...shorts]);
+    assert.equal(look("long", { dir }).job?.state, "done", "the long job's record survives the pass that ends it");
+    assert.ok(fs.existsSync(long.log), "and so does its log");
+    assert.equal(look("s01", { dir }).job, null, "the earliest ENDED record is the one beyond the newest 20");
+    assert.equal(fs.existsSync(shorts[0].log), false, "its log goes with it");
+    assert.equal(look("s20", { dir }).job?.state, "done", "the newest stays");
+    // The records the count KEEPS keep their logs too: a prune that deletes the log of every record past the hour,
+    // whatever the count says, empties these while their records survive, and no row above would notice.
+    for (const r of shorts.slice(1)) assert.ok(fs.existsSync(r.log), `${r.ticket} is kept, so its log is kept`);
+});
+
+test("a finished record younger than an hour is never pruned, however many finished after it", () => {
+    const dir = tmpDir(), now = Date.now();
+    // 25 records, all ended between 59 and 35 minutes ago: five beyond the count, none old enough to go.
+    const recs = Array.from({ length: 25 }, (_, i) => finishedRec(`t${String(i).padStart(2, "0")}`, now - 59 * 60_000 + i * 60_000));
+    for (const r of recs) logOf(dir, r);
+    writeQueue(dir, recs);
+    for (const r of recs) {
+        assert.equal(look(r.ticket, { dir }).job?.ticket, r.ticket, `${r.ticket} ended ${Math.round((now - Date.parse(r.endedAt)) / 60_000)} min ago: kept`);
+        assert.ok(fs.existsSync(r.log), `and its log, ${r.ticket}`);
+    }
+});
+
+test("a record past the hour AND beyond the newest twenty is pruned; inside either bound, kept", () => {
+    const dir = tmpDir(), now = Date.now();
+    const old = logOf(dir, finishedRec("old", now - 2 * 60 * 60_000));
+    const fresh = Array.from({ length: 20 }, (_, i) => logOf(dir, finishedRec(`f${String(i).padStart(2, "0")}`, now - 30 * 60_000 + i * 60_000)));
+    writeQueue(dir, [old, ...fresh]);
+    assert.equal(look("old", { dir }).job, null, "two hours old and beyond the count: pruned");
+    assert.equal(fs.existsSync(old.log), false, "its log too");
+    // Not deleted, ARCHIVED: a waiter that arrives after the prune can still read what the run said, and the index
+    // line is what tells this copy's own prune from a record a foreign copy removed (warnLost).
+    assert.equal(fs.readFileSync(path.join(dir, "pruned", "old.log"), "utf8"), "x", "the log is in the archive");
+    const index = fs.readFileSync(path.join(dir, "pruned.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(index.length, 1, "one index line per pruned record");
+    assert.equal(index[0].ticket, "old");
+    assert.equal(index[0].endedAt, old.endedAt, "naming when it ended");
+    assert.equal(index[0].prunedBy.pid, process.pid, "and which copy pruned it");
+    for (const r of fresh) assert.equal(look(r.ticket, { dir }).job?.ticket, r.ticket, `${r.ticket} is within the count and the hour`);
+    // Age alone never prunes: twenty records all older than an hour are the newest twenty, and stay.
+    const dir2 = tmpDir(), olds = Array.from({ length: 20 }, (_, i) => logOf(dir2, finishedRec(`o${i}`, now - 3 * 60 * 60_000 + i * 1000)));
+    writeQueue(dir2, olds);
+    assert.equal(look("o0", { dir: dir2 }).job?.ticket, "o0", "the oldest of the newest 20 is kept whatever its age");
+    // Kept by the count past the hour is still kept: a prune that deletes every kept record's log once it is an hour
+    // old leaves these records without their logs, and the row above only ever looked at the record.
+    for (const r of olds) assert.ok(fs.existsSync(r.log), `${r.ticket} is inside the newest 20, so its log is kept`);
+});
+
+// THE ARCHIVE IS BOUNDED, OR THE PRUNE BECOMES A SECOND QUEUE. Every pruned log is kept for a waiter that arrives
+// late, and a machine's day of runs must not pile up in `pruned/` forever: past ARCHIVE_KEEP the oldest logs and index
+// lines go as a set, on the same reap that prunes. Ticket names lead with the timestamp, so name order is age order.
+test("the prune archive is bounded: past ARCHIVE_KEEP the oldest logs and index lines go, the newest kept", () => {
+    assert.ok(Number.isFinite(ARCHIVE_KEEP), `ARCHIVE_KEEP must be a finite count, or the fill loop below never ends: ${ARCHIVE_KEEP}`);
+    const dir = tmpDir(), adir = path.join(dir, "pruned"), n = ARCHIVE_KEEP + 5;
+    const name = (i) => `20261201T${String(i).padStart(6, "0")}-t${i}.log`;
+    fs.mkdirSync(adir, { recursive: true });
+    for (let i = 0; i < n; i += 1) fs.writeFileSync(path.join(adir, name(i)), "x");
+    fs.writeFileSync(path.join(dir, "pruned.jsonl"), Array.from({ length: n }, (_, i) => `${JSON.stringify({ ticket: `t${i}` })}\n`).join(""));
+    writeQueue(dir, []);
+    look("anything", { dir });
+    const logs = fs.readdirSync(adir).filter((f) => f.endsWith(".log")).sort();
+    assert.equal(logs.length, ARCHIVE_KEEP, "the archive holds at most ARCHIVE_KEEP logs");
+    assert.equal(logs[0], name(5), "the oldest five are gone, in name order");
+    assert.equal(logs[logs.length - 1], name(n - 1), "the newest is kept");
+    const index = fs.readFileSync(path.join(dir, "pruned.jsonl"), "utf8").trim().split("\n");
+    assert.equal(index.length, ARCHIVE_KEEP, "the index is bounded with it, so readPruned cannot grow without end");
+    assert.equal(JSON.parse(index[0]).ticket, "t5", "the oldest five lines went");
+    assert.equal(JSON.parse(index[index.length - 1]).ticket, `t${n - 1}`);
+});
+
+// AN ARCHIVE THAT CANNOT BE WRITTEN KEEPS THE LOG: the prune's catch must not delete it, or the one thing the archive
+// exists for — a late waiter's log — is gone precisely when the archive failed.
+test("a prune whose archive cannot be written still removes the record and keeps the log on disk", () => {
+    const dir = tmpDir(), now = Date.now();
+    const old = logOf(dir, finishedRec("old", now - 2 * 60 * 60_000));
+    const fresh = Array.from({ length: 20 }, (_, i) => logOf(dir, finishedRec(`f${String(i).padStart(2, "0")}`, now - 30 * 60_000 + i * 60_000)));
+    fs.writeFileSync(path.join(dir, "pruned"), "a file where the archive directory should be");
+    writeQueue(dir, [old, ...fresh]);
+    assert.equal(look("old", { dir }).job, null, "the record is pruned as ever");
+    assert.ok(fs.existsSync(old.log), "and the log the archive could not take stays where it was");
+});
+
+test("a record with no endedAt counts as old: beyond the newest twenty it is pruned, whatever the other records' age", () => {
+    const dir = tmpDir(), now = Date.now();
+    const undated = logOf(dir, finishedRec("undated", now));
+    delete undated.endedAt;
+    const fresh = Array.from({ length: 20 }, (_, i) => logOf(dir, finishedRec(`f${String(i).padStart(2, "0")}`, now - 20 * 60_000 + i * 60_000)));
+    writeQueue(dir, [undated, ...fresh]);
+    assert.equal(look("undated", { dir }).job, null, "no endedAt sorts before every endedAt, and is old enough to go");
+    assert.equal(fs.existsSync(undated.log), false, "its log too");
+    for (const r of fresh) assert.equal(look(r.ticket, { dir }).job?.ticket, r.ticket, `${r.ticket} is within the hour and the count`);
+});
+
+// The pass that MARKS an ending is the pass that used to prune it: a running job whose process is gone is reaped to
+// `lost` with `endedAt` now, and while it was beyond the count in submission order the same `reap` deleted it before
+// anyone could read the verdict. At this head the END-ORDER SORT is what keeps the record (it just ended, so it is
+// among the newest twenty); the hour is what holds it when twenty other records carry a LATER `endedAt` — a writer's
+// clock ahead of this one puts the fresh reap outside the newest twenty. Either way the record outlives the pass, which
+// the wrong-`lost` restore path on a later read needs.
+test("a run a reap marks lost this pass is not pruned by the same pass", () => {
+    const dir = tmpDir(), now = Date.now(), dead = deadPid();
+    const shorts = Array.from({ length: 20 }, (_, i) => finishedRec(`f${String(i).padStart(2, "0")}`, now - 20 * 60_000 + i * 60_000));
+    writeQueue(dir, [holder(dead, "Sat Nov  7 00:00:00 2026"), ...shorts]);
+    const q = look("held", { dir });
+    assert.equal(q.reaped.length, 1, "the dead holder is reaped");
+    assert.equal(q.job?.state, "lost", "and its record survives the pass that marked it");
+    assert.equal(q.job.reapedBy.pid, process.pid, "so the verdict can be read at all");
+});
+
+test("wait names the ending of a ticket whose record was pruned, from its footprint", async () => {
+    const dir = tmpDir(), at = new Date(Date.now() - 150 * 60_000).toISOString();
+    fs.mkdirSync(dir, { recursive: true });
+    const line = (ticket, extra) => JSON.stringify({ at, kind: "unit", jobs: 2, peakRss: 2 * GB, perWorker: GB, runs: 1, durationMs: 45 * 60_000, ticket, ...extra });
+    fs.writeFileSync(path.join(dir, "footprints.jsonl"), `${line("pruned", { exit: 1 })}\n${line("silent", {})}\n${line("archived", { exit: 0 })}\n`);
+    fs.writeFileSync(path.join(dir, "pruned.jsonl"), `${JSON.stringify({ ticket: "archived", endedAt: at })}\n${JSON.stringify({ ticket: "archived-nofoot", endedAt: at })}\n`);
+    await assert.rejects(waitFor("pruned", { dir }), /no ticket pruned: it finished 150m\d+s ago after 45 min with exit 1, and the queue pruned its record \(finished records are kept an hour, and the newest 20 finished\)$/);
+    await assert.rejects(waitFor("silent", { dir }), /no ticket silent: it finished 150m\d+s ago after 45 min \(its footprint records no exit\), and the queue pruned its record/, "a footprint from before the exit was recorded says so, rather than guessing");
+    await assert.rejects(waitFor("archived", { dir }), /no ticket archived: it finished 150m\d+s ago after 45 min with exit 0, and the queue pruned its record \(finished records are kept an hour, and the newest 20 finished\); its log is archived at pruned\/archived\.log$/, "a record in the archive says where its log went");
+    await assert.rejects(waitFor("archived-nofoot", { dir }), /no ticket archived-nofoot \(finished jobs are kept for the last 20\); its log is archived at pruned\/archived-nofoot\.log$/, "an archived ticket with no footprint line still says where its log went");
+    await assert.rejects(waitFor("never", { dir }), /no ticket never \(finished jobs are kept for the last 20\)$/);
 });
 
 // --- after a run dies by a signal: one run, not a wave ---
@@ -1070,7 +1789,8 @@ test("a run past its first second that a signal ended writes no footprint, while
     const b = submit({ cmd: ["b"], mode: "attached", dir, deps, tree: tree() }).ticket;
     backdate(b);
     finish(b, 3, { dir, deps, peak: 4 * GB });
-    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "footprints.jsonl"), "utf8").trim()).ticket, b, "its own exit code still measures");
+    const foot = JSON.parse(fs.readFileSync(path.join(dir, "footprints.jsonl"), "utf8").trim());
+    assert.deepEqual([foot.ticket, foot.exit], [b, 3], "its own exit code still measures, and the footprint keeps it for a waiter whose record was pruned");
 });
 
 // --- the queue's order ---
@@ -1098,7 +1818,7 @@ test("a queued attached run whose runner died is dropped, not granted", () => {
 });
 
 test("a detached job is shared only while queued, and only for the same clone, command, head and tree", () => {
-    const dir = tmpDir(), deps = { memory, spawnJob: () => ({ pid: process.pid, started: startTime(process.pid) }) };
+    const dir = tmpDir(), started = startTime(process.pid), deps = { memory, spawnJob: () => ({ pid: process.pid, started }), probe: { alive: (pid) => pid === process.pid, startTime: () => started, groupAlive: () => true } };
     writeQueue(dir, [holder(process.pid, startTime(process.pid))]);
     const one = submit({ cmd: ["npm", "test"], dir, deps, tree: tree() });
     assert.deepEqual(submit({ cmd: ["npm", "test"], dir, deps, tree: tree() }), { ticket: one.ticket, shared: true, reaped: [] });
@@ -1109,6 +1829,25 @@ test("a detached job is shared only while queued, and only for the same clone, c
     finish("held", 0, { dir, deps });
     assert.equal(look(one.ticket, { dir, deps }).job.state, "running");
     assert.equal(submit({ cmd: ["npm", "test"], dir, deps, tree: tree() }).shared, false, "once it runs, a new submit queues again");
+});
+
+// TWO SUBMITS THAT DIFFER ONLY IN AN E2E_* VARIABLE RUN DIFFERENT THINGS. The key carried clone, command, head and tree
+// but not the environment, so a submit with E2E_MODEL=B joined a queued run of E2E_MODEL=A and answered B's question
+// with A's result; the join line only said "the same tree and command". The environment a detached job is recorded with
+// (`jobEnv`: the names and prefixes it is GIVEN) is part of what the run is.
+test("a submit differing only in an environment variable a run reads is not shared", () => {
+    const dir = tmpDir(), started = startTime(process.pid), deps = { memory, spawnJob: () => ({ pid: process.pid, started }), probe: { alive: (pid) => pid === process.pid, startTime: () => started, groupAlive: () => true } };
+    writeQueue(dir, [holder(process.pid, startTime(process.pid))]);
+    const a = submit({ cmd: ["npm", "test"], dir, deps, tree: tree(), env: { ...process.env, E2E_MODEL: "a" } });
+    const b = submit({ cmd: ["npm", "test"], dir, deps, tree: tree(), env: { ...process.env, E2E_MODEL: "b" } });
+    const c = submit({ cmd: ["npm", "test"], dir, deps, tree: tree(), env: { ...process.env, E2E_MODEL: "a" } });
+    assert.notEqual(b.ticket, a.ticket, "a different model is a different run");
+    assert.equal(c.ticket, a.ticket, "the same environment still shares");
+    // The key is built from the RECORDED subset, not all of `env`: a variable the job is never given cannot change what it
+    // runs. Hashing the whole environment would split every submit by whatever the caller's shell happens to hold.
+    const d = submit({ cmd: ["npm", "test"], dir, deps, tree: tree(), env: { ...process.env, E2E_MODEL: "a", SOMETHING_UNRECORDED: "x" } });
+    assert.equal(Object.hasOwn(jobEnv({ ...process.env, SOMETHING_UNRECORDED: "x" }), "SOMETHING_UNRECORDED"), false, "the fixture's variable is not one the job is given");
+    assert.equal(d.ticket, a.ticket, "a variable the job is not given does not separate two otherwise same submits");
 });
 
 // --- detached jobs, with real processes ---
@@ -1132,6 +1871,27 @@ test("submit returns before the job runs; jobs run one at a time in order and re
     assert.ok(ja.endedAt <= jb.grantedAt && jb.endedAt <= jc.grantedAt, "one at a time, in order");
     assert.match(fs.readFileSync(jb.log, "utf8"), /job says 3[\s\S]*test-slot: exit 3/);
     assert.equal(jb.head.length, 40, "the record names the head it ran at");
+});
+
+// A DETACHED JOB'S RECORD IS WRITTEN BY `spawnJob`, NOT BY `submit`, AND IT MUST CARRY THE SAME CLOCKS. Every row that
+// reaches a grant stubs `spawnJob`, so a `started` or `startedKey` taken from the UTC read there passes all of them —
+// and an unpulled clone in another zone would then compare its local read with a UTC text and reap every detached job
+// this copy starts. A real child under a zone other than UTC, because with the local read the keys can differ.
+test("a detached job records the local read, as its started and its key, and the pinned key beside them", async () => {
+    const before = process.env.TZ, dir = tmpDir(), never = path.join(dir, "never");
+    let ticket = null;
+    try {
+        process.env.TZ = "Asia/Tokyo";
+        ticket = submit({ cmd: waitsFor(never), cwd: ROOT, dir }).ticket;
+        await until(() => look(ticket, { dir }).job.pid, 5000, "the detached job to start");
+        const j = look(ticket, { dir }).job;
+        assert.notEqual(startTime(j.pid), startTimeLocal(j.pid), "the two zones disagree for this pid, so the keys can");
+        assert.equal(j.started, startTimeLocal(j.pid), "`started` is the owner's own `ps` text, which a copy without a key compares as it stands");
+        assert.deepEqual([j.startedKey, j.startedUtcKey], [startKey(startTimeLocal(j.pid)), startKey(startTime(j.pid))], "the key an unpulled copy compares is the local read; the pin's rides beside it");
+    } finally {
+        if (ticket) cancel(ticket, { dir });
+        if (before == null) delete process.env.TZ; else process.env.TZ = before;
+    }
 });
 
 test("a detached job outlives the process that submitted it", async () => {
@@ -1158,11 +1918,14 @@ test("cancel: a queued job is taken out, a running one's process group is stoppe
     assert.deepEqual([(await waitFor(c.ticket, { dir, log: () => {} })).exit], [0]);
 });
 
-test("a running job killed from outside: a waiter's poll reclaims the slot and starts the next job", { timeout: 10_000 }, async (t) => {
+// THE ROW WAITS ON THE QUEUE'S VISIBLE STATE, WITH ROOM FOR THREE DETACHED SPAWNS ON A STARVED RUNNER: it hit its
+// old 10 s guard at 10 180 ms in CI (main run 48453135589). The file pins the poll interval at 50 ms; the row has
+// no pin of its own (reviews-2: it passes 3 of 3 at the 2 s default too).
+test("a running job killed from outside: a waiter's poll reclaims the slot and starts the next job", { timeout: 20_000 }, async (t) => {
     const dir = tmpDir(), never = path.join(dir, "never");
     const a = submit({ cmd: waitsFor(never), cwd: ROOT, dir });
     const b = submit({ cmd: quick(0), cwd: ROOT, dir });
-    await until(() => look(a.ticket, { dir }).job.pid, 5000, "a to start");
+    await until(() => look(a.ticket, { dir }).job.pid, 10_000, "a to start");
     const waiting = waitFor(b.ticket, { dir, log: () => {}, signal: t.signal });
     process.kill(-look(a.ticket, { dir }).job.pid, "SIGKILL");
     const jb = await waiting;
@@ -1207,26 +1970,563 @@ test("test.mjs inside a granted run is not queued behind it", async () => {
     assert.equal(r.err.match(/test-slot: \d+ workers?/g)?.length, 1, "one grant, the outer run's");
 });
 
+// --- process groups: a job's children end with it, and only its recorded group is signalled ---
+
+const killIfSafe = (pid) => { if (Number.isInteger(pid) && pid > 1 && pid !== process.pid) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } } };
+const killGroupIfSafe = (pgid) => { if (safePgid(pgid)) { try { process.kill(-pgid, "SIGKILL"); } catch { /* gone */ } } };
+const pgidOf = (pid) => Number(spawnSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim());
+const cleanEnv = (dir) => { const env = { ...process.env, TEST_SLOT_DIR: dir }; for (const k of ["TEST_SLOT_TICKET", "TEST_SLOT", "CI", "GITHUB_ACTIONS", "TEST_SLOT_MAX_TIME"]) delete env[k]; return env; };
+/** Start `test-slot.mjs run` in a child this test owns; resolves with its code and collected output. */
+const runWrapper = (dir, cmd) => {
+    const child = spawn(process.execPath, [SLOT, "run", "--", ...cmd], { cwd: ROOT, env: cleanEnv(dir), stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", err = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    const exited = new Promise((resolve) => child.on("close", (code, signal) => resolve({ code, signal, out, err })));
+    return { child, exited };
+};
+
+test("test.mjs exits after its supervised run instead of running the suite a second time outside the slot", { timeout: 20_000 }, async () => {
+    const dir = tmpDir(), marker = path.join(dir, "ran"), once = `slot-once-${process.pid}-${Date.now()}.test.mjs`;
+    const file = path.join(ROOT, "tests", once);
+    fs.writeFileSync(file, `import { test } from "node:test";\nimport fs from "node:fs";\ntest("once", () => { fs.appendFileSync(process.env.SLOT_ONCE_MARKER, "ran\\n"); });\n`);
+    try {
+        const env = { ...cleanEnv(dir), SLOT_ONCE_MARKER: marker, TMPDIR: dir, BENCH_LEDGER_FILE: path.join(dir, "inner-ledger.json") };
+        delete env.NODE_TEST_CONTEXT;
+        const r = spawnSync(process.execPath, [path.join(ROOT, "scripts", "test.mjs"), "--files", once], { cwd: ROOT, env, encoding: "utf8", timeout: 15_000 });
+        assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+        assert.ok(fs.existsSync(marker), `the one-test file ran (status ${r.status}):\n${r.stdout}\n${r.stderr}`);
+        assert.equal(fs.readFileSync(marker, "utf8"), "ran\n", "the one-test file ran exactly once");
+    } finally {
+        try { fs.rmSync(file, { force: true }); } catch { /* gone */ }
+    }
+});
+
+test("a detached job that exits leaving a child in its group does not end its ticket until the group is gone", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), childFile = path.join(dir, "child.pid");
+    const runner = `const {spawn}=require("node:child_process");const fs=require("node:fs");const c=spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(childFile)},String(c.pid));process.exit(0);`;
+    let pgid = null, child = null;
+    try {
+        const { ticket } = submit({ cmd: [process.execPath, "-e", runner], cwd: ROOT, dir });
+        let job = null;
+        await until(() => { job = look(ticket, { dir }).job; return job?.pid; }, 5000, "the job to start");
+        pgid = job.pgid;
+        assert.ok(Number.isInteger(pgid) && pgid === job.pid, "the detached leader records its own group");
+        const done = await waitFor(ticket, { dir, log: () => {} });
+        assert.deepEqual([done.state, done.exit], ["done", 0]);
+        assert.ok(fs.existsSync(childFile), "the runner spawned its child");
+        child = Number(fs.readFileSync(childFile, "utf8"));
+        assert.throws(() => process.kill(child, 0), "the ticket ends only after the child is gone");
+        await until(() => !groupAlive(pgid), 5000, "the group to be gone");
+        assert.equal(groupAlive(pgid), false, "the group is gone");
+    } finally {
+        killGroupIfSafe(pgid); killIfSafe(child);
+    }
+});
+
+test("cancel ends a detached job's whole group, including a child the runner spawned", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), childFile = path.join(dir, "child.pid"), ready = path.join(dir, "ready");
+    const runner = `const {spawn}=require("node:child_process");const fs=require("node:fs");const c=spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(childFile)},String(c.pid));fs.writeFileSync(${JSON.stringify(ready)},"");setInterval(()=>{},1000);`;
+    let pgid = null, child = null;
+    try {
+        const { ticket } = submit({ cmd: [process.execPath, "-e", runner], cwd: ROOT, dir });
+        await until(() => fs.existsSync(ready), 5000, "the runner's child");
+        child = Number(fs.readFileSync(childFile, "utf8"));
+        const job = look(ticket, { dir }).job;
+        pgid = job.pgid;
+        assert.equal(pgid, job.pid, "detached leader records its group");
+        assert.equal(cancel(ticket, { dir }), "running");
+        await until(() => { const j = look(ticket, { dir }).job; let live = true; try { process.kill(child, 0); } catch { live = false; } return !live && j.state === "cancelled"; }, 5000, "cancel to end the child and the ticket");
+        assert.equal(groupAlive(pgid), false);
+    } finally {
+        killGroupIfSafe(pgid); killIfSafe(child);
+    }
+});
+
+test("cancel: a dead leader with a child still in its group keeps the ticket running until the child is gone", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), childFile = path.join(dir, "child.pid"), ready = path.join(dir, "ready");
+    const command = `const {spawn}=require("node:child_process");const fs=require("node:fs");const c=spawn(process.execPath,["-e","process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(childFile)},String(c.pid));fs.writeFileSync(${JSON.stringify(ready)},"");setInterval(()=>{},1000);`;
+    let pgid = null, child = null;
+    try {
+        const { ticket } = submit({ cmd: [process.execPath, "-e", command], cwd: ROOT, dir });
+        await until(() => fs.existsSync(ready), 5000, "the job's child");
+        const job = look(ticket, { dir }).job;
+        pgid = job.pgid; child = Number(fs.readFileSync(childFile, "utf8"));
+        process.kill(job.pid, "SIGKILL");
+        await until(() => { try { process.kill(job.pid, 0); return false; } catch { return true; } }, 5000, "the leader to die");
+        assert.doesNotThrow(() => process.kill(child, 0), "the child lives while the leader is dead");
+        assert.equal(cancel(ticket, { dir }), "running");
+        assert.equal(look(ticket, { dir }).job.state, "running", "the ticket stays running while the child is alive");
+        assert.doesNotThrow(() => process.kill(child, 0), "the child ignores SIGTERM and is still in its grace");
+        killIfSafe(child); killGroupIfSafe(pgid);
+        await until(() => look(ticket, { dir }).job.state === "cancelled", 5000, "the ticket to end once the group is gone");
+    } finally {
+        killGroupIfSafe(pgid); killIfSafe(child);
+    }
+});
+
+test("cancel: an attached run's record ends cancelled, and its stderr says cancelled rather than stopped at its cap", { timeout: 15_000 }, async () => {
+    const dir = tmpDir();
+    let P = null, ticket = null, pgid = null;
+    try {
+        P = runWrapper(dir, [process.execPath, "-e", "setInterval(()=>{},1000)"]);
+        await until(() => { const r = look(null, { dir }).running[0]; if (!r) return false; ticket = r.ticket; pgid = r.pgid; return true; }, 5000, "the attached run to be granted");
+        assert.equal(cancel(ticket, { dir }), "running");
+        await until(() => { const j = look(ticket, { dir }).job; return j && !["running", "queued"].includes(j.state); }, 5000, "the record to end");
+        assert.equal(look(ticket, { dir }).job.state, "cancelled");
+        const end = await P.exited;
+        assert.match(end.err, /test-slot: cancelled: this run was cancelled/, end.err);
+        assert.doesNotMatch(end.err, /passed its cap/, "a cancel is not reported as a cap stop");
+    } finally {
+        killGroupIfSafe(pgid);
+        if (P) try { P.child.kill("SIGKILL"); } catch { /* gone */ }
+    }
+});
+
+/** Start an attached supervisor with a --require hook that records every spawn() call, signal receipt, the 25 ms
+ *  post-signal timer firing, and disconnect-handler installation; submit its attached ticket and return it granted. */
+async function startAttachedSupervisor(dir, cmd) {
+    const hook = path.join(dir, "sup-hook.cjs"), ready = path.join(dir, "ready"), seenBase = path.join(dir, "seen-"), fired = path.join(dir, "sig-timer-fired"), spawnLog = path.join(dir, "spawns");
+    fs.writeFileSync(hook, `const fs=require("node:fs");const cp=require("node:child_process"),sp=cp.ChildProcess.prototype.spawn;cp.ChildProcess.prototype.spawn=function(...a){try{fs.appendFileSync(${JSON.stringify(spawnLog)},"spawn\\n");}catch{}return sp.apply(this,a);};const on=process.on.bind(process);const st=globalThis.setTimeout;globalThis.setTimeout=function(fn,ms,...a){if(ms===25)return st(()=>{const r=fn();try{fs.writeFileSync(${JSON.stringify(fired)},"");}catch{}return r;},ms,...a);return st(fn,ms,...a);};for(const s of ["SIGINT","SIGTERM","SIGHUP"])on(s,()=>{try{fs.writeFileSync(${JSON.stringify(seenBase)}+s,"");}catch{}});process.on=function(ev,fn){const r=on(ev,fn);if(ev==="disconnect"){try{fs.writeFileSync(${JSON.stringify(ready)},"");}catch{}}return r;};`);
+    const child = spawn(process.execPath, ["--require", hook, SLOT, "__supervise"], { cwd: ROOT, env: cleanEnv(dir), detached: true, stdio: ["ignore", "ignore", "pipe", "ipc"] });
+    const pgid = child.pid;
+    const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
+    let err = "";
+    child.stderr.on("data", (d) => (err += d));
+    await until(() => fs.existsSync(ready), 5000, "the supervisor to install its handlers");
+    const started = startTimeLocal(child.pid);
+    const identity = { pid: child.pid, pgid: child.pid, started, startedKey: startKey(started), startedUtcKey: startKey(startTime(child.pid)) };
+    const ticket = submit({ cmd, cwd: ROOT, mode: "attached", env: cleanEnv(dir), dir, runner: identity }).ticket;
+    const granted = look(ticket, { dir }).job;
+    return { child, pgid, exited, err: () => err, ticket, granted, ready, seenBase, fired, spawnLog };
+}
+
+test("a signal before go is remembered: go spawns nothing and the record ends cancelled", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), hook = path.join(dir, "sup-hook.cjs"), ready = path.join(dir, "ready"), seenBase = path.join(dir, "seen-"), fired = path.join(dir, "sig-timer-fired");
+    const startedFile = path.join(dir, "command-started"), spawnLog = path.join(dir, "spawns");
+    const cmd = [process.execPath, "-e", `require("fs").writeFileSync(${JSON.stringify(startedFile)},String(process.pid));setInterval(()=>{},1000);`];
+    fs.writeFileSync(hook, `const fs=require("node:fs");const cp=require("node:child_process"),sp=cp.ChildProcess.prototype.spawn;cp.ChildProcess.prototype.spawn=function(...a){try{fs.appendFileSync(${JSON.stringify(spawnLog)},"spawn\\n");}catch{}return sp.apply(this,a);};const on=process.on.bind(process);const st=globalThis.setTimeout;globalThis.setTimeout=function(fn,ms,...a){if(ms===25)return st(()=>{const r=fn();try{fs.writeFileSync(${JSON.stringify(fired)},"");}catch{}return r;},ms,...a);return st(fn,ms,...a);};for(const s of ["SIGINT","SIGTERM","SIGHUP"])on(s,()=>{try{fs.writeFileSync(${JSON.stringify(seenBase)}+s,"");}catch{}});process.on=function(ev,fn){const r=on(ev,fn);if(ev==="disconnect"){try{fs.writeFileSync(${JSON.stringify(ready)},"");}catch{}}return r;};`);
+    let child = null, pgid = null, ticket = null;
+    try {
+        child = spawn(process.execPath, ["--require", hook, SLOT, "__supervise"], { cwd: ROOT, env: cleanEnv(dir), detached: true, stdio: ["ignore", "ignore", "pipe", "ipc"] });
+        pgid = child.pid;
+        const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
+        let err = "";
+        child.stderr.on("data", (d) => (err += d));
+        await until(() => fs.existsSync(ready), 5000, "the supervisor to install its handlers");
+        const started = startTimeLocal(child.pid);
+        const identity = { pid: child.pid, pgid: child.pid, started, startedKey: startKey(started), startedUtcKey: startKey(startTime(child.pid)) };
+        ticket = submit({ cmd, cwd: ROOT, mode: "attached", env: cleanEnv(dir), dir, runner: identity }).ticket;
+        const granted = look(ticket, { dir }).job;
+        assert.equal(granted?.state, "running", "the attached ticket is granted to the supervisor");
+        assert.equal(cancel(ticket, { dir }), "running");
+        await until(() => fs.existsSync(seenBase + "SIGTERM"), 5000, "the supervisor to handle SIGTERM before go");
+        await until(() => fs.existsSync(fired), 5000, "the supervisor's post-signal timer to fire before go");
+        child.send({ type: "go", ticket, dir, cmd, cwd: ROOT, jobs: granted.jobs });
+        await until(() => fs.existsSync(startedFile) || !["running", "queued"].includes(look(ticket, { dir }).job?.state ?? "queued"), 5000, "the ticket to end, or a command to start");
+        const spawns = fs.existsSync(spawnLog) ? fs.readFileSync(spawnLog, "utf8").split("\n").filter(Boolean).length : 0;
+        assert.equal(spawns, 0, "the supervisor called spawn() no times");
+        assert.equal(fs.existsSync(startedFile), false, "no command process ever existed");
+        assert.equal(look(ticket, { dir }).job.state, "cancelled");
+        const end = await exited;
+        assert.equal(end.code, 143, `${JSON.stringify(end)} ${err}`);
+    } finally {
+        killGroupIfSafe(pgid);
+        if (child?.pid) try { process.kill(child.pid, "SIGKILL"); } catch { /* gone */ }
+    }
+});
+
+for (const [sig, want] of [["SIGTERM", 143], ["SIGINT", 130], ["SIGHUP", 129]]) {
+    test(`a ${sig} straight to the supervisor before go: go spawns nothing, the record ends cancelled and it exits ${want}`, { timeout: 15_000 }, async () => {
+        const dir = tmpDir(), startedFile = path.join(dir, "command-started");
+        const cmd = [process.execPath, "-e", `require("fs").writeFileSync(${JSON.stringify(startedFile)},String(process.pid));setInterval(()=>{},1000);`];
+        let sup = null;
+        try {
+            sup = await startAttachedSupervisor(dir, cmd);
+            assert.equal(sup.granted?.state, "running", "the attached ticket is granted to the supervisor");
+            process.kill(sup.child.pid, sig);
+            await until(() => fs.existsSync(sup.seenBase + sig), 5000, `the supervisor's hook to see ${sig} before go`);
+            await until(() => fs.existsSync(sup.fired), 5000, "the supervisor's post-signal timer to fire before go");
+            sup.child.send({ type: "go", ticket: sup.ticket, dir, cmd, cwd: ROOT, jobs: sup.granted.jobs });
+            await until(() => fs.existsSync(sup.spawnLog) || fs.existsSync(startedFile) || !["running", "queued"].includes(look(sup.ticket, { dir }).job?.state ?? "queued"), 5000, "the ticket to end, or a command to start");
+            const spawns = fs.existsSync(sup.spawnLog) ? fs.readFileSync(sup.spawnLog, "utf8").split("\n").filter(Boolean).length : 0;
+            assert.equal(spawns, 0, "the supervisor called spawn() no times");
+            assert.equal(fs.existsSync(startedFile), false, "no command process ever existed");
+            const end = await sup.exited;
+            assert.deepEqual([look(sup.ticket, { dir }).job.state, end.code], ["cancelled", want], `${JSON.stringify(end)} ${sup.err()}`);
+        } finally {
+            killGroupIfSafe(sup?.pgid);
+            if (sup?.child?.pid) try { process.kill(sup.child.pid, "SIGKILL"); } catch { /* gone */ }
+        }
+    });
+}
+
+test("two signals straight to the supervisor before go: exit follows the last signal", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), startedFile = path.join(dir, "command-started");
+    const cmd = [process.execPath, "-e", `require("fs").writeFileSync(${JSON.stringify(startedFile)},String(process.pid));setInterval(()=>{},1000);`];
+    let sup = null;
+    try {
+        sup = await startAttachedSupervisor(dir, cmd);
+        assert.equal(sup.granted?.state, "running", "the attached ticket is granted to the supervisor");
+        process.kill(sup.child.pid, "SIGINT");
+        await until(() => fs.existsSync(sup.seenBase + "SIGINT"), 5000, "the supervisor's hook to see SIGINT before go");
+        await until(() => fs.existsSync(sup.fired), 5000, "the supervisor's post-signal timer to fire after SIGINT");
+        fs.rmSync(sup.fired, { force: true });
+        process.kill(sup.child.pid, "SIGTERM");
+        await until(() => fs.existsSync(sup.seenBase + "SIGTERM"), 5000, "the supervisor's hook to see SIGTERM before go");
+        await until(() => fs.existsSync(sup.fired), 5000, "the supervisor's post-signal timer to fire after SIGTERM");
+        sup.child.send({ type: "go", ticket: sup.ticket, dir, cmd, cwd: ROOT, jobs: sup.granted.jobs });
+        await until(() => fs.existsSync(sup.spawnLog) || fs.existsSync(startedFile) || !["running", "queued"].includes(look(sup.ticket, { dir }).job?.state ?? "queued"), 5000, "the ticket to end, or a command to start");
+        const spawns = fs.existsSync(sup.spawnLog) ? fs.readFileSync(sup.spawnLog, "utf8").split("\n").filter(Boolean).length : 0;
+        assert.equal(spawns, 0, "the supervisor called spawn() no times");
+        assert.equal(fs.existsSync(startedFile), false, "no command process ever existed");
+        const end = await sup.exited;
+        assert.deepEqual([look(sup.ticket, { dir }).job.state, end.code], ["cancelled", 143], `${JSON.stringify(end)} ${sup.err()}`);
+    } finally {
+        killGroupIfSafe(sup?.pgid);
+        if (sup?.child?.pid) try { process.kill(sup.child.pid, "SIGKILL"); } catch { /* gone */ }
+    }
+});
+
+test("a queued attached acquire aborted through its signal cancels the ticket and its supervisor exits 0", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), never = path.join(dir, "never"), marker = path.join(dir, "command-ran"), exitFile = path.join(dir, "sup-exit"), hook = path.join(dir, "exit-hook.cjs");
+    fs.writeFileSync(hook, `process.on("exit",(code)=>{try{require("node:fs").writeFileSync(${JSON.stringify(exitFile)},String(code));}catch{}});`);
+    const a = submit({ cmd: waitsFor(never), cwd: ROOT, dir });
+    const controller = new AbortController();
+    let supPid = null, pgid = null;
+    try {
+        await until(() => { const j = look(a.ticket, { dir }).job; pgid = j?.pgid; return j?.pid; }, 5000, "the occupant to run");
+        const acquiring = acquire({ cmd: [process.execPath, "-e", `require("fs").writeFileSync(${JSON.stringify(marker)},"ran")`], env: { ...cleanEnv(dir), NODE_OPTIONS: `--require ${hook}` }, log: () => {}, signal: controller.signal }).then(() => ({ ok: true }), (err) => ({ err }));
+        let ticket = null;
+        await until(() => { const q = look(null, { dir }).queued.find((j) => j.mode === "attached"); if (!q) return false; ticket = q.ticket; supPid = q.by?.pid; return true; }, 5000, "the attached acquire to queue behind the occupant");
+        assert.equal(look(ticket, { dir }).job.state, "queued");
+        const reason = new Error("stop waiting");
+        controller.abort(reason);
+        const got = await acquiring;
+        assert.equal(got.err, reason, "acquire throws the abort reason");
+        await until(() => { try { process.kill(supPid, 0); return false; } catch { return true; } }, 5000, "the supervisor to exit 0 after disconnect");
+        const rec = look(ticket, { dir }).job;
+        assert.deepEqual([rec.state, rec.exit], ["cancelled", null], "the queued ticket is cancelled with no exit");
+        assert.equal(fs.readFileSync(exitFile, "utf8"), "0", "the supervisor exits 0 on disconnect before go");
+        assert.equal(fs.existsSync(marker), false, "the queued command never ran");
+    } finally {
+        cancel(a.ticket, { dir });
+        await until(() => !["running", "queued"].includes(look(a.ticket, { dir }).job?.state ?? "done"), 5000, "the occupant to stop").catch(() => {});
+        killGroupIfSafe(pgid);
+        if (supPid) killIfSafe(supPid);
+    }
+});
+
+test("a leader killed with SIGKILL and its child still alive: the next reap ends the child", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), childFile = path.join(dir, "cmd.pid");
+    const command = `require("fs").writeFileSync(${JSON.stringify(childFile)},String(process.pid));setInterval(()=>{},1000);`;
+    let pgid = null, child = null;
+    try {
+        const { ticket } = submit({ cmd: [process.execPath, "-e", command], cwd: ROOT, dir });
+        let job = null;
+        await until(() => { job = look(ticket, { dir }).job; return job?.pid && fs.existsSync(childFile); }, 5000, "the job and its command");
+        pgid = job.pgid;
+        child = Number(fs.readFileSync(childFile, "utf8"));
+        assert.ok(Number.isInteger(pgid) && pgid === job.pid, "new record carries pgid");
+        process.kill(job.pid, "SIGKILL");
+        assert.doesNotThrow(() => process.kill(child, 0), "the child lives while the leader is dead");
+        await until(() => { const q = look(ticket, { dir }); let live = true; try { process.kill(child, 0); } catch { live = false; } return !live && q.job.state === "lost"; }, 5000, "the next reap to end the child");
+        assert.equal(groupAlive(pgid), false, "group gone");
+    } finally {
+        killGroupIfSafe(pgid); killIfSafe(child);
+    }
+});
+
+test("reap stops a running record's group when no process has pid == pgid: the living members are the original ones", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), childFile = path.join(dir, "child.pid");
+    const leaderScript = `const {spawn}=require("node:child_process");const fs=require("node:fs");const c=spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(childFile)},String(c.pid));process.exit(0);`;
+    let leaderPid = null, child = null;
+    try {
+        const leader = spawn(process.execPath, ["-e", leaderScript], { detached: true, stdio: "ignore" });
+        leaderPid = leader.pid;
+        await new Promise((r) => leader.once("exit", r));
+        await until(() => fs.existsSync(childFile), 5000, "the surviving child");
+        child = Number(fs.readFileSync(childFile, "utf8"));
+        assert.doesNotThrow(() => process.kill(-leaderPid, 0), "the group still has the child");
+        assert.throws(() => process.kill(leaderPid, 0), "no process has pid == pgid");
+        writeQueue(dir, [{ ticket: "old-running", mode: "detached", kind: "unit", cmd: ["x"], cwd: ROOT, key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "running", pid: leaderPid, pgid: leaderPid, started: "then", grantedAt: new Date().toISOString(), jobs: 1 }]);
+        look("old-running", { dir });
+        await until(() => { try { process.kill(child, 0); return false; } catch { return true; } }, 5000, "the lost record's child to be stopped");
+        assert.equal(groupAlive(leaderPid), false, "group gone");
+    } finally {
+        killGroupIfSafe(leaderPid); killIfSafe(child);
+    }
+});
+
+test("a process whose pid equals the recorded pgid but started at another time is a reused id: not signalled", () => {
+    const sent = [];
+    const signal = (t, s) => sent.push([t, s]);
+    const started = "Mon Jan  1 00:00:00 2001";
+    const rec = { ticket: "t", pid: 777, pgid: 777, started, startedKey: startKey(started), startedUtcKey: startKey(started) };
+    const probe = { alive: (pid) => pid === 777, startTime: () => "Tue Jan  2 00:00:00 2001", groupAlive: () => true };
+    assert.equal(signalJob(rec, "SIGTERM", { signal, probe, selfPgid: 999 }), false);
+    assert.deepEqual(sent, [], "reused pgid is not signalled");
+    // With no process at pid == pgid and the group non-empty, the members are the original ones.
+    const deadLeader = { ...rec, pid: 778, pgid: 778 };
+    const noLeader = { alive: () => false, startTime: () => null, groupAlive: () => true };
+    assert.equal(signalJob(deadLeader, "SIGTERM", { signal, probe: noLeader, selfPgid: 999 }), true);
+    assert.deepEqual(sent, [[-778, "SIGTERM"]]);
+});
+
+test("only a safe recorded pgid is signalled: a pattern, pid 0, pid 1 and the caller's own group are refused", () => {
+    const self = ownPgid();
+    assert.ok(Number.isInteger(self) && self > 1, "ps reads this process's group");
+    const sent = [];
+    const signal = (t, s) => sent.push([t, s]);
+    const probe = { alive: () => true, startTime: () => "then", groupAlive: () => true };
+    for (const bad of ["*", "node", "pgid", -5, 0, 1, self]) {
+        const rec = { ticket: "t", pid: typeof bad === "number" ? bad : 4242, pgid: bad, started: "then" };
+        assert.equal(safePgid(bad, self), false, `safePgid refuses ${JSON.stringify(bad)}`);
+        assert.equal(signalJob(rec, "SIGTERM", { signal, probe, selfPgid: self }), false, `signalJob refuses ${JSON.stringify(bad)}`);
+    }
+    assert.deepEqual(sent, [], "nothing was signalled");
+    assert.equal(safePgid(424242, self), true);
+    assert.equal(signalJob({ ticket: "t", pid: 424242, pgid: 424242, started: "then" }, "SIGTERM", { signal, probe, selfPgid: self }), true);
+    assert.deepEqual(sent, [[-424242, "SIGTERM"]], "only the recorded pgid is the target");
+});
+
+test("an ended record with a pgid is never signalled again: a foreign group later holding the id gets nothing", () => {
+    // The reviews-3 probe: a done record ended 6 h ago whose id now leads a foreign group with a dead leader.
+    const dir = tmpDir(), old = new Date(Date.now() - 6 * 3600_000).toISOString();
+    writeQueue(dir, [{ ticket: "done-6h", mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "done", exit: 0, pid: 55555, pgid: 55555, started: "Mon Jan  1 00:00:00 2001", grantedAt: old, endedAt: old, jobs: 1 }]);
+    const sent = [];
+    const probe = { alive: () => false, startTime: () => null, startTimeLocal: () => null, groupAlive: (g) => g === 55555 };
+    look("done-6h", { dir, deps: { probe, kill: (j, s) => { sent.push([j.ticket, s]); return true; }, selfPgid: 999 } });
+    assert.deepEqual(sent, [], "a finished record's recorded pgid is never signalled");
+});
+
+test("a read that finds an ended record's group empty marks groupGoneAt, and a later read never signals a reused id", () => {
+    const dir = tmpDir(), old = new Date(Date.now() - 6 * 3600_000).toISOString();
+    writeQueue(dir, [{ ticket: "done-6h", mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "done", exit: 0, pid: 55555, pgid: 55555, started: "Mon Jan  1 00:00:00 2001", grantedAt: old, endedAt: old, jobs: 1 }]);
+    const sent = [];
+    const kill = (j, s) => { sent.push([j.ticket, s]); return true; };
+    look("done-6h", { dir, deps: { probe: { alive: () => false, startTime: () => null, groupAlive: () => false }, kill, selfPgid: 999 } });
+    const rec = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs[0];
+    assert.ok(rec.groupGoneAt, "the empty read records groupGoneAt");
+    assert.deepEqual(sent, []);
+    look("done-6h", { dir, deps: { probe: { alive: () => false, startTime: () => null, groupAlive: (g) => g === 55555 }, kill, selfPgid: 999 } });
+    assert.deepEqual(sent, [], "no signal once groupGoneAt is set");
+});
+
+test("finish records the group as gone after stopOwnGroup, so its record is never signalled later", async () => {
+    const dir = tmpDir();
+    const { ticket } = submit({ cmd: quick(0), cwd: ROOT, dir });
+    const job = await waitFor(ticket, { dir, log: () => {} });
+    assert.equal(job.state, "done");
+    assert.ok(job.groupGoneAt, "finish sets groupGoneAt");
+    assert.equal(job.groupGoneAt, job.endedAt, "finish records the group gone at the record's own end");
+});
+
+test("a misread lost put back running clears groupGoneAt, so the record is signalled and cancelled again", () => {
+    const dir = tmpDir(), started = "Mon Jan  1 00:00:00 2001";
+    const rec = { ticket: "held", mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "running", pid: 55555, pgid: 55555, started, startedKey: startKey(started), startedUtcKey: startKey(started), grantedAt: new Date().toISOString(), jobs: 1 };
+    writeQueue(dir, [rec]);
+    const wrong = { alive: (pid) => pid === 55555, startTime: () => "Tue Jan  2 00:00:00 2001", startTimeLocal: () => "Tue Jan  2 00:00:00 2001", groupAlive: () => true };
+    const right = { alive: (pid) => pid === 55555, startTime: () => started, startTimeLocal: () => started, groupAlive: () => true };
+    const q1 = look("held", { dir, deps: { probe: wrong, selfPgid: 999, kill: () => true } });
+    assert.equal(q1.job.state, "lost");
+    assert.ok(q1.job.groupGoneAt, "the mismatch read marks the group gone");
+    const q2 = look("held", { dir, deps: { probe: right, selfPgid: 999, kill: () => true } });
+    assert.equal(q2.job.state, "running", "a matching read restores it");
+    const sent = [];
+    const signal = (t, s) => sent.push([t, s]);
+    assert.equal(signalJob(q2.job, "SIGTERM", { signal, probe: right, selfPgid: 999 }), true, "a restored record is signalled again");
+    assert.deepEqual(sent, [[-55555, "SIGTERM"]]);
+    const sig2 = (t, s) => sent.push([t, s]);
+    assert.equal(cancel("held", { dir, deps: { probe: right, selfPgid: 999, kill: (j, sig) => signalJob(j, sig, { signal: sig2, probe: right, selfPgid: 999 }) } }), "running", "cancel signals the restored record");
+    assert.deepEqual(sent, [[-55555, "SIGTERM"], [-55555, "SIGTERM"]]);
+});
+
+test("upgrade: an old detached record with no pgid is read as pgid = pid while live, under the pgid guards", () => {
+    const dir = tmpDir(), started = "Mon Jan  1 00:00:00 2001";
+    const rec = { ticket: "old-det", mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "running", pid: 424242, started, startedKey: startKey(started), startedUtcKey: startKey(started), grantedAt: new Date().toISOString(), jobs: 1 };
+    const probe = { alive: (pid) => pid === 424242, startTime: () => started, groupAlive: (g) => g === 424242 };
+    const targets = [];
+    assert.equal(signalJob(rec, "SIGTERM", { signal: (t, s) => targets.push([t, s]), probe, selfPgid: 999 }), true);
+    assert.deepEqual(targets, [[-424242, "SIGTERM"]], "an old detached record reads its pid as its pgid, -pid");
+    for (const bad of [0, 1, 999]) {
+        const baddie = { ...rec, pid: bad };
+        assert.equal(signalJob(baddie, "SIGTERM", { signal: (t, s) => targets.push([t, s]), probe: { alive: () => true, startTime: () => started, groupAlive: () => true }, selfPgid: 999 }), false, `old detached pid ${bad} refused as a pgid`);
+    }
+    assert.equal(signalJob(rec, "SIGTERM", { signal: (t, s) => targets.push([t, s]), probe: { alive: () => true, startTime: () => "Tue Jan  2 00:00:00 2001", groupAlive: () => true }, selfPgid: 999 }), false, "a reused pid is skipped by start identity");
+    assert.deepEqual(targets, [[-424242, "SIGTERM"]], "only the valid call signalled");
+    writeQueue(dir, [rec]);
+    const sent = [];
+    assert.equal(cancel("old-det", { dir, deps: { probe, selfPgid: 999, kill: (j, sig) => signalJob(j, sig, { signal: (t, s) => sent.push([t, s]), probe, selfPgid: 999 }) } }), "running");
+    assert.deepEqual(sent, [[-424242, "SIGTERM"]], "cancel signals the old detached record's group");
+});
+
+test("upgrade: an ended record with no pgid is never signalled", () => {
+    const dir = tmpDir(), old = new Date(Date.now() - 6 * 3600_000).toISOString(), started = "Mon Jan  1 00:00:00 2001";
+    const rec = { ticket: "old-done", mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "done", exit: 0, pid: 424243, started, startedKey: startKey(started), startedUtcKey: startKey(started), grantedAt: old, endedAt: old, jobs: 1 };
+    const sent = [];
+    const probe = { alive: () => true, startTime: () => started, groupAlive: () => true };
+    assert.equal(signalJob(rec, "SIGTERM", { signal: (t, s) => sent.push([t, s]), probe, selfPgid: 999 }), false, "an ended detached no-pgid record");
+    assert.equal(signalJob({ ...rec, ticket: "old-att-done", mode: "attached" }, "SIGTERM", { signal: (t, s) => sent.push([t, s]), probe, selfPgid: 999 }), false, "an ended attached no-pgid record");
+    writeQueue(dir, [rec]);
+    look("old-done", { dir, deps: { probe: { alive: () => false, startTime: () => null, groupAlive: () => true }, kill: (j, s) => sent.push([j.ticket, s]), selfPgid: 999 } });
+    assert.deepEqual(sent, [], "no signal for an ended no-pgid record");
+});
+
+test("upgrade: an old attached record with no pgid keeps the pid alone", () => {
+    const started = "Mon Jan  1 00:00:00 2001";
+    const rec = { ticket: "old-att", mode: "attached", kind: "unit", cmd: ["x"], cwd: "/", key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "running", pid: 424244, started, startedKey: startKey(started), startedUtcKey: startKey(started), grantedAt: new Date().toISOString(), jobs: 1 };
+    const sent = [];
+    assert.equal(signalJob(rec, "SIGTERM", { signal: (t, s) => sent.push([t, s]), probe: { alive: () => true, startTime: () => started, groupAlive: () => true }, selfPgid: 999 }), true);
+    assert.deepEqual(sent, [[424244, "SIGTERM"]], "an old attached record is signalled by its pid, never -pid");
+});
+
+for (const [sig, wrapperCode] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+    test(`attached: ${sig} from the terminal parent is forwarded to the supervisor's group, which ends`, { timeout: 15_000 }, async () => {
+        const dir = tmpDir(), ready = path.join(dir, "ready"), got = path.join(dir, "got");
+        const command = `const fs=require("fs");for(const s of ["SIGINT","SIGTERM","SIGHUP"])process.on(s,()=>{fs.writeFileSync(${JSON.stringify(got)},s);process.exit(7);});fs.writeFileSync(${JSON.stringify(ready)},"");setInterval(()=>{},1000);`;
+        let P = null, pgid = null;
+        try {
+            P = runWrapper(dir, [process.execPath, "-e", command]);
+            await until(() => fs.existsSync(ready), 5000, "the command to start");
+            const running = look(null, { dir }).running[0];
+            pgid = running.pgid;
+            P.child.kill(sig);
+            const r = await P.exited;
+            assert.equal(r.code, wrapperCode, r.err);
+            assert.equal(fs.readFileSync(got, "utf8"), sig, "the command received the forwarded signal");
+            assert.equal(groupAlive(pgid), false, "the group ended");
+            const done = look(running.ticket, { dir }).job;
+            assert.equal(done.state, "done");
+            assert.equal(done.exit, 7);
+        } finally {
+            killGroupIfSafe(pgid);
+            if (P) try { P.child.kill("SIGKILL"); } catch { /* gone */ }
+        }
+    });
+}
+
+test("attached: killing the parent with SIGKILL ends the supervisor's group", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), pidFile = path.join(dir, "cmd.pid");
+    const command = `require("fs").writeFileSync(${JSON.stringify(pidFile)},String(process.pid));setInterval(()=>{},1000);`;
+    let P = null, pgid = null, child = null;
+    try {
+        P = runWrapper(dir, [process.execPath, "-e", command]);
+        await until(() => fs.existsSync(pidFile), 5000, "the command to start");
+        child = Number(fs.readFileSync(pidFile, "utf8"));
+        const running = look(null, { dir }).running[0];
+        pgid = running.pgid;
+        P.child.kill("SIGKILL");
+        await P.exited;
+        await until(() => { let live = true; try { process.kill(child, 0); } catch { live = false; } return !live && !groupAlive(pgid); }, 5000, "the command's group to end");
+        await until(() => !["running", "queued"].includes(look(running.ticket, { dir }).job.state), 5000, "the record to end");
+        const done = look(running.ticket, { dir }).job;
+        assert.ok(["lost", "done"].includes(done.state), `ended as ${done.state}`);
+    } finally {
+        killGroupIfSafe(pgid); killIfSafe(child);
+        if (P) try { P.child.kill("SIGKILL"); } catch { /* gone */ }
+    }
+});
+
+test("attached: the command runs in the supervisor's recorded group, not the caller's terminal group", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), info = path.join(dir, "info"), gate = path.join(dir, "go");
+    const command = `const fs=require("fs");fs.writeFileSync(${JSON.stringify(info)},JSON.stringify({pid:process.pid,ppid:process.ppid}));const t=setInterval(()=>{if(fs.existsSync(${JSON.stringify(gate)})){clearInterval(t);process.exit(0);}},25);`;
+    let P = null, pgid = null, child = null;
+    try {
+        P = runWrapper(dir, [process.execPath, "-e", command]);
+        await until(() => fs.existsSync(info), 5000, "the command to start");
+        const got = JSON.parse(fs.readFileSync(info, "utf8"));
+        child = got.pid;
+        const running = look(null, { dir }).running[0];
+        pgid = running.pgid;
+        assert.equal(running.mode, "attached");
+        assert.equal(running.pid, running.pgid, "the record carries the supervisor's group");
+        assert.notEqual(running.pgid, ownPgid(), "the supervisor is not in the caller's terminal group");
+        assert.equal(got.ppid, running.pid, "the supervisor is the command's parent");
+        assert.equal(pgidOf(got.pid), running.pgid, "the command runs in the recorded group");
+        assert.notEqual(P.child.pid, running.pgid, "the waiting parent is outside the group");
+        fs.writeFileSync(gate, "");
+        const r = await P.exited;
+        assert.equal(r.code, 0, r.err);
+        assert.equal(look(running.ticket, { dir }).job.state, "done");
+    } finally {
+        try { fs.writeFileSync(gate, ""); } catch { /* dir gone */ }
+        killGroupIfSafe(pgid); killIfSafe(child);
+        if (P) try { P.child.kill("SIGKILL"); } catch { /* gone */ }
+    }
+});
+
+test("attached: a command that exits leaves no child running in the recorded group", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), childFile = path.join(dir, "child.pid");
+    const command = `const {spawn}=require("node:child_process");const fs=require("node:fs");const c=spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(childFile)},String(c.pid));setTimeout(()=>process.exit(0),50);`;
+    let P = null, pgid = null, child = null;
+    try {
+        P = runWrapper(dir, [process.execPath, "-e", command]);
+        const r = await P.exited;
+        assert.equal(r.code, 0, r.err);
+        assert.ok(fs.existsSync(childFile), "the spawned child pid was written");
+        child = Number(fs.readFileSync(childFile, "utf8"));
+        const [job] = look(null, { dir }).state.jobs;
+        pgid = job.pgid;
+        assert.ok(Number.isInteger(pgid) && pgid === job.pid, "attached record carries the supervisor's pgid");
+        assert.throws(() => process.kill(child, 0), "the child is gone when the command returns");
+        assert.equal(groupAlive(pgid), false, "group gone");
+    } finally {
+        killGroupIfSafe(pgid); killIfSafe(child);
+        if (P) try { P.child.kill("SIGKILL"); } catch { /* gone */ }
+    }
+});
+
+test("upgrade: an old attached record with no pgid keeps the pid alone: its cap stops its recorded pid only", { timeout: 10_000 }, async () => {
+    const dir = tmpDir(), dummy = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
+    try {
+        await until(() => startTime(dummy.pid), 5000, "the dummy's start time");
+        const local = startTimeLocal(dummy.pid), utc = startTime(dummy.pid);
+        const old = { ticket: "old", mode: "attached", kind: "unit", cmd: ["x"], cwd: "/", key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "running", pid: dummy.pid, started: local, startedKey: startKey(local), startedUtcKey: startKey(utc), grantedAt: new Date(Date.now() - 60_000).toISOString(), jobs: 1 };
+        assert.equal("pgid" in old, false, "today's format before this change has no pgid");
+        writeQueue(dir, [old]);
+        const { sent, kill } = kills();
+        const q = look("old", { dir, deps: { kill, timeCap: () => 1 } });
+        assert.deepEqual(sent, [["old", "SIGTERM"]], "cap stops through the recorded pid");
+        assert.equal(q.job.pgid, undefined, "no pgid invented");
+        assert.equal(q.job.state, "running", "its process is still alive");
+        const targets = [];
+        assert.equal(signalJob(q.job, "SIGKILL", { signal: (t, s) => targets.push([t, s]), selfPgid: ownPgid() }), true);
+        assert.deepEqual(targets, [[dummy.pid, "SIGKILL"]], "no recorded pgid: the positive leader pid, never -pid");
+    } finally {
+        killIfSafe(dummy.pid);
+    }
+});
+
 // --- sharing memory with the bench ---
 
 test("a grant subtracts the browsers a sweep just admitted, joins the bench's ledger as `tests`, and leaves it when done", { timeout: 10_000 }, async (t) => {
-    const dir = tmpDir(), said = [];
+    const dir = tmpDir(), said = [], gate = path.join(dir, "go");
     // A sweep (another live process) that admitted 3 GB of browsers its tree does not hold yet.
     const sweep = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+    const env = { ...process.env, TEST_SLOT_DIR: dir };
+    for (const k of ["TEST_SLOT_TICKET", "TEST_SLOT", "CI", "GITHUB_ACTIONS"]) delete env[k];
+    let running = null;
     try {
         register({ kind: "runner", pid: sweep.pid, pending: [{ bytes: 3 * GB, until: Date.now() + 60_000 }, { bytes: 9 * GB, until: Date.now() - 1 }] });
-        const r = await acquire({ cmd: ["me"], env: { TEST_SLOT_DIR: dir }, log: (s) => said.push(s), signal: t.signal });
-        const job = look(r.ticket, { dir }).job;
+        const command = `setInterval(() => { if (require("fs").existsSync(${JSON.stringify(gate)})) process.exit(0); }, 25)`;
+        running = acquire({ cmd: [process.execPath, "-e", command], env, log: (s) => said.push(s), signal: t.signal });
+        let ticket = null;
+        await until(() => { ticket = look(null, { dir }).running[0]?.ticket ?? null; return ticket; }, 5000, "the grant");
+        const job = look(ticket, { dir }).job;
         assert.equal(job.sizing.coming, 3 * GB, "the expired admission is not counted");
         assert.equal(job.jobs, jobsFor({ ...job.sizing, available: job.sizing.available - 3 * GB, cap: capFor("unit") }));
         assert.ok(said.some((l) => l.includes("3.0 GB of it promised to bench browsers and other test runs starting up")), said.join("\n"));
         const mine = ledger().find((e) => e.kind === "tests");
-        assert.deepEqual([mine.pid, mine.ticket, mine.planned], [process.pid, r.ticket, priceAt(job.sizing, job.jobs)]);
-        finish(r.ticket, 0, { dir });
+        assert.deepEqual([mine.pid, mine.ticket, mine.planned], [job.pid, ticket, priceAt(job.sizing, job.jobs)]);
+        fs.writeFileSync(gate, "");
+        const r = await running;
+        assert.equal(r.code, 0);
         assert.equal(ledger().some((e) => e.kind === "tests"), false, "a finished run leaves the ledger");
     } finally {
+        try { fs.writeFileSync(gate, ""); } catch { /* dir gone */ }
+        if (running) await running.catch(() => {});
         unregister(sweep.pid); sweep.kill();
-        delete process.env.TEST_SLOT_TICKET; delete process.env.TEST_SLOT_JOBS;
     }
 });
 
@@ -1236,4 +2536,244 @@ test("a cancelled running job leaves the bench's ledger", () => {
     assert.equal(ledger().find((e) => e.kind === "tests")?.ticket, a.ticket);
     assert.equal(cancel(a.ticket, { dir, deps: { ...deps, probe: { alive: () => false, startTime } } }), "running");
     assert.equal(ledger().some((e) => e.kind === "tests"), false);
+});
+
+// --- the script-version floor ---
+
+const floorFile = (dir) => path.join(dir, "script-version");
+const quiet = () => {};
+const slotEnv = (dir) => { const env = { ...process.env, TEST_SLOT_DIR: dir }; for (const k of ["TEST_SLOT_TICKET", "TEST_SLOT", "CI", "GITHUB_ACTIONS"]) delete env[k]; return env; };
+const attachedDeps = (available = 20 * GB) => ({ ...laptop(available), joinBench: () => {}, spawnJob: () => assert.fail("attached job only") });
+
+test("submit carries this copy's version as sv and never writes the floor file, at any version", () => {
+    assert.ok(Number.isInteger(SCRIPT_VERSION) && SCRIPT_VERSION >= 1);
+    const fresh = (dir) => submit({ cmd: ["a"], mode: "attached", dir, deps: attachedDeps(), tree: tree() });
+    // Absent floor: submitted, sv present, floor still absent.
+    {
+        const dir = tmpDir();
+        const r = fresh(dir);
+        assert.equal(r.refused, undefined);
+        assert.equal(look(r.ticket, { dir }).job.sv, SCRIPT_VERSION);
+        assert.equal(fs.existsSync(floorFile(dir)), false, "submit never creates the floor file");
+    }
+    // "0", own version and above: accepted jobs keep the file byte for byte; a refusal leaves it untouched too.
+    for (const [floor, accepted] of [["0\n", true], [`${SCRIPT_VERSION}\n`, true], [`${SCRIPT_VERSION + 5}\n`, false]]) {
+        const dir = tmpDir();
+        fs.writeFileSync(floorFile(dir), floor);
+        const r = fresh(dir);
+        assert.equal(r.refused == null, accepted, JSON.stringify(floor));
+        assert.equal(fs.readFileSync(floorFile(dir), "utf8"), floor, `submit left the floor alone at ${JSON.stringify(floor)}`);
+        if (accepted) assert.equal(look(r.ticket, { dir }).job.sv, SCRIPT_VERSION);
+    }
+});
+
+test("a copy below the floor is refused: names its version, the floor, the merge command and retry; nothing queued; exit 2", async () => {
+    const dir = tmpDir(), above = SCRIPT_VERSION + 7;
+    fs.writeFileSync(floorFile(dir), `${above}\n`);
+    const r = submit({ cmd: ["x"], mode: "attached", dir, deps: { ...attachedDeps(), warn: quiet }, tree: tree() });
+    assert.equal(r.refused, versionRefusal(above));
+    for (const want of [`version ${SCRIPT_VERSION}`, `floor of ${above}`, `at least version ${above}`, "git fetch origin && git merge origin/main", "do not re-clone", "retry"]) assert.ok(r.refused.includes(want), want);
+    assert.ok(!/coordinator/i.test(r.refused), "no clause about telling the coordinator");
+    assert.equal(fs.existsSync(path.join(dir, "queue.json")), false, "nothing was queued or written");
+    assert.equal(fs.readFileSync(floorFile(dir), "utf8"), `${above}\n`);
+
+    // The CLI's submit and run exit 2 with the refusal on stderr and nothing on stdout.
+    for (const op of ["submit", "run"]) {
+        const c = spawnSync(process.execPath, [SLOT, op, "--", process.execPath, "-e", "0"], { cwd: ROOT, env: slotEnv(dir), encoding: "utf8", timeout: 10_000 });
+        assert.equal(c.status, 2, `${op}: ${c.stderr}`);
+        assert.equal(c.stdout, "", op);
+        assert.match(c.stderr, new RegExp(`^test-slot\\.mjs: refused: .*version ${SCRIPT_VERSION}.*floor of ${above}.*git fetch origin && git merge origin/main`));
+    }
+    // acquire throws TEST_SLOT_REFUSED for scripts/test.mjs and Playwright.
+    await assert.rejects(acquire({ cmd: ["x"], env: slotEnv(dir), log: quiet }), (e) => e.code === "TEST_SLOT_REFUSED" && e.message.includes("git fetch origin && git merge origin/main"));
+});
+
+test("readFloor: missing is 0 and silent; well-formed counts; unreadable or malformed warns once and never blocks", () => {
+    {
+        const dir = tmpDir(), said = [];
+        assert.equal(readFloor(dir, (s) => said.push(s)), 0, "missing floor");
+        assert.deepEqual(said, [], "missing is silent");
+        fs.writeFileSync(floorFile(dir), "12\n");
+        assert.equal(readFloor(dir, (s) => said.push(s)), 12);
+        assert.deepEqual(said, []);
+        fs.writeFileSync(floorFile(dir), "0");
+        assert.equal(readFloor(dir, (s) => said.push(s)), 0);
+    }
+    for (const bad of ["", "x", "-1", "1.5", "2 3", "12x", "99999999999999999999999999999999999"]) {
+        const dir = tmpDir(), said = [];
+        fs.writeFileSync(floorFile(dir), bad);
+        assert.equal(readFloor(dir, (s) => said.push(s)), 0, JSON.stringify(bad));
+        assert.equal(readFloor(dir, (s) => said.push(s)), 0);
+        assert.equal(said.length, 1, `one warning for ${JSON.stringify(bad)}`);
+        assert.match(said[0], /script-version floor.*not a non-negative integer.*treating the floor as 0/);
+        // A malformed floor never blocks a run, even when the text would parse as a number above this copy.
+        const r = submit({ cmd: ["x"], mode: "attached", dir, deps: { ...attachedDeps(), warn: (s) => said.push(s) }, tree: tree() });
+        assert.equal(r.refused, undefined, JSON.stringify(bad));
+    }
+    {
+        const dir = tmpDir(), said = [];
+        fs.mkdirSync(floorFile(dir), { recursive: true });
+        assert.equal(readFloor(dir, (s) => said.push(s)), 0, "unreadable (a directory)");
+        assert.equal(readFloor(dir, (s) => said.push(s)), 0);
+        assert.equal(said.length, 1);
+        assert.match(said[0], /cannot be read.*treating the floor as 0/);
+        const r = submit({ cmd: ["x"], mode: "attached", dir, deps: { ...attachedDeps(), warn: (s) => said.push(s) }, tree: tree() });
+        assert.equal(r.refused, undefined);
+    }
+});
+
+test("raise-floor: writes this copy's version above the floor, never lowers, prints old and new; at or below writes nothing", () => {
+    const dir = tmpDir(), run = () => {}, said = [];
+    assert.deepEqual(raiseFloor({ dir, version: 2, run, warn: (s) => said.push(s) }), { old: 0, now: 2, written: true });
+    assert.equal(fs.readFileSync(floorFile(dir), "utf8"), "2\n");
+    assert.deepEqual(raiseFloor({ dir, version: 2, run, warn: (s) => said.push(s) }), { old: 2, now: 2, written: false }, "same version writes nothing");
+    const before = fs.statSync(floorFile(dir)).mtimeMs;
+    assert.deepEqual(raiseFloor({ dir, version: 1, run, warn: (s) => said.push(s) }), { old: 2, now: 2, written: false }, "never lowers");
+    assert.equal(fs.readFileSync(floorFile(dir), "utf8"), "2\n");
+    assert.equal(fs.statSync(floorFile(dir)).mtimeMs, before, "a no-op does not rewrite the file");
+    const up = raiseFloor({ dir, version: 3, run, warn: (s) => said.push(s) });
+    assert.deepEqual(up, { old: 2, now: 3, written: true });
+    assert.equal(raiseFloorLine(up), "test-slot: script-version floor 2 -> 3", "prints old and new floor");
+    assert.equal(fs.readFileSync(floorFile(dir), "utf8"), "3\n");
+    assert.equal(raiseFloorLine({ old: 3, now: 3, written: false }, 2), "test-slot: script-version floor stays 3 (this copy is version 2): nothing written", "says it wrote nothing");
+    assert.deepEqual(fs.readdirSync(dir).filter((n) => n.startsWith("script-version.")), [], "no temp file left behind");
+    assert.deepEqual(said, [], "a well-formed floor is read silently");
+});
+
+test("raise-floor refuses when this copy differs from origin/main's or the check cannot run, says why, and writes nothing", () => {
+    const dir = tmpDir(), said = [];
+    const diff = () => { throw Object.assign(new Error("Command failed"), { status: 1, stderr: Buffer.from("") }); };
+    const r1 = raiseFloor({ dir, version: 9, run: diff, warn: (s) => said.push(s) });
+    assert.match(r1.refused, /differs from origin\/main's.*merge main/);
+    assert.equal(fs.existsSync(floorFile(dir)), false, "nothing written on a diff refusal");
+    assert.equal(fs.existsSync(path.join(dir, "queue.json")), false);
+    const noMain = () => { throw Object.assign(new Error("Command failed"), { status: 128, stderr: Buffer.from("fatal: ambiguous argument 'origin/main': unknown revision\n") }); };
+    const r2 = raiseFloor({ dir, version: 9, run: noMain, warn: (s) => said.push(s) });
+    assert.match(r2.refused, /could not check scripts\/test-slot\.mjs against origin\/main.*ambiguous argument 'origin\/main'/);
+    assert.equal(fs.existsSync(floorFile(dir)), false);
+    const noGit = () => { throw Object.assign(new Error("spawnSync git ENOENT"), { code: "ENOENT", status: null }); };
+    const r3 = raiseFloor({ dir, version: 9, run: noGit, warn: (s) => said.push(s) });
+    assert.match(r3.refused, /could not check.*ENOENT/);
+    assert.equal(fs.existsSync(floorFile(dir)), false);
+
+    // The real git command: equal to origin/main is null; a working-tree change refuses; no origin/main refuses.
+    const repo = tmpDir(), g = (...a) => spawnSync("git", ["-C", repo, ...a], { encoding: "utf8" });
+    if (g("init", "-q").status !== 0) return;
+    fs.mkdirSync(path.join(repo, "scripts"), { recursive: true });
+    const copy = path.join(repo, "scripts", "test-slot.mjs");
+    fs.writeFileSync(copy, "// v1\n");
+    g("add", "scripts/test-slot.mjs");
+    g("-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "one");
+    g("update-ref", "refs/remotes/origin/main", "HEAD");
+    assert.equal(copyAtMain(repo), null, "working tree equals origin/main");
+    fs.writeFileSync(copy, "// v2, uncommitted\n");
+    assert.match(copyAtMain(repo), /differs from origin\/main's/);
+    g("update-ref", "-d", "refs/remotes/origin/main");
+    assert.match(copyAtMain(repo), /could not check scripts\/test-slot\.mjs against origin\/main.*origin\/main/);
+});
+
+const cliAtMain = copyAtMain(ROOT);
+
+test(`raise-floor CLI: at main it raises and exits 0; not at main it refuses with exit 2 and writes nothing (this checkout: ${cliAtMain === null ? "equals origin/main, raising branch" : "differs from origin/main, refusal branch"})`, () => {
+    const dir = tmpDir();
+    const c = spawnSync(process.execPath, [SLOT, "raise-floor"], { cwd: ROOT, env: slotEnv(dir), encoding: "utf8", timeout: 10_000 });
+    if (cliAtMain === null) {
+        assert.equal(c.status, 0, c.stderr);
+        assert.equal(c.stdout, `test-slot: script-version floor 0 -> ${SCRIPT_VERSION}\n`);
+        assert.equal(fs.readFileSync(floorFile(dir), "utf8"), `${SCRIPT_VERSION}\n`);
+    } else {
+        assert.equal(c.status, 2, `a copy that differs from origin/main must refuse: ${c.stdout}${c.stderr}`);
+        assert.match(c.stderr, /^test-slot\.mjs: raise-floor refused: /);
+        assert.equal(c.stdout, "");
+        assert.equal(fs.existsSync(floorFile(dir)), false, "nothing written on a refusal");
+    }
+});
+
+test("two versions racing on the floor file: raise-floor holds the queue lock, the higher wins, no temp file is left", async () => {
+    // The lock is taken before the floor is read: a holder that writes 7 then releases is read as old 7, not old 0.
+    {
+        const dir = tmpDir(), marker = path.join(dir, "held"), lock = path.join(dir, "queue.lock");
+        const budget = path.join(ROOT, "tests", "e2e", "bench", "memory-budget.mjs");
+        const holderCode = `import fs from "node:fs"; import path from "node:path"; import { withFileLock } from ${JSON.stringify(budget)};
+            const [dir, marker, lock] = process.argv.slice(1);
+            withFileLock(lock, () => { fs.writeFileSync(marker, ""); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400); fs.writeFileSync(path.join(dir, "script-version"), "7\\n"); });`;
+        const child = spawn(process.execPath, ["--input-type=module", "-e", holderCode, dir, marker, lock], { stdio: "ignore" });
+        await until(() => fs.existsSync(marker), 5000, "the lock holder");
+        const r = raiseFloor({ dir, version: 7, run: () => {} });
+        assert.equal(await new Promise((res) => child.on("exit", res)), 0);
+        assert.deepEqual(r, { old: 7, now: 7, written: false }, "read the floor after the lock was released");
+        assert.equal(fs.readFileSync(floorFile(dir), "utf8"), "7\n");
+    }
+    // Four processes raise different versions at once on one folder: the final floor is the highest, never lower.
+    const dir = tmpDir();
+    const raise = (v) => new Promise((res, rej) => {
+        const code = `import { raiseFloor } from ${JSON.stringify(SLOT)}; const r = raiseFloor({ dir: process.argv[1], version: Number(process.argv[2]), run: () => {} }); process.stdout.write(JSON.stringify({ ...r, v: Number(process.argv[2]) }));`;
+        const p = spawn(process.execPath, ["--input-type=module", "-e", code, dir, String(v)], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
+        let out = "", err = "";
+        p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (err += d));
+        p.on("exit", (c) => (c === 0 ? res(JSON.parse(out)) : rej(new Error(`version ${v} exited ${c}: ${err}`))));
+    });
+    const results = await Promise.all([2, 3, 4, 5].map(raise));
+    assert.equal(readFloor(dir, quiet), 5, "the highest version won");
+    assert.equal(fs.readFileSync(floorFile(dir), "utf8"), "5\n");
+    for (const r of results) {
+        assert.equal(r.refused, undefined);
+        assert.equal(r.now, Math.max(r.old, r.v), "never lowered, always its own version when higher");
+        if (r.old >= r.v) assert.equal(r.written, false);
+        assert.ok(Number.isInteger(r.old) && Number.isInteger(r.now), "no torn read");
+    }
+    assert.equal(results.find((r) => r.v === 5).written, true);
+    assert.deepEqual(fs.readdirSync(dir).filter((n) => n.startsWith("script-version.")), [], "no temp file left behind");
+});
+
+test("an old-copy queue.json (jobs without sv) is read by this copy: status tags them, one warning names the live ticket, nothing is refused, cancelled or signalled", () => {
+    const dir = tmpDir(), said = [];
+    const oldLive = holder(process.pid, startTime(process.pid), { ticket: "20261218T000000-old001", clone: "/old/clone", jobs: 2, sizing: { base: 0, slope: GB } });
+    const oldDone = { ...holder(deadPid(), startTime(process.pid), { ticket: "20261218T000000-old002", clone: "/old/clone" }), state: "done", exit: 0, endedAt: new Date().toISOString(), groupGoneAt: new Date().toISOString() };
+    delete oldLive.sv; delete oldDone.sv;
+    const fresh = { ...oldLive, ticket: "20261219T000000-new001", clone: "/new/clone", sv: SCRIPT_VERSION };
+    writeQueue(dir, [oldLive, oldDone, fresh]);
+    const deps = { warn: (s) => said.push(s), kill: () => assert.fail("nothing may be signalled") };
+    for (let i = 0; i < 2; i++) {
+        const q = look(oldLive.ticket, { dir, deps });
+        assert.equal(q.job.sv, undefined, "the old record is left as it was");
+        assert.equal(q.job.state, "running", "nothing cancelled or reaped it");
+        assert.equal(q.job.exit, undefined);
+    }
+    assert.equal(said.length, 1, "one warning, once");
+    assert.match(said[0], /ticket 20261218T000000-old001 \(running\) was written by an unversioned copy.*Nothing is refused, cancelled or signalled/);
+    assert.ok(!said[0].includes("old002") && !said[0].includes("new001"), "only the live old ticket is named");
+    // status (another process, so its own one-time warning) prints, tags the old rows and not the new one.
+    const st = spawnSync(process.execPath, [SLOT, "status"], { cwd: ROOT, env: slotEnv(dir), encoding: "utf8" });
+    assert.equal(st.status, 0, st.stderr);
+    const rowOf = (t) => st.stdout.split("\n").find((l) => l.includes(t)) ?? "";
+    assert.match(rowOf("old001"), /old001 .*unversioned copy/);
+    assert.match(rowOf("old002"), /old002 .*unversioned copy/);
+    assert.ok(!rowOf("new001").includes("unversioned copy"), rowOf("new001"));
+    assert.equal(st.stderr.split("20261218T000000-old001").length - 1, 1, "named once");
+    assert.match(st.stderr, /written by an unversioned copy/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs.find((j) => j.ticket === oldLive.ticket).state, "running", "status changed nothing");
+});
+
+test("wait, cancel and status never check the floor: a copy below the floor cancels, waits on a finished job and prints status", async () => {
+    const dir = tmpDir(), above = SCRIPT_VERSION + 50;
+    fs.writeFileSync(floorFile(dir), `${above}\n`);
+    const queued = { ticket: "20261219T000000-q00001", mode: "attached", kind: "unit", cmd: ["x"], cwd: "/", key: "k1", clone: "/c", by: { pid: process.pid, started: startTime(process.pid) }, state: "queued", sv: SCRIPT_VERSION, submittedAt: new Date().toISOString() };
+    const done = { ticket: "20261219T000000-d00001", mode: "attached", kind: "unit", cmd: ["y"], cwd: "/", key: "k2", clone: "/c", by: { pid: process.pid, started: startTime(process.pid) }, state: "done", sv: SCRIPT_VERSION, submittedAt: new Date(Date.now() - 5000).toISOString(), exit: 0, endedAt: new Date().toISOString(), durationMs: 100, groupGoneAt: new Date().toISOString() };
+    const running = holder(process.pid, startTime(process.pid), { ticket: "20261219T000000-r00001", sizing: { base: 0, slope: GB } });
+    writeQueue(dir, [running, queued, done]);
+    const deps = { warn: quiet, kill: () => assert.fail("nothing may be signalled") };
+    const job = await waitFor(done.ticket, { dir, log: quiet, deps });
+    assert.equal(job.state, "done");
+    assert.equal(cancel(queued.ticket, { dir, deps }), "queued");
+    assert.equal(look(queued.ticket, { dir, deps }).job.state, "cancelled");
+    const env = slotEnv(dir);
+    const st = spawnSync(process.execPath, [SLOT, "status"], { cwd: ROOT, env, encoding: "utf8" });
+    assert.equal(st.status, 0, st.stderr);
+    assert.match(st.stdout, /20261219T000000-d00001/);
+    const c = spawnSync(process.execPath, [SLOT, "cancel", "20261219T000000-d00001"], { cwd: ROOT, env, encoding: "utf8" });
+    assert.equal(c.status, 0, c.stderr);
+    assert.match(c.stdout, /no queued or running job 20261219T000000-d00001/);
+    // And this copy's own submit is still refused at that floor.
+    assert.ok(submit({ cmd: ["x"], mode: "attached", dir, deps: { ...attachedDeps(), warn: quiet }, tree: tree() }).refused.includes(`floor of ${above}`));
 });

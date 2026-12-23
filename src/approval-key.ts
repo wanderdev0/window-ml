@@ -30,7 +30,7 @@ export function approvalKey(runId: string, seq: number, ask?: unknown): string |
  * @param d the app's message, already checked to come from the app's own frame and to name a run and a seq
  * @returns the payload
  */
-export function approvalPayload(d: { hash: string; seq: number; decision?: unknown; persist?: unknown; feedback?: unknown; ask?: unknown; files?: unknown }): import("./contract").SetApprovalPayload {
+export function approvalPayload(d: { hash: string; seq: number; decision?: unknown; persist?: unknown; feedback?: unknown; ask?: unknown; files?: unknown; rest?: unknown }): import("./contract").SetApprovalPayload {
     // A python_install card's rows, rebuilt field by field (`rowsFromAnswer`). Rows that do not check out cross as `null`,
     // so the worker denies the answer as malformed, never as one that carried none (`judgeAnswer`).
     const files = d.files !== undefined ? rowsFromAnswer(d.files) ?? null : undefined;
@@ -41,5 +41,7 @@ export function approvalPayload(d: { hash: string; seq: number; decision?: unkno
         // here would turn the answer into one for the step's own gate.
         ...(d.ask !== undefined ? { ask: d.ask as string } : {}),
         ...(files !== undefined ? { files } : {}),
+        // Only the boolean true is the person's Deny the rest; any other value is no answer to it.
+        ...(d.rest === true ? { rest: true as const } : {}),
     };
 }

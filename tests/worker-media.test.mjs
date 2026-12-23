@@ -15,7 +15,7 @@ import { mintPoint, mintBox } from "../src/util.ts";
 import { answerMediaShape, ANSWER_MEDIA_MAX } from "../src/tools/tools.ts";
 import { checkSelection, MAX_MEDIA, MAX_IMAGE } from "../src/sw/worker-answer.ts";
 import { GEOMETRY_OPS, GEOMETRY_REFUSED, GEOMETRY_MOVED, GEOMETRY_SLOW } from "../src/sw/geometry-check.ts";
-import { PY_IMAGE_NO_DOCUMENT } from "../src/sw/worker-media.ts";
+import { PY_IMAGE_NO_DOCUMENT, PY_IMAGE_NO_TAB, PY_MINT_NO_TAB } from "../src/sw/worker-media.ts";
 
 const require = createRequire(import.meta.url);
 const { loadBackground, jsonResponse } = require("./helpers");
@@ -336,6 +336,20 @@ test("python's image refuses as the page's does for a missing element, and with 
     });
 });
 
+test("python's image and a cast's mint in a run with NO tab refuse with the no-tab sentence, before any frame or page is asked", T, async () => {
+    // A run started with no tab (NO_TAB, -1; TABLESS_RUN.md): "run it again" (PY_*_NO_DOCUMENT) could never succeed.
+    const bg = loadBackground({ config, openTabs: [] });
+    const wv = bg.context.__mlWorkerVisionForTest;
+    let framesAsked = 0;
+    const getFrame = bg.context.chrome.webNavigation.getFrame;
+    bg.context.chrome.webNavigation.getFrame = (q) => { framesAsked++; return getFrame(q); };
+    await assert.rejects(wv.workerPythonImage("run-1", -1, "#save", 0), (e) => e.message === PY_IMAGE_NO_TAB);
+    await assert.rejects(wv.workerMint("run-1", -1, { pt: { x: 1, y: 1 } }, null), (e) => e.message === PY_MINT_NO_TAB);
+    await assert.rejects(wv.workerMint("run-1", -1, { pt: { x: 1, y: 1 } }, "doc-3"), (e) => e.message === PY_MINT_NO_TAB, "a document named by the image is no tab either");
+    assert.equal(framesAsked, 0, "no frame was asked");
+    assert.deepEqual(bg.tabMessages, [], "no page was asked");
+});
+
 test("a cast's token is minted in the page's registry, pinned to the image's document; a token of the wrong kind or shape is refused", T, async () => {
     await onPage(async () => {
         const w = world();
@@ -503,6 +517,8 @@ test("python_exec tells a worker-hosted run its attached files are under /files/
     assert.doesNotMatch(worker.description, /filesystem/, "the worker's sandbox has a filesystem");
     assert.doesNotMatch(worker.description, /\/files is read-only/, "agent/ is written since the reader's write side (#2121)");
     assert.match(page.description, /No network or filesystem here/, "a page-hosted run's worker mounts no /files");
+    assert.match(worker.description, /`r = ml\.fetch\(url\)`[^.]*; a URL the person has not approved asks them once\. No other network here\./, "a worker-hosted run is told of ml.fetch and that no other network exists");
+    assert.doesNotMatch(page.description, /ml\.fetch/, "a page-hosted run has no ml.fetch member");
     assert.doesNotMatch(page.description, /\/files/);
     const said = async (tool) => { const r = await tool.run({ code: "open('data.csv')" }); return typeof r === "string" ? r : JSON.stringify(r); };
     const wHint = await said(worker), pHint = await said(page);

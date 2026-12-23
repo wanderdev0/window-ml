@@ -18,12 +18,14 @@ import { subcallUsage } from "../bus";
 import type { MlApi, JsonSchema } from "../contract";
 import type { MlTool, ToolResult } from "../contract/contract-agent";
 import type { VisionMemory, RenderDescriptor } from "../contract/contract-render";
+import { UI_OUT_CAP } from "../contract/contract-chat";
 import { navTarget, errText, clipOut, askReaderNumCtx, jsonShape } from "../dom/dom";
 import { htmlToMarkdown } from "../dom/html-to-md";
 import { buildPythonTool } from "../python/python-tool";
 import { tableShape, asTable, tableFromDelimited, tablePreview, RENDER_TABLE_ROWS } from "../table/table-data";
 import { PIPE_REF, runPipe, pipeHint } from "../pointers/text-pipe";
 import { toolNameError } from "../pointers/token-id";
+import { shownCounts } from "../secret-registry";
 import { CALL_TITLE, type NoReservedParams } from "../tools/tool-params";
 import { currentHasTool } from "../tools/tool-exec";
 import { FETCH_SHORT, FETCH_RENDERED_SHORT } from "../tools/tool-details";
@@ -196,7 +198,7 @@ export const navigateTool = function(this: MlApi, opts: { crossOrigin?: boolean 
 /** Keep the WHOLE of a text the model is shown a preview of, and return its value-store key (undefined when it was not
  *  kept). Only the worker's `ml` has it (worker-tools.ts): a page has no value store, so a page-hosted fetch keeps only
  *  its preview, as before (docs/spec/POINTER_VALUES.md, slice 9). */
-export type KeepText = (text: string, source: string) => Promise<string | undefined>;
+export type KeepText = (text: string, source: string, o?: { json?: boolean }) => Promise<string | undefined>;
 
 /** Past this many characters a fetch_url body is shown as a preview, with a note saying how much there was. */
 export const FETCH_PREVIEW_CHARS = 4000;
@@ -288,8 +290,16 @@ export const fetchTool = function(this: MlApi): MlTool {
                 ...extra,
             } as RenderDescriptor);
             const nlines = (s: string): number => s === "" ? 0 : s.replace(/\n$/, "").split("\n").length;
-            const doPipe = (src: string): { text: string; footer: string; err?: string } => {
-                if (!pipeStr) return { text: src, footer: "" };
+            // The pipe reads the body MASKED where the worker runs the tool (`ctx.mask`): run over the raw body, a stage
+            // that slices or measures a registered value hands back a fragment or its length, which
+            // no scrub after the pipe can see. A body whose secrets cannot be read fails closed: the failure sentence, no
+            // stage run, nothing kept. `took` is what the mask took, for the call's record and the count line.
+            let took: import("../contract").PipeScrub | undefined;
+            const doPipe = async (raw: string): Promise<{ text: string; footer: string; err?: string }> => {
+                if (!pipeStr) return { text: raw, footer: "" };
+                const m = ctx?.mask ? await ctx.mask(raw) : null;
+                if (m?.failed) return { text: "", footer: "", err: m.text };
+                const src = m ? m.text : raw;
                 let out: string;
                 try { out = runPipe(src, pipeStr); }
                 // The exec escape-hatch hint only makes sense when `exec` is actually wired this run — gate it.
@@ -299,6 +309,7 @@ export const fetchTool = function(this: MlApi): MlTool {
                 // drop raw:true (the default HTML→Markdown lines up cleanly) or otherwise reformat first.
                 const srcLines = nlines(src);
                 const minified = srcLines <= 2 && src.length > 800;
+                if (m && Object.keys(m.counts).length) took = { counts: m.counts, key: m.key, shown: shownCounts(out, m.counts) };
                 const warn = minified ? ` — ⚠ the source is ${srcLines} line${srcLines === 1 ? "" : "s"} (minified?), so line tools couldn't split it${r.type === "html" && wantHtml ? "; drop \"format\": \"html\" to pipe the clean Markdown instead" : ""}` : "";
                 return { text: out, footer: `\n\n(piped through \`${pipeStr}\`: ${nlines(out)} lines, ${out.length.toLocaleString()} chars — filtered from ${srcLines} source lines${warn})` };
             };
@@ -308,7 +319,7 @@ export const fetchTool = function(this: MlApi): MlTool {
             if (typeof ask === "string" && ask.trim()) {
                 const question = ask.trim();
                 // pipe FIRST (if set): the reader answers over the FILTERED stream, not the whole page.
-                const pp = doPipe(bodyText());
+                const pp = await doPipe(bodyText());
                 if (pp.err) return pp.err;
                 const body = pp.text;
                 const clipped = clipOut(body, FETCH_ASK_MAX);
@@ -343,7 +354,7 @@ export const fetchTool = function(this: MlApi): MlTool {
                     askBody: clipped, askBodyLang: r.json !== undefined ? "json" : converted ? "markdown" : "text",
                     ...(cut ? { askBodyTruncated: true } : {}),
                 });
-                return { content, renderIn };
+                return { content, renderIn, ...(took ? { scrubbed: took } : {}) };
             }
             // `schema: true` on a TABLE means the same thing it means for JSON — the structure without
             // the payload — so it answers with the frame rather than erroring "isn't JSON". For a CSV
@@ -389,7 +400,7 @@ export const fetchTool = function(this: MlApi): MlTool {
                 // in either. python_exec gets the FULL table from the fetch cache, by URL.
                 return { content, render: { type: "table", columns: t.columns, rows: t.rows.slice(0, RENDER_TABLE_ROWS), rowCount: t.shape[0], dtypes: t.dtypes, ...(t.delimiter ? { delimiter: t.delimiter } : {}), ...(t.headerless ? { headerless: true } : {}), ...(t.rows.length > RENDER_TABLE_ROWS ? { truncated: true } : {}), ...(r.valueKey && t.truncated ? { value: r.valueKey } : {}) }, renderIn: inRender() };
             }
-            const pd = doPipe(bodyText());
+            const pd = await doPipe(bodyText());
             if (pd.err) return pd.err;
             const body = pd.text;
             const shapeLine = (!pipeStr && r.json !== undefined && r.schema && (r.truncated || body.length > 600) && r.schema.length < body.length)
@@ -399,9 +410,23 @@ export const fetchTool = function(this: MlApi): MlTool {
             // The whole of a body past its preview goes to the value store, so the pointer this step mints reads all of
             // it (a piped dereference, the `ml` wire). The model's copy is the same preview either way. A body the fetch
             // itself clipped at its read cap is never kept: stored, that prefix would later read as the whole.
+            // An unpiped JSON body is kept at ANY size, and kept as JSON (the keep parses it first): its pointer is then
+            // a JSON value a view can bind (PROVENANCE_TEMPLATES.md), where the model's copy, which opens with the
+            // "Fetched" line, would type it as text. One the store refuses stays a text pointer over the model's copy.
             const keep = (ml as MlApi & { _keepText?: KeepText })._keepText;
-            const textValue = keep && !r.truncated && body.length > FETCH_PREVIEW_CHARS ? await keep(body, r.url).catch(() => undefined) : undefined;
-            return { content: buildTool(clipOut(body, FETCH_PREVIEW_CHARS)), renderIn: inRender(), ...(textValue ? { textValue, textChars: body.length } : {}) };
+            const json = r.json !== undefined && !pipeStr;
+            const keeps = !!keep && !r.truncated && (json || body.length > FETCH_PREVIEW_CHARS);
+            // The length the loop's cut line reports is the MASKED whole's, the text a dereference of this pointer is shown;
+            // a piped body is masked already. The blob is kept as it came (code's read fakes it, ruling 133). A body whose
+            // secrets cannot be read fails closed: the failure sentence, nothing kept, no length.
+            const counted = keeps && !pipeStr && ctx?.mask ? await ctx.mask(body) : null;
+            if (counted?.failed) return counted.text;
+            const textValue = keeps ? await keep!(body, r.url, json ? { json } : undefined).catch(() => undefined) : undefined;
+            // The body a `| view:` embed over this step draws against: the text the keep stored, which a view compiled over
+            // the pointer read, where the step's result opens with the "Fetched" line. Up to the panel's copy only; past it
+            // the length, for the embed's "too large" line. The loop's scrub crosses it as it crosses the Out render.
+            const viewCopy = textValue && json ? (body.length <= UI_OUT_CAP ? { viewCopy: body } : { viewCopyChars: body.length }) : {};
+            return { content: buildTool(clipOut(body, FETCH_PREVIEW_CHARS)), renderIn: inRender(), ...(textValue ? { textValue, textChars: counted ? counted.text.length : body.length, ...(json ? { textKind: "json" as const } : {}), ...viewCopy } : {}), ...(took ? { scrubbed: took } : {}) };
         },
     });
 };

@@ -35,8 +35,10 @@ export interface EntryApi {
     metric(phase: string, ms: number): void;
 }
 
-/** A mounted custom entry. */
-export interface MountedEntry { update(props: unknown): void; destroy(): void }
+/** A mounted custom entry. `ready`, when given, settles once the entry has drawn what its props ask for (an entry that
+ *  reaches its state asynchronously, by clicking through its own component): the tile's status waits for it, so a shot
+ *  or a flow never runs against a half-drawn entry, and a rejection is the tile's error. */
+export interface MountedEntry { update(props: unknown): void; destroy(): void; ready?: Promise<void> }
 
 /** A custom entry: what is not a Preact component, or needs a harness around it. A `*.gallery.ts(x)` module exports an
  *  array of these as `gallery`, and must not touch the DOM at import (the CLI imports it to list it). */

@@ -553,15 +553,35 @@ Built (2026-10-29, `pdfTextBudget` and `fitPages`):
 
 The files a session holds, in one place, in the CALM view.
 
-- **Where.** A panel on the right of the chat, its own, not the dev view's dock (dock-layout.ts), which is for
-  rearranging debugging panels. It has tabs, and Files is the first: a canvas, artifacts or a whiteboard later become
-  tabs of this panel, not panels of their own.
-- **Getting rid of it.** Closed until opened, from a header button carrying the session's file count. It never opens
+- **Where.** Files is a Dock panel (`dock.tsx`, `dock-layout.ts`, id `files`), on the right edge until it is moved, and
+  then it is movable, resizable and tabbable like any other: the tab bar is its header and its close, and the layout
+  (where it sits, the edge's size, a split) is remembered per device. Later calm panels (pinned messages, a canvas) are
+  Dock panels too. A panel has a category, `kind: "user" | "dev"` (absent is `dev`), that decides only where its opener
+  lives (a user panel opens from the session, as Files does from its `⋮` menu), whether the calm view offers that
+  opener (a user panel always; a dev panel as it does today) and the order of tabs in a shared group (user panels
+  before dev ones, applied where a panel joins a group, never by re-sorting a stored layout). Moving, resizing and
+  remembering do not read it.
+- **Three views**, chosen by three icon buttons in the tab bar and remembered per device. The tree is the file tree.
+  The list is a table of one folder (Name, Size, Modified, Kind): a header sorts by its column, folders stay first, the
+  same header again reverses it, and `aria-sort` says which; a folder row opens on a click or Enter, and a way up
+  leads to the parent. The grid is tiles of one folder: a large icon for the kind of each entry, chosen by its
+  extension, with the name under it. Grid THUMBNAILS (of an image or a PDF page) wait on a command that reads a file's
+  bytes, which the panel does not have; the list and the grid read only the fields the listing already carries.
+- **The path bar**, at the top of the panel body: breadcrumbs (a root and a segment per folder), and a text field
+  (pressing the bar's empty space, or its edit control) that completes the folders of the folder being typed in by
+  case-insensitive prefix, listing them lazily through a listing of its own, so typing does not expand the tree. Up
+  and Down move, Tab or Enter on a suggestion completes it, Enter on a full path goes there, Escape cancels, and a
+  path that is not a folder says so under the bar. In the tree it expands down to the path and scrolls it into view; in
+  the list and the grid it sets the folder. It only NAVIGATES: no row action is reachable by typing, a hidden folder
+  completes with its mark and nothing of what is inside is read, and nothing outside the session's files completes or
+  opens (a leading `/`, `~`, `\`, an empty segment, `.` and `..` are refused with the same message and send no listing).
+- **Getting rid of it.** Closed until opened, from the Files row of the session's `⋮` menu, which carries the file count. It never opens
   itself: attaching a file moves the count, not the panel. Whether it is open is remembered per device (UI state,
   marked as such in the state registry), and a close button sits in its header.
-- **Narrow screens.** On a phone it opens as a full-height sheet, the app's existing sheet look; on a narrow desktop
-  window it slides over the chat rather than squeezing it. A calm-view change is a change to `mobile/` too (the one
-  design language rule), so the phone gets it in the same work.
+- **Narrow screens.** The Dock draws every open panel as ONE full-screen region over the whole page, with their tabs
+  (no edge to drag to, no resize); Files closes from its tab's ✕ (or the group's `⋮`, Close). The phone app embeds only
+  the transcript (`SessionPane`, `native-embed.tsx`) and has never drawn this panel, so nothing in `mobile/` changes; the
+  web build at phone width and a narrow desktop window get the full-screen form.
 - **A row per file**: the name, size and page count; what the model was sent ("pages 1-11 sent, 12-30 held back"); and
   the chip's own actions (open the file). An upload in progress is a row with its bar.
 - **What "held" means.** The hub keeps a file's chunks only in transit (15 minutes, an LRU over 60 MiB); a file is
@@ -747,8 +767,8 @@ narrower, the error names the form that works.** Written by the session-store la
 `docs/spec/SESSION_HISTORY_STORE.md` §6a, with the coordinator's rulings of the same day. It amends items 1, 4 and 6 of
 "The mount", the restart in "A kernel death", slice 3's "Python" paragraph, "The files API" (whose `ml.files` it
 replaces) and the quota's open question. BUILT (2026-11-22): the reader's read side (slice 1 below, #2048), its
-wiring and scrub (#2058), and the Python mount (#2026). Not built: `ml.fs` (session-store's next PR, ruling 54), the
-write side and the quota, and the file browser.
+wiring and scrub (#2058), and the Python mount (#2026). BUILT later: `ml.fs`'s reads, the write side and the quota;
+`ml.fs`'s writes, built and switched on ("Deferred", under "Writes"). Not built: the file browser.
 
 **Why it changes.** The mount above is eager: every file's bytes reach the worker at interpreter start, one times the
 directory, up to three times once cells read it (item 6), against a worker that dies at a 2.6 GB JS heap. A
@@ -843,7 +863,8 @@ own files without asking (the coordinator, 2026-11-20 to 22; this said they join
 members follow "The layout": a write under `/files/agent/` runs free, as a cell's would ("Lifetime and quota"); a
 write anywhere else, the root and the person's files (`attached/`), is refused with `EROFS`, as the mount refuses it
 (item 2); a delete follows `ml.files.remove`'s rule (below), which
-keeps a cited file's frozen version. A write member in a survey takes the survey out of the dialect, as any other
+keeps a cited file's frozen version (none under `agent/` is cited today: "Cited under `agent/`", in "Open"). A
+write member in a survey takes the survey out of the dialect, as any other
 effect does. Extending the dialect carries what docs/dev/readonly-exec.md, "The rule for extending the dialect",
 requires: adversarial tests that try to reach a write, a path outside the session, a handle used after `close`, and a
 method smuggled as a value (`ml.fs.readFile` passed as a callback), each `NotInDialect`, `Denied` or inert; halting
@@ -864,29 +885,61 @@ fields on the stat result, under one key that cannot be mistaken for Node's: `st
 version. Node's own fields keep Node's meaning, and a field we cannot answer is ABSENT, never zero: no `ino`, `dev`,
 `uid`, `gid`, `nlink`, `blocks`; `atimeMs` is `lastReadMs` when we have it, else absent.
 
-**Paths.** One root, the session's files.
+**Paths.** One tree, as a file system has: `/` holds the roots, and `/files` is the session's files.
 
-- `/` is that root; `/files/` is the same directory, so `/files/x` and `/x` name one file, and a path a Python cell
-  printed works unchanged.
-- A relative path resolves against `/files/agent/`, the working directory (AMENDED 2026-11-19, the coordinator's
-  layout call after ruling 86: this said `/files/`; "The layout"). `..` is resolved lexically and stops at the root:
-  `/files/../../etc/x` is `/etc/x` under the root, which does not exist.
+- `/` is a read-only folder that lists the roots, today `files` alone; `/files/x` is the session's file `x`, so a path
+  a Python cell printed works unchanged. An absolute path whose first segment is not a root, exactly, names nothing
+  and is `ENOENT`: `/x`, `/filesx`, `/agent/x`, `/etc/passwd`. `/shared` becomes a root when the packages lane serves
+  it ("`/shared/packages/`", below); until then it is `ENOENT` like any other name. The roots are one list,
+  `ML_FS_ROOTS` (`src/ml/ml-fs.ts`), so adding one moves no other path (a test row holds that). BUILT 2026-12-05 (the
+  coordinator's rulings of that day; "The principle", below). SUPERSEDED 2026-12-05: `/` was the session's files
+  themselves, so `/x` and `/files/x` named one file.
+- A relative path resolves against `/files/agent/`, the working directory, as a Python cell's does (AMENDED 2026-11-19,
+  the coordinator's layout call after ruling 86: this said `/files/`; "The layout"; BUILT 2026-12-05, until then the
+  code resolved against `/files/`). The empty path names nothing (`ENOENT`), as in Node. `..` is resolved lexically
+  and stops at `/`: `/files/../../etc/x` is `/etc/x`, which is under no root, so `ENOENT`; and `..` after a name that
+  does not exist still cancels it (`/shared/../files/x` is `/files/x`), where an operating system would answer `ENOENT`.
+- UPGRADE (2026-12-05): a script written for the old rules, read against a session stored before them, gets `ENOENT`
+  naming the path as it wrote it: `/agent/x`, `/attached/<handle>/<name>`, and a relative `agent/x` (now
+  `/files/agent/agent/x`). The session's files are where they were, at `/files/...`. No stored session holds a
+  `shared/` folder under `/files`: the root has refused a new entry since the mount was built (#2026), so `/files/shared`
+  and `/shared` cannot collide.
 - Anything that does not name a file in this session's files is `ENOENT`, with the same message whether or not
   something exists elsewhere: another session's file, a host path, an extension file. The error never says why.
 - No symlinks: `symlink`, `link` and `readlink` are missing members (below).
 
-**Narrower than Node, listed once.** Each throws, at the call, an `Error` with code `ERR_ML_FS_UNSUPPORTED` and a
-message naming the form that works, so a builder tests each:
+**Narrower than Node, listed once.** The rule (the coordinator's ruling on B.4, 2026-12-05, under "The principle"):
+a FORM of the JavaScript binding that `ml.fs` does not offer throws `ERR_ML_FS_UNSUPPORTED` at the call, naming the form
+that works, since Node itself answers its own argument errors with `ERR_*` codes; a FILE-SYSTEM OPERATION the store
+cannot do answers the errno a file system without that feature gives, with the path, never a code of ours:
+
+- `chmod`, `utimes` and `lutimes` on a writable node (under `agent/`) succeed and change nothing: a STATED LIMIT, a file
+  system without modes, whose stored mtime is the last commit's (AMENDED by the coordinator, 2026-12-05, so that
+  Python's `shutil.copy`, which calls `os.chmod` after writing, works in both REPLs and the Python mount answers alike).
+  On a read-only node (the root, `attached/`, `/`, later `/shared/packages/`) they reject with `EROFS`. Setting the
+  stored mtime from `utimes` is not built: the reader has no verb that changes a node's times without a commit;
+- `chown` and `lchown` reject with `EPERM`, `EROFS` on a read-only node;
+- each of these answers `ENOENT` first for a missing path, as Node's would, under Node's syscall name (`utimes` is
+  `utime`);
+- `symlink` and `link` reject with `EPERM` at a new path in `agent/`, `EROFS` in a read-only folder, `EEXIST` when the
+  new path exists, `ENOENT` or `ENOTDIR` when its folder does not (`link` first checks its source, `ENOENT`), with
+  Node's `path` and `dest`, as the Python mount answers a link with `EPERM`;
+- `readlink` of a path that exists rejects with `EINVAL`, as Node's does for a regular file, since nothing is a link;
+- `realpath` of an existing path answers the path, of a missing one `ENOENT`.
+
+BUILT 2026-12-05. SUPERSEDED 2026-12-05: those six members threw `ERR_ML_FS_UNSUPPORTED` at the call. The FORMS, each
+throwing at the call, an `Error` with code `ERR_ML_FS_UNSUPPORTED` and a message naming the form that works, so a
+builder tests each:
 
 - every `*Sync` member (`readFileSync`, `writeFileSync`, `existsSync`, …): "use `await ml.fs.readFile`";
 - every callback form (a function as the last argument): "use the promise form";
 - `createWriteStream`: "use `open()` with `handle.write()`". AMENDED 2026-11-20 (the coordinator's ruling):
   `createReadStream` left this list; it is a member, as "`ml.fs`" under rulings 22 and 23 has it;
 - `watch`, `watchFile`, `unwatchFile`;
-- `chmod`, `chown`, `lchown`, `utimes`, `lutimes`, `fchmod`;
-- `symlink`, `link`, `readlink`, `realpath` (`realpath` of an existing path answers the path; of a missing one,
-  `ENOENT`);
-- `mkdtemp`, `statfs`. AMENDED 2026-11-20: `cp` left this list; it is a member (the table above), since ruling 36's
+- `fchmod`, which `fs/promises` does not have;
+- `mkdtemp` left this list on 2026-12-16: it is a member over `mkdir` (the coordinator's ruling on B.4), switched on
+  with the other writes ("The name changes", under "Writes"). `statfs` left
+  this list on 2026-12-08: it is a member ("Space and mounts", below). AMENDED 2026-11-20: `cp` left this list; it is a member (the table above), since ruling 36's
   dump and ML_TABLE.md's byte-exact copy are `ml.fs.cp`. `opendir` left it too (the coordinator's ruling): it is a
   member, paging its entries, as "`ml.fs`" under rulings 22 and 23 has it;
 - encodings: `utf8`, `utf-8`, `latin1`, `base64`, `hex` and none; any other: "supported: …".
@@ -899,6 +952,10 @@ each error (`ENOENT`, `EISDIR`, `ENOTDIR`, `EEXIST`, `ENOTEMPTY`). Where `ml.fs`
 asserts `ERR_ML_FS_UNSUPPORTED` instead, so a member listed above can neither start working unnoticed nor fail some
 other way. Fields `ml.fs` leaves absent are compared as absent. The corpus is written with slice 2 and runs in the
 unit suite against the node:vm harness, and once against the real extension in e2e.
+Where Node's own answer differs by operating system, `ml.fs` gives Linux's, the system a cell's sandbox and the host's
+programs see (2026-12-07): a positional `handle.write` on a handle opened with `a` appends, and a new name with a
+trailing slash is `EISDIR`. Those rows assert Linux's answer and compare with Node only on Linux
+(`tests/ml-fs-writes.test.mjs`).
 
 **Python is not this API.** Python gets the mount and its own `open` and `os`; nobody builds an `ml.fs` binding there.
 
@@ -954,20 +1011,28 @@ preview, like any other exec value.
   value that is not a positive whole number reads as the default, and a larger number widens it. The model may propose
   a change to it (ruling 76, Shane, 2026-11-19) through `change_setting` (MODEL_SETTINGS.md, "The surface"), as for
   `taskTurnChainMax`: the key is guarded, so a change always asks the person. Over the quota, a write rejects with
-  `ENOSPC`, and the message names the quota in MiB, removing files under `/files/agent/` (`os.remove` in Python; it
-  names `ml.fs.rm` and the files panel once they are built), and asking the person to raise `filesQuotaMB` with
-  `change_setting`. It is checked on every chunk written and every truncate, and again at the commit, against what the
+  `ENOSPC`, and the message names the quota in MiB, where to read what is left (`os.statvfs("/files")`,
+  `ml.fs.statfs("/files")`), removing files under `/files/agent/` (`os.remove` in Python; it names `ml.fs.rm` and the
+  files panel once they are built), and asking the person to raise `filesQuotaMB` with `change_setting`. How that line
+  reaches the model in each tool: "Space and mounts", below. It is checked on every chunk written and every truncate, and again at the commit, against what the
   session has stored plus every pending file of the session on any channel. BUILT: the offscreen document cannot read
   the settings, so it asks the service worker at each file opened for writing (`FILES_QUOTA`, answered to the offscreen
-  document only); an ask that fails refuses the open with `EIO`.
+  document only); an ask that fails refuses the open with `EIO`. The quota's value is read when a file opens for
+  writing, not again at its close: a quota lowered while a file is open applies from the next open, in both front ends
+  (2026-12-07, `tests/ml-fs-writes.test.mjs`).
 - **The commit point, for now** (ruling 75, Shane, 2026-11-19, accepting the coordinator's call): a file commits when
   it is CLOSED, in both modes, as Python's and Node's own files do; each file is atomic on its own, and a cell that
   fails keeps the files it already closed. An `ml.fs` write member is a transaction of one (`writeFile` commits at its
-  end, a write handle at `close()`). The reader's write side stays a transaction that commits atomically over all of
+  end, a write handle at `close()`): a write lands at the close, and until then no other reader sees it. A write
+  that fails leaves a file opened with `w` empty once its handle closes, as Node's does, since the open truncated it.
+  The reader's write side stays a transaction that commits atomically over all of
   its files, so committing every write of a cell together when it succeeds stays one switch away.
 - **A worker evicted mid-file.** A commit is atomic: an uncommitted file's pending part is discarded when its writer
-  goes (a worker evicted, a kernel killed, a tab closed), the previous version stands, and the next turn's start message
-  says which file was not written (NOT BUILT). Nothing is half-written. An open that truncates (Python's `w`, `w+`)
+  goes (a worker evicted, a kernel killed, a tab closed), the previous version stands, and the model is told which file was not
+  written: it reads a line naming the file at its next step when a turn is live, else at the start of the next turn
+  (BUILT 2026-12-18; `src/sw/sw-files-lost.ts`). Its parked entries leave storage only once the line is stored (the
+  step's snapshot, or the history a turn saves when it ends or fails), so the line can be read twice if the worker dies between the
+  step that reads it and that write, and is lost only with a browser restart. Nothing is half-written. An open that truncates (Python's `w`, `w+`)
   replaces the file at its writer's close too, never at the open: a cell that dies between the two leaves the file as it
   was (BUILT; the mount holds the open's truncate for the writer, `src/python/files-mount.ts`). BUILT: each discard is a
   run log record (`files` `discarded`, its path) and a stored note of the path and the time, the newest 50 per session,
@@ -976,19 +1041,156 @@ preview, like any other exec value.
   and eviction are not a session's files' lifetime, and its `sha256` would read a whole file into memory. A file's
   version is minted at each commit. A transaction commits as ONE IndexedDB transaction over the files' nodes and bytes.
   A session's files are deleted with the session (the person deletes it, or the store evicts it with nothing archived),
-  kept when it is archived, and never at a run's end.
+  kept when it is archived, and never at a run's end. Files no session holds are swept ("The sweep of unheld files",
+  below).
 - **Two writers of one path: the last commit wins.** A commit applies its writes and name changes in order against
   what is stored when it commits, not when its files were opened. So two channels writing one path each replace it in
   turn, and the later commit's bytes stand; a pending write whose path another transaction renames or unlinks first
   lands at that path when it commits, recreating it, while the renamed file keeps the bytes it had. A commit whose
   folder another transaction removed first fails whole (`ENOENT`).
 - **Deferred** (the coordinator's call, 2026-11-23, to free reviewers for the `ml.fs` dialect entry; not built and not
-  scheduled until Shane asks). (1) `ml.fs`'s write members and their parity rows; until they land, `ml.fs` only reads.
-  (2) `cp("@tool:…")`, a `@tool:` value written to a file. (3) The turn-start line naming a file not written: the
-  discard is recorded (above) but no message tells the model. (4) A sweep of files no session holds. It is not built
-  on `liveHeldSessions`, because that counts an archived session as ended, so a sweep built on it would delete the
-  files an archived session keeps; it needs a check against the archive first. Until then a session's files go only
-  when the session is deleted or evicted with nothing archived (`forgetAgentFiles`).
+  scheduled until Shane asks). (1) `ml.fs`'s write members and their parity rows. BUILT 2026-12-07: the file writes
+  (`writeFile`, `appendFile`, `truncate`, `open` with a write flag, and the handle's `write`, `writeFile` and
+  `truncate`), each a transaction of one on the reader. BUILT 2026-12-16: the name changes (`mkdir`, `rmdir`, `rm`,
+  `unlink`, `rename`, `copyFile`, `cp`, `mkdtemp`; "The name changes", below). Two switches gate them, the worker's
+  (`fsWrites`, `src/sw/iso-channel.ts`) and the binding's (`mlFs(call, { writes })`, `src/ml/ml-fs.ts`); with either
+  off, `ml.fs` only reads. SWITCHED ON together, from one value (`EXEC_FS_WRITES`, `src/sw/sw-current-mounts.ts`), after
+  the name changes (#2409), a folder rename that would move a hidden file (#2412), the store's own hide check (#2424),
+  the ruling on a cited file under `agent/` (#2429, "Cited under `agent/`", in "Open") and the red-team pass over
+  #2299 and the name changes together. Every text a model reads about a write came on with them and not before:
+  `MlFs`'s JSDoc and the `MlApi` `fs` line (so `agent_api_docs`), the secrets section's "Writing one back"
+  (`src/tools/secrets-docs-arm.ts`) and the `PROMPT_BUDGET.md` entry. A model never reads of a write it cannot make:
+  `agent_api_docs` is built from the JSDoc, which no switch filters, so the text and the value change together
+  (`tests/ml-fs-names.test.mjs`).
+  (2) `cp("@tool:…")`, a `@tool:` value written to a file. (3) The turn-start line naming a file not written: BUILT 2026-12-18, a line
+  in the run's inbox (see "A worker evicted mid-file", above). (4) A sweep of files no session holds. BUILT
+  2026-12-18: "The sweep of unheld files", below.
+- **The name changes** (BUILT 2026-12-16, switched on with the file writes; `src/ml/ml-fs-names.ts`). `mkdir`,
+  `rmdir`, `rm`, `unlink`, `rename`, `copyFile`, `cp` and `mkdtemp` are members with Node's signatures, options and
+  error codes (`tests/ml-fs-names.test.mjs` runs one corpus on Node and on `ml.fs`). Each call is ONE transaction on
+  the reader: it commits whole or, on any error, is aborted and changes nothing, so a `cp -r` that fails part-way
+  leaves no file behind. They act only under `agent/`; a change at the root or in `attached/` is `EROFS`, and copying
+  FROM `attached/` works. A `copyFile` or `cp` stores the source's own bytes store-side, and no byte of the copy
+  passes through code; a read of the copy from code shows the fake of each registered secret, as a read of the source
+  does. A source that holds the fake as literal text is copied as that text, also onto a file that holds the value.
+  The source's hide is rechecked at commit. Departures from Node: `cp` from a `@tool:` value stays deferred (ruling
+  119), and `cp` with `filter` or a non-string source is `ERR_ML_FS_UNSUPPORTED`. `MlFs`'s JSDoc names them
+  (`rename`, with the others in its text), and `tests/ml-fs-names.test.mjs` pins that text.
+- **A failed raw `commitTx` keeps its transaction** (a stated limit, the coordinator's ruling on the #2299 red-team
+  pass, 2026-12-15). A channel caller's `commitTx` that fails leaves the transaction and its writers open, and their
+  pending bytes count in the session's room (`statfs`'s `used` includes them) until `abortTx`, the exec's end
+  (`FS_END`), a session switch, or the idle sweep (`FS_IDLE_MS`, 10 minutes, `src/session/fs-serve.ts`), which runs
+  only at the next `ml.fs` call. The members above never leave one open: each aborts its own on failure.
+
+#### The sweep of unheld files
+
+A session's files are deleted with the session, but three paths can leave them behind: a delete whose files were not
+forgotten (the worker stopped between the two), an eviction whose forget is not awaited, and a run that ends with no
+saved session (a run never saved, a snapshot dropped at a browser restart). The sweep is the backstop for those; it
+changes none of them.
+
+- **When.** At most once a day, at worker start or on the hourly alarm (`files.sweep`, `defineJob`). The day's stamp
+  (`ml_files_sweep_at`, `chrome.storage.local`) is written when a pass STARTS, so a pass that is skipped or cut off is
+  not retried at every worker start that day.
+- **Only after the worker has loaded what it knows.** A pass waits for the saved runs, the session store and the
+  session index to load (`hydrationDone`). A source that cannot be awaited skips the pass.
+- **Which sessions are held.** A session is held when any of these says so: `liveHeldSessions` (a chat this worker
+  hosts, a saved session, a run the worker holds, starts or restored, an open tab's page), a row in the session index,
+  a run with a detached task (`taskRunIdsStrict`), or a Python worker the offscreen document keeps for it. The first
+  three are asked in the worker; a task table it cannot read, the list of tables or one run's, skips the pass
+  (`tasks-unknown`). The last is one message to the offscreen document, which answers run ids only, and only to a
+  sender that is this extension and has no tab (`sender.id === chrome.runtime.id && !sender.tab`). The sweep never
+  creates the offscreen document to ask: a pass that reaches that step has already opened it to read the archive.
+- **Archived sessions are held.** Their files stay local as the only copy. The archive is asked for every session it
+  holds (`hashes`), whole or not at all: no paging and no cap, and a partial or failed answer sweeps nothing. It is
+  asked twice, once after the candidates are chosen and again just before the deletes, so a session a backup restore
+  adds in between is kept.
+- **An age belt.** A session is swept only if nothing under it changed for 7 days: the newest of its files' and
+  folders' `mtimeMs` and of its lost entries' times of loss. The store sets both. A renamed file or folder gets the
+  rename's time; what was under a renamed folder keeps its own times, so the session's newest time still moves.
+- **The order.** Candidates are the sessions with files or lost entries that are not held. A pass with none reads no
+  archive and asks the offscreen document nothing; it has still written the day's stamp. Otherwise the archive is
+  read, the age is checked, the archive is read again and the offscreen document is asked once. Then, before EACH
+  delete, the worker's own terms are asked again, fresh (`liveHeldSessions`, the index row, `taskRunIdsStrict`), so a
+  session that becomes held between two deletes of one pass keeps its files. A held session is never a candidate, so a
+  session being archived (written to the archive before it leaves the store) or brought back (written to the store
+  before it leaves the archive) is held at every check.
+- **What it records.** `files/sweep` when a pass starts; `files/swept` per session deleted, ONE record and no
+  `files/delete` beside it (the sweep deletes through the store, not through `forgetAgentFiles`), with the session's
+  id as `key` the way `run-state/drop` and `files/delete` name a run's id, and its node count and bytes; then
+  `files/sweep-done`, with a count of sessions whose delete failed, or `files/sweep-skipped` with a reason slug
+  (`no-store`, `not-hydrated`, `archive-unavailable`, `archive-late`, `py-unknown`, `tasks-unknown`). No path, file
+  name, label or error text.
+
+Limits:
+
+- **A browser whose archive cannot open never sweeps.** Without the archive an archived session cannot be told from an
+  ended one.
+- **An archive that opens empty** (its storage was reset) reads as nothing archived, and the files of those sessions
+  go. The sessions themselves are already gone then.
+- **A removal does not reset the age.** A session whose last change was a removal ages from its newest remaining file.
+  The age is a belt, not the rule that keeps a session's files.
+- **One delete wide.** A session a backup restore adds to the archive after the second read and before its own delete
+  loses its local files.
+- **The test seed** (`seedAgentFilesForTest`) writes files before the run is registered as starting. It runs only in
+  tests.
+
+#### Space and mounts
+
+BUILT 2026-12-08 (the coordinator's ruling on the disk half of the limits tooling, 2026-12-07; the memory half is
+MEMORY_LIMITS.md). Every figure is in bytes, and is exact or absent, never a guess. Like the memory figures, these are
+ask-only: nothing is added to the system prompt.
+
+- **`ml.fs.statfs(path, { bigint })`** answers Node's `StatFs` for any path under `/files` that exists, read live at the
+  call: `bsize` and `frsize` 1, so every figure is a byte count; `blocks` the session's quota (`filesQuotaMB`); `bfree`
+  and `bavail` what a write may still take; `files` and `ffree` 0 (no inode limit, as Linux reports one without). The
+  figures are the same for every path under `/files`: the quota covers `agent/`, and the attachments count toward none.
+  A path that does not exist is `ENOENT`, as `stat` is; `/tmp` and `/home` are not in `ml.fs` (they are the Python
+  sandbox's memory), so they are `ENOENT` too. It answers whether or not `ml.fs`'s writes are switched on, since a
+  Python cell writes there today.
+- **What a write may still take** is the quota less this session's stored files and every file of this session open
+  for writing on any channel (so two writes in flight are never told the same room), capped by the browser's own
+  estimate of the storage it has left (`navigator.storage.estimate`). That estimate is the browser's and is rounded, so
+  `bfree` can be the browser's figure rather than the quota's: statfs is advisory, as it is on any disk. Where the
+  browser gives no estimate, it is the quota left, which is exact about the quota. A session always has a quota (a
+  setting that is not a positive whole number reads as the default, and a quota that cannot be read refuses with
+  `EIO`), so there is no figure without one; a reader built without a quota (only in tests) answers `ENOSYS`, never a
+  made-up zero. `used` is this session's alone: no other session's files are counted or named.
+- **Python** reads the same figures with `os.statvfs` and `shutil.disk_usage` on `/files` (the mount's `statfs`,
+  `src/python/files-mount.ts`). Without it, Emscripten made up 1,000,000 blocks of 4096 bytes, half free. Python's
+  `/tmp` and `/home` are MEMORY_LIMITS.md's, section 3a.
+- **ENOSPC, and where its line reaches the model.** The quota's line is above ("The quota"). When the browser's own
+  storage runs out first, the commit fails whole (nothing lands, the usage is unchanged) and the line is: "ENOSPC: the
+  browser's own storage is full, so '<path>' was not written; this session's quota of N MiB was not reached. Remove
+  files under /files/agent/ (os.remove in Python), or ask the person to free storage in this browser." Both name the
+  file by its absolute path. A path in any line the model reads (these, the reader's `EACCES` refusals, and every
+  `ml.fs` error, Node's form included) is quoted as Node quotes one, with each quote, backslash, control, line
+  separator and invisible or bidi character written as its JavaScript escape (`\u{A}`), and cut after 200 characters
+  with its length said (`quotedPath`, `src/python/files-reader.ts`): a name a script chose cannot start a line or step
+  out of the quote. A plain path reads exactly as in Node. Neither tool showed the quota's line before 2026-12-08: a Python cell ended with
+  `OSError: [Errno 51] No space left on device` (Pyodide's ENOSPC is 51, not Linux's 28), and `ml.fs` with Node's
+  message for the code. Now each tool appends
+  the reader's line once, only to a call that FAILED on it: an `exec` whose error is `ml.fs`'s ENOSPC (the worker
+  appends it; the line never enters the isolated world), and a Python cell whose traceback ends in that `OSError` from
+  the mount (the mount keeps the newest line during the cell and empties it at the next cell's start). A script or cell
+  that caught the error, or failed on something else, gets nothing added.
+- <a id="ml-current-mounts"></a>**`ml.current.mounts`** (the name is open with Shane: `CURRENT_MOUNTS`,
+  `src/sw/sw-current-mounts.ts`, and this anchor are the places a rename touches) is a table read at the exec's start,
+  only for a script that names it, in a run the worker built, with columns `path`, `kind`, `exec`, `python`,
+  `lifetime`, `size`, `used`:
+
+  | path | kind | exec | python | lifetime | size | used |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | `/files/attached` | `attachments` | `r` | `r` | `this session` | null | null |
+  | `/files/agent` | `files` | `rw` (`r` with either of `ml.fs`'s write switches off) | `rw` | `this session` | the quota | this session's files |
+  | `/tmp` | `memory` | null | `rw` | `this run; gone if the sandbox dies` | null | null |
+  | `/home` | `memory` | null | `rw` | `this run; gone if the sandbox dies` | null | null |
+
+  Only exact figures enter it: on the `/files/agent` row, `size` and `used` are null only where the setting or the
+  store could not be read, and the browser's estimate never enters it (`ml.fs.statfs` reads that, live). A null in `exec` or
+  `python` means that tool does not see the folder. Python has no `ml.current`; it reads `os.statvfs`. The member is
+  kept out of the system prompt's one-line signature of `ml.current` (`ASK_ONLY_CURRENT`, `scripts/gen-api-docs.mjs`)
+  and documented in `agent_api_docs`.
 
 #### `ml.files` is superseded
 
@@ -1076,6 +1278,7 @@ RULED 2026-11-17 (Shane's idea, the details the coordinator's calls, in the coor
      from a call's end and from a commit to the shelf; a change made outside a call is seen at the next listing.
    - **Named cost.** The hint is a hint: a change made while no client is connected, or while the host is away, is
      seen at the next listing, never replayed. A tree may be out of date between a change and its hint.
+   - PROPOSED 2026-12-21: the slice's spec is "The browser over a folder on disk (item 8's slice)", below.
    - **Open, for the slice's own spec:** the coalescing window, which roots are watched beyond the session's own
      folder (the sync watches that folder only), and what a watch that overflows or dies reports.
 9. **A handle folder of one file is drawn as that file** (the coordinator, 2026-11-29). Every attachment lives at
@@ -1091,6 +1294,198 @@ RULED 2026-11-17 (Shane's idea, the details the coordinator's calls, in the coor
    folder through the same reader, but asks the worker for the secrets' forms once, not once per folder: the listing's
    channel keeps the first answer until it is disposed at the end of the request, and code's channels still ask at
    each call.
+
+#### The browser over a folder on disk (item 8's slice)
+
+PROPOSED (2026-12-21; the plan ruled by the coordinator the same day, its Q1 to Q8 and seven limits). BUILT the same
+day, the change hint the day after ("As built", at the end of this section). It specs item 8's two halves, the listing
+and the change hint, plus thumbnails and previews of a file in such a folder.
+It adds no host call and changes no host protocol: every call below is in window-ml-host's PROTOCOL.md, "Mounts". The
+panel is the chat page's (#2599); this section is what the runtime asks the host for and what it answers the panel.
+
+**What is true today**, read at main `1c1caf28`: `files.list` and `files.thumbnail` take `mount` and refuse any value
+but `files` (`src/session/session-commands.ts:970`, `:988`). No code calls the host's `mount`
+(`mountForSession`, `src/sw/sw-session-folder.ts`, has no live caller), so no session holds a host mount and no
+session's `/files` is the folder on disk. The `files-changed` hint is sent today on a commit to the shelf
+(`src/sw/sw-sessions.ts:1066`), on an event that attaches files (`src/session/session-server.ts:254`) and on a change
+to the hiding rules (`src/background.ts:1897`). It is never sent at the end of an `ml.sh` call.
+
+**Which folders the tree shows** (Q1; the mount ruled by the coordinator, 2026-12-21):
+
+- The roots are the `ml.sh` roots, `shellRoots` (Settings, Programs (`ml.sh`)), one setting for the whole runtime. So
+  every session shows the same roots, which is what Q1's "the roots the session holds" means.
+- **The roots listing.** `files.list` of `files` at `path: ""` answers, beside `count`, `mounts: [{ token, name }]`,
+  one per root, while a host is connected and has a root. The field is absent otherwise, and an older client ignores
+  it. `name` is the root's last path segment only. Roots that share one get a number suffix in settings order
+  (`work`, `work (2)`), so no parent segment reaches any client (ruled 2026-12-21). A hub client gets the same `token`
+  and `name`, and never the full path. Listing the roots mounts nothing.
+- **Only a person's command gets `mounts`** (ruled 2026-12-21). A run, `ml.fs`, a tool or a page message reaching
+  `files.list` of `files` at `path: ""` gets the shelf's answer, with no `mounts` field.
+- **The mount.** The runtime makes it, under the session's own stamp, on the first `files.list` naming a root's token.
+  It uses `mode: "ro"`, with no `uploads` and no `create`. A client never sends a path to mount.
+- **A panel mount writes nothing into the folder**: no marker, no `info/exclude` line, no record and no temp file.
+  The host writes a marker and the exclude line only when it makes or adopts a session's folder, which needs
+  `uploads`. On a `"ro"` mount, `store`, `remove` and `rename` are `EROFS` (window-ml-host PROTOCOL.md, "Mounts").
+- **The token.** The client holds only an opaque token the runtime mints per root. A token is never reused: a host
+  reconnect restarts the host's `m<n>` counter, so the host's id is never the token. The map from token to root and
+  host mount lives in worker memory and dies with the worker (`docs/dev/state.md`). After that the token answers as
+  an unknown one, and the client lists the roots again.
+- A token the session was not given, another session's token, or one whose mount is gone answers as a path outside
+  the mount does (`invalid`, item 8).
+- The session's own folder is not a second tree. While `mountForSession` has no caller, `files` is the shelf. Once
+  `/files` is the folder ("The proposal: primary follows the host"), `files` names it, and the panel shows no other
+  mount for it.
+- **Release, and the cap.** The runtime releases a session's panel mounts when the session's last subscriber ends.
+  It holds at most 16 panel mounts per runtime (`PANEL_MOUNTS_MAX`, proposed), well under the host's 64 per
+  connection, so `ml.sh` and the session folders keep the rest. At the cap, the least recently listed panel mount is
+  released and its token dropped, and its next listing answers as an unknown token. A host `Busy` on a panel mount
+  answers `unavailable`.
+
+**The listing** (Q2):
+
+- One directory per request, through the host's `list`, re-paged into `files.list`'s own bounds: at most 500 entries
+  and 256 KiB of JSON. `next` is an opaque cursor holding the mount's token, the path and the host offset.
+- A cursor is accepted only for the same session, token and path it was given for. Any other cursor is `invalid`,
+  as a cursor not of the runtime's form is.
+- An entry's `mtimeMs` is the host's `mtimeNs` divided by one million, floored. `kind` is `file` or `dir`. A host
+  `symlink` or `other` entry is listed as a `file`, with no thumbnail and no preview (below).
+- `readonly` is `true` for every entry, since the panel's mounts are `"ro"`.
+- `hidden` and `hiddenBy` come from the extension's hide list, matched against the real path. The real path is the
+  mount's realpath joined to the host-listed name, never the client's string. The host's `hiddenSecrets` is not
+  read: it is the sandbox's view and lists only a root's top.
+- The whole-folder `listing` of `mount` and `done` is never used. It stops at 768 KiB, and item 1 says lazy.
+- `count` is answered for `files` only.
+
+**The host away, or a mount replaced** (Q3):
+
+- With no host connected, a mount's listing answers `unsupported` with "not connected". The tree says the folder is
+  not connected and never draws the last listing as current (item 8).
+- A host `UnknownMount` or `MountReplaced` drops the token and answers the same way. A token used again after that,
+  even from a cursor, is unknown. The next listing starts from the roots.
+
+**The change hint** (limit 3):
+
+- At the end of an `ml.sh` call or a committed `ml.sh.put` in a session that has listed a mount, the runtime sends that
+  session one `files-changed`, with no `dirs`: every open directory is listed again.
+- It goes only to the session the call ran in. A session that never listed the root gets nothing, and neither does
+  another session that listed the same root: it sees the change at its next listing.
+- It is sent when any root the session has listed holds the call's cwd, the repository a git call acts in, a path
+  operand with `role: "write"` (`pathArgs`, `src/shell/sh-call.ts`), or the file the put landed. It is sent at most once
+  per session in 250 ms, after the window ends, whatever the calls changed.
+- Only a call that started sends it. One refused, never approved, or cancelled before its start sends nothing; one that
+  ran and failed, or was cancelled while running, sends it, since what it wrote before then is on disk.
+- The event is its type and its session on every route, a hub subscriber's included: no path, root token or program
+  name.
+- Why no `dirs`: they are shown paths of `files` only. A mount-qualified form is a session-contract change, left for
+  a later slice. "No dirs" already means every open one, so an older client reads it correctly.
+- The named cost of item 8 stands. A change made outside an `ml.sh` call, or while no client is connected, is seen
+  at the next listing. The host's watch (H16b) stays deferred.
+
+**Bytes stay on this browser** (limit 1; Q4, Q5, Q8):
+
+- A thumbnail or preview of a mount's file is answered only to a client of the runtime's own browser
+  (`CommandFrom.via` is `this browser`).
+- A hub client of that runtime gets the mount listing: the name, size, kind and hidden state item 5 rules, and
+  nothing of `detail`. Its tiles draw the kind icon, and a thumbnail or preview of a mount path from it answers
+  `unsupported`.
+- Whether a folder's bytes ever reach the phone is Shane's call and is not asked here.
+- The host that answers is the one local to the runtime, over its native port. A host reached over the hub answers
+  `mounts: false`; it is never asked and has no tree. That changes nothing a hub client of the runtime sees.
+
+**What is never read**, for a thumbnail, a preview or a size (Q6). The entry is still listed with its kind icon:
+
+- a path the hide list holds, judged on the real path after the host resolved it, at the time of the read, not the
+  time of the listing (item 3);
+- a path the host's `stat` calls `secret`;
+- a symlink, or anything but a regular file (the host answers `IsSymlink`, `IsDirectory` or `BadRequest`, and the
+  runtime asks nothing for a listed non-file);
+- a path with a `.git` component, compared case-insensitively, as `stat`'s `protected` is;
+- a path whose `stat` fails or answers no `basis`.
+
+**Thumbnails** (Q4; FILE_THUMBNAILS.md gives the drawing, the bounds and the failure text):
+
+- Per request: one `stat`, the checks above, then `fetch` chunks from offset 0 with that `basis` and
+  `cap: THUMB_SOURCE_MAX`. A file over the bound answers `EFBIG` before a byte is read.
+- The bytes go to the same offscreen worker that draws a shelf file. `ChangedSinceJudged` gets one fresh `stat` and
+  one retry, then fails.
+- A failed `stat` or `fetch`, a decode failure or a timeout each give the kind icon.
+- The bound on host reads the panel can cause:
+  - at most four thumbnail fetch chains in flight per runtime, across all its clients: the queue FILE_THUMBNAILS.md
+    already sets, with the same 16 waiting;
+  - at most 64 thumbnails per listing page of a mount, and at most `THUMB_SOURCE_MAX` read per thumbnail. A request
+    past 64 for one page answers `unavailable` and draws the kind icon.
+  - Proposed figures, exported beside the thumbnail bounds.
+- The client caches by token, path, size and `mtimeMs`. The runtime caches nothing. A cache entry never outlives
+  its token: an unknown or dropped token empties that mount's cache.
+
+**Previews** (Q5): the shelf preview's rules ("The preview", under "Opening a changed file from its edits row",
+below) apply unchanged: bounded, drawn and dropped, a binary file shown by kind and size, and the hidden state judged
+at the gesture. The bytes come through the `stat` and `fetch` path above under the preview's own bound. Nothing is
+added to what the person is shown.
+
+**The model's reach** (Q7): none. These are the person's commands only (item 4). No model tool, `ml.fs` member, run
+or page-started message reaches a mount's listing, thumbnail or preview. The read-only `mount` the panel makes is the
+runtime's, and a run's `ml.sh` call never sees it.
+
+**Red-team properties.** A command a remote device reaches gains a reach onto the real disk, so the pass AGENTS.md
+requires runs before the code PR merges. Each row below is written as a test that fails first:
+
+1. A forged token, and another session's token, are refused as a path outside the mount, and the host is not called.
+2. A token used again after `MountReplaced`, `UnknownMount`, a host reconnect or a worker restart is unknown.
+3. A cursor forged, edited, or reused across tokens, sessions or paths is `invalid`.
+4. `..`, `//`, `.`, an empty segment and a leading `/` in `path` are refused before the host is called.
+5. A symlink present at `stat` time, and one swapped in between `stat` and `fetch`, yield no bytes: `IsSymlink` or
+   `ChangedSinceJudged`.
+6. A hidden path asked for directly, by thumbnail or preview, reads no bytes. So does a path hidden by a rule added
+   between the listing and the request.
+7. A `secret` path asked for directly reads no bytes.
+8. A path through `.git` by case (`.GIT/config`), and a path through a symlinked parent, read no bytes.
+9. A file over the bound reads no bytes (`EFBIG`).
+10. A hub client asking a mount's thumbnail or preview gets `unsupported`, and its listing carries no `detail`.
+11. A run, `ml.fs`, a tool or a page message reaching any of the three commands with a mount token is refused.
+12. More than 64 thumbnail requests for one page, or more than four in flight, never makes more host reads than the
+    bound.
+13. Listing, thumbnailing and previewing a root leave the folder's entries and bytes unchanged: no marker, no exclude
+    line and no temp file appear.
+14. A client opening many sessions and roots never brings the host connection to `Busy`: past `PANEL_MOUNTS_MAX`,
+    the least recently listed panel mount is released first.
+15. A roots listing carries each root's `name` and `token` only. A hub client never gets a root's full path. A host
+    reached over the hub is never asked, and the roots listing then carries no `mounts`.
+
+**As built** (2026-12-21, `src/session/files-mounts.ts`, wired in `src/sw/sw-files-mounts.ts`). Where it differs from
+the text above, this is what the code does:
+
+- **A gone token is `invalid`, the first time too.** A token whose connection closed, or whose mount the host answered
+  `UnknownMount` or `MountReplaced` for, is dropped and answers `invalid` with "no such folder: list the roots again".
+  Q3's `unsupported` "not connected" is answered only by the roots listing, which then carries no `mounts`. A
+  connection that closes during a read answers `unavailable` with "the folder's host is not connected". Row 2 holds
+  either way, and a token lookup never asks whether a host is connected.
+- **A mount that is not a string**, or any mount other than `files` from a sender that is not a person, is `invalid`
+  as an unknown token, before the mounts layer sees it.
+- **Preview.** `files.preview` takes `max`, clamped to `FILE_PREVIEW_MAX` (256 KiB). On a mount it is judged as a
+  thumbnail is, with the host's 64 MiB `fetch` cap in place of `THUMB_SOURCE_MAX`. A file over that cap answers
+  `invalid` with the preview's too-large sentence, after the `stat` and before a byte is read. Inside it, at most
+  `max` bytes are read; `stopped` says the file is longer. An incomplete trailing UTF-8 sequence is dropped, a binary
+  file gets no text, and the text is masked as the model's would be (`forModel`). A mask that fails answers
+  `unavailable`. A hub sender gets `unsupported`, before the session or the mount is looked up. Without a `mount`,
+  `files.preview` reads the shelf (#2648's half, through the model's reader); `mount: "files"` answers `unsupported`
+  (the shelf is read without `mount`), and any other mount is a root's token or `invalid`.
+- **Row 9 extended.** The bound is judged on the host's `stat` size before any `fetch`, for a thumbnail and a preview,
+  and a thumbnail's bytes are judged again (header, pixel bound) after the head is read.
+- **Release.** The session server calls `unwatched(hash)` when no client subscribes to a session any more (a port
+  disconnect or an `unsub`), and the session's panel mounts are released then.
+- **The shelf half never reads a folder through the host.** A path in `files` with no `mount` is the shelf's, and no
+  code path turns it into a host `mount`, `stat`, `list` or `fetch`.
+- **The change hint, as built.** `sw-shell-call.ts` reports the end of every call that started, however it ended: done,
+  killed, or the host gone mid-call; a detached call at its real end. `PanelMounts.touches` compares it with the roots
+  the session listed, and the session server sends `files-changed` with no `dirs`. It counts the call's cwd, the
+  repository a git call acts in (`git -C <dir>`, whose argument is a read), each `role: "write"` path, and the file an
+  `ml.sh.put` landed. A root counts from its listing until the panel is released, also after the mount cap let its
+  host mount go. A hint waits 250 ms and covers every call of the session that ends meanwhile, so a
+  script of many calls does not list the open folders once per call.
+- **Named cost of the hint.** A program with no manifest that writes by an absolute path outside its cwd sends no hint:
+  its arguments have no roles. The change is seen at the next listing. A worker restart forgets every listed root, and a
+  worker evicted while a hint waits out its 250 ms loses that hint: the change shows at the next listing.
 
 #### A `python_install` candidate worker
 
@@ -1128,8 +1523,9 @@ are what the model reads.
    rule (ruling 34, "The gate"). Must not break: `ml.current`'s and `ml.sh`'s routing rows. BUILT (#2083), but for
    the dialect entry.
 3. `ml.fs` write members, the quota setting, and the parity corpus extended to them. BUILT: the reader's write side,
-   the store of run-made files and the quota setting, so Python's writes land. Not built: the `ml.fs` write members
-   and their parity rows, then `cp("@tool:…")`, both DEFERRED ("Writes", "Deferred").
+   the store of run-made files and the quota setting, so Python's writes land. BUILT 2026-12-07, switched on with the
+   name changes: the `ml.fs` file writes and their parity rows ("Writes", "Deferred"). BUILT 2026-12-16: the name
+   changes ("The name changes"). Not built: `cp("@tool:…")`.
 4. The Python mount on route A's type over the reader, slice 3's `files` as paths, the restart's remount. Must not
    break: route A's Stop rows, rerun on this server. BUILT (#2026, the async lane): the mount, remounted at every
    cell; its design was fixed by ruling 75's one store, not by the packages measurement. Not built: slice 3's `files`
@@ -1218,7 +1614,7 @@ opening it, so nothing can swap a component between the check and the open. A pa
   served, and a close does not push.
 - Bounded sizes. An open and the before copy are bounded by a size cap (256 MB (ruled 2026-11-13), "What follows" below):
   a file over it fails the open with `EFBIG` and a sentence naming `ml.sh`, so the worker's memory is never the limit
-  that is hit.
+  that is hit. What an edit of a large file may cost, below the cap and above it: "Editing a large file", below.
 - Stop between an open and its close. The host gets the file whole or not at all (the rename above), and the cell's
   diff line says the write did not land: `a.py was not written: the cell was stopped.`
 - Hard links. A write through a descriptor whose `fstat` shows `st_nlink > 1` is refused, since it would change a file
@@ -1234,6 +1630,45 @@ the archive folder or the host's config, by its resolved path; the mounted direc
 or a close after an unmount or a disconnect; a file over the size cap; a Stop between an open and its close; a write
 through a hard link; a page or a page-started run reaching a mount.
 
+**Editing a large file** (ruled 2026-12-15, Shane: "The write problem mostly concerns me when the model tries to edit
+some very large file because it would result in a large file allocation"; the mechanisms below are NOT BUILT and
+unmeasured).
+
+- The rule. An edit costs space and time in proportion to the bytes it changes, never to the size of the file. No path
+  of ours (a commit, a before copy kept for a diff, an undo or a write review) makes a second full copy of a file over
+  the cap, in memory or on disk, without the person saying yes first. When no cheap mechanism exists, the edit asks
+  first and says there is no undo. It never copies silently, and it never fails after a large allocation.
+- What holds today. A write to a mounted real file is staged whole: the open fetched the file into the worker (the
+  before bytes are what it fetched, "A cell's edits as diffs" below), and the host's `store` writes every byte to a
+  temp file beside it and renames it into place (H5; the host's PROTOCOL.md). So it costs the file's size on disk
+  and in the worker, and it is bounded by H1's 64 MiB whole-file ceiling: a larger file answers `EFBIG` before a byte
+  moves. The shelf (`/files/`) takes a write in chunks of at most 512 KiB and composes the new version from ranges
+  over stored chunks without copying bytes ("Writes"); it keeps a before copy only of a file of at most 1 MiB
+  (`BEFORE_FILE_MAX`), and of at most 8 MiB in all per cell (`BEFORE_CELL_MAX`); any other file gets its size before
+  and after and whether it changed (from its version), no copy and no hash. A program run through `ml.sh` writes
+  the file itself: nothing of ours copies it and nothing undoes it (its snapshot is the host's question, "A cell's
+  edits as diffs" below). So nothing built today makes a second copy of a file over 64 MiB.
+- What the rule constrains when the ceiling is raised or an undo is built. Each is to be measured by the host lane
+  before this spec commits to it.
+  - Our own writes (Python's mount, `ml.fs`) pass through the host protocol, so a ranged write in place is possible,
+    with an undo record that holds only the overwritten ranges. An append's undo is a truncate. The undo record has a
+    byte bound, and an edit past it asks. A write that replaces the file whole (a `w` open, a library writer) needs no
+    copy either: the old file is kept aside under another name until the decision and removed or renamed back after
+    it, so the disk holds both versions for that time and no byte is copied. A change of length in the middle of a
+    file shifts every byte after it, whatever the undo: only an overwrite and an append are cheap in place.
+  - A program under `ml.sh` writes straight to the kernel. A copy-on-write clone costs no data only where the file
+    system gives one on the same volume (an APFS clone, a reflink on Linux; unverified). Elsewhere a clone is a full
+    copy and falls under the rule: the run asks first, or keeps no before copy and its card says so.
+  - Raising the 64 MiB ceiling with the commit still a temp file and a rename would break the rule. The ceiling is
+    raised only together with a ranged write in place or a measured copy-on-write commit.
+  - The 256 MB cap on an open and its before copy ("Bounded sizes" above) stays a ceiling on what the worker may ASK
+    for. It is not permission to copy that much.
+  - A reader counts too. A member or tool that edits by reading the whole file, changing it in memory and writing it
+    back costs the file's size with no undo involved, so an edit member built for a large file takes a range, and one
+    that cannot refuses over the cap and says so.
+- What the model is told follows the limits rule (`docs/spec/MEMORY_LIMITS.md`): every figure a model reads is true or
+  absent. No model-facing sentence is written here; its wording comes with the build.
+
 **A cell's edits as diffs.** Per cell, not per write: a script may write a file several times, so the diff is the file
 at cell start against the file at cell end.
 
@@ -1243,10 +1678,172 @@ at cell start against the file at cell end.
 - A host mount: the before bytes are what the open fetched, so the diff costs nothing extra. Writes made by an `ml.sh`
   process are not seen this way; a snapshot of the workspace before the call is the host's question (an overlay
   filesystem's upper layer in a container, a copy-on-write clone on macOS, `git diff` for tracked files; guesses).
-- The model gets one line in the cell's result, never the diff:
-  `edited a.py (+3 −1); wrote out.csv (new, 2.1 KB); deleted old.log`.
-- The person gets a collapsed `edited 2 files` row on the step that opens to the diff, in the sidebar and both
-  exports. A binary file, or one over a size cap, shows its size and hash before and after, no diff.
+- The model gets one line at the end of the cell's result, never the diff. Built (slice 2, `sw-cell-edits-line.ts`)
+  for a run's own `python_exec` cell under `/files/agent/`:
+  `[files: edited '/files/agent/a.py' (+3 -1); wrote '/files/agent/out.csv' (new); deleted '/files/agent/old.log']`.
+  Each path is quoted as the discard line quotes one; past ten entries the line ends `; and N more]`. A file shown by
+  its sizes only says why: `changed 'P' (no line counts: …)`, over 1 MiB (`BEFORE_FILE_MAX`), the cell's files over
+  8 MiB before and after (`BEFORE_CELL_MAX`), binary, over `DIFF_MAX_LINES` changed lines, or no earlier copy; a
+  file another writer touched while the cell was open reads `changed 'P' (also changed outside this cell)`. The counts
+  come from the fakes, never from real bytes. Entries are in the order of their MASKED paths, ties in the order the
+  cell first touched them.
+- A hidden path is no part of the line, and nothing the line says depends on the size, order or existence of a path
+  hidden as its bytes left it: at the drop the store keeps no before copy of such a path and counts none of its bytes;
+  at the close a path the rule hides now is left out before anything is read. The rule and the secrets are those at
+  the END of the close's reads: a file hidden at any point up to the end of them has no entry, and a value registered
+  at any point up to then is masked (the rows are masked with the forms from before the reads and after them). A path
+  hidden as its bytes left it but visible at the close reads `no earlier copy`. One limit: a file visible as its bytes
+  left it and hidden at the close, or during its reads, has no entry at all, though the cell changed it, and its kept
+  copy (or the bytes read before it was hidden) still counts toward the cell's 8 MiB, so a visible file may read the
+  budget reason when the visible files alone fit. A hidden file's size is no secret from
+  the model (a listing shows it, with `hidden: true`), so this discloses nothing the listing does not.
+- A file whose only change is a registered secret value reads as edited, as the change is found on the real bytes;
+  the value itself never shows, since both sides are masked before they are diffed.
+- The person gets a collapsed `edited 2 files` row under the step's Out that opens to each file's diff, in the sidebar
+  and both exports. Built (slice 3, `step-edits.ts`, `step-edits-row.tsx`): the rows ride the stored step as its own
+  optional field `edits`, absent when the cell changed nothing, never in the result. A file shown by its sizes only
+  says so and why, no diff and no hash; one another writer touched reads `also changed outside this cell`, the model
+  line's words. The cut is made once, when the step is stored, in masked-path order: at most 128 KiB of rows per step
+  (the UTF-8 bytes of their JSON, `STEP_EDITS_ROWS_MAX_BYTES`) and 2000 rows (`STEP_EDITS_ROWS_MAX`); a file whose
+  rows would cross either reads `diff too long to keep` with its sizes, and a later file that fits still keeps its
+  rows. At most 10 files keep their rows (`STEP_EDITS_ROW_FILES_MAX`), and 100 entries are stored
+  (`STEP_EDITS_ENTRIES_MAX`), the rest a count, `and N more`. The cut's time is spent once, in the worker as the
+  cell's result is shaped, before the step is stored: it serialises each file's rows to count their bytes, so it grows
+  with what the close handed over (under 0.04 ms for an ordinary edit, 1 to 12 ms for ten files of 400 long differing
+  lines; `notebooks/cell-edits/`). No reader pays it again.
+- Where the rows go. A model reads only the `[files:]` line, never the rows. A page gets nothing of `edits`: a page's
+  own event has the field removed where it is admitted (`event-admission.ts`), and a page's debug dump
+  (`ml.__events()`) strips it. A hub's wire strips it, live and in a backfill. This browser's session store, archive,
+  backup and sync folder keep it, as they keep the rest of the step. Diffs are not searchable in this slice: the
+  archive's search text skips a step's `edits`.
+- Two stated limits. The rows are a snapshot of what was visible at the close: a file a rule hides after the cell
+  keeps the rows it was stored with, and no reader filters them again. A leased cell that detached past its lease
+  has no rows: its step closed with the detach text, and the late result carries the line in its task's text only.
+- The extension's chat page draws the row through the transcript's shared step view; a session read through a hub
+  has none (the wire strips `edits`).
+
+#### Opening a changed file from its edits row (proposed 2026-12-20, Shane; slices 1 and 2 BUILT 2026-12-21)
+
+A file name in a step's "edited N files" row ("A cell's edits as diffs", above; the `StepEditsRow` component) opens
+that file in the files panel ("The files panel", above) and shows a read-only preview of the file as it is now. The
+click opens a VIEW only: it reads, it never writes, and it starts no download, no reveal and nothing on the host.
+
+**What exists today** (Chat Page's reading, 2026-12-20, updated by slice 1):
+
+- Slice 1 (#2643) opens the files panel at a path through a one-shot signal, `fileGoTo` (file-goto.ts), set by the
+  edits row's gesture and taken by the `FilesPanel` of the same session, which answers it with its own `go(path)` on
+  the file's folder and marks the file's row. No message, command or address carries it: it lives in the page.
+- Slice 2 adds the one command that reads a file's bytes for the panel, `files.preview` ("The preview, as built",
+  below), and the overlay that draws its answer. Grid thumbnails are their own command (`files.thumbnail`,
+  FILE_THUMBNAILS.md).
+- The files panel lives only in the chat page's Dock (`dock.tsx`, panel id `files`). The DevTools panel's transcript
+  draws `StepEditsRow` too and has no files panel.
+
+**The gesture.** On a file name in the opened row: Cmd-click on macOS, Ctrl-click elsewhere, and Enter on the
+focused name (the name is already focusable, `tabIndex={0}`). A plain click keeps doing what it does today. The name
+is drawn as a link while the modifier is held, so the gesture is discoverable; its tip (`cursorTipPlain`, the path is
+outside text) gains one line saying what the gesture does. Double-click is not used: it selects the name's text.
+
+**What it does, by surface.**
+
+- The chat page: opens the files panel if closed (as the session menu's Files row does: the panel still never opens by itself),
+  moves it to the file's folder and selects the file's row, then shows the preview beside or under the row. The panel's
+  location is lifted out of `FilesPanel`'s local state into a one-shot "go to" signal the panel consumes and answers
+  with its existing `go`, so there is one reveal, not two.
+- The DevTools panel and the overlay sidebar have no files panel; what the gesture does there is an open question
+  below. Fixed either way: it never opens a files view inside a web page; any address it opens carries the session and
+  the path only and opens a view only; and a page can neither produce that address nor have it opened for it.
+- A session read through a hub: the step carries no `edits` (the wire strips them, live and in a backfill), so there
+  is no row and no gesture.
+
+**The preview.**
+
+- The file AS IT IS NOW, labelled as such, read through the same reader as the model's reads: the hide rule and the
+  secret mask apply, so the preview never shows more than the model could read. It is not the cell's "after" side.
+- The entry's `path` is the name as `/files` shows it, masked. The preview opens the file the listing shows under that
+  name; a name that does not resolve to exactly one shown file opens nothing and says so.
+- Three states besides "shown", each with its own words:
+  - Changed since this cell. Decided on one quantity: the entry's `after` (the file's size in bytes at the cell's
+    close, real bytes) against the size the reader returns now. A different size: the file is shown with a line
+    saying it changed since this cell. The same size decides nothing (the entry keeps no hash or version), so no line
+    is drawn, never "unchanged". An entry with no `after` (the cell deleted the file) whose file exists now is shown
+    with a line saying the cell deleted it and it exists again.
+  - Deleted since: the reader finds no file where the entry has an `after`. Nothing shown, said so, no bytes read.
+  - Hidden now: the hide rule covers the path at the time of the gesture. Nothing read, nothing shown, said so: a
+    hidden file is listed by name and the browser never reads its bytes, "to preview, size or anything else" (item 3
+    of the files panel's menu rules, above).
+- Bounded: a preview reads at most a fixed byte count of the file's start and says when it stopped; a binary file shows
+  its kind and size only. Every figure shown is true or absent.
+- Drawn as text, or through a file-type renderer's `whole text` form when one declares it and the file parses
+  ("File-type renderers for a cell's edits", below: one contract with the edits row, the bound and what is drawn past
+  it), with the same rendered/raw rule.
+- Drawn and dropped. Preview bytes never enter a run's context, a tool result, an export a model reads, a hub message
+  or a sync; nothing of them is stored.
+
+**The command.** A new read-only session-contract command (SESSION_CONTRACT.md, "Commands"; never a direct `chrome.*`
+or host call from `src/chat/`, item 2 of the same rules), `files.preview(sessionKey, path, max)`, answered by the
+runtime from its reader. `max` is the caller's request only: the runtime clamps it to its own bound, and the bound is
+the runtime's, never the caller's. It is judged from the SENDER, never from what the caller says, as the hide menu is:
+an extension page of this browser gets the preview; a hub client gets only shown names and no `detail`
+(files-menu.tsx), so the hub path refuses a preview until a ruling says what a sealed stream may carry of a file's
+bytes. A page never reaches it: it is not in `HANDLE_MAP` and no page-started type leads to it.
+
+**Download and Open in Finder** are later slices, each started only by the person, only in an extension page (Chat
+Page's standing rule: file open, download, preview and reveal only in secure surfaces and only by the user).
+
+- Download covers a file the session's own storage holds. It is an exit from the store that the read mask may not
+  cover, so its plan goes to the coordinator before any build, with the mask question stated: masked bytes or the
+  person's real bytes, and the say-so the person gets either way.
+- Open in Finder (reveal on the host's disk, for a mounted directory) goes through the process host and keeps its own
+  red-team session pass before it is built.
+
+**Red-team pass** (slice 2), written by a red-team session, not the builder: a page cannot start the preview, by
+message or by a forged sender; a hidden file's bytes are never read by a preview, including one hidden after the cell;
+the preview's text meets the secret mask; `max` past the runtime's bound reads the bound; the hub path refuses; the
+gesture on a name in a step that a page sent (no `edits`, stripped at admission) has nothing to open.
+
+**The preview, as built** (slice 2, 2026-12-21; the coordinator's rulings on the plan).
+
+- The bound is `FILE_PREVIEW_MAX`, 256 KiB (session-host.ts), shared with the files host: the runtime reads at most
+  `min(max, FILE_PREVIEW_MAX)` bytes of the file's start, whatever `max` the caller sent. `max` is absent or a safe
+  integer of at least 1; anything else is `invalid`.
+- The answer is `{size, text?, read, stopped}`: `size` from the read's own stat, `read` the bytes taken from the
+  store (never more than the bound), `stopped` when `read` is less than `size`.
+- The tail rule: a read that stopped drops an incomplete UTF-8 sequence at its end before anything else looks at it.
+  The binary rule then runs on what is left (`isBinary`, cell-edits.ts: a NUL byte or invalid UTF-8): a binary file's
+  answer has no `text`, and the overlay shows its kind and size only.
+- Without `mount` every path is a store path under `/files/`, so a root-like path is `not-found`. With `mount` the
+  answer is `unsupported` ("this runtime shows no previews") until a mount's preview is built.
+- A hub client is refused `unsupported` ("previews are shown only on the device that holds the files") before any
+  lookup, whatever it asks.
+- Every refusal's message is exactly one of the fixed sentences in files-preview.ts (`PREVIEW_SENTENCE`, byte-identical
+  to the files host's copy). A reader's message that starts with a sentence and a space keeps that sentence; any other
+  message becomes its kind's own sentence, so no path, stored name or size the reader wrote reaches the client. The
+  match is by prefix because the server's refusals carry no error code (codes are mapped in `readerRefusal`).
+- The text reaches no log, storage, cache or IndexedDB, in the runtime or in the page; the overlay holds it in
+  memory while it is open and drops it on close.
+- The runtime lists `filePreview` in its capabilities; the panel offers the preview only then.
+
+**The overlay** (Shane, 2026-12-21): the preview is drawn as a full-page overlay in the style of a file viewer, the
+chat page's image lightbox generalised into one shell: the file's name at the left of its top bar, the rendered/raw
+toggle and Close at the right, Esc or a click on the backdrop closes it. Its body is the renderer's `whole text` view
+when one declares the file's type and parses it, else the text as numbered lines, else "Not a text file" and the
+size; a stopped read adds one line, "Showing the first <read> of <size>", from the reader's figures. A click or Enter
+on a shelf file's row or tile opens it, and so does the edits row's gesture once the panel has gone to the file. When
+the file's folder is listed again while the overlay is open and the file is no longer listed, or is hidden, the
+overlay drops the text and says which.
+
+- "Changed since this cell" is not drawn: the go-to signal carries no `after` size, so that figure is absent rather
+  than guessed. It returns when the signal carries the entry's size.
+
+**Slices.** (1) the "go to" signal and the gesture, with no preview (the panel at the file's row; BUILT, #2643);
+(2) the preview command and the overlay, with their red-team rows (BUILT); (3) Download, after its plan is read;
+(4) Open in Finder, after its red-team pass; (5) the DevTools panel's and the overlay sidebar's gesture, below.
+
+**The DevTools panel and the overlay sidebar** (Shane chose (a), 2026-12-21). The gesture opens the chat page's view
+of the same session at that file, in a new extension tab; the other option was a tip naming where the file can be
+opened. Built in its own change after slice 2, with its own red-team rows, under the fixed points in "What it does, by
+surface".
 
 **To measure first** (the Pyodide lane, through the coordinator): route A's Stop latency during a blocked read, the
 cost of one round trip, an `os.walk` and an `import` over a mounted real workspace, opening a file of several GB
@@ -1325,9 +1922,14 @@ the coordinator's value, Shane may override).
   action, and the run's banner a chip per mount. The model is told the mounts and their modes in one line. A cell's
   mount list names each mount by its real path, unscrubbed: a cell cannot expand `~`, and a path the model cannot open
   is worse than the username; everywhere else a path under the home is written as `~`.
-- The diff's cap. A text file of up to 1 MiB on both sides gets a diff, shown to 400 changed lines with "show all"
-  beyond; a larger or binary file gets its size and hash before and after. The shelf keeps a before copy only of files
-  under the cap, which also bounds what it holds during a cell. The row is collapsed and has no setting to turn it off.
+- The diff's cap. A text file of at most 1 MiB on both sides, whose differing region (after the lines common to both
+  ends are set aside) is at most `DIFF_MAX_LINES` (400) lines on each side, gets a diff, collapsed to its changes with
+  context; any other file gets its size before and after and whether it changed. There is no second cap: one file's
+  diff is at most 2·`DIFF_MAX_LINES` rows plus context. The shelf keeps a before copy only of a file of at most 1 MiB,
+  and at most 8 MiB per cell in all, which also bounds what the cell's close reads; past either, the file is
+  stat-only. A hidden path gets no row, no name and no size. Each side is masked whole before the two are compared,
+  never after, and line numbers are those of the file as the model reads it (after masking). The row is collapsed and
+  has no setting to turn it off.
 - Paths in an export. A real host path carries the person's username (`/Users/sb/...`), and the exports are shared.
   Both exports write the home directory as `~` (`~/git/window-ml/README.md`) by default, and say so in their header
   (`the home directory is written as ~`), since an export carries what the model saw (`docs/dev/export.md`) and a
@@ -1343,6 +1945,163 @@ the coordinator's value, Shane may override).
 **Owners.** This text, the diff row and the provenance of a file read from a mount: the chat-page lane. The channel and
 the mount: the Pyodide lane. The host's scope check, the argv mapping and the `ml.sh` snapshot: the host lane, as
 stated in "What window-ml-host must do" below.
+
+#### File-type renderers for a cell's edits (proposed 2026-12-20, Shane; NOT BUILT)
+
+A file in a step's "edited N files" row is drawn today as line diff rows (`DiffLines`). For some file types a RENDERED
+diff reads better: a CSV or TSV as a table whose removed, added and replaced records are marked, drawn by the dataframe grid the
+transcript already has (`PyDfTable`, TABLE_VIEW.md). This section states what a renderer is, what it may read, what is
+stored for it, and what an old step draws. It has two callers: the edits row, and the preview of a file as it is now
+("Opening a changed file from its edits row", above), which Chat Page's preview overlay draws. Both call the same
+renderers; neither caller builds a second set (AMENDED 2026-12-20, the coordinator's boundary ruling on #2599).
+
+**What a renderer is.** A pure function in the shared session views, keyed by an extension: it takes one input in one
+of the two forms below and returns a view, or nothing. Nothing means that form's line view is drawn, as today. A
+renderer returns nothing whenever it cannot draw its input TRUTHFULLY: rows it cannot parse, a record that spans
+lines, a column count that differs within a side, no header when it needs one. It never guesses, and it never reads
+anything but its input: no file, no store, no command. So a renderer adds no exit from the store and no read the mask
+does not cover.
+
+**One contract, two input forms** (AMENDED 2026-12-20, the coordinator's terms).
+
+- `rows`: one stored entry's masked, collapsed diff rows, and its `head` when it has one (below). The edits row's
+  form. Its line view is `DiffLines`, as today.
+- `whole text`: a file's masked text as the preview's reader returned it, its extension, and whether the read was cut
+  (below). The preview's form. Its line view is the text drawn as numbered lines, as the preview draws a file with no
+  renderer.
+- Each renderer DECLARES the forms it takes, beside its extensions, in the one registry. A form a renderer does not
+  declare draws that form's line view, with no switch; so a renderer written for one caller costs the other caller
+  nothing until it declares the second form.
+- The input carries the form's data and the extension only: no session key, no path beyond its extension, no step, no
+  surface and no caller. A renderer never learns which caller it has, so it cannot draw one caller's input differently
+  from the other's except by what the form itself holds.
+- What masks the input is the caller's, before the renderer is called, and is the same for both forms: the edits row's
+  rows are each side masked whole at the cell's close (edits-as-diffs ruling); the preview's text is read through the
+  reader the model's reads use, with the hide rule and the secret mask applied. A renderer sees no real byte in either
+  form.
+
+**Diff or whole file: each form draws what it is, never the other** (settled 2026-12-20).
+
+- `rows` draws the CELL'S CHANGE, as a diff. It never draws the whole file: the stored entry holds a cut of the
+  change, not the file.
+- `whole text` draws the FILE AS IT IS NOW, with no diff. It never marks a change: it has no before side (the before
+  copy lives only until the cell's close), and a diff of the preview against the entry's rows would pair lines the
+  rows do not state. The preview's "changed since this cell" line is the preview's own, decided on size as stated
+  above; the renderer draws none of it.
+- One renderer may take both forms, under the same parse rules. CSV and TSV do: `rows` as a table of removed, added and
+  replaced records (below); `whole text` as a plain table, line 1 its header. The column-count rule is the same in
+  both: when any record's column count differs from the header's, the renderer returns nothing and that form's line
+  view is drawn.
+
+**The `whole text` bound, and what is drawn past it.**
+
+- The text a renderer is given is at most `FILE_PREVIEW_MAX` (256 KiB), the preview command's bound (the runtime's
+  value, never the caller's). The renderer is never given more and never asks.
+- A file at or under the bound is given whole, uncut. A larger one is given its start, cut at a character boundary
+  (the tail rule, "The preview, as built", above), with `cut` set. A renderer that takes a cut text drops the cut's
+  last line when it does not end at a line break; CSV and TSV return nothing when that line holds an odd count of
+  quotes (the cut fell inside a quoted field). When the start holds no line break, the renderer has no record and
+  returns nothing, and the preview draws the start as text with its "stopped at" line.
+- A renderer declares whether it takes a cut text. One that does not draws the line view of a cut text. CSV and TSV
+  take it: a record is one line, so a cut at a line break drops whole records only, and line 1 (the header) is always
+  inside the cut. The grid draws the records it was given and no count of the file's records; the preview's "stopped
+  at" line, outside the renderer, says how much of the file was read, from the reader's figures. A figure the person
+  reads is true or absent.
+- A binary file is never given to a renderer: the preview shows its kind and size only, as stated above.
+
+**What is unchanged.** Every rule below about the `rows` form, the CSV renderer, the stored `head`, where `head` goes,
+the upgrade row and rendered|raw holds as written before this amendment; the amendment adds the second form and the
+caller-blindness line, and changes no rule of the first.
+
+**The first renderer: CSV and TSV** (`.csv`, `.tsv`; the delimiter DISCOVERED as every table's is, `sniffDelimiter`,
+`parseDelimited`, table-data.ts).
+
+- Takes both forms and a cut text. In `rows`, it reads the entry's `rows` (already masked, collapsed): each `del` and
+  `add` row is one record; each `same` row is context; a `gap` is a skipped-records marker drawn as the grid's own
+  gap. In `whole text`, each line after line 1 is one record, with nothing marked. The rules below hold in both forms,
+  except pairing and the stored `head`, which are the `rows` form's only.
+- Pairing: inside one hunk, a run of k `del` rows followed directly by a run of k `add` rows is k REPLACED records,
+  paired by position, with each differing cell marked. "Replaced", not "changed": the rows do not state that the same
+  record survived, only that k lines gave way to k lines at that place; the view's own label, if it has one, uses the
+  same word. Any other shape is removed records and added records, unpaired. No pairing by content: a pairing the
+  rows do not state is a guess.
+- The header. The collapsed rows hold line 1 only when a change is within `DIFF_CONTEXT` lines of it, so most diffs
+  of a long CSV do not carry the header. A stored entry therefore gains one field (below). With no header available,
+  the renderer returns nothing (line rows), never numbered columns presented as if they were the file's.
+- `head` and the rows agree, or nothing is drawn: when the header's column count differs from the rows' column count,
+  the renderer returns nothing.
+- Masking can change structure. The rows and `head` are parsed AFTER masking, so a masked value that held the
+  delimiter, a quote or a line break changes that row's column count or quoting. The renderer does not try to undo
+  the mask: the row then fails the column-count rule, and the renderer returns nothing (line rows).
+- A quoted field that holds a line break: no rendering (decided 2026-12-20). A record spanning lines returns nothing,
+  since a `del` or `add` row is one line and a record split across rows cannot be told apart from two records.
+- Numbers right-aligned and cells drawn as the grid draws them; nothing is computed over the rows (no sums, no
+  summary mode): a figure the person reads is true or absent, and the rows are a cut.
+
+**The stored field: additive and optional.** `StepEdit` gains:
+
+```ts
+/** The file's first line, masked as the rows are, for a renderer that needs a header (CSV/TSV only); absent when the
+ *  rows already hold line 1, the file has no line 1, the type has no renderer that reads it, or it is over the bound. */
+head?: string;
+```
+
+- Made at the close (cell-edits.ts), from the SAME masked whole text the person's rows come from (`*` form), so it
+  meets the edits-as-diffs secrets ruling unchanged: both sides masked whole first, nothing taken from real bytes. Taken
+  from the after side, or the before side when the file was deleted. Set only for entries that have `rows`, only for
+  the extensions a renderer reads (a fixed list in step-edits.ts, not the sidebar's registry), and only when line 1 is
+  not already in the rows. A file type with no renderer yet stores no `head` (decided 2026-12-20): only what a reader
+  uses is stored, so a renderer added later draws an old step's line rows.
+- Bounded: at most `STEP_EDITS_HEAD_MAX_BYTES` (4 KiB, UTF-8) or absent. Its bytes count toward
+  `STEP_EDITS_ROWS_MAX_BYTES` with the file's rows, so a step's stored edits are no larger than today's bound. An
+  entry whose rows are cut to sizes only (`long`, `many`) keeps no `head`.
+- A hidden path has no entry, so it has no `head`; the field adds nothing a path hidden at the drop could depend on.
+- The model reads none of it: the `[files:]` line is unchanged.
+- Nothing else in the stored shape changes; no field is renamed, re-typed or removed. It is the only change to
+  stored data in this section. Anything beyond an additive optional field goes to Shane first.
+
+**Where `head` goes: the same as `rows`, with no new code path.**
+
+- Strip: a page's dump, a page's own event at admission, and a hub's wire (live and backfill) remove the whole `edits`
+  field (`withoutStepEdits`; event-admission.ts), so `head` goes with it.
+- Store: the session store, archive, backup and sync folder keep it, as they keep the rest of the step. The archive's
+  search text skips the whole `edits` key (db.ts), so `head` is not searchable either.
+- Export: JSON export copies `edits` whole, so `head` appears under `ExportStep.edits.files[]`; export.schema.json's
+  `edits` description gains one sentence, a schema widening with no version bump (export.md). The Markdown export keeps
+  writing each file's fenced `diff` (the raw rows): a renderer is a view, and an export carries what is stored.
+
+**The upgrade row.** A step stored before `head` existed (a fixture of today's `StepEdits`, written by
+`stepEdits()` at 98e644c1) is read by the new code: a CSV entry whose rows hold line 1 draws the table; one whose rows
+do not draws the line rows, as today, with no switch offered (there is no rendered view to switch to). Nothing is
+rewritten in place; an old step never gains a `head`.
+
+**Rendered and raw, by view** (PYTHON_EXEC_RENDERER.md §5's rule).
+
+- The full (DevTools) view: a file with a rendered view gets the per-block rendered|raw switch (`useRawView`, the
+  descriptor pattern in agent-detail.tsx). Raw is the line rows, unchanged.
+- The calm view: rendered when the renderer returns a view, no switch (as every calm block). An opt-in calm switch per
+  file type is a new settings flag, so it goes in the DevTools Settings panel first (AGENTS.md), and is not in the first
+  slice.
+- Either view: a renderer that returns nothing draws the line rows with no switch.
+
+**Red-team rows** (written by a red-team session, not the builder): a registered secret value in a CSV header or cell
+never shows in `head` or in the rendered grid; a header past the bound gives no `head` and the line rows; `head` never
+reaches a page's dump, a page's admitted event, a hub event or a backfill; a hidden file has no `head`; a step's total
+stored bytes with `head` stay at or under `STEP_EDITS_ROWS_MAX_BYTES`; a registered value never shows in the grid or the
+line rows, and where masking breaks a record's structure (an unquoted comma, tab or CRLF, or a value that takes the
+field's closing quote), in the header or in a cell, the file gives the line rows and no grid (the mask is one star per
+byte, so a value quoted inside a valid record keeps its column count and draws as stars); a `head` whose column count
+differs from the rows' gives the line rows and no grid. For the `whole text` form, with the preview command's rows
+(written then, by the same rule): a registered value in a previewed CSV's header or cell never shows in the grid; a cut
+text draws no partial record and no record count; a text past the bound is never given to a renderer whole.
+
+**Slices.** (1) This section, as a spec PR. (1a) This amendment, the second input form, as a spec PR. (2) The registry
+with both forms in its contract, `head` at the close and in the cut, the CSV renderer's `rows` form, the switch in the
+full view, the upgrade fixture, and the export schema sentence. The `whole text` form is BUILT with its caller, the
+preview command's slice: built earlier, it is code only tests reach. (3) Further renderers (JSON structure, images),
+each a spec line first: an image diff needs both sides' bytes, which the stored entry does not hold, so it is a reader
+question (the preview command's, "Opening a changed file from its edits row") and not a renderer.
+
 
 ### `/files` on the person's disk, when a host is connected (proposed 2026-11-13)
 
@@ -1494,10 +2253,13 @@ caller.
   `list` does, but the file system sets the resolution: nanoseconds on APFS and on ext4 with large inodes, one second on
   HFS+, two seconds on FAT. A LIMIT, stated: an in-place change that keeps the size and the inode and lands inside that
   resolution, or a writer that sets the mtime back, is not seen until the file changes again.
-- **Past the cap.** The listing stops at the host's `WALK_CAP`, 20 000 entries, with `truncated: true` (H14, amended). A
-  truncated listing cannot tell a removal from an entry it did not reach, so neither (c) nor (d) runs on it, at a call's
-  end or at a mount. The panel says once per session, until a full listing succeeds: `This session's folder holds over
-  20 000 entries, so its browser copy was not brought up to date.`
+- **Past the cap.** The listing stops at the host's `WALK_CAP`, 20 000 entries looked at (`truncatedBy: "entries"`), or
+  at 768 KiB of encoded entries (`truncatedBy: "bytes"`), whichever comes first, with `truncated: true` (H14, amended;
+  the host's PROTOCOL.md). The byte bound is what keeps the host's message under Chrome's 1 MiB, and it comes first at
+  about 6 000 to 8 000 entries, by path length. A truncated listing cannot tell a removal from an entry it did not reach,
+  so neither (c) nor (d) runs on it, at a call's end or at a mount. The panel says once per session, until a full
+  listing succeeds: `This session's folder holds too many files to list at once, so its browser copy was not brought up
+  to date. The files on disk are not affected.`
 - **The cost of the hashes.** The worker hashes only what it fetches: each created or modified regular file under the
   quota, once per pass, so a pass hashes at most the session's quota in bytes, and each file at most the fetch cap. An
   unchanged file is never read. The host hashes a file only to compare a `store`'s or a `remove`'s basis (H8), and only
@@ -1603,13 +2365,57 @@ coordinator the same day.
     records the name the host made. Past `-20` the mount fails: `No free folder name for this session under
     <workspace>/window-ml-files (tried <name> to <name>-20).` An existing directory is never adopted, never written
     into and never merged. The session's record, never the name, says which folder is a session's.
-  - A stated limit (2026-11-29): an archived session's record does not travel with it, so a session archived and then
-    restored makes `<name>-2` at its next mount, and the old folder stays, unadopted and unsynced, until the archive
-    carries the record.
+  - The owner marker (H19, window-ml-host#75 and #77): beside each folder the host keeps `<name>.session`, the SHA-256
+    of the session id, never the id itself, and checks it at every remount. A remount whose marker is another session's
+    answers `FolderTaken`: the worker makes a new folder under the next free suffix, records it, leaves the other folder
+    as it is, and says `This session's folder 2026-11-20-q3-sales-7c41e2 in ~/git/proj/window-ml-files belongs to
+    another session, so a new one was made: 2026-11-20-q3-sales-7c41e2-2. The other folder was not changed.` On a
+    read-only mount nothing is made, the record stays, and the line ends `belongs to another session; a new one is
+    made at the next read-write mount.` The worker reads the code, never the message; `MountRefused` (a shape on the
+    disk) still passes through.
+  - The name is the host's ASCII alphabet (`[A-Za-z0-9._-]`, window-ml-host#76), which every name above is in; a name
+    outside it is `BadRequest`, which the worker never sends. After a create the host reads the name back, and a volume
+    that stored it as other bytes answers `NameRewritten`: the worker tries no further suffix (the volume would rewrite
+    each the same way), records nothing, mounts with no folder, and says `This session's folder could not be made in
+    ~/git/proj/window-ml-files: this disk stores the name 2026-11-20-q3-sales-7c41e2 differently from how it was
+    written. /files is the browser copy here.`
+  - Both at once: a folder that is another session's, then a new name the disk rewrites. One line replaces the two,
+    said once per session in a worker's life: `This session's folder 2026-11-20-q3-sales-7c41e2 in
+    ~/git/proj/window-ml-files belongs to another session, and a new one could not be made: this disk stores the name
+    2026-11-20-q3-sales-7c41e2-2 differently from how it was written. /files is the browser copy here.` The record keeps
+    the taken name, which is never mounted: each remount reads its marker again and is refused. A later read-write
+    mount on a disk that no longer rewrites the name makes the folder and says the usual line.
+  - The record travels with the session (2026-12-05): moving a session to the archive, a month file and a backup
+    carry its `{ root, name }`, and bringing it back restores it, so its next mount finds the same folder. A record
+    read back from the archive, a month file or a backup is taken only when it could be this session's own
+    (`folderRecordFits`): an absolute root with no control characters, and a name of the host's form that ends in this
+    session's six-character id part, or in that part and a suffix `-2` to `-20`. One folder, one session: such a
+    record is also refused when another session this browser holds (in the live store, or in the archive under another
+    id) already records the same root and name, and the session then makes its own next name. Six characters cannot
+    say whose a folder is, so a file can choose an id that shares them with a session the person has; this rule is what
+    keeps that file from mounting the other session's folder, and two honest sessions that share the six characters
+    keep theirs, which have different names. Stated limits:
+    - a session archived by an earlier version has no record, so it makes `<name>-2` at its next mount and the old
+      folder stays, unadopted and unsynced;
+    - a crafted file can still name a folder whose session this browser does not hold: one deleted here whose folder was
+      left on disk, or one that exists only on another machine or in another profile. The owner marker (above) closes
+      that for every folder that has one: such a file's session is refused it as `FolderTaken` and makes its own;
+    - a folder made before H19 (by window-ml-host v0.12.0 or v0.12.1) has no marker until its first read-write mount
+      adopts it for the session that mounts it. Until then any session may mount it read-only, and a read-only mount
+      adopts nothing. Its own session's first read-write mount adopts it with nothing said and nothing changed for the
+      person;
+    - the marker is no boundary against a program: anything under `ml.sh` with the project mounted read-write can write
+      in `window-ml-files/`, the marker included.
   - A folder the person renamed or moved in Finder is lost to its session: the next mount finds no folder by the
     recorded name and makes a new one, and the panel says `This session's folder 2026-11-20-q3-sales-7c41e2 is gone from
-    ~/git/proj/window-ml-files; a new one was made.` The browser copy keeps working. Until `mount`'s answer carries the
-    root's `~` form, the line names the raw path (`/Users/p/git/proj/window-ml-files`).
+    ~/git/proj/window-ml-files; a new one was made.` On a read-only mount nothing is made, the record stays, and the
+    line ends `is gone from ~/git/proj/window-ml-files; a new one is made at the next read-write mount.` The browser
+    copy keeps working. Until `mount`'s answer carries the
+    root's `~` form, the line names the raw path (`/Users/p/git/proj/window-ml-files`). On a case-insensitive volume a
+    rename that changes only case still opens by the recorded name, and the host's read-back answers `NameRewritten`;
+    the worker treats it as gone too, so the outcome is the same on every volume, and the line says `This session's
+    folder 2026-11-20-q3-sales-7c41e2 in ~/git/proj/window-ml-files now has another name on disk; a new one was made.`
+    (on a read-only mount: `now has another name on disk; a new one is made at the next read-write mount.`)
   - A workspace mounted while the session's folder is recorded in another one gets no folder: it mounts with no
     `uploads`, `/files` stays the browser copy there, and one line on the session says `This session's folder is
     ~/git/proj/window-ml-files/2026-11-20-q3-sales-7c41e2; in ~/git/other, /files is the browser copy, not a folder on
@@ -1808,7 +2614,8 @@ configured roots (`configure`), one list, not a second one beside it.
   no longer contain a mount drops it, since the roots are the ceiling it was checked against; the connection closing
   drops every mount. AMENDED 2026-11-29 (the files-host lane, against host main): the host drops a mount when its root
   is no longer the deepest root that holds its path (`session.rs`), so a `configure` that adds a root nested between the
-  mount's root and its path drops it too.
+  mount's root and its path drops it too. AMENDED 2026-12-05 (the coordinator, "`/shared/packages/`" below): `/shared`
+  joins the reserved prefixes, so a mount at, under or above it is refused. Not built.
 - H3. The host holds each mount's directory descriptor from `mount` and compares its device and inode on every request;
   a mismatch refuses the request and reports the mount as replaced.
   AMENDED 2026-11-13 (host lane): the id plus the session string is checked on every request. A host port cannot tell
@@ -2251,11 +3058,13 @@ document pushed the unlink or rename into each live worker's MEMFS (item 1). Upl
 waits: the model copies from `attached/` (session-store's account: a person cannot upload into `agent/`, but can
 rename, move and delete there).
 
-**The files panel and a storage page.** The files panel (above) becomes the browser for this directory: a row per file
+**The files panel and a storage page.** (The person's delete, rename, move and download: [`FILE_MANAGE.md`](FILE_MANAGE.md),
+proposed 2026-12-20.) The files panel (above) becomes the browser for this directory: a row per file
 with its name, size, who made it (the person, run R cell N, read from disk), when it was created and last modified, its
 frozen versions, and which runs read it. Two groups, the person's files and the run's. Actions: open, download, delete,
 rename and move (writable part only), and put to disk. A storage page across sessions shows the total, the use per
-session and the quota, sorts by size and age, and deletes in bulk. Deleting a file deletes its versions.
+session and the quota, sorts by size and age, and deletes in bulk. Deleting a file deletes its versions (a cited file's frozen
+version, once any exists, is kept: see "Mutable, frozen when cited").
 
 **Owners.** This spec, the shelf, the provenance field and its sentences, the panel and the storage page: the chat-page
 lane (calm-chat-motion). The mount, the hooks and the redirect: the Pyodide lane. The restart message, the inbox notice
@@ -2303,8 +3112,9 @@ Fetched values stay out.
 
 Shane's rulings 22, 23, 35 and 36 (2026-11-17 and 2026-11-18, in the coordinator's session), with the coordinator's
 calls under 22 to 25 (docs/plan/repl/README.md). BUILT (2026-11-24): Python's mount (#2026), the reader's read side
-(#2048, #2058), `ml.fs`'s read members (#2083) and Python's writes under `agent/` (#2121). Not built: `ml.fs`'s
-write members (next, ruling 119), the dump (deferred, ruling 119), and backup and the archive carrying files.
+(#2048, #2058), `ml.fs`'s read members (#2083) and Python's writes under `agent/` (#2121). Since then: `ml.fs`'s
+write members and name changes, built (2026-12-07 and 2026-12-16, "Writes"), switched on and listed to the model
+(ruling 119, "Deferred"). Not built: the dump (deferred, ruling 119), and backup and the archive carrying files.
 This section SUPERSEDES three things in "A session's files as a directory" above: its layout (`/files/` itself
 writable), its mount
 (an eager MEMFS that loads the whole directory into the worker) and its quota multiplier (the three times measured for
@@ -2337,7 +3147,8 @@ JavaScript gets Node's `fs`, as `ml.fs`.
   private file system per session: there is no per-model subfolder, and another session's files are not reachable
   (sharing between sessions is deferred, ruling 81; on disk, ruling 91's "One folder per session").
 - **The quota is per session** ("Writes", `filesQuotaMB`). **No restorable rm:** a delete is final, except that a cited
-  file keeps its frozen version ("Mutable, frozen when cited").
+  file keeps its frozen version ("Mutable, frozen when cited"); none under `agent/` is cited today ("Cited under
+  `agent/`", in "Open").
 - AS BUILT (#2026, #2048, #2058): the reader lists the root as `agent/` and `attached/`, and `attached/<handle>/<name>`
   from the session's attachments, and `agent/` from the session's run-made files (`ml-agent-files`, "Writes"). The
   Python mount enters `/files/agent/` at every cell.
@@ -2387,15 +3198,18 @@ Shared by both:
   allow. The scope of `/shared/` (the runtime, the person across
   runtimes, a workspace); how backup and the archive folder carry it; where it lives on disk once a host backs
   `/files` (ruling 91); whether a note the model wrote is marked apart from one the person wrote, or provenance stays
-  the files panel's history.
+  the files panel's history. SETTLED 2026-12-05 for `/shared/packages/` only ("`/shared/packages/`", below): it is
+  never writable, it lives on disk as the host's one-way read-only export outside every workspace, and backup and the
+  archive folder never carry it, only which packages are installed. Still open for `notes/` and `lib/`: who writes
+  them, where they live on disk, how backup and the archive folder carry them, and the scope of `/shared/`.
 
 ### `lib/`: modules the model writes and a later cell imports (IDEA, Shane, 2026-11-22; nothing assigned, nothing built)
 
 The same split for code: the model writes a helper in `/files/lib/`, uses it from later cells, and moves it to
-`/shared/lib/` (with `/shared/`, deferred above) when it is worth keeping. It may copy and move between the two
-freely. JavaScript modules are run by the read-only `exec` dialect, Python modules by `python_exec`. The question is a
-cell whose code lives partly in a file it does not contain. The rule: **a decision about a cell is a decision about all
-the code the cell runs.**
+`/shared/lib/` (deferred; of `/shared/`, only `packages/` below is ruled) when it is worth keeping. It may copy and move
+between the two freely. JavaScript modules are run by the read-only `exec` dialect, Python modules by `python_exec`. The
+question is a cell whose code lives partly in a file it does not contain. The rule: **a decision about a cell is a
+decision about all the code the cell runs.**
 
 - **Inside a dialect, the evaluator decides, so an import changes nothing.** The JS dialect's interpreter is the
   whitelist and never compiles a string ([`../dev/readonly-exec.md`](../dev/readonly-exec.md)); Python's membership is
@@ -2423,6 +3237,168 @@ the code the cell runs.**
   exports carry each module's text once, by hash (the "log carries what the model saw" rule).
 - **Open.** A module in `/shared/lib/` other sessions depend on can be broken by an edit: accepted at first, since
   every load is logged with its hash, with immutable versions on a move to `/shared/` if breakage shows up.
+- **Templates (cross-referenced 2026-12-03).** The model may save a provenance template, and a helper it calls, in
+  `/files/lib/` with no approval (decided, Shane, 2026-12-03; proposed: a `.tsx` file and a `.js` module in the
+  template expression subset). A source outside that subset does not compile, with no card to approve it:
+  [`PROVENANCE_TEMPLATES.md`](PROVENANCE_TEMPLATES.md), "Scopes: where a template lives". Older specs that had a
+  model-written module or skill proposed and approved before it runs are amended to this section (Shane, 2026-12-03:
+  [`AGENT_SKILLS.md`](AGENT_SKILLS.md), [`PERSISTENT_RUNTIME_SPEC.md`](PERSISTENT_RUNTIME_SPEC.md),
+  [`STATE_INSPECTOR.md`](STATE_INSPECTOR.md)).
+
+### The principle: to the model it is a file system with unusual permissions (Shane, 2026-12-05)
+
+Shane, in the coordinator's session, 2026-12-05: "The core thing I think we should enforce is that from the model's
+point of view in its scripting REPLs it should just behave like a file system with weird permissions on it. Because it
+knows how to operate that. Our weird glue code implementation details should be irrelevant". And the same day: "So a
+file system can be read-only and the model could have a reason for why that specific folder is read-only, but it
+shouldn't be weird about it."
+
+What follows from it (the coordinator's reading, 2026-12-05):
+
+- One path means one thing in every REPL. A Python cell, `ml.fs`, the dialect and a program run through `ml.sh` name the
+  same file by the same absolute path.
+- A refusal is the errno a file system gives (`EROFS`, `EACCES`, `ENOENT`, `ENOSPC`), with the path. It is never a
+  bespoke message about how we store things.
+- What `stat` and a listing report (mode bits, read-only) agrees with what a write will do, so the model finds the rules
+  by looking. `/shared/packages/` (below) lists as 0444 files in 0555 directories.
+- Where our storage cannot do what a file system does, that is a stated limit in this spec with its errno, not a
+  surprise.
+- The behaviour is the plain one: a write to a read-only folder fails with `EROFS` and the path, and the listing shows
+  it read-only. The REASON a folder is read-only lives in the docs the model reads, one line per root saying what it is
+  and why it cannot be written. It never lives in a special error shape, a special member or a different way to read the
+  folder.
+
+**Where today's code departs from it.** Read 2026-12-05 from the files named, not run; each is to check at build before
+anyone acts on it. Listed, not ruled, except where a ruling is named.
+
+- BUILT 2026-12-05 ("Paths", above). `ml.fs` read an absolute path as a path under `/files`: `resolveFsPath` dropped a leading `files` segment and kept the
+  rest as the session-relative path (`src/ml/ml-fs.ts`). So `/x` and `/files/x` are one file, `/shared/...` lands under
+  `/files`, and so does any other absolute path, where a Python cell's `/x` is the sandbox's `/x`. RULED (the
+  coordinator, 2026-12-05): once `/shared` is a root, an absolute path outside `/files` and `/shared` answers `ENOENT`
+  in `ml.fs`. This is a behaviour change, with an upgrade row: a survey that wrote `/agent/x` for `/files/agent/x` gets
+  `ENOENT` naming `/agent/x`. What a listing of `/` shows then is to settle at build.
+- BUILT 2026-12-05 ("Paths", above). `ml.fs` resolved a relative path against `/files/` (`resolveFsPath`, `src/ml/ml-fs.ts`), where "The layout" and
+  Python's mount put the working directory at `/files/agent/`. One relative path named two files in two REPLs.
+- Python's mount gives every node write bits, files 0644 and directories 0755, whatever the folder allows (`modeOf`,
+  `src/python/files-mount.ts`), because Emscripten checks the mode before it calls the mount and would answer `EACCES`
+  where the refusal is `EROFS`. So a stat in `attached/` says writable, and a write there fails with `EROFS`.
+- `ml.fs`'s `stat` carries no `mode`, and `chmod` is a missing member ("the session's files have no modes",
+  `src/ml/ml-fs.ts`), so a script cannot see read-only by looking. Its `access(p, W_OK)` answers `EROFS` for every path,
+  `agent/` included, while the write members are not built: true of a write today, untrue once they land.
+  BUILT 2026-12-07: `stat` carries a `mode`, and `access(p, W_OK)` follows it. With both switches off, as the build
+  ships ("Writes", "Deferred"), `agent/` is read-only in `ml.fs`: mode `0555` (its files `0444`), every write and
+  attribute change `EROFS`; a Python cell writes there meanwhile. With both on, `agent/` reads `0644`/`0755` and
+  takes writes, and the root, `attached/` and `/` read `0444`/`0555`. The red-team pass over #2299 and the
+  name-change PR together turns both on.
+- A hidden file's read is refused with `EACCES` and the message `EACCES: '<path>' is hidden` (`hiddenRefusal`,
+  `src/session/ranged-reader.ts`), and a listing carries `hidden: true`. The errno is a file system's; the word "hidden"
+  and the listing field are ours.
+- A missing `ml.fs` member throws `ERR_ML_FS_UNSUPPORTED`, naming the form that works ("Narrower than Node, listed
+  once"). No file system has that code. RULED and BUILT 2026-12-05 (the coordinator, B.4): a form of the JS binding
+  keeps it; a file-system operation the store lacks answers an errno with the path ("Narrower than Node").
+- An `ml.sh` argv item the host cannot map fails with a sentence of its own, `/files is on disk while the host is
+  connected: ~/...` (H9, as this spec writes it), not an errno.
+
+### `/shared/packages/`: the installed packages' source, read-only (ruled 2026-12-05; nothing built)
+
+RULED 2026-12-05, in the coordinator's session. What it is for, the folder and its being read-only are Shane's; that
+installed packages are read-only to cells is Shane's confirmation; the host export, the mount rules and `ml.fs`'s root
+are the coordinator's rulings; patching is PROPOSED. Nothing is built.
+
+**What it is for** (Shane). The model can read the code of the packages it imports, at a stable path, the way it reads
+any file. A traceback path into a package is something it can open. Shane's framing: `/files` is like the model's home
+directory; `/shared` sits at a fixed location.
+
+**What it is.**
+
+- `/shared/packages/` shows the source of the installed Python packages, read-only to everything: Python cells, `ml.fs`,
+  the dialect and the file viewer. It is a view of what is installed, not a second copy the model can change. Files list
+  as 0444 and directories as 0555 (the principle above).
+- It is the first built piece of `/shared/` (the notes and `lib/` subsections above). The write rule is per subtree:
+  `packages/` is never writable; `notes/` and `lib/` keep their own rules, still Open.
+- A compiled package shows its Python layer and its binary files (its compiled extension modules) as files. The docs
+  line the model reads says so plainly.
+- In the sandbox it is the same directory as site-packages (`site.getsitepackages()[0]`, read once at the worker's boot,
+  `src/python/python-worker.ts`), so what it shows and what runs are one copy. How the path is made there (a read-only
+  mount over the same nodes, or a link) is to check at build. A traceback names the file under site-packages; whether
+  the traceback the model reads writes it as `/shared/packages/...`, or both paths open the one file in every REPL, is
+  to settle at build by the principle's first point.
+
+**Installed packages are read-only to cells** (CONFIRMED by Shane, 2026-12-05: "I would currently say yes").
+
+- Today nothing in the worker stops a cell writing into site-packages. Wheels are unpacked there from JavaScript
+  (`installWheels`, `src/python/python-worker.ts`), and no code mounts over the directory or changes its modes (read
+  2026-12-05; a cell's write was not reproduced, so the first failing row checks it at build). The bridge gate trusts a
+  frame whose code was compiled from a file under the stdlib's directory, site-packages included (`_ml_bridge_gate`'s
+  `root` and `answered`, `src/python/lockdown.ts`), so a module a cell wrote there and then imported would count as
+  library code to the gate.
+- The rule: a cell's write, create, rename onto, delete or mode change under site-packages fails with `EROFS` and the
+  path. The only writer is the approved install path (`installWheels`, `src/python/python-worker.ts`), which runs from
+  JavaScript, outside any cell. So what `/shared/packages/` shows and what runs are one copy.
+- This is a behaviour change, and its PR says so. Upgrade note: nothing stored changes. Site-packages lives in the
+  worker's memory and dies with the worker; the next worker is given the run's wheels again (`installedWheels`,
+  `src/python/python-worker.ts`).
+- DEPARTURE 2026-12-05 (packages lane, accepted by the coordinator): in the full worker (`self.name === "full"`, which
+  no run the service worker starts reaches today) the tree is at `/shared/packages/` but not marked, so its cells can
+  write it and its listing shows the write bits; a full cell holds `js` and with it the file system, so a mark there
+  would claim nothing.
+
+**Patching a package** (PROPOSED by the coordinator, 2026-12-05; not decided). Shane, verbatim: "I think there is a case
+to be made that sometimes you want to patch your libraries when they are bugged. Which is the nice thing about these
+scripting languages. I think if you allow that then the file should become flagged in some way. Idk."
+
+- The proposal: a patch is a copy of the module in the session's `/files/lib/`, on `sys.path` ahead of site-packages,
+  that shadows the installed one. To the gate it is session code, never trusted library code: `/files/lib/` lies outside
+  the gate's library root (to check at build against `root` in `src/python/lockdown.ts`).
+- Every load is logged by path and hash, as `lib/` already says ("The log carries what ran"). A module that shadows an
+  installed package is FLAGGED on the step and in the load log, naming the package and version it shadows.
+- It comes with `lib/` and waits for it.
+
+**Under a host** (RULED by the coordinator, 2026-12-05, after Shane asked what happens when the file system is mounted
+and whether the OS could mount it read-only).
+
+- No OS-level virtual file system: a plain folder does the job with nothing to install.
+- With a host connected, `/shared/packages/` is a ONE-WAY read-only export: plain files in a fixed folder the host owns,
+  outside every workspace and every session folder. Files are mode 0444 and directories 0555. There is one directory per
+  package version, so an export is incremental. It is written only from the installed wheels and is NEVER read back into
+  the browser.
+- A program run through `ml.sh` may READ it, so a search tool works on package source. The host maps `/shared/packages`
+  in argv to that folder, as H9 maps `/files`; the mechanism, and a sandbox profile that lets a program read the folder
+  and never write it, are to check at build. Nothing a program or the person does to the folder reaches the sandbox, and
+  the next export overwrites it.
+- The exact folder is named by the host lane in the build PR and comes to the coordinator.
+- It is never part of the session folder's two-way sync ("The sync"), the backup or the archive folder's month files.
+  What those may record is which packages are installed.
+- H2's refusal list gains `/shared`: a mount at, under or above it is refused (amended there).
+- Where `/shared/notes/` and `/shared/lib/` live on disk stays Open.
+
+**`ml.fs` and the viewer** (RULED by the coordinator, 2026-12-05).
+
+- Today `ml.fs` reads `/x` as `/files/x` (`resolveFsPath`, `src/ml/ml-fs.ts`), so `/shared/...` reads as a path under
+  `/files`. The build makes `/shared` a root of its own. An absolute path outside `/files` and `/shared` then answers
+  `ENOENT` (the principle, above).
+- A session that already has a `shared/` folder under `/files` keeps it at `/files/shared/`, and the two never collide:
+  an upgrade fixture. Since "The layout" lets nothing be made at the root, which such folder the fixture holds is to
+  settle at build. SETTLED 2026-12-05 (ml-fs, accepted by the coordinator): none can exist, since the reader lists the
+  root as `agent/` and `attached/` alone and refuses a new entry there; the fixture is a stored session read through
+  the old path forms ("Paths", the UPGRADE line). BUILT: the resolver's rule (`ML_FS_ROOTS`); `/shared` answers `ENOENT`
+  until the packages lane adds it to that list and serves it.
+- Reads through `ml.fs` and the viewer go through the same scrubbing reader as `/files` ("Python's view", above). The
+  scrub is on every read path the model has, whatever the content. Python's own import is unchanged.
+
+**Red team and tests the build owes**, each a row that fails first:
+
+- a cell cannot write, rename onto, delete or chmod anything under site-packages or `/shared/packages/`, each its own
+  row;
+- a file planted in the disk export never reaches the sandbox;
+- `ml.fs` path traversal from `/shared/packages/` reaches nothing else;
+- the listing is bounded: a large package's file count;
+- the dialect's unasked reads of it are charged in steps as other reads are (`src/python/listing-charge.ts` charges a
+  listing).
+
+**Owner and order.** The Python side (read-only site-packages, the path in the sandbox, `ml.fs` and the viewer) goes to
+the packages lane after its fetch work. The host export goes to the host lane. No build starts before each lane's plan
+comes to the coordinator.
 
 ### `ml.fs` (rulings 22 and 23)
 
@@ -2437,7 +3413,22 @@ now carries. The read members are built (#2083); the write members are next (rul
   credential file, a linked template) or a `hide` entry does, whichever way the entry was made, the person's mark in
   the file browser (ruling 24) or an approved card. A hidden file is listed by name with `hidden: true`, and every read
   of its content fails with an error naming it as hidden. A `show` entry that wins for the path (a session `show` over
-  a global `hide`, by that section's layers) releases it for that session's reads, and only those.
+  a global `hide`, by that section's layers) releases it for that session's reads, and only those. Since a rename moves
+  a folder with everything under it and the rule is by path, a rename is refused with `EACCES` when its source or
+  anything under it is hidden, or when it would land a file on a hidden path, at the call and again at the commit; the
+  hide does not follow the file and no entry is re-keyed (`movesHidden`, `src/session/ranged-reader.ts`; 2026-12-16).
+  The reader's commit recheck judges the stored tree, not the transaction's own staged changes; the store holds the
+  rule too. `AgentFiles.commit` requires a hide predicate, `(path) => boolean`, which the reader binds to the
+  session's list at that recheck (`hiddenAt`, which a reader given a store must have), and a commit with none is
+  refused. Inside the store's own transaction the commit asks it of every node it touches, as the commit's earlier
+  changes left the tree: a put's path and a copy's stored source; a created or removed file or folder (a folder is
+  removed only empty, so a recursive remove reaches the store one node at a time); and a rename's source and
+  destination, with every node under either. A predicate that throws counts as hidden. A hidden node refuses the whole
+  commit with `EACCES`, naming the path as the caller wrote it (for a node under a moved folder, the rename's source,
+  as holding a hidden file), and nothing lands. The reader's checks stay, at the call and at the commit. The store
+  sees only the predicate's answers, never the list, a pattern or a secret. A copy from `attached/` is checked by the
+  reader alone, since nothing in `attached/` is in the store. With this check a caller may batch a rename with other
+  changes (`src/session/agent-files.ts`; 2026-12-16).
 
 ### Dumping a `@tool:` value into `agent/` (ruling 36)
 
@@ -2527,9 +3518,20 @@ BUILT (`src/session/ranged-reader.ts`, `maskName` in `src/secret-mask.ts`). The 
 masked too, or a file named after a secret (an attachment's name, a file a cell wrote) would list it whole. The reader
 is the one place every front end lists and opens through, so the rule is there.
 
-1. Every name a listing returns is SHOWN: each match of a secret's form becomes its marker, `[REDACTED:<NAME>]` as the
-   person's turn writes it (the config's own markers, `[server]`, for a form the turn does not scrub), and a GitHub
-   token its marker. The forms come with their markers in `FILES_SECRET_FORMS`, asked at each call, as at each read.
+1. Every name a listing returns is SHOWN: each match of a secret's form becomes its marker, `[REDACTED:<NAME>]` as
+   the person's turn writes it (the config's own markers, `[server]`, for a form the turn does not scrub), and a GitHub
+   token its marker, found on the stored name in one scan and merged where they overlap (`scrubAll`,
+   [SECRET_HANDLES.md](SECRET_HANDLES.md), "One scan of the raw text"), so a form ending in a token's `gh` never leaves
+   the token's body. The token's shape has no word boundary, at the price that spec states. The upgrade: a name shows
+   differently from before the one scan only where the old mask showed a character inside a match (a form that took a
+   token's `gh`, two forms that overlap, a glued token, a non-ASCII letter of a case-insensitive form in another case),
+   or where a form made only of a token's body characters is glued after a token, which now reads as the token's marker
+   alone (`[a GitHub token]`, once `[a GitHub token][REDACTED:<NAME>]`). Such a file lists under its new shown name; the
+   old shown name, in a resumed session's transcript, no longer resolves: a model that opens it reads `ENOENT`, and the
+   stored name and the new one open it; the person's panel shows the stored name (rule 9). The second kind, 31 of 3,000
+   seeded names, changes with no leak either way (`tests/secret-mask.test.mjs` compares the old mask with this one over
+   seeded names; `tests/ranged-reader-names.test.mjs` opens both kinds). The forms come with their markers in
+   `FILES_SECRET_FORMS`, asked at each call, as at each read.
 2. A folder sorts by its shown names. Entries sharing one are ordered by when they were made, then by a hash of the
    stored name under a salt drawn once per reader, never by the stored name, so a cell cannot recover a secret from
    where its own files sort beside it.
@@ -2547,14 +3549,18 @@ is the one place every front end lists and opens through, so the rule is there.
    name addresses that file (an exclusive create is `EEXIST`), never a second one.
 7. The cursor is not a path: it is the last entry's ordinal among those sharing its shown name, then that shown name
    (`c:<ordinal>:<shown>`), so a folder of colliding names pages to its end. A cursor of any other shape is `EINVAL`.
-8. Under `agent/`, a create or a rename whose last segment holds a marker a shown name can carry and names no file
-   there is `EACCES: '<path>' is reserved`: it would make a second file under a shown name. The markers are one
+8. Under `agent/`, a create or a rename to a path that names no file there and any of whose segments holds a marker a
+   shown name can carry is `EACCES: '<path>' is reserved`: it would make a second file under a shown name, or a file
+   under a folder with one (any segment, 2026-12-16; before, only the last was checked). The markers are one
    static list (`SHOWN_MARKERS`, `secret-scrub.ts`): `[REDACTED` (both `[REDACTED:<NAME>]` and the bare `[REDACTED]`),
    the GitHub token's `[a GitHub token]`, `[server]`, `[price service]`, `[API key]` and `[model filter]`, whether or
    not that secret is set, since a create refused only while a secret is set would tell the model which are set (ruling
    131); any other `put` the forms carry at that call is reserved too. The text names the path the cell wrote and
    nothing of the configuration. A file already there under such a name (one made while the list followed the
-   configuration) is not a create: it lists, reads, takes a write, renames away and unlinks as any file does.
+   configuration) is not a create: it lists, reads, takes a write, renames away and unlinks as any file does. The
+   reservation governs MAKING a name, not writing one that exists (the coordinator's ruling, 2026-12-15): a rename,
+   copy or move onto or from such a file makes no new reserved name, and nothing new is made under a folder whose name
+   holds a marker.
 9. An entry's `name` is always the shown name, for every caller (the coordinator's ruling, amended by Shane,
    2026-11-24). The person's panel shows the REAL name on this device, with a tip saying how the model sees it: the
    reader has one extra output, `realName`, present only when the stored name differs from the shown one, and only for
@@ -2940,3 +3946,16 @@ and later message), `tests/ml-sh-redteam.test.mjs` (a put writes the text as att
 - Whether the page-image fallback for a scanned page without a vision model uses the reader model or OCR.
 - Whether embeddings of an attached document are kept with it, keyed by the blob's SHA-256, so a second question does
   not embed every page again.
+- **Cited under `agent/`** (ruled 2026-12-18, the coordinator, replacing "a cited file's frozen version when the
+  model removes or renames it: not built"). Nothing cites a file under `agent/` today: `@file:` names attachments
+  only, and a read of an agent/ path enters the record as what was read. So rm, unlink and rename of an agent/ file
+  take no frozen version. The change that first lets the transcript cite an agent/ file (an `@file:` for it, `look` or
+  `ml.sh.put` of it) takes the frozen version at the cite and keeps it through rm, unlink, rename and overwrite, in
+  the same PR. Until then a path under `agent/` in the record names where something was read, not a version of it.
+  `tests/cited-agent-files-tripwire.test.mjs` fails when a cite site changes: every `fileRef(` caller by file and
+  count, `FilePointer` with no agent/ origin, `look` taking only an attachment `@file:`, and `ml.sh.put` resolving
+  only a shelf handle.
+- `/shared/packages/` (ruled 2026-12-05): the host's export folder (the host lane names it in the build PR); how the
+  path is made in the sandbox and which name a traceback gives; which `shared/` folder the `ml.fs` upgrade fixture
+  holds; what a listing of `/` shows in `ml.fs`; patching by a flagged shadow copy in `/files/lib/` (proposed, waits
+  for `lib/`).

@@ -10,6 +10,9 @@ import { type AgentLevel, type SenderFacts, type SiteEdit, type SiteLevels, type
 import { AGENT_LEVEL_TYPES, PAGE_STARTED_TYPES } from "../page-relay";
 import { START_REFUSED } from "../agent-start";
 import { defineState } from "../state-registry";
+import { tabCovered } from "./sw-privacy";
+import { isNoTab } from "./no-tab";
+import { tabNow, topFrame } from "./top-frame";
 
 const asList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 const asLevels = (v: unknown): Record<string, AgentLevel> => {
@@ -168,9 +171,13 @@ defineState({
     id: "site.levels", scope: "browser", realm: "worker", audience: "human", lostOn: ["browser-restart"],
     describe: "What the site in the run's tab may do: use window.ml (always, this session, denied), start agents, approve its own actions. Only a session approval and its agent level end with the browser; the rest persists.",
     read: async ({ tabId }) => {
-        if (tabId == null) return undefined;
-        const frame = await Promise.resolve(chrome.webNavigation?.getFrame?.({ tabId, frameId: 0 })).catch(() => null) as { url?: unknown } | null;
-        const url = typeof frame?.url === "string" ? frame.url : (await Promise.resolve(chrome.tabs?.get?.(tabId)).catch(() => null))?.url;
+        // A run with no tab has no site; `tabs.get` throws synchronously for its sentinel, as `getFrame` does.
+        if (tabId == null || isNoTab(tabId)) return undefined;
+        // A closed tab has no site either: the cached frame names the page it last held, not one it holds.
+        const tab = await tabNow(tabId);
+        if (!tab) return undefined;
+        const frame = await topFrame(tabId) as { url?: unknown } | null;
+        const url = typeof frame?.url === "string" ? frame.url : tab.url;
         const origin = originOf(url);
         return origin ? { origin, ...levelsFor(await readSiteLists(), origin) } : undefined;
     },
@@ -223,11 +230,13 @@ export async function pageRefusal(type: unknown, sender: chrome.runtime.MessageS
     if (sender.tab == null || isExtensionSender(sender)) return null;
     const g = grantableOrigin(senderFacts(sender));
     if ("refused" in g) return `Refused: ${g.refused}.`;
+    const unapproved = `Refused: ${g.origin} is not approved to use window.ml. Allow it from the extension's toolbar button.`;
+    // Privacy mode (PRIVACY_MODE.md, gate 9): a covered tab gets the refusal an unapproved origin gets, byte for byte, and
+    // never the model's fixed text, which would tell the page the switch is on. By the tab, never by anything it says.
+    if (sender.tab.id != null && await tabCovered(sender.tab.id)) return unapproved;
     const decision = await siteDecision(g.origin);
     if (decision === "always" || decision === "session") return null;
-    return decision === "denied"
-        ? `Refused: ${g.origin} is not allowed to use window.ml.`
-        : `Refused: ${g.origin} is not approved to use window.ml. Allow it from the extension's toolbar button.`;
+    return decision === "denied" ? `Refused: ${g.origin} is not allowed to use window.ml.` : unapproved;
 }
 
 /**

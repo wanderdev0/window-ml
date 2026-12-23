@@ -96,3 +96,9 @@ export function tabMatches(t: TabView, q: string): boolean {
     const s = q.toLowerCase();
     return t.title.toLowerCase().includes(s) || tabHost(t.url).toLowerCase().includes(s);
 }
+
+/** Chromium's group colours, as the page draws them (the browser's own palette, dimmed a little for the dark ground). */
+export const GROUP_COLOR: Record<string, string> = {
+    grey: "#9aa0a6", blue: "#8ab4f8", red: "#f28b82", yellow: "#fdd663", green: "#81c995",
+    pink: "#ff8bcb", purple: "#c58af9", cyan: "#78d9ec", orange: "#fcad70",
+};

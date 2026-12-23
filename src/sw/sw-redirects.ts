@@ -94,7 +94,17 @@ const within = (p: Promise<void>, ms: number): Promise<void> => new Promise((r) 
  *  stays held until this fetch's own headers event arrived, so no event is ever read as another fetch's. */
 async function hopOnce(url: string, init: RequestInit): Promise<{ res: Response; next?: string | null }> {
     const key = keyOf(url);
-    while (busy.has(key)) await busy.get(key)!.catch(() => undefined);
+    const signal = init.signal ?? undefined;
+    while (busy.has(key)) {
+        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        // Another fetch of this URL holds it: wait for it, but not past this fetch's own cancel.
+        await new Promise<void>((resolve) => {
+            const end = (): void => { signal?.removeEventListener("abort", end); resolve(); };
+            signal?.addEventListener("abort", end, { once: true });
+            void busy.get(key)!.catch(() => undefined).then(end);
+        });
+    }
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     let arrived!: () => void;
     const slot: Slot = { seen: new Promise<void>((r) => { arrived = r; }), arrived: () => arrived() };
     awaiting.set(key, slot);

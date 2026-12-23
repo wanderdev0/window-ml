@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchExtension } from "./harness.mjs";

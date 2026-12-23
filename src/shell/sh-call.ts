@@ -6,6 +6,7 @@
 // host's resolution (`HostFacts`) and the program's manifest, never from what the script says about its call: the
 // script supplies the argv, the cwd and the environment additions, and nothing else.
 
+import { serverOutcomeLines } from "../tools/server-ask";
 import type { CallDescription, Flavour, ProgramManifest } from "./program-manifest";
 import { CREDENTIAL_PROVIDERS, describeCall, flavourOf, hardenArgv, revealsRefusal } from "./program-manifest";
 import { claimsTopLevelName, type EffectsData, type Resource } from "../effects";
@@ -64,8 +65,8 @@ export function manifestsFor(stored: readonly StoredManifest[] | undefined, root
     };
 }
 
-/** `a/./b/../c` → `a/c`, for an absolute path; textual only (symlinks are the host's to resolve). */
-const normalPath = (p: string): string => {
+/** `a/./b/../c` → `/a/c`: the one textual normaliser for a shell path, so a path compares the same wherever it is checked (symlinks are the host's to resolve). `..` at the top stays at `/`; a backslash or a NUL is an ordinary character. */
+export const normalPath = (p: string): string => {
     const out: string[] = [];
     for (const c of p.split("/")) {
         if (c === "" || c === ".") continue;
@@ -73,6 +74,21 @@ const normalPath = (p: string): string => {
     }
     return "/" + out.join("/");
 };
+
+/** The program a call names: the basename of its `argv[0]` or program path. */
+const programBase = (program: string | undefined): string => (program ?? "").split("/").pop() ?? "";
+
+/**
+ * Every manifest `manifestFor` could choose for a call to this program, whatever its other arguments, cwd and roots
+ * are: the program's own manifest and each interpreted script's manifest for it.
+ * @param program the call's `argv[0]` or program path, a bare name or a path
+ * @param manifests the manifests to choose from (default: the shipped ones)
+ * @returns the candidates, empty for an unannotated program
+ */
+export function candidateManifests(program: string, manifests: readonly ProgramManifest[] = SHIPPED_LIST): ProgramManifest[] {
+    const base = programBase(program);
+    return manifests.filter((m) => m.program === base);
+}
 
 /**
  * The manifest for an argv's program. An interpreted script's manifest (`entrypoint`) is chosen when `argv[1]`, taken
@@ -84,7 +100,7 @@ const normalPath = (p: string): string => {
  * @returns the manifest, or undefined for an unannotated program
  */
 export function manifestFor(argv: readonly string[], place?: ManifestPlace, manifests: readonly ProgramManifest[] = SHIPPED_LIST): ProgramManifest | undefined {
-    const base = (argv[0] ?? "").split("/").pop() ?? "";
+    const base = programBase(argv[0]);
     const script = argv[1];
     if (place && script && !script.startsWith("-")) {
         const target = normalPath(script.startsWith("/") ? script : `${place.cwd}/${script}`);
@@ -824,8 +840,9 @@ export function effectsText(e: EffectsData): string {
 export const SH_HEAD_BYTES = 65536;
 
 /** One stream of a finished call, as the script gets it: a pointer to the whole (held by the host, read by range), and
- *  its head as text. `complete`: the head is all of it. */
-export interface ShOut { token: string | null; size: number; truncated: boolean; sha256: string; text: string; complete: boolean; error?: string }
+ *  its head as text, last. `complete`: the head is all of it. The host's hash of the stream stays in the worker
+ *  (sw-shell-call.ts `streamSha`). */
+export interface ShOut { token: string | null; size: number; truncated: boolean; complete: boolean; error?: string; text: string }
 
 /** What `ml.sh.run` returns. `ok` holds when the program exited with a code its manifest calls an answer (grep's 1)
  *  and was not killed; a non-zero exit is a value, never a throw. */
@@ -835,18 +852,16 @@ export interface ShResult {
     ok: boolean;
     timedOut: boolean;
     cancelled: boolean;
+    /** `"oom"`: the call passed its memory bound (`memoryBound`, bytes) and the host killed it. */
+    killed?: "oom";
+    error?: string;
     durationMs: number;
     ran: HostPlacement;
-    stdout: ShOut;
-    stderr: ShOut;
-    error?: string;
     /** Who let it run: a policy (its label), the built-in default (`builtin`), or the person (`person`). */
     approvedBy?: string;
     /** How long the call waited for the person, when it did: a reading taken after the wait is not simultaneous with
      *  one taken before. */
     waitedMs?: number;
-    /** `"oom"`: the call passed its memory bound (`memoryBound`, bytes) and the host killed it. */
-    killed?: "oom";
     /** The highest physical footprint the host measured, in bytes (absent from a host older than 0.3.0). */
     peakFootprint?: number;
     memoryBound?: number;
@@ -861,11 +876,15 @@ export interface ShResult {
     protectedChanged: HostProtectedChange[] | null;
     /** The host cut `protectedChanged` at its bound; absent = the list is complete. */
     protectedChangedTruncated?: true;
+    /** How many more than {@link SH_HIDDEN_SHOWN} were held; absent when the list is complete. */
+    hiddenSecretsMore?: number;
     /** The files at the roots' tops the sandbox held unreadable for this call, at most {@link SH_HIDDEN_SHOWN}; absent
      *  when none (or from an older host). */
     hiddenSecrets?: string[];
-    /** How many more than {@link SH_HIDDEN_SHOWN} were held; absent when the list is complete. */
-    hiddenSecretsMore?: number;
+    /** The streams come last: a caller that cuts the serialised result (exec's cap on what the model reads) cuts output,
+     *  which has a pointer, before any fact. A new field goes above them. */
+    stdout: ShOut;
+    stderr: ShOut;
 }
 
 /** How many held files an `ml.sh.run` answer lists; the rest are a count (`hiddenSecretsMore`). */
@@ -886,8 +905,27 @@ function protectedChangedOf(v: unknown): HostProtectedChange[] | null {
 }
 
 /**
+ * How many bytes at the end of a cut are the start of a UTF-8 character the cut split: 0 to 3. A cut head stops
+ * before them, so it shows no replacement character for a cut the program did not make, and a read from its note's
+ * offset starts on the character's first byte.
+ * @param bytes the bytes up to the cut
+ * @returns the length of the incomplete sequence at their end, 0 when they end on a whole character
+ */
+export function utf8CutTail(bytes: Uint8Array): number {
+    for (let i = 1; i <= Math.min(3, bytes.length); i++) {
+        const c = bytes[bytes.length - i];
+        if ((c & 0xc0) === 0x80) continue;   // a continuation byte: look further back for its lead
+        if (c < 0xc0) return 0;              // ASCII ends a whole character
+        const need = c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : 2;
+        return need > i ? i : 0;
+    }
+    return 0;
+}
+
+/**
  * A stream's head as text: UTF-8 when it is text, a one-line note when it is binary (the bytes are never decoded as
- * text for the model).
+ * text for the model). A cut head stops before a character the cut split, and its note's first number is the raw
+ * offset where its text ends, so `ml.sh.read` from there gives the rest with nothing skipped or doubled.
  * @param bytes the first bytes the host held
  * @param size the stream's whole size
  * @returns the text, and whether it is all of the stream
@@ -895,10 +933,10 @@ function protectedChangedOf(v: unknown): HostProtectedChange[] | null {
 export function headText(bytes: Uint8Array, size: number): { text: string; complete: boolean } {
     const kind = binaryKind(bytes);
     if (kind) return { text: `[binary output: ${kind}, ${size} bytes]`, complete: false };
-    // A cut can land inside a multi-byte character: the decoder's replacement there is the cut, not the program's.
-    const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
     const complete = bytes.length >= size;
-    return { text: complete ? text : `${text}… [first ${bytes.length} of ${size} bytes]`, complete };
+    const kept = complete ? bytes : bytes.subarray(0, bytes.length - utf8CutTail(bytes));
+    const text = new TextDecoder("utf-8", { fatal: false }).decode(kept);
+    return { text: complete ? text : `${text}… [first ${kept.length} of ${size} bytes]`, complete };
 }
 
 /**
@@ -908,9 +946,9 @@ export function headText(bytes: Uint8Array, size: number): { text: string; compl
  * @param head the head's bytes, read from the host
  */
 export function shOut(s: HostStream, token: string | null, head: Uint8Array): ShOut {
-    if ("error" in s) return { token: null, size: 0, truncated: false, sha256: "", text: "", complete: false, error: s.error };
+    if ("error" in s) return { token: null, size: 0, truncated: false, complete: false, error: s.error, text: "" };
     const t = headText(head, s.size);
-    return { token, size: s.size, truncated: s.truncated, sha256: s.sha256, text: t.text, complete: t.complete && !s.truncated };
+    return { token, size: s.size, truncated: s.truncated, complete: t.complete && !s.truncated, text: t.text };
 }
 
 /**
@@ -920,23 +958,27 @@ export function shOut(s: HostStream, token: string | null, head: Uint8Array): Sh
  * @param description the manifest's description, or null
  * @param out the two streams, already shaped
  * @param asked the envelope sent on `start`, or undefined when none was (today's floor)
+ * @param allowed who let it run (`by`), and how long the call waited for the person when it did
+ * @returns the result, every fact before the two streams
  */
-export function shResult(done: HostDone, facts: Pick<ShFacts, "placement"> & Partial<Pick<ShFacts, "hiddenSecrets">>, description: CallDescription | null, out: { stdout: ShOut; stderr: ShOut }, asked?: HostEnvelope): ShResult {
+export function shResult(done: HostDone, facts: Pick<ShFacts, "placement"> & Partial<Pick<ShFacts, "hiddenSecrets">>, description: CallDescription | null, out: { stdout: ShOut; stderr: ShOut }, asked?: HostEnvelope, allowed?: { by: string; waitedMs?: number }): ShResult {
     const okCodes = description?.okCodes ?? [0];
     const ok = !done.error && !done.killed && !done.timedOut && !done.cancelled && done.code !== null && okCodes.includes(done.code);
     const changed = protectedChangedOf(done.protectedChanged);
     return {
-        code: done.code, signal: done.signal, ok, timedOut: done.timedOut, cancelled: done.cancelled, durationMs: done.durationMs,
-        ran: facts.placement, stdout: out.stdout, stderr: out.stderr,
-        envelope: done.envelope ?? null,
-        ...(asked !== undefined ? { asked } : {}),
-        protectedChanged: changed, ...(changed !== null && done.protectedChangedTruncated === true ? { protectedChangedTruncated: true as const } : {}),
-        ...(facts.hiddenSecrets?.length ? { hiddenSecrets: facts.hiddenSecrets.slice(0, SH_HIDDEN_SHOWN), ...(facts.hiddenSecrets.length > SH_HIDDEN_SHOWN ? { hiddenSecretsMore: facts.hiddenSecrets.length - SH_HIDDEN_SHOWN } : {}) } : {}),
-        ...(done.error ? { error: `${done.error.code}: ${done.error.message}` } : {}),
-        ...(done.killed === "oom" ? { killed: "oom" as const, error: `killed: past its memory bound of ${done.memoryBound ?? "?"} bytes` } : {}),
+        code: done.code, signal: done.signal, ok, timedOut: done.timedOut, cancelled: done.cancelled,
+        ...(done.killed === "oom" ? { killed: "oom" as const, error: `killed: past its memory bound of ${done.memoryBound ?? "?"} bytes` } : done.error ? { error: `${done.error.code}: ${done.error.message}` } : {}),
+        durationMs: done.durationMs, ran: facts.placement,
+        ...(allowed ? { approvedBy: allowed.by, ...(allowed.waitedMs !== undefined ? { waitedMs: allowed.waitedMs } : {}) } : {}),
         ...(typeof done.peakFootprint === "number" ? { peakFootprint: done.peakFootprint } : {}),
         ...(typeof done.memoryBound === "number" ? { memoryBound: done.memoryBound } : {}),
         ...(typeof done.cpuMs === "number" ? { cpuMs: done.cpuMs } : {}),
+        ...(asked !== undefined ? { asked } : {}),
+        envelope: done.envelope ?? null,
+        // The lists last among the facts: they can be long, and a long one can pass exec's cap by itself.
+        protectedChanged: changed, ...(changed !== null && done.protectedChangedTruncated === true ? { protectedChangedTruncated: true as const } : {}),
+        ...(facts.hiddenSecrets?.length ? { ...(facts.hiddenSecrets.length > SH_HIDDEN_SHOWN ? { hiddenSecretsMore: facts.hiddenSecrets.length - SH_HIDDEN_SHOWN } : {}), hiddenSecrets: facts.hiddenSecrets.slice(0, SH_HIDDEN_SHOWN) } : {}),
+        stdout: out.stdout, stderr: out.stderr,
     };
 }
 
@@ -960,6 +1002,7 @@ export function wireCodeOf(hostCode: string): "Refused" | "BadRequest" | "TooLar
  */
 export function askOutcomeLines(a: StepAsk): ShCardLine[] {
     if (a.kind === "put" && a.state === "allowed") { const w = putWrote(a.outcome); return w ? [w] : []; }
+    if (a.kind === "server") return a.state === "allowed" ? serverOutcomeLines(a.outcome) : [];
     if (a.kind !== "sh" || a.state !== "allowed" || !a.outcome) return [];
     try { return shOutcomeLines(a.outcome as unknown as ShOutcome); } catch { return []; }
 }

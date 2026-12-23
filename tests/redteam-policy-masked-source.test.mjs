@@ -3,8 +3,8 @@
 // class), and answers as if it worked. The ruling: the runtime refuses an add whose source carries a masked-name token
 // from a sender other than this browser; translation waits with item 7 (remote unhide).
 //
-// The rows below enumerate the inputs rather than sample them: every `put` the runtime can emit into a shown name (the
-// two in `ranged-reader.ts`'s RESERVED — `[REDACTED` and the GitHub token's — plus every config form's own put), in a
+// The rows below enumerate the inputs rather than sample them: every `put` the runtime can emit into a shown name
+// (`SHOWN_MARKERS` in `secret-scrub.ts` — `[REDACTED` and every config form's own put), in a
 // last or a directory segment, in a `hide` and a `show`, both scopes. The list is STATIC: a put of a form with no value
 // configured is refused the same, so `invalid` versus `ok` does not say which secrets are set. The refusal's answer
 // carries neither the source nor the marker that matched. The near-misses are the shapes that merely look like a marker
@@ -69,9 +69,9 @@ const add = (from, source, extra = {}) =>
 const kept = (source) => P.filesHideEntries(HASH).some((e) => e.source === source);
 
 /**
- * Every marker the runtime can emit into a shown name: the two RESERVED forms (`[REDACTED`, which covers the bare
- * `[REDACTED]` and every `[REDACTED:<NAME>]`), the GitHub token's put, and each config form's own put — in a last
- * segment and in a directory segment, since a path masks wherever the value was.
+ * Every marker the runtime can emit into a shown name (`SHOWN_MARKERS` in `secret-scrub.ts`): `[REDACTED`, which
+ * covers the bare `[REDACTED]` and every `[REDACTED:<NAME>]`, the GitHub token's put, and each config form's own put —
+ * in a last segment and in a directory segment, since a path masks wherever the value was.
  */
 const EMITTED = [
     "/files/agent/[REDACTED:OPENAI_API_KEY].txt",

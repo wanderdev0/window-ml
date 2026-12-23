@@ -20,8 +20,10 @@ import { browserInfo } from "../util";
 import { errText } from "../dom/dom";
 import { runPipe, pipeHint, PIPE_REF } from "../pointers/text-pipe";
 import { toolDetailsSection } from "./tool-details";
-import { queryApiDocs, isDefaultQuery, withoutMembers, type ApiDocsQuery } from "./api-docs-query";
+import { queryApiDocs, isDefaultQuery, withoutMembers, type ApiDocsQuery, type EnvSection } from "./api-docs-query";
+import { VIEW_COMPONENTS, VIEW_DOCUMENTED } from "../view/view-node";
 import { hiddenMlMembers } from "../ml/ml-member-tools";
+import { secretsSectionInBuild, SECRETS_GLOSS } from "./secrets-docs-arm";
 import { DEFAULT_CONFIG, PANEL_LAYOUT, SETTING_PLACES, publicConfig } from "../contract/contract-config";
 
 /**
@@ -41,7 +43,23 @@ export function agentHiddenWhy(hasTool?: (name: string) => boolean): Map<string,
         ["ready", "ml.ready is the console's promise that window.ml has loaded; "
             + "a run has always loaded, so it is not in your reference."],
         ["pythonExec", `ml.pythonExec is the console's method for Python, not in your reference: ${py}.`],
+        ["offerTools", "ml.offerTools is for a site's own script, not for your code; it is not in your reference."],
     ]);
+}
+
+/** What `agent_api_docs({ members: [name] })` answers for a tool of this run that is not an `ml` member: where its docs are. */
+export const toolNotMember = (name: string): string => `${name} is a tool, not an ml member: agent_api_docs({ tool: "${name}" })`;
+
+/**
+ * The names in a `members` request that are tools this run has, trimmed as written: a model asks for a tool's docs as
+ * a member (`members: ["compile_view"]`). None without `hasTool`, so a run whose toolset is unknown claims no tool.
+ * @param members the request's `members`, as the model sent them
+ * @param hasTool whether this run's toolset has a tool by that name
+ * @returns the names to redirect
+ */
+export function toolsAskedAsMembers(members: unknown, hasTool?: (name: string) => boolean): string[] {
+    if (!hasTool || !Array.isArray(members)) return [];
+    return members.filter((m): m is string => typeof m === "string").map((m) => m.trim()).filter((m) => m && hasTool(m));
 }
 
 /** Where `agent_api_docs` reads the two runtime facts it reports. Either may reject or return null: it says less. */
@@ -226,6 +244,64 @@ export function programsSetupSection(): string {
     ].join("\n");
 }
 
+/** The Views section's gloss in the default view's list. */
+export const VIEWS_GLOSS = "showing a tool output's values in your answer, marked as copied";
+
+/**
+ * The default view's Views section: how to show a tool output's values in an answer, for a run that has `compile_view`
+ * (PROVENANCE_TEMPLATES.md, "How the model learns of it"); empty for one that does not, so the list drops it.
+ * @param hasTool whether the run has a tool by that name
+ * @returns the section, or "" without the tool
+ */
+export function viewsSection(hasTool: (n: string) => boolean): string {
+    if (!hasTool("compile_view")) return "";
+    return ["## Views",
+        "To show values from a tool output in your answer, copied and marked by the extension, compile a view first: " +
+        "compile_view, or ml.view.compile in an exec. The language: agent_api_docs({ tool: \"compile_view\" })."].join("\n");
+}
+
+/** The gloss each `View component` section carries (never printed: the sections are unlisted). */
+export const VIEW_COMPONENT_GLOSS = "one component of the view language";
+
+/**
+ * The `View component <Name>` sections, one per documented component (PROVENANCE_TEMPLATES.md, slice 1), generated
+ * from the `doc` and `example` of its spec, for a run that has `compile_view`; none for one that does not. Served by
+ * search and pipe and deduplicated by name like every env section; left out of the default view's list, since
+ * compile_view's reference points at them with one search.
+ * @param hasTool whether the run has a tool by that name
+ * @returns one env section per documented component, in vocabulary order, or none without the tool
+ */
+export function viewComponentSections(hasTool: (n: string) => boolean): EnvSection[] {
+    if (!hasTool("compile_view")) return [];
+    return VIEW_DOCUMENTED.map((n) => {
+        const c = VIEW_COMPONENTS[n];
+        return { name: `View component ${n}`, body: `## View component ${n}\n${c.doc}\nExample: ${c.example}`, gloss: VIEW_COMPONENT_GLOSS, unlisted: true };
+    });
+}
+
+/**
+ * The "sign-in prompts" section of agent_api_docs: the worked example for a detached call whose output asks the person to
+ * sign in (a device-flow login), written once for every executor that detaches. Each detached text points here
+ * (`SIGN_IN_HINT`, sw-tasks.ts); the default view only names it. Its calls and its pipe are run by
+ * tests/sign-in-docs.test.mjs, so an example that stops working fails there. docs/spec/ASYNC_CALLS.md, "A detached call
+ * that asks the person to sign in", piece 3.
+ * @returns a markdown section
+ */
+export function signInPromptsSection(): string {
+    return [
+        "## Sign-in prompts",
+        "Some programs print a link and a code and wait for the person to approve (gh auth login, huggingface-cli login).",
+        "1. Give the call a time limit long enough to approve in, e.g. ml.sh.run([\"gh\",\"auth\",\"login\",\"--web\"], {timeoutMs: 900000}). It detaches.",
+        "2. task({op: \"tail\", id: \"t1a2b3c\"}). The answer names a pointer to that output, e.g. @tool:a1b2.",
+        "3. Optional: dereference({token: \"@tool:a1b2\", pipe: \"grep -i -E 'https|code'\"}) for only those lines; it names a new pointer.",
+        "4. Answer the person with the pointer, never the link or code retyped, e.g.:",
+        "To sign in, open this link and enter the code:",
+        "![sign-in prompt](@tool:a1b2:out)",
+        "Tell me when you have approved it.",
+        "5. Do not open the link yourself, and do not await the task before answering: the person cannot see your answer until you finish. Its result arrives as a [task <id> …] message.",
+    ].join("\n");
+}
+
 /** The `agent_api_docs({ diff: true })` section: this build's EXACT uncommitted diff (captured at build time,
  *  the extension can't run git live). Kept behind an explicit arg — it's large and rarely needed. */
 const dirtyDiffSection = (): string => {
@@ -316,11 +392,17 @@ export function apiDocsTool(define: typeof defineTool, src: DocsSource): MlTool 
             const wantEnv = isDefaultQuery(args) || !!(args.search && args.search.trim());
             const env = wantEnv
                 ? [
-                    { name: "Opening the HUD", body: await invocationSection(src) },
-                    { name: "My source", body: sourceSection() },
-                    { name: "Reading your own setup", body: await selfIntrospectionSection(src) },
-                    { name: "Your settings", body: settingsLinksSection() },
-                    { name: "Running programs", body: programsSetupSection() },
+                    { name: "Opening the HUD", body: await invocationSection(src), gloss: "how you are opened" },
+                    { name: "My source", body: sourceSection(), gloss: "your source commit" },
+                    { name: "Reading your own setup", body: await selfIntrospectionSection(src), gloss: "what you can read about your own setup" },
+                    { name: "Your settings", body: settingsLinksSection(), gloss: "the person's settings and how to link to one" },
+                    { name: "Running programs", body: programsSetupSection(), gloss: "running programs on the person's machine" },
+                    { name: "Sign-in prompts", body: signInPromptsSection(), gloss: "how to show a sign-in prompt" },
+                    // Only for a run that has compile_view: empty, so dropped, in one that does not.
+                    { name: "Views", body: viewsSection((n) => !!ctx?.hasTool?.(n)), gloss: VIEWS_GLOSS },
+                    ...viewComponentSections((n) => !!ctx?.hasTool?.(n)),
+                    // Only in a bench variant (secrets-docs-arm.ts): empty, so dropped, in what ships.
+                    { name: "Secrets", body: secretsSectionInBuild(), gloss: SECRETS_GLOSS },
                 ].filter(e => e.body)
                 : [];
             // Within-burst dedup: this call IS the docs streak, so reset the leniency counter; `fresh`
@@ -332,6 +414,9 @@ export function apiDocsTool(define: typeof defineTool, src: DocsSource): MlTool 
             const absent = ctx?.hasTool ? hiddenMlMembers(ctx.hasTool) : new Map<string, string>();
             const parts = absent.size ? withoutMembers(ML_API_PARTS, [...absent.keys()]) : ML_API_PARTS;
             for (const [member, why] of agentHiddenWhy(ctx?.hasTool)) absent.set(member, why);
+            // A tool of this run asked for as a member is pointed at its own docs, not answered "Not found". A member of
+            // that name still wins (`expand` reads a reason only for a miss), and a tool the run lacks stays a miss.
+            for (const name of toolsAskedAsMembers(args.members, ctx?.hasTool)) if (!absent.has(name)) absent.set(name, toolNotMember(name));
             const pipe = typeof args.pipe === "string" ? args.pipe.trim() : "";
             // A piped call skips the burst memory both ways: the model sees only what the pipe lets through, so
             // nothing counts as shown, and the pipe reads the sections themselves, never their one-line stubs.

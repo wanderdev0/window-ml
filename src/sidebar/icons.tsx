@@ -379,6 +379,12 @@ export const IconBack = () => (
         <path d="M14.5 5.5 8 12l6.5 6.5" />
     </svg>
 );
+/** A right chevron — go forward again after a back. */
+export const IconForward = () => (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9.5 5.5 16 12l-6.5 6.5" />
+    </svg>
+);
 /** A clock with an arrow running back round it — older things, history. */
 export const IconHistory = () => (
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -389,6 +395,13 @@ export const IconHistory = () => (
 export const IconCompose = () => (
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M11 4.5H7A2.5 2.5 0 0 0 4.5 7v10A2.5 2.5 0 0 0 7 19.5h10a2.5 2.5 0 0 0 2.5-2.5v-4" /><path d="M17.3 3.9a1.9 1.9 0 0 1 2.8 2.8L12.5 14.3 9.5 15l.7-3z" />
+    </svg>
+);
+
+/** A pencil on its own: something typed and not sent yet (the session list's draft mark). IconCompose's pencil, alone. */
+export const IconPencil = () => (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M15.6 4.6a2.3 2.3 0 0 1 3.3 3.3L9.6 17.2 5.5 18.5l1.3-4.1z" /><path d="M13.6 6.6l3.3 3.3" />
     </svg>
 );
 

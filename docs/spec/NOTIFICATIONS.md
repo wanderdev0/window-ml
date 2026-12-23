@@ -7,6 +7,7 @@ mechanisms. This is which, why, and what is still missing.
 | --- | --- | --- |
 | this device's certificate is running out | dates handed to the OS in advance | **yes**, on the phone app |
 | an approval is waiting | posted the moment this device learns of one | no: nothing here is running to learn of it |
+| a background task finished (2026-12-15) | posted the moment this device learns of one, by the approval's rules | no, for the same reason |
 
 The rule and every sentence live in one pure module, [`src/chat/reminders.ts`](../../src/chat/reminders.ts), shared by
 both surfaces. The phone's OS plumbing is `mobile/src/notify.ts`; the hosted client's is
@@ -55,10 +56,25 @@ Two failures that shapes around, both of which are the list's unread rule in ano
 One notification for all of them, carrying the **total** waiting rather than the rise. A notification per session
 would say how many sessions are busy, which is the one thing it is not allowed to say.
 
+## A finished background task is the same case
+
+A detached call that ends with no turn reading it (`docs/spec/ASYNC_CALLS.md`, rule 4b) is counted in its session's
+`background.waiting`. The surface follows the total over every listed session with the approval's rules, through the
+same function (`risenTotal`): the first report is the baseline, a rise seen while the app is on screen is seen, a
+result read by a turn lowers the count and is not news, and one notification carries the total: "1 background task
+finished", "3 background tasks finished", body "Open window.ml to see it." Its id (`task-done`) is not the approval's,
+so on the phone neither replaces the other. A summary with no `background` field (an older runtime, the hub) counts 0.
+A task the person stopped from the task list is not news: the worker counts it in `background.stopped` (a part of
+`waiting`, kept on the stored row so an eviction does not forget it), and the line counts `waiting - stopped`. A
+runtime that predates `stopped` sends none, read as 0. A session privacy mode covers is counted like any other (a stated
+limit, `PRIVACY_MODE.md`): the line names nothing, and the task list draws that session's rows blank.
+What finished, and how, is on the task list (`CHAT_PAGE.md`, "Background tasks"), read in the app.
+
 ## What a notification may say
 
 Nothing about a session, a task or a page. A certificate line is about this device's own access, which is the one
-subject that is already the reader's; an approval line says only that one is waiting. This is the rule
+subject that is already the reader's; an approval line says only that one is waiting; a finished-task line says only
+how many results are waiting to be read, never which session, tool, status, command or summary. This is the rule
 [`NATIVE_SHELL.md`](NATIVE_SHELL.md) and [`CHAT_PAGE.md`](CHAT_PAGE.md) already stated for pushes, and it is kept for
 local notifications too: the reason is a lock screen in a cafe, not the hub, so it does not relax just because
 nothing left the device.
@@ -67,7 +83,7 @@ A test asserts it over every branch of every line.
 
 ## Per surface
 
-| Surface | Certificate | Approval | Icon badge |
+| Surface | Certificate | Approval and finished task | Icon badge |
 | --- | --- | --- | --- |
 | phone app (`mobile/`) | scheduled with the OS; survives a reboot (`RECEIVE_BOOT_COMPLETED`, from the library's own manifest) | while the app is running or just behind something else | `setBadgeCountAsync`; iOS puts it on the icon, Android leaves it to the launcher |
 | hosted client installed as an app | shown when the page is next alive, including backgrounded | same | `navigator.setAppBadge` (`src/chat/app-badge.ts`) |

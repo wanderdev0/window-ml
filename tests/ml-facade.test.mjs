@@ -25,14 +25,22 @@ before(async () => {
  * Run `cell` with a fresh facade over a fake transport.
  * @param answers Python source of a function `answer(req) -> dict`, given the decoded request; `seq` is filled in
  * @param cell the cell's body (awaits allowed), whose `out` dict is returned
+ * @param opts `sync`: the codec carries a `run_sync` that drives the call to its end in place, as JSPI's does for an
+ *   answer that never suspends (this transport's never does)
  * @returns `{ out, sent }`: what the cell put in `out`, and every request the transport received, as JSON text
  */
-async function facadeRun(answers, cell) {
+async function facadeRun(answers, cell, { sync = false } = {}) {
     const src = `
 import json as _j, base64 as _b, types as _t
 # The harness's own references, taken before the cell runs (a cell may patch the modules): the codec's and the transport's.
 _loads, _dumps = _j.loads, _j.dumps
-_codec = _t.SimpleNamespace(loads=_loads, dumps=_dumps, b64encode=_b.b64encode, b64decode=_b.b64decode)
+def _run_sync(c):
+    try:
+        c.send(None)
+    except StopIteration as s:
+        return s.value
+    raise RuntimeError("the fake transport suspended")
+_codec = _t.SimpleNamespace(loads=_loads, dumps=_dumps, b64encode=_b.b64encode, b64decode=_b.b64decode${sync ? ", run_sync=_run_sync" : ""})
 _sent = []
 ${answers}
 async def _send(raw):
@@ -166,6 +174,98 @@ test("ml.table where the sandbox cannot wait in place is an Absent MlError, and 
         `try:\n    ml.table("#t")\nexcept MlError as e:\n    out["code"] = e.code\nexcept TypeError as e:\n    out["type"] = str(e)\ntry:\n    ml.table(3)\nexcept TypeError as e:\n    out["type"] = str(e)`);
     assert.equal(out.code, "Absent");
     assert.match(out.type, /ml\.table takes a source string/, "a non-string source is a TypeError before anything else");
+    assert.equal(sent.length, 0);
+});
+
+// --- ml.fetch: synchronous as ml.table is, a plain fetch only (docs/spec/ML_TABLE.md, "The member") ---
+
+test("ml.fetch is a member of the facade class, taken without await, named `fetch`", { skip }, async () => {
+    const { out } = await facadeRun(`def answer(req): return {"value": 1}`,
+        `out["on_class"] = "fetch" in type(ml).__dict__\nout["name"] = ml.fetch.__name__`);
+    assert.deepEqual(out, { on_class: true, name: "fetch" });
+});
+
+test("ml.fetch sends the URL, with format only when it is not the default, and answers the wire's dict in place", { skip }, async () => {
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": {"url": req["args"][0], "status": 200, "text": "hi"}}`,
+        `r = ml.fetch("https://data.example/a")\nout["text"] = r["text"]\nout["type"] = type(r).__name__\nml.fetch("https://data.example/b", format="html")`, { sync: true });
+    assert.deepEqual(out, { text: "hi", type: "dict" });
+    assert.deepEqual(sent.map((r) => [r.call, r.args]), [["fetch", ["https://data.example/a"]], ["fetch", ["https://data.example/b", { format: "html" }]]]);
+});
+
+test("ml.fetch refuses a non-string URL, a bad format, a mode that needs its own approval and an unknown keyword before anything crosses", { skip }, async () => {
+    const cases = ['ml.fetch(3)', 'ml.fetch("https://a.example", format="pdf")', 'ml.fetch("https://a.example", format=E())',
+        'ml.fetch("https://a.example", credentials=True)', 'ml.fetch("https://a.example", rendered=True)', 'ml.fetch("https://a.example", fresh=True)',
+        'ml.fetch("https://a.example", method="POST")'];
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": 1}`,
+        `class E:\n    def __eq__(self, o):\n        out["eq_ran"] = True\n        return True\nout["errs"] = []\n${cases.map((c) => `try:\n    ${c}\nexcept TypeError as e:\n    out["errs"].append(str(e))`).join("\n")}`, { sync: true });
+    assert.equal(out.errs.length, cases.length, JSON.stringify(out));
+    assert.match(out.errs[0], /takes a URL string, got int/);
+    assert.match(out.errs[1], /format is "markdown" or "html"/);
+    assert.match(out.errs[2], /format is "markdown" or "html"/);
+    for (const [i, k] of [[3, "credentials"], [4, "rendered"], [5, "fresh"]]) assert.match(out.errs[i], new RegExp(`ml\\.fetch\\(${k}=…\\) is not available to code`));
+    assert.match(out.errs[6], /takes no keyword 'method'/);
+    assert.equal(out.eq_ran, undefined, "a format object's __eq__ never runs");
+    assert.equal(sent.length, 0, "nothing crossed");
+});
+
+test("ml.fetch where the sandbox cannot wait in place is an Absent MlError, and nothing crosses", { skip }, async () => {
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": 1}`,
+        `try:\n    ml.fetch("https://a.example")\nexcept MlError as e:\n    out["code"] = e.code`);
+    assert.equal(out.code, "Absent");
+    assert.equal(sent.length, 0);
+});
+
+// --- ml.dynamicTools: the dotted form made here, one wire call with the bundle and function as data (docs/spec/FUNCTION_SURFACE.md) ---
+
+test("ml.dynamicTools.<bundle>.<fn>(args) is ONE call of `dynamicTools` with the bundle, the function and the args as data; keywords and an id that is not a Python name too", { skip }, async () => {
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": "R"}`,
+        `out["a"] = await ml.dynamicTools.srv1.search({"q": "x", "n": 2})\nawait ml.dynamicTools.srv1.search(q="y")\nawait ml.dynamicTools["web.tools"]["get-page"](url="https://a.example/")\nawait ml.dynamicTools.srv1.lookup()`);
+    assert.equal(out.a, "R");
+    assert.deepEqual(sent.map((s) => [s.call, s.args]), [
+        ["dynamicTools", ["srv1", "search", { q: "x", n: 2 }]],
+        ["dynamicTools", ["srv1", "search", { q: "y" }]],
+        ["dynamicTools", ["web.tools", "get-page", { url: "https://a.example/" }]],
+        ["dynamicTools", ["srv1", "lookup", {}]],
+    ]);
+});
+
+test("switch off: a cell's ml.dynamicTools call raises MlError Absent with the wire's sentence, word for word, and never AttributeError", { skip }, async () => {
+    // The worker's answer with the switch off, as tests/ml-dynamic-wire.test.mjs pins it (OFF_ANSWER).
+    const msg = "ml.dynamicTools is not available here: this code has ml.getModel, ml.config, ml.models, ml.capabilities, ml.ps, ml.serverTools, ml.range, ml.info, ml.schema, ml.settings, ml.table, ml.fetch, ml.sh.run, ml.sh.read, ml.sh.put";
+    const { out, sent } = await facadeRun(`def answer(req): return {"error": {"code": "Absent", "message": ${JSON.stringify(msg)}}}`,
+        `try:\n    await ml.dynamicTools.srv1.search({"q": "x"})\n    out["r"] = "ran"\nexcept MlError as e:\n    out["r"], out["code"], out["str"] = type(e).__name__, e.code, str(e)\nexcept AttributeError as e:\n    out["r"] = "AttributeError"`);
+    assert.deepEqual(out, { r: "MlError", code: "Absent", str: `Absent: ${msg}` });
+    assert.equal(sent.length, 1);
+});
+
+test("ml.dynamicTools is listed nowhere a cell looks without writing it: not by dir(ml), help(ml) or the class's own names", { skip }, async () => {
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": 1}`,
+        `import pydoc\nout["dir"] = "dynamicTools" in dir(ml)\nout["cls"] = "dynamicTools" in vars(type(ml))\nout["help"] = "dynamicTools" in pydoc.render_doc(ml)\nout["reached"] = repr(ml.dynamicTools)`);
+    assert.deepEqual(out, { dir: false, cls: false, help: false, reached: "<ml.dynamicTools: ml.dynamicTools.<bundle>.<fn>({...})>" });
+    assert.equal(sent.length, 0);
+});
+
+test("ml.dynamicTools keeps the facade's second-dot refusal: a deeper or private name, and a generic member two dots deep, are refused before anything crosses", { skip }, async () => {
+    const cases = ["ml.dynamicTools.srv1.search.x", "ml.dynamicTools._x", "ml.dynamicTools.srv1._f", "ml.other.a.b", "ml.dynamicTools.srv1.search.__call__.x"];
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": 1}`,
+        `out["r"] = []\n${cases.map((c) => `try:\n    ${c}\n    out["r"].append("allowed")\nexcept AttributeError:\n    out["r"].append("refused")`).join("\n")}`);
+    assert.deepEqual(out.r, cases.map(() => "refused"), JSON.stringify(out));
+    assert.equal(sent.length, 0);
+});
+
+test("ml.dynamicTools refuses two positional arguments, a non-dict and a dict with keywords, before anything crosses; it is read-only", { skip }, async () => {
+    const cases = ['ml.dynamicTools.srv1.search({"q": 1}, {"n": 2})', 'ml.dynamicTools.srv1.search("q")', 'ml.dynamicTools.srv1.search({"q": 1}, n=2)', 'ml.dynamicTools[3]', 'ml.dynamicTools.srv1[3]'];
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": 1}`,
+        `out["errs"] = []\n${cases.map((c) => `try:\n    ${c}\nexcept TypeError as e:\n    out["errs"].append(str(e))`).join("\n")}\nfor f in (lambda: setattr(ml.dynamicTools, "x", 1), lambda: setattr(ml.dynamicTools.srv1, "x", 1), lambda: setattr(ml.dynamicTools.srv1.search, "x", 1)):\n    try:\n        f()\n    except AttributeError as e:\n        out["errs"].append(str(e))`);
+    assert.equal(out.errs.length, cases.length + 3, JSON.stringify(out));
+    assert.deepEqual(out.errs.slice(0, cases.length), [
+        "ml.dynamicTools.srv1.search takes one dict of arguments, or keywords",
+        "ml.dynamicTools.srv1.search takes its arguments as a dict, got str",
+        "ml.dynamicTools.srv1.search takes one dict of arguments, or keywords",
+        "a bundle id is a string",
+        "a function name is a string",
+    ]);
+    assert.deepEqual(out.errs.slice(cases.length), ["ml is read-only", "ml is read-only", "ml is read-only"]);
     assert.equal(sent.length, 0);
 });
 

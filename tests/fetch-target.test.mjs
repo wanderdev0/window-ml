@@ -11,7 +11,7 @@ const { fetchTarget, fetchUrlFor } = await import("../src/sw/sw-fetch-url.ts");
 
 // --- fetchTarget: the URL the gate judges ---
 
-test("fetchTarget passes an absolute URL on as written, resolves a relative one against the page, and refuses one with no page", () => {
+test("fetchTarget gives an absolute URL in its canonical form, resolves a relative one against the page, and refuses one with no page", () => {
     assert.deepEqual(fetchTarget("https://a.example/x?y=1#z", "https://site.example/p"), { url: "https://a.example/x?y=1#z" });
     assert.deepEqual(fetchTarget("../q", "https://site.example/p/r"), { url: "https://site.example/q" });
     assert.deepEqual(fetchTarget("//other.example/x", "https://site.example/p"), { url: "https://other.example/x" });

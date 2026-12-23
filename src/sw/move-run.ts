@@ -4,18 +4,21 @@
 import { activeRuns, bgRuns, firstTurnLeftTabs, noTabReplay, releaseRunTab, isWorkerRun, makeWorkerRun, rekeyRunInbox, runControllers, runRebuilds, runInboxes, runReplayBuffer, startingControllers, tabHasBgRun, trackRun } from "./sw-runs";
 import type { RebuildConfig } from "../contract";
 import { adoptOnTab } from "./adopt-run";
+import { runCovered } from "./run-covered";
 import { delegateSend } from "./delegate-send";
 import { cancelPageTasks } from "./sw-tasks";
 import { pushReplay } from "../contract/contract-run";
 import { clearArrival, holdStands, markSpoken, unfragmented, watchBetweenTurns } from "./nav-arrival";
 import { grantRunOrigin } from "./worker-tools";
-import { cancelRelease } from "./sw-release";
+import { armRelease, cancelRelease, releaseGraceMs } from "./sw-release";
 import { recordRunLog } from "./sw-run-log";
 import { toPageUi } from "./sw-side-panel";
-import { relayDebugEvent } from "./sw-debug";
+import { relayDebugEvent, BY_WORKER } from "./sw-debug";
 import { defineState } from "../state-registry";
-import { isNoTab, noteUrl, offNoTab } from "./no-tab";
+import { isNoTab, NO_TAB, NO_TAB_NAV_CLAUSE, noteUrl, offNoTab } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
+import { coveredNow, placementRefusal, shownUrl, storedUrlCheck, storedUrlShown } from "./sw-privacy";
+import { tabNow } from "./top-frame";
 
 /** The replay ring's cap, as `bufferReplay` keeps it (sw-runs.ts). */
 const REPLAY_CAP = 400;
@@ -35,6 +38,46 @@ export const MOVE_QUEUED = "The session is running: it moves to this tab when it
 
 const RUNNING = "That session is starting: wait for its turn to begin or end, then move it.";
 
+/** What else must hear of a detach: the session list, whose row stops naming the tab (sw-sessions.ts sets it, once). */
+let onDetached: ((runId: string) => void) | null = null;   // state: plumbing — the session server's row update, bound once at worker start
+
+/**
+ * Bind what a detach tells the session list (sw-sessions.ts): set once at worker start, so this module needs no import
+ * of the session server.
+ * @param f called with the run's id once it has no tab
+ */
+export function setOnDetached(f: ((runId: string) => void) | null): void { onDetached = f; }
+let onPlaced: ((runId: string, tabId: number, page: { url?: string; title?: string }) => void) | null = null;   // state: plumbing — the session server's row update, bound once at worker start
+/** Bind what a move onto a tab tells the session index (sw-sessions.ts): the row names the tab and its page. */
+export function setOnPlaced(f: ((runId: string, tabId: number, page: { url?: string; title?: string }) => void) | null): void { onPlaced = f; }
+
+/** What the person is told when the run they detached from its tab has a turn running. */
+export const DETACH_QUEUED = "The session is running: it leaves this tab when its current step ends.";
+
+const PAGE_BUILT_STAYS = "A run a page script started stays on its page.";
+
+/**
+ * What the tab a run was detached from is told, on its card and panel (TABLESS_RUN.md, "As built, part 5"): where the
+ * session went, and how long its memory is kept if no one goes on with it (`closedRunGraceMin`). Names no site.
+ * @param graceMin the grace period, in minutes
+ * @returns the line
+ */
+export const detachedAway = (graceMin: number): string =>
+    "This session left this tab. Continue it on the chat page, or bring it back here with \"Bring a session here\". " +
+    (graceMin > 0
+        ? `If no one does within ${graceMin} minute${graceMin === 1 ? "" : "s"}, its Python names and saved values are let go; its transcript is kept.`
+        : "If no one does, its Python names and saved values are let go at once; its transcript is kept.");
+
+/**
+ * The note the model reads at the head of its next turn after the person detached it from its tab: a system message,
+ * the worker's words, the tab named by its URL only ({@link noteUrl}).
+ * @param fromUrl the page it was on, as the run last stored it
+ * @param navigate whether the run has `navigate`, which is then how it gets a page
+ * @returns the note
+ */
+export const detachedNote = (fromUrl: string | undefined, navigate: boolean): string =>
+    `[the person detached this run from its tab${fromUrl ? ` (${noteUrl(fromUrl)})` : ""}: it has no tab now. The tools that need a page answer that they need one; the others work.${navigate ? NO_TAB_NAV_CLAUSE : ""}]`;
+
 /** The moves the person asked for while the run's turn ran, by run: the destination tab. Applied at the turn's next step
  *  boundary ({@link applyLiveMove}) or, when the turn ends first, after it ({@link moveAfterTurn}); a later ask replaces
  *  an earlier one. `nav` marks the tab a run with no tab opened with `navigate` (no-tab-nav.ts), which the model is told
@@ -42,7 +85,7 @@ const RUNNING = "That session is starting: wait for its turn to begin or end, th
 const queuedMoves = new Map<string, { tab: number; nav?: NavMove }>();
 defineState({
     id: "run.queuedMove", scope: "run", realm: "worker", audience: "human", lostOn: ["worker-eviction"],
-    describe: "The tab the person moved the run to while its turn ran, which it moves to when its current step ends.",
+    describe: "The tab the person moved the run to while its turn ran, which it moves to when its current step ends; no tab (-1) for a detach from the HUD (TABLESS_RUN.md, part 5).",
     read: ({ runId }) => (runId ? queuedMoves.get(runId)?.tab : undefined),
 });
 
@@ -98,6 +141,24 @@ export function takeMovedNote(runId: string): string | undefined {
 }
 
 /**
+ * Put a held run's snapshot on the real tab `tabId`, on `page`: the one place a snapshot is given a real tab id (a move
+ * between turns, a live move, a navigate from no tab; tests/no-tab-run.test.mjs pins that no other line assigns one). On a
+ * tab it is no longer a run held since a browser restart (sw-runs.ts hydrate), so a later detach and resume is told of the
+ * detach, not of the restart.
+ * @param runId the run
+ * @param snap the run's snapshot in `bgRuns`
+ * @param tabId the tab it is on now
+ * @param page the page that tab is on
+ */
+function placeOnTab(runId: string, snap: NonNullable<ReturnType<typeof bgRuns.get>>, tabId: number, page: { origin: string; url: string; title?: string }): void {
+    snap.tabId = tabId;
+    snap.restarted = false;
+    snap.p = { ...offNoTab(snap.p), pageOrigin: page.origin, pageUrl: page.url, pageTitle: page.title };
+    // The session row follows (the index's `onTab`), so the chat page's next send reaches this tab. A tab privacy mode
+    // covers now, or a switch not read, gives the row no URL and no title (`coveredNow` fails closed).
+    onPlaced?.(runId, tabId, coveredNow(tabId) ? {} : { url: page.url, title: page.title });
+}
+/**
  * Re-home a settled run onto another tab, between its turns: its stored snapshot's tab, its replay ring, its arrival
  * watcher, its start origin, and a note for the model. Nothing else filed under the old tab moves, and nothing filed
  * under the new tab is overwritten; the old tab is left as it is. The caller has proved the person asked
@@ -107,13 +168,18 @@ export function takeMovedNote(runId: string): string | undefined {
  * @returns moved, or why not
  */
 export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavMove } = {}): Promise<MoveOutcome> {
+    // Privacy mode (gate 7): a run is not moved onto a covered tab, now or at its next step.
+    const covered = await placementRefusal(toTabId);
+    if (covered) return { refused: covered };
     if (startingControllers.has(runId)) return { refused: RUNNING };
     if (runControllers.has(runId) || runInboxes.has(runId)) return queueLiveMove(runId, toTabId);
     const snap = bgRuns.get(runId);
     if (!snap) return { refused: "This browser no longer holds that session in memory; resume it instead." };
     const from = snap.tabId;
     if (from === toTabId) return { moved: true };
-    const tab = await Promise.resolve(chrome.tabs.get(toTabId)).catch(() => undefined);
+    // The page it leaves, as the model may read it (gate 6): from a tab, that tab's cover; from no tab, privacy's answer
+    // for the stored URL, filled here with the tab read so no new await opens a window below.
+    const [tab] = await Promise.all([tabNow(toTabId), isNoTab(from) ? storedUrlCheck(snap.p.pageUrl ?? "") : undefined]);
     // The URL is the browser's; the title is the page's own words, kept for the person's surfaces and never put in the model's note.
     const url = tab?.url || "";
     if (!tab || !/^https?:/i.test(url)) return { refused: "A session can only move to an ordinary web page (http or https)." };
@@ -122,10 +188,9 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     if (runControllers.has(runId) || bgRuns.get(runId) !== snap) return queueLiveMove(runId, toTabId);
     // A page-built run is the worker's from here on, as at a navigation onto a site that may not use window.ml.
     if (!isWorkerRun(runId)) makeWorkerRun(runId);
-    const left = { url: snap.p.pageUrl };
-    snap.tabId = toTabId;
+    const left = { url: isNoTab(from) ? storedUrlShown(snap.p.pageUrl ?? "") : shownUrl(from, snap.p.pageUrl ?? "") };
     const origin = new URL(url).origin;
-    snap.p = { ...offNoTab(snap.p), pageOrigin: origin, pageUrl: url, pageTitle: tab.title || undefined };
+    placeOnTab(runId, snap, toTabId, { origin, url, title: tab.title || undefined });
     // The person choosing the tab is the consent the cross-domain gate asks for (agent-tools.md, "Variant B"). A tab the
     // run's navigate opened is no one's choice: its card granted the page it named, and the page it landed on gets nothing.
     if (!opts.nav) grantRunOrigin(runId, origin);
@@ -140,7 +205,7 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     // The tab it left keeps the session on screen: say where it went, there only (not its replay, which a page can read).
     const leftNote = { kind: "agent-note", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text: MOVED_AWAY };
     toPageUi(from, { type: "ML_DEBUG_TO_PAGE", event: leftNote });
-    relayDebugEvent(from, leftNote);
+    relayDebugEvent(from, BY_WORKER, leftNote);
     // The old tab's page no longer holds the run, and the next turn's start judges the new tab's.
     clearArrival(runId);
     watchBetweenTurns(toTabId, runId);
@@ -192,13 +257,75 @@ async function queueLiveMove(runId: string, toTabId: number): Promise<MoveOutcom
     if (runInboxes.get(runId)?.tabId === toTabId) { queuedMoves.delete(runId); return { moved: true }; }
     // Started not to leave its page (`navigate: false`): nothing rebuilds its tools on another one mid-turn.
     if (!runRebuilds.has(runId)) return { refused: "This run was started to stay on its page: wait for its turn to end, then move it." };
-    const tab = await Promise.resolve(chrome.tabs.get(toTabId)).catch(() => undefined);
+    const tab = await tabNow(toTabId);
     if (!tab || !/^https?:/i.test(tab.url || "")) return { refused: "A session can only move to an ordinary web page (http or https)." };
     // The turn ended during the await: a move between turns, as the person asked.
     if (!runControllers.has(runId) && !runInboxes.has(runId)) return moveRun(runId, toTabId);
     queuedMoves.set(runId, { tab: toTabId });
     recordRunLog(runId, { subsystem: "tab", kind: "move-queued", detail: { to: toTabId } });
     return { queued: MOVE_QUEUED };
+}
+
+/**
+ * Detach a run from the tab it is on, the tab left open (TABLESS_RUN.md, "As built, part 5"): a move to {@link NO_TAB},
+ * as a closed tab leaves a run. Between turns at once; during a turn queued for its next step boundary, as a move is.
+ * The caller has proved the person asked: nothing here reads a page.
+ * @param runId the run
+ * @returns detached (or already with no tab), queued, or why not
+ */
+export async function detachRun(runId: string): Promise<MoveOutcome> {
+    if (startingControllers.has(runId)) return { refused: RUNNING };
+    // A page script's run answers to that page, which waits on its result: it stays there.
+    if (!isWorkerRun(runId)) return { refused: PAGE_BUILT_STAYS };
+    if (runControllers.has(runId) || runInboxes.has(runId)) {
+        if (isNoTab(runInboxes.get(runId)?.tabId)) { queuedMoves.delete(runId); return { moved: true }; }
+        // Started not to leave its page: nothing re-points its tools mid-turn.
+        if (!runRebuilds.has(runId)) return { refused: "This run was started to stay on its page: wait for its turn to end, then detach it." };
+        queuedMoves.set(runId, { tab: NO_TAB });
+        recordRunLog(runId, { subsystem: "tab", kind: "move-queued", reason: "detach", detail: { to: NO_TAB } });
+        return { queued: DETACH_QUEUED };
+    }
+    const snap = bgRuns.get(runId);
+    if (!snap) return { refused: "This browser no longer holds that session in memory." };
+    const from = snap.tabId;
+    queuedMoves.delete(runId);
+    if (isNoTab(from)) return { moved: true };
+    snap.tabId = NO_TAB;
+    // The page it was on stays its page (the row and the resume divider say so); the model is told it has none.
+    // Named as the model may read it (gate 6): a covered tab's page reads as none.
+    snap.moved = detachedNote(shownUrl(from, snap.p.pageUrl ?? "") || undefined, (snap.p.tools ?? []).some((t) => t.name === "navigate"));
+    snap.leftTabs = [...(snap.leftTabs ?? []).filter((t) => t !== from), from];
+    takeTabRing(runId, from);
+    releaseRunTab(from, runId);
+    clearArrival(runId);
+    await tellLeftTab(from, runId);
+    recordRunLog(runId, { subsystem: "tab", kind: "no-tab", reason: "detached", detail: { wasTab: from } });
+    onDetached?.(runId);
+    // Awaited, so a move back made right after the answer cancels a deadline already written, not one still being armed.
+    await armRelease(runId);
+    void refreshTaskRow(runId);
+    return { moved: true };
+}
+
+/** Take a run's events out of a tab's ring into its own no-tab ring, so a later move onto a tab rebuilds its card. */
+function takeTabRing(runId: string, from: number): void {
+    const ring = runReplayBuffer.get(from);
+    if (!ring) return;
+    const mine = (e: unknown): boolean => (e as { id?: unknown })?.id === runId;
+    const taken = ring.filter(mine);
+    if (!taken.length) return;
+    const kept = ring.filter((e) => !mine(e));
+    if (kept.length || activeRuns.has(from) || tabHasBgRun(from)) runReplayBuffer.set(from, kept);
+    else runReplayBuffer.delete(from);
+    noTabReplay.set(runId, [...(noTabReplay.get(runId) ?? []), ...taken].slice(-REPLAY_CAP));
+}
+
+/** Say on the tab a run was detached from where it went, there only (its card and its panel). */
+async function tellLeftTab(from: number, runId: string): Promise<void> {
+    const text = detachedAway(Math.round((await releaseGraceMs()) / 60_000));
+    const leftNote = { kind: "agent-note", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text };
+    toPageUi(from, { type: "ML_DEBUG_TO_PAGE", event: leftNote });
+    relayDebugEvent(from, BY_WORKER, leftNote);
 }
 
 /**
@@ -249,12 +376,13 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
     const { tab: to, nav } = queued;
     const from = turn.tabId();
     if (to === from) return undefined;
+    if (isNoTab(to)) return detachLive(runId, from, turn);
     // A person's move that cannot be made is the person's to see (the log); a navigate's is the model's, which was told it went.
     const drop = (reason: string): { note: string } | undefined => {
         recordRunLog(runId, { level: "warn", subsystem: "tab", kind: "move-dropped", reason, detail: { from, to, ...(nav ? { navigate: true } : {}) } });
         return nav ? { note: navDroppedNote(reason) } : undefined;
     };
-    const tab = await Promise.resolve(chrome.tabs.get(to)).catch(() => undefined);
+    const tab = await tabNow(to);
     const url = tab?.url || "";
     if (!tab || !/^https?:/i.test(url)) return drop("not-a-page");
     const rebuild = turn.rebuild();
@@ -262,8 +390,11 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
     // The page a navigate's tab holds is judged before anything of the run reaches it, as a tab run's arrival is: a page
     // other than the one it named (a redirect, the page sending itself on) that a policy denies or asks about holds the
     // run, unadopted, until the person answers its card (sw-run-host.ts `passArrival`, `readoptHere`).
+    // Privacy mode: a move the person asked for is judged by where it goes, which may take a run off a covered page; a
+    // navigate's, the model's own, by the run (`runCovered`), checked here too for an arrival that holds the adopt.
+    if (nav && await runCovered(runId, from)) { clearArrival(runId); return drop("no-adopt"); }
     const held = nav ? turn.arrived(url, nav.named) : false;
-    const r = held ? {} : await adoptOnTab(to, runId, rebuild).catch((e) => ({ error: String((e as Error)?.message || e) }));
+    const r = held ? {} : await adoptOnTab(to, runId, rebuild, nav ? "run" : "destination").catch((e) => ({ error: String((e as Error)?.message || e) }));
     if ("error" in r && r.error) { if (nav) clearArrival(runId); return drop("no-adopt"); }
     const pageInfo = "pageInfo" in r ? r.pageInfo : undefined;
     // Filed under the destination before its replay arrives: a first turn's `trackRun` wipes an idle tab's ring.
@@ -281,8 +412,11 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
     turn.onPage({ origin, url, title: tab.title || undefined }, !!nav);
     const snap = bgRuns.get(runId);
     if (snap) {
-        snap.tabId = to;
-        snap.p = { ...offNoTab(snap.p), pageOrigin: origin, pageUrl: url, pageTitle: tab.title || undefined };
+        placeOnTab(runId, snap, to, { origin, url, title: tab.title || undefined });
+    } else {
+        // A first turn has no snapshot yet: its session row follows now all the same, so the page it left stops being
+        // one recorded for it (`runCovered` reads the row) before its turn ends.
+        onPlaced?.(runId, to, coveredNow(to) ? {} : { url, title: tab.title || undefined });
     }
     // Brought back to a tab it left, that tab is its own again. A first turn has no `bgRuns` entry yet: its turn's end
     // takes them from `firstTurnLeftTabs` (`keptOnRebuild`).
@@ -294,13 +428,40 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
     void delegateSend(from, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }).catch(() => null);
     const leftNote = { kind: "agent-note", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text: MOVED_AWAY };
     toPageUi(from, { type: "ML_DEBUG_TO_PAGE", event: leftNote });
-    relayDebugEvent(from, leftNote);
+    relayDebugEvent(from, BY_WORKER, leftNote);
     void cancelPageTasks(runId);
     recordRunLog(runId, { subsystem: "tab", kind: "moved", ...(nav ? { reason: "navigate" } : {}), detail: { from, to, live: true } });
     // A run that had no tab has one now: its session row stops saying so.
     if (isNoTab(from)) void refreshTaskRow(runId);
     const dest = { url };
     return { note: nav ? navigatedNote(dest) : movedNote(left, dest), ...(pageInfo ? { pageInfo } : {}) };
+}
+
+/**
+ * Apply a detach the person queued while this turn ran, at a step boundary ({@link applyLiveMove}'s no-tab half): nothing
+ * is adopted; the turn's inbox and tab cell go to {@link NO_TAB}, the old page's registration ends, its hold and tab
+ * tracking go, and the page-bound tasks are cancelled (ASYNC_CALLS.md, rule 4a). The release's deadline comes at the
+ * turn's end (`rearmAfterTurn`), as for a run whose tab closed while its turn ran.
+ * @returns the note for the model
+ */
+async function detachLive(runId: string, from: number, turn: LiveTurn): Promise<{ note: string }> {
+    const left = turn.page();
+    takeTabRing(runId, from);
+    releaseRunTab(from, runId);
+    clearArrival(runId);
+    rekeyRunInbox(runId, NO_TAB);
+    const snap = bgRuns.get(runId);
+    const leftTabs = [...((snap?.leftTabs ?? firstTurnLeftTabs.get(runId)) ?? []).filter((t) => t !== from), from];
+    if (snap) { snap.tabId = NO_TAB; snap.leftTabs = leftTabs; }
+    else firstTurnLeftTabs.set(runId, leftTabs);
+    void delegateSend(from, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }).catch(() => null);
+    await tellLeftTab(from, runId);
+    void cancelPageTasks(runId);
+    recordRunLog(runId, { subsystem: "tab", kind: "no-tab", reason: "detached", detail: { wasTab: from, live: true } });
+    onDetached?.(runId);
+    void refreshTaskRow(runId);
+    const navigate = !!turn.rebuild()?.toolNames.includes("navigate");
+    return { note: detachedNote(left.url, navigate) };
 }
 
 /**
@@ -313,7 +474,10 @@ export function moveAfterTurn(runId: string): void {
     if (!queued) return;
     queuedMoves.delete(runId);
     const to = queued.tab;
-    void moveRun(runId, to, queued.nav ? { nav: queued.nav } : {}).then((r) => {
+    // A detach queued in the turn's last model call (no step boundary after it) is a detach, not a move to a tab: moveRun
+    // would look the sentinel up as a tab and refuse it, leaving the run on the tab the person was told it leaves.
+    const made = isNoTab(to) ? detachRun(runId) : moveRun(runId, to, queued.nav ? { nav: queued.nav } : {});
+    void made.then((r) => {
         if ("refused" in r) recordRunLog(runId, { level: "warn", subsystem: "tab", kind: "move-dropped", reason: "after-turn", detail: { to } });
     }, () => recordRunLog(runId, { level: "warn", subsystem: "tab", kind: "move-dropped", reason: "after-turn", detail: { to } }));
 }

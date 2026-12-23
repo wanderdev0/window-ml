@@ -73,7 +73,7 @@ export interface Turn {
 }
 /** One row of an agent run's transcript as the sidebar keeps it: a thought, or a tool call from its pending start to its
  *  result, with its approval and any nested asks raised while it ran (built from step events by debug-reducer.ts). */
-export interface AgentStep { step: number; localStep?: number; seq?: number; turn?: string; toolMs?: number; approveMs?: number; remoteMs?: RemoteTiming; shCalls?: import("../contract").ShCallSpan[]; redactions?: import("../secret-registry").RedactionCut[]; strippedInside?: Record<string, number>; cell?: import("../agent/cell-facts").CellFacts; ts?: number; pending?: boolean; awaitingApproval?: boolean; thought?: string; reasoning?: string | null; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; streamOutput?: string; streamMarks?: [number, number][]; token?: string; elements?: number; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; argIssues?: string[]; approval?: "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled"; usage?: TokenUsage | null; subUsage?: SubcallUsage; grants?: PersistGrant[]; askWhy?: import("../contract").AskWhy; reused?: ReusedGrant[]; asks?: import("../contract").StepAsk[]; }
+export interface AgentStep { step: number; localStep?: number; seq?: number; turn?: string; toolMs?: number; approveMs?: number; remoteMs?: RemoteTiming; shCalls?: import("../contract").ShCallSpan[]; redactions?: import("../secret-registry").RedactionCut[]; strippedInside?: Record<string, number>; /** the person's rows of a cell's edits (step-edits.ts); never on a page's step */ edits?: import("../session/step-edits").StepEdits; cell?: import("../agent/cell-facts").CellFacts; ts?: number; pending?: boolean; awaitingApproval?: boolean; thought?: string; reasoning?: string | null; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; streamOutput?: string; streamMarks?: [number, number][]; token?: string; elements?: number; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; argIssues?: string[]; approval?: "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled"; usage?: TokenUsage | null; subUsage?: SubcallUsage; grants?: PersistGrant[]; askWhy?: import("../contract").AskWhy; reused?: ReusedGrant[]; asks?: import("../contract").StepAsk[]; resumeResult?: true; neverStarted?: string[]; /** what a hub left out of this step (fit-event.ts) */ omitted?: string[] | "all"; /** a gate a hub sent as the stub: answered on the computer */ approvalOnComputer?: true; /** the views this step compiled, from the worker's run host only (ViewRecord) */ views?: import("../contract").ViewRecord[]; /** the text a `| view:` embed over this step draws against, where the result's own text is not it (ToolResult.viewCopy) */ viewCopy?: string; /** a JSON whole past the panel's copy, so a view over it is too large to draw (ToolResult.viewCopyChars) */ viewCopyChars?: number; }
 
 // The agent's TURN count — the number of distinct `.step` values, NOT `steps.length`.
 // One turn (one LLM call) emits several `AgentStep` events (its thought + one per tool
@@ -104,7 +104,7 @@ export interface Session {
     /** Every time this session was picked up again on a different page (`session-resumed`), oldest first. A divider
      *  in the log rather than something anybody said, and a fact the transcript needs: everything before a resume
      *  describes a page that is no longer there. */
-    resumes?: { id: string; ts: number; url?: string; fromUrl?: string; afterMs: number; dropped: string[]; kept?: string[] }[];
+    resumes?: { id: string; ts: number; url?: string; fromUrl?: string; afterMs: number; dropped: string[]; kept?: string[]; python?: import("../contract").SessionResumedPython }[];
     pageUrl?: string;        // the page the run STARTED on (a run that navigates ends elsewhere)
     pageTitle?: string;
     steps?: AgentStep[];
@@ -126,6 +126,9 @@ export interface Session {
     // reasoning/content so far, shown as a live "thinking" block until the step's real events land (which
     // clear it). Transient; not persisted in the transcript. See the agent-stream reducer + LiveStream UI.
     liveStream?: { step: number; localStep?: number; reasoning?: string; content?: string; /** the engine's own running count, when sent */ tokens?: number; /** that count while the call was thinking */ reasoningTokens?: number; /** characters a hub left off the FRONT of this preview, so a surface can mark it a tail */ elided?: number; /** tool calls the model is still writing (`LiveCall` draws them) */ calls?: import("../contract").LiveToolCall[] };
+    /** The stream a landed step cleared, kept for the live hold: it is what was last written, which the page may not have drawn.
+     *  Transient like {@link liveStream}; cleared when the next stream arrives. */
+    liveLast?: Session["liveStream"];
     /** A model call is in flight RIGHT NOW: when it started, and (streamed runs) what it has been emitting.
      *  Transient like {@link liveStream} — cleared the moment the step lands — and the only thing that lets a
      *  timeline draw a generation while it happens instead of back-dating the finished block. */
@@ -136,12 +139,17 @@ export interface Session {
     // `endedStep`) unseals it. Without this the DevTools footer + composer stay stuck "running" post-cancel.
     ended?: boolean;
     endedStep?: number;
+    /** the sealing agent-result's `ts`: a step stamped at or before it is the run's own late step, not a new turn (run-seal.ts) */
+    endedTs?: number;
     // A multi-turn agent session renders as a CHAT LOG. Every user message — the initial task, a follow-up
     // run()'s task, and a mid-run say() — is a `say` (all rendered identically as "you"); every turn's final
     // answer is an `answer`. `atStep` is the cumulative step count when it arrived, so the render interleaves
     // them with the turn step-groups in order. (`summary` still holds the LATEST answer for the title/status.)
     /** A message in the conversation after the task. `site`: a turn the SITE sent, shown with its name (Q2a). */
-    says?: { text: string; ts: number; atStep: number; images?: string[]; id?: string; seen?: boolean; display?: import("../contract/contract-run").PromptDisplay; site?: string; /** a detached call's result (its task id), not the person's words */ task?: string; /** how that task ended, for the calm line */ taskEnd?: { status: string; ms: number; code: number | null } }[];
+    says?: { text: string; ts: number; atStep: number; images?: string[]; /** what a hub left out of this message (fit-event.ts) */ omitted?: string[] | "all"; id?: string; seen?: boolean; display?: import("../contract/contract-run").PromptDisplay; site?: string; /** a detached call's result (its task id), not the person's words */ task?: string; /** how that task ended, for the calm line */ taskEnd?: { status: string; ms: number; code: number | null }; /** a line the worker said to the model (`agent-notice-say`), and which: "files", or a source this build does not know */ notice?: string }[];
+    /** A detached task's asks, one per ask id, the latest, in first-arrival order (`foldTaskAsk`, task-asks.ts). Held on the
+     *  session and never on a step: the mark at the detach step is derived when read (`task.step`). */
+    taskAsks?: import("../task-asks").HeldTaskAsk[];
     /** The site that started this run, when a site did (docs/spec/SITE_ACCESS_SLICE3.md): its first task is shown with
      *  the site's name, and its tool gates take no focus and no Enter of their own (Q15). Written only by the worker. */
     site?: string;
@@ -154,6 +162,11 @@ export interface Session {
     siteWait?: { prompt: string; site: string; ts: number };
     /** The run's background tasks, as the worker last said (`agent-tasks`); absent when it has none. The card marks it. */
     background?: import("../contract").TaskBackground;
+    /** The page in this run's tab crashed and the worker ended the turn (`agent-crashed`, worker-only); cleared by the next
+     *  `agent`, `agent-step` or `session-resumed`, or by the worker's `crashed: false`. `tabId` is the tab that crashed. */
+    crashed?: { tabId: number };
+    /** The last agent-result this reducer admitted, by `resultKey`: a second copy of it on an ended session is dropped. */
+    lastResultKey?: string;
     /** Quiet lines in the step list the worker wrote (Q17). */
     notes?: { text: string; ts: number; atStep: number }[];
     answers?: { text: string; ts: number; atStep: number; status: Status; hitCap?: boolean; cancelled?: boolean; error?: string }[];
@@ -363,6 +376,9 @@ export const atBottom = { v: true };
 // "card" (a transparent, curated HUD). The shell sets it via __mlSidebarSurface; components read it to drop
 // debug chrome in the card. Cross-cutting (read by the agent-detail views + the HUD), so it lives here.
 export const surface = signal<"panel" | "card">("panel");
+/** The tab this surface is on (the DevTools panel's inspected tab, the side panel's tab), told by the host frame as
+ *  `__mlSidebarTab`; null where the host does not say (the overlay, whose page is its tab). The crash note is drawn only for it. */
+export const hostTabId = signal<number | null>(null);   // state: plumbing
 
 /** localStorage, tolerantly: an opaque origin (a sandboxed frame) throws on access rather than returning
  *  null, and a display preference is never worth failing a render over. */
@@ -469,7 +485,7 @@ export const benchTimeout = signal<boolean>(lsGet("ml_bench_timeout") !== "off")
 export const benchTimes = signal<boolean>(lsGet("ml_bench_times") !== "off");
 /** A kept-state bench namespace as the worker last reported it: its `id` (new whenever it is created afresh)
  *  and the variables the user has in it. */
-export interface BenchKept { id: string; vars: { name: string; type: string }[] }
+export interface BenchKept { id: string; vars: { name: string; type: string; /** the value, one bounded line from the sandbox; absent for a class of the person's own */ repr?: string }[] }
 /** The bench's KEPT STATE. Session-only: the namespace lives in the sandbox's worker, so this is a report of it,
  *  never a copy that could outlive it. */
 export const benchKept = signal<BenchKept | null>(null);

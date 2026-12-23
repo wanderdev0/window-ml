@@ -1,0 +1,5867 @@
+{
+  "commit": "34040461478123a1c026707c3a1eaf97f050326b",
+  "extracted_at": "2026-12-18T20:32:28+00:00",
+  "rows": {
+    "env": {
+      "coi": false,
+      "cores": 15,
+      "deviceMemory": 16,
+      "sab": true,
+      "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.0.0 Safari/537.36"
+    },
+    "item": "breaks",
+    "machine": {
+      "arch": "arm64",
+      "cores": 15,
+      "cpu": "Apple M5 Pro",
+      "load1": 10.91,
+      "memGB": 24,
+      "platform": "darwin"
+    },
+    "pids": 1,
+    "runs": [
+      {
+        "job": {
+          "breaks": true,
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "only": "fileRead",
+          "product": true,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "breaks-fileRead",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "fileRead": {
+              "ok": true,
+              "value": "line2\n"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a836d6b1570f0b32",
+            "immortals": 3,
+            "keys": 16,
+            "kinds": {
+              "boot": 10,
+              "empty": 1,
+              "path": 4,
+              "serialized": 1
+            }
+          },
+          "hiwireNow": {
+            "hash": "8b32c503653bda2d",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                6
+              ],
+              [
+                "obj:Object",
+                5
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ],
+              [
+                "fn:Date3",
+                1
+              ],
+              [
+                "fn:parse",
+                1
+              ]
+            ],
+            "n": 23
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "breaks": true,
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "only": "fileRead",
+            "product": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "x"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146145280,
+          "ok": true,
+          "size": {
+            "gzip": 35021433,
+            "raw": 146145280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "t": {
+            "boot": 935.5,
+            "copy": 15.3,
+            "gzip": 1881.5,
+            "load": 2620,
+            "lockdown": 39.3,
+            "setup": 6.8,
+            "total": 5878.1
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "fileRead": {
+                  "ok": true,
+                  "value": "line2\n"
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3,
+                4,
+                5
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 1,
+                "kept": 10,
+                "slots": 16
+              },
+              "immortals": {
+                "here": 2,
+                "image": 3
+              },
+              "job": {
+                "breaks": true,
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "only": "fileRead",
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 1034.4,
+                "check": 11,
+                "decompress": 246.5,
+                "load": 3235.6,
+                "lockdown": 39.1,
+                "overwrite": 21.1,
+                "total": 4978
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | fileRead: line2\n"
+          }
+        ],
+        "stage": "x",
+        "verdict": [
+          "EQUAL | fileRead: line2\n"
+        ]
+      },
+      {
+        "job": {
+          "breaks": true,
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "only": "fileWrite",
+          "product": true,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "breaks-fileWrite",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "fileWrite": {
+              "ok": true,
+              "value": "flushed"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a836d6b1570f0b32",
+            "immortals": 3,
+            "keys": 16,
+            "kinds": {
+              "boot": 10,
+              "empty": 1,
+              "path": 4,
+              "serialized": 1
+            }
+          },
+          "hiwireNow": {
+            "hash": "8b32c503653bda2d",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                6
+              ],
+              [
+                "obj:Object",
+                5
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ],
+              [
+                "fn:Date3",
+                1
+              ],
+              [
+                "fn:parse",
+                1
+              ]
+            ],
+            "n": 23
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "breaks": true,
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "only": "fileWrite",
+            "product": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "x"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146145280,
+          "ok": true,
+          "size": {
+            "gzip": 35021482,
+            "raw": 146145280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "t": {
+            "boot": 1015.7,
+            "copy": 30.1,
+            "gzip": 1960.4,
+            "load": 2838.8,
+            "lockdown": 36.5,
+            "setup": 6.1,
+            "total": 6274.1
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "fileWrite": {
+                  "error": "    coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | OSError: [Errno 8] Bad file descriptor",
+                  "fatal": false,
+                  "label": "fileWrite",
+                  "ok": false
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3,
+                4,
+                5
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 1,
+                "kept": 10,
+                "slots": 16
+              },
+              "immortals": {
+                "here": 2,
+                "image": 3
+              },
+              "job": {
+                "breaks": true,
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "only": "fileWrite",
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 903.2,
+                "check": 11.2,
+                "decompress": 192.8,
+                "load": 2341.8,
+                "lockdown": 31.9,
+                "overwrite": 8.8,
+                "total": 3794.7
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | fileWrite:     coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | OSError: [Errno 8] Bad file descriptor"
+          }
+        ],
+        "stage": "x",
+        "verdict": [
+          "EQUAL | fileWrite:     coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | OSError: [Errno 8] Bad file descriptor"
+        ]
+      },
+      {
+        "job": {
+          "breaks": true,
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "only": "fileSeekRead",
+          "product": true,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "breaks-fileSeekRead",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "fileSeekRead": {
+              "ok": true,
+              "value": "line1\nline2\nline3\n"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a836d6b1570f0b32",
+            "immortals": 3,
+            "keys": 16,
+            "kinds": {
+              "boot": 10,
+              "empty": 1,
+              "path": 4,
+              "serialized": 1
+            }
+          },
+          "hiwireNow": {
+            "hash": "8b32c503653bda2d",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                6
+              ],
+              [
+                "obj:Object",
+                5
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ],
+              [
+                "fn:Date3",
+                1
+              ],
+              [
+                "fn:parse",
+                1
+              ]
+            ],
+            "n": 23
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "breaks": true,
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "only": "fileSeekRead",
+            "product": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "x"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146145280,
+          "ok": true,
+          "size": {
+            "gzip": 35021485,
+            "raw": 146145280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "t": {
+            "boot": 817.1,
+            "copy": 21.3,
+            "gzip": 2067.9,
+            "load": 2449.7,
+            "lockdown": 40,
+            "setup": 6.7,
+            "total": 5767.1
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "fileSeekRead": {
+                  "error": "    coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | OSError: [Errno 8] Bad file descriptor",
+                  "fatal": false,
+                  "label": "fileSeekRead",
+                  "ok": false
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3,
+                4,
+                5
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 1,
+                "kept": 10,
+                "slots": 16
+              },
+              "immortals": {
+                "here": 2,
+                "image": 3
+              },
+              "job": {
+                "breaks": true,
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "only": "fileSeekRead",
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 1020.8,
+                "check": 13.1,
+                "decompress": 255.5,
+                "load": 2987.1,
+                "lockdown": 38.7,
+                "overwrite": 24.7,
+                "total": 4715.2
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | fileSeekRead:     coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | OSError: [Errno 8] Bad file descriptor"
+          }
+        ],
+        "stage": "x",
+        "verdict": [
+          "EQUAL | fileSeekRead:     coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | OSError: [Errno 8] Bad file descriptor"
+        ]
+      },
+      {
+        "job": {
+          "breaks": true,
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "only": "fdReuse",
+          "product": true,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "breaks-fdReuse",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "fdReuse": {
+              "ok": true,
+              "value": "(6, 4, 'line1\\nline2\\nline3\\n')"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a836d6b1570f0b32",
+            "immortals": 3,
+            "keys": 16,
+            "kinds": {
+              "boot": 10,
+              "empty": 1,
+              "path": 4,
+              "serialized": 1
+            }
+          },
+          "hiwireNow": {
+            "hash": "8b32c503653bda2d",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                6
+              ],
+              [
+                "obj:Object",
+                5
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ],
+              [
+                "fn:Date3",
+                1
+              ],
+              [
+                "fn:parse",
+                1
+              ]
+            ],
+            "n": 23
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "breaks": true,
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "only": "fdReuse",
+            "product": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "x"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146145280,
+          "ok": true,
+          "size": {
+            "gzip": 35021461,
+            "raw": 146145280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "t": {
+            "boot": 839.8,
+            "copy": 36.3,
+            "gzip": 2283.9,
+            "load": 2762.4,
+            "lockdown": 44.1,
+            "setup": 12.2,
+            "total": 6407.6
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "fdReuse": {
+                  "error": "    coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 6, in <module> | OSError: [Errno 8] Bad file descriptor",
+                  "fatal": false,
+                  "label": "fdReuse",
+                  "ok": false
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3,
+                4,
+                5
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 1,
+                "kept": 10,
+                "slots": 16
+              },
+              "immortals": {
+                "here": 2,
+                "image": 3
+              },
+              "job": {
+                "breaks": true,
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "only": "fdReuse",
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 1146.2,
+                "check": 14.8,
+                "decompress": 254,
+                "load": 2767.1,
+                "lockdown": 39.5,
+                "overwrite": 27.1,
+                "total": 4585.2
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | fdReuse:     coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 6, in <module> | OSError: [Errno 8] Bad file descriptor"
+          }
+        ],
+        "stage": "x",
+        "verdict": [
+          "EQUAL | fdReuse:     coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 6, in <module> | OSError: [Errno 8] Bad file descriptor"
+        ]
+      },
+      {
+        "job": {
+          "breaks": true,
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "only": "jsObject",
+          "product": true,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "breaks-jsObject",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "jsObject": {
+              "ok": true,
+              "value": "5"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a836d6b1570f0b32",
+            "immortals": 3,
+            "keys": 16,
+            "kinds": {
+              "boot": 10,
+              "empty": 1,
+              "path": 4,
+              "serialized": 1
+            }
+          },
+          "hiwireNow": {
+            "hash": "8b32c503653bda2d",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                6
+              ],
+              [
+                "obj:Object",
+                5
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ],
+              [
+                "fn:Date3",
+                1
+              ],
+              [
+                "fn:parse",
+                1
+              ]
+            ],
+            "n": 23
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "breaks": true,
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "only": "jsObject",
+            "product": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "x"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146145280,
+          "ok": true,
+          "size": {
+            "gzip": 35021461,
+            "raw": 146145280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "t": {
+            "boot": 1059.1,
+            "copy": 25.7,
+            "gzip": 1803.9,
+            "load": 3083.4,
+            "lockdown": 37.9,
+            "setup": 5.8,
+            "total": 6411.6
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "jsObject": {
+                  "error": "  File \"chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js\", line 12789, in Object.get |   File \"chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js\", line 12786, in fail | pyodide.ffi.JsException: Error: JS reference lost in a snapshot restore ([object Object] Object)",
+                  "fatal": false,
+                  "label": "jsObject",
+                  "ok": false
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3,
+                4,
+                5
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 1,
+                "kept": 10,
+                "slots": 16
+              },
+              "immortals": {
+                "here": 2,
+                "image": 3
+              },
+              "job": {
+                "breaks": true,
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "only": "jsObject",
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 799.8,
+                "check": 12.3,
+                "decompress": 190.3,
+                "load": 2664.4,
+                "lockdown": 31.7,
+                "overwrite": 10.7,
+                "total": 4001
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | jsObject:   File \"chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js\", line 12789, in Object.get |   File \"chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js\", line 12786, in fail | pyodide.ffi.JsException: Error: JS reference lost in a snapshot restore ([object Object] Object)"
+          }
+        ],
+        "stage": "x",
+        "verdict": [
+          "EQUAL | jsObject:   File \"chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js\", line 12789, in Object.get |   File \"chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js\", line 12786, in fail | pyodide.ffi.JsException: Error: JS reference lost in a snapshot restore ([object Object] Object)"
+        ]
+      },
+      {
+        "job": {
+          "breaks": true,
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "only": "jsGlobalPath",
+          "product": true,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "breaks-jsGlobalPath",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "jsGlobalPath": {
+              "ok": true,
+              "value": "int"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a836d6b1570f0b32",
+            "immortals": 3,
+            "keys": 16,
+            "kinds": {
+              "boot": 10,
+              "empty": 1,
+              "path": 4,
+              "serialized": 1
+            }
+          },
+          "hiwireNow": {
+            "hash": "8b32c503653bda2d",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                6
+              ],
+              [
+                "obj:Object",
+                5
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ],
+              [
+                "fn:Date3",
+                1
+              ],
+              [
+                "fn:parse",
+                1
+              ]
+            ],
+            "n": 23
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "breaks": true,
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "only": "jsGlobalPath",
+            "product": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "x"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146145280,
+          "ok": true,
+          "size": {
+            "gzip": 35021479,
+            "raw": 146145280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "t": {
+            "boot": 782.6,
+            "copy": 15.1,
+            "gzip": 1631.1,
+            "load": 2440.1,
+            "lockdown": 32.7,
+            "setup": 5.4,
+            "total": 5243.3
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "jsGlobalPath": {
+                  "ok": true,
+                  "value": "int"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3,
+                4,
+                5
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 1,
+                "kept": 10,
+                "slots": 16
+              },
+              "immortals": {
+                "here": 2,
+                "image": 3
+              },
+              "job": {
+                "breaks": true,
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "only": "jsGlobalPath",
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 800.4,
+                "check": 8,
+                "decompress": 176.1,
+                "load": 2309.5,
+                "lockdown": 32.5,
+                "overwrite": 7.9,
+                "total": 3633.8
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | jsGlobalPath: int"
+          }
+        ],
+        "stage": "x",
+        "verdict": [
+          "EQUAL | jsGlobalPath: int"
+        ]
+      },
+      {
+        "job": {
+          "breaks": true,
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "only": "jsMethod",
+          "product": true,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "breaks-jsMethod",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "jsMethod": {
+              "ok": true,
+              "value": "1"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a836d6b1570f0b32",
+            "immortals": 3,
+            "keys": 16,
+            "kinds": {
+              "boot": 10,
+              "empty": 1,
+              "path": 4,
+              "serialized": 1
+            }
+          },
+          "hiwireNow": {
+            "hash": "8b32c503653bda2d",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                6
+              ],
+              [
+                "obj:Object",
+                5
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ],
+              [
+                "fn:Date3",
+                1
+              ],
+              [
+                "fn:parse",
+                1
+              ]
+            ],
+            "n": 23
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "breaks": true,
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "only": "jsMethod",
+            "product": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "x"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146145280,
+          "ok": true,
+          "size": {
+            "gzip": 35021438,
+            "raw": 146145280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "t": {
+            "boot": 700.4,
+            "copy": 13.4,
+            "gzip": 1542.6,
+            "load": 2288.6,
+            "lockdown": 29.9,
+            "setup": 4.9,
+            "total": 4873.6
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "jsMethod": {
+                  "ok": true,
+                  "value": "1"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3,
+                4,
+                5
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 1,
+                "kept": 10,
+                "slots": 16
+              },
+              "immortals": {
+                "here": 2,
+                "image": 3
+              },
+              "job": {
+                "breaks": true,
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "only": "jsMethod",
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 755,
+                "check": 7.9,
+                "decompress": 169.3,
+                "load": 2148.8,
+                "lockdown": 29.1,
+                "overwrite": 7.8,
+                "total": 3390.8
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | jsMethod: 1"
+          }
+        ],
+        "stage": "x",
+        "verdict": [
+          "EQUAL | jsMethod: 1"
+        ]
+      },
+      {
+        "job": {
+          "breaks": true,
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "only": "jsNew",
+          "product": true,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "breaks-jsNew",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "jsNew": {
+              "ok": true,
+              "value": "True"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a836d6b1570f0b32",
+            "immortals": 3,
+            "keys": 16,
+            "kinds": {
+              "boot": 10,
+              "empty": 1,
+              "path": 4,
+              "serialized": 1
+            }
+          },
+          "hiwireNow": {
+            "hash": "8b32c503653bda2d",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                6
+              ],
+              [
+                "obj:Object",
+                5
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ],
+              [
+                "fn:Date3",
+                1
+              ],
+              [
+                "fn:parse",
+                1
+              ]
+            ],
+            "n": 23
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "breaks": true,
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "only": "jsNew",
+            "product": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "x"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146145280,
+          "ok": true,
+          "size": {
+            "gzip": 35021467,
+            "raw": 146145280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "t": {
+            "boot": 715.3,
+            "copy": 13.9,
+            "gzip": 1558.9,
+            "load": 2132.6,
+            "lockdown": 29.9,
+            "setup": 5,
+            "total": 4757.8
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "jsNew": {
+                  "ok": true,
+                  "value": "True"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3,
+                4,
+                5
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 1,
+                "kept": 10,
+                "slots": 16
+              },
+              "immortals": {
+                "here": 2,
+                "image": 3
+              },
+              "job": {
+                "breaks": true,
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "only": "jsNew",
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 763,
+                "check": 9.2,
+                "decompress": 179.7,
+                "load": 2325.2,
+                "lockdown": 34.1,
+                "overwrite": 16.4,
+                "total": 3631.9
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | jsNew: True"
+          }
+        ],
+        "stage": "x",
+        "verdict": [
+          "EQUAL | jsNew: True"
+        ]
+      },
+      {
+        "job": {
+          "breaks": true,
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "only": "random",
+          "product": true,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "breaks-random",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "random": {
+              "ok": true,
+              "value": "[0.010169169457068361, 0.8252065092537432, 0.2986398551995928]"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a836d6b1570f0b32",
+            "immortals": 3,
+            "keys": 16,
+            "kinds": {
+              "boot": 10,
+              "empty": 1,
+              "path": 4,
+              "serialized": 1
+            }
+          },
+          "hiwireNow": {
+            "hash": "8b32c503653bda2d",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                6
+              ],
+              [
+                "obj:Object",
+                5
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ],
+              [
+                "fn:Date3",
+                1
+              ],
+              [
+                "fn:parse",
+                1
+              ]
+            ],
+            "n": 23
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "breaks": true,
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "only": "random",
+            "product": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "x"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146145280,
+          "ok": true,
+          "size": {
+            "gzip": 35021458,
+            "raw": 146145280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "t": {
+            "boot": 782.9,
+            "copy": 35.5,
+            "gzip": 1940.9,
+            "load": 2703.6,
+            "lockdown": 39.6,
+            "setup": 6.4,
+            "total": 5891.7
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "random": {
+                  "ok": true,
+                  "value": "[0.010169169457068361, 0.8252065092537432, 0.2986398551995928]"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3,
+                4,
+                5
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 1,
+                "kept": 10,
+                "slots": 16
+              },
+              "immortals": {
+                "here": 2,
+                "image": 3
+              },
+              "job": {
+                "breaks": true,
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "only": "random",
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 997,
+                "check": 9.4,
+                "decompress": 198.5,
+                "load": 2758.7,
+                "lockdown": 32.7,
+                "overwrite": 9.8,
+                "total": 4317.4
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | random: [0.010169169457068361, 0.8252065092537432, 0.2986398551995928]"
+          }
+        ],
+        "stage": "x",
+        "verdict": [
+          "EQUAL | random: [0.010169169457068361, 0.8252065092537432, 0.2986398551995928]"
+        ]
+      },
+      {
+        "job": {
+          "breaks": true,
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "only": "newTask",
+          "product": true,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "breaks-newTask",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "newTask": {
+              "ok": true,
+              "value": "fresh task ran"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a836d6b1570f0b32",
+            "immortals": 3,
+            "keys": 16,
+            "kinds": {
+              "boot": 10,
+              "empty": 1,
+              "path": 4,
+              "serialized": 1
+            }
+          },
+          "hiwireNow": {
+            "hash": "8b32c503653bda2d",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                6
+              ],
+              [
+                "obj:Object",
+                5
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ],
+              [
+                "fn:Date3",
+                1
+              ],
+              [
+                "fn:parse",
+                1
+              ]
+            ],
+            "n": 23
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "breaks": true,
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "only": "newTask",
+            "product": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "x"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146145280,
+          "ok": true,
+          "size": {
+            "gzip": 35021467,
+            "raw": 146145280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "t": {
+            "boot": 961,
+            "copy": 15.3,
+            "gzip": 1629.9,
+            "load": 2578.2,
+            "lockdown": 29.5,
+            "setup": 5.1,
+            "total": 5578.1
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "newTask": {
+                  "ok": true,
+                  "value": "fresh task ran"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3,
+                4,
+                5
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 1,
+                "kept": 10,
+                "slots": 16
+              },
+              "immortals": {
+                "here": 2,
+                "image": 3
+              },
+              "job": {
+                "breaks": true,
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "only": "newTask",
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 890.7,
+                "check": 73.5,
+                "decompress": 203.7,
+                "load": 2676.2,
+                "lockdown": 33.6,
+                "overwrite": 12.1,
+                "total": 4229.7
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | newTask: fresh task ran"
+          }
+        ],
+        "stage": "x",
+        "verdict": [
+          "EQUAL | newTask: fresh task ran"
+        ]
+      },
+      {
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "only": "async",
+          "product": true,
+          "seed": 0,
+          "seq": true,
+          "waitBeforeCheck": 0
+        },
+        "kind": "breaks-async",
+        "make": {
+          "asyncSetupPlain": {
+            "error": "  File \"<exec>\", line 7, in <module> |   File \"chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js\", line 7192, in new Function2 | pyodide.ffi.JsException: EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'self' 'wasm-unsafe-eval' 'inline-speculation-rules' http://localhost:* http://127.0.0.1:*\".",
+            "fatal": false,
+            "hang": false,
+            "label": "async-setup",
+            "ok": false
+          },
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "async": {
+              "ok": true,
+              "value": "{\"sleep\": \"'woke'\", \"jsPromise\": \"7\"}"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "25e260d3a7d21167",
+            "immortals": 4,
+            "keys": 29,
+            "kinds": {
+              "boot": 10,
+              "empty": 11,
+              "path": 4,
+              "primitive": 1,
+              "serialized": 3
+            }
+          },
+          "hiwireNow": {
+            "hash": "fd2521ee4fac9a10",
+            "kinds": [
+              [
+                "null",
+                12
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                6
+              ],
+              [
+                "obj:Object",
+                5
+              ],
+              [
+                "fn:?",
+                4
+              ],
+              [
+                "undefined",
+                3
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ],
+              [
+                "fn:Date3",
+                1
+              ],
+              [
+                "fn:parse",
+                1
+              ],
+              [
+                "obj:EvalError",
+                1
+              ]
+            ],
+            "n": 36
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "asyncPending": true,
+            "breaks": true,
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "only": "async",
+            "product": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "x",
+            "waitBeforeCheck": 0
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146145280,
+          "ok": true,
+          "size": {
+            "gzip": 35100863,
+            "raw": 146145280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "t": {
+            "boot": 965.4,
+            "copy": 24.6,
+            "gzip": 2261.3,
+            "load": 3198.5,
+            "lockdown": 42.8,
+            "setup": 51.6,
+            "total": 7782.8
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "async": {
+                  "ok": true,
+                  "value": "{\"sleep\": \"pending\", \"jsPromise\": \"pending\"}"
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3,
+                4,
+                5
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 3,
+                "kept": 10,
+                "slots": 29
+              },
+              "immortals": {
+                "here": 2,
+                "image": 4
+              },
+              "job": {
+                "asyncPending": true,
+                "breaks": true,
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "only": "async",
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x",
+                "waitBeforeCheck": 0
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 894.3,
+                "check": 823.3,
+                "decompress": 234.6,
+                "load": 2813.7,
+                "lockdown": 37.7,
+                "overwrite": 11.3,
+                "total": 5180.4
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | async: {\"sleep\": \"pending\", \"jsPromise\": \"pending\"}"
+          }
+        ],
+        "stage": "x",
+        "verdict": [
+          "EQUAL | async: {\"sleep\": \"pending\", \"jsPromise\": \"pending\"}"
+        ]
+      },
+      {
+        "job": {
+          "breaks": true,
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "only": "jsNew",
+          "product": true,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "breaks-jsNew-noKeepBoot",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "jsNew": {
+              "ok": true,
+              "value": "True"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a836d6b1570f0b32",
+            "immortals": 3,
+            "keys": 16,
+            "kinds": {
+              "boot": 10,
+              "empty": 1,
+              "path": 4,
+              "serialized": 1
+            }
+          },
+          "hiwireNow": {
+            "hash": "8b32c503653bda2d",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                6
+              ],
+              [
+                "obj:Object",
+                5
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ],
+              [
+                "fn:Date3",
+                1
+              ],
+              [
+                "fn:parse",
+                1
+              ]
+            ],
+            "n": 23
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "breaks": true,
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "only": "jsNew",
+            "product": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "x"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146145280,
+          "ok": true,
+          "size": {
+            "gzip": 35021433,
+            "raw": 146145280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "t": {
+            "boot": 724.3,
+            "copy": 13.3,
+            "gzip": 1539,
+            "load": 2150,
+            "lockdown": 27.7,
+            "setup": 4.5,
+            "total": 4746
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "jsNew": {
+                  "ok": true,
+                  "value": "True"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3,
+                4,
+                5
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 11,
+                "kept": 0,
+                "slots": 16
+              },
+              "immortals": {
+                "here": 2,
+                "image": 3
+              },
+              "job": {
+                "breaks": true,
+                "early": true,
+                "files": true,
+                "keepBoot": false,
+                "lazy": true,
+                "lockdown": true,
+                "only": "jsNew",
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 745.8,
+                "check": 10.9,
+                "decompress": 232.2,
+                "load": 2806.3,
+                "lockdown": 38.7,
+                "overwrite": 10.8,
+                "total": 4220.2
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | jsNew: True"
+          }
+        ],
+        "stage": "x",
+        "verdict": [
+          "EQUAL | jsNew: True"
+        ]
+      },
+      {
+        "job": {
+          "breaks": true,
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "only": "newTask",
+          "product": true,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "breaks-newTask-noKeepBoot",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "newTask": {
+              "ok": true,
+              "value": "fresh task ran"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a836d6b1570f0b32",
+            "immortals": 3,
+            "keys": 16,
+            "kinds": {
+              "boot": 10,
+              "empty": 1,
+              "path": 4,
+              "serialized": 1
+            }
+          },
+          "hiwireNow": {
+            "hash": "8b32c503653bda2d",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                6
+              ],
+              [
+                "obj:Object",
+                5
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ],
+              [
+                "fn:Date3",
+                1
+              ],
+              [
+                "fn:parse",
+                1
+              ]
+            ],
+            "n": 23
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "breaks": true,
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "only": "newTask",
+            "product": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "x"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146145280,
+          "ok": true,
+          "size": {
+            "gzip": 35021469,
+            "raw": 146145280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "t": {
+            "boot": 1006.6,
+            "copy": 16.5,
+            "gzip": 1554.7,
+            "load": 2475.9,
+            "lockdown": 28.9,
+            "setup": 4.3,
+            "total": 5442.7
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "newTask": {
+                  "error": "    ^ |   File \"chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js\", line 12786, in Object.fail | pyodide.ffi.JsException: Error: JS reference lost in a snapshot restore (a reference the boot made)",
+                  "fatal": false,
+                  "hang": false,
+                  "label": "newTask",
+                  "ok": false
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3,
+                4,
+                5
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 11,
+                "kept": 0,
+                "slots": 16
+              },
+              "immortals": {
+                "here": 2,
+                "image": 3
+              },
+              "job": {
+                "breaks": true,
+                "early": true,
+                "files": true,
+                "keepBoot": false,
+                "lazy": true,
+                "lockdown": true,
+                "only": "newTask",
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 766.1,
+                "check": 18.3,
+                "decompress": 195.1,
+                "load": 2513.7,
+                "lockdown": 32.9,
+                "overwrite": 11.1,
+                "total": 3850.2
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | newTask:     ^ |   File \"chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js\", line 12786, in Object.fail | pyodide.ffi.JsException: Error: JS reference lost in a snapshot restore (a reference the boot made)"
+          }
+        ],
+        "stage": "x",
+        "verdict": [
+          "EQUAL | newTask:     ^ |   File \"chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js\", line 12786, in Object.fail | pyodide.ffi.JsException: Error: JS reference lost in a snapshot restore (a reference the boot made)"
+        ]
+      },
+      {
+        "job": {
+          "breaks": true,
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "only": "fileFresh",
+          "product": true,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "breaks-fileFresh-noKeepBoot",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "fileFresh": {
+              "ok": true,
+              "value": "line1\nline2\nline3\n"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a836d6b1570f0b32",
+            "immortals": 3,
+            "keys": 16,
+            "kinds": {
+              "boot": 10,
+              "empty": 1,
+              "path": 4,
+              "serialized": 1
+            }
+          },
+          "hiwireNow": {
+            "hash": "8b32c503653bda2d",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                6
+              ],
+              [
+                "obj:Object",
+                5
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ],
+              [
+                "fn:Date3",
+                1
+              ],
+              [
+                "fn:parse",
+                1
+              ]
+            ],
+            "n": 23
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "breaks": true,
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "only": "fileFresh",
+            "product": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "x"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146145280,
+          "ok": true,
+          "size": {
+            "gzip": 35021472,
+            "raw": 146145280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "t": {
+            "boot": 863.6,
+            "copy": 17.8,
+            "gzip": 2061,
+            "load": 3122.3,
+            "lockdown": 39.1,
+            "setup": 6.1,
+            "total": 6526.3
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "fileFresh": {
+                  "error": "    coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | FileNotFoundError: [Errno 44] No such file or directory: '/home/pyodide/data.txt'",
+                  "fatal": false,
+                  "label": "fileFresh",
+                  "ok": false
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3,
+                4,
+                5
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 11,
+                "kept": 0,
+                "slots": 16
+              },
+              "immortals": {
+                "here": 2,
+                "image": 3
+              },
+              "job": {
+                "breaks": true,
+                "early": true,
+                "files": true,
+                "keepBoot": false,
+                "lazy": true,
+                "lockdown": true,
+                "only": "fileFresh",
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 990.2,
+                "check": 13.9,
+                "decompress": 235.4,
+                "load": 2860,
+                "lockdown": 39.2,
+                "overwrite": 20.9,
+                "total": 4531.9
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | fileFresh:     coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | FileNotFoundError: [Errno 44] No such file or directory: '/home/pyodide/data.txt'"
+          }
+        ],
+        "stage": "x",
+        "verdict": [
+          "EQUAL | fileFresh:     coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | FileNotFoundError: [Errno 44] No such file or directory: '/home/pyodide/data.txt'"
+        ]
+      },
+      {
+        "job": {
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "product": true,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "breaks-files",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "a0e732a70442c9a1",
+            "immortals": 2,
+            "keys": 10,
+            "kinds": {
+              "boot": 10
+            }
+          },
+          "hiwireNow": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "x"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146145280,
+          "ok": true,
+          "size": {
+            "gzip": 35011967,
+            "raw": 146145280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 1024,
+            "copy": 27.9,
+            "gzip": 2182.5,
+            "load": 2968.7,
+            "lockdown": 39.3,
+            "setup": 5.1,
+            "total": 6645.5
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 10,
+                "slots": 10
+              },
+              "immortals": {
+                "here": 2,
+                "image": 2
+              },
+              "job": {
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 1013,
+                "check": 11.8,
+                "decompress": 263.3,
+                "load": 3032,
+                "lockdown": 42.4,
+                "overwrite": 8.3,
+                "total": 4781.6
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL"
+          }
+        ],
+        "stage": "x",
+        "verdict": [
+          "EQUAL"
+        ]
+      }
+    ]
+  },
+  "source": {
+    "item": "breaks",
+    "raw": "$SNAP_SCRATCH/raw/chrome-breaks.json",
+    "script": "notebooks/python-snapshot/chrome-harness.mjs"
+  }
+}

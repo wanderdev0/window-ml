@@ -7,17 +7,19 @@
 // page context and runs the tools. It never supplies the task, the model, the prompt, the toolset or the approval
 // flags.
 
+import { pageUrlShown } from "./page-url-shown";
 import type { ElementContext } from "../contract";
+import { assertSampling, type Sampling } from "../contract/contract-chat";
 import type { StartRunPayload } from "../contract/contract-messages";
 import { imagesRefusal, shortHash, type AttachedFile, type PromptDisplay, type PromptOrigin, type SentFile } from "../contract/contract-run";
 import { FilesRefused, checkFilesField, cleanFiles, isPdfFile, pdfToPageRun } from "../attached-files";
-import { PageGone, RunMoved, pageRouteFor } from "./page-route";
+import { PageGone, RUN_DETACHED, RUN_MOVED, RunMoved, pageRouteFor } from "./page-route";
 import { ImagesRefused } from "../image-gate";
 import { framePrompt } from "../agent/prompts";
 import { promptSurfaceOf } from "../agent/prompt-surface";
 import { stepBudget } from "../agent/step-budget";
 import { assembleRun, rebuildFor, routeTurnImages, startPayload, userRunOptions, type UserRunRequest } from "../agent/run-assembly";
-import { relayDebugEvent } from "./sw-debug";
+import { relayDebugEvent, BY_WORKER } from "./sw-debug";
 import { getConfig } from "./sw-llm";
 import { dropLocalTools, registerLocalTools } from "./sw-local-tools";
 import { buildWorkerTools, workerRunTab } from "./worker-tools";
@@ -25,7 +27,7 @@ import { pyMediaFor } from "./worker-media";
 import { hostRun } from "./sw-run-host";
 import { bgRuns, bufferReplay, isWorkerRun, makeWorkerRun, runControllers, runInboxes, runModelFor, runRebuilds, startingControllers, tabPageUrl, workerRunsStarting, beginStart, endStart, sessionTokens, releaseSessionTokens, turnByRun } from "./sw-runs";
 import { attachFiles, attachPaste, readPdfOffscreen } from "./sw-attach";
-import { asIsTokens, forTurn, withAsIs, type TurnScrub } from "./sw-scrub";
+import { asIsTokens, cutSnapshot, forTurn, withAsIs, type TurnScrub } from "./sw-scrub";
 import type { FilePointer } from "../pointers/file-pointer";
 import { storeHeld } from "./sw-values";
 import { originOf } from "../site-access";
@@ -39,6 +41,7 @@ import { proposePolicyTool } from "../tools/propose-policy-tool";
 import { changeSettingTool } from "../tools/change-setting-tool";
 import { proposeManifestTool } from "../tools/propose-manifest-tool";
 import { proposeFilesRuleTool } from "../tools/propose-files-rule-tool";
+import { compileViewTool } from "../tools/compile-view-tool";
 import { pythonInstallTool } from "../tools/python-install-tool";
 import { offersTask, taskTool } from "../tools/task-tool";
 import { shellOffered } from "./sw-shell";
@@ -48,12 +51,21 @@ import { adoptOnTab } from "./adopt-run";
 import { holdStands } from "./nav-arrival";
 import { toPageUi } from "./sw-side-panel";
 import { resetTaskChain, setTaskTurnHost, taskTurnHasWork } from "./sw-tasks";
-import { isNoTab, NO_TAB_NAV_CLAUSE } from "./no-tab";
+import { isNoTab, NO_TAB_NAV_CLAUSE, noTabExecClause } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
+import { shownUrl } from "./sw-privacy";
+import { placementRefusal } from "./sw-privacy";
+import { readPageTools } from "./page-tools-read";
+import { PlacementRefused } from "../privacy-placement";
 
 /** Whether a run the worker builds offers `python_install`. On since the install step (docs/plan/repl/PACKAGES_INSTALL.md,
  *  slice 4): an approved card is installed into the run's own Python worker. */
 export const OFFER_PYTHON_INSTALL = true;
+
+/** Whether a run the worker builds offers `compile_view` (PROVENANCE_TEMPLATES.md, slice 1). On since the `| view:` embed
+ *  draws a compiled view. Only a run built here gains it: a resumed run keeps the tools stored when it was built, so a
+ *  session that started without it is not offered it mid-session, and a page-built run never is (`PAGE_RUN_UNUSABLE_BUILTINS`). */
+export const OFFER_COMPILE_VIEW = true;
 
 /** What a run is given when the person set no step budget: the same default `ml.agent` and `createAgent` use. */
 const DEFAULT_MAX_STEPS = 10;
@@ -70,11 +82,17 @@ const DEFAULT_MAX_STEPS = 10;
  *   `answer`: TEST-ONLY, the same way: give the run the `answer` tool, which no surface's kit has
  *   `agentFiles`: TEST-ONLY, the same way: files put in the session's `/files/agent/` before the first model call
  *   (`seedAgentFilesForTest`), text by `agent/<path>`
+ *   `sampling`: TEST-ONLY, the same way: the sampling settings of every model step (a harness that fixes the seed). No
+ *   surface's request carries it: `req` has no such field
  * @returns the run's session hash
  * @throws when the tab is not an ordinary web page, there is nothing to do, or the page cannot host the run
  */
-export async function startUserRun(tabId: number, req: UserRunRequest, opts: { keep?: boolean; approvalRouting?: "both"; answer?: true; agentFiles?: Record<string, string>; sender?: Omit<PromptOrigin, "surface"> } = {}): Promise<{ hash: string }> {
+export async function startUserRun(tabId: number, req: UserRunRequest, opts: { keep?: boolean; approvalRouting?: "both"; answer?: true; agentFiles?: Record<string, string>; sampling?: Sampling; sender?: Omit<PromptOrigin, "surface"> } = {}): Promise<{ hash: string }> {
+    assertSampling("startUserRun", opts.sampling);
     // The URL and title are the BROWSER's, never something the page said about itself. A run with NO tab (no-tab.ts) has neither.
+    // Privacy mode (PRIVACY_MODE.md, gate 7): no run is placed on a covered tab. The person is told; a run with no tab is not.
+    const covered = isNoTab(tabId) ? null : await placementRefusal(tabId);
+    if (covered) throw new PlacementRefused(covered);
     const tab = isNoTab(tabId) ? undefined : await chrome.tabs.get(tabId);
     const url = tab?.url || "";
     if (tab && !/^https?:/i.test(url)) throw new Error("An agent run can only start on an ordinary web page (http or https).");
@@ -102,7 +120,7 @@ export async function startUserRun(tabId: number, req: UserRunRequest, opts: { k
 }
 
 /** {@link startUserRun} once the run has its id: attach the files, assemble, adopt, host. */
-async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url: string, ml: ReturnType<typeof workerMl>, runId: string, req: UserRunRequest, files: SentFile[] | undefined, opts: { keep?: boolean; approvalRouting?: "both"; answer?: true; sender?: Omit<PromptOrigin, "surface"> }): Promise<{ hash: string }> {
+async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url: string, ml: ReturnType<typeof workerMl>, runId: string, req: UserRunRequest, files: SentFile[] | undefined, opts: { keep?: boolean; approvalRouting?: "both"; answer?: true; sampling?: Sampling; sender?: Omit<PromptOrigin, "surface"> }): Promise<{ hash: string }> {
     const shelf = sessionTokens(runId).files;
     // What the person sends is scrubbed by registered value where it becomes the turn (ruling 39): the task as framed, its
     // files at rest, a long paste's pointer and the page context. Read first, so a store that cannot be read refuses the
@@ -122,11 +140,14 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     // propose_manifest and propose_files_rule when the settings turn ml.sh on and a process host answers, which the run's
     // scripts then reach (a run with no host pays nothing for either).
     const shellOn = await getConfig().then(shellOffered, () => false);
-    // `task` wherever a call can detach: an ml.sh call, or a python_exec cell past its lease (sw-python-task.ts).
+    // The function surface is the WORKER's to set, from the settings, never the request's (docs/spec/FUNCTION_SURFACE.md).
+    const functionSurface = await getConfig().then((c) => c.functionSurface === true, () => false);
+    // `task` wherever a call can detach: an ml.sh call, a python_exec cell past its lease (sw-python-task.ts), or an
+    // isolated exec past its (sw-exec-task.ts).
     const base = [...(recipe.options.tools ?? (ml as { domTools?: { name: string }[] }).domTools ?? []), ...(recipe.options.extraTools ?? [])];
     const extraTools = [...(recipe.options.extraTools ?? []), proposePolicyTool(defineTool), changeSettingTool(defineTool), ...(shellOn ? [proposeManifestTool(defineTool), proposeFilesRuleTool(defineTool)] : []), ...(offersTask(shellOn, base.map((t) => t?.name)) ? [taskTool(defineTool)] : []),
-        ...(OFFER_PYTHON_INSTALL ? [pythonInstallTool(defineTool)] : [])];
-    const asm = await assembleRun(ml, recipe.task, { ...recipe.options, extraTools, ...(shellOn ? { shell: true } : {}), ...(opts.answer ? { answer: true } : {}) });
+        ...(OFFER_PYTHON_INSTALL ? [pythonInstallTool(defineTool)] : []), ...(OFFER_COMPILE_VIEW ? [compileViewTool(defineTool)] : [])];
+    const asm = await assembleRun(ml, recipe.task, { ...recipe.options, extraTools, ...(shellOn ? { shell: true } : {}), ...(opts.answer ? { answer: true } : {}), functionSurface });
     const rebuild = rebuildFor(asm, true, "worker");
     noteWorkerVision(runId);   // its vision facts are the worker's own (run-vision.ts)
     // Remote tools, and the builtins that never read the page, run HERE (sw-local-tools.ts, worker-tools.ts); everything
@@ -134,7 +155,7 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     const names = asm.toolset.map((t) => t.name);
     // The tab read at each use: the run host re-points the tools when the run moves or its tab is replaced (retabWorkerRun).
     const tabNow = (): number => workerRunTab(runId) ?? tabId;
-    registerLocalTools(runId, [...asm.toolset.filter((t) => !!t.remote), ...buildWorkerTools(runId, tabId, () => tabPageUrl.get(tabNow()) || url, names, pyMediaFor(runId, tabNow))],
+    registerLocalTools(runId, [...asm.toolset.filter((t) => !!t.remote), ...buildWorkerTools(runId, tabId, () => pageUrlShown(tabNow(), url), names, pyMediaFor(runId, tabNow))],
         { model: asm.runModel, driverSees: asm.driverSees, visionModel: asm.runVisionModel });
     // Marked worker-built BEFORE its id reaches the page (the push below carries it): from then on a page's own
     // START_RUN, RESUME_RUN or INJECT_MESSAGE naming it is refused, so the page cannot host its own run under the hash
@@ -146,10 +167,15 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     const starting = beginStart(runId, tabId);
     let cfg: Awaited<ReturnType<typeof getConfig>>;
     let adopted: Awaited<ReturnType<typeof adoptOnTab>>;
+    let pageTools: Awaited<ReturnType<typeof readPageTools>> = null;
     try {
         // No tab: no page to adopt, and the model is told it has none (`NO_TAB_CONTEXT`).
-        adopted = isNoTab(tabId) ? { pageInfo: NO_TAB_CONTEXT + (names.includes("navigate") ? NO_TAB_NAV_CLAUSE : "") } : await adoptOnTab(tabId, runId, rebuild);
+        // Its `exec` is the worker's read-only survey, or the JS sandbox once the person approves (JS_SANDBOX.md, "The text").
+        const execClause = names.includes("exec") ? noTabExecClause({ sh: shellOn, python: names.includes("python_exec"), ar: !!asm.autoRO }) : "";
+        adopted = isNoTab(tabId) ? { pageInfo: NO_TAB_CONTEXT + execClause + (names.includes("navigate") ? NO_TAB_NAV_CLAUSE : "") } : await adoptOnTab(tabId, runId, rebuild);
         if (adopted.error) throw new Error(`The run could not start on this page: ${adopted.error}.`);
+        // What the page offers, read once, here, and only with the function surface on (docs/spec/FUNCTION_SURFACE.md).
+        if (functionSurface && !isNoTab(tabId)) pageTools = await readPageTools(runId, tabId);
         cfg = await getConfig();
         if (starting.signal.aborted) throw new Error("Cancelled before the run started.");
     } catch (e) {
@@ -161,7 +187,7 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     const surface: StartRunPayload["surface"] = cfg.debugMode === "overlay" || cfg.debugMode === "devtools" ? cfg.debugMode : "off";
     const payload: StartRunPayload = {
         ...startPayload(asm, {
-            runId, systemPrompt: asm.systemPrompt, pageContext: scrubbedContext(scrub, capPageContext(adopted.pageInfo)), think: null,
+            runId, systemPrompt: asm.systemPrompt, pageContext: scrubbedContext(scrub, capPageContext(adopted.pageInfo, true, await cutSnapshot() ?? undefined)), think: null, ...(opts.sampling ? { sampling: opts.sampling } : {}),
             maxSteps: recipe.maxSteps ?? DEFAULT_MAX_STEPS, surface, stream: recipe.stream, toolTokens: true, origin: recipe.origin,
             navigate: true, crossOrigin: true, approvalRouting: opts.approvalRouting ?? "ui",
             ...(tab ? { page: { origin: new URL(url).origin, url, title: tab.title || undefined } } : {}),
@@ -172,6 +198,9 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
         ...(shellOn ? { shell: true } : {}),
         // The one write of who started the run: here, where the worker minted its id (`runStartedBy` reads it).
         startedBy: "person",
+        // The switch as this run was assembled with it: the live setting can end the member, never add it (sw-runs.ts).
+        ...(functionSurface ? { functionSurface: true } : {}),
+        ...(pageTools ? { pageTools } : {}),
     };
     if (opts.keep) keepSession(runId);
     // The run's result reaches every surface through its own lifecycle events (`builtBy: "worker"`), so nobody
@@ -207,7 +236,7 @@ let steerSeq = 0;
  */
 export function announce(tabId: number, event: Record<string, unknown>): void {
     toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
-    relayDebugEvent(tabId, event);
+    relayDebugEvent(tabId, BY_WORKER, event);
     ingestSessionEvent(event, { tabId, trusted: true });
     bufferReplay(tabId, event);
 }
@@ -286,7 +315,7 @@ export function noteRefusedTurn(hash: string, why: string, onTab?: number): void
     const event = { kind: "agent-note", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text };
     // Typed on a tab the run is not on (one it was moved off): said there only, never into the run's own history.
     toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
-    relayDebugEvent(tabId, event);
+    relayDebugEvent(tabId, BY_WORKER, event);
 }
 
 /**
@@ -364,7 +393,7 @@ export async function userRunAction(hash: string, action: "send" | "continue", b
     const tabId = stored?.tabId ?? live?.tabId;
     // A run the worker drives (it built it, or took it over) is driven only from its own tab: from another, or one it no
     // longer holds, no page owns it either, so the message is refused rather than handed to the sending tab's page.
-    if (isWorkerRun(hash) && (tabId == null || (fromTabId != null && fromTabId !== tabId))) throw fromTabId != null && stored?.leftTabs?.includes(fromTabId) ? new RunMoved() : new PageGone();
+    if (isWorkerRun(hash) && (tabId == null || (fromTabId != null && fromTabId !== tabId))) throw fromTabId != null && stored?.leftTabs?.includes(fromTabId) ? new RunMoved(isNoTab(tabId) ? RUN_DETACHED : RUN_MOVED) : new PageGone();
     // A run or chat a PAGE built is the page's to drive only on the tab that built it, on the site that built it, while
     // that site may use window.ml (page-route.ts): its handle keeps the history in step. Anywhere else the page the tab
     // shows did not build it, so the worker takes the run over if it holds it, and refuses the message if it does not.
@@ -413,7 +442,7 @@ export async function userRunAction(hash: string, action: "send" | "continue", b
     if (action === "send" && !typed.trim() && !attached.length && !checked.files && !body.elementContext) return "none";
     // The images go where the run's first turn's went: to a driver that sees, or as the reader's notes. Decided before
     // anything is announced or held, so a refusal (vision not known, no reader) reaches the sender and nothing is sent.
-    const routed = attached.length ? await routeTurnImages(workerMl(tabPageUrl.get(tabId) || ""), attached, turnVision(hash)) : {};
+    const routed = attached.length ? await routeTurnImages(workerMl(shownUrl(tabId, tabPageUrl.get(tabId) || "")), attached, turnVision(hash)) : {};
     // The files, and a long paste, held as this message's pointers before anything is announced: a PDF that will not
     // read refuses the message whole. They are this message's only once it is delivered (a steer or a turn): on any
     // other outcome the pointers this call added are taken back off the shelf, and the run's count and payload are left
@@ -488,7 +517,16 @@ export async function userRunAction(hash: string, action: "send" | "continue", b
         try {
             try {
                 // A run with no tab (no-tab.ts) has no page to adopt or judge: its turn starts with none.
-                if (!stored.p.rebuild || (!isNoTab(tabId) && !await holdStands(tabId, hash) && (await adoptOnTab(tabId, hash, stored.p.rebuild)).error)) { endStart(hash, starting); return takeBack("none"); }
+                let unadopted = false;
+                if (!stored.p.rebuild || (!isNoTab(tabId) && !await holdStands(tabId, hash) && (unadopted = !!(await adoptOnTab(tabId, hash, stored.p.rebuild)).error))) {
+                    // Privacy mode (gate 7): a tab covered since the run settled refuses the adopt. The person is told
+                    // why with their own sentence (the catch below ends the start, the outer one takes the message
+                    // back), never a bare "none" that leaves their message unanswered. Asked only once the adopt failed,
+                    // so an uncovered resume meets no extra turn.
+                    const covered = unadopted ? await placementRefusal(tabId) : null;
+                    if (covered) throw new PlacementRefused(covered);
+                    endStart(hash, starting); return takeBack("none");
+                }
                 if (starting.signal.aborted) { endStart(hash, starting); return takeBack("none"); }
             } catch (e) {
                 endStart(hash, starting);

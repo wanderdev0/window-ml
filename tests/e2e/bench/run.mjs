@@ -8,6 +8,7 @@
 //                         the next fits beside what is loaded (/api/fits); a cloud model always goes. `--jobs N` caps
 //                         the lanes running at once. An interview runs this way unless --jobs is given
 //   … --only idFormat=label --only task=two-tables      re-measure a subset
+//   … --seed 7 --dry      the order seed of a spec with `interleave: "random"` (a sitting draws its own and records it)
 //   … --repeats 2 --dry   print the matrix, and against a real backend what it would cost, and stop
 //   … --skip task=csv     leave cells out (the inverse of --only; both repeatable, ANDed)
 //   … --regression        run the regression suite (specs/regression.bench.ts) in place of a spec path
@@ -69,14 +70,14 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runOnce, resolveBackendFromEnv, renderRun, FAKE_MODEL, lookNote } from "../run-once.mjs";
-import { measureRun, aggregate, isRateLimit } from "./metrics.mjs";
-import { expandCells, cellKey, cellPath, comboLabel, buildGroups, parseSelector, slug, cellStream, runConfig } from "./cells.mjs";
+import { measureRun, aggregate, isRateLimit, failureClass } from "./metrics.mjs";
+import { expandCells, cellKey, cellPath, comboLabel, buildGroups, parseSelector, slug, cellStream, runConfig, interleave, drawSeed, positionsOf, rerunDecision, transportWaitMs } from "./cells.mjs";
 import { holdMode, loadSpec, startHeld, heldWindow, HOLD_IDLE_MIN } from "./hold.mjs";
 import { writeReport, mdSink, terminalSink, doneSummary, doneLine } from "./sinks.mjs";
 import { startDashboard, staticPage, servedSweep, handOffPage, finishSweepFiles } from "./serve.mjs";
 import { pageSources } from "./page/bundle.mjs";
 import { addMark, readMarks, defaultBy } from "./mark.mjs";
-import { recordSweep, specProvenance, specText, keepEarlierRun, cellsOnDisk, sortOnDisk } from "./sweeps.mjs";
+import { recordSweep, specProvenance, specText, keepEarlierRun, cellsOnDisk, sortOnDisk, attemptsOf } from "./sweeps.mjs";
 import { runLanes, fitsGate, settleUntilResident } from "./lanes.mjs";
 import { shownFingerprint } from "./shown.mjs";
 import { storeFromEnv, openStore, pushAndRecord, lastPushLine, syncRecordFor, SYNC_FILE, refreshPool } from "./sync.mjs";
@@ -96,6 +97,7 @@ import { statusWriter } from "./status.mjs";
 import { startBudget, tooSmall, limitWhence, fmtBytes, parseSize, register, update, unregister, openFootprints, logFootprint, ledger, PAUSED_EXIT, pausesAt } from "./memory-budget.mjs";
 import { failureShape, menuText, groupHeld, groupCommands, freeingCommands, duplicatesToRelease, shellLine, inDir, HOLD_HINTS } from "./hold-menu.mjs";
 import { fitRasch } from "./rasch.mjs";
+import { servedModel, startSitting, readSittings, resumeSeed, sittingModels, variantReusable, BUILD_META, SITTINGS_FILE } from "./sitting.mjs";
 import { watch as watchFs } from "node:fs";
 // The sweep's timeline: each run's events as the resource panel derives them; the page draws them with its lane.
 const { eventsFrom } = await import("../../../src/sidebar/resource/model-stats.ts");
@@ -114,7 +116,7 @@ const WHEN_FULL = ["pause", "stop-holding", "release-duplicates"];
 const ENERGY_MS = 30_000;
 
 function parseArgv(argv) {
-    const args = { specPath: null, models: (process.env.PANEL_MODELS || "").split(",").map((m) => m.trim()).filter(Boolean), surface: undefined, turnMinutes: 15, jobs: 1, jobsSet: false, lanes: false, only: [], skip: [], repeats: undefined, dry: false, cache: true, pdf: false, serve: false, open: false, port: undefined, capture: undefined, hold: [], holdIdle: undefined, memoryLimit: undefined, whenFull: "pause" };
+    const args = { specPath: null, models: (process.env.PANEL_MODELS || "").split(",").map((m) => m.trim()).filter(Boolean), surface: undefined, turnMinutes: 15, jobs: 1, jobsSet: false, lanes: false, only: [], skip: [], repeats: undefined, seed: undefined, dry: false, cache: true, pdf: false, serve: false, open: false, port: undefined, capture: undefined, hold: [], holdIdle: undefined, memoryLimit: undefined, whenFull: "pause" };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === "--jobs") { args.jobs = Math.max(1, Number(argv[++i]) || 1); args.jobsSet = true; }
@@ -136,6 +138,10 @@ function parseArgv(argv) {
         }
         else if (a === "--hold-headless") args.holdWindow = false;   // the default now; kept so an old command line still parses
         else if (a === "--repeats") args.repeats = Math.max(1, Number(argv[++i]) || 1);
+        else if (a === "--seed") {
+            args.seed = Number(argv[++i]);
+            if (!Number.isInteger(args.seed) || args.seed < 0) throw new Error("--seed takes a non-negative integer (a sitting's `interleave: \"random\"` order)");
+        }
         else if (a === "--dry") args.dry = true;
         else if (a === "--no-cache") args.cache = false;
         else if (a === "--pdf") args.pdf = true;
@@ -175,7 +181,7 @@ function buildFingerprint() {
  * An experimental dimension is a build-time define rather than a config flag: the build is ~25ms, and a
  * hypothesis that may conclude "the current design was fine" should leave no trace in the product.
  */
-async function buildVariant(group, fingerprint, log) {
+async function buildVariant(group, fingerprint, log, strict = false, dirty = false) {
     if (group.id === "default") {
         if (!existsSync(path.join(ROOT, "dist", "manifest.json"))) {
             log("  building dist/ …");
@@ -184,11 +190,19 @@ async function buildVariant(group, fingerprint, log) {
         return null;   // null → runOnce loads dist/
     }
     const dir = path.join(BUILDROOT, `${slug(fingerprint).slice(0, 12)}-${group.id}`);
-    if (existsSync(path.join(dir, "manifest.json"))) return dir;
+    // Beside each build: whether its tree was clean. A confirmatory sweep (`preflight`) never reuses one that was not (or that
+    // predates the record): the directory name holds the commit, not the working tree.
+    const metaOf = async () => { try { return JSON.parse(await readFile(path.join(dir, BUILD_META), "utf8")); } catch { return null; } };
+    if (existsSync(path.join(dir, "manifest.json"))) {
+        if (variantReusable(await metaOf(), strict)) return dir;
+        log(`  variant ${group.id} was built from a dirty tree (or before builds recorded it): rebuilding it from this clean one`);
+        await rm(dir, { recursive: true, force: true });
+    }
     log(`  building variant ${group.id} (${Object.entries(group.defines).map(([k, v]) => `${k}=${v}`).join(" ")}) …`);
     await mkdir(path.dirname(dir), { recursive: true });
     const defines = Object.entries(group.defines).flatMap(([k, v]) => ["--define", `${k}=${v}`]);
     execFileSync("node", ["build.mjs", "--outdir", dir, ...defines], { cwd: ROOT, stdio: "pipe" });
+    await writeFile(path.join(dir, BUILD_META), JSON.stringify({ commit: String(fingerprint).split("+")[0], dirty, defines: group.defines }) + "\n");
     return dir;
 }
 
@@ -230,7 +244,8 @@ async function cacheEntry(cell, ctx) {
     try {
         const saved = JSON.parse(await readFile(cacheFile, "utf8"));
         if (saved.key !== cellKey(cell, ctx.fingerprint)) return null;
-        return saved.measurement && !saved.measurement.ok ? { retry: saved } : { hit: saved };
+        // A failed cell runs again, unless its reruns are spent (`ctx.final`, runAttempts): then its last failure is its result.
+        return saved.measurement && !saved.measurement.ok && !ctx.final?.has(cellPath(cell)) ? { retry: saved } : { hit: saved };
     } catch { return null; }   // unreadable cache → re-run
 }
 
@@ -388,6 +403,8 @@ async function runCell(cell, ctx, index) {
     // names (`# Agent run · model · <hash>`). Saved with the cell rather than derived at report
     // time, because a cached cell has no session to ask.
     const saved = { key, combo: cell.combo, taskId: t.id, repeat: cell.repeat, measurement,
+        // Where this run sat in its sitting's seeded order (`interleave: "random"`): the seed, its block (the repeat), its place in the block and in the sitting.
+        ...(ctx.placeOf?.get(cell) ? { order: ctx.placeOf.get(cell) } : {}),
         hash: run.session?.hash ?? null,
         // What the model was SHOWN (system prompt and tool schemas): part of the task's item on the scoreboard, saved
         // with the cell so a cached one keeps it.
@@ -515,6 +532,61 @@ async function keepOrRelease(held, { want, measurement, run, cell, label, dir, c
     return entry;
 }
 
+/**
+ * The pre-flight of a sitting (sitting.mjs): the commit, each selected model's digest and served sampling defaults (read
+ * from the server, never its address), and the sha256 of the spec's files and texts, checked against the sweep's earlier
+ * sittings; any difference, or a dirty tree, refuses the sitting before a build or a run. A sitting that passes is
+ * appended to sittings.jsonl.
+ */
+async function preflight(spec, cells, sweepDir, fingerprint, dirty, seed) {
+    const backend = await resolveBackendFromEnv();
+    if (!backend) throw new Error(`${spec.name} runs in sittings against a real backend (USE_ENV=1 with .env, or E2E_BACKEND)`);
+    const models = sittingModels(cells, backend.model);
+    const served = Object.fromEntries(await Promise.all(models.map(async (m) => [m, await servedModel(backend, m)])));
+    const { now, prior } = await startSitting({ spec, sweepDir, root: ROOT, commit: String(fingerprint).split("+")[0], dirty, cells: cells.length, seed, served });
+    console.log(`  sitting ${prior.length + 1} of ${spec.name}: commit ${now.commit.slice(0, 12)}; ${models.map((m) => `${m} ${String(now.models[m].digest).slice(0, 12)}`).join(", ")}; recorded in ${SITTINGS_FILE}\n`);
+}
+
+/**
+ * Run a cell under its spec's `reruns` policy (cells.mjs `rerunDecision`): a failed attempt runs again IN THIS
+ * INVOCATION, a transport failure after a growing wait (`transportWaitMs`) and never counted against a limit unless the
+ * policy sets one, any other failure at once and at most `reruns.other` times. Attempts are counted from the cell's
+ * history under the same key, so the limit holds across resumes and sittings (`--no-cache` is refused for such a spec).
+ * A spec without `reruns` runs each cell once, as before.
+ */
+async function runAttempts(cell, ctx, index) {
+    const policy = ctx.spec.reruns ?? null;
+    if (!policy) return runCell(cell, ctx, index);
+    const rel = cellPath(cell), key = cellKey(cell, ctx.fingerprint);
+    let last = null, streak = 0;
+    for (;;) {
+        const prior = (await attemptsOf(ctx.sweepDir, rel, key)).map((a) => ({ ok: a.ok, failure: failureClass(a.error) }));
+        const d = rerunDecision(prior, policy);
+        if (!d.run) {
+            if (d.why === "exhausted") {
+                ctx.final.add(rel);
+                if (!ctx.exhausted.includes(rel)) {
+                    ctx.exhausted.push(rel);
+                    ctx.log(`  ⊗ ${rel}: ${prior.filter((a) => a.failure !== "transport").length} non-transport failures, more than the ${policy.other ?? 0} reruns allowed: final, failed`);
+                }
+            }
+            return last ?? runCell(cell, ctx, index);
+        }
+        if (prior.length) {
+            const why = prior.at(-1).failure;
+            const wait = why === "transport" ? transportWaitMs(streak || 1) : 0;
+            ctx.log(`  ↻ ${rel}: attempt ${prior.length + 1} after ${why === "other" ? "an" : "a"} ${why} failure${wait ? `, in ${Math.round(wait / 1000)} s` : ""}`);
+            if (wait) await new Promise((r) => setTimeout(r, wait));
+        }
+        const res = await runCell(cell, ctx, index);
+        if (!res || res.fromCache) return res;   // paused at the memory budget, or served
+        last = res;
+        const failure = failureClass(res.measurement.error);
+        if (res.measurement.ok) return res;
+        streak = failure === "transport" ? streak + 1 : 0;
+    }
+}
+
 async function pool(cells, jobs, fn) {
     const out = new Array(cells.length);
     let next = 0;
@@ -562,8 +634,24 @@ const main = async () => {
         if (!spec?.name || !spec?.tasks?.length) throw new Error(`${args.specPath} does not export a bench spec (default export with name + tasks)`);
     }
 
+    // A spec with `reruns` counts a cell's attempts over its history (runAttempts) and is scored from its first completed
+    // attempt; `--no-cache` would run a completed cell again and make the later attempt the final one.
+    if (spec.reruns && !args.cache) throw new Error(`${spec.name} sets \`reruns\`: --no-cache would run cells already completed again and score the later attempt. A new commit gives every cell a new key; run without --no-cache.`);
     const { fingerprint, dirty } = buildFingerprint();
-    const cells = expandCells(spec, { only: parseSelector(args.only), skip: parseSelector(args.skip), repeats: args.repeats });
+    const expanded = expandCells(spec, { only: parseSelector(args.only), skip: parseSelector(args.skip), repeats: args.repeats });
+    // A confirmatory sweep's arms side by side (cells.mjs `interleave`), so a drift over a sitting falls on every arm.
+    // `random`: within each block the cells in an order drawn from the SITTING's seed, drawn here once (`--seed` names one
+    // to reproduce an order) and written to sittings.jsonl by the pre-flight before the first run.
+    if (spec.interleave === "random" && !spec.preflight) throw new Error(`${spec.name}: interleave "random" records its seed in sittings.jsonl, which needs \`preflight\``);
+    // A sitting resumed in a later invocation (the same models) reuses the seed its sitting recorded and so continues the order
+    // already drawn; `--seed N` overrides, and a first invocation draws.
+    const sweepDirEarly = path.join(ARTROOT, slug(spec.name));
+    const resumed = spec.interleave === "random" && args.seed === undefined ? resumeSeed(await readSittings(sweepDirEarly), sittingModels(expanded, (await resolveBackendFromEnv())?.model)) : null;
+    const seed = spec.interleave === "random" ? (args.seed ?? resumed ?? drawSeed()) : undefined;
+    if (resumed !== null) console.log(`  resuming the sitting's order: seed ${seed} (recorded in ${SITTINGS_FILE})`);
+    const cells = spec.interleave ? interleave(expanded, spec.interleave, seed) : expanded;
+    // Where each cell sits in this sitting's order, saved with the cell (`order`) so a run's place is read from its own record.
+    const placeOf = seed === undefined ? null : new Map(positionsOf(cells).map((p, i) => [cells[i], { seed, ...p }]));
     if (!cells.length) throw new Error("no cells selected — check --only/--skip");
     const sweepDir = path.join(ARTROOT, slug(spec.name));
     // The rest of the sweep already on disk: what an earlier `--only`/`--models` ran of the same spec and build goes into
@@ -583,6 +671,7 @@ const main = async () => {
         const models = new Set(cells.map((c) => c.effects.backend?.model ?? "")).size;
         args.jobs = args.jobsSet ? Math.min(args.jobs, models) : models;
     }
+    if (seed !== undefined) console.log(`\n  order seed ${seed} (interleave: random)`);
     console.log(`\n  ${spec.name}\n  ${cells.length} runs · ${groups.length} build${groups.length > 1 ? "s" : ""} · ${args.lanes ? `lanes ${args.jobs} (one per model, as the box has room)` : `jobs ${args.jobs}`}${dirty ? " · DIRTY TREE" : ""}${alsoSame.length ? ` · ${alsoSame.length} more already on disk` : ""}${older.length ? ` · ${older.length} on disk from an earlier version` : ""}\n`);
     if (args.dry) {
         for (const c of cells) console.log(`  ${comboLabel(c.combo)} · ${c.task.id} · r${c.repeat}  [${cellKey(c, fingerprint)}]`);
@@ -605,11 +694,14 @@ const main = async () => {
         return;
     }
 
+    // A sweep run in sittings (spec `preflight`, sitting.mjs) checks what it is about to run against before anything runs.
+    if (spec.preflight) await preflight(spec, cells, sweepDir, fingerprint, dirty, seed);
+
     // Build every variant up front: a build failure should stop the sweep before it spends an hour, not
     // half way through, and a shared build must not be raced by parallel jobs.
     const buildDirs = new Map();
     for (const g of groups) {
-        const dir = await buildVariant(g, fingerprint, (s) => console.log(s));
+        const dir = await buildVariant(g, fingerprint, (s) => console.log(s), !!spec.preflight, dirty);
         for (const c of g.cells) buildDirs.set(c, dir);
     }
 
@@ -671,12 +763,14 @@ const main = async () => {
     }
     const scoreSweep = { name: spec.name, spec: specRel, specHash: provenance?.specHash ?? null, fingerprint, dirty, backend, info, by: defaultBy(), suite: spec.suite ?? null };
     const ctx = {
-        spec, fingerprint, sweepDir, backend, buildDirs, cache: args.cache, scores, scoreSweep, logged: 0,
+        spec, fingerprint, sweepDir, backend, buildDirs, placeOf, cache: args.cache, scores, scoreSweep, logged: 0,
         // The models the server says are its own (Ollama's), whose agent steps get BENCH_STEP_MAX_TOKENS (cells.mjs).
         localModels: [...info].filter(([, v]) => v.local === true).map(([k]) => k),
         // Warming is a VRAM concern for a local model, and pointless against a hosted API or the fake.
         warm: !!backend && process.env.WARM !== "0",
         cached: 0, ran: 0, retried: 0, pdf: args.pdf, kept: [],
+        // Cells whose reruns are spent (runAttempts): served from their last failure, never run again under this key.
+        final: new Set(), exhausted: [],
         // What a held cell's own process needs to find the same cell in the same spec (hold.mjs), and the runs kept open.
         holdCli: args.hold,
         held: { job: { specPath: path.resolve(args.specPath), load: { models: args.models, surface: args.surface, turnMinutes: args.turnMinutes }, select: { only: parseSelector(args.only), skip: parseSelector(args.skip), repeats: args.repeats } },
@@ -852,7 +946,7 @@ const main = async () => {
     function energyForecastNow(energy) {
         if (!predictedPower) return null;
         return energyForecast(predictedPower.cells, { stateOf: (i) => runsState[i]?.state ?? "pending", spentOf: (i) => energy?.runs?.[i] ?? null, modelOf: driverOf,
-            cachedOf: (i) => i >= nRun || !predictedPower.toRun[i] || !!runsState[i]?.cached, price: predictedPower.price });
+            cachedOf: (i) => i >= nRun || !predictedPower.toRun[i] || !!runsState[i]?.cached, price: predictedPower.price, startOf: (i) => runsState[i]?.startedAt ?? null });
     }
     // What the box drew for this invocation's runs, read from the box log (electricity.mjs). The read is a few queries and
     // a parse of the sweep's samples, so it is redone at most every ENERGY_MS, and once more at the end.
@@ -920,10 +1014,10 @@ const main = async () => {
         await runLanes(cells.slice(0, nRun), {
             modelOf: (c) => c.effects.backend?.model ?? backend?.model ?? "",
             gate, settle: backend ? settleUntilResident(gate) : async () => {},
-            fn: (cell, i) => runCell(cell, ctx, i),
+            fn: (cell, i) => runAttempts(cell, ctx, i),
             maxLanes: args.jobsSet ? args.jobs : Infinity, log: (s) => console.log(s),
         });
-    } else await pool(cells.slice(0, nRun), args.jobs, (cell, i) => runCell(cell, ctx, i));
+    } else await pool(cells.slice(0, nRun), args.jobs, (cell, i) => runAttempts(cell, ctx, i));
     const finished = Date.now();
     unfollow();
     resPoll?.stop();

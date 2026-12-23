@@ -115,9 +115,8 @@ try {
 
     // ── 1. NOTHING KEPT ─────────────────────────────────────────────────────────────────────────────────────
     await beat(page, "Starting the sandbox WITHOUT running anything",
-        "The environment panel reads the interpreter, which starts Pyodide. Variables: none — nothing is kept yet.");
+        "The environment panel reads the interpreter, which starts Pyodide. Nothing is kept yet.");
     await toggleEnv(true);
-    await frame.locator(".bench-env-vars").waitFor({ timeout: 60000 });
     await frame.locator(".bench-env-list li").first().waitFor({ timeout: 60000 });   // the package list = warm
     await sleep(LINGER);
     await shot(page, "1-nothing-kept");
@@ -150,12 +149,11 @@ try {
         await sleep(400);
     }
     console.log(`   result: ${(await frame.locator(".bench-outbody").innerText()).replace(/\s+/g, " ").trim()}`);
-    await toggleEnv(true);
+    await frame.locator(".bench-tab", { hasText: "variables" }).click();
     await frame.locator(".bench-env-vars li", { hasText: "grid" }).waitFor({ timeout: 10000 });
-    await beat(page, "The environment panel lists what is kept: grid, an ndarray");
+    await beat(page, "The variables tab lists what is kept: grid, an ndarray");
     await sleep(LINGER);
     await shot(page, "6-kept");
-    await toggleEnv(false);
 
     // ── 4. THE LIVE OBJECT ──────────────────────────────────────────────────────────────────────────────────
     await beat(page, "The kept array completes from the LIVE object",
@@ -168,12 +166,10 @@ try {
 
     // ── 5. RESET ────────────────────────────────────────────────────────────────────────────────────────────
     await beat(page, "Reset forgets what was kept");
-    await toggleEnv(true);
     await frame.locator(".bench-env-reset").click();
     await frame.locator(".bench-env-vars-none").waitFor({ timeout: 10000 });
     await sleep(LINGER);
     await shot(page, "9-reset");
-    await toggleEnv(false);
 
     await beat(page, "After the reset, grid. has nothing to offer…", "It was only ever in the kept namespace.");
     await clear();

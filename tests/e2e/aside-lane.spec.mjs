@@ -6,7 +6,7 @@
 // someone poked at one. Both halves are unit-tested (summaries records it; eventsFrom draws it with no cost
 // and no parent); the seam neither of them covers is the MERGE at the call site and the class the lane
 // actually paints, which is what this is for.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, openRunInSidebar } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 

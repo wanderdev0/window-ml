@@ -13,6 +13,9 @@ const T = { timeout: 10000 };
 function setup() {
     const clock = { t: 1000 };
     const store = new AgentFiles({ idb: new IDBFactory(), dbName: "t", now: () => clock.t });
+    // These rows are about what is stored, not the hide rule (agent-files-hide.test.mjs): every commit hides nothing.
+    const commit = store.commit.bind(store);
+    store.commit = (s, ops, o) => commit(s, ops, { hidden: () => false, ...o });
     return { store, clock };
 }
 const blob = (s) => new Blob([s]);

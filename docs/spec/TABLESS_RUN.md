@@ -2,7 +2,8 @@
 
 **Status: Order item 2 built (2026-11-23): a closed tab's worker run goes on with no tab (§As built, part 1), and a
 run can start with none, "No tab" in the start form (§As built, part 2); `navigate` from no tab (§As built, part 3);
-resuming with no page, without the kernel line (§As built, part 4, 2026-11-28); the rest is a proposal (2026-11-14, from Shane's idea in the window-ml-9b session; the tab invariant read
+resuming with no page (§As built, part 4, 2026-11-28), its kernel line (§As built, part 6, 2026-12-03); detaching
+from an open tab (§As built, part 5); the rest is a proposal (2026-11-14, from Shane's idea in the window-ml-9b session; the tab invariant read
 by the `[window-ml move-run]` lane on move-run-b 0e0b6707; the build is that lane's, after MOVE_RUN slice 2, by the
 coordinator's ruling of 2026-11-16).** It changes a decision in [`CHAT_PAGE.md`](CHAT_PAGE.md) ("an agent chat needs a
 primary page") and extends [`MOVE_RUN.md`](MOVE_RUN.md) shape (a). It waits on that shape, not on shape (b). Resuming a
@@ -26,9 +27,12 @@ on fetched pages. A tab, if one is needed at all, is needed later, and at a URL 
   address bar's hints; the person tells the model where to go ("to gmail") and approves its `navigate`. The URL
   field of today's "New tab" goes with it, and `blank-start.ts`'s check moves to that approval.
 - **A detached run's tools are the worker-realm ones** (`realm: "worker"` in the tool registry): `python_exec`,
-  `fetch_url`, `task`, `answer`, `agent_api_docs`, the `propose_*` tools, and the run's files. A page-realm tool is
-  refused with a sentence saying the run has no page and how it gets one; it is not removed from the tool list, so the
-  model learns the way to a page instead of not knowing one exists.
+  `fetch_url`, `task`, `answer`, `agent_api_docs`, the `propose_*` tools, and the run's files, plus `exec` as a
+  read-only survey with no `document` (§As built, part 7). A page-realm tool, or any `exec` while
+  `autoApproveReadonly` is off, is refused with a sentence saying why; a page tool is not removed from the tool list,
+  so the model learns the way to a page instead of not knowing one exists. A worker tool's own read of the page (a
+  `python_exec` cell's `ml.table` of a page source, a `fetch_url` session render) fails as that call's error, saying
+  the run has no tab (`worker-page-read.ts`), and a worker tool that reads no page runs as on a tab.
 - **It gets a tab two ways, and only two:**
   1. **The person attaches it**: MOVE_RUN shape (a), a move between turns, from "no tab". From the chat page
      ("move to tab…") or the HUD ("bring a session here"), as for any other run.
@@ -65,8 +69,8 @@ no tab, and a page cannot start it (no `HANDLE_MAP` entry, as for a move).
 tab (`exec-routing.ts`), and from a `python_exec` cell outside the dialect over the wire (`sw-ml-wire.ts`). The second needs no
 page, so a detached run has `ml.sh` already, through Python. Its cost is that a cell outside the dialect always asks.
 
-Open: whether that is enough, or whether a detached run wants a worker-hosted `exec` world with `ml.sh` in it. A bench
-of disk tasks in a detached run, Python-only, answers it; nothing is built for it before that.
+A detached run's `exec` reaches `ml.sh` too since tier 1 (§As built, part 7): its read-only survey runs in the worker,
+where `ml.sh.run`/`read` are judged per call as on a tab. An `exec` that is not read-only (tier 2) is not built.
 
 ## How it would work
 
@@ -318,9 +322,8 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
   code or a token in them reaches the model. The URL is
   the page the session was last on, the row's (`summary.page.url`), as its divider's `fromUrl` is: the payload's
   `pageUrl` is the page it started on, and a resume of a saved session onto a tab does not move it.
-- **The kernel line is NOT built** (deferred, Order): the divider says nothing of a namespace. With it is deferred a
-  gap: a resume onto a TAB after a release tells the model nothing of its namespace (the release's `PY_DELETE_RUN`
-  writes no `nsLoss`, so no "namespace reset" line reaches it).
+- **The kernel line** was deferred here and is built in §As built, part 6, with the gap it closes: a loss after a
+  release whose offscreen document then closed reached no cell.
 - **The chat page** (chat-page.md, "Resuming a saved run on another page"): on a runtime with
   `capabilities.detachedResume` the closed-tab bar is gone and the composer stays; the first send resumes detached and
   then sends, and a refused resume sends nothing and leaves the text in the composer. The page chip beside send
@@ -347,6 +350,189 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
 - Tests: `tests/no-tab-run.test.mjs`, "resuming with no tab"; `tests/chat-core.test.mjs`, `resumesOnSend` and the
   first send; `tests/e2e/chat-web.spec.mjs` and `tests/e2e/chat-page.spec.mjs` for the chip and the composer.
 
+## As built, part 5 (2026-12-01): detaching a run from an open tab
+
+Resolves the first "Open" item. Shane, 2026-12-01, in the `[window-ml move-run]` session: "I can detach an agent from
+any tab and continue talking to it in the Chat UI". A detach is a move to `NO_TAB` (MOVE_RUN.md), started by the
+person, with the same checks and the same record; closing the tab already does it (§As built, part 1), and this is the
+same thing with the tab left open.
+
+- **The two places, one menu rule each.**
+  - **The HUD's run card on the run's own tab**: the item "Detach from this tab", its tip "The session goes on with
+    no tab: talk to it on the chat page." It sends `DETACH_RUN { runId }`, answered only for an extension sender
+    (`isExtensionSender`), as `MOVE_RUN` is, and only for a run on the SENDER's tab: a card detaches the run on its own
+    tab, never one the message names elsewhere. Not in `HANDLE_MAP` or `PAGE_RELAYED_EXTRA`, so no page reaches it.
+    From the HUD a detach QUEUES while a turn runs (below), as the HUD's move does.
+  - **The chat page's page chip** (`PagePick`), on a run with a tab: its tab picker gains a full-width row, "No tab:
+    the next turn runs with no page", drawn like the tab rows (Chat Page, 2026-12-01). It sends `session.resume` with
+    `target: { kind: "detached", fromTab: true }`. Between turns only, as the chip's tab pick is (part 4): while a
+    turn runs the chip says picking waits for the turn to end, for both kinds of row.
+  - **`fromTab` carries the intent.** Without it, `session.resume` detached of a run on an open tab still answers
+    `conflict`: part 4's composer sends a detached resume on a first send when its row shows no tab, and a stale row
+    (the run was attached to a tab since) must not pull the run off its tab with nobody asking. Only the chip's row
+    sets `fromTab`. Who may send it is who may send any `session.resume`: the local chat page, or a paired device's
+    sealed command. A runtime that can detach says `capabilities.detachTab` (new, additive); a client draws the row
+    only then, and a runtime without it reads a `fromTab` it does not know as a plain detached resume, which answers
+    `conflict` for a run on a tab. SESSION_CONTRACT.md gains the field and the capability; the hub forwards both
+    unread, so it needs no change.
+- **One worker function**, `detachRun(runId)` (`move-run.ts`), for both.
+  - **Between turns, at once**: the run's snapshot goes to `NO_TAB`, its card's history to `noTabReplay`, the tab to
+    `leftTabs`; its hold (`clearArrival`) and its tab tracking (`releaseRunTab`) go; the tab's card says the line
+    below; the release's deadline is set (below). The model's next turn starts with the note, through the moved-note
+    slot (`takeMovedNote`), so it is given once: "[the person detached this run from its tab (<url>): it has no tab
+    now. The tools that need a page answer that they need one; the others work.]" plus `NO_TAB_NAV_CLAUSE` when it
+    has `navigate`. The URL only: a title is the page's words (part 4's line gives the URL only too).
+  - **During a turn, from the HUD, queued**: as a move is (`queueLiveMove`), applied at the next step boundary
+    (`applyLiveMove` with `NO_TAB`: nothing adopted, the inbox and the turn's tab cell rekeyed to `NO_TAB`, the old
+    page's registration ended (`finish`), the page-bound tasks cancelled, ASYNC_CALLS.md rule 4a), or after the turn
+    when it ends first (`moveAfterTurn`). The answer says "The session is running: it leaves this tab when its current
+    step ends." A later move or detach replaces a queued one; detaching a run already on `NO_TAB` answers ok and
+    changes nothing.
+  - **An approval card waiting on the tab** when a detach is queued stays answerable there: the step boundary is after
+    every call of the step has answered, its gate included, so nothing leaves the tab while its card waits. After the
+    detach the run's cards show where every run with no tab shows them: the session channel (the chat page and the
+    phone, `approval.answer`), and none on the old tab.
+  - **Refused**: a run a page script built ("A run a page script started stays on its page."), a turn starting (as a
+    move), and a running turn of a run started not to leave its page (`navigate: false`, no rebuild: nothing re-points
+    its tools mid-turn); between its turns that run detaches as a closed tab detaches it.
+- **A message typed on the tab it left** is refused, as after a move, with its own sentence: "This session left this
+  tab and has no tab now, so this message was not sent. Continue it on the chat page, or bring it back here with "Bring
+  a session here"." (`RUN_DETACHED`, `page-route.ts`).
+- **What stays on the tab**: the per-tab grants (fetch consent, credentialed-fetch grants, the tab's own policies),
+  the tab's `@tool:` page values (`page:<tabId>`), the page and its document, untouched. What goes with the run: its
+  `@tool:` run values, its Python namespace, its tasks that are not page-bound, its run-scoped origin grants (as on a
+  move), and its transcript. The tab is not closed or navigated.
+- **A run with no tab is on no page** (ruled 2026-12-15): the page it was on is shown (its notes, `ml.current`) and
+  still resolves a relative URL, but frees nothing. A fetch of that page or its origin, credentialed or not, asks as a
+  fetch of any other site does (`fetchIsCurrentPage`, `fetchOnPageOrigin`); the worker's fetch choke point gives it no
+  sender frame and no self-approval; a `python_exec` cell gets no trust from its site; and `ml.table("current")` of a
+  Sheet it was on asks as any other Sheet does. The person's own allow policies and this run's approvals cover what
+  they cover. Rows: `tests/no-tab-page-url.test.mjs`.
+- **The release** is a closed tab's (`sw-release.ts`), a deliberate detach included: a detach between turns sets the
+  deadline (`armRelease`), one during a turn gets it at the turn's end (`rearmAfterTurn`, which already arms a run
+  left with no tab), and the next turn or a move onto a tab cancels it (`cancelRelease`). The tab's card says so, with
+  the grace read from `closedRunGraceMin` when it is drawn:
+  "This session left this tab. Continue it on the chat page, or bring it back here with "Bring a session here". If no
+  one does within 10 minutes, its Python names and saved values are let go; its transcript is kept." With a grace of
+  0: "…If no one does, its Python names and saved values are let go at once; its transcript is kept." The session
+  row shows the deadline already (`releaseAt`, part 1).
+- **Who started the run** is not touched: a detach writes no origin fact, and only a worker run detaches, so a run
+  keeps the start the worker recorded. `detachRun` does not reach `mountForSession` (it mounts nothing, and the path
+  has no caller on main), so this does not wait for session-store's origin-fact branch.
+- **State**: no new store. The queued detach is the queued move's entry (`run.queuedMove`, `NO_TAB` as its tab), lost
+  on a worker eviction as a queued move is: the evicted turn is interrupted, and the person finds the run still on its
+  tab, the HUD item offered again. The declared state's description (`run.queuedMove`, `move-run.ts`) says a detach
+  is one; docs/dev/state.md has no row for it, as for a queued move.
+- Tests: `tests/no-tab-run.test.mjs`, "detaching a run from an open tab": between turns from the HUD and from the
+  chip; queued in a turn from the HUD, its approval answered on the tab first; the refusals; what stays on the tab; the
+  note given once; a detach then a move back; the stale-row send (a plain detached resume of a run on a tab still
+  answers `conflict`); a detach queued then the worker evicted before the step ends; an old client (no `fromTab`)
+  against this runtime. `tests/chat-core.test.mjs`: the row drawn only with `detachTab`, and between turns only.
+  Red-team rows (e3): a page posting `DETACH_RUN`, a card frame of tab A naming tab B's run, a page-built run, a
+  `fromTab` resume from a page-relayed path, nothing of the run reaching the old tab's page after the detach.
+
+## As built, part 6 (2026-12-03): what a resumed run's Python kept
+
+- **The divider's line.** A `session-resumed` event carries `python` (`DebugSessionResumed`, contract-debug.ts), on a
+  resume with no tab and onto a tab alike: `kept` (with the count of names the run's last cell reported, offscreen.ts
+  `PY_HAS_RUN`), `reset` (not held, with the session's stored drop record, `nsDropped`), or `gone` (not held, no
+  record). A held namespace wins over a record, which is kept for good and older than the names held now. Absent when
+  the run does not offer `python_exec`, and on every event older code wrote: never "nothing kept". The worker builds it
+  (`pythonState`, sw-sessions.ts), asked once per resume for the divider and the model's note alike, and passes the
+  record's names and reason through `forStored` there, since `ingestSessionEvent` applies no scrub of its own. The
+  session index refuses a note whose `python` is malformed (`isResumePython`), whoever sent it.
+- **The words** (ns-reset.ts `nsResetWords`, one table for both readers). The model's are those offscreen.ts printed
+  before, byte for byte, but for `person`, which read as the bare slug and now reads "stopped by the person". The
+  person's: "Python: kept 12 names" ("1 name"; "kept, no names yet" for 0; "kept its names" with no count), "Python:
+  started fresh at <time>, because <why> (x, df, model and 9 more)" (at most three names, each cut at 40 characters;
+  no parenthesis with no names), "Python: started fresh at <time> (<slug>)" for a reason the table does not know, and
+  "Python: started fresh; why is not recorded". Drawn under the seam as text nodes, and written by both exports with
+  the time as ISO (the JSON export's `resumes[].python`).
+- **The model is told a loss once, even when the offscreen document closed.** The run's payload keeps `nsToldAt`, the
+  `at` of the last loss it was told (run state `run.nsToldAt`; a page cannot set it, `PAGE_STRIPPED_KEYS`). Each of
+  the run's own cells reads the session's record (`SessionStore.nsDropped`, the `runmeta` record alone) and, when its
+  `at` is not `nsToldAt`, sends it with the cell (`PY_RUN` `loss`). The offscreen document takes it only when it holds
+  no namespace for the run and no loss of its own (its own is the newer word), and prints it as its own: the line
+  `namespace reset at <ISO>: <words>`, the result's `nsResetAt` naming which loss. The worker then sets `nsToldAt` on
+  the held run, and the turn's end keeps it in the payload it stores (sw-run-host.ts `storedP`, which otherwise writes
+  the turn's start payload). A
+  cell refused as outside the dialect does not use the line up. A second release writes a new record, told again. A
+  resume with no tab names an untold record in its note ("Its Python namespace was not kept (reset at <ISO>: <words>):
+  …") and sets `nsToldAt`, so the next cell does not say it again; a run already told gets the plain clause.
+- **The detach tip states the figure.** The "No tab" row's tip (page-pick.ts `noTabTipDetach`) reads the release
+  grace from `capabilities.releaseGraceMin` (the person's `closedRunGraceMin`, 0 to 1440, re-sent to every client when
+  the setting changes): "If no one talks to it for 10 minutes, …", "… let go at once; …" for 0, and the old "for a
+  while" when a runtime does not report it.
+- Tests: `tests/ns-reset.test.mjs` (the words for every stored slug, the model column against the old line, each
+  divider form, the cuts); `tests/resume-note-upgrade.test.mjs` (a note from before `python` reduces and exports with
+  no line; the index's check); `tests/sidebar-agent-run.test.js` (the line under the seam, a name as text);
+  `tests/python-ns-dropped.test.mjs` and `tests/no-tab-run.test.mjs` (the worker's `loss`, told once, a second
+  release, both sides holding the loss, the resume's branches and its note); `tests/target-pick.test.mjs` and
+  `tests/background-sessions.test.js` (the tip and the capability).
+
+## As built, part 7 (2026-12-09): `exec` with no tab, tier 1
+
+- **What runs.** A run with no tab keeps `exec` in its tool list, and its call is answered by the worker's read-only
+  survey (`evalReadonlyInWorker`, sw-readonly.ts) and by nothing else: the run's own context (`ml.current`), its
+  pointers, and `ml.sh` for a run offered it, with no `document`. The survey's `ml.fetch` reads the run's fetch cache
+  only; a URL it has not fetched is the `fetch_url` tool until tier 2.
+- **What it never reaches.** No `exec` of a run with no tab reaches a tab or a page. Tier 2 (JS_SANDBOX.md, P3) changed
+  where the rest goes: a script outside the dialect, and every `exec` with `autoApproveReadonly` off, goes to the
+  approval gate; approved, it runs in the JS sandbox (`noTabExec`, sw-run-host.ts), never in a tab. Tier 1's refusals of
+  those (C3, C4) are retired.
+- **What the model reads** before any gate, for a script that reaches for the page, names a world, whose try threw or
+  declined (or a run held on a page, not reachable with no tab today): C2 (`noTabExecNoPage`, no-tab.ts), "Error: this run
+  has no tab, so a script here has no `document` or page, and `exec` runs only scripts that use neither. Use
+  `python_exec` for anything else. The person can bring this session to a tab." (the `python_exec` sentence only for a
+  run that has it).
+- **What it is told up front**, in both settings, the clause JS_SANDBOX.md "The text" gives (`noTabExecClause`).
+- **`ml.current.env` with no tab**: `page` is `null`, and each `exec` route is `refused`; a survey reading `env.page.url`
+  gets `undefined`, as a survey reads any field of `null`. Unchanged by P3: a route names a world of a PAGE (`ExecRoute`,
+  exec-routing.ts: the main world or an isolated one), and with no tab there is neither. The JS sandbox is not a page's
+  world, so it is no route and `env` does not list it; the start clause (`noTabExecClause`) is what tells the model an
+  approved exec runs there. Row: tests/detached-exec.test.mjs, "ml.current.env of a run with no tab: page is null and
+  every exec route is "refused"; page.url and page?.url read undefined without a throw".
+- **The card waits, as every step card does.** A no-tab `exec` card has no timer: it waits for the person, and a run
+  nobody watches is `unattended`'s to answer, as for any tool. Only an ask from inside a running cell is bounded (its
+  deadline is the cell's, sw-js-run.ts).
+- **A limit, with read-only auto-approval off.** A no-tab script that needs a page shows its card first, and is declined
+  (C2) only after the person approves it. Telling a page script from one that needs no page means running the script, and
+  with the setting off nothing runs before the card: no survey, no `ml.sh` program, no sandbox. Row:
+  tests/js-sandbox-p3.test.mjs, "no tab, autoApproveReadonly off: a script that needs a page, its card unanswered, is
+  surveyed by nothing and starts nothing; cancelled, it never ran".
+
+## A run live when the browser restarted (as built, 2026-12-09)
+
+**The rule** (Shane, 2026-12-05): a run's snapshot from an earlier browser session is never bound to a tab. Its
+session shows interrupted, and it continues from the chat page with no tab, or is brought to a tab. No URL matching.
+How it is built: docs/dev/architecture.md, "A browser restart".
+
+- **Is this a new browser session.** One answer per worker (`browserSession`, browser-session.ts): the
+  `chrome.storage.session` mark `ml_sessions_browser_seen` read once and set once, the same promise for hydrate
+  (sw-runs.ts) and the session index's restore (`tabsOfThisBrowser`, sw-sessions.ts), so the restored runs and the
+  restored rows agree. A read that fails answers "new" (the safe side for runs: no tab); a set that fails leaves the
+  next worker reading "new" again. Privacy mode keeps its own mark (`privacyModeSession`, PRIVACY_MODE.md) on purpose,
+  ruled by the coordinator: it reads its mark at its first gate, this one is read at every worker start, and one mark
+  would tell privacy "seen" after a worker that never ran its restart match, which fails open.
+- **Hydrate, in a new browser session.** A snapshot is restored with no tab (`tabId: NO_TAB`, `restarted: true`),
+  written back with its original time, tracked against no tab and not put in `hydratedRuns`, so no page's
+  `CONTENT_READY` re-adopts or resumes it, whatever tab now holds its old id (a disable and enable keeps the ids: the
+  run is still restored with no tab, the safe side). An eviction in the same browser session is unchanged.
+- **A saved session** is listed `interrupted` with no tab. The chat page resumes it with no tab before its first send
+  (`resumesOnSend`); it continues from its stored history, or, interrupted before its first step completed, from the
+  held snapshot's payload, which starts that turn again from its task. A call in flight is repaired as after an
+  eviction (§The cut call, architecture.md). Brought to a tab instead, it moves there and does not resume until the
+  person sends.
+- **What the model reads**, once, at the head of its next turn: `[this session was resumed with no tab: the browser
+  restarted after it ran on a tab (<url>). The tools that need a page answer that they need one; the others
+  work.<exec clause><python clause><navigate clause>]`; with no URL known, or one privacy mode covers (`urlCovered`),
+  `on a tab.` in place of `on a tab (<url>).`
+- **An unsaved session** (a page's own `ml.agent`): no row lists it, so its snapshot is deleted once the session index
+  is restored, with a housekeeping record (`run-state/drop`, reason `restarted`). Nobody can reach it, and it holds
+  page content.
+
+Not built: any URL matching of a restored tab to an old one (excluded by the rule), and continuing an unsaved page run.
+
 ## Order
 
 1. MOVE_RUN shape (a) on main.
@@ -354,15 +540,17 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
    A closed tab detaches its run, with the grace period: the async lane's task predicate first, then the release.
 3. `navigate` from the detached state, with its tests. Built (§As built, part 3).
 4. Resuming with no page: the closed-tab bar goes, the composer resumes detached, the kernel line, the person's tab
-   pick. It needs 2 and the async lane's release; the pick needs only 2. Built without the kernel line (§As built,
-   part 4).
-5. The `ml.sh` bench, and a worker `exec` world only if it says so.
+   pick. It needs 2 and the async lane's release; the pick needs only 2. Built (§As built, part 4); the kernel line
+   in §As built, part 6.
+5. A worker `exec` with no tab. Tier 1, the read-only survey, built (§As built, part 7); the bench gates nothing now
+   (Shane, 2026-12-08). Tier 2, an `exec` that is not read-only, is not built.
+6. Detaching a run from an open tab. Built (§As built, part 5).
 
 Deferred by the coordinator (2026-11-23), unless Shane asks for them: item 5 whole, and the kernel line in item 4.
+Shane asked for both, with item 6, on 2026-12-01 (the `[window-ml move-run]` session; the coordinator's order D1-D4).
 Item 2's start-form choice was deferred too, then brought back the same day at Shane's word (§As built, part 2).
 
 ## Open
 
-- Whether the person can detach a run whose tab is still open (a closed tab detaches it; above).
 - How this relates to headless runs ([`HEADLESS_AGENTS.md`](HEADLESS_AGENTS.md)): a detached run has no page at all; a
   headless one has a page no one sees.

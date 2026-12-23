@@ -17,19 +17,28 @@ import * as Haptics from "expo-haptics";
 import type { BottomSheetModal } from "@gorhom/bottom-sheet";
 import { ArrowUp, ChevronDown, ChevronLeft, EllipsisVertical, Square } from "lucide-react-native";
 import type { ModelChoice } from "../../src/session/session-host";
-import { draftOf, onDraftRestored, saveDraft, sendHeld } from "./drafts";
+import { draftOf, onDraftRestored, saveDraft, sendHeld, sendInFlightFromBox } from "./drafts";
 import { byPinned } from "./format";
 import { togglePinnedModel, usePinnedModels } from "./pinned-models";
 import { EmbedWebView, useEmbed } from "./embed";
 import { SIZE, usePalette } from "./theme";
-import { IconButton, Sheet, SheetFilter, SheetRow } from "./ui";
+import { IconButton, Sheet, SheetFilter, SheetHost, SheetRow } from "./ui";
+import { anySheetOpen } from "./sheet-open";
 import { SessionActions, type SessionActionsHandle } from "./session-actions";
 import { ResumeSheet, type ResumeHandle } from "./resume";
 import { AttachButton, AttachedStrip, AttachSheet, useAttachments } from "./attach-ui";
+import { ComposerSlot } from "./composer-slot";
+import { PageChipNative } from "./page-chip";
+import { resumeBarShown } from "../../src/chat/page-pick";
+import { SLOT_ORDER } from "../../src/chat/slot-order";
 
 /** Opening and closing the session layer, from any screen. */
-interface LayerApi { key: string | null; open(key: string, approval?: boolean): void; close(): void }
-const LayerContext = createContext<LayerApi>({ key: null, open: () => {}, close: () => {} });
+interface LayerApi {
+    key: string | null; open(key: string, approval?: boolean): void; close(): void;
+    /** Whether the layer is open NOW, before React has re-rendered: a tap's handler can run just after a Back closed it. */
+    isOpen(): boolean;
+}
+const LayerContext = createContext<LayerApi>({ key: null, open: () => {}, close: () => {}, isOpen: () => false });
 
 /** The layer's controls, for a screen that opens a session. */
 export const useSessionLayer = (): LayerApi => useContext(LayerContext);
@@ -37,12 +46,16 @@ export const useSessionLayer = (): LayerApi => useContext(LayerContext);
 /** Provides the layer's state; render `<SessionLayer />` once inside it, above the navigation stack. */
 export function SessionLayerProvider({ children }: { children: ReactNode }) {
     const [key, setKey] = useState<string | null>(null);
+    // state: ui (the open session's key as of the last open/close call, ahead of the render that `key` waits for)
+    const open = useRef<string | null>(null);
+    const isOpen = useCallback(() => open.current != null, []);
     const e = useEmbed();
     const api = useMemo<LayerApi>(() => ({
         key,
-        open: (k, approval) => { setKey(k); e.open(k, approval); },
-        close: () => { setKey(null); Keyboard.dismiss(); },
-    }), [key, e]);
+        open: (k, approval) => { open.current = k; setKey(k); e.open(k, approval); },
+        close: () => { open.current = null; setKey(null); Keyboard.dismiss(); },
+        isOpen,
+    }), [key, e, isOpen]);
     return <LayerContext.Provider value={api}>{children}</LayerContext.Provider>;
 }
 
@@ -67,7 +80,8 @@ export function SessionLayer() {
     }, [open, width]);
     useEffect(() => {
         if (!open) return;
-        const sub = BackHandler.addEventListener("hardwareBackPress", () => { layer.close(); return true; });
+        // Asked before the app's sheet handler (added later): a sheet on screen, even one only presenting, takes the Back.
+        const sub = BackHandler.addEventListener("hardwareBackPress", () => { if (anySheetOpen()) return false; layer.close(); return true; });
         return () => sub.remove();
     }, [open, layer]);
 
@@ -86,7 +100,7 @@ export function SessionLayer() {
 
     const chrome = e.chrome && e.chrome.key === layer.key ? e.chrome : null;
     return (
-        <>
+        <SheetHost.Provider value={layer.isOpen}>
             <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: "#000" }, shade]} />
             <GestureDetector gesture={pan}>
                 <Animated.View pointerEvents={open ? "auto" : "none"} style={[StyleSheet.absoluteFill, { backgroundColor: p.bg }, slide]}>
@@ -116,7 +130,7 @@ export function SessionLayer() {
                     </KeyboardAvoidingView>
                 </Animated.View>
             </GestureDetector>
-        </>
+        </SheetHost.Provider>
     );
 }
 
@@ -211,14 +225,18 @@ function Composer({ bottom }: { bottom: number }) {
     }
     const empty = !text.trim() && !att.imgs.length;
     const stop = c.running && empty;
+    // A closed tab's strip, where a message has nowhere to go; an older page sends no `pagePick` and keeps it.
+    const strip = resumeBarShown(c);
     const act = () => {
         if (stop) { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); e.cancel(c.key); return; }
-        if (empty || att.picking) return;
+        // A send of this text whose box was not emptied yet is still on its way (drafts.ts): a second press would send
+        // it twice. Kept in drafts.ts, so a remount of this composer mid-send does not forget it.
+        if (empty || att.picking || sendInFlightFromBox(c.key, text)) return;
         const t = text.trim();
         const sent = att.take();
-        setText("");
         setSending((n) => n + 1);
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        // The box empties (through `onDraftRestored`) once the held record is written, not before: see drafts.ts.
         void sendHeld(c.key, t, () => e.send(c.key, t, sent))
             // The text comes back through drafts.ts; the images come back here, in front of any attached since.
             .then((r) => { if (!r.ok) att.restore(sent); })
@@ -236,7 +254,7 @@ function Composer({ bottom }: { bottom: number }) {
                         </Pressable>
                     ) : null}
                 </View>
-            ) : c.canResume ? (
+            ) : strip ? (
                 <Pressable accessibilityRole="button" accessibilityLabel="Resume on a page: the tab this run worked in has closed" onPress={() => resumeSheet.current?.present()} style={({ pressed }) => [s.resume, { borderColor: p.border, backgroundColor: p.panel }, pressed && { opacity: 0.8 }]}>
                     <Text style={[s.resumeText, { color: p.fgDim }]} numberOfLines={2}>The tab this run worked in has closed.</Text>
                     <Text style={[s.resumeGo, { color: p.accent, backgroundColor: p.scheme === "dark" ? "#1e1b4b" : "#eef2ff" }]}>Resume on a page</Text>
@@ -244,7 +262,10 @@ function Composer({ bottom }: { bottom: number }) {
             ) : null}
             <ResumeSheet ref={(h) => { resumeSheet.current = h; }} chrome={c} />
             {/* The strip REPLACES the box, as on the web: a message has nowhere to go until the run has a page. */}
-            {c.canResume ? null : <>
+            {strip ? null : <>
+            {/* A runtime that runs it with no tab keeps the box: the chip says where the next turn runs and opens the
+                same sheet (TABLESS_RUN.md, "Resuming with no page"). */}
+            <ComposerSlot items={c.pagePick ? [{ key: "page", order: SLOT_ORDER.page, node: <PageChipNative pick={c.pagePick} onPick={() => resumeSheet.current?.present()} /> }] : []} />
             <AttachedStrip att={att} />
             <View style={[s.box, { backgroundColor: p.panel, borderColor: p.border }]}>
                 <AttachButton att={att} style={s.attach} />

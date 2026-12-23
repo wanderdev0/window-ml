@@ -1,0 +1,83 @@
+{
+  "_comment": "A python_exec step's `edits` as stepEdits() wrote it at 98e644c1 (before `head` existed), over two edited CSVs: short.csv (rows hold line 1) and long.csv (edited 20 lines down: rows do not). Read by tests/csv-renderer.test.mjs, the upgrade row.",
+  "edits": {
+    "files": [
+      {
+        "path": "agent/long.csv",
+        "change": "edited",
+        "before": 220,
+        "after": 220,
+        "rows": [
+          {
+            "kind": "gap",
+            "skipped": 18
+          },
+          {
+            "kind": "same",
+            "text": "r18,170,n17",
+            "a": 19,
+            "b": 19
+          },
+          {
+            "kind": "same",
+            "text": "r19,180,n18",
+            "a": 20,
+            "b": 20
+          },
+          {
+            "kind": "del",
+            "text": "r20,7,old",
+            "a": 21
+          },
+          {
+            "kind": "add",
+            "text": "r20,8,new",
+            "b": 21
+          },
+          {
+            "kind": "same",
+            "text": "",
+            "a": 22,
+            "b": 22
+          }
+        ]
+      },
+      {
+        "path": "agent/short.csv",
+        "change": "edited",
+        "before": 26,
+        "after": 26,
+        "rows": [
+          {
+            "kind": "same",
+            "text": "id,qty,note",
+            "a": 1,
+            "b": 1
+          },
+          {
+            "kind": "same",
+            "text": "r1,5,a",
+            "a": 2,
+            "b": 2
+          },
+          {
+            "kind": "del",
+            "text": "r2,6,b",
+            "a": 3
+          },
+          {
+            "kind": "add",
+            "text": "r2,9,b",
+            "b": 3
+          },
+          {
+            "kind": "same",
+            "text": "",
+            "a": 4,
+            "b": 4
+          }
+        ]
+      }
+    ]
+  }
+}

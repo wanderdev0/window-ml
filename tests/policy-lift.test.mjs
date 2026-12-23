@@ -1,6 +1,7 @@
 // policy-lift.test.mjs — the policy tree's lifter (src/readonly-exec/policy-lift.ts): which sources lift, measured over the
 // committed corpus, and that a lifted tree AGREES with its original source, run through the real policy realm, on every
-// cell its constants induce (docs/plan/repl/LANE_11_POLICY_TREE_DESIGN.md; ruled #921, #927).
+// cell its constants induce (docs/plan/repl/LANE_11_POLICY_TREE_DESIGN.md; ruled #921, #927). The evaluator is the src/ one
+// (policy-tree.ts, slice 1 of #2512); the oracle is still the source in the real realm.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -8,7 +9,8 @@ import fs from "node:fs";
 const { liftPolicy } = await import("../src/readonly-exec/policy-lift.ts");
 const { evalPolicy } = await import("../src/readonly-exec.ts");
 const { CONSUMER_FIELDS } = await import("../src/readonly-exec/policy-lift.ts");
-const { evalTree, treeVerdict, cells, asView } = await import("./fixtures/policy-tree-cells.mjs");
+const { evalTree, treeVerdict } = await import("../src/readonly-exec/policy-tree.ts");
+const { cells, asView } = await import("./fixtures/policy-tree-cells.mjs");
 const { NEEDS } = await import("./e2e/panel/policy-proposals.score.ts");
 
 const corpus = JSON.parse(fs.readFileSync(new URL("./fixtures/policy-corpus.json", import.meta.url), "utf8"));

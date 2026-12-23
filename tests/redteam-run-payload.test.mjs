@@ -55,7 +55,8 @@ const BAD_STARTS = [
     ["a runId of __proto__", goodStart({ runId: "__proto__" })], ["a 10,000-character runId", goodStart({ runId: "r".repeat(10_000) })],
     ["no task", without("task")], ["a task that is a number", goodStart({ task: 7 })], ["a task that is an object", goodStart({ task: { toString: "x" } })],
     ["a systemPrompt that is an array", goodStart({ systemPrompt: ["S"] })], ["a model that is a number", goodStart({ model: 5 })],
-    ["think a string", goodStart({ think: "yes" })], ["an unknown surface", goodStart({ surface: "anywhere" })],
+    ["think a string", goodStart({ think: "yes" })], ["sampling out of range", goodStart({ sampling: { temperature: -1 } })],
+    ["sampling an unknown key", goodStart({ sampling: { top_p: 0.5 } })], ["sampling a string", goodStart({ sampling: "greedy" })], ["an unknown surface", goodStart({ surface: "anywhere" })],
     ["resumeMessages a string", goodStart({ resumeMessages: "hi" })], ["a resumeMessage that is a number", goodStart({ resumeMessages: [5] })],
     ["a resumeMessage with an unknown role", goodStart({ resumeMessages: [{ role: "root", content: "x" }] })],
     ["images a string", goodStart({ images: "data:x" })], ["an image that is an object", goodStart({ images: [{}] })],
@@ -90,7 +91,7 @@ function runControlWorker() {
     });
     return { bg, held };
 }
-const EMPTY_RUN_STATE = { controllers: [], inboxes: [], bgRuns: [], activeRuns: [], rebuilds: [], replayTabs: [], deref: [], context: [], turns: [], starting: [], sessions: [], snapshots: [], handed: [] };
+const EMPTY_RUN_STATE = { controllers: [], inboxes: [], bgRuns: [], activeRuns: [], rebuilds: [], replayTabs: [], deref: [], context: [], turns: [], starting: [], sessions: [], pendingApprovals: 0, snapshots: [], handed: [] };
 
 /** Collect the process's unhandled rejections while `fn` runs: a handler that throws past its answer shows up here. */
 async function noUnhandled(fn) {

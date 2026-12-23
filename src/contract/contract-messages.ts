@@ -10,7 +10,7 @@
 import type { JsonSchema } from "../contract";
 import type { PromptOrigin, RequestHint } from "./contract-run";
 import type { LexicalMetric } from "./contract-config";
-import type { NeutralMessage, ExtendProfile } from "./contract-chat";
+import type { NeutralMessage, ExtendProfile, Sampling } from "./contract-chat";
 import type { RemoteToolTarget, RemoteTiming, ReusedGrant, VerifyRequest } from "./contract-agent";
 import type { AnswerMedia, RenderDescriptor, ToolFeedback } from "./contract-render";
 import type { FetchFormat } from "./contract-fetch";
@@ -42,6 +42,7 @@ export type PageRequestType =
     | "RESUME_RUN_REQUEST"   // design A: continue a background-hosted run (append a follow-up turn to its stored history)
     | "INJECT_MESSAGE_REQUEST"   // a.say() mid-run: steer a RUNNING background loop (its inbox drains at the next step)
     | "REQUEST_ACCESS_REQUEST"   // ml.requestAccess(): ask the person to use window.ml (an ask page), for the agent level or self-approval
+    | "OFFER_TOOLS_REQUEST"   // ml.offerTools(): answered by the content script, which holds the offer (special-cased, not HANDLE_MAP)
     | "CANCEL_RUN_REQUEST"   // a handle cancel()ing its OWN background run: relay CANCEL_RUN so the SW aborts the loop (special-cased, not HANDLE_MAP)
     | "ABORT_REQUEST";   // cancel an in-flight background task by requestId (handled specially, not via HANDLE_MAP)
 
@@ -95,6 +96,9 @@ export interface MlWireRequest {
     seq: number;
     call: string;
     args: unknown[];
+    /** Where in the cell's code the call was made (`AskSite`), when the cell's runtime could tell: DISPLAY ONLY, checked by
+     *  `askSiteOf` where it is read, and a bad one is ignored, never refused. Python cells only. */
+    site?: unknown;
 }
 
 /** Why a wire call failed. `Absent`: the client's realm has no such member (the dialect reports it as a refusal).
@@ -157,6 +161,8 @@ export interface StartRunPayload {
     tools: { name: string; description: string; parameters: JsonSchema; requiresApproval: boolean; capabilities: string[]; precheck?: boolean; summary?: string; remote?: RemoteToolTarget }[];
     model: string | null;
     think: boolean | null;
+    /** sampling settings for every step of the run ({@link Sampling}); absent sends none */
+    sampling?: Sampling | null;
     maxSteps: number;
     /** opt-in: STREAM the model's thinking/reply live (emits `agent-stream` deltas) so a long reasoning phase
      *  shows its text instead of a frozen token count. Default false — the loop uses a single non-streamed call. */
@@ -237,6 +243,10 @@ export interface StartRunPayload {
      *  until the run takes a tab: a later resume with no tab whose note reads the same gives none. The worker's to set;
      *  a page's payload has it removed. */
     noTabTold?: string;
+    /** The `at` of the last Python namespace loss the model was told of (TABLESS_RUN.md, "As built, part 6"): by a cell's
+     *  loss line or by a resume note. A stored drop record with another `at` is told once more. The worker's to set; a
+     *  page's payload has it removed. */
+    nsToldAt?: number;
     /** may this run navigate to OTHER SITES? false → the `navigate` tool refuses cross-origin; true → a new
      *  cross-origin nav gates for consent (see navNeedsConsent). */
     crossOrigin?: boolean;
@@ -258,6 +268,17 @@ export interface StartRunPayload {
      *  (`PAGE_STRIPPED_KEYS`). Absent: a page's run, a hand-over from one, or a run stored before this field existed.
      *  Read by `runStartedBy` (sw-runs.ts), never `builtBy`, which a hand-over rewrites. */
     startedBy?: "person";
+    /** true: the `functionSurface` setting was on when the worker assembled this run (sw-run-start.ts), the one place it is
+     *  written. `ml.dynamicTools` exists for the run only while this is true AND the setting is on at the call
+     *  (`runBuiltWithFunctionSurface`, sw-runs.ts), so turning the setting on never adds the member to a run already built.
+     *  Anything but true, absent included (a run stored before this field existed), reads as off. A page's START_RUN
+     *  cannot set it (`PAGE_STRIPPED_KEYS`). */
+    functionSurface?: boolean;
+    /** The tools the tab's page offered (`ml.offerTools`) when a person started this run, and that document's origin: read
+     *  once, at assembly, with the function surface on (page-tools-read.ts), the one place it is written; the five fields
+     *  of each, checked by `offerToolsError`. A page's START_RUN cannot set it (`PAGE_STRIPPED_KEYS`). Absent: none offered,
+     *  or a run stored before this field existed. */
+    pageTools?: { origin: string; tools: Record<string, unknown>[] };
 }
 
 /** The serializable state a fresh document needs to rebuild a background-hosted run's BUILTIN toolset after
@@ -302,6 +323,8 @@ export interface SetApprovalPayload {
     /** On approving a python_install card: the rows it showed (src/python/pkg-card.ts). The worker approves only when
      *  they equal the rows it froze, field by field; absent or different, the answer is a denial. */
     files?: import("./contract-render").PkgRow[] | null;
+    /** The person's "Deny the rest" for a detached task's ask (ASYNC_CALLS.md, "The contract"); read only on a denial. */
+    rest?: true;
 }
 
 /** CANCEL_RUN payload — abort a background-hosted run by id (the HUD's "Cancel agent run"). Harmless
@@ -458,8 +481,20 @@ export interface PageToolEnvelope {
     textValue?: string;
     /** The stored whole's length in characters (ToolResult.textChars). Same trust as `textValue`. */
     textChars?: number;
+    /** The stored whole was kept as JSON (ToolResult.textKind). Same trust as `textValue`. */
+    textKind?: "json";
+    /** The JSON text a view embed draws against (ToolResult.viewCopy). Same trust as `textValue`. */
+    viewCopy?: string;
+    /** The whole's length past the panel's copy (ToolResult.viewCopyChars). Same trust as `textValue`. */
+    viewCopyChars?: number;
     /** Where a scrub inside the tool cut (ToolResult.redactions). Same trust as `textValue`. */
     redactions?: import("../secret-registry").RedactionCut[];
+    /** What a mask inside the tool took before its pipe (ToolResult.scrubbed). Same trust as `textValue`. */
+    scrubbed?: import("./contract-agent").PipeScrub;
+    /** Mint and name this step's pointer (ToolResult.cite). Same trust as `textValue`. */
+    cite?: string;
+    /** The person's rows of a cell's edits (ToolResult.edits). Same trust as `textValue`. */
+    edits?: import("../session/step-edits").StepEdits;
 }
 
 /** A resumable chat session persisted to chrome.storage.local for { save: true }
@@ -476,6 +511,8 @@ export interface StoredSession {
     schema: JsonSchema | null;
     toolIds: string[] | null;
     maxTokens: number | null;
+    /** absent in a record written before sampling existed: none */
+    sampling?: Sampling | null;
     save: boolean;
     /** A worker-hosted chat's PDFs, held so their pages can be read again after the message. Absent in a record
      *  written before 2026-11-17 and in every other chat's: none held. */
@@ -517,6 +554,8 @@ export interface FetchLlmPayload {
     schema?: JsonSchema | null;
     toolIds?: string[] | null;
     maxTokens?: number | null;
+    /** sampling settings ({@link Sampling}); the worker refuses the call when a key is unknown or out of range */
+    sampling?: Sampling | null;
     tools?: unknown[];
     raw?: boolean;
     ocr?: boolean;

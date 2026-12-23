@@ -113,11 +113,11 @@ test("RED TEAM: the spawn's credential is {provider, manifest} and nothing else,
 // --- no token on any surface a program's output reaches ---
 
 test("RED TEAM: a token gh prints to stdout, to stderr and in a failure reaches the model as a placeholder, never itself", T, async () => {
-    // Mutation: drop the GITHUB_TOKEN replace from scrubSecrets and all three assertions red; drop it from the stderr
+    // Mutation: drop the token replace from scrubSecrets and all three assertions red; drop it from the stderr
     // path alone and the third reds on its own.
     const host = fakeNativeHost({ landlockAbi: null, credentials: ["github"], done: () => ({ out: `${TOKEN}\n`, err: `error: bad credentials (token ${PAT} rejected)\n`, code: 1 }) });
     const ask = answering(true);
-    const { results } = await runOn("userScripts", [runs(["gh", "auth", "status", "-t"])], { ...NO_FETCH, onNative: host.onNative, configExtra: ON, onStep: ask.onStep });
+    const { results, bg } = await runOn("userScripts", [runs(["gh", "auth", "status", "-t"])], { ...NO_FETCH, onNative: host.onNative, configExtra: ON, onStep: ask.onStep });
     assert.equal(ask.asked.length, 1, "the call the token rides is always asked");
     assert.doesNotMatch(JSON.stringify(ask.asked[0]), TOKEN_SHAPED, "the facts on the card carry no token");
     assert.doesNotMatch(JSON.stringify(results[0]), TOKEN_SHAPED, `a token reached the model: ${results[0]}`);
@@ -126,6 +126,14 @@ test("RED TEAM: a token gh prints to stdout, to stderr and in a failure reaches 
     assert.equal(r.ok, false, "the exit code is still the program's");
     assert.match(r.stderr.text, /\[a GitHub token\]/, "the stderr gh printed is scrubbed too");
     assert.doesNotMatch(r.stderr.text, /github_pat_/, "no part of the fine-grained token survives");
+    // The panel's copy: at least one render carries a string value, and none carries a token either.
+    const ros = bg.tabMessages.map((a) => a[1]).filter((m) => m?.type === "ML_DEBUG_TO_PAGE" && m.event?.tool === "exec" && m.event.renderOut).map((m) => m.event.renderOut);
+    const vals = ros.map((ro) => ro.value).filter((v) => typeof v === "string");
+    assert.ok(vals.length >= 1, "a render carries a string value for the panel");
+    for (const v of vals) {
+        assert.doesNotMatch(v, TOKEN_SHAPED, `a token reached the panel's render value: ${v}`);
+        assert.ok(!v.includes(TOKEN) && !v.includes(PAT), "the panel's render value carries no part of either token");
+    }
 });
 
 // --- a host that pins other bytes refuses: the worker's hash is the whole of what it can check ---

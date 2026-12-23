@@ -23,6 +23,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "@playwright/test";
+import { registerExtension } from "../../fake-log.mjs";
 
 const DIR_PREFIX = "wml-detect-";
 
@@ -182,6 +183,20 @@ export async function launchClean({ dist = path.resolve("dist"), args = [], exte
         if (r.exceptionDetails) throw new Error(`sw: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
         return r.result.value;
     };
+    if (extension) {
+        registerExtension({
+            label: "clean-browser",
+            runState: async () => closed ? null : sw(() => {
+                const g = /** @type {any} */ (globalThis);
+                const s = g.__mlRunStateForTest?.();
+                if (!s) return null;
+                const ids = new Set([...(s.controllers || []), ...(s.starting || [])]);
+                for (const [, list] of s.activeRuns || []) for (const id of list) ids.add(id);
+                const pendingApprovals = s.pendingApprovals ?? 0;
+                return { active: ids.size, pendingApprovals };
+            }),
+        });
+    }
     return {
         cdp, sw, extensionId,
         /** Open a tab on `url` without attaching to it; resolves with its target id. */

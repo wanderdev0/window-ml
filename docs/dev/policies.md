@@ -27,6 +27,7 @@ default: [`../spec/EFFECTS.md`](../spec/EFFECTS.md). The language a policy is wr
 | Its gate: precheck, card, the add in the resolve (`offersProposals`) | `src/sw/sw-run-host.ts` |
 | The `act` consumer (a click or a type): `actFacts`, the recorded acts a proposal's breadth is measured over (`noteAct`), `actElement` (the page's resolution of the element) | `src/sw/sw-policies.ts`, `src/tools/builtin-tools.ts` |
 | Its gate: `actPolicy` asks the page for the element, judges, and the self-approval list is the builtin `allow`; `autoApprove` is async for this | `src/sw/sw-run-host.ts`, `src/agent/agent-host.ts`, `src/agent/agent-loop.ts` |
+| The `page` consumer's card (a call to a tool a page offered; unwired until the routes slice): the builder from the run's stored origin, the rows both the sidebar and the phone draw, the phone's cut-down copy, and the source "Make a policy from this" writes | `src/sw/page-ask.ts`, `src/page-ask.ts`, `src/page-rule-source.ts`, `src/sidebar/transcript/page-ask-card.tsx` |
 | The acceptance test: four rules, two origins, the demo site's server-side log | `tests/e2e/policy-worked-example.spec.mjs`, `tests/e2e/fixtures/demo-site/server.mjs` |
 | Every policy source written anywhere, for measuring a grammar or a lifter over ("The policy corpus" below) | `tests/fixtures/policy-corpus.json` |
 | The lifter: a source that fits the tree's fragment, as a tree ("The lifter" below) | `src/readonly-exec/policy-lift.ts` |
@@ -207,6 +208,20 @@ label `fetch <url>` and source `(c) => c.kind === "fetch" && c.url === <literal>
 `JSON.stringify` so a URL cannot close the string. `addRunPolicy` does not add a second policy with the same consumer,
 effect and source.
 
+A fetch's URL is compared in ONE spelling, its canonical form (`fetch-canon.ts`): WHATWG's `href`, so a lower-case
+scheme and host, punycode, no default port, dot segments resolved. `fetchTarget` parses once and hands that string on;
+the `url` fact, every consent the tab or the run keeps, an exec's literals, `rememberFetchUrls` and the worker's cache
+are keyed by it, and it is the URL requested. The `host` fact also drops ONE trailing dot, so a host `deny` or `ask`
+matches `data.example.`; an `allow` does not cover a trailing-dot host (`judgeCall` leaves it to the person), and the
+URL keeps its dot, so approving one spelling does not approve the other. State keyed by a spelling before this
+(a consent, a remembered allow) no longer matches, so that call asks again; a `deny` or an `ask` written against a
+spelling, or against a host with its dot, still matches, because `fetchFacts` keeps the former facts beside the new ones
+and `judgeCall` reads them for those two effects only. A click or a type (`actFacts`) gets the same `host` fact and
+the same rule: a host `deny` or `ask` covers the page `site.example.`, an `allow` does not, and a `deny` or an `ask`
+written against the dotted host still matches it, including one whose source throws on the stripped host (a regex
+that expects the dot): such a `deny` or `ask` decides as it did before rather than turning into a broken ask, which is
+kept for a source neither the current nor the former facts decide.
+
 It used to write the TAB's consent ledger (`fetchConsent`, through `persistGrants`, now removed). A hostile page on that
 tab could then fetch a URL the person had remembered for a run. A second bug sat beside it: `runFetchConsented` returns
 `false` for a run it knows, never `undefined`, so `runFetchConsented(...) ?? fetchConsent.get(tabId)?.has(url)` never
@@ -268,7 +283,9 @@ reached the tab's ledger for a worker-hosted run. The remember button never help
 - **The effective view** (`sessionPolicies(hash)`, `removeFromSession`; rows in `sw-policy-view.ts`, pure) answers `POLICIES`
   `{ op: "session", hash }` and `{ op: "removeChecked", hash, id, confirm? }`. A row's `wins`, `overrides` and `removal` are computed
   from strictness (the same order `judgeCall` applies), never from the layer; `tests/policy-effective-view.test.mjs` enumerates
-  every pair of layers and effects against `judgeCall`, with the default asserted on its own. A new consumer adds NO case to the
+  every pair of layers and effects against `judgeCall`. The default row is outside that order: every stored row beats it, and its
+  effect is the built-in default's answer to a probe call (`DEFAULT_ROWS`, held against `judgeCall` for every consumer in
+  `tests/policy-default-row.test.mjs`). A new consumer gives `DEFAULT_ROWS` its row (the type demands it) and adds NO case to the
   read: it registers a removal class if the effect default (an allow narrows, a deny or an ask widens) is wrong for it
   (`registerRemovalClass`) and its order if its judge is not "strictest wins" (`registerPrecedence`). The spec: POLICIES.md, "The effective view".
 - **A card already showing is judged again** on every change (`onPoliciesChanged` → `rejudgePending`, `sw-consent.ts`).

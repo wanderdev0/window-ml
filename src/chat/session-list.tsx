@@ -10,24 +10,27 @@
 import { signal } from "@preact/signals";
 import { useRef, useEffect } from "preact/hooks";
 import type { SessionStatus, SessionKey, RuntimeInfo, SessionSummary } from "../session/session-host";
-import { IconChevron, IconHistory, IconPin, IconPlus, IconSearch, IconCompose, IconInbox } from "../sidebar/icons";
-import { AgentBadge } from "../sidebar/transcript/reply";
+import { IconChevron, IconHistory, IconPin, IconPlus, IconSearch, IconCompose, IconInbox, IconPencil } from "../sidebar/icons";
 import type { Status } from "../sidebar/store";
-import { Stamp, Dot, cursorTipOn } from "../sidebar/ui-kit";
+import { Stamp, Dot, cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
 import type { ChatStore } from "./chat-store";
 import { useFadeEdges } from "./fade-edges";
 import { mayCommand, speaksOurContract } from "./grants";
-import { openSession, mainView, openSearch } from "./nav";
+import { openSession, mainView, openSearch, TasksButton } from "./nav";
 import { startableOn, type StartKind, StartMenu } from "./new-session";
-import { PageChip } from "./page-chip";
 import { isPinned, RowMenu } from "./row-menu";
-import { toggleRuntime, foldedRuntimes, pinned, ListToggle, orderPins, readState } from "./view-mode";
+import { toggleRuntime, foldedRuntimes, pinned, ListToggle, orderPins, readState, sessionGroups, editGroups } from "./view-mode";
 import { endingSeen, isUnread } from "./read-marks";
 import { pinnedInOrder } from "./pin-order";
-import { useReorder } from "./pin-reorder";
+import { useReorder, type Cross } from "./pin-reorder";
+import { GroupBox } from "./group-box";
+import { useListFlip } from "./list-flip";
+import { GroupMenuButton, addToGroup, groupContextMenu, groupMenuKey, groupTitle } from "./session-groups-ui";
+import { attentionOf, drawnGroups, editGroup, homeOf, leaveGroup, reorderGroup, type DrawnGroup } from "./session-groups";
 import { approvalsPending, STATUS_LABEL } from "./status-words";
 import { taskMarkText, TASK_MARK_TIP } from "./task-mark-text";
 import { SessionHoverCard } from "./session-summary";
+import { draftsWord, useDraftKeys } from "./draft-marks";
 
 /** The index's status as the panel's status dot draws it. A run stopped at its cap is `err` underneath (the reducer marks
  *  an answer `err` on `hitCap`), and is DRAWN amber, in the list and the transcript alike: it did not fail. */
@@ -65,7 +68,11 @@ function RuntimeHead({ store, rt, folded, onStart }: { store: ChatStore; rt: Run
 
 /** One session in the list, from its index row (the transcript is fetched only when it is opened). The row and its
  *  `⋮` are siblings in a wrapper rather than one inside the other, because a button cannot hold a button. */
-function IndexRow({ store, s, rt, active, unread, read, showRuntime, showPin, reveal }: { store: ChatStore; s: SessionSummary; rt: RuntimeInfo; active: boolean; unread: boolean; read: boolean; showRuntime?: boolean;
+function IndexRow({ store, s, rt, active, unread, read, showRuntime, showPin, reveal, runtimes, draft }: { store: ChatStore; s: SessionSummary; rt: RuntimeInfo; active: boolean; unread: boolean; read: boolean; showRuntime?: boolean;
+    /** this session's composer holds something not sent yet (drafts.ts): a pencil before the time */
+    draft?: boolean;
+    /** how many distinct runtimes the list shows, for the hover card: it names the machine from two */
+    runtimes: number;
     /** mark it pinned, for a row OUTSIDE the Pinned group — where being in that group is the mark */
     showPin?: boolean;
     /** this row was just REVEALED by "older on this runtime": its place in that page, which staggers the animation.
@@ -82,7 +89,7 @@ function IndexRow({ store, s, rt, active, unread, read, showRuntime, showPin, re
             <button class={`row chat-row${active ? " active" : ""}`} data-session={key} onClick={() => openSession(key)}>
                 <Dot status={DOT[s.status] ?? "pending"} warn={s.status === "capped" ? "Stopped at its step cap. Open it to give it more steps." : undefined} />
                 <span class="chat-row-body">
-                    <b class="row-title"><SessionHoverCard s={s} rt={rt} title={title} /></b>
+                    <b class="row-title"><SessionHoverCard s={s} rt={rt} title={title} runtimes={runtimes} /></b>
                     {/* WHERE IT STANDS COMES FIRST, then what kind of session it is, then where it lives — the phone's
                         order (mobile ListScreen), and the phone's for the phone's reason: a status that trails a page
                         host of any length is one the eye has to hunt for again on every row. It was last here, after
@@ -93,20 +100,21 @@ function IndexRow({ store, s, rt, active, unread, read, showRuntime, showPin, re
                             there is a count, the count IS the status and the word goes. */}
                         {s.pendingApprovals > 0 ? <span class="chat-appr-badge">{approvalsPending(s.pendingApprovals)}</span> : null}
                         {STATUS_LABEL[s.status] && !s.pendingApprovals ? <span class={`chat-status st-${s.status}`}>{STATUS_LABEL[s.status]}</span> : null}
-                        {taskMark ? <span class="chat-task-mark" {...cursorTipOn(TASK_MARK_TIP)}>{taskMark}</span> : null}
+                        {taskMark ? <span class="chat-task-mark" {...cursorTipPlain(TASK_MARK_TIP)}>{taskMark}</span> : null}
                         {/* A PIN TAKEN WHERE IT CANNOT MOVE THE ROW. Pinning from "Needs you" is real — it is stored,
                             and the row drops into Pinned once the gate is answered — but nothing moved at the time,
                             so the press read as a press that did nothing. */}
                         {showPin && isPinned(s) ? <span class="chat-row-pin" aria-label="Pinned"><IconPin /></span> : null}
-                        {s.kind === "agent" ? <AgentBadge /> : null}
-                        {/* OUT OF ITS GROUP, the machine is what the row is missing; the page host is what it can
-                            spare, since opening it says both. Showing both in a 300px column truncated each of them
-                            to about a word. The phone's rule, for the phone's reason. */}
-                        {showRuntime
-                            ? <span class="chat-row-rt">{rt.name}</span>
-                            : s.page ? <PageChip page={s.page} /> : null}
+                        {/* OUT OF ITS GROUP, the machine is what the row is missing, so it is said. The page host and the
+                            robot that marked an agent run are NOT on the row (Shane, 2026-12-16: down every row they were
+                            noise): the hover card names the kind and the tab the session is on now, and the session's
+                            header names its page. The phone's rule too (mobile ListScreen). */}
+                        {showRuntime ? <span class="chat-row-rt">{rt.name}</span> : null}
                     </span>
                 </span>
+                {/* SOMETHING TYPED HERE AND NOT SENT (DRAFTS.md G1): before the time, where the eye reads the row's end.
+                    The phone's row has the same mark in the same place (mobile ListScreen). */}
+                {draft ? <span class="chat-row-draft" role="img" aria-label="Unsent draft" {...cursorTipOn("Unsent draft")}><IconPencil /></span> : null}
                 <Stamp ts={s.lastTs - offset} snap="right" />
             </button>
             <RowMenu store={store} s={s} rt={rt} title={title} />
@@ -180,10 +188,48 @@ function PinnedGroup({ children }: { children: preact.ComponentChildren }) {
     const ref = useRef<HTMLElement>(null);
     useReorder(ref, orderPins);
     return (
-        <section ref={ref} class="chat-group chat-pinned" aria-label="Pinned" aria-description="Drag a row, or press Alt+Up or Alt+Down on it, to change the order">
+        <section ref={ref} class="chat-group chat-pinned" data-nodrop aria-label="Pinned" aria-description="Drag a row, or press Alt+Up or Alt+Down on it, to change the order">
             <div class="chat-group-label"><IconPin />Pinned</div>
             {children}
         </section>
+    );
+}
+
+/** A runtime's section, whose rows can be carried onto a group (their own order is the runtime's, newest first). */
+function RuntimeSection({ rtId, shut, cross, children }: { rtId: string; shut: boolean; cross: Cross; children: preact.ComponentChildren }) {
+    const ref = useRef<HTMLElement>(null);
+    useReorder(ref, null, cross);
+    return <section ref={ref} class={`chat-group${shut ? " folded" : ""}`} data-rt={rtId}>{children}</section>;
+}
+
+/**
+ * One SESSION GROUP: the tab picker's group box, with this group's rows in its own order. Folding is the group's own
+ * stored state. A FOLDED group says on its header what is running or unread inside, since the rows that would say it
+ * are shut. Its rows are put in order, and carried out or in, as Pinned's are (`useReorder`).
+ */
+function GroupSection({ d, row, unread, draft, cross }: { d: DrawnGroup<SessionSummary>; row: (s: SessionSummary) => preact.VNode; unread: (s: SessionSummary) => boolean; draft: (s: SessionSummary) => boolean; cross: Cross }) {
+    const g = d.group;
+    const ref = useRef<HTMLElement>(null);
+    useReorder(ref, (keys) => editGroups((all) => reorderGroup(all, g.id, keys)), { ...cross, group: g.id });
+    const at = attentionOf(d.rows, {
+        live: (s) => s.status === "running" || s.status === "waiting",
+        unread,
+    });
+    const title = groupTitle(g);
+    // Drafts are SAID on a folded header (its name) but not DRAWN there: a pencil beside the count, the chevron and the
+    // `⋮` was one glyph too many (Shane, 2026-12-19), and a draft is a reminder, not news; the row shows it once opened.
+    const drafts = d.rows.filter(draft).length;
+    const words = [at.live ? `${at.live} running` : "", at.unread ? `${at.unread} unread` : "", draftsWord(drafts)].filter(Boolean).join(", ");
+    return (
+        <GroupBox color={g.color} title={title} count={d.rows.length} folded={g.folded}
+            titleProps={cursorTipPlain(title, { delayMs: 550, onlyIf: (el) => el.scrollWidth > el.clientWidth + 1 })}
+            label={`${title}, ${d.rows.length} session${d.rows.length === 1 ? "" : "s"}${g.folded && words ? `, ${words}` : ""}`}
+            onToggle={() => editGroups((all) => editGroup(all, g.id, { folded: !g.folded }))}
+            badge={g.folded && (at.live || at.unread) ? <span class={`sg-attn ${at.live ? "live" : "unread"}`} data-attn={words} aria-hidden="true"><i /></span> : null}
+            actions={<GroupMenuButton group={g} />} headProps={{ onContextMenu: groupContextMenu(g.id), onKeyDown: groupMenuKey(g.id) }}
+            boxProps={{ ref, "data-group": g.id, "aria-label": `Group ${title}`, "aria-description": "Drag a row, or press Alt+Up or Alt+Down on it, to change the order. Alt+Down on the last row takes it out of the group." }}>
+            {d.rows.map((s) => row(s))}
+        </GroupBox>
     );
 }
 
@@ -201,6 +247,8 @@ export function SessionList({ store, activeKey, narrow, onStart, gear, gearWide 
     const marks = readState.value;
     const folded = foldedRuntimes.value;
     const pins = pinned.value;
+    const groups = sessionGroups.value;
+    const drafts = useDraftKeys();
     const rtOf = new Map(runtimes.map((rt) => [rt.id, rt]));
     const listScroll = useRef<HTMLDivElement>(null);
     useFadeEdges(listScroll);
@@ -216,11 +264,20 @@ export function SessionList({ store, activeKey, narrow, onStart, gear, gearWide 
     const needsYou = sessions.filter((s) => s.pendingApprovals > 0 && rtOf.has(s.id.runtime)).sort((a, b) => b.lastTs - a.lastTs);
     const upTop = new Set(needsYou.map(keyOf));
     const pinnedRows = pinnedInOrder(sessions.filter((s) => isPinned(s) && !upTop.has(keyOf(s)) && rtOf.has(s.id.runtime)), keyOf, pins);
+    // WHERE EACH SESSION IS DRAWN is one rule (`homeOf`): needs you, then pinned, then its group, then its runtime.
+    const grouped = new Set(groups.flatMap((g) => g.keys));
+    const home = (s: SessionSummary) => homeOf({ needs: upTop.has(keyOf(s)), pinned: isPinned(s), grouped: grouped.has(keyOf(s)), recent: isRecent(s) });
+    // Where each session is drawn, by section: a change of it (not a re-sort) is what makes the rows glide (`useListFlip`).
+    const where = new Map(sessions.map((s) => [keyOf(s), home(s) === "group" ? `group:${groups.find((g) => g.keys.includes(keyOf(s)))?.id}` : home(s)]));
+    useListFlip(listScroll, where);
+    const drawn = drawnGroups(groups, sessions.filter((s) => home(s) === "group" && rtOf.has(s.id.runtime)), keyOf);
+    const unreadOf = (s: SessionSummary) => isUnread(marks, keyOf(s), s.status, s.lastTs, localTs(s, rtOf.get(s.id.runtime)), activeKey === keyOf(s));
+    const cross: Cross = { onDrop: (key, to) => (to.group == null ? editGroups((g) => leaveGroup(g, key)) : addToGroup(store, key, to.group, to.shown, to.index)) };
     /** A runtime's sessions from before the recent window, newest first — the list's own, not a round trip. */
-    const olderOn = (id: string) => sessions.filter((s) => s.id.runtime === id && !isPinned(s) && !isRecent(s));
+    const olderOn = (id: string) => sessions.filter((s) => s.id.runtime === id && home(s) === "older");
     const row = (s: SessionSummary, showRuntime = false, showPin = false, reveal?: number) => {
         const key = keyOf(s);
-        return <IndexRow key={key} store={store} s={s} rt={rtOf.get(s.id.runtime)!} active={activeKey === key} unread={isUnread(marks, key, s.status, s.lastTs, localTs(s, rtOf.get(s.id.runtime)), activeKey === key)} read={endingSeen(marks, key, s.status, s.lastTs)} showRuntime={showRuntime} showPin={showPin} reveal={reveal} />;
+        return <IndexRow key={key} store={store} s={s} rt={rtOf.get(s.id.runtime)!} active={activeKey === key} unread={isUnread(marks, key, s.status, s.lastTs, localTs(s, rtOf.get(s.id.runtime)), activeKey === key)} read={endingSeen(marks, key, s.status, s.lastTs)} showRuntime={showRuntime} showPin={showPin} reveal={reveal} runtimes={runtimes.length} draft={drafts.has(key)} />;
     };
     const revealed = shownOlder.value;
     return (
@@ -231,12 +288,13 @@ export function SessionList({ store, activeKey, narrow, onStart, gear, gearWide 
                 <button class={`tt hbtn${mainView.value === "search" ? " on" : ""}`} aria-label="Search sessions" onClick={() => openSearch()}>
                     <IconSearch /><span class="tt-pop" role="tooltip">Search sessions</span>
                 </button>
+                <TasksButton store={store} />
                 <StartMenu store={store} onPick={onStart} icon={<IconCompose />} />{narrow ? gear : null}
             </div>
             <div class="view chat-list-scroll fade-edges" ref={listScroll}>
                 {runtimes.length === 0 && status.state === "online" ? <div class="empty">No runtimes yet. Pair one to see its sessions here.</div> : null}
                 {needsYou.length ? (
-                    <section class="chat-group chat-needs-you" aria-label="Needs you">
+                    <section class="chat-group chat-needs-you" data-nodrop aria-label="Needs you">
                         <div class="chat-group-label chat-needs-label"><IconInbox />Needs you</div>
                         {/* ALWAYS named, even with one runtime: out of its group a row has lost the heading that said
                             where it runs, and that is the first thing you need to answer a gate. */}
@@ -246,13 +304,16 @@ export function SessionList({ store, activeKey, narrow, onStart, gear, gearWide 
                 {pinnedRows.length ? (
                     <PinnedGroup>{pinnedRows.map((s) => row(s, runtimes.length > 1))}</PinnedGroup>
                 ) : null}
+                {/* Between Pinned and the machines, in the order they were made. A group with no row to draw (every member
+                    pinned, up in "Needs you", on a runtime that is gone) is not drawn at all. */}
+                {drawn.map((d) => <GroupSection key={d.group.id} d={d} row={(s) => row(s, runtimes.length > 1)} unread={unreadOf} draft={(s) => drafts.has(keyOf(s))} cross={cross} />)}
                 {runtimes.map((rt) => {
-                    const mine = sessions.filter((s) => s.id.runtime === rt.id && !isPinned(s) && !upTop.has(keyOf(s)) && isRecent(s));
+                    const mine = sessions.filter((s) => s.id.runtime === rt.id && home(s) === "runtime");
                     const older = olderOn(rt.id);
                     const show = Math.min(revealed.get(rt.id) ?? 0, older.length);
                     const shut = folded.has(rt.id);
                     return (
-                        <section class={`chat-group${shut ? " folded" : ""}`} key={rt.id}>
+                        <RuntimeSection rtId={rt.id} shut={shut} cross={cross} key={rt.id}>
                             <RuntimeHead store={store} rt={rt} folded={shut} onStart={onStart} />
                             {/* Mounted while folded, so folding slides both ways; `inert` keeps a folded group's rows out of reach. */}
                             <div class="chat-group-body" inert={shut}>
@@ -284,7 +345,7 @@ export function SessionList({ store, activeKey, narrow, onStart, gear, gearWide 
                                     {older.length ? <OlderFoot rt={rt} left={older.length - show} /> : null}
                                 </div>
                             </div>
-                        </section>
+                        </RuntimeSection>
                     );
                 })}
             </div>

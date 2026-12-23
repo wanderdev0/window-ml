@@ -130,8 +130,8 @@ reported at all — the ruleset waits on it forever. Both look like "nothing ran
 status name tells them apart.
 
 **Do not run it in the foreground and wait.** Use `run_in_background: true` and carry on; the result
-arrives as a task notification. The e2e suite runs as three shards (`e2e (1/3)` … `e2e (3/3)`, each with 3 workers) plus an `e2e` job that is
-green only when all three are; a full run is about 6 minutes, the slowest shard still being the long pole.
+arrives as a task notification. The e2e suite runs as four time-balanced shards of spec files (`e2e (1/4)` … `e2e (4/4)`, each with 3 workers; `scripts/e2e-shards.mjs list k/4`) plus an `e2e` job that is
+green only when all four are; a full run is about 10 minutes, the slowest shard still being the long pole.
 
 **And having backgrounded it, do not then poll its output file.** `until [ -s "$OUT" ]; do sleep 20;
 done` is a foreground wait wearing a disguise, and it is the commoner mistake by far — it happens
@@ -198,16 +198,18 @@ the job's own work, and the arithmetic is written beside the caps in tests.yml. 
 
 | Job | Catches |
 | --- | --- |
-| `test (node 26)` | `npm run typecheck` + the whole fast suite, including real-CPython tests when the pyodide wheels cache hits |
+| `unit (N/3)` | one time-balanced third of the fast suite (`npm test -- --shard=N/3`, `scripts/test-shards.mjs`), including real-CPython tests when the pyodide wheels cache hits. Read the failing SHARD's log |
+| `unit (isolated bundle)` | `npm run typecheck` once + the tools' suites against injected-isolated.js |
+| `test (node 26)` | the gate over the unit work: green only when every unit shard and `unit (isolated bundle)` reported success (a failed, cancelled or skipped one fails it on a code change). Its own log says which result it saw |
 | `build` | that `dist/` still builds, and uploads a loadable extension |
-| `e2e (N/3)` | the built extension in a real Chromium — navigation, the SW lifecycle, layout, anything jsdom cannot represent. One third of the suite each (`--shard=N/3`); read the failing SHARD's log, not the `e2e` job's |
-| `e2e` | the three shards' verdict in one check: red if any shard was not green. Its own log only says which result it saw |
-| `e2e-real-model` | non-blocking, on demand / nightly only — a free hosted model, never a gate |
+| `e2e (N/4)` | the built extension in a real Chromium — navigation, the SW lifecycle, layout, anything jsdom cannot represent. One time-balanced shard of spec files each (`node scripts/e2e-shards.mjs list N/4`, weights in `tests/e2e-shard-weights.json`); read the failing SHARD's log, not the `e2e` job's |
+| `e2e` | the four shards' verdict in one check: red if any shard was not green. Its own log only says which result it saw |
+| `e2e-real-model` | non-blocking, on demand only (paused from nightly 2026-12-21) — a free hosted model, never a gate |
 
 ## When an e2e shard fails: read what the page showed
 
-A failing shard uploads `test-results/` as `e2e-results-<shard>`: each failed test's `error-context.md` (the page's
-accessibility snapshot at the moment it failed), its trace and screenshots.
+A failing shard — and a shard that only had a flaky pass — uploads `test-results/` as `e2e-results-<shard>`: each failed or retried test's `fake-calls.json` (the fake-LLM request log: every chat request's body, arrival time and script step), its `error-context.md` (the page's
+accessibility snapshot at the moment it failed), its trace and screenshots. It also uploads `e2e-times-<shard>` (the spec times the weight refresh reads, written on a failed run too).
 
 ```bash
 gh run download <run-id> -n e2e-results-1 -D $SCRATCH/e2e-1 && find $SCRATCH/e2e-1 -name error-context.md
@@ -217,6 +219,8 @@ Read that before theorising: a failure that passes locally is usually a page in 
 the snapshot shows which.
 
 ## Known-bad, so you don't chase them
+
+To check a failing test against main's recent history in one command: `node scripts/ci-flaky.mjs '<title regex>'` or `--pr <n>` (the `ci-flaky` skill).
 
 Check these BEFORE assuming a failure is yours — and **re-verify the claim rather than trusting the
 list**. Every entry here has an expiry nobody sets: the branch that caused it gets fixed, and a stale

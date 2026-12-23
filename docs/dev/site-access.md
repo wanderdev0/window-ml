@@ -503,6 +503,20 @@ page's own `PAGE_CANCEL_RUN`, and the start answers `{ cancelled: true }` instea
 holds the cases; the ownership rule for `PAGE_CANCEL_RUN` is the same as for a live run, read from the start
 registration's `tabId`.
 
+The tab is not enough on its own: a tab that navigated to another site is the same tab. A page's cancel also needs the
+sender's origin to be the run's approval record's (`approvalFor`, written by `gatePageTurn` before any page-started run
+is hosted). A start still waiting on its card has no record yet, and is its own tab's to stop until one exists.
+
+A page's session hashes are filed under its origin's namespace, and a page's `START_RUN` under an id another origin or
+the person holds is refused: docs/dev/state.md, "A page's sessions: its origin's namespace".
+
+Every refusal of a run id whose holder is not the caller's own origin is the one literal: `WORKER_RUN_REFUSED` for
+`START_RUN` and `RESUME_RUN`, `{ data: false }` for a steer or a wait for the person. An unknown id answers the same
+way. A run of the caller's own origin may answer with the older per-case text. The origin is the sender's, never a
+payload's; the boundary is the origin.
+The cost: a page whose own unsaved run was evicted (no row left) reads the refusal, not "no resumable run … start a
+new run", since without a row the worker cannot tell its id from an unknown one.
+
 ## The run's events, and the extension's own iframe
 
 A run's events go from the worker to the tab's SHELL over `chrome.runtime` (`ML_DEBUG_TO_PAGE`); `content.ts` no
@@ -516,7 +530,7 @@ A page still sends its own session events (a run or chat it hosts). What it may 
 is `pageMayWrite(kind, claim)` (`src/event-admission.ts`): nothing for a run the worker built (`owns`), only `agent`,
 `agent-say` and `agent-result` for a run the page built that the worker hosts (`hosts`), anything for a session the
 worker has no part in. The shell answers `claim` from the worker's events it has seen on the tab; the worker, before
-the index or a DevTools panel (`workerClaimOf` in background.ts), from `isWorkerRun`, `bgRuns` and the index. A
+the index or a DevTools panel (`workerClaimOf` in sw-sessions.ts), from `isWorkerRun`, `bgRuns` and the index. A
 background session whose run the worker no longer holds counts as `owns`. The shell claims a run before its id reaches the
 page: `ADOPT_RUN_NOW` and `RUN_TOOL_IN_PAGE`, which content.ts relays to the page with the id, reach the shell in the
 same dispatch first (`claimForWorker`). And if the page still wrote to a session before the worker's start arrived,
@@ -584,15 +598,23 @@ sent no answer content at `finish`, and answers none.
 rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs`, `tests/exec-world.test.mjs`):
 
 - A plain script on an approved page: the page's main world, full parity.
-- A script naming `ml.current`, `ml.sh`, `ml.fs` or a pointer (read lexically by `execNames`; a miss fails closed, since an
-  unnamed read is not sent and the main world has none of `ml.current`, `ml.sh` and `ml.fs`), or any script on a page that is
+- A script naming `ml.current`, `ml.sh`, `ml.fs`, `ml.view` or a pointer (read lexically by `execNames`; a miss fails
+  closed, since an unnamed read is not sent and the main world has none of `ml.current`, `ml.sh`, `ml.fs` and `ml.view`,
+  which the isolated world also binds only when it was read off the script), or any script on a page that is
   not approved: an
   isolated world (`runIsolatedExec`, `src/sw/sw-isolated-exec.ts`). That is `chrome.userScripts.execute` in the run's
   world `wml-<runId>` when the person has allowed user scripts, else a CDP isolated world when the CDP setting is on.
-- Neither available: refused on an unapproved page and for `ml.current`, `ml.sh` and `ml.fs`; a pointer script on an approved
+- Neither available: refused on an unapproved page and for `ml.current`, `ml.sh`, `ml.fs` and `ml.view`; a pointer script on an approved
   page runs in the main world with a note (owner's decision), unless it also names `ml.sh`, which outranks the pointer
   (reason `sh`), so a script reaching the process host never runs where the page's scripts could read its output or
   make its calls (docs/spec/SHELL.md, "The routing rule this adds").
+- `ml.view` (`ml.view.compile`, `docs/spec/PROVENANCE_TEMPLATES.md`, "Where it is reachable") has its own reason, `view`,
+  and no page-callable surface (deferred, Shane, 2026-12-03): no `HANDLE_MAP` entry, no page-started type, no main-world
+  member. Its one call rides the isolated exec's channel (`iso-channel.ts`, op `view`, on the pointer reads' budget) and
+  sends only the template and a handle string: the world reads a result object's own `token` data field and nothing
+  else. The worker resolves the handle by exact id only (`heldValues`, `sw-view-compile.ts`; never a label or a tool
+  alias), fakes the value as a pointer read is faked (ruling 133) before level 2 lists any key, cuts each listed key at
+  `VIEW_MAX_KEY_CHARS`, and passes a thrown error through `forPage`.
 - The call's `world` (owner's decisions, 2026-10-14): `"isolated"` runs isolated or is refused, never downgraded to the
   main world; `"page"` runs in the main world, and is REFUSED wherever the rules above isolate (a pointer, `ml.current`,
   an unapproved page), with a sentence saying why and to omit `world`. A malformed value is refused.
@@ -609,9 +631,9 @@ rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs
   the tab (`withoutWorld`), exec's In is drawn in the worker, and its precheck runs there too (it used to be sent to the
   page, script and all; a `js` that is no string is refused there). A read-only survey whose exec would run isolated
   (asked, or by the default) skips the page's leg: it is answered in the worker or goes to the gate. So does one whose
-  SCRIPT names `ml.sh`, `ml.fs`, `ml.current` or a pointer, on any setting (`surveyMayEnterPage`): the page leg is decided on
+  SCRIPT names `ml.sh`, `ml.fs`, `ml.view`, `ml.current` or a pointer, on any setting (`surveyMayEnterPage`): the page leg is decided on
   the script alone, and only a `plain` reason keeps it. Each reason in `EXEC_REASONS` is either read off the script
-  (`sh`, `fs`, `current`, `pointer`: no page leg) or derived from the page or the call (`unapproved-page`, `requested`,
+  (`sh`, `fs`, `view`, `current`, `pointer`: no page leg) or derived from the page or the call (`unapproved-page`, `requested`,
   `default`: never the script's, so the person's own run on an unapproved page keeps its survey); a new reason fails
   the classification row in `tests/exec-world.test.mjs` until it is placed. A page-built run
   refuses `"isolated"` in the worker's precheck, at the call, and on the page (`pageWorldRefusal`), and its survey is
@@ -868,6 +890,8 @@ extension's shadow HOSTS (their roots are closed since attack 17), and knows eve
   the worker facade on purpose.
 - **A message type.** In `PAGE_STARTED_TYPES`, or sent by the content script outside `HANDLE_MAP`, where its handler
   must bind it to the sender itself (the run's tab, frame 0, the document) and the UNGATED ratchet lists it.
+- **Privacy mode.** A new path by which a run reaches a tab's content, identity or the person's session passes a privacy
+  gate (`docs/spec/PRIVACY_MODE.md`, "The choke points"), with a row that a covered tab is refused.
 - **A blocked case.** If a safety classifier stops a test, stop on that case and hand it to the owner, whose other
   model writes the test; this side writes the defence.
 

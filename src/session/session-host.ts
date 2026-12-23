@@ -133,6 +133,13 @@ export interface RuntimeCapabilities {
      *  composer and resumes it on the first send. Its own flag because `detached` shipped meaning `agent.start` only,
      *  and a runtime from then refuses this. Absent means no, and a client offers the resume bar instead. */
     detachedResume?: boolean;
+    /** `session.resume` with a `detached` target and `fromTab: true`: a run on an open tab is detached from it, the tab left
+     *  open (docs/spec/TABLESS_RUN.md, "As built, part 5"). Absent means no, and a client offers no "No tab" row for a
+     *  run on a tab. */
+    detachTab?: boolean;
+    /** Minutes a run with no tab is held before its Python names and saved values are let go (the extension's
+     *  `closedRunGraceMin`); `0` means at once. Absent means not reported, and a client words its "No tab" tip without a figure. */
+    releaseGraceMin?: number;
     /** RESERVED: `agent.start` with a headless target. False on every runtime today. */
     headless?: boolean;
     /** RESERVED: accepts `agent.start` with `lineage` (a subagent started by another agent). False today. */
@@ -146,6 +153,12 @@ export interface RuntimeCapabilities {
     /** `files.list`: a session's `/files/` listed one directory a page, for the file browser. Absent means the client
      *  shows no browser. */
     listFiles?: boolean;
+    /** `files.thumbnail`: a small picture of one raster image under a session's `/files/`, drawn by this runtime
+     *  (FILE_THUMBNAILS.md). Absent means the client asks nothing and draws the kind icon. */
+    fileThumbnails?: boolean;
+    /** `files.preview`: the start of one file under a session's `/files/`, read through the runtime's reader and shown in the
+     *  file overlay. Absent means the client opens no preview. */
+    filePreview?: boolean;
     /** the boxes this runtime uses */
     boxes?: BoxRef[];
     /** the long-term session archive, present while it is switched on (`sessionArchive`). Reachable through
@@ -320,6 +333,20 @@ export interface SessionSummary {
      * session STARTED (a subagent).
      */
     forkedFrom?: SessionId;
+    /**
+     * The origin of the page that started the session, read by the worker from the browser's `sender`, never from the
+     * page: set on a page's own session (stored under its origin's key, `pageSessionKey`) and on a worker-hosted run a
+     * page built. The worker names the session to a tab only when this is the tab's origin. Absent: a session no page
+     * started, or a row written before the field existed, which no page is ever handed. Leaves with the row, whose
+     * `page.url` names it already.
+     */
+    origin?: string;
+    /**
+     * The hash the page itself named, for a page's own session, whose `id.hash` is the key it is stored under
+     * (`pageSessionKey`): what the worker hands back to a tab on {@link origin}. Never leaves the worker in a row
+     * (`rowForEgress` drops it).
+     */
+    rawHash?: string;
     /** survives a restart of the runtime; false for an ephemeral console or page-script session */
     saved: boolean;
     /**
@@ -339,6 +366,14 @@ export interface SessionSummary {
      * again when a runtime starts.
      */
     background?: TaskBackground;
+    /**
+     * The session's last turn ended because the page in its run's tab crashed, and nothing has replaced that page since:
+     * `{ tabId }`, the tab a Reload reloads, on this browser's own surfaces; `true` on a row that leaves the browser
+     * (the hub's), which names no tab. Cleared by the next turn, a move, a load commit on the tab and the tab closing.
+     * Never saved: worker memory and the row, so a worker restart drops it. Absent: no crash, or a runtime that does not
+     * report it.
+     */
+    crashed?: { tabId: number } | true;
 }
 
 /** A change to the index. A subscription opens with one `snapshot` per runtime it covers, then streams changes.
@@ -422,8 +457,10 @@ export type AgentTarget =
     | { kind: "tab"; tabId: number }
     | { kind: "blank"; url?: string }
     /** No tab at all (docs/spec/TABLESS_RUN.md): the run's page tools are answered with how it gets a page, and the tools
-     *  that need none run. Requires `capabilities.detached`; on `agent.start` only, so far. */
-    | { kind: "detached" }
+     *  that need none run. Requires `capabilities.detached` on `agent.start`, `capabilities.detachedResume` on
+     *  `session.resume`. `fromTab: true` on `session.resume` detaches a run from the open tab it is on (requires
+     *  `capabilities.detachTab`); without it a run on an open tab answers `conflict`. */
+    | { kind: "detached"; fromTab?: boolean }
     /** RESERVED: requires `capabilities.headless` */
     | { kind: "headless" };
 
@@ -682,6 +719,14 @@ export type Command =
      *  `cursor` is the opaque `next` of the page before; `limit` at most 500; `mount` defaults to `files`. From the
      *  person's own clients only. */
     | { type: "files.list"; session: SessionId; path: string; cursor?: string; limit?: number; mount?: string }
+    /** A small picture of one image file under a session's `/files/`, drawn by the runtime, never the file's bytes
+     *  (FILE_THUMBNAILS.md): `path` is a shown path of a FILE with no leading slash; `mount` defaults to `files`. No size
+     *  parameter: the runtime draws at most THUMB_SIDE px on a side. From the person's own clients only. */
+    | { type: "files.thumbnail"; session: SessionId; path: string; mount?: string }
+    /** The start of one file under a session's `/files/`, or of a root's file by its `mount` token, read through the
+     *  runtime's reader and drawn and dropped (FILE_ATTACHMENTS.md, "The preview"): `max` is a request the runtime clamps
+     *  to its own bound. This browser's own pages only; a hub client is refused. */
+    | { type: "files.preview"; session: SessionId; path: string; max?: number; mount?: string }
     /** A small model call on the client's behalf, for work the UI does about a session: its title, a block
      *  summary, `explain` notes. The runtime always uses its UTILITY model profile and caps `maxTokens`; the client
      *  cannot choose a model, so this cannot become a way to run arbitrary generations on someone's main model. */
@@ -728,6 +773,44 @@ export interface FilesListing {
     /** the root (`path: ""`) only: how many files the session holds. A client never presents `attached` alone as the
      *  total; `agent` is absent where this runtime does not count the files a run made. */
     count?: { attached: number; agent?: number };
+    /** The root (`path: ""`) of `files`, to a person's command only, while a local host is connected and has a root: one
+     *  entry per `ml.sh` root, listed by its `token` as `mount` (FILE_ATTACHMENTS.md, "The browser over a folder on
+     *  disk"). Absent otherwise. */
+    mounts?: FilesMountRoot[];
+}
+
+/** One root the files panel may list: an opaque token minted by the runtime, never reused, and the root's last path
+ *  segment (a number suffix on a repeat). Never the root's path. */
+export interface FilesMountRoot { token: string; name: string }
+
+/** The most bytes `files.preview` reads of a file's start, whatever `max` the caller asked: one bound for the shelf's
+ *  half and a mount's (ruled 2026-12-21). */
+export const FILE_PREVIEW_MAX = 256 * 1024;
+
+/** The answer to `files.preview`: at most the runtime's bound read from the file's start, drawn and dropped. */
+export interface FilePreview {
+    /** the file's size in bytes, from the read's own stat */
+    size: number;
+    /** the bytes read as UTF-8 text; absent for a binary file, which is shown by kind and size only */
+    text?: string;
+    /** how many bytes were read */
+    read: number;
+    /** whether the read stopped at the bound before the end of the file */
+    stopped: boolean;
+}
+
+/** The answer to `files.thumbnail`: a WebP the runtime drew, at most 48 KiB of image bytes and 160 px on its longest
+ *  side, and what it was drawn from. No name, no stored path and no detail field: nothing in it depends on the sender. */
+export interface FileThumbnail {
+    /** `data:image/webp;base64,…` */
+    image: ImageDataUrl;
+    width: number;
+    height: number;
+    /** the file as it was read: its pixel size from its header, and the format its magic bytes name */
+    source: { width: number; height: number; format: "png" | "jpeg" | "gif" | "webp" | "bmp" };
+    /** the file's stat at the read, so a client keys its cache by what the picture was drawn from */
+    size: number;
+    mtimeMs: number;
 }
 
 export type CommandType = Command["type"];
@@ -736,7 +819,18 @@ export type CommandType = Command["type"];
  *  port, or a device over the hub whose seal the hub runtime verified (hub-runtime.ts). `scopes`, for a hub sender:
  *  its verified certificate's scopes narrowed by this runtime's allowlist, the set every one of its commands is
  *  checked against. Absent for this browser, which holds every scope, and from a caller that did not say. */
-export interface CommandFrom { via: "this browser" | "hub"; scopes?: readonly Scope[] }
+export interface CommandFrom {
+    via: "this browser" | "hub"; scopes?: readonly Scope[];
+    /** Over a hub: the sender's device id as its seal verified (hex). Set by the RUNTIME, never read from a command;
+     *  what the dedupe table keys a sender's `idempotencyKey` by (send-dedupe.ts). */
+    principal?: string;
+    /** Over a hub: the most UTF-8 bytes the answer's JSON may take and still fit one hub payload once sealed. Set by
+     *  the RUNTIME from the hub's own limit, never read from a command; a handler that can answer in parts (a
+     *  `session.backfill` page) cuts its answer to it. */
+    resultBytes?: number;
+    /** Over a hub: the hub's payload limit, so an event is fitted to the same budget as on the live stream (fit-event.ts). */
+    hubPayloadBytes?: number;
+}
 
 /** The names of the optional things a chat client can show (`ClientPlatform`'s optional members, platform.ts), as the
  *  client itself reports them on a message it sends. A CLAIM: it decides how an answer is presented, never a gate. */
@@ -781,6 +875,9 @@ export const COMMAND_SCOPE: { readonly [T in CommandType]: Scope } = {
     // A `show` releases a held file to the model, so changing the list is answering for the person: `approve`, not `drive`.
     "policy.files": "approve",
     "files.list": "view",
+    // A 160 px picture of a file the session holds says less than `session.backfill` (view) already shows.
+    "files.thumbnail": "view",
+    "files.preview": "view",
     "side.call": "drive",
 };
 
@@ -1010,6 +1107,8 @@ export interface CommandResultData {
      *  `confirm` was not sent. */
     "policy.files": { id: string } | { removed: true } | { removed: false; confirm: { exposes: string[] } };
     "files.list": FilesListing;
+    "files.thumbnail": FileThumbnail;
+    "files.preview": FilePreview;
     /** `structured` is the parsed JSON when a `schema` was sent */
     "side.call": { content: string; structured?: unknown; usage?: TokenUsage | null };
 }

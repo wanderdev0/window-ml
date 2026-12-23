@@ -4,7 +4,8 @@
 // Nothing a page sends reaches here: the one caller is the worker's own mount of a workspace.
 
 import type { HostClient, HostHello } from "../shell/host-protocol";
-import { sessionFolders, type SessionFolder, type SessionFolderMount } from "../shell/session-folder";
+import { sessionFolders, type SessionFolderMount } from "../shell/session-folder";
+import type { SessionFolder } from "../archive/folder-record";
 import { defineState } from "../state-registry";
 import { recordRunLog } from "./sw-run-log";
 import { forModel } from "./sw-scrub";
@@ -21,7 +22,7 @@ const folders = sessionFolders({
     session: (hash) => sessionServer.index.get(hash) ?? undefined,
     scrubCuts: async (text) => (await forModel(text)).changed,
     note: (hash, text) => { ingestSessionEvent({ kind: "agent-note", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text }, { trusted: true, hosts: false }); },
-    log: (hash, kind, path) => recordRunLog(hash, { subsystem: "session", kind, ...(kind === "folder-gone" ? { level: "warn" as const } : {}), detail: { path } }),
+    log: (hash, kind, path) => recordRunLog(hash, { subsystem: "session", kind, ...(kind === "folder-made" ? {} : { level: "warn" as const }), detail: { path } }),
     now: Date.now,
 });
 

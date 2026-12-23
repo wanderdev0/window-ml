@@ -10,11 +10,11 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { StartAsk } from "../../contract/contract-agent";
 import { PAGE_TURN_BUDGET, hostOf } from "../../agent-start";
-import { visibleControls } from "../../agent/security";
+import { VisibleText } from "../visible-text";
 import type { Session } from "../store";
 import { rev, surface } from "../store";
 import { services } from "../services";
-import { cursorTipOn } from "../ui-kit";
+import { cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { Dialog } from "../dialog";
 import { IconInfo } from "../icons";
 import { expireStartAsk } from "../debug-reducer";
@@ -68,13 +68,12 @@ function NewChip() {
  */
 export function SiteQuote({ label, text }: { label: string; text: string }) {
     const [all, setAll] = useState(false);
-    const shown = visibleControls(text);
-    const lines = shown.split("\n");
+    const lines = text.split("\n");
     const folds = lines.length > FOLD_LINES;
     return (
         <div class="start-quote-wrap">
             <div class="start-quote-label">{label}</div>
-            <pre class="start-quote">{folds && !all ? lines.slice(0, FOLD_LINES).join("\n") : shown}</pre>
+            <pre class="start-quote"><VisibleText text={folds && !all ? lines.slice(0, FOLD_LINES).join("\n") : text} /></pre>
             {folds && !all ? <button class="start-fold" onClick={() => setAll(true)}>Show all ({text.length} characters)</button> : null}
         </div>
     );
@@ -166,7 +165,7 @@ export function StartAskFoot({ ask }: { ask: StartAsk }) {
         services().answerStart?.(ask.requestId, d);
     };
     const list = <ul class="appr-why-list">{startMechanics(host, m).map((l) => <li key={l}>{l}</li>)}</ul>;
-    const tip = (t: string) => (armed ? cursorTipOn(t) : {});
+    const tip = (t: string) => (armed ? cursorTipPlain(t) : {});
     return (
         <div class="start-foot">
             <div class="start-can">It can:</div>
@@ -235,7 +234,7 @@ export function SiteWaitPrompt({ s }: { s: Session }) {
     return (
         <div class="start-wait">
             <div class="start-quote-label">The site asks: ({s.siteWait.site})</div>
-            <pre class="start-quote">{visibleControls(s.siteWait.prompt)}</pre>
+            <pre class="start-quote"><VisibleText text={s.siteWait.prompt} /></pre>
         </div>
     );
 }

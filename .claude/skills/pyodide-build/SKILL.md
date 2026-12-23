@@ -30,11 +30,16 @@ for s in $(seq 0 500 9500); do   # one ticket per chunk; each waits until 6 work
   node scripts/test-slot.mjs submit --kind batch --workers 6 -- .venv/bin/python notebooks/python-packages/pypi.py probe-chunk $s $((s + 500)) $PYPKG_10K_DIR
 done
 NB_REFRESH=1 node scripts/nb.mjs run notebooks/python-packages/pypi-compat.ipynb   # after the chunks finish
+NB_REFRESH=1 node scripts/nb.mjs make notebooks/python-packages/platform-scan.ipynb   # after pypi-compat: scan.json reads the wheels installs.json installed
 .venv/bin/python -I tests/fixtures/pkg-pep/make-cases.py
 node scripts/gen-core-env.mjs   # python_install's core tags and environment, from the new env.json
 node notebooks/python-packages/probe.mjs core && node scripts/gen-pkg-core.mjs   # the platform scan's core tables; gen-pkg-core refuses tables measured on another core than the pin
 node --import tsx --test tests/pkg-verdict.test.mjs tests/pkg-pep.test.mjs   # re-pin PROBE_TABLE, YES_BUT and the figures
 ```
+
+A clone whose branch pins another core than the shared one its `pyodide-core` symlink reaches: run `npm run fetch-pyodide`
+there. It replaces the link with a clone-local core and leaves the shared folder alone; a link already on the pin is kept
+(`docs/dev/pyodide-build.md`, "The flow").
 
 The vector test (`tests/python-dialect-vectors-wasm.test.mjs`) self-skips on the stock core. A host trap during the build is
 almost always one of the four in the recipe's header.

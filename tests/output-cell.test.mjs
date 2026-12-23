@@ -9,7 +9,7 @@ import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
 
-let h, render, OutputCell, RenderPanel, ValueOut, findMatches, atBottomOf, judgeScroll, scrollerX, doc;
+let h, render, OutputCell, RenderPanel, ValueOut, findMatches, atBottomOf, judgeScroll, firstDrawFollow, scrollerX, doc;
 
 before(async () => {
     const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true });
@@ -25,7 +25,7 @@ before(async () => {
     // Load preact through require, NOT `import("preact")`: tsx compiles the .tsx component to CJS, so an
     // ESM import here would be a SECOND preact instance and its hooks would have no current component.
     ({ h, render } = require_("preact"));
-    ({ OutputCell, RenderPanel, ValueOut, findMatches, atBottomOf, judgeScroll, scrollerX } = await import("../src/sidebar/transcript/render-panel.tsx"));
+    ({ OutputCell, RenderPanel, ValueOut, findMatches, atBottomOf, judgeScroll, firstDrawFollow, scrollerX } = await import("../src/sidebar/transcript/render-panel.tsx"));
 });
 
 // Preact defers effects to a rAF tick, and the find bar computes its match count IN an effect — so a
@@ -86,6 +86,166 @@ test("judgeScroll: a reader's scroll that differs from the reveal's write is jud
     const st = judgeScroll({ scrollHeight: 1000, scrollTop: 790, clientHeight: 200 }, 800, false);
     assert.deepEqual(st, { follow: true, ownWrite: null }, "coalesced event at another position is the reader's");
     assert.deepEqual(judgeScroll({ scrollHeight: 1000, scrollTop: 100, clientHeight: 200 }, null, true), { follow: false, ownWrite: null }, "no record: as before");
+});
+
+// --- the first draw: an output complete when it appears opens at its top; a live one follows its tail ---
+
+test("firstDrawFollow: a complete, overflowing output opens at its top and does not follow", () => {
+    const long = { scrollHeight: 5000, scrollTop: 0, clientHeight: 200 };
+    assert.deepEqual(firstDrawFollow(long, false), { scrollToBottom: false, follow: false });
+    assert.deepEqual(firstDrawFollow(long, undefined), { scrollToBottom: false, follow: false }, "live defaults to complete");
+});
+
+test("firstDrawFollow: a short first draw stays armed, so output that streams in later is followed", () => {
+    const short = { scrollHeight: 120, scrollTop: 0, clientHeight: 260 };
+    assert.deepEqual(firstDrawFollow(short, false), { scrollToBottom: false, follow: true });
+});
+
+test("firstDrawFollow: a live, overflowing first draw scrolls to the tail and follows", () => {
+    const long = { scrollHeight: 5000, scrollTop: 0, clientHeight: 200 };
+    assert.deepEqual(firstDrawFollow(long, true), { scrollToBottom: true, follow: true });
+});
+
+// --- the first draw, rendered: the cell's own effect decides where it opens, on a stubbed scroller ---
+
+const SC = "r-outscroll";
+/** Run `fn` with every `.r-outscroll` element's `scrollHeight`/`clientHeight` read from `geom` (mutable) and its `scrollTop` recorded
+ *  per element, then restore the prototype. Other elements keep jsdom's own values. Installed BEFORE the render, since the cell's
+ *  first effect reads the geometry. */
+const withScroller = async (geom, fn) => {
+    const P = doc.defaultView.Element.prototype;
+    const saved = Object.fromEntries(["scrollHeight", "clientHeight", "scrollTop"].map((k) => [k, Object.getOwnPropertyDescriptor(P, k)]));
+    const tops = new WeakMap();
+    const mine = (el) => el.classList?.contains(SC);
+    Object.defineProperty(P, "scrollHeight", { configurable: true, get() { return mine(this) ? geom.scrollHeight : saved.scrollHeight.get.call(this); } });
+    Object.defineProperty(P, "clientHeight", { configurable: true, get() { return mine(this) ? geom.clientHeight : saved.clientHeight.get.call(this); } });
+    Object.defineProperty(P, "scrollTop", { configurable: true,
+        get() { return mine(this) ? (tops.get(this) ?? 0) : saved.scrollTop.get.call(this); },
+        set(v) { if (mine(this)) tops.set(this, v); else saved.scrollTop.set.call(this, v); } });
+    try { return await fn(); }
+    finally { for (const [k, d] of Object.entries(saved)) Object.defineProperty(P, k, d); }
+};
+const scrollTops = (host) => [...host.querySelectorAll("." + SC)].map((el) => el.scrollTop);
+const LONG = { scrollHeight: 5000, clientHeight: 200 };
+/** Run `fn` and flush every effect it queued before returning. A fixed wait races Preact's own effect timer (35 ms) on a loaded machine. */
+const flushed = (fn) => require_("preact/test-utils").act(fn);
+const draw = async (vnode) => {
+    const host = doc.getElementById("root");
+    await flushed(() => { render(null, host); });
+    await flushed(() => { render(vnode, host); });
+    for (let i = 0; i < 4; i++) await flushed(tick);   // a view that loads its data in an effect mounts the cell a round later
+    return host;
+};
+const cellOf = (props) => h(OutputCell, props, h("pre", null, "line"));
+
+test("OutputCell rendered: a complete, overflowing cell mounts at its top", async () => {
+    await withScroller({ ...LONG }, async () => {
+        assert.deepEqual(scrollTops(await draw(cellOf({}))), [0]);
+    });
+});
+
+test("OutputCell rendered: the same cell marked `tail` mounts at its tail", async () => {
+    await withScroller({ ...LONG }, async () => {
+        assert.deepEqual(scrollTops(await draw(cellOf({ tail: true }))), [5000]);
+    });
+});
+
+test("OutputCell rendered: a complete cell that mounts short, then grows, follows to its tail (the first draw is decided once)", async () => {
+    const geom = { scrollHeight: 100, clientHeight: 260 };
+    await withScroller(geom, async () => {
+        const host = await draw(cellOf({}));
+        assert.deepEqual(scrollTops(host), [0], "short: nothing to scroll, but armed");
+        geom.scrollHeight = 5000; geom.clientHeight = 200;
+        await flushed(() => { render(h(OutputCell, {}, h("pre", null, "line", h("b", null, "more"))), host); });
+        assert.deepEqual(scrollTops(host), [5000], "a later effect is not a first draw");
+    });
+});
+
+// One row per caller that passes `tail`: a long cell from it opens at its tail.
+const sendMessageTo = (answer) => ({
+    runtime: { sendMessage: (_m, cb) => cb(answer(_m)), lastError: undefined },
+    storage: { local: { get: (_k, cb) => cb({}), set: () => {} }, onChanged: { addListener: () => {}, removeListener: () => {} } },
+});
+const viewEnv = () => {
+    const win = doc.defaultView;
+    for (const k of ["HTMLElement", "MutationObserver", "requestAnimationFrame", "cancelAnimationFrame"]) globalThis[k] ??= win[k];
+    globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+    if (!globalThis.navigator) Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: async () => {} }, platform: "Test" } });
+    require_.extensions[".css"] ??= (m) => { m.exports = {}; };
+};
+const expectTail = (host, n = 1) => {
+    const t = scrollTops(host);
+    assert.equal(t.length, n, "the cell(s) drew");
+    assert.ok(t.every((v) => v === 5000), `opened at the tail: ${t}`);
+};
+const unmount = () => render(null, doc.getElementById("root"));
+
+test("tail callers: the housekeeping log opens at its newest entry", async () => {
+    viewEnv();
+    const { HousekeepingView } = await import("../src/sidebar/housekeeping-log.tsx");
+    const evs = [{ t: 1, subsystem: "sw", kind: "start", origin: "worker" }, { t: 2, subsystem: "sw", kind: "start", origin: "worker" }];
+    globalThis.chrome = sendMessageTo((m) => (m.type === "DUMP_JOBS" ? { data: [] } : { data: evs }));
+    await withScroller({ ...LONG }, async () => {
+        try { expectTail(await draw(h(HousekeepingView, {}))); } finally { unmount(); }
+    });
+});
+
+test("tail callers: a background job's own records open at their newest entry", async () => {
+    viewEnv();
+    const { BackgroundWork } = await import("../src/sidebar/housekeeping-log.tsx");
+    const job = { id: "sessions.evict", title: "Saved-session cleanup", trigger: "when full", subsystem: "sessions", kinds: ["evict"], state: "idle" };
+    globalThis.chrome = sendMessageTo(() => ({ data: [job] }));
+    const events = [{ t: 1, subsystem: "sessions", kind: "evict", origin: "worker" }, { t: 2, subsystem: "sessions", kind: "evict", origin: "worker" }];
+    await withScroller({ ...LONG }, async () => {
+        try {
+            const host = await draw(h(BackgroundWork, { events }));
+            await flushed(() => { host.querySelector(".disc-head").click(); });
+            expectTail(host);
+        } finally { unmount(); }
+    });
+});
+
+test("tail callers: the execution log opens at its newest entry", async () => {
+    viewEnv();
+    const { RunLogView } = await import("../src/sidebar/run-log-view.tsx");
+    const rec = (t) => ({ run: "r1", t, origin: "worker", subsystem: "page", kind: "held" });
+    globalThis.chrome = sendMessageTo(() => ({ data: { events: [rec(1), rec(2)], runs: [] } }));
+    await withScroller({ ...LONG }, async () => {
+        try { expectTail(await draw(h(RunLogView, { run: "r1" }))); } finally { unmount(); }
+    });
+});
+
+test("tail callers: a live IoBlock opens its output at the tail, a finished one at the top", async () => {
+    viewEnv();
+    const { IoBlock } = await import("../src/sidebar/transcript/agent-detail.tsx");
+    const io = (live) => h(IoBlock, { label: "Out", preview: "p", raw: h("pre", null, "x"), rawText: "x", live });
+    await withScroller({ ...LONG }, async () => {
+        try {
+            expectTail(await draw(io(true)));
+            assert.deepEqual(scrollTops(await draw(io(false))), [0]);
+        } finally { unmount(); }
+    });
+});
+
+test("tail callers: python stdout and exec console open at the tail while live", async () => {
+    await withScroller({ ...LONG }, async () => {
+        try {
+            expectTail(await draw(h(RenderPanel, { d: { type: "python-out", stdout: "a\nb" }, live: true })));
+            expectTail(await draw(h(RenderPanel, { d: { type: "exec-out", stdout: "a\nb" }, live: true })));
+            assert.deepEqual(scrollTops(await draw(h(RenderPanel, { d: { type: "python-out", stdout: "a\nb" } }))), [0], "complete: the top");
+            assert.deepEqual(scrollTops(await draw(h(RenderPanel, { d: { type: "exec-out", stdout: "a\nb" } }))), [0], "complete: the top");
+        } finally { unmount(); }
+    });
+});
+
+test("tail callers: a python traceback opens at its exception line, not live or not", async () => {
+    await withScroller({ ...LONG }, async () => {
+        try {
+            const d = { type: "python-out", error: 'File "<python_exec>", line 1, in _user\nBoom' };
+            expectTail(await draw(h(RenderPanel, { d })));
+            expectTail(await draw(h(RenderPanel, { d, live: true })));
+        } finally { unmount(); }
+    });
 });
 
 /* ---------------- the cell + its find bar (rendered) ---------------- */
@@ -290,12 +450,16 @@ for (const [kind, d] of [
         const block = await mountCode(d);
         assert.equal(block.tabIndex, 0, "the block is focusable, so the shortcut is scoped to it and not the page");
         assert.equal(block.querySelector(".r-find"), null);
+        assert.equal(block.classList.contains("finding"), false, "no bar, no `finding`");
         await openFind(block);
         assert.ok(block.querySelector(".code-find .r-find"), "the bar opens in the block's sticky holder");
+        // `finding` is what hides the block's toolbar under the bar (sidebar.css), where a `:has(> .code-find)` used to.
+        assert.equal(block.classList.contains("finding"), true, "the block says the bar is open");
         assert.equal(await type(block, "total"), "1 of 2");
         block.querySelector(".r-find-q").dispatchEvent(new doc.defaultView.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
         await tick();
         assert.equal(block.querySelector(".r-find"), null, "Esc closes it");
+        assert.equal(block.classList.contains("finding"), false, "and the class goes with it");
     });
 
     // A failing line numbers the gutter and carries a hidden explanation: neither is the code, and both used to count.
@@ -771,6 +935,19 @@ test("a call that arrived as one block, or stood for a frame, is not morphed", a
     // A not-streamed hand-over also clears what an earlier call left, so the next block cannot inherit it.
     noteLiveGlyphs({}, false);
     assert.equal(morphInto({}), undefined);
+});
+
+test("a live call's growth is the runtime's count of pieces where it gives one, and this surface's renders where it does not", async () => {
+    const { arrivalsOf, wasStreamed } = await import("../src/sidebar/transcript/code-morph.ts");
+    assert.equal(arrivalsOf(14, 2), 14, "fourteen pieces drawn in two renders grew fourteen times");
+    assert.equal(wasStreamed(arrivalsOf(14, 2), 1200), true, "so it was watched being written");
+    assert.equal(arrivalsOf(1, 0), 1, "one piece: sent whole, whatever was drawn");
+    assert.equal(wasStreamed(arrivalsOf(2, 5), 1200), false, "two pieces stay too few, however many renders");
+    assert.equal(arrivalsOf(0, 0), 0, "a count of zero is a count, not an absence");
+    // The default: an older runtime gives no count, and the renders decide as before.
+    assert.equal(arrivalsOf(undefined, 7), 7);
+    assert.match(readFileSync(new URL("../src/sidebar/transcript/live-call.tsx", import.meta.url), "utf8"),
+        /wasStreamed\(arrivalsOf\(life\.current\.fragments, life\.current\.arrivals\)/, "the live call asks it");
 });
 
 // --- an http(s) address in plain output is a link (src/sidebar/output-links.ts) ---

@@ -74,6 +74,25 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: ""
+      # The same two NDKs and cache key as `mobile-android` in tests.yml (the reasoning is there); the release build
+      # below installs both into the same SDK directory. Retire a bad entry by bumping the `-v1` suffix in both files.
+      - name: Cache the NDKs Gradle installs
+        uses: actions/cache@v6
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/27.1.12297006
+            /usr/local/lib/android/sdk/ndk/27.0.12077973
+          key: ndk-Linux-27.1.12297006-27.0.12077973-v1
+      # A cached tree missing source.properties is not an NDK: remove it so Gradle installs it as it does on a miss.
+      - name: Drop an incomplete restored NDK
+        run: |
+          for v in 27.1.12297006 27.0.12077973; do
+            d="/usr/local/lib/android/sdk/ndk/$v"
+            if [ -d "$d" ] && [ ! -f "$d/source.properties" ]; then
+              echo "removing incomplete restored NDK $v"
+              sudo rm -rf "$d"
+            fi
+          done
       # Pinned, from its own release: the version the flows were written against on a laptop.
       - name: Install Maestro
         run: |

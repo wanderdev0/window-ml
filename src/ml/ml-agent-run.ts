@@ -26,7 +26,7 @@ import { makeBackgroundTaskPromise } from "../bridge";
 import { BUILD_INFO } from "../build-info.gen";
 import { setCdpEnabled } from "../tools/builtin-tools";
 import { agentRegistry, resetSubcallUsage, handleRegistry, emitDebug, enterAgentRun, exitAgentRun, subcallUsage } from "../bus";
-import { type MlApi, type MlTool, type ApprovalRequest, type ApprovalDecision, type AgentResult, shortHash, type MlAgentHandle, type NeutralMessage, type RenderDescriptor, type ToolFeedback, type TokenUsage, hintSession, type DerefRead, type ToolRenderInput, outputCapEscalated } from "../contract";
+import { type MlApi, type MlTool, type ApprovalRequest, type ApprovalDecision, type AgentResult, shortHash, type MlAgentHandle, type NeutralMessage, type RenderDescriptor, type ToolFeedback, type TokenUsage, hintSession, type DerefRead, type ToolRenderInput, outputCapEscalated, type Sampling, assertSampling } from "../contract";
 import { pageWorldRefusal } from "../tools/tool-details";
 import { setPierceClosedShadow, externalSheetIds, isCurrentPage, elLine, errText } from "../dom/dom";
 import { type AgentControl, sameOriginNav, sameOriginFetch } from "./ml-agent";
@@ -35,8 +35,8 @@ import { columnsViaBackground } from "../tools/deref-read";
 import { expandPointers } from "../pointers/pointer-macro";
 import { evalReadonly, ResourceStop } from "../readonly-exec";
 import { descriptorFor } from "../tools/render-descriptor";
-import { parseInfo } from "../resource/resource-capacity";
-import { registerRun, endRun, runAnswer } from "../agent/run-delegation";
+import { resolveChatMeta } from "../agent/chat-meta";
+import { registerRun, finishDelegatedRun, failDelegatedRun } from "../agent/run-delegation";
 import { isSelfSourceUrl } from "../agent/self-source";
 import { toolContext, executeTool, withRunDeref } from "../tools/tool-exec";
 import { pageContext } from "../util";
@@ -69,6 +69,7 @@ import type { StoredReadPlan } from "../table/table-plan";
  * @param {number} [opts.maxSteps=10] Hard cap on tool-executing turns.
  * @param {string} [opts.model] Model override, forwarded to each {@link module:ml.step}.
  * @param {boolean} [opts.think] Thinking flag, forwarded to each {@link module:ml.step}.
+ * @param {{temperature?: number, topK?: number, topP?: number, minP?: number, seed?: number, repeatPenalty?: number}} [opts.sampling] Sampling settings for every step, as in ml.chat; null sends none.
  * @param {(req: {tool: string, arguments: Object}) => (boolean|{approved: boolean, feedback?: string, arguments?: Object}|Promise<boolean|{approved: boolean, feedback?: string, arguments?: Object}>)} [opts.approve]
  *   Gate called before each model-driven call to a `requiresApproval` tool;
  *   defaults to a blocking `confirm()`. Return a boolean, or the richer
@@ -107,7 +108,7 @@ import type { StoredReadPlan } from "../table/table-plan";
  *   `elements` is the live DOM node(s) the model designated via an
  *   `answer`-capable tool: pass `answer: true` for the default kit to include one (empty otherwise).
  */
-export const agent = async function(this: MlApi, task: string, { host = null, tools = null, extraTools = [], serverTools = [], commanderTools = false, system = null, systemAppend = null, maxSteps = 10, model = null, think = null, approve = defaultApprove, onStep = null, env = true, vision = null, logDebug = false, signal = null, resume = null, silent = false, unattended = false, navigate = true, crossOrigin = false, approvalRouting = "ui", stream = false, toolTokens = false, answer = false, images = [], origin = null, _control = null, _display = null, _onSession = null }: {
+export const agent = async function(this: MlApi, task: string, { host = null, tools = null, extraTools = [], serverTools = [], commanderTools = false, system = null, systemAppend = null, maxSteps = 10, model = null, think = null, sampling = null, approve = defaultApprove, onStep = null, env = true, vision = null, logDebug = false, signal = null, resume = null, silent = false, unattended = false, navigate = true, crossOrigin = false, approvalRouting = "ui", stream = false, toolTokens = false, answer = false, images = [], origin = null, _control = null, _display = null, _onSession = null }: {
     tools?: MlTool[] | null;
     extraTools?: MlTool[];
     serverTools?: string[];
@@ -119,6 +120,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
     maxSteps?: number;
     model?: string | null;
     think?: boolean | null;
+    sampling?: Sampling | null;   // sampling settings for every step (temperature, topK, topP, minP, seed, repeatPenalty); null sends none
     approve?: (req: ApprovalRequest) => boolean | ApprovalDecision | Promise<boolean | ApprovalDecision>;
     onStep?: ((ev: { step: number; thought?: string; tool?: string; arguments?: Record<string, unknown>; result?: string; elements?: Node[] }) => void) | null;
     env?: boolean;
@@ -146,6 +148,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
      *  worker hosts it, which needs the site's agent level. */
     host?: "page" | null;
 } = {}): Promise<AgentResult> {
+    assertSampling("ml.agent", sampling);
     // Resume a run held in this tab: reuse its stored loop (same toolset/system/model +
     // accumulated messages), appending `task` as a follow-up user turn under the SAME hash,
     // so the sidebar/HUD keep it as one conversation. Only page-hosted runs register here;
@@ -224,7 +227,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
     if (firstTurn) emitDebug({ kind: "agent", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: 0, ...(control.forkOf ? { forkOf: control.forkOf } : {}) }, task: firstUserTurn(task, pageCtx), images: turnImages.length ? turnImages : undefined, ...(shownDisplay ? { display: shownDisplay } : {}), model: runModel, maxSteps, pageUrl: location.href, pageTitle: document.title || undefined, config: {
         system: systemPrompt, customSystem: !!system,
         tools: toolset.map(t => ({ name: t.name, requiresApproval: !!t.requiresApproval, vision: !!(t.capabilities && t.capabilities.includes("vision")), description: t.description, parameters: t.parameters, summary: t.summary, ...(t.remote ? { remote: t.remote } : {}) })),
-        maxSteps, think: (think === true || think === false) ? think : null, env, vision: vision ?? null,
+        maxSteps, think: (think === true || think === false) ? think : null, ...(sampling ? { sampling } : {}), env, vision: vision ?? null,
         driverSees, visionModel: runVisionModel, systemAppend: systemAppend || null, silent: silent || undefined, unattended: unattended || undefined,
         navigate, crossOrigin: crossOrigin || undefined, approvalRouting: approvalRouting !== "ui" ? approvalRouting : undefined,
         stream: stream || undefined,
@@ -262,23 +265,9 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
                 enterAgentRun();
                 try {
                     const res = await makeBackgroundTaskPromise<AgentResult>("RESUME_RUN_REQUEST", "RESUME_RUN_RESPONSE", { runId: runHash, task: t, ...(steps ? { maxSteps: steps } : {}) }, undefined, signal);
-                    const run = endRun(runHash);
-                    const { tokenRenders, ...resClean } = res;   // loop-internal — don't leak to the caller
-                    const a = run ? runAnswer(run, res.summary) : { elements: [], media: [], answer: "" };
-            const outputs = resolveOutputs(a.answer, res.summary, tokenRenders || []);   // structured data → res.outputs (headless)
-                    emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: res.steps }, summary: res.summary, steps: res.steps, hitCap: !!res.hitCap, cancelled: !!res.cancelled, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}) });
-                    return { ...resClean, elements: a.elements, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}), ...(outputs.length ? { outputs } : {}), hash: runHash };
+                    return finishDelegatedRun(runHash, res);
                 } catch (e) {
-                    // Mirror the START path: an aborted resume resolves as a clean cancel; any other failure
-                    // (e.g. the background was evicted and can't rehydrate the run) surfaces to the card as a
-                    // Run-failed result rather than an unhandled rejection with no UI.
-                    const run = endRun(runHash);
-                    if (signal?.aborted) {
-                        emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: 0 }, summary: "Cancelled by the caller.", steps: 0, hitCap: false, cancelled: true });
-                        return { summary: "Cancelled by the caller.", steps: 0, transcript: [], elements: run ? runAnswer(run).elements : [], cancelled: true, hash: runHash };
-                    }
-                    emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: 0 }, summary: "", steps: 0, hitCap: false, error: (e as Error)?.message || String(e) });
-                    throw e;
+                    return failDelegatedRun(runHash, e, signal);
                 } finally { exitAgentRun(); }
             },
         });
@@ -294,7 +283,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
         try {
             const res = await makeBackgroundTaskPromise<AgentResult>("START_RUN_REQUEST", "START_RUN_RESPONSE", {
                 ...startPayload(asm, {
-                    runId: runHash, systemPrompt, think: (think === true || think === false) ? think : null,
+                    runId: runHash, systemPrompt, think: (think === true || think === false) ? think : null, sampling,
                     // `control.maxSteps`, not the destructured option: the handle's setter is what a raised cap goes
                     // through, and a handle whose run is hosted in the BACKGROUND would otherwise send the cap it was
                     // created with and quietly ignore the new one.
@@ -318,28 +307,11 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
                 if (data && typeof data.seqCount === "number") control.seqBase += data.seqCount;
                 return result as AgentResult;
             }, signal);
-            // The real DOM nodes an answer-capable tool returned stayed page-side (they can't cross
-            // the bus) — assemble AgentResult.elements from the page-side run record here.
-            const run = endRun(runHash);
-            const { tokenRenders, ...resClean } = res;   // loop-internal — don't leak to the caller
-            const a = run ? runAnswer(run, res.summary) : { elements: [], media: [], answer: "" };
-            const outputs = resolveOutputs(a.answer, res.summary, tokenRenders || []);   // structured data → res.outputs (headless)
-            const full: AgentResult = { ...resClean, elements: a.elements, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}), ...(outputs.length ? { outputs } : {}), hash: runHash };
-            emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: res.steps }, summary: res.summary, steps: res.steps, hitCap: !!res.hitCap, cancelled: !!res.cancelled, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}) });
-            return full;
+            // The real DOM nodes an answer-capable tool returned stayed page-side (they can't cross the bus): assembled here.
+            return finishDelegatedRun(runHash, res);
         } catch (e) {
-            const run = endRun(runHash);
-            // A caller abort rejects the round-trip; mirror the page loop's clean cancel (resolve,
-            // not throw) with the partial run. (The background fetch isn't killed yet — v1 caveat.)
-            if (signal?.aborted) {
-                emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: 0 }, summary: "Cancelled by the caller.", steps: 0, hitCap: false, cancelled: true });
-                return { summary: "Cancelled by the caller.", steps: 0, transcript: [], elements: run ? runAnswer(run).elements : [], cancelled: true, hash: runHash };
-            }
-            // A FATAL error (e.g. the model call failed) — surface it so the sidebar/card don't hang
-            // as "running", then re-throw so ml.agent() still rejects. (No-op in off mode, where the
-            // bus is dormant; the BACKGROUND emits the error result for the card there.)
-            emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: 0 }, summary: "", steps: 0, hitCap: false, error: (e as Error)?.message || String(e) });
-            throw e;
+            // A caller abort resolves as a clean cancel (the background fetch isn't killed yet, a v1 caveat); a fatal error is surfaced to the card, then rethrown.
+            return failDelegatedRun(runHash, e, signal);
         } finally { exitAgentRun(); }
     }
 
@@ -435,7 +407,7 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
 
     const deps: AgentLoopDeps = {
         // WHAT THIS REQUEST IS FOR: an agent step, in this run's session (see RequestHint).
-        callModel: (messages, o) => this.step(messages as NeutralMessage[], { tools: toolDefs, model, think, signal,
+        callModel: (messages, o) => this.step(messages as NeutralMessage[], { tools: toolDefs, model, think, ...(sampling ? { sampling } : {}), signal,
             hint: { use: "agent", session: hintSession(runHash), ...(o.after ? { after: o.after } : {}) } }),
         runTool: runToolDep,
         // The pending step's pretty In. Page-side the tool object is right here, so this is
@@ -578,28 +550,14 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
         subcallTokens: () => subcallUsage(),
         // chat_metadata: resolve the run's model FACTS (the loop supplies the live token/message
         // counts). Each lookup degrades to null — the tool still reports the rest.
-        chatMeta: async () => {
-            let capabilities: string[] | null = null, contextWindow: number | null = null, vramBytes: number | null = null;
-            if (runModel) {
-                try { capabilities = await mlApi.capabilities(runModel); } catch { /* unknown */ }
-                try { const lm = (await mlApi.ps()).find(m => m.model === runModel); contextWindow = lm?.contextLength ?? null; vramBytes = lm?.vramBytes ?? null; } catch { /* no ps */ }
-            }
-            // Resident in Ollama (caps came back) → local; else cloud/remote (or unknown w/o a model).
-            const local = capabilities !== null ? true : runModel ? false : null;
-            const fmt = (agentCfg as { apiFormat?: string } | null)?.apiFormat;
-            const backend = fmt === "ollama" ? "Ollama (native)" : fmt === "openai" ? "OpenAI-compatible (e.g. OpenWebUI — server-side tools available)" : null;
-            const est = (s: string) => (s ? Math.round(s.length / 4) : 0);   // ~chars/4, no real tokenizer
-            let toolJson = "";
-            try { toolJson = JSON.stringify(toolset.map(t => ({ name: t.name, description: t.description, parameters: t.parameters }))); } catch { /* skip */ }
-            // The machine: devices and memory, from /api/info (null on a server that does not serve it).
-            // Asked only for a LOCAL model: a cloud model's hardware is not this box's.
-            let capacity: import("../resource/resource-capacity").Capacity | null | undefined;
-            if (local === true) { try { const raw = await mlApi.info(); capacity = raw ? parseInfo(raw) : null; } catch { capacity = null; } }
+        chatMeta: () => resolveChatMeta({
+            model: runModel, apiFormat: (agentCfg as { apiFormat?: string } | null)?.apiFormat, systemPrompt, tools: toolset,
+            capabilities: (m) => mlApi.capabilities(m),
+            resident: () => mlApi.ps(),
+            info: () => mlApi.info(),
             // Where the user is, from the worker (only it sees the browser's focus), relative to THIS tab.
-            let userFocus: string | null = null;
-            try { userFocus = await makeBackgroundTaskPromise("USER_FOCUS_REQUEST", "USER_FOCUS_RESPONSE", { hash: runHash }); } catch { /* not said */ }
-            return { model: runModel, contextWindow, capabilities, vramBytes, local, backend, systemTokens: est(systemPrompt), toolTokens: est(toolJson), capacity, userFocus };
-        },
+            userFocus: () => makeBackgroundTaskPromise("USER_FOCUS_REQUEST", "USER_FOCUS_RESPONSE", { hash: runHash }),
+        }),
     };
 
     // One turn of the run. `t` is appended to control.messages (empty → run over prior say()s);

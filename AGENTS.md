@@ -102,7 +102,7 @@ it was learned by shipping the wrong version first.
 | agent tools, locate/vision, `verify`, cross-page runs, approvals over IPC, how a run renders in the sidebar | `docs/dev/agent-tools.md` (+ `docs/LOCATE-VISION.md` for locate) |
 | the read-only `exec` dialect: the pointer macro, the parser, the mediated evaluator, halting | `docs/dev/readonly-exec.md` |
 | policies: the policy store, what a remembered URL does, judging a call | `docs/dev/policies.md` (+ `docs/spec/POLICIES.md`, `docs/spec/EFFECTS.md`) |
-| `python_exec`, the sandbox modes, the Python bench and its editor | `docs/dev/python-sandbox.md` |
+| `python_exec`, the sandbox modes, the Python bench and its editor | `docs/dev/python-sandbox.md` (+ `docs/spec/MEMORY_LIMITS.md`) |
 | the Pyodide core built from the restricted-mode fork: the pin, the recipe, `fetch-pyodide`, the release | `docs/dev/pyodide-build.md` (+ the `pyodide-build` skill) |
 | `ml.sh` from the extension's side: the native port to the process host, its Settings, the shell capabilities | `docs/dev/shell.md` (+ `docs/spec/SHELL.md`) |
 | streamed tool output, the output cell, line maps, tracebacks, code-block buttons, retry diffs | `docs/dev/output-and-code.md` |
@@ -161,8 +161,9 @@ docs/dev/*.md`.
 args or result (a `@tool:<id>` token line included), add the raw view too, in the sidebar AND both exports.
 `docs/dev/export.md`.
 
-**RULE — use the PANEL'S tooltip, not the browser's `title`.** `cursorTipOn(text)` (ui-kit.tsx); an icon-only
-control's accessible name is `aria-label` (+ the tip). `docs/dev/sidebar.md`.
+**RULE — use the PANEL'S tooltip, not the browser's `title`.** `cursorTipOn(text)` (ui-kit.tsx) renders markdown, for
+our own words; text from OUTSIDE (a page, a model, a tool, a name) goes through `cursorTipPlain` or in a node
+(`tests/tooltip-text.test.mjs`). An icon-only control's accessible name is `aria-label` (+ the tip). `docs/dev/sidebar.md`.
 
 ## Conventions
 
@@ -178,6 +179,9 @@ against every shape in `tests/fixtures/boxes.mjs`.
 **RULE — before you build ANYTHING reusable, search for it by concept: `node scripts/index.mjs '<regex>'`.** An
 undocumented thing is INVISIBLE to it: a new export or CSS family needs a first sentence saying what it is FOR, and a
 new file opens with `// <name>.ts — <what it is for>.`. The `code-index` skill.
+
+**How full is your context window: `node scripts/context-usage.mjs --session <id8> --limit <n>`** reads it from your own transcript
+(one line; lags a turn; the limit is not in the log). The `context-usage` skill.
 
 **What a component LOOKS like: `node scripts/gallery.mjs shot <id>`.** One that renders blank or broken gets a
 committed `@gallery {json}` example and `@group`; one that draws nothing until triggered gets `@gallery-flow` or
@@ -204,8 +208,9 @@ what the MODEL reads. `node scripts/check-jsdoc.mjs`; a stranded block is folded
 **Size.** A file past ~800 lines gets a REMINDER (`check-file-size.mjs`, `--cost` to decide where to refactor); a huge
 TEST file gets split. AGENTS.md is held under 35k characters (`node scripts/check-agents-size.mjs`).
 
-**Refactoring tools:** `imports.mjs`, `extract-function.mjs`, `move-files.mjs`. **RULE — move code between files with
-`node scripts/move-symbols.mjs`, never by copy and paste** (`--dry-run --diff` first). Each has a skill.
+**Refactoring tools:** `imports.mjs`, `extract-function.mjs`, `move-files.mjs`; duplicated code: `find-clones.mjs`
+(+ `semantic-clones/` for the same idea written twice). **RULE — move code between files with `node
+scripts/move-symbols.mjs`, never by copy and paste** (`--dry-run --diff` first). Each has a skill.
 
 **Vitals** (`node scripts/vitals.mjs`) about once a month, committed; keep `feat:`/`fix:` subject prefixes. **Ecosystem
 totals** (`node scripts/ecosystem.mjs`) for any claim about how much is agent-written.
@@ -224,6 +229,12 @@ settings that enforce them). A review commit carries `Prompt-Review: <date>`; up
 **RULE — a complex analysis worth keeping, or a measurement a decision rests on, goes in a notebook, not in a
 reply:** `notebooks/<topic>/`, run with `node scripts/nb.mjs`. `docs/dev/notebooks.md`; the `notebooks` skill.
 
+**RULE — hand mechanical work to a smaller model when your harness can** (a subagent on a model known to be good at
+mechanical implementation: in Claude Code, Sonnet): UI changes, test rows, mechanical refactors, screenshot loops.
+Do it at the start of the task, to save your context. Keep security, the `exec` dialect, red-team tests, specs and
+model-read text yourself. Steer it and check what it touched, that the tests ran and the rules above; do not
+code-review its diff in full: the PR's reviewer gives it its one full review.
+
 **RULE — never pad model-facing text for alignment.** A model pays for every space; assert no run of two spaces
 (`tests/token-pipe.test.mjs`). Human-facing surfaces align freely.
 
@@ -232,9 +243,10 @@ reply:** `notebooks/<topic>/`, run with `node scripts/nb.mjs`. `docs/dev/noteboo
   CHECKED (`scripts/check-dist-fresh.mjs`); `npm run build:all` builds every bundle.
 - **Iterating? Run a GENRE: `npm run test:core`** (the `test-genres` skill); run the full `npm test` before you commit.
 - **A block at the end of a test run, `test timings — warnings for whoever ran this`, is addressed to YOU**: a file outlived its tests (a leaked timer holds the queue slot) or a test ran far past its history. Advice only, never the exit code. → working-in-the-repo.md
-- **Every `npm test`, genre, `npm run coverage` and `npm run test:e2e` run queues machine-wide through `scripts/test-slot.mjs`** (at most three at once under a memory budget, workers from free memory; `submit`/`wait` to not block; non-test work: `--kind batch`; the `test-slot` skill). A direct `node --test` does not, and neither does a clone that has not pulled it; a clone whose copy predates 2026-11-22 does worse than skip the queue — it reaps the shared one under its own locale and frees live slots (the skill's "The limit"). Check `pgrep -f 'node --import tsx --test'` before starting one of those. **Give up a waiting run with `node scripts/test-slot.mjs cancel <ticket>`, never `pkill`, `killall` or `kill` by pattern, and never a direct run to skip the wait.** → working-in-the-repo.md
+- **Every `npm test`, genre, `npm run coverage` and `npm run test:e2e` run queues machine-wide through `scripts/test-slot.mjs`** (at most three at once under a memory budget, workers from free memory; `submit`/`wait` to not block; non-test work: `--kind batch`; the `test-slot` skill). A direct `node --test` does not, and neither does a clone that has not pulled it: a copy below the queue's script-version floor refuses to submit (merge main, then retry; `raise-floor` is the owner's step after a version bump), and one whose copy predates 2026-11-22 still reaps the shared queue under its own locale and frees live slots (the skill's "The limit"). Check `pgrep -f 'node --import tsx --test'` before starting either. **Give up a waiting run with `node scripts/test-slot.mjs cancel <ticket>`, never `pkill`, `killall` or `kill` by pattern, and never a direct run to skip the wait.** → working-in-the-repo.md
 - **Tests: `npm test`** (`node:test`, real files in `node:vm` with mocked `chrome`). A new primitive gets a test in
   `tests/background.test.js` and `tests/relay.test.js`.
+- **CI runs the unit suite as three time-balanced shards, and e2e as four of spec files**: `node scripts/test.mjs --shard=i/3` (`scripts/test-shards.mjs`, weights in `tests/test-shard-weights.json`, unlisted files take `default`; refresh with `build <unit-times-*.jsonl>`); e2e `node scripts/e2e-shards.mjs list k/4` (`tests/e2e-shard-weights.json`, artifacts `e2e-times-<k>`). The required `test (node 26)` check is the unit gate job. → working-in-the-repo.md
 - **RULE — scratch output (a saved diff, a probe, a detached run's log, a review draft, a CI artifact) goes in YOUR
   SESSION'S SCRATCHPAD**, the path the system prompt states, never `/tmp`: a read there prompts the user; the
   scratchpad does not. → working-in-the-repo.md
@@ -257,7 +269,7 @@ self-tools and every demo: `docs/dev/e2e-harness.md`.
 - **RULE — a wait loop breaks on something visible while a step is COLLAPSED**, or it runs to its cap and passes
   anyway: wait for the RUN to finish (`fake.calls()` reached the script's length, no `.astep.tool.pending`).
 - **A spec sharing state across its tests** pins `test.describe.configure({ mode: "default" })`.
-- **`@real-ok`** marks the only tests the nightly real-model job runs; only one that guards its fake usage.
+- **`@real-ok`** marks the only tests the real-model job runs (on demand, `workflow_dispatch`); only one that guards its fake usage.
 - **RULE — a demo says what it is doing, on screen: `narrate(page, "…")`**, at every beat, and `narrateDone(page)` before holding.
 - **RULE — a demo about what happens INSIDE a run calls `openRunInSidebar(page)`.**
 
@@ -280,6 +292,10 @@ CPython), which a green local `npm test` is not. Why each of these: `docs/dev/wo
   end with `> *Drafted by <harness> · work: <slug> · session <id8> · <model>*` and `<!-- agent-post: harness=… work=…
   session=<full id> model=… -->`; the work slug is session-mail's name for your work. Not in commits.
 - **Merge your own PR with `node scripts/merge-when-green.mjs <pr> --wait --merge --session <id>`** (the skill).
+- **A PR head's checklist in one read-only report: `node scripts/pr-intake.mjs <pr>`** (`--all`: the board); the `pr-intake` skill.
+- **A CI test failed: is it a known flake on main? `node scripts/ci-flaky.mjs '<title regex>'` or `--pr <n>`** (reads recent main logs; the `ci-flaky` skill). A failing local `npm test` prints the command per failure.
+- **Who to send what:** a reviewable head to a reviewer, CI trouble to flaky-ci, UI looks, conflicts and merge lines to the desk,
+  rules, specs, model-read text and security to the coordinator. The table: `pr-intake` skill, "Who everything else goes to".
 - **The `ci` skill is the playbook**; **the `background-work` skill** runs anything slow without blocking on it.
 
 ## Forked backends (patched servers)
@@ -300,6 +316,8 @@ assuming a resource-panel field is broken.** Hints go through `wireHint`; **an a
 - **An approved exec of a run the worker built runs in an isolated world** when it names a pointer, `ml.current`,
   `ml.sh` or `ml.fs`, or the page is not approved (`exec-routing.ts`). With no isolated world, `ml.current`, `ml.sh`,
   `ml.fs` and an unapproved page are REFUSED; a pointer script on an approved page falls back to the main world with a note. → site-access.md
+- **Privacy mode:** every path by which a run reaches a tab's content, identity or the person's session passes a privacy
+  gate, and the router refuses every page-started type from a covered tab. → `docs/spec/PRIVACY_MODE.md`
 - **Config overrides (URL/key) are accepted only from the popup**: page-relayed messages have `sender.tab` set and
   the background strips overrides then, so a hostile page can't repoint the saved API key at another host.
 - **Pages can change only the model**, and `setModel` validates it against the server list.
@@ -307,7 +325,7 @@ assuming a resource-panel field is broken.** Hints go through `wireHint`; **an a
   config, and an invalid regex fails OPEN; `modelFilterAllows` is the single source. → architecture.md
 - **The background's cross-origin fetches rely on `<all_urls>`**, which "On click" site access withholds for
   third-party hosts: a known limitation, not a bug.
-- **The page you are ON is free in every fetch mode; a local file is never read** (`isCurrentPage`); the background
+- **The page you are ON is free in every fetch mode (a run with no tab is on no page); a local file is never read** (`isCurrentPage`); the background
   refuses every non-http(s) URL. → wire-and-fetch.md
 - **A privileged/credentialed background fetch MUST validate its target host; the client-side approval gate does NOT
   protect it.** `FETCH_SHEET` is hard-locked to the `docs.google.com/.../export?` shape (`SHEET_URL_OK`);

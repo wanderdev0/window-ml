@@ -101,15 +101,19 @@ export const INVENTORY: readonly InventoryEntry[] = [
     session("ml_tasks:", "run-state", "a run's detached tasks (ids, timings, parked result text), memory-lifetime", { prefix: true }),
     session("ml_bench_stop_grace_ms", "run-state", "a TEST's lengthened bench Stop grace (offscreen.ts BENCH_GRACE_KEY): not a setting, written only by an e2e, so a backup must not carry it to another machine"),
     session("ml_release_due:", "run-state", "when a run whose tab closed is released (`{ due, closedAt }`), memory-lifetime", { prefix: true }),
+    session("ml_files_lost:", "run-state", "a run's writes discarded unsaved that its model has not yet been told of (FILE_ATTACHMENTS.md, \"A worker evicted mid-file\"), memory-lifetime: the session's stored note keeps the record", { prefix: true }),
     session("ml_task_chain:", "run-state", "how many turns finished tasks started in a row for a run, memory-lifetime", { prefix: true }),
     local("ml_run_models", "run-state", "the model a run was switched to"),
     local("ml_handed_to_worker", "run-state", "runs handed from a page to the worker"),
     session("ml_pagebuilt", "run-state", "which tab and site built a page's session; tab ids, meaningless in another browser"),
     session("ml_pinned_tabs", "run-state", "tab ids, meaningless in another browser"),
     session("ml_sessions_browser_seen", "run-state", "only that a worker has started in this browser session, which tells an eviction from a restart; meaningless in another browser"),
+    session("ml_browser_token", "run-state", "a random token naming this browser session, stamped on a live run's snapshot so a tab id from another session is void; meaningless in another browser"),
+    session("ml_row_tabs", "run-state", "which tab each session row came to name in this browser session (a hash and a tab id); tab ids, meaningless in another browser"),
     session("ml_pkginstalls", "run-state", "the Python packages each run installed; dies with the run's namespace, and the wheels themselves are in the mirror"),
     session("ml_setting_declined", "run-state", "the guarded settings each run's person declined, which that run does not ask again; meaningless outside the run"),
     session("ml_card_dismissed", "run-state", "the runs whose page card the person closed, so it stays closed across navigation; run hashes, meaningless in another browser"),
+    session("ml_send_dedupe", "run-state", "each sender's idempotency keys of the last fifteen minutes with their first answers (send-dedupe.ts); a retry window, meaningless in another browser"),
     session("ml_py_bridged", "run-state", "runs whose Python cell reached the browser's JavaScript, for their later cells' cards; dies with the namespace"),
     local("ml_energy_", "run-state", "a session's local-model energy per stretch (sw-energy.ts): measured on this machine's stream, and not carried with a session to another", "never", { prefix: true }),
     session("ml_files_listed", "cache", "a fingerprint of each listed session's hiding rules, for the files-changed hint; rebuilt by the next listing"),
@@ -134,6 +138,7 @@ export const INVENTORY: readonly InventoryEntry[] = [
     local("ml_hub_alive", "log", "a heartbeat"),
     local("ml_storage_history", "log", "the storage report's history"),
     local("ml_load_records", "log", "model load records for the predictor"),
+    local("ml_files_sweep_at", "cache", "when the sweep of unheld files last started (FILE_ATTACHMENTS.md, \"The sweep of unheld files\"): another machine sweeps its own files on its own day"),
     local("ml_res_window", "cache", "the resource chart's live window; the preference is ml_res_window_pref"),
     local("ml_res_seen_cards", "cache", "which resource cards were shown"),
     local("ml_bench_env", "cache", "the sandbox's versions, learned on first use"),
@@ -147,7 +152,8 @@ export const INVENTORY: readonly InventoryEntry[] = [
     local("ml_manifests_workspace", "manifests", "keyed by a workspace root's realpath on this machine; the same reason as ml_manifests_global"),
     local("ml_libraries_global", "manifests", "a tier 3 Python library is the person's approval of a file read on this machine; restored elsewhere it would admit an import nobody approved there"),
     local("ml_synthetic_traffic", "run-state", "marks this browser's requests as synthetic (a bench switch); restoring it would relabel real use"),
-    local("ml_wants_reasoning", "cache", "which endpoints answered 400 until the assistant's thinking was passed back; relearned on the first refusal, and another machine's servers may differ", "never"),
+    local("ml_stream_end_seen", "cache", "which (endpoint, model) pairs have ended a streamed answer with its end marker; relearned from the next whole answer, and another machine's servers may differ", "never"),
+    local("ml_wants_reasoning", "cache", "which (endpoint, model) pairs answered 400 until the assistant's thinking was passed back; relearned on the first refusal, and another machine's servers may differ", "never"),
 
     // --- never: not chrome.storage at all ---
     web("ml_dev_hub_url", "the development pairing page's own localStorage"),
@@ -167,6 +173,7 @@ export const OTHER_STORES: readonly { name: string; backup: "yes" | "never"; why
     { name: "ml-values", backup: "never", why: "fetched tables a run holds; refetchable" },
     { name: "ml-archive-folder", backup: "never", why: "a handle to a folder on this machine" },
     { name: "ml-backup-keyring", backup: "never", why: "the backup data key, non-extractable; the backup file carries its wrapped copies instead" },
+    { name: "ml-agent-files", backup: "never", why: "a session's run-made files under /files/agent/, which no backup file carries today; a cell's before copies in it are scratch, dropped when the cell ends, and never carried" },
 ];
 
 /** The config's one secret: in a backup only when it is encrypted, or the person ticked the box. */

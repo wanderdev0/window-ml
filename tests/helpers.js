@@ -154,6 +154,9 @@ function workerTimers() {
     };
 }
 
+/** The browser-session token an eviction the helper plays finds in storage.session (browser-session.ts). */
+const EVICTION_TOKEN = "ab".repeat(16);
+
 // Loads background.js. `onFetch` receives { url, opts, body } (body already
 // JSON-parsed for requests that have one) and returns a response stub.
 // `commandShortcut` is what chrome.commands reports as CURRENTLY bound for the HUD
@@ -161,17 +164,31 @@ function workerTimers() {
 // lets a test declare contextMenus, which GET_INVOCATION reads as "the right-click entry exists".
 // `holdPolicies` is a promise the policy store's first storage read waits on.
 // `holdRestore` is a promise the worker's read of ALL of local storage (its run restore) waits on.
-function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCaptureTab, onPyRun, onTabMessage, onDebuggerCommand, onArchiveOp, onPdfRead, commandShortcut = "Alt+Space", manifestPermissions = ["scripting", "activeTab", "storage", "offscreen"], debuggerPermission = true, manifestVersion = "9.9.9", indexedDB, focusedWindow, openTabs = [], allSites = true, siteGate = false, siteAgents = "always", userScripts, onTabsGet, holdRestore, onNative, dialectInside, pyInside, holdPolicies, onPyDelete, extensionTabs = [], onPyInstallTest, onFsCall, playTables = false, openCreated = false, deniedOrigins = [], alarms = false, pyHeld }) {
+function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetch, onCaptureTab, onPyRun, onTabMessage, onDebuggerCommand, onArchiveOp, onPdfRead, commandShortcut = "Alt+Space", manifestPermissions = ["scripting", "activeTab", "storage", "offscreen"], debuggerPermission = true, manifestVersion = "9.9.9", indexedDB, focusedWindow, openTabs = [], allSites = true, siteGate = false, siteAgents = "always", userScripts, onTabsGet, holdRestore, onNative, dialectInside, pyInside, holdPolicies, onPyDelete, extensionTabs = [], onPyInstallTest, onFsCall, playTables = false, openCreated = false, deniedOrigins = [], alarms = false, pyHeld, sessionFails = {}, onGetFrame, onPyTail }) {
+    // chrome.storage.session as the worker finds it. A test that seeds a run's snapshot and no session plays an EVICTION, as
+    // such rows always have: the mark that this browser session has run a worker is there, and its token, which every
+    // snapshot this browser session wrote is stamped with (browser-session.ts): every seeded snapshot is given it, one copied
+    // from an earlier worker in the test included.
+    // A restart passes `session` (an empty one) itself, and an unstamped snapshot then plays one from before the stamp.
+    const seeded = Object.keys(local).some((k) => k.startsWith("ml_bgrun_"));
+    const session = sessionGiven ?? (seeded ? { ml_sessions_browser_seen: true, ml_browser_token: EVICTION_TOKEN } : {});
+    if (sessionGiven === undefined && seeded) {
+        local = Object.fromEntries(Object.entries(local).map(([k, v]) => [k, k.startsWith("ml_bgrun_") && v && typeof v === "object" ? { ...v, browser: EVICTION_TOKEN } : v]));
+    }
     const calls = [];
     // chrome.runtime.connectNative: each host name asked for, in order. With `onNative(name, end)`, the test plays the
     // native host: `end.send(msg)` delivers a message to the worker's port, `end.close(why)` disconnects it, and the
     // returned function receives what the worker posts. Without it, every connect fails the way an uninstalled host does.
+    // `nativePorts` has one record per connect, in order: `disconnects` counts the worker's `port.disconnect()` calls,
+    // `goneFirst` is set when the far end closed it before the worker did.
     const nativeConnects = [];
+    const nativePorts = [];
     const captures = [];        // captureVisibleTab arg lists, for screenshot tests
     const tabMessages = [];     // chrome.tabs.sendMessage arg lists, for reverse-channel tests
     const tabsCreated = [];     // chrome.tabs.create props, for the PDF-print tab flow
     const tabsRemoved = [];     // chrome.tabs.remove ids
     const tabsBack = [];        // chrome.tabs.goBack ids
+    const tabsReloaded = [];    // chrome.tabs.reload arg lists (a crashed tab reloaded from its session's offer)
     const tabsUpdated = [];     // chrome.tabs.update arg lists (a tab focused, or sent to a new hash)
     const windowsUpdated = [];  // chrome.windows.update arg lists (a window brought forward)
     const pyRuns = [];          // PY_RUN payloads relayed to the offscreen doc (for python_exec tests)
@@ -336,7 +353,14 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                 onCommitted: { addListener: (fn) => committedListeners.push(fn), removeListener: (fn) => { const i = committedListeners.indexOf(fn); if (i >= 0) committedListeners.splice(i, 1); } },
                 onCreatedNavigationTarget: { addListener: (fn) => targetListeners.push(fn) },
                 // Like the browser, a live tab always has a top-frame document: the last one committed, else its first.
-                getFrame: async ({ tabId, frameId }) => (frameId === 0 && docOf(tabId) ? { documentId: docOf(tabId), frameId: 0, ...(urlOf(tabId) ? { url: urlOf(tabId) } : {}) } : null),
+                // Like the browser too, a tab id below 0 (the no-tab sentinel, `NO_TAB`) is refused SYNCHRONOUSLY, by the
+                // argument check, before any promise exists: `Promise.resolve(getFrame(…)).catch()` does not catch it.
+                getFrame: ({ tabId, frameId }) => {
+                    if (!(Number.isInteger(tabId) && tabId >= 0)) throw new Error("Error in invocation of webNavigation.getFrame(object details, optional function callback): Error at parameter 'details': Error at property 'tabId': Value must be at least 0.");
+                    const frame = () => (frameId === 0 && docOf(tabId) ? { documentId: docOf(tabId), frameId: 0, ...(urlOf(tabId) ? { url: urlOf(tabId) } : {}) } : null);
+                    // `onGetFrame(tabId, frameId)`, if given, runs while the call is pending: what changes then is seen after it.
+                    return onGetFrame ? Promise.resolve(onGetFrame(tabId, frameId)).then(frame) : Promise.resolve(frame());
+                },
                 // A same-document navigation (pushState, a fragment) keeps the document: fired by bg.sameDocumentNav only.
                 onHistoryStateUpdated: { addListener: (fn) => sameDocListeners.history.push(fn), removeListener: (fn) => { const i = sameDocListeners.history.indexOf(fn); if (i >= 0) sameDocListeners.history.splice(i, 1); } },
                 onReferenceFragmentUpdated: { addListener: (fn) => sameDocListeners.fragment.push(fn), removeListener: (fn) => { const i = sameDocListeners.fragment.indexOf(fn); if (i >= 0) sameDocListeners.fragment.splice(i, 1); } },
@@ -364,9 +388,20 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                     set: async (obj) => { const changes = changesOf(localStore, obj); Object.assign(localStore, structuredClone(obj)); fireChanged(changes, "local"); },
                     remove: async (keys) => { const ks = Array.isArray(keys) ? keys : [keys]; const changes = Object.fromEntries(ks.filter((k) => k in localStore).map((k) => [k, { oldValue: localStore[k] }])); for (const k of ks) delete localStore[k]; fireChanged(changes, "local"); },
                 },
+                // `sessionFails.get(keys)` / `.set(obj)`: true makes that read or write reject, as a storage error does.
+                // `sessionFails.hold(keys)`: a promise (or undefined) the read waits for before it answers, a slow storage.session.
                 session: {
-                    get: async (keys) => Object.fromEntries((keys == null ? Object.keys(sessionStore) : Array.isArray(keys) ? keys : [keys]).filter((k) => k in sessionStore).map((k) => [k, structuredClone(sessionStore[k])])),
-                    set: async (obj) => { const changes = changesOf(sessionStore, obj); Object.assign(sessionStore, structuredClone(obj)); fireChanged(changes, "session"); },
+                    get: async (keys) => {
+                        // Awaited only when a hold is set: an extra tick on every read reorders the release tests.
+                        const held = sessionFails.hold?.(keys);
+                        if (held) await held;
+                        if (sessionFails.get?.(keys)) throw new Error("storage.session unavailable");
+                        return Object.fromEntries((keys == null ? Object.keys(sessionStore) : Array.isArray(keys) ? keys : [keys]).filter((k) => k in sessionStore).map((k) => [k, structuredClone(sessionStore[k])]));
+                    },
+                    set: async (obj) => {
+                        if (sessionFails.set?.(obj)) throw new Error("storage.session unavailable");
+                        const changes = changesOf(sessionStore, obj); Object.assign(sessionStore, structuredClone(obj)); fireChanged(changes, "session");
+                    },
                     remove: async (keys) => { for (const k of Array.isArray(keys) ? keys : [keys]) delete sessionStore[k]; },
                 },
             },
@@ -392,11 +427,14 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                 lastError: undefined,
                 connectNative: (name) => {
                     nativeConnects.push(name);
+                    const rec = { name, disconnects: 0, goneFirst: false };
+                    nativePorts.push(rec);
                     const onMsg = [], onDisc = [];
                     let closed = false;
                     const close = (why) => {
                         if (closed) return;
                         closed = true;
+                        rec.goneFirst = true;
                         setTimeout(() => {
                             context.chrome.runtime.lastError = why ? { message: why } : undefined;
                             for (const fn of onDisc) fn();
@@ -409,7 +447,7 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                     return {
                         name,
                         postMessage: (m) => { if (closed) throw new Error("Attempting to use a disconnected port object"); receive?.(JSON.parse(JSON.stringify(m))); },
-                        disconnect: () => { closed = true; },
+                        disconnect: () => { closed = true; rec.disconnects++; },
                         onMessage: { addListener: (fn) => onMsg.push(fn) },
                         onDisconnect: { addListener: (fn) => onDisc.push(fn) },
                     };
@@ -425,13 +463,15 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                         if (playTables && msg.wire) msg.read = await playTableReads(msg);
                         return onPyRun ? onPyRun(msg) : { ok: true, value: null, stdout: "" };
                     }
+                    // A detached cell's live tail (offscreen.ts `PY_TAIL`): `onPyTail(msg)` answers (`{ running: true, text }` for a cell still running); none by default, so a cell reads as ended.
+                    if (msg?.type === "PY_TAIL") return onPyTail ? onPyTail(msg) : undefined;
                     if (msg?.type === "PY_DELETE_RUN") { pyDeletes.push(msg); return onPyDelete ? onPyDelete(msg) : { ok: true }; }
                     // python_install's candidate: `onPyInstallTest(msg)` answers for it; by default the import passes.
                     if (msg?.type === "PY_INSTALL_TEST") { pyInstallTests.push(msg); return onPyInstallTest ? onPyInstallTest(msg) : { ok: true }; }
                     if (msg?.type === "PY_INSTALL_STOP") { pyInstallTests.push(msg); return { ok: true, stopped: false }; }
                     if (msg?.type === "PY_END_TURN") { pyEnds.push(msg); return { ok: true }; }
-                    // Whether a run's namespace is still held (offscreen.ts `PY_HAS_RUN`): `pyHeld(run)` answers; none by default.
-                    if (msg?.type === "PY_HAS_RUN") return { held: !!pyHeld?.(msg.run) };
+                    // Whether a run's namespace is still held (offscreen.ts `PY_HAS_RUN`): `pyHeld(run)` answers (true, or `{ count }` for a held namespace of that many names); none by default.
+                    if (msg?.type === "PY_HAS_RUN") { const h = pyHeld?.(msg.run); return { held: !!h, ...(h && typeof h === "object" && "count" in h ? { count: h.count } : {}) }; }
                     if (msg?.type === "PY_DROP_LIBRARIES") { pyDrops.push(msg); return { ok: true, restarted: 1 }; }
                     if (msg?.type === "PY_PREWARM") { pyRuns.push(msg); return onPyRun ? onPyRun(msg) : { ok: true, prewarm: "started" }; }
                     // The session archive's worker, behind the offscreen document: `onArchiveOp(msg)` answers for it.
@@ -545,6 +585,7 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                     return { id };
                 },
                 remove: async (id) => { tabsRemoved.push(id); },
+                reload: async (...args) => { tabsReloaded.push(args); },
                 update: async (...args) => { tabsUpdated.push(args); return { id: args[0] }; },
                 // A tab `create` opened has one entry and no page to go back to: Chrome rejects, in these words.
                 goBack: async (id) => {
@@ -557,19 +598,25 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                 // What `tabs.query({})` answers: `openTabs`, as the browser reports them (a tab on a site the
                 // extension may not read has no `url` and no `title`).
                 query: async () => openTabs.map((t) => ({ ...t })),
-                // One of `openTabs` by id, rejecting like the real API for a tab that is not there.
+                // One of `openTabs` by id, rejecting like the real API for a tab that is not there. A tab id below 0 throws
+                // SYNCHRONOUSLY, as Chrome's argument check does (tabs.json: minimum 0), before any promise exists.
                 // `onTabsGet(id, answer)` (if given) runs after the browser has answered and before the caller sees it: the
                 // moment a tab can change under an answer that is already on its way.
-                get: async (id) => {
-                    const t = openTabs.find((x) => x.id === id);
-                    if (!t) throw new Error(`No tab with id: ${id}.`);
-                    const answer = { ...t };
-                    if (onTabsGet) await onTabsGet(id, answer);
-                    return answer;
+                get: (id) => {
+                    if (!(Number.isInteger(id) && id >= 0)) throw new Error("Error in invocation of tabs.get(integer tabId, optional function callback): Error at parameter 'tabId': Value must be at least 0.");
+                    return tabsGet(id);
                 },
             }
         }
     };
+    /** `tabs.get` once its argument passed the check. */
+    async function tabsGet(id) {
+        const t = openTabs.find((x) => x.id === id);
+        if (!t) throw new Error(`No tab with id: ${id}.`);
+        const answer = { ...t };
+        if (onTabsGet) await onTabsGet(id, answer);
+        return answer;
+    }
     vm.createContext(context);
     /**
      * A cell's `ml.table` reads, played as the real cell makes them: each `ml.table("<literal>")` in its code, in order,
@@ -602,12 +649,13 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
     return {
         calls,
         badges,   // tabId → { text, title } the toolbar button shows there (chrome.action)
-        nativeConnects,
+        nativeConnects, nativePorts,
         captures,
         tabMessages,
         tabsCreated,
         tabsRemoved,
         tabsBack,
+        tabsReloaded,
         tabsUpdated,
         windowsUpdated,
         pyRuns,
@@ -681,6 +729,14 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                 // The gate answers asynchronously, and a fire-and-forget handler answers `undefined`; both resolve here.
                 listeners[0](message, sender, resolve);
             });
+        },
+        /** `send`, and what the listener RETURNED: `kept` is true when it holds the response channel open (`return true`), which a
+         *  handler that answers later must, or Chrome closes the channel and the asker gets nothing. */
+        sendKept: (message, sender = {}) => {
+            if (!siteGate) approveSender(sender);
+            let kept;
+            const answered = new Promise((resolve) => { kept = listeners[0](message, sender, resolve); });
+            return { kept, answered };
         },
         /** Simulates the user closing a tab (chrome.tabs.onRemoved). */
         closeTab: (tabId) => { badges.delete(tabId); for (const fn of tabRemovedListeners) fn(tabId, {}); },   // a tab's badge goes with it
@@ -812,6 +868,7 @@ function loadPageWorld({ onRuntimeMessage, onStream, config, caps, dialectInside
         structuredClone,
         DOMParser: domParser,   // real HTML parsing for turndown (fetch_url HTML→Markdown); see win.DOMParser above
         AbortController,   // a standard web global injected.js uses (e.g. ml.createAgent's cancel())
+        TextEncoder,   // a standard web global: the content script measures an offer's bytes (`offerToolsError`)
         // Real timers: injected.js uses them for waits and for bounding background lookups. Without
         // these, that code hit a ReferenceError swallowed by its own catch — a silently degraded path
         // that tests then "passed" against.
@@ -1054,6 +1111,8 @@ async function loadSidebarWorld({ sync = {}, local = {}, models = [], ollamaMode
     // half second" — and speeding them up would make those assertions meaningless rather than fast.
     const realSetInterval = win.setInterval;
     win.setInterval = (fn, ms, ...rest) => realSetInterval.call(win, fn, Math.min(ms || 0, 120), ...rest);
+    // jsdom has no structuredClone; every extension page does, and the reducer copies what it holds with it (foldTaskAsk).
+    if (typeof win.structuredClone !== "function") win.structuredClone = structuredClone;
     _sidebarWins.push(win);   // closed in an after() hook — the VRAM panel's setInterval keeps the event loop alive otherwise
     const syncStore = { debugMode: "overlay", theme: "auto", ...sync };
     // The event LANE is collapsed by default in the product. Most sidebar tests that touch it are about what
@@ -1114,7 +1173,7 @@ async function loadSidebarWorld({ sync = {}, local = {}, models = [], ollamaMode
                 // The spend chip asks the worker to price a session's calls; `priceCalls(calls)` plays the worker.
                 else if (type === "PRICE_CALLS") cb(priceCalls ? { data: priceCalls(msg.payload.calls) } : { data: null });
                 else if (type === "DUMP_HOUSEKEEPING") { hkCalls.push(msg.payload); cb({ data: hkEvents }); }
-                else if (type === "PYTHON_EXEC") { pyCalls.push(msg.payload); cb({ data: typeof pythonExec === "function" ? pythonExec(msg.payload) : (pythonExec || { ok: true, value: 42, stdout: "" }) }); }   // background wraps: { data: PyResult }
+                else if (type === "PYTHON_EXEC") { pyCalls.push(msg.payload); const r = typeof pythonExec === "function" ? pythonExec(msg.payload) : (pythonExec || { ok: true, value: 42, stdout: "" }); if (r && typeof r.then === "function") r.then((v) => cb({ data: v })); else cb({ data: r }); }   // a promise answers when it settles (a run still going)   // background wraps: { data: PyResult }
                 // The site lists. `siteAccess(payload)` plays the worker (a real bundle's SITE_ACCESS, edits included);
                 // `siteLists` only answers a read with fixed lists.
                 else if (type === "SITE_ACCESS" && siteAccess) Promise.resolve(siteAccess(msg.payload || {})).then((r) => cb(JSON.parse(JSON.stringify(r ?? null))));
@@ -1176,4 +1235,16 @@ function ownRepo() {
     return m[1];
 }
 
-module.exports = { ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };
+/**
+ * The key the worker files a page's session under (`pageSessionKey`, src/session/page-session-key.ts): `pg_` +
+ * base64url(SHA-256(origin + "\n" + hash)). Written out here so a CommonJS test can look a page's row up by it;
+ * tests/page-session-key.test.mjs holds the two equal.
+ * @param {string} origin the page's origin
+ * @param {string} hash the hash the page named
+ * @returns {string} the key
+ */
+function pageKey(origin, hash) {
+    return "pg_" + require("node:crypto").createHash("sha256").update(`${origin}\n${hash}`).digest("base64url");
+}
+
+module.exports = { EVICTION_TOKEN, pageKey, ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };

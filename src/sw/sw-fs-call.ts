@@ -7,9 +7,22 @@
 
 import { ensureOffscreen } from "./sw-offscreen";
 import type { IsoAnswer, IsoFsOp } from "./iso-channel";
+import { FS_HINT_MAX } from "../session/fs-serve";
 
 /** The one text an `ml.fs` error carries from here; the world builds Node's message from the code (ml-fs.ts). */
 export const FS_CALL_FAILED = "ml.fs: the session's files could not be read.";
+
+/**
+ * An exec's result with the reader's ENOSPC line appended, once (FILE_ATTACHMENTS.md, "Space and mounts"): `ml.fs`
+ * builds Node's message from the code alone, so the quota and the ways out reach the model only here. Only when the
+ * exec failed on ENOSPC; a script that caught it and went on gets its result as it is.
+ * @param result the exec's result text
+ * @param hint the line `noSpace()` kept, if any
+ */
+export function withNoSpace(result: string, hint: string | undefined): string {
+    if (!hint || !/^The exec threw: [^\n]*\bENOSPC\b/.test(result) || result.includes(hint)) return result;
+    return `${result}\n${hint}`;
+}
 
 /** How the worker reaches the offscreen document; replaced in tests. */
 export interface FsCallDeps { send: (msg: unknown) => Promise<unknown> }
@@ -22,16 +35,21 @@ const defaultDeps: FsCallDeps = { send: async (msg) => { await ensureOffscreen()
  * @param deps how to reach the offscreen document
  * @returns `fs`, the iso server's dependency, and `end`, which closes the exec's channel (call it when the exec ends)
  */
-export function fsCallFor(runId: string, deps: FsCallDeps = defaultDeps): { fs: (op: IsoFsOp, args: unknown[]) => Promise<IsoAnswer>; end: () => void } {
+export function fsCallFor(runId: string, deps: FsCallDeps = defaultDeps): { fs: (op: IsoFsOp, args: unknown[]) => Promise<IsoAnswer>; end: () => void; noSpace: () => string | undefined } {
     const key = crypto.randomUUID();
     let used = false;
+    // The reader's ENOSPC line, kept here for the exec's result (`withNoSpace`), never given to the world.
+    let hint: string | undefined;   // state: plumbing — one exec's, gone with it
     return {
+        noSpace: () => hint,
         async fs(op, args) {
             used = true;
             let r: unknown;
             try { r = await deps.send({ type: "FS_CALL", key, session: runId, op, args }); } catch { return { error: FS_CALL_FAILED, code: "EIO" }; }
             if (r && typeof r === "object" && "ok" in r) return { ok: (r as { ok: unknown }).ok };
             const code = (r as { code?: unknown } | null)?.code;
+            const h = (r as { hint?: unknown } | null)?.hint;
+            if (code === "ENOSPC" && typeof h === "string" && h.startsWith("ENOSPC: ") && h.length <= FS_HINT_MAX) hint = h;
             return { error: FS_CALL_FAILED, code: typeof code === "string" && /^E[A-Z]+$/.test(code) ? code : "EIO" };
         },
         end() {

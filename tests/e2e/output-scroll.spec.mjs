@@ -5,7 +5,7 @@
 //   2. parked at the BOTTOM → new output keeps scrolling into view (locked to the tail);
 //   3. scrolled to the MIDDLE → new output does NOT snap you back down;
 //   4. scrolled back to the bottom → following resumes.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, inShell, waitInShell } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

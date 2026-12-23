@@ -1,10 +1,15 @@
 // run-payload-check.ts — the shape a page's run-control payload (START_RUN, RESUME_RUN, INJECT_MESSAGE, PAGE_CANCEL_RUN) must have before the worker registers anything for it.
 
 import { LEXICAL_METRICS } from "../contract/contract-config";
+import { samplingIssue } from "../contract/contract-chat";
 
-/** The bounds a run-control payload is held to. Each is well past what `startPayload` (run-assembly.ts) builds. */
+/** The bounds a run-control payload is held to. Each is well past what `startPayload` (run-assembly.ts) builds. The tool
+ *  bounds are UTF-8 bytes and cover every string a page writes into a tool descriptor, and the list as a whole: the
+ *  start card and the model's offer copy them verbatim. The largest builtin is about 1.5 KB of description and 2.6 KB
+ *  of schema; the headroom is for server tools, whose real sizes are not measured. */
 export const RUN_PAYLOAD_LIMITS = {
     runId: 128, toolName: 128, tools: 256, capabilities: 16, images: 64, resumeMessages: 20_000, toolNames: 256, depth: 64, asIs: 64,
+    toolDescriptionBytes: 16_384, toolSchemaBytes: 65_536, toolSummaryBytes: 1_024, capabilityBytes: 64, toolsTotalBytes: 1_048_576,
 } as const;
 
 /** Keys that would reach an object's prototype if a later copy used assignment rather than definition. */
@@ -28,18 +33,20 @@ function runIdError(v: unknown, at = "runId"): string | null {
  * deep payload cannot exhaust the worker's stack while it is checked.
  * @param root the payload
  * @param at its name in an error
+ * @param keys when given, the only keys an error's path names, and only on the root's entries: deeper keys are never
+ *  named, the path stops at the nearest named one, so a check over keys a page wrote never repeats them
  * @returns the first problem, or null
  */
-function structureError(root: unknown, at: string): string | null {
+function structureError(root: unknown, at: string, keys?: ReadonlySet<string>): string | null {
     const stack: [unknown, number, string][] = [[root, 0, at]];
     while (stack.length) {
         const [v, depth, path] = stack.pop()!;
         if (typeof v !== "object" || v === null) continue;
         if (depth > RUN_PAYLOAD_LIMITS.depth) return `${at} is nested deeper than ${RUN_PAYLOAD_LIMITS.depth} levels`;
-        if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) stack.push([v[i], depth + 1, `${path}[${i}]`]); continue; }
+        if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) stack.push([v[i], depth + 1, !keys || depth === 0 ? `${path}[${i}]` : path]); continue; }
         for (const k of Object.keys(v)) {
             if (k === "__proto__") return `${path} has a "__proto__" key`;
-            stack.push([(v as Record<string, unknown>)[k], depth + 1, `${path}.${k}`]);
+            stack.push([(v as Record<string, unknown>)[k], depth + 1, !keys || (depth === 1 && keys.has(k)) ? `${path}.${k}` : path]);
         }
     }
     return null;
@@ -67,12 +74,64 @@ const shape = (fields: Record<string, Check>, required: readonly string[] = []):
     return null;
 };
 
-const remote = shape({ via: oneOf(["openwebui"]), toolId: str, fn: str }, ["via", "toolId", "fn"]);
-const toolName: Check = (v, at) => (typeof v === "string" && v.length > 0 && v.length <= RUN_PAYLOAD_LIMITS.toolName ? null : `${at} must be a name of 1 to ${RUN_PAYLOAD_LIMITS.toolName} characters`);
+/** Made at the first measure: the page script imports this module for the nesting check alone, never a byte count. */
+let utf8: TextEncoder | undefined;   // state: cache
+/** UTF-8 bytes of a string, or of a value as JSON (what the offer and the card are built from); a value JSON cannot
+ *  write counts as over every bound. */
+const byteSize = (v: unknown): number => {
+    if (typeof v === "string") return (utf8 ??= new TextEncoder()).encode(v).length;
+    try { const s = JSON.stringify(v); return s === undefined ? 0 : (utf8 ??= new TextEncoder()).encode(s).length; } catch { return Infinity; }
+};
+/** A check that also bounds the value's size in bytes. */
+const within = (max: number, check: Check): Check => (v, at) => check(v, at) ?? (byteSize(v) > max ? `${at} is longer than ${max} bytes` : null);
+const remote = shape({ via: oneOf(["openwebui"]), toolId: within(RUN_PAYLOAD_LIMITS.toolName, str), fn: within(RUN_PAYLOAD_LIMITS.toolName, str) }, ["via", "toolId", "fn"]);
+const toolName: Check = within(RUN_PAYLOAD_LIMITS.toolName, (v, at) => (typeof v === "string" && v.length > 0 ? null : `${at} must be a name of 1 to ${RUN_PAYLOAD_LIMITS.toolName} bytes`));
 const tool = shape({
-    name: toolName, description: optional(str), parameters: optional(obj), requiresApproval: bool,
-    capabilities: listOf(RUN_PAYLOAD_LIMITS.capabilities, str), precheck: optional(bool), summary: optional(str), remote: optional(remote),
+    name: toolName, description: optional(within(RUN_PAYLOAD_LIMITS.toolDescriptionBytes, str)), parameters: optional(within(RUN_PAYLOAD_LIMITS.toolSchemaBytes, obj)),
+    requiresApproval: bool, capabilities: listOf(RUN_PAYLOAD_LIMITS.capabilities, within(RUN_PAYLOAD_LIMITS.capabilityBytes, str)), precheck: optional(bool),
+    summary: optional(within(RUN_PAYLOAD_LIMITS.toolSummaryBytes, str)), remote: optional(remote),
 }, ["name", "requiresApproval", "capabilities"]);
+/** The tools list: each descriptor bounded, and the list as a whole. */
+const tools = within(RUN_PAYLOAD_LIMITS.toolsTotalBytes, listOf(RUN_PAYLOAD_LIMITS.tools, tool));
+/** One tool a page offers (`ml.offerTools`): the five fields a run is given, `requiresApproval` accepted and never held. */
+const offeredTool = shape({
+    name: toolName, description: optional(within(RUN_PAYLOAD_LIMITS.toolDescriptionBytes, str)), parameters: optional(within(RUN_PAYLOAD_LIMITS.toolSchemaBytes, obj)),
+    summary: optional(within(RUN_PAYLOAD_LIMITS.toolSummaryBytes, str)), capabilities: listOf(RUN_PAYLOAD_LIMITS.capabilities, within(RUN_PAYLOAD_LIMITS.capabilityBytes, str)),
+    requiresApproval: optional(bool),
+}, ["name", "capabilities"]);
+const offeredTools = within(RUN_PAYLOAD_LIMITS.toolsTotalBytes, listOf(RUN_PAYLOAD_LIMITS.tools, offeredTool));
+/** The field names an offer's error may name; every other key is the page's. */
+const OFFER_KEYS: ReadonlySet<string> = new Set(["name", "description", "parameters", "summary", "capabilities", "requiresApproval"]);
+
+/** The nesting and `__proto__` part of the offer check alone: the page side runs it before posting, which a value nested
+ *  past the bound would overflow.
+ * @param tools the offer as the page gave it
+ * @returns the reason it is refused, unprefixed, or null */
+export function offerStructureError(tools: unknown): string | null {
+    return structureError(tools, "tools", OFFER_KEYS);
+}
+
+/**
+ * What is wrong with the tools a page offers (`ml.offerTools`), checked by the content script that holds them and again
+ * by the worker that reads them: the bounds of `RUN_PAYLOAD_LIMITS`, `name` and `capabilities` required, no name twice.
+ * The text names a field path, an index and a bound only, never a byte the page wrote.
+ * @param tools the offer as the page gave it
+ * @returns the reason it is refused, unprefixed, or null when it may be held
+ */
+export function offerToolsError(tools: unknown): string | null {
+    const deep = offerStructureError(tools);
+    if (deep) return deep;
+    const e = offeredTools(tools, "tools");
+    if (e) return e;
+    const seen = new Map<string, number>();
+    for (const [j, t] of (tools as { name: string }[]).entries()) {
+        const i = seen.get(t.name);
+        if (i !== undefined) return `tools[${j}].name repeats tools[${i}].name`;
+        seen.set(t.name, j);
+    }
+    return null;
+}
+
 /** A history message: an object with a role. Its content and tool calls are left as they are: a session saved by an older
  *  build holds tool calls in the wire shape (`function.name`), and the loop and the format adapters read both. */
 const message = shape({ role: oneOf(["system", "user", "assistant", "tool"]) }, ["role"]);
@@ -87,9 +146,9 @@ const rebuild = shape({
  *  value: `maxSteps` to `stepBudget` (a bounded budget or none), and `approvalRouting`, compared to "both" and "external"
  *  only, so an unknown value shows and blocks the gate as "ui" does (redteam-page-run-builtby.test.mjs). */
 const START_FIELDS: Record<string, Check> = {
-    runId: (v, at) => runIdError(v, at), task: str, systemPrompt: str, tools: listOf(RUN_PAYLOAD_LIMITS.tools, tool),
-    model: optional(strOrNull), think: optional(boolOrNull), display: optional(obj), origin: optional(obj), builtBy: optional(oneOf(["worker"])),
-    startedBy: optional(oneOf(["person"])),
+    runId: (v, at) => runIdError(v, at), task: str, systemPrompt: str, tools,
+    model: optional(strOrNull), think: optional(boolOrNull), sampling: optional((v, at) => samplingIssue(v, at)), display: optional(obj), origin: optional(obj), builtBy: optional(oneOf(["worker"])),
+    startedBy: optional(oneOf(["person"])), functionSurface: optional(bool),
     stream: optional(bool), autoApprovePython: optional(bool), autoApproveReadonly: optional(bool),
     // Retired (a same-origin as-you fetch is free, docs/spec/POLICIES.md "One free tier"): still accepted, and dropped, so a
     // run persisted before the upgrade resumes.

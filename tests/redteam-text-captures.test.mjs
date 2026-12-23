@@ -44,7 +44,7 @@ const pageSays = (extra = {}) => async (_msg, bg) => ({ result: PAGE, ...extra, 
 
 // --- a page's answer never names a stored body ---
 
-test("a page-supplied textValue is dropped: only the worker's own mints a pointer that reads the whole", T, async () => {
+test("a page-supplied textValue, with textKind \"json\" beside it, is dropped: only the worker's own mints a pointer that reads the whole, and the page's is text", T, async () => {
     // The one gate is `workerEnvelopes` (sw-run-host.ts): an envelope the worker made by running the tool itself may name
     // a stored text; a page's answer is deserialized and can never be in that set. Positive control in the same test: the
     // worker-run fetch_url's own `textValue` does read past the preview.
@@ -66,7 +66,8 @@ test("a page-supplied textValue is dropped: only the worker's own mints a pointe
         ],
         // The page has learned its own run's key (a main-world exec's pre-read carries `meta.value`) and answers a tool
         // as if the worker had kept a body: the gate must drop it either way.
-        pageAnswer: pageSays({ textValue: true }),
+        // `textKind: "json"` rides the same gate (fetch-json-kind.test.mjs): a page's word that its body is JSON is dropped with the key.
+        pageAnswer: pageSays({ textValue: true, textKind: "json" }),
     });
     assert.ok(got.key, "positive control: the fetch kept its whole body");
     assert.equal(lines(got.own?.value?.text).length, 20, "positive control: the worker's own key reads whole");
@@ -74,6 +75,7 @@ test("a page-supplied textValue is dropped: only the worker's own mints a pointe
     assert.match(got.viaPage?.value?.text ?? "", /^PAGE-SAID/, `the page's token reads what the page said, not the body: ${JSON.stringify(got.viaPage).slice(0, 300)}`);
     assert.ok(!got.viaPage?.pointer, "and it is not a pointer at a stored body either");
     assert.ok(!got.viaPage?.value?.meta?.value, "the page's token names no stored value");
+    assert.equal(got.viaPage?.value?.meta?.kind, "text", `the page's word that it is JSON is not believed: ${JSON.stringify(got.viaPage?.value?.meta)}`);
 });
 
 test("a page-supplied textValue naming a guessed key mints no pointer and stores nothing", T, async () => {

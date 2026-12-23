@@ -1,5 +1,5 @@
 // files-panel.test.mjs — the files panel (src/chat/files-panel.tsx) over the client store and the fake host: when a folder is
-// asked for, what a row shows, what a `files-changed` hint re-lists, and what the header button says. The panel is a
+// asked for, what a row shows, what a `files-changed` hint re-lists, and what the session menu's Files row says. The panel is a
 // plain file tree first; the annotations (hidden, the model's name) are checked as a layer on top of it
 // (docs/spec/FILE_ATTACHMENTS.md, "The files panel" and "The file browser shows the mounts").
 import { test, before, beforeEach } from "node:test";
@@ -17,11 +17,17 @@ const { h, render } = createRequire(import.meta.url)("preact");
 const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 // An effect runs after paint, which jsdom's `requestAnimationFrame` puts a frame away.
 const frame = () => new Promise((r) => setTimeout(r, 60));
+// Wait for something an effect does: it runs a jsdom frame (~16 ms) after the render that asked for it, so a fixed number of
+// `flush` ticks (~1 ms each) is a race against that frame. Polls, with a cap, so a miss fails on its own assertion.
+async function until(done, cap = 400) { for (let i = 0; i < cap && !done(); i++) await flush(1); }
 
-let FilesPanel, FilesButton, filesOpen, loadFilesOpen, setFilesOpen, FILES_OPEN_KEY, cursorTip;
+let FilesPanel, filesLabel, filesButtonShown, filesOpen, loadFilesOpen, setFilesOpen, FILES_OPEN_KEY, cursorTip, filesMode, FILES_MODE_KEY, fileKindOf, parsePath;
 before(async () => {
-    ({ FilesPanel, FilesButton, filesOpen, loadFilesOpen, setFilesOpen, FILES_OPEN_KEY } = await import("../src/chat/files-panel.tsx"));
+    ({ FilesPanel, filesLabel, filesButtonShown, filesOpen, loadFilesOpen, setFilesOpen, FILES_OPEN_KEY } = await import("../src/chat/files-panel.tsx"));
     ({ cursorTip } = await import("../src/sidebar/ui-kit.tsx"));
+    ({ filesMode, FILES_MODE_KEY } = await import("../src/chat/files-panel.tsx"));
+    ({ fileKindOf } = await import("../src/chat/files-kinds.tsx"));
+    ({ parsePath } = await import("../src/chat/files-path.tsx"));
 });
 
 const KEY = "r:aaaa0001";
@@ -41,6 +47,7 @@ async function setup(tree, pageSize, rt = runtime) {
     await flush();
     store.open(KEY);
     await flush();
+    if (root) render(null, root);   // the last test's panel, which would otherwise still answer a "go to"
     root = document.createElement("div");
     document.body.innerHTML = "";
     document.body.appendChild(root);
@@ -60,7 +67,7 @@ const TREE = [
 
 // --- whether the panel is open: closed by default, remembered per device, never moved by an attach ---
 
-beforeEach(() => { filesOpen.value = false; });
+beforeEach(() => { filesOpen.value = false; filesMode.value = "tree"; });
 
 test("the panel is closed by default", () => {
     loadFilesOpen(prefs());
@@ -77,50 +84,41 @@ test("open state survives a reload: the remembered key is read back, and a chang
     assert.equal(filesOpen.value, false);
 });
 
-test("an attach moves the count and does not open the panel", async () => {
+const countText = () => filesLabel(store.filesCount.value.get(KEY)).text;
+
+test("an attach moves the count the Files row says and does not open the panel", async () => {
     await setup(TREE);
     loadFilesOpen(prefs());
-    render(h(FilesButton, { store, sessionKey: KEY }), root);
-    await flush();
-    assert.equal(root.querySelector(".chat-files-n").textContent, "4");
+    await until(() => filesButtonShown(store, KEY));
+    assert.equal(countText(), "4 files");
     host.setFiles(KEY, [TREE[0].children ? dir("attached", [...TREE[0].children, file("new.txt")]) : TREE[0], TREE[1]]);
     store.filesChanged(KEY);
-    await flush();
-    assert.equal(root.querySelector(".chat-files-n").textContent, "5", "the count moved");
+    await until(() => countText() === "5 files");
+    assert.equal(countText(), "5 files", "the count moved");
     assert.equal(filesOpen.value, false, "and the panel stayed shut");
-    assert.equal(root.querySelector(".chat-files-btn").getAttribute("aria-expanded"), "false");
 });
 
-// --- the header button: with the agent's count absent it never presents `attached` as the total ---
+// --- the Files row: with the agent's count absent it never presents `attached` as the total ---
 
-const hover = (el) => { for (const t of ["pointermove", "PointerMove"]) el.dispatchEvent(new dom.window.Event(t, { bubbles: true })); };
-
-test("with `agent` absent the button's name and tip say \"N attached files\"; with it, the total", async () => {
+test("with `agent` absent the row's detail says \"N attached files\"; with it, the total", async () => {
     await setup(TREE);
     host.filesCountsAgent = false;
     await store.refreshFilesCount(KEY);
-    render(h(FilesButton, { store, sessionKey: KEY }), root);
-    await flush();
-    const btn = root.querySelector(".chat-files-btn");
-    assert.equal(btn.getAttribute("aria-label"), "4 attached files");
-    cursorTip.value = null;
-    hover(btn);
-    assert.equal(cursorTip.value?.text, "4 attached files");
+    assert.equal(countText(), "4 attached files");
     host.filesCountsAgent = true;
     host.setFiles(KEY, [TREE[0], dir("agent", [file("out.json"), file("o2.json")])]);
     await store.refreshFilesCount(KEY);
-    await flush();
-    assert.equal(root.querySelector(".chat-files-btn").getAttribute("aria-label"), "6 files", "4 attached and 2 made by runs");
+    assert.equal(countText(), "6 files", "4 attached and 2 made by runs");
 });
 
-test("a runtime that does not list files has no button", async () => {
+test("a runtime that does not list files offers no Files row", async () => {
     await setup(TREE);
     host.filesListed = false;
     await store.refreshFilesCount(KEY);
-    render(h(FilesButton, { store, sessionKey: KEY }), root);
-    await flush();
-    assert.equal(root.querySelector(".chat-files-btn"), null);
+    assert.equal(filesButtonShown(store, KEY), false);
 });
+
+const hover = (el) => { for (const t of ["pointermove", "PointerMove"]) el.dispatchEvent(new dom.window.Event(t, { bubbles: true })); };
 
 // --- listing: lazy, paged ---
 
@@ -421,4 +419,505 @@ test("an `only` that is not a file is drawn as the folder it is on", async () =>
     await flush();
     assert.ok(rowOf("h1")?.matches("button.fp-dir"));
     assert.equal(rowOf("inner"), undefined);
+});
+
+// --- the three views: the tree as before, a list of one folder, a grid of it; the choice is remembered per device ---
+
+const modeBtn = (label) => root.querySelector(`[aria-label="${label} view"]`);
+const lnames = () => [...root.querySelectorAll(".fp-lrow .fp-name")].map((n) => n.textContent);
+const SORTING = [file("b.txt", { size: 5 }), dir("zdir", []), file("a.txt", { size: 50 }), dir("adir", []), file("c10.txt", { size: 7 }), file("c9.txt", { size: 9 })];
+
+test("the view toggle switches between tree, list and grid, and the choice is written and read back", async () => {
+    await setup(TREE);
+    const p = prefs();
+    loadFilesOpen(p);
+    await mountPanel();
+    assert.equal(modeBtn("Tree").getAttribute("aria-checked"), "true", "the tree by default");
+    assert.ok(root.querySelector(".fp-level"));
+    await click(modeBtn("List"));
+    assert.ok(root.querySelector(".fp-list"), "a table of the folder");
+    assert.equal(root.querySelector(".fp-level"), null);
+    assert.equal(p.m.get(FILES_MODE_KEY), "list");
+    await click(modeBtn("Grid"));
+    assert.ok(root.querySelector(".fp-grid"));
+    assert.equal(p.m.get(FILES_MODE_KEY), "grid");
+    loadFilesOpen(prefs({ [FILES_MODE_KEY]: "list" }));
+    assert.equal(filesMode.value, "list", "a reload reads it");
+    loadFilesOpen(prefs({ [FILES_MODE_KEY]: "carousel" }));
+    assert.equal(filesMode.value, "tree", "a value that is not a view is the tree");
+});
+
+test("the list sorts by a header with folders first, reverses on the same header, and says so in aria-sort", async () => {
+    await setup(SORTING);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(modeBtn("List"));
+    const th = (k) => root.querySelector(`.fp-th-${k}`);
+    assert.deepEqual(lnames(), ["adir", "zdir", "a.txt", "b.txt", "c9.txt", "c10.txt"], "by name, folders first, numbers as numbers");
+    assert.equal(th("name").getAttribute("aria-sort"), "ascending");
+    assert.equal(th("size").getAttribute("aria-sort"), "none");
+    await click(th("name").querySelector("button"));
+    assert.deepEqual(lnames(), ["zdir", "adir", "c10.txt", "c9.txt", "b.txt", "a.txt"], "reversed, and the folders are still first");
+    assert.equal(th("name").getAttribute("aria-sort"), "descending");
+    await click(th("size").querySelector("button"));
+    assert.deepEqual(lnames().slice(2), ["b.txt", "c10.txt", "c9.txt", "a.txt"], "by size");
+    assert.equal(th("size").getAttribute("aria-sort"), "ascending");
+    assert.equal(th("name").getAttribute("aria-sort"), "none");
+});
+
+test("a folder row of the list opens on a click and on Enter, and the way up goes to the parent", async () => {
+    await setup(TREE);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(modeBtn("List"));
+    const open = async (name) => { const tr = [...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === name); tr.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await flush(10); };
+    assert.equal(root.querySelector(".fp-up"), null, "nothing above the root");
+    await click([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "attached"));
+    await flush(10);
+    assert.deepEqual(lnames(), ["sub", "a.txt", "b.txt", "c.txt"]);
+    await open("sub");
+    assert.deepEqual(lnames(), ["empty", "deep.txt"]);
+    assert.equal(root.querySelector(".fp-crumb[aria-current=location]").textContent, "sub");
+    await click(root.querySelector(".fp-up"));
+    assert.deepEqual(lnames(), ["sub", "a.txt", "b.txt", "c.txt"]);
+});
+
+test("the list keeps every note and the menu, a shared folder name cannot be opened, and an `only` handle folder is its file", async () => {
+    await setup([dir("attached", [dir("h1", [file("keys.env", { hidden: true })])], { readonly: true }), dir("agent", [file("out.json", { realName: "report.json" })]), dir("twin", []), dir("twin", [])]);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(modeBtn("List"));
+    const tw = [...root.querySelectorAll(".fp-lrow")].filter((r) => r.querySelector(".fp-name").textContent === "twin");
+    assert.equal(tw.length, 2, "two entries, two rows");
+    assert.equal(tw[0].getAttribute("aria-disabled"), "true");
+    await click(tw[0]);
+    assert.deepEqual([...root.querySelectorAll(".fp-crumb")].map((c) => c.textContent), ["Files"], "it did not open");
+    await click([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "attached"));
+    await flush(10);
+    const one = root.querySelector(".fp-lrow");
+    assert.equal(one.querySelector(".fp-name").textContent, "keys.env", "a one-file handle folder is its file");
+    assert.equal(one.querySelector(".fp-handle").textContent, "h1");
+    assert.ok(one.querySelector(".fp-hidden"), "its hidden mark");
+    assert.equal(one.classList.contains("fp-file"), true);
+});
+
+test("the grid draws a kind icon by extension, never a thumbnail, and the kinds are told apart by name alone", async () => {
+    assert.deepEqual(["a.PNG", "b.pdf", "c.csv", "d.py", "e.md", "f.bin", "noext"].map((n) => fileKindOf({ name: n, kind: "file" })), ["image", "pdf", "table", "code", "text", "file", "file"]);
+    assert.equal(fileKindOf({ name: "photo.png", kind: "dir" }), "folder", "a folder is a folder whatever it is called");
+    await setup([file("x.png"), file("y.pdf"), file("z.csv"), file("run.py"), file("n.txt"), file("blob.bin"), dir("d", [])]);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(modeBtn("Grid"));
+    const kindOf = (name) => [...root.querySelectorAll(".fp-tile")].find((t) => t.querySelector(".fp-name").textContent === name).querySelector(".fp-kind-icon").getAttribute("class");
+    for (const [n, k] of [["x.png", "image"], ["y.pdf", "pdf"], ["z.csv", "table"], ["run.py", "code"], ["n.txt", "text"], ["blob.bin", "file"], ["d", "folder"]]) {
+        assert.match(kindOf(n), new RegExp(`fp-kind-${k}\\b`), `${n} is ${k}`);
+    }
+    assert.equal(root.querySelector(".fp-grid img, .fp-grid canvas"), null, "no thumbnails");
+    assert.deepEqual(host.commands.map((c) => c.type).filter((t) => t !== "files.list" && !t.startsWith("session.") && !t.startsWith("policy.")).length, 0);
+});
+
+// --- the path bar: breadcrumbs, completions from the keyboard, a missing path in words, Escape, and the tree opening to the path ---
+
+const pbInput = () => root.querySelector(".fp-path-input");
+const crumbs = () => [...root.querySelectorAll(".fp-crumb")].map((c) => c.textContent);
+const typeInto = async (v) => { const i = pbInput(); i.value = v; i.dispatchEvent(new dom.window.Event("input", { bubbles: true })); await frame(); await flush(8); };
+const press = async (k) => { pbInput().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await frame(); await flush(8); };
+const editPath = async () => { await click(root.querySelector(".fp-path-edit")); await flush(8); };
+const opts = () => [...root.querySelectorAll(".fp-path-opt .fp-path-name")].map((n) => n.textContent);
+const alertText = () => root.querySelector(".fp-path-err")?.textContent ?? null;
+
+test("breadcrumbs: a root and a segment per folder, and a segment goes back there", async () => {
+    await setup(TREE);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(modeBtn("List"));
+    assert.deepEqual(crumbs(), ["Files"]);
+    await click([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "attached"));
+    await flush(10);
+    await click([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "sub"));
+    await flush(10);
+    assert.deepEqual(crumbs(), ["Files", "attached", "sub"]);
+    assert.equal(root.querySelector(".fp-crumb[aria-current=location]").textContent, "sub");
+    await click(root.querySelectorAll(".fp-crumb")[1]);
+    await flush(10);
+    assert.deepEqual(crumbs(), ["Files", "attached"]);
+    assert.deepEqual(lnames(), ["sub", "a.txt", "b.txt", "c.txt"]);
+});
+
+test("completions: a case-insensitive prefix of the folders being typed in; Down moves, Tab and Enter on a suggestion complete, Enter on a path goes", async () => {
+    await setup([dir("attached", [dir("sub", [dir("deeper", [])]), dir("Sunk", []), file("a.txt")]), dir("agent", []), file("notes.txt")]);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(modeBtn("List"));
+    await editPath();
+    await typeInto("A");
+    assert.deepEqual(opts(), ["attached", "agent"], "folders only, by prefix, whatever the case");
+    await typeInto("at");
+    assert.deepEqual(opts(), ["attached"]);
+    await press("Tab");
+    assert.equal(pbInput().value, "attached/", "Tab completes the first suggestion");
+    await flush(12);
+    assert.deepEqual(opts(), ["sub", "Sunk"], "the folders of the parent being typed, lazily listed");
+    await typeInto("attached/su");
+    assert.deepEqual(opts(), ["sub", "Sunk"]);
+    await press("ArrowDown");
+    await press("ArrowDown");
+    assert.equal(root.querySelector(".fp-path-opt.on .fp-path-name").textContent, "Sunk");
+    assert.equal(pbInput().getAttribute("aria-activedescendant"), "fp-path-opt-1");
+    await press("ArrowUp");
+    await press("Enter");
+    assert.equal(pbInput().value, "attached/sub/", "Enter on a suggestion completes it, and does not go");
+    assert.ok(pbInput(), "the field is still open: nothing was gone to");
+    await press("Enter");
+    assert.equal(pbInput(), null, "Enter on a full path goes, and the field closes");
+    assert.deepEqual(crumbs(), ["Files", "attached", "sub"]);
+    assert.deepEqual(lnames(), ["deeper"]);
+});
+
+test("a path that does not exist says so in words, and stays open to be fixed; a file is not a folder; Escape cancels", async () => {
+    await setup(TREE);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(modeBtn("List"));
+    await editPath();
+    await typeInto("attached/nothing");
+    await press("Enter");
+    assert.equal(alertText(), "No such folder: attached/nothing");
+    assert.equal(root.querySelector(".fp-path-err").getAttribute("role"), "alert");
+    assert.ok(pbInput(), "the field stays");
+    await typeInto("attached/a.txt");
+    assert.equal(alertText(), null, "typing clears it");
+    await press("Enter");
+    assert.match(alertText(), /“a\.txt” is a file, not a folder/);
+    await press("Escape");
+    assert.equal(pbInput(), null, "Escape closes the field");
+    assert.equal(alertText(), null);
+    assert.deepEqual(crumbs(), ["Files"], "and goes nowhere");
+});
+
+test("in the tree, going to a path expands the tree down to it and shows the row", async () => {
+    await setup(TREE);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    assert.equal(rowOf("deep.txt"), undefined);
+    await editPath();
+    await typeInto("attached/sub");
+    await press("Enter");
+    await flush(12);
+    assert.equal(root.querySelector('li[data-path="attached/sub"]').getAttribute("aria-expanded"), "true");
+    assert.ok(rowOf("deep.txt"), "its contents are listed");
+    assert.equal(root.querySelector('li[data-path="attached"]').getAttribute("aria-expanded"), "true", "and so is every folder on the way");
+    assert.deepEqual(crumbs(), ["Files", "attached", "sub"]);
+});
+
+test("typing a path does not expand the tree: completions are read from a listing of their own", async () => {
+    await setup(TREE);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await editPath();
+    await typeInto("attached/");
+    assert.ok(opts().includes("sub"));
+    assert.equal(root.querySelector('li[data-path="attached"]').getAttribute("aria-expanded"), "false");
+});
+
+// --- the path bar only navigates, inside the session's files ---
+
+const REFUSED = ["..", "../x", "/etc", "/", "~", "~/x", "a\\b", "a//b", ".", "./a", "attached/..", "attached/../x", "attached/./sub", "attached//sub", "attached\\sub", "attached/a\u0001b", "attached/\u007f", "attached/ /sub", "attached/ /"];
+
+test("typing a path reaches no action: the commands sent are listings and nothing else, whatever the path names", async () => {
+    await setup([dir("attached", [file("keys.env", { hidden: true }), dir("vault", [file("k")], { hidden: true })]), dir("agent", [])]);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(modeBtn("List"));
+    const before = host.commands.filter((c) => c.type !== "files.list").length;
+    for (const path of ["attached/keys.env", "attached/vault", "attached", "agent", "nope"]) {
+        await editPath();
+        await typeInto(path);
+        await press("Enter");
+        if (pbInput()) await press("Escape");
+    }
+    assert.equal(host.commands.filter((c) => c.type !== "files.list").length, before, "no hide, show, open or policy command came from the bar");
+    assert.equal(root.querySelector(".fp-menu"), null, "no row menu was opened");
+    assert.equal(document.querySelector(".chat-dialog"), null, "and no confirmation");
+});
+
+test("a hidden folder completes and lists as the listing shows it: its mark, its name, and nothing read of what is inside", async () => {
+    await setup([dir("vault", [file("secret.txt")], { hidden: true }), dir("vendor", []), file("vault.txt", { hidden: true })]);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(modeBtn("List"));
+    const asked = [];
+    const orig = store.listFiles.bind(store);
+    store.listFiles = (k, p, c) => { asked.push(p); return orig(k, p, c); };
+    await editPath();
+    await typeInto("va");
+    assert.deepEqual(opts(), ["vault"], "a folder only, hidden or not");
+    const opt = root.querySelector(".fp-path-opt");
+    assert.ok(opt.querySelector(".fp-hidden"), "its hidden mark, as in the listing");
+    assert.equal(opt.querySelector(".fp-hidden").getAttribute("aria-label"), "Hidden");
+    assert.deepEqual([...new Set(asked)], [""], "only the folder being typed in was listed, not the hidden one");
+    assert.equal(host.commands.some((c) => c.type === "file.read" || c.type === "files.read"), false);
+});
+
+test("nothing outside the session's files completes or navigates: each refused path says no such folder and sends no listing", async () => {
+    assert.equal(parsePath("attached/sub/"), "attached/sub", "one trailing slash is only what a completion leaves");
+    assert.equal(parsePath(""), "");
+    for (const bad of REFUSED) assert.equal(parsePath(bad), null, JSON.stringify(bad));
+    // the listing may hold names a path may not be typed as (a model writes them): each exists here, so a refusal is told from "not found"
+    const odd = [dir("a\u0001b", []), dir("\u007f", []), dir(" ", [dir("sub", [])])];
+    await setup([dir("attached", [...TREE[0].children, ...odd]), ...TREE.slice(1)]);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(modeBtn("List"));
+    const asked = [];
+    const orig = store.listFiles.bind(store);
+    store.listFiles = (k, p, c) => { asked.push(p); return orig(k, p, c); };
+    for (const bad of REFUSED) {
+        await editPath();
+        await typeInto(bad);
+        await press("Enter");
+        assert.equal(alertText(), `No such folder: ${bad}`, `${JSON.stringify(bad)} is refused in words`);
+        await press("Escape");
+    }
+    const escaping = asked.filter((p) => p !== "" && (p.startsWith("/") || p.startsWith("~") || p.includes("\\") || p.split("/").some((s) => s === ".." || s === "." || s === "")));
+    assert.deepEqual(escaping, [], "no listing was sent with an escaping path");
+    // the one legitimate listing among them is the root's (the part of "attached/..", "attached//sub" before the refusal is never asked)
+    assert.deepEqual([...new Set(asked)].filter((p) => !["", "attached"].includes(p)), [], "only the root and `attached`, which \"attached/..\" completes inside, were listed: a refused path is refused whole");
+});
+
+test("a typed parent that is not a path of the session's files completes nothing and asks nothing", async () => {
+    await setup(TREE);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    const asked = [];
+    const orig = store.listFiles.bind(store);
+    store.listFiles = (k, p, c) => { asked.push(p); return orig(k, p, c); };
+    await editPath();
+    for (const v of ["../", "/", "~/", "a//", "attached/../"]) { await typeInto(v); assert.deepEqual(opts(), [], v); }
+    assert.deepEqual(asked.filter((p) => p !== ""), []);
+});
+
+// --- the view's location is a mount and a path: the shelf today, the shape ready for other mounts ---
+
+test("a tree over a mount lists through that mount, the shelf passes none, and the breadcrumb root is the mount's name", async () => {
+    await setup(TREE);
+    const { FilesTree, mountLabel } = await import("../src/chat/files-panel.tsx");
+    const seen = [];
+    const orig = store.listFiles.bind(store);
+    store.listFiles = (k, p, c, m) => { seen.push([p, m]); return orig(k, p, c, m); };
+    new FilesTree(store, KEY).open("");
+    new FilesTree(store, KEY, "host").open("");
+    await flush();
+    assert.deepEqual(seen, [["", undefined], ["", "host"]]);
+    assert.equal(mountLabel(), "Files", "the shelf is Files");
+    assert.equal(mountLabel("host"), "host");
+    loadFilesOpen(prefs());
+    render(h((await import("../src/chat/files-panel.tsx")).FilesPanelView, { dirs: { "": { entries: [] } }, mount: "host" }), root);
+    await frame();
+    assert.deepEqual(crumbs(), ["host"]);
+});
+
+// --- back and forward: a browser-style history over the folder the panel is in ---
+
+const H = await import("../src/chat/files-history.ts");
+
+test("history: a visit steps; the folder it is in is no step; a new visit after Back drops forward; ends do nothing", () => {
+    let h = H.startHistory();
+    assert.deepEqual(H.goBack(h), h, "nothing behind at the start");
+    assert.deepEqual(H.goForward(h), h, "nothing ahead at the start");
+    h = H.visit(h, "attached");
+    assert.equal(H.visit(h, "attached"), h, "the folder it is already in is no step");
+    h = H.visit(h, "attached/sub");
+    assert.deepEqual(h, { back: ["", "attached"], at: "attached/sub", forward: [] });
+    h = H.goBack(h);
+    assert.deepEqual(h, { back: [""], at: "attached", forward: ["attached/sub"] });
+    assert.deepEqual(H.goForward(h), { back: ["", "attached"], at: "attached/sub", forward: [] }, "Forward undoes Back");
+    h = H.visit(h, "agent");
+    assert.deepEqual(h, { back: ["", "attached"], at: "agent", forward: [] }, "a new visit after Back drops the forward entries");
+});
+
+test("history: replaceAt changes the folder without a step, so Back never lands on the folder replaced", () => {
+    let h = H.visit(H.startHistory(), "gone");
+    h = H.replaceAt(h, "");
+    assert.deepEqual(h, { back: [""], at: "", forward: [] });
+    assert.equal(H.goBack(h).at, "", "Back goes to the root it came from, not to the vanished folder");
+    assert.equal(H.replaceAt(h, ""), h, "the folder it is already in changes nothing");
+});
+
+const navBtn = (label) => root.querySelector(`.fp-navbtn[aria-label="${label}"]`);
+const listRow = (label) => [...root.querySelectorAll(".fp-list .fp-name")].find((n) => n.textContent === label);
+
+test("Back and Forward over list navigation: disabled at the ends, Up is a step, a new visit after Back drops Forward", async () => {
+    await setup(TREE);
+    loadFilesOpen(prefs());
+    filesMode.value = "list";
+    await mountPanel();
+    assert.equal(navBtn("Back").disabled, true, "nothing to go back to at the root");
+    assert.equal(navBtn("Forward").disabled, true, "nothing ahead");
+    await click(listRow("attached"));
+    assert.ok(listRow("a.txt"), "in attached/");
+    assert.equal(navBtn("Back").disabled, false);
+    await click(listRow("sub"));
+    assert.ok(listRow("deep.txt"), "in attached/sub/");
+    await click(navBtn("Back"));
+    assert.ok(listRow("a.txt"), "Back returns to attached/");
+    assert.equal(navBtn("Forward").disabled, false);
+    await click(navBtn("Forward"));
+    assert.ok(listRow("deep.txt"), "Forward goes to attached/sub/ again");
+    assert.equal(navBtn("Forward").disabled, true, "nothing further ahead");
+    await click(root.querySelector(".fp-up"));
+    assert.ok(listRow("a.txt"), "Up goes to attached/");
+    await click(navBtn("Back"));
+    assert.ok(listRow("deep.txt"), "Up was a step: Back returns to attached/sub/");
+    assert.equal(navBtn("Forward").disabled, false, "attached/ is ahead after that Back");
+    await click(listRow("empty"));
+    assert.equal(navBtn("Forward").disabled, true, "a new visit after Back drops the forward entries");
+});
+
+test("in the tree, expanding and collapsing a folder is no step: Back stays disabled", async () => {
+    await setup(TREE);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(rowOf("attached"));
+    assert.ok(rowOf("a.txt"), "expanded");
+    await click(rowOf("attached"));
+    assert.equal(navBtn("Back").disabled, true, "an expand or a collapse adds nothing to go back to");
+});
+
+test("a folder that vanished falls back to the root without a step: Back goes to the folder before it, not to the vanished one", async () => {
+    await setup(TREE);
+    loadFilesOpen(prefs());
+    filesMode.value = "list";
+    await mountPanel();
+    await click(listRow("attached"));
+    await click(listRow("sub"));
+    assert.ok(listRow("deep.txt"), "in attached/sub/");
+    await click(modeBtn("Tree"));
+    host.setFiles(KEY, [dir("attached", [file("a.txt"), file("b.txt"), file("c.txt")]), dir("agent", [])]);
+    store.filesChanged(KEY);
+    await flush(10);
+    await click(modeBtn("List"));
+    await until(() => listRow("attached") && !listRow("deep.txt"));
+    assert.ok(listRow("attached") && !listRow("deep.txt"), "the list fell back to the root");
+    await click(navBtn("Back"));
+    await until(() => listRow("a.txt"));
+    assert.ok(listRow("a.txt"), "Back goes to attached/, the folder before the vanished one");
+});
+
+test("a go from the path bar is a step: Back returns to the folder before it", async () => {
+    await setup(TREE);
+    loadFilesOpen(prefs());
+    filesMode.value = "list";
+    await mountPanel();
+    await editPath();
+    await typeInto("attached/sub");
+    await press("Enter");
+    await flush(10);
+    assert.ok(listRow("deep.txt"), "the path bar went to attached/sub/");
+    assert.equal(navBtn("Back").disabled, false, "the go is a step");
+    await click(navBtn("Back"));
+    await flush(10);
+    assert.ok(listRow("attached") && listRow("agent"), "Back returns to the root");
+});
+
+test("in the tree, Back opens the way to its folder again after a collapse", async () => {
+    await setup(TREE);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    const goTo = async (path) => { await editPath(); await typeInto(path); await press("Enter"); await flush(10); };
+    await goTo("attached/sub");
+    assert.ok(rowOf("deep.txt"), "the path bar opened the way to attached/sub/");
+    await goTo("agent");
+    await click(rowOf("attached"));
+    assert.equal(rowOf("deep.txt"), undefined, "attached/ collapsed");
+    await click(navBtn("Back"));
+    await flush(10);
+    assert.ok(rowOf("deep.txt"), "Back opened the way to attached/sub/ again");
+});
+
+// --- an edits row's "go to": the panel opens the file's folder and marks the file ---
+
+const GOTO_TREE = [dir("agent", [dir("a", [dir("b", [file("c.csv"), file("twin"), file("twin")])]), file("top.txt")])];
+const { GO_TO_SENTENCE } = await import("../src/chat/files-rows.tsx");
+const goToSignal = async () => await import("../src/sidebar/transcript/file-goto.ts");
+const marked = () => [...root.querySelectorAll(".fp-target")];
+const sayings = () => root.querySelector(".fp-path-err")?.textContent;
+
+test("a request for a file opens its folder and marks that row, scrolled into view and focused, in the tree", async () => {
+    const { requestFileGoTo, fileGoTo } = await goToSignal();
+    await setup(GOTO_TREE);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/a/b/c.csv");
+    await until(() => marked().length > 0);
+    assert.deepEqual(listed().slice(0, 4), ["", "agent", "agent/a", "agent/a/b"]);
+    assert.equal(marked().length, 1);
+    assert.equal(marked()[0].querySelector(".fp-name").textContent, "c.csv");
+    await until(() => document.activeElement === marked()[0], 100);
+    assert.equal(document.activeElement, marked()[0], "focused once it is drawn");
+    assert.equal(fileGoTo.value, null, "taken");
+    assert.equal(sayings(), undefined);
+});
+
+test("in the list the folder becomes the view's and the row is marked", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    filesMode.value = "list";
+    await setup(GOTO_TREE);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/a/b/c.csv");
+    await until(() => marked().length > 0);
+    assert.equal(root.querySelector(".fp-crumb[aria-current=location]")?.textContent, "b");
+    assert.equal(marked()[0].querySelector(".fp-name").textContent, "c.csv");
+});
+
+test("in the grid the tile is marked", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    filesMode.value = "grid";
+    await setup(GOTO_TREE);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/a/b/c.csv");
+    await until(() => marked().length > 0);
+    assert.equal(marked()[0].querySelector(".fp-name").textContent, "c.csv");
+});
+
+test("a name the folder does not list marks nothing and says so, as text", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    await setup(GOTO_TREE);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/a/b/<b>gone.csv");
+    await until(() => sayings());
+    assert.equal(sayings(), GO_TO_SENTENCE.missing("<b>gone.csv"));
+    assert.equal(root.querySelector(".fp-path-err b"), null, "drawn as text, never as markup");
+    assert.equal(marked().length, 0);
+});
+
+test("a name two entries share marks nothing and says so", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    await setup(GOTO_TREE);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/a/b/twin");
+    await until(() => sayings());
+    assert.equal(sayings(), GO_TO_SENTENCE.shared("twin"));
+    assert.equal(marked().length, 0);
+});
+
+test("a folder that cannot be opened shows go's own message and marks nothing", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    await setup(GOTO_TREE);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "nowhere/x.csv");
+    await until(() => sayings());
+    assert.ok(sayings(), "a message under the path bar");
+    assert.equal(marked().length, 0);
+});
+
+test("a request for another session's hash is not taken by this panel", async () => {
+    const { requestFileGoTo, fileGoTo } = await goToSignal();
+    await setup(GOTO_TREE);
+    await mountPanel();
+    requestFileGoTo("zzzz9999", "agent/a/b/c.csv");
+    await flush(); await frame();
+    assert.equal(fileGoTo.value?.hash, "zzzz9999", "left for its own panel");
+    assert.equal(marked().length, 0);
+    assert.deepEqual(listed(), [""], "nothing was opened for it");
+    fileGoTo.value = null;
 });

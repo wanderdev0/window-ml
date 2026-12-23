@@ -6,22 +6,24 @@
 // a rename kept on this device would give one session two names on two screens. It arrives with a `session.rename`
 // command, and not before.
 import { signal } from "@preact/signals";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState, useLayoutEffect } from "preact/hooks";
 import type { ArchiveCapability, RuntimeInfo, SessionId, SessionKey, SessionSummary } from "../session/session-host";
-import { IconCamera, IconCompose, IconCopy, IconExport, IconInfo, IconMore, IconPin, IconTrash } from "../sidebar/icons";
-import { summaryFor } from "./session-summary";
+import { IconCamera, IconCompose, IconCopy, IconExport, IconFile, IconInfo, IconMore, IconPin, IconTrash } from "../sidebar/icons";
+import { summaryFor, summaryTab } from "./session-summary";
 import { truncate } from "../sidebar/format";
 import type { ChatStore } from "./chat-store";
 import { Dialog } from "../sidebar/dialog";
 import { mayCommand } from "./grants";
 import { MenuItem } from "./menu";
 import { addPin, dropPin, pinned } from "./view-mode";
+import { forgetDraft } from "../sidebar/drafts";
+import { forgetInGroups, GroupPage, GroupRows } from "./session-groups-ui";
 import { services } from "../sidebar/services";
 import { useDismissAt } from "../sidebar/use-dismiss";
 
 /** Which row's menu is open, and where: ONE for the whole list, so opening a second closes the first. Local state per
  *  row let every `⋮` think it was the only one, and a click on another row's `⋮` counted as a click inside a menu. */
-const openMenu = signal<{ key: string; top: number; left: number; up: boolean } | null>(null);
+const openMenu = signal<{ key: string; top: number; left: number; up: boolean; max?: number } | null>(null);
 
 /** The session a delete is waiting to be confirmed for, or null. One at a time, drawn by `DeleteConfirm`. */
 const confirming = signal<{ s: SessionSummary; rt: RuntimeInfo; title: string } | null>(null);
@@ -74,21 +76,29 @@ async function setPin(store: ChatStore, s: SessionSummary, rt: RuntimeInfo, on: 
  * `onExport` is the one honest difference and the phone draws the same one: a chat is written out of the transcript
  * the page is holding, so it can only be offered where the session is OPEN. Everything else works from either place.
  */
-export function SessionActions({ store, s, rt, title, onExport, onPicked }: {
+export function SessionActions({ store, s, rt, title, onExport, onPicked, withGroups, files }: {
     store: ChatStore; s: SessionSummary; rt: RuntimeInfo; title: string;
     /** present only on the open session, where there is a transcript to write out */
     onExport?: () => void;
     /** close the menu this is drawn in; each surface owns its own */
     onPicked: () => void;
+    /** offer "Add to group…" and "Remove from group": only where the page mounts the group dialog (the chat page) */
+    withGroups?: boolean;
+    /** present only on the open session, and only where the runtime has said it holds files: the row that opens and closes the files panel, with the count as its detail */
+    files?: { detail: string; toggle: () => void };
 }) {
     const key: SessionKey = `${s.id.runtime}:${s.id.hash}`;
     const peek = usePeek(store, s.id, rt, key, s);
+    const [page, setPage] = useState<"main" | "groups">("main");
+    if (page === "groups") return <GroupPage store={store} sessionKey={key} onBack={() => setPage("main")} onPicked={onPicked} />;
     const pinnedNow = isPinned(s);
     const act = (run: () => void) => () => { onPicked(); run(); };
     return (
         <>
-            <MenuItem icon={<IconInfo />} label="Summary" onPick={act(() => { summaryFor.value = key; })} />
+            <MenuItem icon={<IconInfo />} label="Summary" onPick={act(() => { summaryTab.value = "summary"; summaryFor.value = key; })} />
+            {files ? <MenuItem icon={<IconFile />} label="Files" detail={files.detail} onPick={act(files.toggle)} /> : null}
             <MenuItem icon={<IconPin />} label={pinnedNow ? "Unpin" : "Pin to the top"} onPick={act(() => void setPin(store, s, rt, !pinnedNow))} />
+            {withGroups ? <GroupRows sessionKey={key} onOpen={() => setPage("groups")} onPicked={onPicked} /> : null}
             {mayRename(rt) ? <MenuItem icon={<IconCompose />} label="Rename…" onPick={act(() => { renaming.value = { s, rt, title }; })} /> : null}
             {/* KEPT AND GREYED rather than dropped. A row that disappears teaches nothing and makes the menu a
                 different shape every time; one that stays says what is in the way, which is usually something the
@@ -108,7 +118,7 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
     const key = `${s.id.runtime}:${s.id.hash}`;
     const m = openMenu.value;
     const at = m?.key === key ? m : null;
-    const setAt = (v: { top: number; left: number; up: boolean } | null) => { openMenu.value = v ? { key, ...v } : (openMenu.value?.key === key ? null : openMenu.value); };
+    const setAt = (v: { top: number; left: number; up: boolean; max?: number } | null) => { openMenu.value = v ? { key, ...v } : (openMenu.value?.key === key ? null : openMenu.value); };
     const btn = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
     useEffect(() => {
@@ -121,20 +131,38 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
         document.addEventListener("keydown", onKey);
         window.addEventListener("resize", close);
         // The list scrolling under an open menu would leave it pointing at a different row.
-        document.addEventListener("scroll", close, true);
+        // The menu's own scrolling (a long list of groups) is not the list scrolling away from under it.
+        const onScroll = (e: Event) => { if (!menu.current?.contains(e.target as Node)) close(); };
+        document.addEventListener("scroll", onScroll, true);
         return () => {
             document.removeEventListener("pointerdown", onDown);
             document.removeEventListener("keydown", onKey);
             window.removeEventListener("resize", close);
-            document.removeEventListener("scroll", close, true);
+            document.removeEventListener("scroll", onScroll, true);
         };
     }, [!!at]);
     const open = () => {
         const r = btn.current?.getBoundingClientRect();
         if (!r) return;
-        const up = r.bottom + 110 > window.innerHeight;   // not enough room below: open upwards
+        const up = r.bottom + 110 > window.innerHeight;   // a first guess; corrected below once the menu's height is known
         setAt({ top: up ? r.top - 4 : r.bottom + 4, left: Math.max(8, r.right - 190), up });
     };
+    // THE MENU'S REAL HEIGHT DECIDES WHICH WAY IT OPENS. The guess above took every menu as 110px; one with a greyed
+    // row's reason, or the groups, is taller, and on a row just above that line it opened down past the window's foot.
+    // Measured before paint, so it never shows in the wrong place; flipped only when the other side has more room. Where
+    // it fits on NEITHER side it takes the roomier one and is capped to it, scrolling inside the window (`max`). The
+    // height is the content's (`scrollHeight`), which the cap does not change, so this settles in one pass.
+    useLayoutEffect(() => {
+        if (!at || !menu.current || !btn.current) return;
+        const m = menu.current;
+        const h = m.scrollHeight + (m.offsetHeight - m.clientHeight);
+        const r = btn.current.getBoundingClientRect();
+        const below = window.innerHeight - r.bottom - 8, above = r.top - 8;
+        const up = at.up ? !(h > above && below > above) : h > below && above > below;   // move only when this side does not fit and the other has more room
+        const room = Math.floor(up ? above : below);
+        const max = h > room ? room : undefined;
+        if (up !== at.up || max !== at.max) setAt({ top: up ? r.top - 4 : r.bottom + 4, left: at.left, up, max });
+    }, [at?.top, at?.up]);
     const { at: shown, closing } = useDismissAt(at);
     return (
         <>
@@ -143,8 +171,8 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
                 <IconMore />
             </button>
             {shown ? (
-                <div ref={menu} class={`chat-menu chat-row-menu${shown.up ? " up" : ""}${closing ? " leaving" : ""}`} role="menu" style={`top:${shown.top}px;left:${shown.left}px`}>
-                    <SessionActions store={store} s={s} rt={rt} title={title} onPicked={() => setAt(null)} />
+                <div ref={menu} class={`chat-menu chat-row-menu${shown.up ? " up" : ""}${closing ? " leaving" : ""}`} role="menu" style={`top:${shown.top}px;left:${shown.left}px${shown.max != null ? `;max-height:${shown.max}px` : ""}`}>
+                    <SessionActions store={store} s={s} rt={rt} title={title} onPicked={() => setAt(null)} withGroups />
                 </div>
             ) : null}
         </>
@@ -174,7 +202,7 @@ export function DeleteConfirm({ store }: { store: ChatStore }) {
         setBusy(true);
         const r = await store.send({ type: "session.delete", session: c.s.id });
         // A failure is already a notice (ChatStore.send); the dialog closes either way rather than sitting on an error.
-        if (r.ok) dropPin(key);
+        if (r.ok) { dropPin(key); forgetInGroups(key); forgetDraft(key); }
         confirming.value = null;
     };
     return (

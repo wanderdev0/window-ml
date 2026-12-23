@@ -1,8 +1,9 @@
 // secret-fake.ts — the per-session fake that stands in for a secret in `/files` bytes, and the splice that puts the real bytes back when a fake or a marker is written to the file that holds them (rulings 100 and 101, SECRET_HANDLES.md).
 
-import { API_KEY_SLUG, GITHUB_TOKEN, type SecretField } from "./secret-scrub";
+import { API_KEY_SLUG, githubTokenSpans, type SecretField } from "./secret-scrub";
 import { valueForms } from "./secret-registry";
 import { byteString, foldAscii } from "./secret-mask";
+import { bytesToB64 } from "./contract/bytes-b64";
 
 /** One form of one secret, in the stable order fakes are derived in: the config's fields in a fixed order, then the
  *  registry's entries in their stored order, each name's forms in their own order. `name` is the registry name or the
@@ -203,8 +204,8 @@ export function fakeSecretBytes(bytes: Uint8Array, forms: readonly FakedForm[]):
         const fake = m.occurrence ? forms[m.form].fake : undefined;
         if (fake?.length === m.end - m.at) bytes.set(utf8.encode(fake), m.at); else bytes.fill(STAR, m.at, m.end);
     }
-    const tokens = [...s.matchAll(new RegExp(GITHUB_TOKEN))];
-    for (const t of tokens) bytes.fill(STAR, t.index, t.index + t[0].length);
+    const tokens = githubTokenSpans(s);
+    for (const [a, b] of tokens) bytes.fill(STAR, a, b);
     return matches.length + tokens.length;
 }
 
@@ -251,9 +252,8 @@ export class FakedKeysClash extends Error {
 /** Bytes masked as {@link fakeSecretBytes} masks them, in a copy. */
 const fakedBytes = (b: Uint8Array, forms: readonly FakedForm[]): Uint8Array => { const c = b.slice(); fakeSecretBytes(c, forms); return c; };
 
-/** Base64 to bytes and back, for a wire-form `{ $bytes }`. */
+/** Base64 to bytes, for a wire-form `{ $bytes }`. */
 const fromBase64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-const toBase64 = (b: Uint8Array): string => { let bin = ""; for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(bin); };
 
 /** Whether `v` is a plain object: a prototype of null or of some realm's `Object.prototype`. */
 const isPlain = (v: object): boolean => { const p = Object.getPrototypeOf(v); return p === null || Object.getPrototypeOf(p) === null; };
@@ -294,7 +294,7 @@ export function fakeValue<T>(v: T, forms: readonly FakedForm[], wire = false): T
         if (Array.isArray(x)) return x.map((y, n) => build(y, false, `${path}[${n}]`));
         if (!isPlain(x)) return x;
         const o = x as Record<string, unknown>, keys = Object.keys(o);
-        if (isBytesTag(o, keys, wrapped)) return { $bytes: toBase64(fakedBytes(fromBase64(o.$bytes as string), forms)) };
+        if (isBytesTag(o, keys, wrapped)) return { $bytes: bytesToB64(fakedBytes(fromBase64(o.$bytes as string), forms)) };
         const wrap = isWrap(o, keys, wrapped);
         const out: Record<string, unknown> = Object.getPrototypeOf(o) === null ? Object.create(null) : {};
         for (const k of keys) {

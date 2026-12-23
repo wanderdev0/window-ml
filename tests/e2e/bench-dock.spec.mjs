@@ -7,8 +7,8 @@
 // full-page lands where you left rather than on the sessions list.
 //
 // A real browser, because every one of these is about layout, drag, or persistence across a remount.
-import { test, expect } from "@playwright/test";
-import { launchExtension, configureExtension, waitForMl, openRunInSidebar, inShell } from "./harness.mjs";
+import { test, expect } from "./fake-log-fixture.mjs";
+import { launchExtension, configureExtension, waitForMl, openRunInSidebar, inShell, fillCodeMirror } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -94,7 +94,7 @@ test("✕ closes the drawer and KEEPS the script — closing is not discarding",
         await frame.locator('[aria-label="Python bench"]').click();
         const drawer = frame.locator(".bench-drawer");
         await expect(drawer).toBeVisible();
-        await drawer.locator(".bench-code .cm-content").fill("return 6 * 7   # my work in progress");
+        await fillCodeMirror(drawer.locator(".bench-code .cm-content"), "return 6 * 7   # my work in progress");
         // The draft is persisted when it RUNS, and the bench also reads it back on mount; either way what
         // must not happen is that closing throws it away.
         await drawer.locator(".bench-play").click();
@@ -382,7 +382,7 @@ test("the drawer's grab handle is centred, and nothing interactive sits under it
 const editorText = (field) => field.locator(".cm-line").allTextContents().then((lines) => lines.join("\n"));
 
 const runInBench = async (frame, code) => {
-    await frame.locator(".bench-code .cm-content").fill(code);
+    await fillCodeMirror(frame.locator(".bench-code .cm-content"), code);
     await frame.locator(".bench-play").click();
     // …but only once it has actually STARTED, or an immediate check catches the pre-run state.
     for (let i = 0; i < 30 && !(await frame.locator(".bench-outpane").count()); i++) await sleep(100);
@@ -405,7 +405,7 @@ test("the output pane tabs its sections, and lands you on the value rather than 
         await runInBench(frame, "print('one')\nprint('two')\nreturn {'answer': 42}");
 
         const tabs = frame.locator(".bench-tab");
-        expect(await tabs.allTextContents()).toEqual(["stdout", "value"]);
+        expect(await tabs.allTextContents()).toEqual(["stdout", "value", "variables"]);
         await expect(frame.locator(".bench-tab.on"), "the VALUE is what you ran it for").toHaveText("value");
         await expect(frame.locator(".bench-outbody")).toContainText("42");
         // Nothing is folded away: the thing you ran the script to see is on screen, not behind a disclosure.
@@ -479,7 +479,7 @@ test("full-page draws the same tabbed output pane the drawer does", async () => 
         await expect(frame.locator(".bench-drawer")).toHaveCount(0);
 
         await runInBench(frame, "print('one')\nreturn {'answer': 42}");
-        expect(await frame.locator(".bench-tab").allTextContents()).toEqual(["stdout", "value"]);
+        expect(await frame.locator(".bench-tab").allTextContents()).toEqual(["stdout", "value", "variables"]);
         await expect(frame.locator(".bench-tab.on")).toHaveText("value");
         await expect(frame.locator(".bench-div")).toBeVisible();
         // …and it is using the VIEW's height rather than its content's, or the divider has nothing to divide.
@@ -597,7 +597,7 @@ test("the bench streams stdout as the script runs, and the value supersedes it a
         // Pyodide's download rather than about the tee.
         await runInBench(frame, "print('warm')");
 
-        await frame.locator(".bench-code .cm-content").fill(
+        await fillCodeMirror(frame.locator(".bench-code .cm-content"),
             "import time\nprint('FIRST')\ntime.sleep(2)\nprint('SECOND')\nreturn {'answer': 42}");
         await frame.locator(".bench-play").click();
 
@@ -612,7 +612,7 @@ test("the bench streams stdout as the script runs, and the value supersedes it a
         // SETTLED: the real result supersedes the live stdout, and the value is what you land on — the
         // streaming pass must not leave you pinned to stdout, since you never chose it.
         await expect(frame.locator('.bench-play[aria-label="Run"]')).toBeVisible({ timeout: 20000 });
-        expect(await frame.locator(".bench-tab").allTextContents()).toEqual(["stdout", "value"]);
+        expect(await frame.locator(".bench-tab").allTextContents()).toEqual(["stdout", "value", "variables"]);
         await expect(frame.locator(".bench-tab.on"), "an auto-pick never sticks — only a click does").toHaveText("value");
         await expect(frame.locator(".bench-outbody")).toContainText("42");
         await frame.locator(".bench-tab", { hasText: "stdout" }).click();
@@ -635,7 +635,7 @@ test("Stop interrupts a running bench script, and its kept variables survive", a
         await ext.sw.evaluate(() => chrome.storage.session.set({ ml_bench_stop_grace_ms: 20000 }));
         await frame.locator('[aria-label="Python bench"]').click();
         await runInBench(frame, "kept_before = 41\nprint('SET')");
-        await frame.locator(".bench-code .cm-content").fill("print('LOOPING')\nwhile True:\n    pass");
+        await fillCodeMirror(frame.locator(".bench-code .cm-content"), "print('LOOPING')\nwhile True:\n    pass");
         await frame.locator(".bench-play").click();
         const stop = frame.locator('.bench-play[aria-label="Stop"]');
         await expect(stop, "the running script's button is Stop").toBeVisible({ timeout: 20000 });
@@ -657,7 +657,7 @@ test("a bench script that cannot answer the interrupt is restarted at the shippe
     try {
         await frame.locator('[aria-label="Python bench"]').click();
         await runInBench(frame, "kept_before = 41\nprint('SET')");
-        await frame.locator(".bench-code .cm-content").fill("import time\nprint('SLEEPING')\ntime.sleep(30)");
+        await fillCodeMirror(frame.locator(".bench-code .cm-content"), "import time\nprint('SLEEPING')\ntime.sleep(30)");
         await frame.locator(".bench-play").click();
         const stop = frame.locator('.bench-play[aria-label="Stop"]');
         await expect(stop, "the running script's button is Stop").toBeVisible({ timeout: 20000 });
@@ -793,7 +793,7 @@ test("the bench keeps its script and its last result across a dock switch", asyn
         await expect(frame.locator(".bench-outbody")).toContainText("7");
         // An EDIT after the run, unsaved by any button — the state most easily lost, and the one a person is
         // most annoyed to lose.
-        await frame.locator(".bench-code .cm-content").fill("print('kept across the switch')\nreturn {'n': 7}\n# an edit nobody pressed save on");
+        await fillCodeMirror(frame.locator(".bench-code .cm-content"), "print('kept across the switch')\nreturn {'n': 7}\n# an edit nobody pressed save on");
 
         // …to full page.
         await frame.locator('[aria-label="Expand the Python bench"]').click();
@@ -978,9 +978,11 @@ test("the bench KEEPS its variables between runs — listed, completable, and re
         await runInBench(frame, "int(grid.sum())");
         await expect(frame.locator(".bench-outbody")).toContainText("276");
 
-        // The environment panel lists it, with its type.
-        await frame.locator(".bench-env-btn").click();
+        // The output pane's `variables` tab lists it, with its type.
+        await frame.locator(".bench-tab", { hasText: "variables" }).click();
         await expect(frame.locator(".bench-env-vars li", { hasText: "grid" })).toContainText("ndarray");
+        // …and its VALUE, one bounded line from the sandbox, drawn as text beside the type.
+        await expect(frame.locator(".bench-env-vars li", { hasText: "grid" }).locator(".bench-env-val")).toContainText("array(");
         // …and ONLY it: the worker's per-run inputs (INJECTED_IMAGE_B64/INJECTED_TABLES_JSON) were set in the
         // bench namespace too, and listed as two kept variables no script had defined.
         await expect(frame.locator(".bench-env-vars li")).toHaveCount(1);
@@ -988,7 +990,7 @@ test("the bench KEEPS its variables between runs — listed, completable, and re
         // Completion from the LIVE object — static analysis alone cannot type a numpy call's result. The first
         // request may load Jedi and fall back, so keep typing the way a person would.
         const content = frame.locator(".bench-code .cm-content");
-        await content.fill("grid.s");
+        await fillCodeMirror(content, "grid.s");
         await expect.poll(async () => {
             await content.press("Backspace"); await content.pressSequentially("s", { delay: 30 });
             await sleep(700);
@@ -997,7 +999,6 @@ test("the bench KEEPS its variables between runs — listed, completable, and re
         await content.press("Escape");
 
         // Reset forgets them; the next run starts empty and says nothing about a restart (it was asked for).
-        await frame.locator(".bench-env-btn").click();
         await frame.locator(".bench-env-reset").click();
         await expect(frame.locator(".bench-env-vars li")).toHaveCount(0);
         await runInBench(frame, "grid");

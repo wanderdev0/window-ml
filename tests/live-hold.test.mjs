@@ -185,6 +185,61 @@ test("the calls that have no step yet stay where they are drawn, while the first
     render(null, host);
 });
 
+// --- what a hold keeps: the stream as it was last written, not as it was last drawn ---
+test("a held call shows all it was written with when its last piece and its step reach the page in one render", async () => {
+    reset();
+    const { onDebug, forgetSessionReduced } = await import("../src/sidebar/debug-reducer.ts");
+    const hash = "lhstale1";
+    forgetSessionReduced(hash);
+    const ev = (kind, f) => ({ kind, id: hash, ts: Date.now(), save: false, session: { hash, turn: 1 }, ...f });
+    onDebug({ kind: "agent", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, task: "t", model: "m", maxSteps: 10, config: null });
+    const code = '{"code": "print(1)\\nprint(2)"}';
+    const piece = (n, args) => ev("agent-stream", { step: 1, localStep: 1, calls: [{ index: 0, name: "python_exec", args, chars: args.length, fragments: n }] });
+    const s = () => store.sessionMap.get(hash);
+    const view = () => h(hold.HeldLive, { ls: s().liveStream, final: s().liveLast, landed: () => 1, render: (x) => h("i", { id: "live", "data-fragments": x.calls[0].fragments }, x.calls[0].args) });
+    hold.liveMounted(0, Date.now());                              // just shown: the whole minimum is owed
+    onDebug(piece(1, code.slice(0, 3)));
+    render(view(), host); await wait(20);
+    assert.equal(host.querySelector("#live")?.textContent, code.slice(0, 3));
+    // The throttle's last flush and the parsed step, reduced before the page draws again (a fast model, a busy page).
+    onDebug(piece(14, code));
+    onDebug(ev("agent-step", { step: 1, seq: 1, tool: "python_exec", arguments: { code: "print(1)\nprint(2)" }, pending: true }));
+    // An auto-approved cell's DONE is a second agent-step, reduced after the stream has gone: it must not take the kept stream away.
+    onDebug(ev("agent-step", { step: 1, seq: 1, tool: "python_exec", arguments: { code: "print(1)\nprint(2)" }, pending: false, result: "1\n2" }));
+    assert.equal(s().liveStream, undefined, "the step cleared the stream");
+    render(view(), host); await wait(20);
+    assert.equal(host.querySelector("#live")?.textContent, code, "held as it was last written: the step's characters fly from all of it");
+    assert.equal(host.querySelector("#live")?.dataset.fragments, "14", "and it counts the pieces it came in, so it reads as streamed");
+    hold.liveUnmounted(0);
+    render(null, host);
+});
+
+test("a later step's stream is held as itself, never as the stream an earlier step kept", async () => {
+    reset();
+    const { onDebug, forgetSessionReduced } = await import("../src/sidebar/debug-reducer.ts");
+    const hash = "lhstale2";
+    forgetSessionReduced(hash);
+    const ev = (kind, f) => ({ kind, id: hash, ts: Date.now(), save: false, session: { hash, turn: 1 }, ...f });
+    onDebug({ kind: "agent", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, task: "t", model: "m", maxSteps: 10, config: null });
+    const one = '{"code": "print(1)"}', two = '{"code": "print(2)"}';
+    const piece = (step, args) => ev("agent-stream", { step, localStep: step, calls: [{ index: 0, name: "python_exec", args, chars: args.length, fragments: 3 }] });
+    const s = () => store.sessionMap.get(hash);
+    const view = () => h(hold.HeldLive, { ls: s().liveStream, final: s().liveLast, landed: () => 0, render: (x) => h("i", { id: "live" }, x.calls[0].args) });
+    hold.liveMounted(0, Date.now());                              // just shown: the whole minimum is owed
+    onDebug(piece(1, one));
+    onDebug(ev("agent-step", { step: 1, seq: 1, tool: "python_exec", arguments: { code: "print(1)" }, pending: true }));
+    onDebug(ev("agent-step", { step: 1, seq: 1, tool: "python_exec", arguments: { code: "print(1)" }, pending: false, result: "1" }));
+    onDebug(piece(2, two));                                       // step 2 is written and drawn
+    render(view(), host); await wait(20);
+    assert.equal(host.querySelector("#live")?.textContent, two);
+    onDebug({ kind: "agent-result", id: hash, ts: Date.now(), save: false, session: { hash, turn: 1 }, summary: "done", steps: 2 });   // the run ends: the stream clears with no step to keep it
+    assert.equal(s().liveStream, undefined, "the result cleared the stream");
+    render(view(), host); await wait(20);
+    assert.equal(host.querySelector("#live")?.textContent, two, "held as step 2's, not step 1's kept stream");
+    hold.liveUnmounted(0);
+    render(null, host);
+});
+
 // --- the wiring, pinned at the source ---
 test("a code step holds itself open for a command waiting on the person, and the dot and its tip say whose turn it is", () => {
     const rd = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
@@ -196,4 +251,9 @@ test("a code step holds itself open for a command waiting on the person, and the
     assert.match(ad, /waiting for your answer to the command it started/);
     assert.match(rd("../src/chat/chat.css"), /html\[data-calm\] \.tt-layer \{ --notice: var\(--accent\); --notice-fg: var\(--accent-fg\); --busy: var\(--accent\); \}/, "--busy is blue where the tooltip layer (outside .chat) reads it, and only there");
     assert.match(rd("../src/sidebar/transcript/live-call.tsx"), /fold-rail fold-rail-still/, "the live call wears the rail, still");
+});
+
+test("the sidebar hands the hold the stream the step kept", () => {
+    const ad = readFileSync(new URL("../src/sidebar/transcript/agent-detail.tsx", import.meta.url), "utf8");
+    assert.match(ad, /<HeldLive ls=\{s\.liveStream\} final=\{s\.liveLast\}/);
 });

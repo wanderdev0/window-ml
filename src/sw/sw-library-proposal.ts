@@ -12,7 +12,7 @@ import { LIBRARY_MAX_BYTES, type LibraryRequest } from "../shell/stored-librarie
 import { addLibrary, storedLibraries } from "./sw-libraries";
 import { pythonLibrary } from "./sw-python";
 import { recordRunLog } from "./sw-run-log";
-import { shRun, type ShCallContext } from "./sw-shell-call";
+import { shRun, streamShaOf, type ShCallContext } from "./sw-shell-call";
 import { withShell } from "./sw-shell";
 import { spawnBound } from "./sw-spawn";
 import type { ShResult } from "../shell/sh-call";
@@ -94,8 +94,9 @@ export async function checkLibraryProposal(ctx: ShCallContext, args: Record<stri
     if (out.size > LIBRARY_MAX_BYTES || !out.complete) return { error: `Error: ${d.path} is ${out.size} bytes; a library is at most ${LIBRARY_MAX_BYTES}.` };
     const bytes = new TextEncoder().encode(out.text);
     const sha = hex(await crypto.subtle.digest("SHA-256", bytes));
-    if (out.sha256 !== f.sha256 || sha !== f.sha256)
-        return { error: `Error: ${d.path} changed while it was read, or is not UTF-8 text (sha256 ${f.sha256} resolved, ${out.sha256} read).` };
+    const read = streamShaOf(out);
+    if (read !== f.sha256 || sha !== f.sha256)
+        return { error: `Error: ${d.path} changed while it was read, or is not UTF-8 text (sha256 ${f.sha256} resolved, ${read} read).` };
     const shape = await pythonLibrary("shape", { name: d.module, source: out.text, sha256: sha, names: [] });
     if (shape.why) return { error: `Error: ${d.module} is not a library the dialect can admit: ${shape.why}.` };
     const names = libraryNames(d, shape);

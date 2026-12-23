@@ -15,6 +15,13 @@ import { DeviceRegistry, type DeviceState } from "../hub/runtime/hub-devices";
 import type { DeviceInfo } from "../session/session-host";
 import { LOCAL_RUNTIME, localRuntimeId, runSessionCommand, sessionServer } from "./sw-sessions";
 import { fileChunks } from "./sw-file-chunks";
+import { recordRunLog } from "./sw-run-log";
+import { defineState } from "../state-registry";
+
+defineState({
+    id: "hub.admitted", scope: "browser", realm: "worker", audience: "human", lostOn: [],
+    describe: "The sealed hub commands this runtime has already admitted, per sending device: random nonces with an expiry two clock windows out, kept in the hub keyring's devices record beside the allowlist so a replay after a reconnect, a worker eviction or a browser restart is refused (DeviceRegistry.admit). Names no session, command or body; never listed, sent or backed up.",
+});
 
 /** Where this browser stands with a hub, for Settings. `unpaired` is the usual state and not an error. */
 export type HubState =
@@ -95,6 +102,8 @@ export function ensureHubRuntime(): Promise<void> {
                 devices,
                 signer: me.identity,
                 files: fileChunks,
+                // A session's drop goes to its own execution log; the index is no run, so its drop goes to the hub's log.
+                runLog: (run, report) => (run === "index" ? note(`index frame dropped: ${report.reason}`) : recordRunLog(run, report)),
                 side: {
                     localIds: [localRuntimeId(), LOCAL_RUNTIME],
                     list: () => sessionServer.shownList(),

@@ -1,0 +1,2155 @@
+{
+  "commit": "34040461478123a1c026707c3a1eaf97f050326b",
+  "extracted_at": "2026-12-18T20:32:28+00:00",
+  "rows": {
+    "env": {
+      "coi": false,
+      "cores": 15,
+      "deviceMemory": 16,
+      "sab": true,
+      "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.0.0 Safari/537.36"
+    },
+    "item": "feasibility",
+    "machine": {
+      "arch": "arm64",
+      "cores": 15,
+      "cpu": "Apple M5 Pro",
+      "load1": 11.56,
+      "memGB": 24,
+      "platform": "darwin"
+    },
+    "pids": 1,
+    "runs": [
+      {
+        "job": {
+          "restricted": false,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "feasibility",
+        "make": {
+          "bootHiwire": {
+            "hash": "8078ab47309244f5",
+            "kinds": [
+              [
+                "obj:Object",
+                4
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                1
+              ],
+              [
+                "fn:scheduleCallback",
+                1
+              ]
+            ],
+            "n": 8
+          },
+          "bootHiwireCount": 8,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "hiwire": {
+            "hash": "94f4159d6e0c34b7",
+            "immortals": 0,
+            "keys": 1,
+            "kinds": {
+              "empty": 1
+            }
+          },
+          "hiwireNow": {
+            "hash": "8078ab47309244f5",
+            "kinds": [
+              [
+                "obj:Object",
+                4
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                1
+              ],
+              [
+                "fn:scheduleCallback",
+                1
+              ]
+            ],
+            "n": 8
+          },
+          "job": {
+            "restricted": false,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "a"
+          },
+          "layout": {
+            "heap": 31457280,
+            "layoutHash": "ccecdc1a6cfb1635",
+            "libs": 1,
+            "mainDict": 15797984,
+            "orderHash": "c99d554ab7b6ed35",
+            "table": 14207
+          },
+          "loadOrder": [],
+          "memBefore": 31457280,
+          "ok": true,
+          "size": {
+            "gzip": 6455442,
+            "raw": 31457280
+          },
+          "streams": [
+            0,
+            1,
+            2
+          ],
+          "t": {
+            "boot": 804.9,
+            "copy": 3.3,
+            "gzip": 244.2,
+            "load": 0,
+            "setup": 3.5,
+            "total": 1084.7
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "8078ab47309244f5",
+                "kinds": [
+                  [
+                    "obj:Object",
+                    4
+                  ],
+                  [
+                    "null",
+                    2
+                  ],
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    1
+                  ],
+                  [
+                    "fn:scheduleCallback",
+                    1
+                  ]
+                ],
+                "n": 8
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [],
+              "harnessPtrSame": null,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 0,
+                "slots": 1
+              },
+              "immortals": {
+                "here": 0,
+                "image": 0
+              },
+              "job": {
+                "restricted": false,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "a"
+              },
+              "layout": {
+                "heap": 31457280,
+                "layoutHash": "ccecdc1a6cfb1635",
+                "libs": 1,
+                "mainDict": 15797984,
+                "orderHash": "c99d554ab7b6ed35",
+                "table": 14207
+              },
+              "layoutDiff": null,
+              "loadOrder": [],
+              "ok": true,
+              "t": {
+                "boot": 762.1,
+                "check": 8.5,
+                "decompress": 37.1,
+                "load": 0,
+                "overwrite": 5.3,
+                "total": 835.6
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL"
+          },
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "8078ab47309244f5",
+                "kinds": [
+                  [
+                    "obj:Object",
+                    4
+                  ],
+                  [
+                    "null",
+                    2
+                  ],
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    1
+                  ],
+                  [
+                    "fn:scheduleCallback",
+                    1
+                  ]
+                ],
+                "n": 8
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [],
+              "harnessPtrSame": null,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 0,
+                "slots": 1
+              },
+              "immortals": {
+                "here": 0,
+                "image": 0
+              },
+              "job": {
+                "restricted": false,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "a"
+              },
+              "layout": {
+                "heap": 31457280,
+                "layoutHash": "ccecdc1a6cfb1635",
+                "libs": 1,
+                "mainDict": 15797984,
+                "orderHash": "c99d554ab7b6ed35",
+                "table": 14207
+              },
+              "layoutDiff": null,
+              "loadOrder": [],
+              "ok": true,
+              "t": {
+                "boot": 767.3,
+                "check": 7.5,
+                "decompress": 33.9,
+                "load": 0,
+                "overwrite": 5.2,
+                "total": 849.1
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL"
+          }
+        ],
+        "stage": "a",
+        "verdict": [
+          "EQUAL",
+          "EQUAL"
+        ]
+      },
+      {
+        "job": {
+          "restricted": false,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "feasibility",
+        "make": {
+          "bootHiwire": {
+            "hash": "8078ab47309244f5",
+            "kinds": [
+              [
+                "obj:Object",
+                4
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                1
+              ],
+              [
+                "fn:scheduleCallback",
+                1
+              ]
+            ],
+            "n": 8
+          },
+          "bootHiwireCount": 8,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"blob\": [41943040, 130560, 255], \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "hiwire": {
+            "hash": "94f4159d6e0c34b7",
+            "immortals": 0,
+            "keys": 1,
+            "kinds": {
+              "empty": 1
+            }
+          },
+          "hiwireNow": {
+            "hash": "8078ab47309244f5",
+            "kinds": [
+              [
+                "obj:Object",
+                4
+              ],
+              [
+                "null",
+                2
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                1
+              ],
+              [
+                "fn:scheduleCallback",
+                1
+              ]
+            ],
+            "n": 8
+          },
+          "job": {
+            "restricted": false,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "a2"
+          },
+          "layout": {
+            "heap": 31457280,
+            "layoutHash": "ccecdc1a6cfb1635",
+            "libs": 1,
+            "mainDict": 15797984,
+            "orderHash": "c99d554ab7b6ed35",
+            "table": 14207
+          },
+          "loadOrder": [],
+          "memBefore": 70647808,
+          "ok": true,
+          "size": {
+            "gzip": 6616856,
+            "raw": 70647808
+          },
+          "streams": [
+            0,
+            1,
+            2
+          ],
+          "t": {
+            "boot": 728.9,
+            "copy": 13,
+            "gzip": 282,
+            "load": 0,
+            "setup": 8.1,
+            "total": 1059.2
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "8078ab47309244f5",
+                "kinds": [
+                  [
+                    "obj:Object",
+                    4
+                  ],
+                  [
+                    "null",
+                    2
+                  ],
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    1
+                  ],
+                  [
+                    "fn:scheduleCallback",
+                    1
+                  ]
+                ],
+                "n": 8
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"blob\": [41943040, 130560, 255], \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [],
+              "harnessPtrSame": null,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 0,
+                "slots": 1
+              },
+              "immortals": {
+                "here": 0,
+                "image": 0
+              },
+              "job": {
+                "restricted": false,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "a2"
+              },
+              "layout": {
+                "heap": 31457280,
+                "layoutHash": "ccecdc1a6cfb1635",
+                "libs": 1,
+                "mainDict": 15797984,
+                "orderHash": "c99d554ab7b6ed35",
+                "table": 14207
+              },
+              "layoutDiff": null,
+              "loadOrder": [],
+              "ok": true,
+              "t": {
+                "boot": 761.3,
+                "check": 6.9,
+                "decompress": 53,
+                "load": 0,
+                "overwrite": 10.9,
+                "total": 856.5
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL"
+          },
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "8078ab47309244f5",
+                "kinds": [
+                  [
+                    "obj:Object",
+                    4
+                  ],
+                  [
+                    "null",
+                    2
+                  ],
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    1
+                  ],
+                  [
+                    "fn:scheduleCallback",
+                    1
+                  ]
+                ],
+                "n": 8
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"blob\": [41943040, 130560, 255], \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [],
+              "harnessPtrSame": null,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 0,
+                "slots": 1
+              },
+              "immortals": {
+                "here": 0,
+                "image": 0
+              },
+              "job": {
+                "restricted": false,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "a2"
+              },
+              "layout": {
+                "heap": 31457280,
+                "layoutHash": "ccecdc1a6cfb1635",
+                "libs": 1,
+                "mainDict": 15797984,
+                "orderHash": "c99d554ab7b6ed35",
+                "table": 14207
+              },
+              "layoutDiff": null,
+              "loadOrder": [],
+              "ok": true,
+              "t": {
+                "boot": 749.3,
+                "check": 7.3,
+                "decompress": 42.3,
+                "load": 0,
+                "overwrite": 9.4,
+                "total": 832
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL"
+          }
+        ],
+        "stage": "a2",
+        "verdict": [
+          "EQUAL",
+          "EQUAL"
+        ]
+      },
+      {
+        "job": {
+          "restricted": false,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "feasibility",
+        "make": {
+          "bootHiwire": {
+            "hash": "a5b6fb7850f16965",
+            "kinds": [
+              [
+                "null",
+                6
+              ],
+              [
+                "obj:Object",
+                4
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                1
+              ],
+              [
+                "fn:scheduleCallback",
+                1
+              ]
+            ],
+            "n": 12
+          },
+          "bootHiwireCount": 12,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"diff\": \"3*X**2 + 6*X + 3\", \"gen\": 2, \"integrate\": \"X**4/4 + X**3 + 3*X**2/2 + X\", \"k\": 42, \"solve\": \"[-2, 2]\", \"subs\": \"27\", \"x\": 42}"
+            }
+          },
+          "hiwire": {
+            "hash": "818fc6002cc335c5",
+            "immortals": 1,
+            "keys": 5,
+            "kinds": {
+              "empty": 5
+            }
+          },
+          "hiwireNow": {
+            "hash": "a5b6fb7850f16965",
+            "kinds": [
+              [
+                "null",
+                6
+              ],
+              [
+                "obj:Object",
+                4
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                1
+              ],
+              [
+                "fn:scheduleCallback",
+                1
+              ]
+            ],
+            "n": 12
+          },
+          "job": {
+            "restricted": false,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "b"
+          },
+          "layout": {
+            "heap": 31457280,
+            "layoutHash": "ccecdc1a6cfb1635",
+            "libs": 1,
+            "mainDict": 15797984,
+            "orderHash": "c99d554ab7b6ed35",
+            "table": 14207
+          },
+          "loadOrder": [
+            "mpmath",
+            "sympy"
+          ],
+          "memBefore": 65404928,
+          "ok": true,
+          "size": {
+            "gzip": 19687642,
+            "raw": 65404928
+          },
+          "streams": [
+            0,
+            1,
+            2
+          ],
+          "t": {
+            "boot": 723.7,
+            "copy": 5.4,
+            "gzip": 646.8,
+            "load": 159.3,
+            "setup": 1465.1,
+            "total": 3065.2
+          },
+          "tableAdded": {
+            "n": 1,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "a5b6fb7850f16965",
+                "kinds": [
+                  [
+                    "null",
+                    6
+                  ],
+                  [
+                    "obj:Object",
+                    4
+                  ],
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    1
+                  ],
+                  [
+                    "fn:scheduleCallback",
+                    1
+                  ]
+                ],
+                "n": 12
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"diff\": \"3*X**2 + 6*X + 3\", \"gen\": 2, \"integrate\": \"X**4/4 + X**3 + 3*X**2/2 + X\", \"k\": 42, \"solve\": \"[-2, 2]\", \"subs\": \"27\", \"x\": 42}"
+                }
+              },
+              "fdsTaken": [],
+              "harnessPtrSame": null,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 0,
+                "slots": 5
+              },
+              "immortals": {
+                "here": 1,
+                "image": 1
+              },
+              "job": {
+                "restricted": false,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "b"
+              },
+              "layout": {
+                "heap": 31457280,
+                "layoutHash": "ccecdc1a6cfb1635",
+                "libs": 1,
+                "mainDict": 15797984,
+                "orderHash": "c99d554ab7b6ed35",
+                "table": 14207
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "mpmath",
+                "sympy"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 693.8,
+                "check": 60.5,
+                "decompress": 82.6,
+                "load": 161.1,
+                "overwrite": 4.7,
+                "total": 1007.4
+              },
+              "tableRepaired": {
+                "slots": 1,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL"
+          },
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "a5b6fb7850f16965",
+                "kinds": [
+                  [
+                    "null",
+                    6
+                  ],
+                  [
+                    "obj:Object",
+                    4
+                  ],
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    1
+                  ],
+                  [
+                    "fn:scheduleCallback",
+                    1
+                  ]
+                ],
+                "n": 12
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"diff\": \"3*X**2 + 6*X + 3\", \"gen\": 2, \"integrate\": \"X**4/4 + X**3 + 3*X**2/2 + X\", \"k\": 42, \"solve\": \"[-2, 2]\", \"subs\": \"27\", \"x\": 42}"
+                }
+              },
+              "fdsTaken": [],
+              "harnessPtrSame": null,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 0,
+                "slots": 5
+              },
+              "immortals": {
+                "here": 1,
+                "image": 1
+              },
+              "job": {
+                "restricted": false,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "b"
+              },
+              "layout": {
+                "heap": 31457280,
+                "layoutHash": "ccecdc1a6cfb1635",
+                "libs": 1,
+                "mainDict": 15797984,
+                "orderHash": "c99d554ab7b6ed35",
+                "table": 14207
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "mpmath",
+                "sympy"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 714.7,
+                "check": 59.4,
+                "decompress": 83.8,
+                "load": 159.6,
+                "overwrite": 8.1,
+                "total": 1029.8
+              },
+              "tableRepaired": {
+                "slots": 1,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL"
+          }
+        ],
+        "stage": "b",
+        "verdict": [
+          "EQUAL",
+          "EQUAL"
+        ]
+      },
+      {
+        "job": {
+          "restricted": false,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "feasibility",
+        "make": {
+          "bootHiwire": {
+            "hash": "a5b6fb7850f16965",
+            "kinds": [
+              [
+                "null",
+                6
+              ],
+              [
+                "obj:Object",
+                4
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                1
+              ],
+              [
+                "fn:scheduleCallback",
+                1
+              ]
+            ],
+            "n": 12
+          },
+          "bootHiwireCount": 12,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+            }
+          },
+          "hiwire": {
+            "hash": "818fc6002cc335c5",
+            "immortals": 1,
+            "keys": 5,
+            "kinds": {
+              "empty": 5
+            }
+          },
+          "hiwireNow": {
+            "hash": "a5b6fb7850f16965",
+            "kinds": [
+              [
+                "null",
+                6
+              ],
+              [
+                "obj:Object",
+                4
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                1
+              ],
+              [
+                "fn:scheduleCallback",
+                1
+              ]
+            ],
+            "n": 12
+          },
+          "job": {
+            "restricted": false,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "c"
+          },
+          "layout": {
+            "heap": 37748736,
+            "layoutHash": "0123649cac867162",
+            "libs": 14,
+            "mainDict": 15797984,
+            "orderHash": "c1c9ab71ebe65e59",
+            "table": 20590
+          },
+          "loadOrder": [
+            "numpy"
+          ],
+          "memBefore": 65404928,
+          "ok": true,
+          "size": {
+            "gzip": 15591662,
+            "raw": 65404928
+          },
+          "streams": [
+            0,
+            1,
+            2
+          ],
+          "t": {
+            "boot": 696.5,
+            "copy": 10.3,
+            "gzip": 1010,
+            "load": 135.5,
+            "setup": 251.1,
+            "total": 2146.2
+          },
+          "tableAdded": {
+            "n": 1,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "a5b6fb7850f16965",
+                "kinds": [
+                  [
+                    "null",
+                    6
+                  ],
+                  [
+                    "obj:Object",
+                    4
+                  ],
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    1
+                  ],
+                  [
+                    "fn:scheduleCallback",
+                    1
+                  ]
+                ],
+                "n": 12
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [],
+              "harnessPtrSame": null,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 0,
+                "slots": 5
+              },
+              "immortals": {
+                "here": 1,
+                "image": 1
+              },
+              "job": {
+                "restricted": false,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "c"
+              },
+              "layout": {
+                "heap": 37748736,
+                "layoutHash": "0123649cac867162",
+                "libs": 14,
+                "mainDict": 15797984,
+                "orderHash": "c1c9ab71ebe65e59",
+                "table": 20590
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 768.3,
+                "check": 38.8,
+                "decompress": 70.1,
+                "load": 144.8,
+                "overwrite": 4.2,
+                "total": 1031.5
+              },
+              "tableRepaired": {
+                "slots": 1,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL"
+          },
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "a5b6fb7850f16965",
+                "kinds": [
+                  [
+                    "null",
+                    6
+                  ],
+                  [
+                    "obj:Object",
+                    4
+                  ],
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    1
+                  ],
+                  [
+                    "fn:scheduleCallback",
+                    1
+                  ]
+                ],
+                "n": 12
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [],
+              "harnessPtrSame": null,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 0,
+                "slots": 5
+              },
+              "immortals": {
+                "here": 1,
+                "image": 1
+              },
+              "job": {
+                "restricted": false,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "c"
+              },
+              "layout": {
+                "heap": 37748736,
+                "layoutHash": "0123649cac867162",
+                "libs": 14,
+                "mainDict": 15797984,
+                "orderHash": "c1c9ab71ebe65e59",
+                "table": 20590
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 746.6,
+                "check": 35.8,
+                "decompress": 71.6,
+                "load": 144.8,
+                "overwrite": 4.6,
+                "total": 1008.2
+              },
+              "tableRepaired": {
+                "slots": 1,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL"
+          }
+        ],
+        "stage": "c",
+        "verdict": [
+          "EQUAL",
+          "EQUAL"
+        ]
+      },
+      {
+        "job": {
+          "restricted": false,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "feasibility",
+        "make": {
+          "bootHiwire": {
+            "hash": "a5b6fb7850f16965",
+            "kinds": [
+              [
+                "null",
+                6
+              ],
+              [
+                "obj:Object",
+                4
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                1
+              ],
+              [
+                "fn:scheduleCallback",
+                1
+              ]
+            ],
+            "n": 12
+          },
+          "bootHiwireCount": 12,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+            }
+          },
+          "hiwire": {
+            "hash": "818fc6002cc335c5",
+            "immortals": 1,
+            "keys": 5,
+            "kinds": {
+              "empty": 5
+            }
+          },
+          "hiwireNow": {
+            "hash": "a5b6fb7850f16965",
+            "kinds": [
+              [
+                "null",
+                6
+              ],
+              [
+                "obj:Object",
+                4
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                1
+              ],
+              [
+                "fn:scheduleCallback",
+                1
+              ]
+            ],
+            "n": 12
+          },
+          "job": {
+            "restricted": false,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "d"
+          },
+          "layout": {
+            "heap": 45350912,
+            "layoutHash": "90d26641093eb3f5",
+            "libs": 59,
+            "mainDict": 15797984,
+            "orderHash": "672a6b8e05b4a9de",
+            "table": 25946
+          },
+          "loadOrder": [
+            "numpy",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas"
+          ],
+          "memBefore": 113115136,
+          "ok": true,
+          "size": {
+            "gzip": 26889235,
+            "raw": 113115136
+          },
+          "streams": [
+            0,
+            1,
+            2
+          ],
+          "t": {
+            "boot": 755,
+            "copy": 10.2,
+            "gzip": 1066.9,
+            "load": 354.3,
+            "setup": 1340.2,
+            "total": 3549.6
+          },
+          "tableAdded": {
+            "n": 1,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "a5b6fb7850f16965",
+                "kinds": [
+                  [
+                    "null",
+                    6
+                  ],
+                  [
+                    "obj:Object",
+                    4
+                  ],
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    1
+                  ],
+                  [
+                    "fn:scheduleCallback",
+                    1
+                  ]
+                ],
+                "n": 12
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [],
+              "harnessPtrSame": null,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 0,
+                "slots": 5
+              },
+              "immortals": {
+                "here": 1,
+                "image": 1
+              },
+              "job": {
+                "restricted": false,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "d"
+              },
+              "layout": {
+                "heap": 45350912,
+                "layoutHash": "90d26641093eb3f5",
+                "libs": 59,
+                "mainDict": 15797984,
+                "orderHash": "672a6b8e05b4a9de",
+                "table": 25946
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 735.6,
+                "check": 32.2,
+                "decompress": 125.3,
+                "load": 326.3,
+                "overwrite": 7.9,
+                "total": 1232.1
+              },
+              "tableRepaired": {
+                "slots": 1,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL"
+          },
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "a5b6fb7850f16965",
+                "kinds": [
+                  [
+                    "null",
+                    6
+                  ],
+                  [
+                    "obj:Object",
+                    4
+                  ],
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    1
+                  ],
+                  [
+                    "fn:scheduleCallback",
+                    1
+                  ]
+                ],
+                "n": 12
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [],
+              "harnessPtrSame": null,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 0,
+                "slots": 5
+              },
+              "immortals": {
+                "here": 1,
+                "image": 1
+              },
+              "job": {
+                "restricted": false,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "d"
+              },
+              "layout": {
+                "heap": 45350912,
+                "layoutHash": "90d26641093eb3f5",
+                "libs": 59,
+                "mainDict": 15797984,
+                "orderHash": "672a6b8e05b4a9de",
+                "table": 25946
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 716,
+                "check": 32.6,
+                "decompress": 121.5,
+                "load": 325.9,
+                "overwrite": 7.4,
+                "total": 1208.4
+              },
+              "tableRepaired": {
+                "slots": 1,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL"
+          }
+        ],
+        "stage": "d",
+        "verdict": [
+          "EQUAL",
+          "EQUAL"
+        ]
+      },
+      {
+        "job": {
+          "restricted": false,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "feasibility",
+        "make": {
+          "bootHiwire": {
+            "hash": "a5b6fb7850f16965",
+            "kinds": [
+              [
+                "null",
+                6
+              ],
+              [
+                "obj:Object",
+                4
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                1
+              ],
+              [
+                "fn:scheduleCallback",
+                1
+              ]
+            ],
+            "n": 12
+          },
+          "bootHiwireCount": 12,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+            }
+          },
+          "hiwire": {
+            "hash": "818fc6002cc335c5",
+            "immortals": 1,
+            "keys": 5,
+            "kinds": {
+              "empty": 5
+            }
+          },
+          "hiwireNow": {
+            "hash": "a5b6fb7850f16965",
+            "kinds": [
+              [
+                "null",
+                6
+              ],
+              [
+                "obj:Object",
+                4
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                1
+              ],
+              [
+                "fn:scheduleCallback",
+                1
+              ]
+            ],
+            "n": 12
+          },
+          "job": {
+            "restricted": false,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "e"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "96404dcaf8350fe6",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "7aed394627e95989",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib"
+          ],
+          "memBefore": 252641280,
+          "ok": true,
+          "size": {
+            "gzip": 72018761,
+            "raw": 252641280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 706.2,
+            "copy": 22.6,
+            "gzip": 2687.8,
+            "load": 1966.1,
+            "setup": 4125.4,
+            "total": 9994.6
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "a5b6fb7850f16965",
+                "kinds": [
+                  [
+                    "null",
+                    6
+                  ],
+                  [
+                    "obj:Object",
+                    4
+                  ],
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    1
+                  ],
+                  [
+                    "fn:scheduleCallback",
+                    1
+                  ]
+                ],
+                "n": 12
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3
+              ],
+              "harnessPtrSame": null,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 0,
+                "slots": 5
+              },
+              "immortals": {
+                "here": 1,
+                "image": 1
+              },
+              "job": {
+                "restricted": false,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "e"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "96404dcaf8350fe6",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "7aed394627e95989",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 709.4,
+                "check": 262,
+                "decompress": 323.9,
+                "load": 2071.4,
+                "overwrite": 20.1,
+                "total": 3641.7
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL"
+          },
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "a5b6fb7850f16965",
+                "kinds": [
+                  [
+                    "null",
+                    6
+                  ],
+                  [
+                    "obj:Object",
+                    4
+                  ],
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    1
+                  ],
+                  [
+                    "fn:scheduleCallback",
+                    1
+                  ]
+                ],
+                "n": 12
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3
+              ],
+              "harnessPtrSame": null,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 0,
+                "slots": 5
+              },
+              "immortals": {
+                "here": 1,
+                "image": 1
+              },
+              "job": {
+                "restricted": false,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "e"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "96404dcaf8350fe6",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "7aed394627e95989",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 679.6,
+                "check": 262.9,
+                "decompress": 320.7,
+                "load": 1937.3,
+                "overwrite": 19.9,
+                "total": 3482.2
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL"
+          }
+        ],
+        "stage": "e",
+        "verdict": [
+          "EQUAL",
+          "EQUAL"
+        ]
+      },
+      {
+        "job": {
+          "restricted": true,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "feasibility",
+        "make": {
+          "bootHiwire": {
+            "hash": "a5b6fb7850f16965",
+            "kinds": [
+              [
+                "null",
+                6
+              ],
+              [
+                "obj:Object",
+                4
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                1
+              ],
+              [
+                "fn:scheduleCallback",
+                1
+              ]
+            ],
+            "n": 12
+          },
+          "bootHiwireCount": 12,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "restricted": {
+              "ok": true,
+              "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "dialectReady": "",
+          "hiwire": {
+            "hash": "9e5ad3d9210f1df8",
+            "immortals": 2,
+            "keys": 5,
+            "kinds": {
+              "empty": 5
+            }
+          },
+          "hiwireNow": {
+            "hash": "a5b6fb7850f16965",
+            "kinds": [
+              [
+                "null",
+                6
+              ],
+              [
+                "obj:Object",
+                4
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                1
+              ],
+              [
+                "fn:scheduleCallback",
+                1
+              ]
+            ],
+            "n": 12
+          },
+          "job": {
+            "restricted": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "r"
+          },
+          "layout": {
+            "heap": 45350912,
+            "layoutHash": "b8b82f601940c37d",
+            "libs": 65,
+            "mainDict": 15797984,
+            "orderHash": "76a73a5a2835943d",
+            "table": 27836
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas"
+          ],
+          "memBefore": 113115136,
+          "ok": true,
+          "size": {
+            "gzip": 27725998,
+            "raw": 113115136
+          },
+          "streams": [
+            0,
+            1,
+            2
+          ],
+          "t": {
+            "boot": 665.4,
+            "copy": 9.9,
+            "gzip": 1032.1,
+            "load": 339.5,
+            "setup": 1306.3,
+            "total": 3366.9
+          },
+          "tableAdded": {
+            "n": 1,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "a5b6fb7850f16965",
+                "kinds": [
+                  [
+                    "null",
+                    6
+                  ],
+                  [
+                    "obj:Object",
+                    4
+                  ],
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    1
+                  ],
+                  [
+                    "fn:scheduleCallback",
+                    1
+                  ]
+                ],
+                "n": 12
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "restricted": {
+                  "ok": true,
+                  "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [],
+              "harnessPtrSame": null,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 0,
+                "slots": 5
+              },
+              "immortals": {
+                "here": 1,
+                "image": 2
+              },
+              "job": {
+                "restricted": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "r"
+              },
+              "layout": {
+                "heap": 45350912,
+                "layoutHash": "b8b82f601940c37d",
+                "libs": 65,
+                "mainDict": 15797984,
+                "orderHash": "76a73a5a2835943d",
+                "table": 27836
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 695.6,
+                "check": 8.2,
+                "decompress": 129,
+                "load": 355.1,
+                "overwrite": 7.5,
+                "total": 1200.5
+              },
+              "tableRepaired": {
+                "slots": 1,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL"
+          },
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "a5b6fb7850f16965",
+                "kinds": [
+                  [
+                    "null",
+                    6
+                  ],
+                  [
+                    "obj:Object",
+                    4
+                  ],
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    1
+                  ],
+                  [
+                    "fn:scheduleCallback",
+                    1
+                  ]
+                ],
+                "n": 12
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "restricted": {
+                  "ok": true,
+                  "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [],
+              "harnessPtrSame": null,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 0,
+                "slots": 5
+              },
+              "immortals": {
+                "here": 1,
+                "image": 2
+              },
+              "job": {
+                "restricted": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "r"
+              },
+              "layout": {
+                "heap": 45350912,
+                "layoutHash": "b8b82f601940c37d",
+                "libs": 65,
+                "mainDict": 15797984,
+                "orderHash": "76a73a5a2835943d",
+                "table": 27836
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 690.6,
+                "check": 8.3,
+                "decompress": 122.3,
+                "load": 345,
+                "overwrite": 7.9,
+                "total": 1178.5
+              },
+              "tableRepaired": {
+                "slots": 1,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL"
+          }
+        ],
+        "stage": "r",
+        "verdict": [
+          "EQUAL",
+          "EQUAL"
+        ]
+      }
+    ]
+  },
+  "source": {
+    "item": "feasibility",
+    "raw": "$SNAP_SCRATCH/raw/chrome-feasibility.json",
+    "script": "notebooks/python-snapshot/chrome-harness.mjs"
+  }
+}

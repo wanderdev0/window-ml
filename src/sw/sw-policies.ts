@@ -18,13 +18,17 @@ import { filesViewRows } from "./files-hide-view";
 import { DEFAULT_RULE_WORDS, type HideEffect, type HideEntry } from "../files-hide";
 import { validList, CONSUMERS, GLOBAL_POLICIES_KEY, POLICY_LABEL_MAX } from "./policy-valid";
 import { REVEALS_CAUSE, revealsText } from "../shell/sh-call";
+import { fetchKey, hostHasTrailingDot, policyHost } from "../fetch-canon";
+import { policyRefusal } from "../policy-refusal";
+import type { SettingChange } from "./sw-change-setting";
 
 /** Which kind of call a policy is about; a policy is only ever evaluated over calls of its own consumer. `sh` is
  *  `ml.sh` (docs/spec/SHELL.md), whose facts its own consumer builds. `setting` is `change_setting`
  *  (docs/spec/MODEL_SETTINGS.md): an `allow` frees only an ordinary key's change, never a guarded one. `files` is a
  *  hiding rule (POLICIES.md, "Hiding files", ruling 34): its effect is `hide` or `show` and its source a path or a glob,
- *  never a script, so `judgeCall` never evaluates it; `filesHideEntries` reads it. */
-export type PolicyConsumer = "fetch" | "sh" | "act" | "setting" | "files";
+ *  never a script, so `judgeCall` never evaluates it; `filesHideEntries` reads it. `page` is a tool a page offers a run
+ *  (docs/spec/FUNCTION_SURFACE.md): judged on the origin, the tool, its descriptor hash and its arguments, and never freed by the built-in default. */
+export type PolicyConsumer = "fetch" | "sh" | "act" | "setting" | "files" | "page";
 
 /** Where a policy came from: written by the person, added by answering an approval card, or proposed by the model and
  *  approved by the person on its own card (`propose_policy`). */
@@ -379,6 +383,36 @@ export function policyView(): { global: StoredPolicy[]; runs: { hash: string; po
     };
 }
 
+/** One consumer's default row: a call of its kind, built by the function that builds the real one's facts, and the words shown when the free tier does not free it. */
+interface DefaultRow { probe: () => { effects: EffectsData }; label: string }
+
+/**
+ * The default row of every consumer `judgeCall` judges, which the session view draws. The EFFECT is never written here: it is what the
+ * built-in default answers for `probe`. The LABEL is, and what it names as running without asking lives below the judge: for `fetch`,
+ * `autoApprove`'s `fetch_url` branch (agent-host.ts); for `act`, `judgeAct` (sw-run-host.ts). A branch added there is named here.
+ * `sh` has no probe: the free tier frees some of its calls and not others, which is what the built-in words say.
+ */
+const DEFAULT_ROWS: Record<Exclude<PolicyConsumer, "files">, DefaultRow | null> = {
+    fetch: { probe: () => fetchFacts("https://probe.invalid/"),
+        label: "Built-in: a fetch no policy matches asks. These run without asking: the page the run is on and its origin, and an origin you approved in this run. Without your login only: a URL you approved in this run or earlier in the same tab, and this extension's own source when that setting is on." },
+    act: { probe: () => actFacts("https://probe.invalid/", "click", { tag: "button", href: null, name: "" }),
+        label: "Built-in: a click or typing no policy matches asks, except on a site you let approve its own actions" },
+    setting: { probe: () => settingFacts({ key: "theme", from: "auto", to: "dark", class: "ordinary", widens: false }),
+        label: "Built-in: a setting change no policy matches asks" },
+    page: { probe: () => pageToolFacts("https://probe.invalid", "probe", "0".repeat(64), null),
+        label: "Built-in: a call to a tool a page offers asks" },
+    sh: null,
+};
+
+/** The script an asking default row shows: as the built-in's is, the condition under which the judge lets an unmatched call run. Here, never. */
+const NEVER_FREE = "(c) => false";
+
+/** What the default row of a consumer says: `ask` with its own words when the built-in default does not free its probe, as {@link judgeCall} answers; else `allow` with the built-in words. */
+function defaultRowOf(consumer: string): { effect: PolicyEffect; label?: string; source?: string } {
+    const row = DEFAULT_ROWS[consumer as keyof typeof DEFAULT_ROWS];
+    return row && !builtinFrees(row.probe().effects) ? { effect: "ask", label: row.label, source: NEVER_FREE } : { effect: "allow" };
+}
+
 /**
  * One session's effective policies as rows (sw-policy-view.ts), computed here beside {@link judgeCall} from the same lists.
  * @param hash the session's hash
@@ -392,7 +426,7 @@ export function sessionPolicies(hash: string, platform?: string): { rows: Policy
     // Unlike every other consumer, the four `files` defaults are shown in every session with no rule stored: they hold
     // files whether or not anyone wrote a rule, and a person reads here what is hidden (POLICIES.md, "Hiding files").
     const g = viewed(globals, "global"), s = viewed(session, "session");
-    return { rows: [...effectiveRows(input(scripts(globals)), input(scripts(session)), BUILTIN_POLICY), ...filesViewRows(g, s, platform)], builtin: BUILTIN_POLICY };
+    return { rows: [...effectiveRows(input(scripts(globals)), input(scripts(session)), BUILTIN_POLICY, defaultRowOf), ...filesViewRows(g, s, platform)], builtin: BUILTIN_POLICY };
 }
 
 /** A list's `files` rules as the hide rule reads them, tagged with their layer. */
@@ -430,7 +464,7 @@ export function removeFromSession(hash: string, id: string, confirmed: boolean):
 /**
  * Judge one call against the global policies and the run's. The strictest answer wins across both scopes: `deny`, then
  * `ask`, then `allow`; a broken `allow` is no opinion, a broken `deny` or `ask` is an `ask` (ruling 108: a refusal that
- * cannot run cannot be trusted to stay silent), and a clean `deny` still wins; every break is recorded. An `ask` puts the call to the person where an
+ * cannot run cannot be trusted to stay silent) unless the call's former facts decide it, and a clean `deny` still wins; every break is recorded. An `ask` puts the call to the person where an
  * `allow` or the built-in default would have run it. With no person's answer, the built-in default allows a call whose
  * effects are inside what its placement bounds (`free`, effects.ts) and otherwise the tiers above decide (`undefined`).
  *
@@ -458,14 +492,23 @@ export function judgeCall(runId: string | undefined, consumer: PolicyConsumer, f
         const r = evalPolicy(p.source, facts, p.effect);
         if (r.broken) {
             brokenWhy.set(p.id, r.broken); broken.push({ policy: { ...p }, reason: r.broken });
-            // Keep going: a deny that evaluates cleanly further on still wins.
-            if (p.effect !== "allow") brokenAsk ??= { policy: { ...p }, reason: r.broken };
+            if (p.effect !== "allow") {
+                // A `deny` or an `ask` that throws on the current facts but decides the former ones (a source written
+                // against the trailing-dot host) decides as it did before; only one neither decides is a broken ask.
+                const d = formerDecision(p, facts);
+                if (d === "deny") return { decision: "deny", by: { ...p }, broken };
+                if (d === "ask") { if (!ask) ask = p; continue; }
+                // Keep going: a deny that evaluates cleanly further on still wins.
+                brokenAsk ??= { policy: { ...p }, reason: r.broken };
+            }
             continue;
         }
         brokenWhy.delete(p.id);
-        if (r.decision === "deny") return { decision: "deny", by: { ...p }, broken };
-        if (r.decision === "ask" && !ask) ask = p;
-        if (r.decision === "allow" && !allow) allow = p;
+        // A `deny` or an `ask` written against a URL's former facts (a spelling, a trailing-dot host) still matches it.
+        const d = r.decision === undefined && p.effect !== "allow" ? formerDecision(p, facts) : r.decision;
+        if (d === "deny") return { decision: "deny", by: { ...p }, broken };
+        if (d === "ask" && !ask) ask = p;
+        if (d === "allow" && !allow) allow = p;
     }
     if (brokenAsk) return { decision: "ask", by: brokenAsk.policy, broken, brokenAsk };
     if (ask) return { decision: "ask", by: { ...ask }, broken };
@@ -481,10 +524,24 @@ export function judgeCall(runId: string | undefined, consumer: PolicyConsumer, f
     // A call to a program that reveals other processes asks unless the person listed it: no allow policy and no free tier
     // answers it, since a policy can be the model's proposal and the list is a gate key (PROGRAM_MANIFEST.md, ruling 31).
     if (revealsUnlisted(facts)) return { decision: undefined, broken };
+    // A fetch of, or a click or a type on, a host spelled with a trailing dot asks: no allow policy and no free tier
+    // covers it (fetch-canon.ts).
+    if ((consumer === "fetch" || consumer === "act") && typeof facts.url === "string" && hostHasTrailingDot(facts.url)) return { decision: undefined, broken };
     if (allow) return { decision: "allow", by: { ...allow }, broken };
-    if (free(facts.effects, boundFor(placement))) return { decision: "allow", by: "builtin", broken };
+    if (builtinFrees(facts.effects, placement)) return { decision: "allow", by: "builtin", broken };
     const gone = lapsedCover(runId, consumer, facts);
     return { decision: undefined, broken, ...(gone ? { lapsed: gone } : {}) };
+}
+
+/** Whether the built-in default frees a call of these effects at a placement: the last step of {@link judgeCall}, and what the session view's default rows read. */
+function builtinFrees(effects: EffectsData, placement: Parameters<typeof boundFor>[0] = "worker-survey"): boolean {
+    return free(effects, boundFor(placement));
+}
+
+/** What a `deny` or an `ask` policy decides over a call's former facts (`fetchFacts`, `actFacts`), when it did not match the current ones. */
+function formerDecision(p: StoredPolicy & { effect: PolicyEffect }, facts: Record<string, unknown>): PolicyEffect | undefined {
+    const former = (facts as { [FORMER_FACTS]?: Record<string, unknown>[] })[FORMER_FACTS];
+    return former?.some((f) => evalPolicy(p.source, f, p.effect).decision === p.effect) ? p.effect : undefined;
 }
 
 /** Whether a call's facts say the host will inject a credential into it (`ShFacts.credential.held`). */
@@ -580,7 +637,7 @@ export function brokenPhrase(reason: string): string {
     if (/^returned /.test(reason)) return "it returned something that is not true or false";
     if (field && !/a (?:string|number|list|boolean) has no field/.test(reason)) return `it reads a field the call does not have ('${speakable(field[1])}')`;
     if (/too much work|over \d+ steps|used its whole step budget|needs more than .* steps left/.test(reason)) return "it ran out of steps";
-    if (/nests too deeply|nested too deep|nested more than \d+ deep|Maximum call stack/.test(reason)) return "it is nested too deep";
+    if (/nested past the depth limit|nests too deeply|nested too deep|nested more than \d+ deep|Maximum call stack/.test(reason)) return "it is nested too deep";
     if (/^unexpected token|^not allowed in a policy: unexpected token/.test(reason)) return "its source does not parse";
     const na = /^not allowed in a policy: (.*)$/s.exec(reason);
     if (na) return `not allowed in a policy: ${speakable(na[1]).slice(0, 80)}`;
@@ -697,11 +754,24 @@ export function lapsedLine(l: LapsedAsk): string {
 
 /** The facts a `fetch_url` call gives a policy: what it fetches, how, and its effects. A `navigate`, and a page the run's
  *  tab arrives on, is the same read in its interactive mode (`interactive: true`, always credentialed and rendered). */
-export function fetchFacts(url: string, opts: { credentials?: boolean; rendered?: boolean; interactive?: boolean } = {}): Record<string, unknown> & { effects: EffectsData } {
-    let host = "";
-    try { host = new URL(url).hostname.toLowerCase(); } catch { /* no host: the effects say unknown */ }
-    return { kind: "fetch", url, host, method: "GET", credentials: !!opts.credentials, rendered: !!opts.rendered, interactive: !!opts.interactive, effects: fromFetch({ url }) };
+export function fetchFacts(url: string, opts: { credentials?: boolean; rendered?: boolean; interactive?: boolean; spelled?: string } = {}): Record<string, unknown> & { effects: EffectsData } {
+    // The canonical URL, and its host with one trailing dot removed (fetch-canon.ts): what every new policy is judged over.
+    const canon = fetchKey(url);
+    const facts: Record<string, unknown> & { effects: EffectsData } = { kind: "fetch", url: canon, host: policyHost(canon), method: "GET", credentials: !!opts.credentials, rendered: !!opts.rendered, interactive: !!opts.interactive, effects: fromFetch({ url: canon }) };
+    // The facts the code before canonical URLs gave a policy: the URL as written and its host with any trailing dot. A
+    // `deny` or an `ask` written against them still matches (judgeCall); an `allow` never reads them.
+    const former: Record<string, unknown>[] = [];
+    for (const s of new Set([canon, url, ...(opts.spelled ? [opts.spelled] : [])])) {
+        let host = "";
+        try { host = new URL(s).hostname.toLowerCase(); } catch { continue; }
+        if (s !== facts.url || host !== facts.host) former.push({ ...facts, url: s, host });
+    }
+    if (former.length) Object.defineProperty(facts, FORMER_FACTS, { value: former });
+    return facts;
 }
+
+/** Where a fetch's facts keep the facts as the code before canonical URLs gave them: not a fact a policy can read. */
+const FORMER_FACTS = Symbol("formerFacts");
 
 /** The facts of a navigation to `url`, the run's own `navigate` or a page its tab arrived on: a fetch as you, rendered,
  *  that the run then acts in (docs/spec/POLICIES.md, "Navigate is a fetch"). */
@@ -720,9 +790,65 @@ export interface ActElement {
 /** The facts of a click or a type on a page: the page's `url` and `host`, the `action`, and the element as the worker
  *  resolved it (docs/spec/POLICIES.md, "Acting on a page is a consumer"). Its effects are `unknown`: nothing frees it. */
 export function actFacts(url: string, action: "click" | "type", element: ActElement): Record<string, unknown> & { effects: EffectsData } {
-    let host = "";
-    try { host = new URL(url).hostname.toLowerCase(); } catch { /* no host */ }
-    return { kind: "act", url, host, action, element: { tag: element.tag, href: element.href, name: element.name }, effects: "unknown" };
+    // The host with one trailing dot removed (fetch-canon.ts), as a fetch's facts give it.
+    const facts: Record<string, unknown> & { effects: EffectsData } = { kind: "act", url, host: policyHost(url), action, element: { tag: element.tag, href: element.href, name: element.name }, effects: "unknown" };
+    // The host the code before it gave a policy, with its trailing dot: a `deny` or an `ask` written against it still
+    // matches (judgeCall); an `allow` never reads it.
+    let former = "";
+    try { former = new URL(url).hostname.toLowerCase(); } catch { /* no host */ }
+    if (former !== facts.host) Object.defineProperty(facts, FORMER_FACTS, { value: [{ ...facts, host: former }] });
+    return facts;
+}
+
+/** The facts of one call to a tool a page offered: who offered it, which tool, the hash of its descriptor, and the arguments the model sent. `descriptor` or `args` is absent when it could not be made: a policy that reads it then breaks and asks, and no allow answers. */
+export interface PageToolFacts extends Record<string, unknown> {
+    kind: "page";
+    origin: string;
+    tool: string;
+    descriptor?: string;
+    args?: unknown;
+    effects: "unknown";
+}
+
+/**
+ * The facts of a call to a tool a page offered (docs/spec/FUNCTION_SURFACE.md, "The ask"). Its effects are `unknown`: no free tier frees it.
+ * When the descriptor is null or the arguments cannot be cloned as JSON, the facts are PARTIAL: that field is left out, so a `deny` on the
+ * origin and the tool still refuses, and {@link pageToolPolicy} never lets an allow answer them.
+ * @param origin the origin that offered the tool: the worker's own reading of the sender, never a field the page said
+ * @param tool the tool's name, as the run holds it after the tool-name bound: the one the model was shown
+ * @param descriptor its {@link pageToolDescriptor}: the hash over the description and parameters the person was shown and the model was sent, or null
+ * @param args the arguments, held as a JSON copy
+ */
+export function pageToolFacts(origin: string, tool: string, descriptor: string | null, args: unknown): PageToolFacts {
+    const facts: PageToolFacts = { kind: "page", origin, tool, effects: "unknown" };
+    if (descriptor !== null) facts.descriptor = descriptor;
+    try { facts.args = JSON.parse(JSON.stringify(args ?? null)); } catch { /* left out */ }
+    return facts;
+}
+
+/** What a page-tool call is decided as: refused with the sentence the model reads, allowed, or asked (with the policy that asks, when one does). */
+export type PageToolDecision = { decision: "deny"; label: string; text: string } | { decision: "allow"; label: string }
+    /** `askWhy` is why it asks, from {@link askWhyOf}, when a policy that asks, a broken one or a lapsed one is the reason; absent when no policy matched. Text only: it never changes the decision. */
+    | { decision: "ask"; label?: string; askWhy?: AskWhy };
+
+/**
+ * Decide a call to a page-offered tool from the saved policies, before anything asks the person. Only a stored policy
+ * allows or refuses; the built-in default never answers, a store not read yet asks, partial facts never allow, and no facts ask.
+ * @param runId the run's session hash
+ * @param facts the call's {@link pageToolFacts}, or null when there is none
+ */
+export function pageToolPolicy(runId: string | undefined, facts: PageToolFacts | null): PageToolDecision {
+    // No facts at all: only a deny that reads no fact (a deny-all) can answer; one keyed on the origin or the tool breaks on the
+    // missing field and asks, and no allow answers.
+    const held: Record<string, unknown> & { effects: "unknown" } = facts ?? { kind: "page", effects: "unknown" };
+    const j = judgeCall(runId, "page", held);
+    const by = j.by && j.by !== "builtin" ? j.by : undefined;
+    if (j.decision === "deny" && by) return { decision: "deny", label: by.label, text: policyRefusal(by.label, typeof held.tool === "string" ? `the call to the page tool ${JSON.stringify(held.tool)}` : "the call to the page tool") };
+    // An allow never answers facts that are not whole: the policy was written over a descriptor and arguments this call has not given it.
+    const whole = "descriptor" in held && "args" in held;
+    if (j.decision === "allow" && by) return whole ? { decision: "allow", label: by.label } : { decision: "ask" };
+    const askWhy = askWhyOf(j);
+    return { decision: "ask", ...(by ? { label: by.label } : {}), ...(askWhy ? { askWhy } : {}) };
 }
 
 /** One click or type this run resolved (made or refused), as the worker resolved it: what an `act` proposal's breadth is measured over. */
@@ -757,7 +883,7 @@ export function fetchUrlPolicySource(url: string): string {
 
 /** "Approve + remember these URLs": one run policy per URL the person saw, never the page's word for it. */
 export function rememberFetchUrls(runId: string, urls: readonly string[]): StoredPolicy[] {
-    return urls.map((url) => addRunPolicy(runId, { consumer: "fetch", effect: "allow", source: fetchUrlPolicySource(url), label: speakable(`fetch ${url}`), origin: "card" }));
+    return urls.map(fetchKey).map((url) => addRunPolicy(runId, { consumer: "fetch", effect: "allow", source: fetchUrlPolicySource(url), label: speakable(`fetch ${url}`), origin: "card" }));
 }
 
 /** The snapshot with the policies that apply to the run added, on a copy, when there are any, and what an archive took
@@ -776,4 +902,13 @@ export function withPolicies<T extends object>(current: T, runId: string): T & {
  *  `files` rule is left out: a hidden file reads as absent, and its path in this list would say it exists. */
 export function policiesForModel(runId: string): { scope: StoredPolicy["scope"]; effect: StoredPolicy["effect"]; label: string; source: string }[] {
     return [...globals, ...(byRun.get(runId) ?? [])].filter((p) => p.consumer !== "files").map((p) => ({ scope: p.scope, effect: p.effect, label: p.label, source: p.source }));
+}
+
+/**
+ * The facts a `setting` policy sees (POLICIES.md): the key, both values, the class, whether this change widens, and an
+ * effect nobody resolved, so the built-in default frees nothing.
+ * @param c the checked change
+ */
+export function settingFacts(c: SettingChange): Record<string, unknown> & { effects: EffectsData } {
+    return { kind: "setting", key: c.key, from: c.from, to: c.to, class: c.class, widens: c.widens, effects: "unknown" };
 }

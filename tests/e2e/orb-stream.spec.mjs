@@ -3,7 +3,7 @@
 // phase must not sit as a frozen "Looking…" — a ticking count proves the pipe is alive. Deterministic via the
 // scripted fake-LLM, whose SSE stream is PACED (streamDelayMs) so the reasoning phase lasts long enough to
 // observe the count mid-stream. Off-mode → the run is background-hosted and the orb lives in the corner card.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, waitInShell } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

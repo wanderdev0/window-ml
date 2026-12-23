@@ -2,7 +2,7 @@
 // build: what a press stirs and what it leaves alone, that a drag selects nothing, that the field survives the list
 // sliding over it, that a phone never gets it, and every reason it stands still. How it LOOKS is a screenshot
 // (`node tests/e2e/chat-shots.mjs`); the water's physics is tests/start-field.test.mjs.
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";

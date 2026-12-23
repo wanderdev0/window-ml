@@ -46,6 +46,9 @@ const ENTRIES = {
     // PDFs read page by page and drawn (pdf.js, the legacy build, in-thread with its worker half bundled in: no nested worker),
     // a dedicated worker the same offscreen document starts. Its wasm decoders, cmaps and fonts go to dist/pdfjs/ (copyPdfjs).
     "pdf-worker": "src/pdf/pdf-worker.ts",
+    // The JS sandbox (QuickJS-ng, WASM), a dedicated worker for an approved script in a run with no page
+    // (docs/spec/JS_SANDBOX.md). Its quickjs-ng.wasm is copied next to it (copyQuickjs). Nothing starts it yet.
+    "js-worker": "src/js-sandbox/js-worker.ts",
     // Content-script shell (hosts the iframe) + the Preact app that runs inside
     // the sidebar.html iframe.
     "sidebar-shell": "src/sidebar/shell.ts",
@@ -128,6 +131,14 @@ if (!/^[1-9][0-9]*$/.test(DEFINES.__SH_LEASE_MS__))
 DEFINES.__PY_LEASE_MS__ ??= "15000";
 if (!/^[1-9][0-9]*$/.test(DEFINES.__PY_LEASE_MS__))
     throw new Error(`__PY_LEASE_MS__ must be a positive integer of milliseconds, got ${DEFINES.__PY_LEASE_MS__}`);
+// The same for a worker-built run's isolated exec (src/sw/sw-exec-task.ts `EXEC_LEASE_MS`): `--define __EXEC_LEASE_MS__=5000`.
+DEFINES.__EXEC_LEASE_MS__ ??= "15000";
+if (!/^[1-9][0-9]*$/.test(DEFINES.__EXEC_LEASE_MS__))
+    throw new Error(`__EXEC_LEASE_MS__ must be a positive integer of milliseconds, got ${DEFINES.__EXEC_LEASE_MS__}`);
+// The same for a worker-built run's fetch_url (src/agent/fetch-lease.ts `FETCH_LEASE_MS`): `--define __FETCH_LEASE_MS__=5000`.
+DEFINES.__FETCH_LEASE_MS__ ??= "15000";
+if (!/^[1-9][0-9]*$/.test(DEFINES.__FETCH_LEASE_MS__))
+    throw new Error(`__FETCH_LEASE_MS__ must be a positive integer of milliseconds, got ${DEFINES.__FETCH_LEASE_MS__}`);
 // And the ceiling a detached cell runs under (`PY_DETACHED_MAX_MS`), in ms: the shipped 3600000 (60 min) unless a cell defines it.
 DEFINES.__PY_DETACHED_MAX_MS__ ??= "3600000";
 if (!/^[1-9][0-9]*$/.test(DEFINES.__PY_DETACHED_MAX_MS__))
@@ -136,6 +147,21 @@ if (!/^[1-9][0-9]*$/.test(DEFINES.__PY_DETACHED_MAX_MS__))
 DEFINES.__ML_LINKS_SENTENCE__ ??= JSON.stringify("on");
 if (![JSON.stringify("on"), JSON.stringify("off")].includes(DEFINES.__ML_LINKS_SENTENCE__))
     throw new Error(`__ML_LINKS_SENTENCE__ must be "on" or "off", got ${DEFINES.__ML_LINKS_SENTENCE__}`);
+// The message-links sentence (src/agent/prompts.ts `MSG_LINKS_CLAUSE`): on unless a bench variant says `--define __ML_MSG_LINKS_SENTENCE__='"off"'`.
+DEFINES.__ML_MSG_LINKS_SENTENCE__ ??= JSON.stringify("on");
+if (![JSON.stringify("on"), JSON.stringify("off")].includes(DEFINES.__ML_MSG_LINKS_SENTENCE__))
+    throw new Error(`__ML_MSG_LINKS_SENTENCE__ must be "on" or "off", got ${DEFINES.__ML_MSG_LINKS_SENTENCE__}`);
+// The bench-only Secrets section of agent_api_docs and its count-line pointer (src/tools/secrets-docs-arm.ts): "none"
+// (what ships) unless a bench variant of the secrets sweeps says `--define __SECRETS_DOCS__='"search"'`, `'"pointer"'`, `'"system"'` or `'"atmark"'`.
+DEFINES.__SECRETS_DOCS__ ??= JSON.stringify("none");
+if (!["none", "search", "pointer", "system", "atmark"].map((a) => JSON.stringify(a)).includes(DEFINES.__SECRETS_DOCS__))
+    throw new Error(`__SECRETS_DOCS__ must be "none", "search", "pointer", "system" or "atmark", got ${DEFINES.__SECRETS_DOCS__}`);
+
+// The crash measurement's arm B (src/sw/page-reachable.ts `CRASH_HINT`): "off" (what ships) unless a bench variant of
+// specs/crash-arms.bench.ts says `--define __CRASH_ERROR_HINT__='"on"'`.
+DEFINES.__CRASH_ERROR_HINT__ ??= JSON.stringify("off");
+if (![JSON.stringify("off"), JSON.stringify("on")].includes(DEFINES.__CRASH_ERROR_HINT__))
+    throw new Error(`__CRASH_ERROR_HINT__ must be "off" or "on", got ${DEFINES.__CRASH_ERROR_HINT__}`);
 
 // Core (injected/content/background/popup/sidebar-shell) is left UNminified so
 // injected.js stays readable when inspected in devtools. The sidebar app is a
@@ -168,6 +194,11 @@ function copyAssets() {
 /** The session archive's SQLite build, beside archive-worker.js. */
 function copySqlite() {
     cpSync("node_modules/@sqlite.org/sqlite-wasm/dist/sqlite3.wasm", `${BUILD_DIR}/sqlite3.wasm`);
+}
+
+/** The JS sandbox's engine (QuickJS-ng, the sync release build), beside js-worker.js as `JS_WASM_FILE` names it. */
+function copyQuickjs() {
+    cpSync("node_modules/@jitl/quickjs-ng-wasmfile-release-sync/dist/emscripten-module.wasm", `${BUILD_DIR}/quickjs-ng.wasm`);
 }
 
 /** libwebp's encoder, both builds, beside image-worker.js: it picks the SIMD one where the engine has SIMD. */
@@ -253,7 +284,7 @@ if (watch) {
     const sidebarCtx = await esbuild.context({ ...base, entryPoints: uiEntries, minify: true, plugins: [copyPlugin] });
     await coreCtx.watch();
     await sidebarCtx.watch();
-    copyPyodide(); copyKatexFonts(); copySqlite(); copyWebp(); copyPdfjs();   // once — static, not worth recopying on every rebuild
+    copyPyodide(); copyKatexFonts(); copySqlite(); copyQuickjs(); copyWebp(); copyPdfjs();   // once — static, not worth recopying on every rebuild
     console.log(`watching… (${OUTDIR}/)`);
 } else {
     try {
@@ -268,6 +299,7 @@ if (watch) {
     copyPyodide();
     copyKatexFonts();
     copySqlite();
+    copyQuickjs();
     copyWebp();
     copyPdfjs();
     // Regenerate the standalone visual previews (gitignored build artifacts): locate's canvas

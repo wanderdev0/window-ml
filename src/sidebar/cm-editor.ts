@@ -7,33 +7,19 @@
 // It attaches to `window` rather than exporting, because every entry here is IIFE (content and
 // injected scripts have to be classic scripts) so there is no module graph to import into.
 
-import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionStatus, moveCompletionSelection, selectedCompletion, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+import { defaultKeymap, history, historyKeymap, indentMore, indentWithTab } from "@codemirror/commands";
+import { javascript } from "@codemirror/lang-javascript";
 import { globalCompletion, localCompletionSource, python } from "@codemirror/lang-python";
 import { HighlightStyle, bracketMatching, indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { Compartment, EditorState, RangeSet, StateEffect, type StateEffectType, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, GutterMarker, drawSelection, gutterLineClass, highlightActiveLine, keymap, lineNumbers, placeholder, rectangularSelection } from "@codemirror/view";
-import { tags as t } from "@lezer/highlight";
-import type { CodeEditorHandle, CodeEditorOptions } from "./code/code-editor-api";
+import { HLJS_TAGS } from "./code/hljs-tags";
+import { declaredNames, highlightJs } from "./code/js-syntax";
+import type { CodeEditorFactory, CodeEditorHandle, CodeEditorOptions, EditorSuggestion } from "./code/code-editor-api";
 
-// Token colours come from the Atom One stylesheet the sidebar already swaps on theme change
-// (prefs.ts), by emitting the same `hljs-*` class names highlight.js does instead of colours of our
-// own. So the editor matches every rendered code block exactly, follows a light/dark switch with no
-// work, and a future theme swap moves both together — three things a second palette would break.
-const HLJS_STYLE = HighlightStyle.define([
-    { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], class: "hljs-comment" },
-    { tag: [t.keyword, t.controlKeyword, t.definitionKeyword, t.moduleKeyword, t.operatorKeyword, t.self], class: "hljs-keyword" },
-    { tag: [t.string, t.special(t.string), t.escape, t.regexp], class: "hljs-string" },
-    { tag: [t.number, t.integer, t.float], class: "hljs-number" },
-    { tag: [t.bool, t.null, t.atom], class: "hljs-literal" },
-    { tag: [t.function(t.variableName), t.function(t.definition(t.variableName))], class: "hljs-title" },
-    { tag: [t.standard(t.variableName), t.standard(t.name)], class: "hljs-built_in" },
-    { tag: [t.className, t.definition(t.className)], class: "hljs-built_in" },
-    { tag: [t.propertyName, t.attributeName], class: "hljs-attr" },
-    { tag: [t.meta, t.annotation], class: "hljs-meta" },
-    { tag: t.typeName, class: "hljs-type" },
-    { tag: t.invalid, class: "hljs-deletion" },
-]);
+// Token colours: the code blocks' own `hljs-*` classes (code/hljs-tags.ts), so a light/dark switch moves the editor with them.
+const HLJS_STYLE = HighlightStyle.define(HLJS_TAGS);
 
 // Structure only. Everything with a colour reads a sidebar CSS variable, so the editor re-themes with
 // the rest of the panel rather than holding a copy of the palette. The code SURFACE reads the code theme's own
@@ -138,6 +124,27 @@ function withRemote(remote: NonNullable<CodeEditorOptions["complete"]>) {
     };
 }
 
+/**
+ * A completion source over a caller's own SYNCHRONOUS list (`suggest`): what may follow the caret, each row replacing the
+ * text from its own `from` to the caret. A method is taken with its parenthesis open, as the arguments come next.
+ */
+function suggestSource(suggest: NonNullable<CodeEditorOptions["suggest"]>) {
+    return (ctx: CompletionContext): CompletionResult | null => {
+        const rows: EditorSuggestion[] = suggest(ctx.state.doc.toString(), ctx.pos);
+        if (!rows.length) return null;
+        return {
+            from: Math.min(...rows.map(r => r.from)),
+            options: rows.map(r => ({
+                label: r.label, detail: r.detail, type: r.kind === "method" ? "method" : r.kind === "root" ? "variable" : "property",
+                apply: (view: EditorView, _c: Completion, _from: number, to: number) => {
+                    const text = r.insert + (r.kind === "method" ? "(" : "");
+                    view.dispatch({ changes: { from: r.from, to, insert: text }, selection: { anchor: r.from + text.length }, userEvent: "input.complete" });
+                },
+            })),
+        };
+    };
+}
+
 // LINE NUMBERS, in a compartment so the preference can flip without rebuilding the editor (and losing the
 // cursor and history with it).
 const numbering = new Compartment();
@@ -201,6 +208,53 @@ function extensions(options: CodeEditorOptions, onChange: (view: EditorView) => 
     const onRun = options.onRun;
     const run = () => { onRun?.(); return true; };
     const runKey = ["Mod-Enter", "Ctrl-Enter"].map(key => ({ key, run, preventDefault: true, stopPropagation: !!onRun }));
+    // AN ENTRY FIELD (`submit`): Enter runs it and Shift+Enter is a new line, which `defaultKeymap` already makes of
+    // Shift-Enter. With the list open, Enter first takes a row the arrows chose and otherwise submits what was typed (the
+    // list opens with none chosen, `selectOnOpen: false`): `autocompletion()` installs its own keys at `Prec.highest`,
+    // so they come before every key bound here, whatever this array's order.
+    const submit = options.submit;
+    const recall = options.recall;
+    const entryKeys = submit ? [{ key: "Enter", run: () => { submit(); return true; } }] : [];
+    // History: Up on the first line, Down on the last, with no list open (the list's own arrows come first, at `Prec.highest`).
+    const recallKey = (key: "ArrowUp" | "ArrowDown") => ({
+        key,
+        run: (view: EditorView) => {
+            const sel = view.state.selection.main;
+            const line = view.state.doc.lineAt(sel.head);
+            if (!sel.empty || (key === "ArrowUp" ? line.number !== 1 : line.number !== view.state.doc.lines)) return false;
+            const v = recall?.(key === "ArrowUp" ? -1 : 1);
+            if (v !== undefined) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: v }, selection: { anchor: v.length } });
+            return true;
+        },
+    });
+    const recallKeys = recall ? [recallKey("ArrowUp"), recallKey("ArrowDown")] : [];
+    // Tab takes the highlighted row, the first when the arrows were not used. Two moments a Tab would otherwise fall through to
+    // an indent: straight after a keystroke the list is "pending" (CodeMirror waits `activateOnTypingDelay` before it asks
+    // again) with its old rows still drawn, and for the first 75 ms after a list opens or updates `acceptCompletion` refuses
+    // (`interactionDelay`, so a stray key cannot take a row). In both the Tab is HELD until the list can answer: taken if
+    // it can, an indent if it has nothing to offer. No time bound: `suggest` is synchronous, so a pending list answers
+    // within one update. If the text or the caret moved while it was held, the person went on typing and the Tab is dropped.
+    const takeRow = (view: EditorView) => {
+        if (!selectedCompletion(view.state)) moveCompletionSelection(true)(view);
+        return acceptCompletion(view);
+    };
+    const tabKeys = options.suggest ? [{ key: "Tab", run: (view: EditorView) => {
+        const status = completionStatus(view.state);
+        if (status === "active" && takeRow(view)) return true;
+        if (status !== "active" && status !== "pending") return false;
+        const { doc, selection } = view.state;
+        const timer = setInterval(() => {
+            if (!view.dom.isConnected || view.state.doc !== doc || !view.state.selection.eq(selection)) { clearInterval(timer); return; }
+            const now = completionStatus(view.state);
+            if (now === "active" && takeRow(view)) { clearInterval(timer); return; }
+            if (now === "pending" || now === "active") return;
+            clearInterval(timer);
+            indentMore(view);
+        }, 25);
+        return true;
+    } }] : [];
+    // JavaScript for highlighting only: its global-scope completion stays off (the console's names come from `suggest`).
+    const language = options.language === "plain" ? [] : options.language === "javascript" ? javascript() : python();
     return [
         numbering.of(gutterFor(!!options.lineNumbers)),
         markField,
@@ -215,20 +269,25 @@ function extensions(options: CodeEditorOptions, onChange: (view: EditorView) => 
         // With a `complete` backend this REPLACES the language's own sources rather than adding to them: the
         // backend already offers what they would (Jedi knows keywords, builtins and the buffer's names), and
         // two lists merged would show every name twice. They remain the fallback inside `withRemote`.
-        options.complete ? autocompletion({ override: [withRemote(options.complete)] }) : autocompletion(),
+        options.suggest ? autocompletion({ override: [suggestSource(options.suggest)], selectOnOpen: false })
+            : options.complete ? autocompletion({ override: [withRemote(options.complete)] }) : autocompletion(),
         indentUnit.of("    "),
-        python(),
+        language,
         syntaxHighlighting(HLJS_STYLE),
         THEME,
         options.placeholder ? placeholder(options.placeholder) : [],
-        // Order matters: our Mod-Enter has to be reached before defaultKeymap's Enter handling, and
-        // completionKeymap before defaultKeymap so Enter accepts a completion when one is open.
-        keymap.of([...runKey, ...closeBracketsKeymap, ...completionKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
+        // An entry field wraps, so its placeholder and a long line are read whole rather than cut at the edge.
+        submit ? EditorView.lineWrapping : [],
+        // Order matters: our Mod-Enter has to be reached before defaultKeymap's Enter handling. The list's own keys
+        // (Enter, the arrows, Escape) are not here: `autocompletion()` above installs them at `Prec.highest`.
+        keymap.of([...runKey, ...closeBracketsKeymap, ...tabKeys, ...entryKeys, ...recallKeys, ...defaultKeymap, ...historyKeymap, indentWithTab]),
         EditorView.updateListener.of(update => { if (update.docChanged) onChange(update.view); }),
     ];
 }
 
-const factory = {
+const factory: CodeEditorFactory = {
+    highlight: highlightJs,
+    declaredNames,
     mount(parent: HTMLElement, options: CodeEditorOptions): CodeEditorHandle {
         // Guards a setValue that would otherwise be reported straight back as an edit, which turns
         // one keystroke into a loop between the editor and the component holding its value.

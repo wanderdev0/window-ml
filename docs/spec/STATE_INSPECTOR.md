@@ -74,7 +74,7 @@ change when it lands).
 | `tasks` | tools that detached and will report back (unspecified: a tool that outlives its step and announces itself later) | model | slot |
 | `crossPage` | state the run explicitly carried across pages, if it was kept | model | slot, until cross-page persistence says what survives |
 | `policies` | access policies the person approved: the run drafts a policy, the person approves it once, and it decides what the run may do on a page (unspecified) | model | slot |
-| `hooks` | reusable functions and page hooks the run defined, behind approval (unspecified). These will also get a human-facing UI of their own; this row is the variable view of them | model | slot |
+| `hooks` | reusable functions and page hooks the run defined, behind approval (unspecified; AMENDED 2026-12-03 (Shane: the `lib/` idea takes priority): a reusable function saved as a file is a `/files/lib/` module, with no approval inside the dialect, [`FILE_ATTACHMENTS.md`](FILE_ATTACHMENTS.md), "`lib/`", an idea; page hooks stay unspecified). These will also get a human-facing UI of their own; this row is the variable view of them | model | slot |
 | `grants` | every remembered approval that applies to this run, with its scope (below) | **human** | exists in the worker (`sw-consent.ts`, `site-access.ts`); nothing reads it out |
 | `debug.userWatches` | the watches you chose to SHARE (below) | model, by your choice | new |
 | `runtime` | what the runtime this run executes in can do: its own `RuntimeInfo`, projected (booleans as they are, anything else as present) | model | built: `runtimeOf` (`src/agent/current-runtime.ts`) over `localDescription()`, at each read, in the worker; `run.runtime` in the panel ([`CURRENT_CONTEXT.md`](CURRENT_CONTEXT.md), "The runtime and the client"). Not stored |
@@ -293,11 +293,13 @@ exactly the model half of the registry and `inspector` the rest.
    so it is always now (a real model read `at` as "when it was pinned"). Not yet: a page-hosted run's `ml.current` has
    no `debug`.
 3. **The read-only console.**
-   **Built** (2026-10-08): a `console` group under the watches. Enter runs the line ONCE in the worker, over the snapshot
+   **Built** (2026-10-08): a `console` group under the watches; since 2026-12-15 laid out as the Python bench is: the
+   console's input is the bench's code editor on top (Enter runs, Shift+Enter is a new line), the bench's divider, and
+   two tabs under it, `entries` (selected once something has run) and `state` (the watches and the groups). Enter runs the line ONCE in the worker, over the snapshot
    that read takes (`evalConsole`, `state-watch.ts`, sent as DUMP_RUN_STATE's `console`): the watch's language and roots
    (`inspector`, `ml.current` while a turn runs) as a program, so statements, `for…of` and `console.log` work, its value
    is the last expression, and lines printed before a throw are kept. No approval, since it cannot write, reach the page,
-   fetch or spend tokens. It completes as the watch input does (one `ExprInput` for both), the arrows recall what was
+   fetch or spend tokens. It completes as the watch input does (`completeWatch` for both), the arrows recall what was
    typed (kept on this device, `ml_runstate_console`, the last 50), an entry's eye pins it as a watch, and each run shows
    its own entries. Not yet: the second console, on the run's page (above, item 2).
 4. **Python per-run state**: the investigation above, then the design, then the Python group.

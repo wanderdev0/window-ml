@@ -26,6 +26,15 @@ wire it speaks.
   host is not used (`reason: "protocol"`).
 - **Idle close after `SHELL_IDLE_MS`**, never while a call is in flight (`withShell`) or the host holds output a run
   may still read (`holdOutput`). The status survives an idle close: the host is still there to reach.
+- **Every close disconnects the port** (`HostClient.close` calls `HostPort.close`, `port.disconnect()` in
+  `nativePort`), so the host's stdin closes and its process exits. Before 2026-12-08 nothing disconnected: each idle
+  close, settings change, "Check again" and failed handshake left a host process running for as long as the worker
+  lived, and an open native port keeps an MV3 worker alive. A port whose host closed it first is never disconnected
+  again. "Check again" waits for a connect in flight, so it never opens a second port beside it.
+- **A settings change stops the calls in flight.** It closes the port whatever is running, and the host applies each
+  call's `onOwnerLoss` when its port closes. No caller sets `onOwnerLoss`, so every call is `"kill"`: a call still
+  running when the settings change is killed, and fails `Disconnected` in the worker. Before 2026-12-08 it went on
+  running, unreachable, in the leaked host process until the worker died.
 - **What dies with the worker:** the port (an MV3 eviction closes it, and the host then deletes the output it held).
   Declared as `shell.host` in the state registry.
 
@@ -106,6 +115,13 @@ alone never reads a cut list as whole. A call the PERSON allowed gets its `ShOut
 (`noteAskOutcome`, the list cut at `SH_CHANGES_SHOWN`), so the line under the step shows "Sandbox applied" and
 "Protected names" once it ran. A call a policy or the default allowed has no ask, so for it the run log and the
 script's result are the only surfaces.
+
+**A result's facts come before its streams** (`ShResult`, `shResult` in `sh-call.ts`): exec cuts what the model reads
+of a returned value, so a plain `return await ml.sh.run(...)` loses output, which has a pointer, before any fact (with
+a long stdout, stderr and its pointer too: a script that needs it returns `r.stderr`). Among the facts the two lists
+(`protectedChanged`, `hiddenSecrets`) come last, since they can be long. A new field goes above the streams;
+`tests/sh-result-order.test.mjs` reads the fields off the type. The host's sha256 of a stream is not on the object: the
+worker reads it with `streamShaOf` (the library proposal's check).
 
 **An interpreted script is described by its own manifest** (PROGRAM_MANIFEST.md, "Interpreted script tools"; root K,
 slice K1, host 0.4.0). A manifest with an `entrypoint: { path, sha256 }` has no `version`: `program` is the
@@ -233,7 +249,10 @@ disk (ruling 91, H16) is not built.
 - The session's own folder (ruling 91, H16; `session-folder.ts`, bound in `sw-session-folder.ts`), only when
   `hello.sessionFolders` is exactly `true`. `mountForSession` sends `uploads: window-ml-files/<name>` with `create` the
   first time and without it after; `Exists` takes the next suffix up to `-20`, `FolderGone` makes a new folder and says
-  so on the session, and `EROFS` or a read-only mount means no folder. The record is the name the host answered with:
+  so on the session, `FolderTaken` (the folder's owner marker is another session's, H19) and `NameRewritten` on a
+  remount (the volume shows the folder under another name) do the same with their own lines, `NameRewritten` on a
+  create stops at that name with no folder, and `EROFS` or a read-only mount means no folder. The worker reads the code,
+  never the message. The record is the name the host answered with:
   on the saved row (`StoredSessionRow.folder`), or in `chrome.storage.session` (`ml_session_folder:<hash>`) for an
   unsaved session, so an eviction does not make a second folder. Never on `SessionSummary`. `startedBy` is required:
   anything but `"person"` (sw-runs.ts `runStartedBy`: the run payload's `startedBy`, written once where the worker
@@ -341,6 +360,8 @@ Settings checkbox (a user gesture), is open: it has to work from both the overla
 
 - **`chrome.runtime.lastError` is the only place a native port says why it closed**, and only inside the disconnect
   listener (`nativePort`). Read later, it is gone.
+- **A dropped `HostClient` without `close` leaks a host process**: `close` is what disconnects the port. A test port
+  records it (`nativePorts[i].disconnects` in tests/helpers.js).
 - **The fake host answers synchronously enough to hide ordering bugs.** A test that depends on the port being open
   `flush()`es before asserting, as `tests/sh-host.test.mjs` does.
 
@@ -359,3 +380,12 @@ The host-version hint rides the same state: `parseHostVersion` keeps only a stri
 it with the pin's tag by number (older only; equal, newer and unknown are no), and the worker stores the parsed version as
 `shellHostVersion` beside `shellHostSeen` (a profile without it has no hint until the next hello). `hostOutdated` and
 `pinnedHostVersion` ride `ShellStatus` as parsed strings, and `host.version` is the parsed form or `"unknown"` (the connect path too, so no answer and no inspector read carries a host's own text); the `host-outdated` attention code and the guide's update wording read them.
+
+The held-record line reads the connecting hello: `heldNotice` (held-notice.ts, the only place its sentences live) turns
+`hello.held` into one Settings line, `ShellStatus.heldNotice`, drawn as `.shell-held` under the status. It is absent for
+a host older than 0.13.1 and for `{ kept: true }`; every other shape gives the line, an unknown `why` the default
+sentence. The capabilities never carry it (`shellCapabilities` picks its keys), and `tests/held-notice.test.mjs` asserts
+both. What crosses instead is the attention code `host-record-not-kept` (`suggests`, the same Settings fix as
+`host-outdated`), reported exactly while `heldNotice` is set (`hostRecordNotKept`): the chat page and the phone get the
+code and its title, and the why stays in Settings. It is the person's alone: `ml.current` leaves it out (`PERSON_ONLY`,
+current-runtime.ts), so no model or run is told the record's state (`tests/held-attention.test.mjs`).

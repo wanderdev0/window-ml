@@ -30,6 +30,7 @@ import { gateOpen, whenOpen, whenEverOpen, whenVisible } from "../page-gate";
 import { markOwnHost } from "../page-gesture";
 import { toPage, onPage, offPage, type ChannelMessage } from "../page-channel";
 import { afterOwnAnimations } from "./after-animations";
+import { copyText } from "./clipboard";
 
 const WIDTH_KEY = "ml_debug_width";
 const CARD_W_KEY = "ml_card_width";   // the corner card's dragged width
@@ -578,24 +579,6 @@ function onCornerMenuOutside(e: Event): void {
 }
 function onCornerMenuKey(e: KeyboardEvent): void { if (e.key === "Escape") hideCornerMenu(); }
 
-// Copy text to the clipboard from the content-script world. Try the async Clipboard API (needs the
-// page's clipboard-write permission + this click's transient activation); fall back to a hidden
-// textarea + execCommand("copy"), which works even when the page's Permissions-Policy blocks the API.
-function copyText(text: string): void {
-    try {
-        if (navigator.clipboard?.writeText) { void navigator.clipboard.writeText(text).catch(() => execCopy(text)); return; }
-    } catch { /* fall through */ }
-    execCopy(text);
-}
-function execCopy(text: string): void {
-    try {
-        const ta = document.createElement("textarea");
-        ta.value = text; ta.style.cssText = "position:fixed;top:-1000px;left:-1000px;opacity:0;";
-        document.body.append(ta); ta.select();
-        document.execCommand("copy"); ta.remove();
-    } catch { /* best-effort */ }
-}
-
 function showCornerMenu(px: number, py: number, hash?: string, live?: boolean): void {
     if (!cardHost || !cardRoot) return;
     hideCornerMenu();
@@ -624,7 +607,7 @@ function showCornerMenu(px: number, py: number, hash?: string, live?: boolean): 
         // This is the compact HUD's twin of the full panel's always-there composer — the one surface that,
         // mid-run, otherwise has no way to add a message (it's just the wobbling orb).
         if (live) menu.append(item("Steer this run…", () => toApp({ __mlSteerRun: { hash } })));
-        menu.append(item("Copy run id", () => copyText(hash)));
+        menu.append(item("Copy run id", () => { copyText(hash).catch(() => { /* best-effort */ }); }));
         if (live) menu.append(item("Cancel agent run", () => {
             try { void chrome.runtime.sendMessage({ type: "CANCEL_RUN", payload: { runId: hash } }).catch(() => {}); } catch { /* context gone */ }
         }, false, true));
@@ -1338,6 +1321,9 @@ function startResize(e: PointerEvent): void {
 // the post itself would tell it the extension is there (SITE_PRESENCE.md step 2).
 function handshake(): void {
     whenEverOpen(() => {
+        // Waking from dormant (off mode, no listing, until now): what bus.ts held before a first `present` was made
+        // while nothing was to be reported, so `gone` drops it first. Sent only here, where a message goes out anyway.
+        if (dropHeld) { dropHeld = false; toPage({ __mlSidebar: "gone" }); }
         toPage({ __mlSidebar: "present" });
         // Only the overlay has an iframe app to hand back `ready`; everywhere else the bus goes live at once. An overlay
         // whose app is already up says `ready` again too: injected.js put in after the page loaded (an origin allowed
@@ -1597,8 +1583,10 @@ function teardown(): void {
 // handshake() posts `ready` itself (no iframe app to wait for).
 let mode: DebugMode = "off";
 let started = false;   // force the first applyMode to run even when the stored mode equals the initial "off"
+let dropHeld = false;  // state: plumbing — the next handshake first tells the bus to drop its pre-present hold
 function applyMode(next: DebugMode): void {
     if (started && next === mode) return;
+    if (started && !busLive()) dropHeld = true;   // a dormant bus about to wake: see handshake()
     started = true;
     teardown();
     mode = next;
@@ -1673,6 +1661,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
         if (next !== listPageSessions && started && mode === "off") {
             if (next) {
                 listPageSessions = true;
+                dropHeld = true;   // waking from dormant: see handshake()
                 try { void chrome.runtime.sendMessage({ type: "ML_DEBUG_RESET" }).catch(() => {}); } catch { /* context gone */ }
                 handshake();
             } else {

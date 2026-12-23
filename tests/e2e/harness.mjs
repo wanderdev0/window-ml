@@ -9,8 +9,10 @@
 
 import { chromium } from "@playwright/test";
 import net from "node:net";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { registerExtension } from "./fake-log.mjs";
 
 const DEFAULT_DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../dist");
 
@@ -48,6 +50,18 @@ async function allowIncognito(/** @type {import("@playwright/test").BrowserConte
     } finally {
         await page.close().catch(() => {});
     }
+}
+
+/**
+ * The id the chat page lists a web page's own session under, from the page's origin and the hash it named: the worker
+ * files it under `pageSessionKey` (src/session/page-session-key.ts), `pg_` + base64url(SHA-256(origin + "\n" + hash)),
+ * so a spec derives the row's key rather than writing a form. tests/page-session-key.test.mjs holds it equal to the worker's.
+ * @param {string} origin the page's origin (`new URL(site.url).origin`)
+ * @param {string} hash the hash the page named (`c.hash`)
+ * @returns {string} the session key, e.g. for `.chat-row[data-session="local:<key>"]`
+ */
+export function pageSessionKeyOf(origin, hash) {
+    return "pg_" + createHash("sha256").update(`${origin}\n${hash}`).digest("base64url");
 }
 
 /**
@@ -105,7 +119,20 @@ export async function launchExtension(/** @type {{ headful?: boolean, dist?: str
     const extensionId = new URL(sw.url()).host;
     if (incognito) sw = await allowIncognito(context, extensionId);
     const cdpEndpoint = cdpPort ? `http://127.0.0.1:${cdpPort}` : null;
-    const ext = { context, sw, extensionId, cdpEndpoint, close: async () => { await panelBrowsers.get(ext)?.then((/** @type {any} */ b) => b.close()).catch(() => {}); await context.close(); } };
+    let closed = false;
+    const ext = { context, sw, extensionId, cdpEndpoint, close: async () => { closed = true; await panelBrowsers.get(ext)?.then((/** @type {any} */ b) => b.close()).catch(() => {}); await context.close(); } };
+    registerExtension({
+        label: "extension",
+        runState: async () => closed ? null : ext.sw.evaluate(() => {
+            const g = /** @type {any} */ (globalThis);
+            const s = g.__mlRunStateForTest?.();
+            if (!s) return null;
+            const ids = new Set([...(s.controllers || []), ...(s.starting || [])]);
+            for (const [, list] of s.activeRuns || []) for (const id of list) ids.add(id);
+            const pendingApprovals = s.pendingApprovals ?? 0;
+            return { active: ids.size, pendingApprovals };
+        }),
+    });
     return ext;
 }
 
@@ -170,6 +197,63 @@ export async function screencast(/** @type {any} */ context, onFrame, { maxWidth
         context.off("page", onPage);
         await attach(null);
     };
+}
+
+/** The longest the new worker may take to appear after {@link seedGlobalPolicies} stops the old one. */
+const POLICY_SEED_WORKER_MS = 20000;
+
+/**
+ * Seed GLOBAL policies into a freshly launched extension, as the worker will read them: write `ml_policies_global`, stop the
+ * worker (the way DevTools' Stop does), wake a new one and point `ext.sw` at it. The worker reads storage once at its start, so
+ * the restart is what makes the seed count. Nothing is validated here: a malformed rule is written as given and the worker's
+ * own `validList` drops it, which the read-back (the POLICIES `list` op, the policy page's own read) then shows.
+ * Call it only on a profile the harness made itself, never a person's.
+ * @param {{ context: import("@playwright/test").BrowserContext, sw: any, extensionId: string }} ext the launch; `ext.sw` is replaced
+ * @param {{ consumer: string, effect: string, source: string, label: string }[] | null | undefined} rules the rules, in the order they are listed; none: nothing is touched
+ * @param {{ log?: (line: string) => void }} [opts]
+ * @returns {Promise<{ index: number, label: string, kept: boolean, id: string }[]>} one row per rule, by its position
+ * @throws {Error} `PolicySeedWorkerTimeout` when no working new worker appears within {@link POLICY_SEED_WORKER_MS}
+ */
+export async function seedGlobalPolicies(ext, rules, { log = () => {} } = {}) {
+    // No rules: no write and no restart, so a run without policies starts exactly as before the option.
+    if (!rules?.length) return [];
+    const now = Date.now();
+    // The id form the worker makes (`pol-<time base 36>-<seq base 36>`), with an `s` marking the harness's own.
+    const records = rules.map((r, i) => ({ id: `pol-${now.toString(36)}-s${i.toString(36)}`, scope: "global", consumer: r.consumer, effect: r.effect, source: r.source, label: r.label, origin: "person", created: now }));
+    await ext.sw.evaluate((/** @type {object[]} */ list) => chrome.storage.local.set({ ml_policies_global: list }), records);
+    // A marker in the live worker's memory: the new worker is the one that lacks it. (Playwright may hand back the SAME Worker
+    // object for the restarted worker, so identity cannot tell them apart.)
+    await ext.sw.evaluate(() => { /** @type {any} */ (globalThis).__seedRestartMark = true; });
+    const page = await ext.context.newPage();
+    try {
+        const cdp = await ext.context.newCDPSession(page);
+        await cdp.send("ServiceWorker.enable");
+        await cdp.send("ServiceWorker.stopAllWorkers");
+        // A stopped worker answers nothing until an extension page wakes it: load one (its own start-up talks to the worker).
+        await page.goto(`chrome-extension://${ext.extensionId}/popup.html`);
+        const deadline = Date.now() + POLICY_SEED_WORKER_MS;
+        let fresh = null, seen = "no worker listed";
+        while (!fresh && Date.now() < deadline) {
+            page.evaluate(() => chrome.runtime.sendMessage({ type: "POLICIES", payload: { op: "list" } })).catch(() => {});
+            for (const w of ext.context.serviceWorkers()) {
+                if (!w.url().startsWith(`chrome-extension://${ext.extensionId}/`)) continue;
+                const marked = await Promise.race([w.evaluate(() => /** @type {any} */ (globalThis).__seedRestartMark === true).catch((e) => `error: ${String(e).slice(0, 80)}`), new Promise((r) => setTimeout(() => r("no answer in 2 s"), 2000))]);
+                seen = `last answer ${marked}`;
+                if (marked === false) { fresh = w; break; }
+            }
+            if (!fresh) await new Promise((r) => setTimeout(r, 250));
+        }
+        if (!fresh) throw new Error(`PolicySeedWorkerTimeout: no restarted service worker answered within ${POLICY_SEED_WORKER_MS} ms of stopping the old one (${seen}); the run does not start`);
+        ext.sw = fresh;
+        // The worker's own read, awaited by the op: what it kept is what it lists.
+        const view = await page.evaluate(() => chrome.runtime.sendMessage({ type: "POLICIES", payload: { op: "list" } }));
+        // A read that failed says nothing about what was kept: never log every rule DROPPED on it.
+        if (!Array.isArray(view?.data?.global)) throw new Error(`PolicySeedReadBack: the restarted worker's policy list did not answer (${JSON.stringify(view)?.slice(0, 120)}); the run does not start`);
+        const held = new Set((view?.data?.global ?? []).map((/** @type {{ id: string }} */ p) => p.id));
+        const rows = records.map((r, index) => ({ index, label: String(rules[index]?.label ?? "").slice(0, 80), kept: held.has(r.id), id: r.id }));
+        for (const row of rows) log(`  seeded global policy [${row.index}] ${row.kept ? `KEPT ${records[row.index].effect} ${records[row.index].consumer}` : "DROPPED"} "${row.label}"`);
+        return rows;
+    } finally { await page.close().catch(() => {}); }
 }
 
 /** Write the extension's non-secret config (chatUrl / apiFormat / model / debugMode …) via the SW. */
@@ -475,6 +559,21 @@ export async function clickInShell(page, which, selector, { timeout = 15000, but
 }
 
 /**
+ * Replace a CodeMirror editor's whole document, the way a person does: focus the editor, select all through
+ * CodeMirror's own key binding (so the editor's state selection is the full range, not only the DOM selection a plain
+ * `.fill()` leaves), then insert the text. A plain `.fill()` on a blurred or focus-pending editor can have its DOM
+ * selection collapsed by a pending CodeMirror dispatch before the insert lands, appending instead of replacing.
+ * @param {import("@playwright/test").Locator} content the editor's `.cm-content` locator (may live in a frame)
+ * @param {string} text the new document text
+ */
+export async function fillCodeMirror(content, text) {
+    await content.focus();
+    await content.press("ControlOrMeta+a");
+    if (text) await content.page().keyboard.insertText(text);
+    else await content.page().keyboard.press("Delete");
+}
+
+/**
  * HEAR EVERY `__mlDebug` EVENT injected.js SENDS the content scripts of `page`'s top frame, on every document it loads:
  * the page's own run and chat events, in any debug mode, before the shell decides what to draw. It replaces the window
  * listener specs used before SITE_PRESENCE step 2b; the page channel (`page-channel.ts`) carries nothing on the window.
@@ -515,6 +614,34 @@ export async function tapPageChannel(page, onEvent) {
     cdp.on("Runtime.executionContextDestroyed", (/** @type {any} */ e) => ours.delete(e.executionContextId));
     await cdp.send("Runtime.enable");   // reports the worlds that exist now, then each new one
     return { close: () => cdp.detach().catch(() => {}) };
+}
+
+/**
+ * Follow a run's events over the SESSION channel (`ml-sessions`, the one the chat page reads), from a watcher window of
+ * its own. A run with no tab has no tab feed at all (sw-debug.ts relays nothing for `NO_TAB`), so this is where its
+ * events are. Nothing is followed until `follow(hash)`; the subscription's backfill then sends what came before it.
+ * @param {any} ext the launched extension
+ * @param {(ev: any) => void} onEvent called with each event of the followed run, in order
+ * @returns {Promise<{ follow: (hash: string) => Promise<void>, close: () => Promise<void> }>}
+ */
+export async function watchSessionEvents(ext, onEvent) {
+    const popup = `chrome-extension://${ext.extensionId}/popup.html`;
+    const opened = ext.context.waitForEvent("page", { predicate: (/** @type {any} */ p) => p.url().startsWith(popup) });
+    await ext.sw.evaluate((/** @type {string} */ u) => chrome.windows.create({ url: u, focused: false }), popup);
+    const watcher = await opened;
+    await watcher.waitForLoadState();
+    await watcher.exposeFunction("__onSessionEvent", (/** @type {any} */ ev) => onEvent(ev));
+    await watcher.evaluate(() => {
+        const w = /** @type {any} */ (window);
+        w.__mlSessions = chrome.runtime.connect({ name: "ml-sessions" });
+        w.__mlSessions.onMessage.addListener((/** @type {any} */ m) => {
+            if (m?.type === "stream" && m.message?.type === "event") w.__onSessionEvent(m.message.event);
+        });
+    });
+    return {
+        follow: (hash) => watcher.evaluate((/** @type {string} */ h) => { /** @type {any} */ (window).__mlSessions.postMessage({ type: "events", sub: 1, hash: h }); }, hash),
+        close: () => watcher.close(),
+    };
 }
 
 /**
@@ -804,7 +931,8 @@ export async function narrateDone(/** @type {any} */ page, /** @type {string} */
 
 /**
  * Answer every pending approval gate for `tool` with yes, until stopped. Python no longer auto-approves while no cell is
- * known to be inside the dialect (agent/python-dialect.ts), so a spec that only needs the run to GO asks for this.
+ * known to be inside the dialect (agent/python-dialect.ts), so a spec that only needs the run to GO asks for this. A
+ * detached task's ask for any other tool is answered no, so none waits its five minutes for a click nobody makes.
  * @param {any} ext the launched extension
  * @param {string} [tool] the tool whose gates to approve
  * @returns {() => void} stops the loop
@@ -814,8 +942,8 @@ export function approveGates(ext, tool = "python_exec") {
     (async () => {
         while (on) {
             try {
-                const keys = await ext.sw.evaluate((/** @type {string} */ t) => ((/** @type {any} */ (globalThis)).__mlApprovals?.list?.() || []).filter((/** @type {any} */ g) => String(g.tool) === t).map((/** @type {any} */ g) => g.key), tool);
-                for (const k of keys) await ext.sw.evaluate((/** @type {string} */ key) => (/** @type {any} */ (globalThis)).__mlApprovals.resolve(key, true), k);
+                const gates = await ext.sw.evaluate((/** @type {string} */ t) => ((/** @type {any} */ (globalThis)).__mlApprovals?.list?.() || []).filter((/** @type {any} */ g) => String(g.tool) === t || !!g.task).map((/** @type {any} */ g) => ({ key: g.key, yes: String(g.tool) === t })), tool);
+                for (const g of gates) await ext.sw.evaluate((/** @type {{ key: string, yes: boolean }} */ a) => (/** @type {any} */ (globalThis)).__mlApprovals.resolve(a.key, a.yes), g);
             } catch { /* the worker is restarting or the browser closed */ }
             await new Promise((r) => setTimeout(r, 250));
         }

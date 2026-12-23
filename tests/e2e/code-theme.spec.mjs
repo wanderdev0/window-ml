@@ -5,9 +5,9 @@
 // the bench's CodeMirror editor (a separately loaded bundle), and an uploaded file going through the real file
 // input. The case worth most is a DARK theme in a LIGHT panel: without the surface colours, its light tokens would
 // be drawn on the panel's white.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import path from "node:path";
-import { configureExtension, launchExtension, inShell, waitInShell, approveOrigin } from "./harness.mjs";
+import { configureExtension, launchExtension, inShell, waitInShell, approveOrigin, fillCodeMirror } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -59,7 +59,7 @@ const openBenchWith = async (frame, code) => {
     await frame.locator('button[aria-label="Back"], button[aria-label="Back to sessions"]').first().dispatchEvent("click");
     await frame.locator('button[aria-label="Python bench"]').dispatchEvent("click");
     await frame.locator(".bench-code .cm-editor").waitFor({ timeout: 15000 });
-    await frame.locator(".bench-code .cm-content").fill(code);
+    await fillCodeMirror(frame.locator(".bench-code .cm-content"), code);
     await sleep(200);
 };
 

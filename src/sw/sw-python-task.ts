@@ -8,16 +8,19 @@
 // task. A cancel is the cell's interrupt first and its sandbox's kill only when the interrupt does not land, and says
 // which; a Stop of the run cancels an attached cell the same way.
 
-import { detachTask, type TaskRehydrator, type TaskOutcome, type TailAnswer, type TaskExecutor } from "./sw-tasks";
+import { moveStepAsks } from "./sw-asks";
+import { detachTask, firstLine, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, wakeLead, wakesOnFinish, type TaskRehydrator, type TaskOutcome, type TailAnswer, type TaskExecutor } from "./sw-tasks";
 import { cancelPyCell, heldPyResult, onPyCellStarted, PY_RESULT_LOST, tailPyCell } from "./sw-python";
 import { plainPyOutcome } from "./sw-python-late";
 import { recordRunLog } from "./sw-run-log";
-import { runControllers } from "./sw-runs";
-import { forModel } from "./sw-scrub";
+import { turnSignal } from "./sw-call-dispatch";
+import { cutSnapshot, forModel } from "./sw-scrub";
 import { shiftCuts, type RedactionCut } from "../secret-registry";
 import { storeText } from "./sw-values";
-import { clampDetachedMs, PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS, PY_LEASE_MAX_MS, PY_LEASE_MS, type CellCancel } from "../python/py-lease";
+import { clampDetachedMs, PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS, PY_LEASE_MAX_MS, PY_LEASE_MS, type CellCancel, type CellCancelAnswer } from "../python/py-lease";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
+import { tailLines } from "../agent/output-clip";
+import type { RawCut } from "../dom/dom";
 import { ASKED_TAIL_CHARS } from "../shell/sh-tail";
 
 /** What the tool call answers once its cell has detached: the spec's tool shape (`{ status: "detached", id, elapsed_ms,
@@ -45,13 +48,20 @@ const secs = (ms: number): string => `${Math.round(ms / 1000)} s`;
 const capText = (ms: number): string => (ms % 60_000 === 0 ? `${ms / 60_000} min` : secs(ms));
 
 /**
- * What a cancel did, in words: a fact, never a promise.
- * @param how the sandbox's answer
+ * What a cancel did, in words: a fact, never a promise. A kill names WHY the interrupt did not end the cell only when
+ * the sandbox reported one (`CellCancelWhy`): the interpreter never looked at the interrupt (a C call held the thread),
+ * the helper read it and the cell kept running (it caught KeyboardInterrupt, or handles SIGINT itself — the flag cannot
+ * tell those apart), or there was no channel to write. A bare "killed" names no cause, because the sandbox said none.
+ * @param a the sandbox's answer
  */
-export function pyCancelText(how: CellCancel): string {
+export function pyCancelText(a: CellCancel | CellCancelAnswer): string {
+    const how = typeof a === "string" ? a : a.how, why = typeof a === "string" ? undefined : a.why;
     if (how === "interrupted") return "interrupted (KeyboardInterrupt); its names are kept.";
-    if (how === "killed") return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt (most likely inside a C function), so the sandbox was terminated; this run's names are lost.`;
-    return "it had already ended.";
+    if (how !== "killed") return "it had already ended.";
+    if (why === "unread") return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt (the interpreter never reached it: a C call held the thread), so the sandbox was terminated; this run's names are lost.`;
+    if (why === "kept-running") return "it took the interrupt and kept running (the cell caught KeyboardInterrupt, or handles SIGINT itself), so the sandbox was terminated; this run's names are lost.";
+    if (why === "no-channel") return "the sandbox has no way to interrupt a cell, so it was terminated; this run's names are lost.";
+    return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt, so the sandbox was terminated; this run's names are lost.`;
 }
 
 /**
@@ -64,14 +74,14 @@ export function pyCancelText(how: CellCancel): string {
  * @param tail its output so far, already cut and scrubbed ("" for none)
  * @param capMs the cap the sandbox holds it to: the person's `detachedTaskMaxMin`, as the offscreen document applies it (default the ceiling)
  */
-export function pyDetachedText(id: string, leaseMs: number, expectMs: number | null, tail: string, capMs: number = PY_DETACHED_MAX_MS): string {
+export function pyDetachedText(id: string, leaseMs: number, expectMs: number | null, tail: string, capMs: number = PY_DETACHED_MAX_MS, wake = false): string {
     const why = expectMs === null
-        ? `no expect_ms was given, so the ${secs(leaseMs)} default applied and it is still running: estimate (expect_ms), investigate, or`
+        ? `No expect_ms was given, so the ${secs(leaseMs)} default applied and it is still running: estimate (expect_ms), investigate, or`
         : expectMs > PY_LEASE_MAX_MS
-            ? `you expected ~${secs(expectMs)}, and a cell runs attached for at most ${secs(PY_LEASE_MAX_MS)}, so it is running as expected: wait for it, or`
-            : `you expected ~${secs(expectMs)} and it is still running: investigate the stall, or`;
-    return `Detached: python_exec detached as task ${id} after ${secs(leaseMs)}; ${why} use the task tool (await, tail, cancel). Its result arrives as a [task ${id} …] message. `
-        + `It keeps running after your answer until it finishes or is cancelled, and the sandbox ends it at ${capText(capMs)}; a result that comes after your answer is read at the start of the next turn. Until it is done or cancelled, another python_exec in this run is refused.`
+            ? `You expected ~${secs(expectMs)}, and a cell runs attached for at most ${secs(PY_LEASE_MAX_MS)}, so it is running as expected: wait for it, or`
+            : `You expected ~${secs(expectMs)} and it is still running: investigate the stall, or`;
+    return `Detached: python_exec detached as task ${id} after ${secs(leaseMs)}. ${wakeLead(id, wake)} ${why} use the task tool (await, tail, cancel). An await waits at most ${secs(TASK_AWAIT_MAX_MS)}. `
+        + `It runs on after your answer until it finishes or is cancelled, and the sandbox ends it at ${capText(capMs)}. Until it is done or cancelled, another python_exec in this run is refused. ${SIGN_IN_HINT}`
         + (tail ? `\nOutput so far:\n${tail}` : "");
 }
 
@@ -80,17 +90,13 @@ export function pyDetachedText(id: string, leaseMs: number, expectMs: number | n
  * @param ring what the offscreen document kept
  * @param lines how many lines at most
  * @param cap characters at most
+ * @param cut where the scrub after this may cut (sw-scrub.ts `cutSnapshot`)
  */
-export function pyTailText(ring: string, lines: number, cap: number): { text: string; whole: string; cut: boolean } {
+export function pyTailText(ring: string, lines: number, cap: number, cut?: RawCut): { text: string; whole: string; cut: boolean } {
     if (!ring) return { text: "stdout: nothing printed yet", whole: "stdout: nothing printed yet", cut: false };
-    const all = ring.split(/\r?\n/);
-    if (all[all.length - 1] === "") all.pop();
-    const kept = all.slice(-Math.max(1, Math.floor(lines) || 1));
-    let body = kept.join("\n");
-    const cut = body.length > cap;
-    if (cut) { body = body.slice(-cap); if ((body.charCodeAt(0) & 0xFC00) === 0xDC00) body = body.slice(1); body = `…${body}`; }
-    const head = `stdout (${all.length > kept.length ? `last ${kept.length} lines` : `${kept.length} lines`} so far)`;
-    return { text: `${head}:\n${body}`, whole: `${head}:\n${all.join("\n")}`, cut };
+    const t = tailLines(ring, lines, cap, cut);
+    const head = `stdout (${t.total > t.kept ? `last ${t.kept} lines` : `${t.kept} lines`} so far)`;
+    return { text: `${head}:\n${t.body}`, whole: `${head}:\n${t.whole}`, cut: t.capped };
 }
 
 /**
@@ -116,11 +122,13 @@ function pyTail(cell: string): TaskExecutor["tail"] {
     return async (n, asked): Promise<string | TailAnswer | null> => {
         const ring = await tailPyCell(cell);
         if (ring === null) return "It has just ended; its result arrives on its own.";
-        const d = pyTailText(ring, n, asked ? ASKED_TAIL_CHARS : OUTPUT_CAP.exec.default);
-        if (!asked || !d.cut) return d.text;
+        // Cut where it splits no secret (`cutSnapshot`; none read, at the cap): the caller masks `text`, and `whole` below.
+        const d = pyTailText(ring, n, asked ? ASKED_TAIL_CHARS : OUTPUT_CAP.exec.default, (await cutSnapshot()) ?? undefined);
+        if (!asked || !ring) return d.text;
+        if (!d.cut) return { text: d.text };
         const whole = (await forModel(d.whole)).text;
         const value = await storeText(whole, `task tail ${cell}`).catch(() => undefined);
-        return value ? { text: d.text, value, chars: whole.length } : d.text;
+        return value ? { text: d.text, value, chars: whole.length } : { text: d.text };
     };
 }
 
@@ -129,7 +137,7 @@ function pyTail(cell: string): TaskExecutor["tail"] {
 export const rehydratePyTask: TaskRehydrator = (runId, row) => {
     if (row.ref?.kind !== "py") return null;
     const cell = row.ref.cell;
-    let cancelled: CellCancel | null = null;
+    let cancelled: CellCancelAnswer | null = null;
     let settle!: (o: TaskOutcome) => void;
     const settled = new Promise<TaskOutcome>((done) => {
         settle = (out) => done(cancelled ? { ...out, status: "cancelled", text: `${pyCancelText(cancelled)} ${out.text}` } : out);
@@ -138,7 +146,7 @@ export const rehydratePyTask: TaskRehydrator = (runId, row) => {
     return { settle, exec: {
         pageBound: false,   // runs in the offscreen document
         // The cell has ended once its cancel is answered, so the kernel is free even before its end message settles the row.
-        cancel: async () => { const how = await cancelPyCell(cell); if (how !== "ended") cancelled = how; release(); return { confirmed: true, text: pyCancelText(how) }; },
+        cancel: async () => { const answer = await cancelPyCell(cell); if (answer.how !== "ended") cancelled = answer; release(); return { confirmed: true, text: pyCancelText(answer) }; },
         tail: pyTail(cell), tailAbsent: "", settled,
     } };
 };
@@ -153,7 +161,7 @@ export const rehydratePyTask: TaskRehydrator = (runId, row) => {
 export async function probePyCell(cell: string): Promise<{ outcome: TaskOutcome; lost: boolean } | null> {
     if (await tailPyCell(cell) !== null) return null;
     const held = await heldPyResult(cell);
-    return held === null ? { outcome: { status: "failed", result: null, text: PY_RESULT_LOST }, lost: true } : { outcome: plainPyOutcome(held), lost: false };
+    return held === null ? { outcome: { status: "failed", result: null, text: PY_RESULT_LOST }, lost: true } : { outcome: plainPyOutcome(held, (await cutSnapshot()) ?? undefined), lost: false };
 }
 
 /** What runs one leased cell. */
@@ -163,14 +171,16 @@ export interface LeasedCell<R> {
     cell: string;
     /** The tool call's step seq, for the run log, when the run gave one. */
     seq?: number;
+    /** The cell's code: its first non-blank line is what the person's task list says it runs. */
+    code?: string;
     /** The model's own estimate (`expect_ms`), or null: it replaces the lease. */
     expectMs: number | null;
     /** The cap the cell's PY_RUN carried (the person's `detachedTaskMaxMin`, in ms), for the detached text. Absent: the ceiling. */
     detachedMaxMs?: number;
     /** The cell's run in the sandbox, already sent. */
     call: Promise<R>;
-    /** Stop live output reaching the step, once it has detached. */
-    onDetach?: () => void;
+    /** Told the task's id once it has detached: stop live output reaching the step, and mark the cell's wire client. */
+    onDetach?: (task: string) => void;
     /** The result as the task's outcome, through the tool's own formatter. */
     late: (r: R) => Promise<TaskOutcome>;
 }
@@ -188,15 +198,17 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
     return new Promise<R | PyDetached>((resolve, reject) => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         let settleTask: ((r: { ok: R } | { err: unknown }) => void) | undefined;
-        let cancelled: CellCancel | null = null;
-        const signal = runControllers.get(o.runId)?.signal;
+        let cancelled: CellCancelAnswer | null = null;
+        const signal = turnSignal(o.runId, o.seq);
         // A Stop while the cell is attached: its interrupt (the tool call then answers with the KeyboardInterrupt). The
         // listener is removed when it detaches: a detached cell is the turn end's to cancel.
         const onAbort = () => { void cancelPyCell(o.cell); };
-        signal?.addEventListener("abort", onAbort, { once: true });
+        // Its turn is already stopped: the send refuses the cell (`PythonCaller.stopped`).
+        if (signal?.aborted) onAbort(); else signal?.addEventListener("abort", onAbort, { once: true });
         const forget = onPyCellStarted(o.cell, () => {
             const startedMs = Date.now();
-            timer = setTimeout(() => void detach(startedMs), leaseMs);
+            // A stopped turn's cell is being cancelled: it never becomes a task.
+            timer = setTimeout(() => { if (!signal?.aborted) void detach(startedMs); }, leaseMs);
         });
         const detach = async (startedMs: number) => {
             signal?.removeEventListener("abort", onAbort);
@@ -207,19 +219,21 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
                         (e) => done({ status: "failed", text: `python_exec failed: ${(e as Error)?.message || String(e)}`, result: null }));
                 };
             });
-            const task = detachTask(o.runId, { tool: "python_exec", startedMs, leaseMs, expectMs: o.expectMs, ref: { kind: "py", cell: o.cell, capMs: clampDetachedMs(capMs) }, exec: {
+            const task = detachTask(o.runId, { tool: "python_exec", startedMs, leaseMs, expectMs: o.expectMs, ...(o.code !== undefined ? { what: firstLine(o.code) } : {}), ...(o.seq !== undefined ? { step: o.seq } : {}), ...(o.code !== undefined ? { cell: o.code } : {}), ref: { kind: "py", cell: o.cell, capMs: clampDetachedMs(capMs) }, exec: {
                 pageBound: false,   // runs in the offscreen document
-                cancel: async () => { const how = await cancelPyCell(o.cell); if (how !== "ended") cancelled = how; return { confirmed: true, text: pyCancelText(how) }; },
+                cancel: async () => { const answer = await cancelPyCell(o.cell); if (answer.how !== "ended") cancelled = answer; return { confirmed: true, text: pyCancelText(answer) }; },
                 tail: pyTail(o.cell),
                 tailAbsent: "", settled,
             } });
+            // What the cell is waiting on the person for goes on waiting as the task's, before the step's DONE.
+            if (o.seq !== undefined) moveStepAsks(o.runId, o.seq, task);
             holdKernel(o.runId, task, settled);
-            o.onDetach?.();
+            o.onDetach?.(task);
             recordRunLog(o.runId, { subsystem: "python", kind: "detached", reason: o.expectMs !== null ? "expected" : "default", ms: leaseMs, detail: { ...(o.seq !== undefined ? { seq: o.seq } : {}), id: task, leaseMs, ...(o.expectMs !== null ? { expectMs: o.expectMs } : {}) } });
             const ring = await tailPyCell(o.cell).catch(() => null);
-            const scrubbed = ring ? await forModel(pyTailText(ring, 20, OUTPUT_CAP.exec.default).text) : null;
+            const scrubbed = ring ? await forModel(pyTailText(ring, 20, OUTPUT_CAP.exec.default, (await cutSnapshot()) ?? undefined).text) : null;
             const tail = scrubbed?.text ?? "";
-            const text = pyDetachedText(task, leaseMs, o.expectMs, tail, capMs);
+            const text = pyDetachedText(task, leaseMs, o.expectMs, tail, capMs, await wakesOnFinish(o.runId));
             // The tail ends the text, so its cuts move by what comes before it (SECRET_HANDLES.md, "Cuts made inside a tool").
             const redactions = shiftCuts(scrubbed?.cuts, text.length - tail.length);
             resolve({ detached: { id: task, elapsedMs: Date.now() - startedMs, tail, text, ...(redactions.length ? { redactions } : {}) } });

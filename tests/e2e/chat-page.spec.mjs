@@ -2,12 +2,12 @@
 // index through the `ml-sessions` port (docs/spec/CHAT_PAGE.md slice 3). The web spec beside this one drives the same
 // app against a fake host; this one proves the wiring that only a real browser has — the port, the worker's index,
 // and a command that reaches another tab's page.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { createServer } from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
+import { launchExtension, configureExtension, waitForMl, pageSessionKeyOf, watchSessionEvents, fillCodeMirror, openRunInSidebar } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
 
@@ -43,10 +43,14 @@ test("a page's own chat appears in the extension's chat page, and can be answere
             return c.hash;
         });
 
-        const row = chat.locator(`.chat-row[data-session="local:${hash}"]`);
+        const row = chat.locator(`.chat-row[data-session="local:${pageSessionKeyOf(new URL(site.url).origin, hash)}"]`);
         await expect(row).toBeVisible();
         await row.click();
-        await expect(chat.locator(".chat-main")).toContainText("the first answer");
+        // This waits for the worker's first delivery of the session to the page, the same wait the window-ml: link row
+        // below bounds with FIRST_DELIVERY_MS (loaded runners have taken over 5 s for it); on a timeout it says how far
+        // the session got.
+        try { await expect(chat.locator(".chat-main")).toContainText("the first answer", { timeout: FIRST_DELIVERY_MS }); }
+        catch (e) { throw new Error(`${e.message}\n${await sessionArrival(ext, chat, pageSessionKeyOf(new URL(site.url).origin, hash))}`); }
 
         // Answering from the chat page: the command crosses the worker to the page that holds the session, and the
         // transcript changes because the runtime reported the turn, not because the composer assumed it.
@@ -91,6 +95,51 @@ test("the popup opens the chat page, and opening it again focuses the one that i
         await expect.poll(() => ext.context.pages().filter((p) => p.url().endsWith("popup.html")).length).toBe(0);
         expect(ext.context.pages().filter((p) => p.url().startsWith(url)).length, "the open chat page is reused").toBe(1);
     } finally { await ext.context.close(); }
+});
+
+test("a Cmd or Ctrl-click on a changed file in the sidebar opens the chat page with its files panel at that file; again, in the page already open", async () => {
+    test.skip(!fs.existsSync(new URL("../../dist/pyodide/pyodide.mjs", import.meta.url)), "needs the Pyodide core in dist/pyodide (npm run fetch-pyodide, then build)");
+    test.setTimeout(120000);
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const site = await startPageServer({});
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "overlay" });
+        const page = await ext.context.newPage();
+        await page.goto(site.url);
+        await waitForMl(page);
+        const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url?.startsWith(u))?.id, site.url);
+        fake.setScript([
+            { tool: "python_exec", args: { code: "for n in ('one', 'two'):\n    with open(f'/files/agent/{n}.txt', 'w') as f:\n        f.write(n + ' here\\n')" } },
+            { content: "done" },
+        ]);
+        await ext.sw.evaluate((id) => globalThis.__mlStartUserRunForTest(id, { task: "write two files", hud: "quiet", surface: "overlay" }, { approvalRouting: "both" }), tabId);
+        await expect.poll(async () => {
+            for (const g of await ext.sw.evaluate(() => globalThis.__mlApprovals.list())) await ext.sw.evaluate((k) => globalThis.__mlApprovals.resolve(k, true), g.key);
+            return fake.calls().length;
+        }, { timeout: 60000 }).toBe(2);
+
+        const frame = await openRunInSidebar(page, { task: "write two files" });
+        const row = frame.locator(".stedits");
+        if (!await row.count()) await frame.locator(".astep.tool").first().click();
+        await row.getByText(/2 files/).click();
+        const base = `chrome-extension://${ext.extensionId}/chat.html`;
+        const chats = () => ext.context.pages().filter((p) => p.url().startsWith(base));
+        await frame.locator(".stedits-path", { hasText: "agent/one.txt" }).click({ modifiers: ["ControlOrMeta"] });
+        await expect.poll(() => chats().length).toBe(1);
+        const chat = chats()[0];
+        await expect(chat.locator(".fp-target .fp-name")).toHaveText("one.txt", { timeout: 20000 });
+        const at = chat.url();
+        expect(decodeURIComponent(at), "the session and nothing of the path").toMatch(/chat\.html#\/s\/local:[\w-]+$/);
+
+        // The page is open now: the second click reaches it down the port it already holds, at the same address.
+        await chat.keyboard.press("Escape");
+        await page.bringToFront();
+        await frame.locator(".stedits-path", { hasText: "agent/two.txt" }).click({ modifiers: ["ControlOrMeta"] });
+        await expect(chat.locator(".fp-target .fp-name")).toHaveText("two.txt", { timeout: 20000 });
+        expect(chats().length, "the open chat page is reused").toBe(1);
+        expect(decodeURIComponent(chat.url()), "the same session").toBe(decodeURIComponent(at));   // the page writes the key encoded, the worker does not
+    } finally { await ext.context.close(); await fake.stop(); await site.stop(); }
 });
 
 test("a link from the HUD card (OPEN_CHAT_PAGE) sends the open chat page to the view, and the browser's Back returns it to the route it was on", async () => {
@@ -605,6 +654,8 @@ test("the execution log is what the machinery did under the open run, which its 
     } finally { await ext.context.close(); await site.stop(); await fake.stop(); }
 });
 
+const page_cmTooltip = (chat) => chat.locator(".cm-tooltip-autocomplete");
+
 test("the run state panel lists every declared member of the open run, what each holds, and which the model never sees", async () => {
     const fake = await startFakeLlm({ model: "fake-model" });
     const site = await startPageServer({});
@@ -768,15 +819,43 @@ test("the run state panel shows the LIVE turn: what it was asked, the gate it wa
         await watchInput.press("Escape");
         // THE CONSOLE: the same language as a program, run once by the worker over this read's snapshot. It prints, it
         // answers, and it cannot write.
-        const consoleInput = panel.locator(".rstate-console-input");
-        await consoleInput.fill("let n = 0; for (const m of ml.current.messages) { console.log(m.role); n++ } n === ml.current.messages.length");
+        // Its input is the bench's code editor (CodeMirror): Enter runs, and the entries tab takes over to show the answer.
+        const consoleInput = panel.locator(".rstate-code .cm-content");
+        await expect(panel.getByRole("tab", { name: "state" })).toHaveAttribute("aria-selected", "true");
+        await fillCodeMirror(consoleInput, "let n = 0; for (const m of ml.current.messages) { console.log(m.role); n++ } n === ml.current.messages.length");
         await consoleInput.press("Enter");
+        await expect(panel.getByRole("tab", { name: "entries" })).toHaveAttribute("aria-selected", "true");
         const ran = panel.locator(".rstate-console-entry").last();
         await expect(ran.locator(".rstate-console-log").first()).toHaveText(/system|user/);
         await expect(ran).toContainText("true");
-        await consoleInput.fill("inspector.grants.turn.origins.push('https://evil.test')");
+        await fillCodeMirror(consoleInput, "inspector.grants.turn.origins.push('https://evil.test')");
         await consoleInput.press("Enter");
         await expect(panel.locator(".rstate-console-entry").last().locator(".rstate-watch-err")).toContainText(/push/);
+        // Shift+Enter is a new line, not a run; the same completion as the watch input, in the editor, taken with Tab.
+        await fillCodeMirror(consoleInput, "");
+        await consoleInput.pressSequentially("ml.current.mes");
+        // The list opens with no row chosen (`selectOnOpen: false`), so wait for the row itself, not a selected one; Tab takes it
+        // even while the list is re-asking after the last key (cm-editor.ts), which an earlier run lost as an indent.
+        await expect(page_cmTooltip(chat).getByRole("option", { name: /messages/ })).toBeVisible();
+        await consoleInput.press("Tab");
+        await expect(consoleInput).toContainText("ml.current.messages");
+        await consoleInput.press("Shift+Enter");
+        await expect(panel.locator(".rstate-console-entry")).toHaveCount(2);
+        await expect(panel.locator(".rstate-code .cm-line")).toHaveCount(2);
+        await consoleInput.press("Escape");
+        // The bench's ▶ in the header runs what is typed, once; Ctrl+Enter runs it too.
+        const play = chat.locator('.bench-play[aria-label="Run"]');
+        await expect(play).toBeEnabled();
+        await play.click();
+        await expect(panel.locator(".rstate-console-entry")).toHaveCount(3);
+        await expect(panel.locator(".rstate-console-entry").last()).toContainText("ml.current.messages");
+        await expect(play).toBeDisabled();
+        await fillCodeMirror(consoleInput, "1 + 1");
+        await consoleInput.press("Control+Enter");
+        await expect(panel.locator(".rstate-console-entry")).toHaveCount(4);
+        // The state list is the other tab.
+        await panel.getByRole("tab", { name: "state" }).click();
+        await expect(panel.locator('[data-group="console"]')).toHaveCount(0);
         await chat.getByPlaceholder(/Steer this run/).fill("also check the totals");
         await chat.getByPlaceholder(/Steer this run/).press("Enter");
         await expect(mailbox.locator(".jt-preview")).toHaveText("[ 1 item ]", { timeout: 10_000 });
@@ -1053,7 +1132,7 @@ test("a run the worker still holds when its tab closes goes on with no tab: no r
 
 test("a run the worker no longer holds, its tab closed, keeps the composer: the first message resumes it with no tab, and the page chip puts it on a tab", async () => {
     // TABLESS_RUN.md step 4. Shane's report (2026-11-14) is still the bar for the tab half: ONE divider per resume, and
-    // nothing left offering to move a run that has a page.
+    // once the run has a page the chip names that page (it opens the picker only to detach, where the extension can).
     const fake = await startFakeLlm({ model: "fake-model" });
     const site = await startPageServer({});
     const ext = await launchExtension();
@@ -1098,7 +1177,11 @@ test("a run the worker no longer holds, its tab closed, keeps the composer: the 
         await dialog.getByRole("button", { name: "Attach" }).click();
         await expect(dialog).toHaveCount(0, { timeout: 10_000 });
         await expect(chat.locator(".resume-divider")).toHaveCount(2);
-        await expect(chat.locator(".chat-pagepick-go"), "the run has a page, so nothing offers to pick one").toHaveCount(0, { timeout: 10_000 });
+        // The run has a page now: the chip names it, and (the extension can detach) still opens the picker, whose "No tab" row detaches it.
+        await expect(chip, "the run has a page, so the chip names it").not.toHaveText("page: none ▾", { timeout: 10_000 });
+        // The page it names is the tab it was attached to, the only one open, by its host: never an empty or "undefined" label.
+        await expect(chip).toHaveText(`${new URL(site2.url()).host} ▾`);
+        await expect(chip).toHaveAttribute("aria-label", "Pick a tab for this session, or no tab");
         expect(fake.calls().length).toBe(2);
         expect(errors).toEqual([]);
     } finally { await ext.context.close(); await site.stop(); await fake.stop(); }
@@ -1452,6 +1535,25 @@ test("#/settings/extension/<tab>/<section> opens that section, and #/setting/<ke
     } finally { await ext.close(); }
 });
 
+/** How long, in ms, a session just opened on the chat page may take to arrive from the worker on a loaded runner. */
+const FIRST_DELIVERY_MS = 15_000;
+
+/**
+ * How far a session opened on the chat page got, for a timeout's message: what the page draws for it, how many messages, and
+ * how many events a fresh subscription to the session channel receives for it in 3 s (does the worker deliver it at all).
+ * @param {any} ext the launched extension
+ * @param {any} chat the chat page
+ * @param {string} hash the session's hash
+ * @returns {Promise<string>}
+ */
+async function sessionArrival(ext, chat, hash) {
+    const drawn = await chat.evaluate(() => ({ url: location.hash, empty: document.querySelector(".chat-main .chat-transcript .empty")?.textContent ?? null, msgs: document.querySelectorAll(".chat-main .msg").length })).catch((e) => ({ error: String(e) }));
+    const events = [];
+    const w = await watchSessionEvents(ext, (ev) => events.push(ev?.type ?? "?")).catch(() => null);
+    if (w) { await w.follow(hash).catch(() => {}); await new Promise((r) => setTimeout(r, 3000)); await w.close(); }
+    return `session ${hash}: the page drew ${JSON.stringify(drawn)}; a fresh subscription got ${w ? `${events.length} event(s) in 3 s (${[...new Set(events)].join(", ") || "none"})` : "no watcher"}`;
+}
+
 // A `window-ml:` link in a reply on the extension's chat page sets the page's hash in place (LINKS.md, "What a click
 // does"), so it opens the same view the address would.
 test("a window-ml: link in a reply on the chat page opens that settings section", async () => {
@@ -1470,16 +1572,20 @@ test("a window-ml: link in a reply on the chat page opens that settings section"
             await c.chat("where do programs go?");
             return c.hash;
         });
-        await chat.locator(`.chat-row[data-session="local:${hash}"]`).click();
+        await chat.locator(`.chat-row[data-session="local:${pageSessionKeyOf(new URL(site.url).origin, hash)}"]`).click();
         const link = chat.locator(".chat-main button.md-addr", { hasText: "Programs" });
-        await expect(link).toBeVisible();
+        // The link is in the REPLY, so this waits on the worker's first delivery of the session to the page, not on the link: a
+        // loaded runner has taken over 5 s for it (main, 12-05 to 12-09, passed on retry each time). On a timeout it says how far
+        // the session got.
+        try { await expect(link).toBeVisible({ timeout: FIRST_DELIVERY_MS }); }
+        catch (e) { throw new Error(`${e.message}\n${await sessionArrival(ext, chat, pageSessionKeyOf(new URL(site.url).origin, hash))}`); }
         await link.click();
         await expect(chat.locator('details.set-section[data-section="shell"]')).toHaveAttribute("open", "");
         await expect(chat.locator(".set-pills [role=tab][aria-selected=true]")).toHaveText("Advanced");
 
         // The way back from the link is to the session it was clicked in, by the browser's Back and by Settings' own
         // back arrow, never to the list.
-        const inSession = new RegExp(`#/s/local%3A${hash}$`);
+        const inSession = new RegExp(`#/s/local%3A${encodeURIComponent(pageSessionKeyOf(new URL(site.url).origin, hash))}$`);
         await chat.goBack();
         await expect(chat.locator(".settings")).toHaveCount(0);
         await expect(link).toBeVisible();

@@ -9,7 +9,7 @@
 //
 // chrome-free, like python-worker.ts: the wasm is found next to this script's own URL.
 import sqlite3InitModule, { type Database, type Sqlite3Static } from "@sqlite.org/sqlite-wasm";
-import { archiveStats, dirtyMonths, listArchived, markAllDirty, metaGet, metaSet, migrate, pngBatch, pngPending, prepareSession, readArchived, removeArchived, replacePngs, wasmDb, writeSession, type ArchiveDb, type ArchiveInput } from "./db";
+import { archiveStats, archivedHashes, dirtyMonths, listArchived, markAllDirty, metaGet, metaSet, migrate, pngBatch, pngPending, prepareSession, readArchived, removeArchived, replacePngs, wasmDb, writeSession, type ArchiveDb, type ArchiveInput } from "./db";
 import { folderState, monthFolder, moveMonthFilesAside, writableFolder, type FolderState } from "./archive-folder";
 import { adoptFolder, folderFormOf, importMonths, setFolderForm, surveyFolder, syncMonths, type FolderOptions, type SyncOutcome } from "./folder-sync";
 import { abandonBackup, addSession, beginBackup, finishBackup, inspectRestore, openBackupBytes, restoreNewSessions, sealBackup, type BackupBuild, type BackupForm, type RestoreInspection } from "../backup/backup-file";
@@ -24,6 +24,8 @@ export type ArchiveOp =
     | { op: "read"; args: { hash: string } }
     | { op: "remove"; args: { hash: string } }
     | { op: "stats"; args?: undefined }
+    /** every session id the archive holds, whole: no page and no cap (the sweep of unheld files) */
+    | { op: "hashes"; args?: undefined }
     | { op: "export"; args?: undefined }
     /** the folder's state, how many month files wait to be written, and when it was last written */
     | { op: "folder"; args?: undefined }
@@ -123,6 +125,7 @@ async function run(req: ArchiveOp): Promise<unknown> {
         case "read": return readArchived(db, req.args.hash);
         case "remove": return removeArchived(db, req.args.hash);
         case "stats": return archiveStats(db);
+        case "hashes": return archivedHashes(db);
         case "pngs": return { batch: pngBatch(db, req.args.limit), pending: pngPending(db) };
         case "replacePngs": return replacePngs(db, req.args.items);
         case "export": return exportBytes();

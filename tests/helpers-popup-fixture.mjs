@@ -169,7 +169,9 @@ export async function loadPopup(opts = {}) {
         for (const [k, v] of Object.entries(values)) { changes[k] = { oldValue: syncStore[k], newValue: v }; if (area === "sync") syncStore[k] = v; }
         for (const f of [...listeners]) f(changes, area);
     };
+    /** Report a sync-storage change made elsewhere with exactly these `{ key: { oldValue?, newValue } }` pairs, storing nothing. */
+    const changed = (changes) => { for (const f of [...listeners]) f(changes, "sync"); };
     /** The messages sent with this `type`, payloads only. */
     const payloads = (type) => sent.filter((m) => m.type === type).map((m) => m.payload);
-    return { win, doc: win.document, syncStore, sent, calls, timers, closed, flush, changeSync, payloads, granted, world: preset.world };
+    return { win, doc: win.document, syncStore, sent, calls, timers, closed, flush, changed, changeSync, payloads, granted, world: preset.world };
 }

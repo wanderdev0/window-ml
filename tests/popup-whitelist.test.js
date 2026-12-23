@@ -257,3 +257,24 @@ test("popup: the puzzle-piece button opens this extension's page in the browser,
     assert.deepEqual(opened, [{ url: "chrome://extensions/?id=test" }], "the details page for this extension id, in the browser's scheme");
     assert.equal(p.closed.value, true);
 });
+
+// --- the API key's eye (SecretInput's, in the popup's plain HTML) ---
+
+test("popup: the API key is hidden, its eye shows it and hides it again, and a key saved elsewhere is hidden again", async () => {
+    const p = await loadPopup();
+    const key = p.doc.getElementById("apiKey");
+    const eye = p.doc.getElementById("apiKeyEye");
+    assert.equal(key.type, "password");
+    assert.equal(eye.getAttribute("aria-pressed"), "false");
+    eye.click();
+    assert.equal(key.type, "text");
+    assert.equal(eye.getAttribute("aria-pressed"), "true");
+    assert.equal(eye.getAttribute("aria-label"), "Hide what is typed");
+    eye.click();
+    assert.equal(key.type, "password");
+    eye.click();
+    p.changed({ apiKey: { newValue: "sk-saved-elsewhere" } });
+    assert.equal(key.value, "sk-saved-elsewhere");
+    assert.equal(key.type, "password", "a key that changed from outside is hidden again");
+    assert.equal(eye.getAttribute("aria-pressed"), "false");
+});

@@ -4,7 +4,7 @@
 // (sidebar-resource.test.js). What only a real browser can show is the panel driven by an actual
 // /api/info + /api/ps over time: capacity refreshing as models load, and a GAP appearing because polling
 // really did stop while the panel was closed. The narrated version of the same script is resource-demo.mjs.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, openRunInSidebar, onChannel, inShell, waitInShell } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { TOPOLOGIES, pci } from "../fixtures/boxes.mjs";

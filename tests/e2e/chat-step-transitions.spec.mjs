@@ -5,7 +5,7 @@
 // chat-transitions.spec.mjs: a change of more than 60 px takes at least 60 ms, no single frame moves more than 70% of a change, and
 // a fade is a run of opacities between its ends. Then the same rows under prefers-reduced-motion, where each is a state change and
 // nothing is animated.
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";

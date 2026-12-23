@@ -2,7 +2,7 @@
 // bounded height when opened (so the button that closes it is under it, not screens further down), and back on its
 // first line when closed. The same component as the panel's (`UserText`, user-text.tsx); the panel's half, with the
 // prompt pin, is tests/e2e/prompt-pin.spec.mjs. The web build against the fake host.
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";

@@ -1,0 +1,1157 @@
+{
+  "commit": "ba53dfe7ec929a9544bbf99408f0b2479bed6b17",
+  "extracted_at": "2026-12-15T09:47:42+00:00",
+  "rows": {
+    "cores": {
+      "fork": {
+        "buildId": "8e227c2fdbc5e565e3c044b8f7f1e850cdd35f10f47a8c5daf57f80d78cc3af2",
+        "wasmBytes": 9619465
+      },
+      "oldFork": {
+        "buildId": "0a62e65117b41d36e837182e3eec57d75a664bb5521fbb56b07d0b4f1327f313",
+        "wasmBytes": 9618949
+      },
+      "stock": {
+        "buildId": "2cf7085e96ffaa58f5400af724c388859f9e21586cf6f254da008c60685a5d05",
+        "wasmBytes": 9596462
+      }
+    },
+    "date": "2026-12-15T09:11:32.653Z",
+    "item": "binding",
+    "machine": {
+      "arch": "arm64",
+      "cores": 15,
+      "cpu": "Apple M5 Pro",
+      "memGB": 24,
+      "node": "v26.12.1",
+      "platform": "darwin"
+    },
+    "rows": [
+      {
+        "case": "builtin image into fork",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "bind-bi-a.bin",
+          "out": "binding-2.json",
+          "role": "restore-builtin",
+          "stage": "a"
+        },
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 10.51,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 250,
+        "t": {
+          "boot": 152.51,
+          "read": 3.07
+        }
+      },
+      {
+        "bootError": "Snapshot build id mismatch | expected: 2cf7085e96ffaa58f5400af724c388859f9e21586cf6f254da008c60685a5d05 | got     : 8e227c2fdbc5e565e3c044b8f7f1e850cdd35f10f47a8c5daf57f80d78cc3af2",
+        "case": "builtin image into stock",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "stock",
+          "image": "bind-bi-a.bin",
+          "out": "binding-3.json",
+          "role": "restore-builtin",
+          "stage": "a"
+        },
+        "ok": false,
+        "t": {
+          "read": 3.12
+        }
+      },
+      {
+        "bootError": "Snapshot build id mismatch | expected: 0a62e65117b41d36e837182e3eec57d75a664bb5521fbb56b07d0b4f1327f313 | got     : 8e227c2fdbc5e565e3c044b8f7f1e850cdd35f10f47a8c5daf57f80d78cc3af2",
+        "case": "builtin image into oldFork",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "oldFork",
+          "image": "bind-bi-a.bin",
+          "out": "binding-4.json",
+          "role": "restore-builtin",
+          "stage": "a"
+        },
+        "ok": false,
+        "t": {
+          "read": 3.03
+        }
+      },
+      {
+        "case": "same core, same order (control)",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "guard": true,
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "guard": true,
+          "image": "bind-c.zst",
+          "meta": "bind-c.meta.json",
+          "out": "binding-6.json",
+          "pkgs": [
+            [
+              "numpy"
+            ],
+            [
+              "pillow"
+            ]
+          ],
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "3d3d4d0271d282e1",
+          "libs": 20,
+          "mainDict": 15970232,
+          "orderHash": "feaa820cbbeeb9a4",
+          "table": 22480
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "pillow"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 10.71,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 445,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 785.61,
+          "check": 35.84,
+          "decompress": 43.02,
+          "load": 159.08,
+          "overwrite": 3.9,
+          "read": 1.36,
+          "total": 1031.87
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "case": "same core, same order (control)",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "guard": false,
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "guard": false,
+          "image": "bind-c.zst",
+          "meta": "bind-c.meta.json",
+          "out": "binding-7.json",
+          "pkgs": [
+            [
+              "numpy"
+            ],
+            [
+              "pillow"
+            ]
+          ],
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "3d3d4d0271d282e1",
+          "libs": 20,
+          "mainDict": 15970232,
+          "orderHash": "feaa820cbbeeb9a4",
+          "table": 22480
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "pillow"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 10.71,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 470,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 800.02,
+          "check": 33.4,
+          "decompress": 44.2,
+          "load": 164.88,
+          "overwrite": 4.5,
+          "read": 1.09,
+          "total": 1051.08
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "case": "direct image into stock",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "guard": true,
+        "job": {
+          "core": "stock",
+          "guard": true,
+          "image": "bind-c.zst",
+          "meta": "bind-c.meta.json",
+          "out": "binding-8.json",
+          "pkgs": [
+            [
+              "numpy"
+            ],
+            [
+              "pillow"
+            ]
+          ],
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "87eb820f5359db77",
+          "libs": 20,
+          "mainDict": 15837016,
+          "orderHash": "b943943429a8184c",
+          "table": 22444
+        },
+        "layoutDiff": "table length 22444 here, 22480 in the image",
+        "loadOrder": [
+          "numpy",
+          "pillow"
+        ],
+        "ok": false,
+        "refused": "table length 22444 here, 22480 in the image",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 849.72,
+          "load": 154.08
+        }
+      },
+      {
+        "case": "direct image into stock",
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "stage": {
+            "error": "Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set).",
+            "fatal": true,
+            "label": "check",
+            "ok": false
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set). | Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | Error: Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set). |   pyodide_fatal_error: true | }"
+        },
+        "guard": false,
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "stock",
+          "guard": false,
+          "image": "bind-c.zst",
+          "meta": "bind-c.meta.json",
+          "out": "binding-9.json",
+          "pkgs": [
+            [
+              "numpy"
+            ],
+            [
+              "pillow"
+            ]
+          ],
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "87eb820f5359db77",
+          "libs": 20,
+          "mainDict": 15837016,
+          "orderHash": "b943943429a8184c",
+          "table": 22444
+        },
+        "layoutDiff": "table length 22444 here, 22480 in the image",
+        "loadOrder": [
+          "numpy",
+          "pillow"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 11.22,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 493,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 819.25,
+          "check": 21.46,
+          "decompress": 43.59,
+          "load": 142.66,
+          "overwrite": 3.92,
+          "read": 1.14,
+          "total": 1034.95
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "case": "direct image into oldFork",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "guard": true,
+        "job": {
+          "core": "oldFork",
+          "guard": true,
+          "image": "bind-c.zst",
+          "meta": "bind-c.meta.json",
+          "out": "binding-10.json",
+          "pkgs": [
+            [
+              "numpy"
+            ],
+            [
+              "pillow"
+            ]
+          ],
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "6d865d74c99d895d",
+          "libs": 20,
+          "mainDict": 15798368,
+          "orderHash": "c175a309b129d481",
+          "table": 22478
+        },
+        "layoutDiff": "table length 22478 here, 22480 in the image",
+        "loadOrder": [
+          "numpy",
+          "pillow"
+        ],
+        "ok": false,
+        "refused": "table length 22478 here, 22480 in the image",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 807.44,
+          "load": 163.92
+        }
+      },
+      {
+        "case": "direct image into oldFork",
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "stage": {
+            "error": "table index is out of bounds",
+            "fatal": true,
+            "label": "check",
+            "ok": false
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | RuntimeError: table index is out of bounds |   pyodide_fatal_error: true | }"
+        },
+        "guard": false,
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "oldFork",
+          "guard": false,
+          "image": "bind-c.zst",
+          "meta": "bind-c.meta.json",
+          "out": "binding-11.json",
+          "pkgs": [
+            [
+              "numpy"
+            ],
+            [
+              "pillow"
+            ]
+          ],
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "6d865d74c99d895d",
+          "libs": 20,
+          "mainDict": 15798368,
+          "orderHash": "c175a309b129d481",
+          "table": 22478
+        },
+        "layoutDiff": "table length 22478 here, 22480 in the image",
+        "loadOrder": [
+          "numpy",
+          "pillow"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 11.22,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 451,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 779.04,
+          "check": 21.82,
+          "decompress": 44.24,
+          "load": 154.39,
+          "overwrite": 4.16,
+          "read": 1.26,
+          "total": 1007.94
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "case": "packages in another order",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "guard": true,
+        "job": {
+          "core": "fork",
+          "guard": true,
+          "image": "bind-c.zst",
+          "meta": "bind-c.meta.json",
+          "out": "binding-12.json",
+          "pkgs": [
+            [
+              "pillow"
+            ],
+            [
+              "numpy"
+            ]
+          ],
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "6d635052942332ec",
+          "libs": 20,
+          "mainDict": 15970232,
+          "orderHash": "c4bdba67b86101b4",
+          "table": 22480
+        },
+        "layoutDiff": "library 1 is _pocketfft_umath.cpython-314-wasm32-emscripten.so here, _imaging.cpython-314-wasm32-emscripten.so in the image",
+        "loadOrder": [
+          "pillow",
+          "numpy"
+        ],
+        "ok": false,
+        "refused": "library 1 is _pocketfft_umath.cpython-314-wasm32-emscripten.so here, _imaging.cpython-314-wasm32-emscripten.so in the image",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 816.67,
+          "load": 164.51
+        }
+      },
+      {
+        "case": "packages in another order",
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "stage": {
+            "error": "function signature mismatch",
+            "fatal": true,
+            "label": "check",
+            "ok": false
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | RuntimeError: function signature mismatch |   pyodide_fatal_error: true | }"
+        },
+        "guard": false,
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "guard": false,
+          "image": "bind-c.zst",
+          "meta": "bind-c.meta.json",
+          "out": "binding-13.json",
+          "pkgs": [
+            [
+              "pillow"
+            ],
+            [
+              "numpy"
+            ]
+          ],
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "6d635052942332ec",
+          "libs": 20,
+          "mainDict": 15970232,
+          "orderHash": "c4bdba67b86101b4",
+          "table": 22480
+        },
+        "layoutDiff": "library 1 is _pocketfft_umath.cpython-314-wasm32-emscripten.so here, _imaging.cpython-314-wasm32-emscripten.so in the image",
+        "loadOrder": [
+          "pillow",
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 11.6,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 450,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 801.3,
+          "check": 6.55,
+          "decompress": 44.36,
+          "load": 168.26,
+          "overwrite": 3.79,
+          "read": 1.11,
+          "total": 1028.48
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "case": "one package missing",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "guard": true,
+        "job": {
+          "core": "fork",
+          "guard": true,
+          "image": "bind-c.zst",
+          "meta": "bind-c.meta.json",
+          "out": "binding-14.json",
+          "pkgs": [
+            [
+              "numpy"
+            ]
+          ],
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "layoutDiff": "table length 20590 here, 22480 in the image",
+        "loadOrder": [
+          "numpy"
+        ],
+        "ok": false,
+        "refused": "table length 20590 here, 22480 in the image",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 808.87,
+          "load": 130.12
+        }
+      },
+      {
+        "case": "one package missing",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "guard": false,
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "guard": false,
+          "image": "bind-c.zst",
+          "meta": "bind-c.meta.json",
+          "out": "binding-15.json",
+          "pkgs": [
+            [
+              "numpy"
+            ]
+          ],
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "layoutDiff": "table length 20590 here, 22480 in the image",
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 11.6,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 434,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 795.95,
+          "check": 33.73,
+          "decompress": 44.17,
+          "load": 129.72,
+          "overwrite": 3.87,
+          "read": 1.15,
+          "total": 1011.46
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "case": "hash seed not pinned",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "guard": true,
+        "job": {
+          "core": "fork",
+          "guard": true,
+          "image": "bind-c.zst",
+          "meta": "bind-c.meta.json",
+          "out": "binding-16.json",
+          "pkgs": [
+            [
+              "numpy"
+            ],
+            [
+              "pillow"
+            ]
+          ],
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "seed": false,
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "5bcba1e97656b127",
+          "libs": 20,
+          "mainDict": 15775288,
+          "orderHash": "fa20e57b38b1f22e",
+          "table": 22480
+        },
+        "layoutDiff": "library 1 is _webp.cpython-314-wasm32-emscripten.so here, _imaging.cpython-314-wasm32-emscripten.so in the image",
+        "loadOrder": [
+          "numpy",
+          "pillow"
+        ],
+        "ok": false,
+        "refused": "library 1 is _webp.cpython-314-wasm32-emscripten.so here, _imaging.cpython-314-wasm32-emscripten.so in the image",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 808.14,
+          "load": 158.81
+        }
+      },
+      {
+        "case": "hash seed not pinned",
+        "checks": {
+          "after": {
+            "error": "SystemError: Type does not define the tp_name field.",
+            "fatal": false,
+            "label": "after",
+            "ok": false
+          },
+          "stage": {
+            "error": "SystemError: Type does not define the tp_name field.",
+            "fatal": false,
+            "label": "check",
+            "ok": false
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "guard": false,
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "guard": false,
+          "image": "bind-c.zst",
+          "meta": "bind-c.meta.json",
+          "out": "binding-17.json",
+          "pkgs": [
+            [
+              "numpy"
+            ],
+            [
+              "pillow"
+            ]
+          ],
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "seed": false,
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "e97c223764634b50",
+          "libs": 20,
+          "mainDict": 15775288,
+          "orderHash": "2243bad6c8b83e49",
+          "table": 22480
+        },
+        "layoutDiff": "_imaging.cpython-314-wasm32-emscripten.so at 35400304 here, 35400240 in the image",
+        "loadOrder": [
+          "numpy",
+          "pillow"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 12.35,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 450,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 805.51,
+          "check": 0.72,
+          "decompress": 46.15,
+          "load": 161.8,
+          "overwrite": 3.55,
+          "read": 1.36,
+          "total": 1021.97
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "case": "another hash seed",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "guard": true,
+        "job": {
+          "core": "fork",
+          "guard": true,
+          "image": "bind-c.zst",
+          "meta": "bind-c.meta.json",
+          "out": "binding-18.json",
+          "pkgs": [
+            [
+              "numpy"
+            ],
+            [
+              "pillow"
+            ]
+          ],
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "seed": 1,
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "fce6b65ae45e94c5",
+          "libs": 20,
+          "mainDict": 15970232,
+          "orderHash": "582e3d8b4b729414",
+          "table": 22480
+        },
+        "layoutDiff": "_imaging.cpython-314-wasm32-emscripten.so at 35265968 here, 35400240 in the image",
+        "loadOrder": [
+          "numpy",
+          "pillow"
+        ],
+        "ok": false,
+        "refused": "_imaging.cpython-314-wasm32-emscripten.so at 35265968 here, 35400240 in the image",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 799.18,
+          "load": 165.18
+        }
+      },
+      {
+        "case": "another hash seed",
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "stage": {
+            "error": "table index is out of bounds",
+            "fatal": true,
+            "label": "check",
+            "ok": false
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | RuntimeError: table index is out of bounds |   pyodide_fatal_error: true | }"
+        },
+        "guard": false,
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "guard": false,
+          "image": "bind-c.zst",
+          "meta": "bind-c.meta.json",
+          "out": "binding-19.json",
+          "pkgs": [
+            [
+              "numpy"
+            ],
+            [
+              "pillow"
+            ]
+          ],
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "seed": 1,
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "fce6b65ae45e94c5",
+          "libs": 20,
+          "mainDict": 15970232,
+          "orderHash": "582e3d8b4b729414",
+          "table": 22480
+        },
+        "layoutDiff": "_imaging.cpython-314-wasm32-emscripten.so at 35265968 here, 35400240 in the image",
+        "loadOrder": [
+          "numpy",
+          "pillow"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 12.35,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 453,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 792.02,
+          "check": 22.86,
+          "decompress": 42.54,
+          "load": 170.32,
+          "overwrite": 4.25,
+          "read": 1.14,
+          "total": 1036.17
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      }
+    ]
+  },
+  "source": {
+    "item": "binding",
+    "raw": "$SNAP_SCRATCH/raw/binding.json",
+    "script": "notebooks/python-snapshot/measure-snapshot.mjs"
+  }
+}

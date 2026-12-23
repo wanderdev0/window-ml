@@ -6,8 +6,8 @@
 //
 // What is pinned here: the tooltip is always FULLY ON SCREEN, never CLIPPED by the scrolling panel it was
 // triggered from, and never sitting UNDER the pointer.
-import { test, expect } from "@playwright/test";
-import { launchExtension, configureExtension, onChannel, waitForMl, inShell, waitInShell, approveOrigin } from "./harness.mjs";
+import { test, expect } from "./fake-log-fixture.mjs";
+import { launchExtension, configureExtension, onChannel, waitForMl, inShell, waitInShell, approveOrigin, fillCodeMirror } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -668,7 +668,7 @@ test("tooltips: a tip whose trigger disappears under a still pointer disappears 
             last = x;
             await sleep(100);
         }
-        await frame.locator(".bench-code .cm-content").fill("for i in range(5):\n    print('line', i)");
+        await fillCodeMirror(frame.locator(".bench-code .cm-content"), "for i in range(5):\n    print('line', i)");
         await frame.locator(".bench-play").click();
         await expect(frame.locator(".bench-outbody")).toContainText("line 4", { timeout: 60000 });
 

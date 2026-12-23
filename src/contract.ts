@@ -28,6 +28,7 @@ export * from "./contract/contract-chat";
 export * from "./contract/contract-config";
 export * from "./contract/contract-pointers";
 export * from "./contract/contract-run";
+export * from "./contract/contract-view";
 import { RebuildConfig } from "./contract/contract-messages";
 import { DerefValue } from "./contract/contract-pointers";
 import { VisionMemory, ShotBox } from "./contract/contract-render";
@@ -37,10 +38,6 @@ import { LoadedModel, ServerTool, ServerToolResult, OllamaInfo } from "./contrac
 import type { Embedding } from "./ml/embedding";
 import type { AccessAnswer } from "./contract/contract-config";
 import type { JsonPathNode } from "./json-path";
-
-/* ------------------------------- config ------------------------------- */
-
-/* --------------------------- chat wire shapes -------------------------- */
 
 /* ----------------------------- tools / agent --------------------------- */
 
@@ -52,30 +49,13 @@ export interface JsonSchema {
     [k: string]: unknown;
 }
 
-// The slot a descriptor fills is decided by which hook produced it (a tool's `render()`
-// method / run()-returned `renderIn` → the In slot; a run()-returned `render` / an
-// auto-derived image/elements → the Out slot) — not by a field on the descriptor.
-
-/* ----------------------------- call options ---------------------------- */
-
-/* ------------------- relay contract (page ⇄ content ⇄ background) ------------------- */
-
-/* ------------------- design A: background → page tool delegation ------------------- */
-
-/* ------------------- debug sidebar contract (core → sidebar, window bus) ------------------- */
-
 /* ------------------------------ the API ------------------------------- */
 
-/** The full `window.ml` surface — the fixed signature every caller (page
- *  scripts, userscripts, the devtools console) type-checks against, and the
- *  contract the object literal in injected.ts is verified against on build.
- *
- *  Underscore-prefixed members are internal plumbing exposed for debugging;
- *  they are NOT part of the stable public API and may change. */
-/** `ml.fs`: Node's `fs/promises` with this session's files as its disk (MlApi `fs`). `/files` (and `/`) is the root:
- *  `attached/<handle>/<name>` is each file the person attached, read-only, and `agent/` is yours; a relative path resolves
- *  against `/files/`. Every member returns a promise and answers Node's shapes and error codes (`e.code`, `e.syscall`,
- *  `e.path`); a file outside this session is `ENOENT`. A registered secret in a file reads as `*` bytes, at its length. */
+/** `ml.fs`: Node's `fs/promises` with this session's files as its disk (MlApi `fs`), under `/files`:
+ *  `/files/attached/<handle>/<name>` is each file the person attached, read-only, and `/files/agent/` is yours and the
+ *  working directory, where a relative path resolves. Any other absolute path is `ENOENT`. Every member returns a
+ *  promise and answers Node's shapes and error codes (`e.code`, `e.syscall`, `e.path`). A registered secret in a file
+ *  reads as a fake of the same length. */
 export interface MlFs {
     /** The whole file: a string with an encoding (`utf8`, `latin1`, `base64`, `hex`), else a `Uint8Array`. Past 8 MiB it
      *  throws `ERR_FS_FILE_TOO_LARGE`: read by range with `open`. */
@@ -85,11 +65,24 @@ export interface MlFs {
     /** `size`, `mtimeMs`, `birthtimeMs`, `isFile()`, `isDirectory()`; a field it cannot answer is absent. `lstat` is the same. */
     stat(path: string): Promise<unknown>;
     /** Open for reading (`"r"`): a handle with `read({ buffer, offset, length, position })` (at most 512 KiB a call),
-     *  `readLines()` (an async iterator of lines), `readFile`, `stat` and `close`. */
-    open(path: string, flags?: "r"): Promise<unknown>;
-    /** Resolves when the path exists; `W_OK` rejects with `EROFS`. Also `opendir`, `realpath`, `constants`, and
+     *  `readLines()` (an async iterator of lines), `readFile`, `stat` and `close`. With a write flag (`"w"`, `"a"`, `"r+"`,
+     *  `"wx"`) it also has `write`, `writeFile` and `truncate`, and what it wrote lands at `close`, whole, or not at all. */
+    open(path: string, flags?: string): Promise<unknown>;
+    /** Resolves when the path exists; `W_OK` rejects with `EROFS` outside `/files/agent/`. Also `opendir`, `realpath`, `constants`, and
      *  `createReadStream(path, { start, end, encoding, highWaterMark })`: iterate it with `for await`; it has no `on` or `pipe`. */
     access(path: string, mode?: number): Promise<void>;
+    /** The space for this session's files, read now: Node's `StatFs` in bytes (`bsize` 1). `blocks` is the quota, and
+     *  `bavail` what a write may still take: the quota left or the browser's own rounded estimate, the smaller. The same
+     *  for every path under `/files`; Python's `os.statvfs("/files")` gives the same figures. */
+    statfs(path: string, options?: { bigint?: boolean }): Promise<unknown>;
+    /** The whole file under `/files/agent/`, made or replaced; `appendFile` adds to its end and `truncate` cuts it. Past
+     *  the quota it rejects with `ENOSPC`. */
+    writeFile(path: string, data: string | Uint8Array, options?: string | { encoding?: string; flag?: string }): Promise<void>;
+    /** Moves or renames under `/files/agent/`.
+     *  Also `mkdir` (`{ recursive }`), `mkdtemp`, `rmdir`, `rm` (`{ recursive, force }`), `unlink`, `copyFile` and `cp`
+     *  (`{ recursive }` for a folder), with Node's options and error codes; a copy may read from `attached/`. Each call is
+     *  one change: on any error nothing changed. */
+    rename(oldPath: string, newPath: string): Promise<void>;
 }
 
 /** `ml.sh`: programs on the person's machine, from an approved `exec`, which then runs in an isolated world rather than
@@ -127,17 +120,16 @@ export interface MlSh {
      * @param opts `cwd` (default: the first workspace folder, so usually leave it out; absolute, or relative to that folder), `env` (variables to add; most make the
      *   call ask), `timeoutMs` (the host kills it then; default 120 s), `expectMs` (how long you expect it to take) */
     run(argv: string[], opts?: { cwd?: string; env?: Record<string, string>; timeoutMs?: number; expectMs?: number }): Promise<{
-        code: number | null; signal: string | null; ok: boolean; timedOut: boolean; cancelled: boolean; durationMs: number;
-        ran: "host-sandbox" | "host-plain" | "container";
-        stdout: { token: string | null; size: number; truncated: boolean; text: string; complete: boolean };
-        stderr: { token: string | null; size: number; truncated: boolean; text: string; complete: boolean };
-        approvedBy?: string; waitedMs?: number; error?: string;
-        killed?: "oom"; peakFootprint?: number; memoryBound?: number; cpuMs?: number;
-        envelope: { write: "today" | "roots" | "none"; exec: "any" | "program-only" } | null;
+        code: number | null; signal: string | null; ok: boolean; timedOut: boolean; cancelled: boolean;
+        killed?: "oom"; error?: string; durationMs: number; ran: "host-sandbox" | "host-plain" | "container";
+        approvedBy?: string; waitedMs?: number; peakFootprint?: number; memoryBound?: number; cpuMs?: number;
         asked?: { write: "roots" | "none"; exec: "any" | "program-only" };
+        envelope: { write: "today" | "roots" | "none"; exec: "any" | "program-only" } | null;
         protectedChanged: { root: string; name: string; change: "created" | "modified" | "removed" }[] | null;
         protectedChangedTruncated?: true;
-        hiddenSecrets?: string[]; hiddenSecretsMore?: number;
+        hiddenSecretsMore?: number; hiddenSecrets?: string[];
+        stdout: { token: string | null; size: number; truncated: boolean; complete: boolean; error?: string; text: string };
+        stderr: { token: string | null; size: number; truncated: boolean; complete: boolean; error?: string; text: string };
     }>;
     /** Read a range of an output past its head (`complete` false), by its `token`, until the agent run that made it
      *  ends (not the program's lifetime; also gone if the host restarts or evicts it, or the extension's worker
@@ -153,6 +145,12 @@ export interface MlSh {
     put(file: string, path: string): Promise<{ path: string; root: string; size: number; sha256: string; replaced: boolean }>;
 }
 
+/** The full `window.ml` surface — the fixed signature every caller (page
+ *  scripts, userscripts, the devtools console) type-checks against, and the
+ *  contract the object literal in injected.ts is verified against on build.
+ *
+ *  Underscore-prefixed members are internal plumbing exposed for debugging;
+ *  they are NOT part of the stable public API and may change. */
 export interface MlApi {
     /** The agent's persistent JS scratchpad — a plain object, also injected into every `exec` body as the
      *  lexical `state` variable. Stash reusable functions/results across `exec` calls (the Jupyter/kernel
@@ -173,11 +171,12 @@ export interface MlApi {
      *  paths, sandbox): a policy or the built-in default answers, or the person is asked, and the call waits. With no host
      *  answering, a call is refused naming Settings, Extension, Advanced, Programs (ml.sh), where the person installs it. */
     readonly sh?: MlSh;
-    /** Read THIS SESSION's files with Node's `fs/promises` API: `await ml.fs.readFile("/files/attached/<handle>/<name>",
-     *  "utf8")`, `await ml.fs.readdir("/files/attached")`. There only inside an approved `exec` that names `ml.fs`, of a
-     *  run the extension hosts, which then runs in an isolated world; a page's `window.ml` has none. Reads only for now:
-     *  writes reject with `EROFS`, and a `*Sync` or callback form throws `ERR_ML_FS_UNSUPPORTED`. Python reads the same
-     *  files at `/files`. */
+    /** Read and write THIS SESSION's files with Node's `fs/promises` API: `await
+     *  ml.fs.readFile("/files/attached/<handle>/<name>", "utf8")`, `await ml.fs.writeFile("/files/agent/out.csv", text)`.
+     *  There only inside an approved `exec` that names `ml.fs`, of a run the extension hosts, which then runs in an
+     *  isolated world; a page's `window.ml` has none. Writes land only under `/files/agent/`, each call whole or not at
+     *  all; anywhere else they reject with `EROFS`. A `*Sync` or callback form throws `ERR_ML_FS_UNSUPPORTED`. Python sees
+     *  the same files at `/files`. */
     readonly fs?: MlFs;
     /** Curate the CURRENT run's user-facing answer (what the user sees as the result). A run-bound collection —
      *  valid only WHILE your run is executing; from the console outside a run it throws. Free to call from
@@ -294,8 +293,9 @@ export interface MlApi {
      *  (visible-text substring), `:eq(n)` (0-based pick). Playwright-style ENGINES (whole selector):
      *  `text="t"` (smallest text carrier), `role=button[name="Save"]` / `role=heading[level=1]` (ARIA role
      *  + accessible-name substring + state), `label="Username"` (form control by its label/accessible
-     *  name). Use this instead of hand-chaining `.shadowRoot`/`.contentDocument`. Read-only. */
-    /** By default EXCLUDES the extension's own injected UI (the HUD overlay/card/highlight/lightbox); pass
+     *  name). Use this instead of hand-chaining `.shadowRoot`/`.contentDocument`. Read-only.
+     *
+     *  By default EXCLUDES the extension's own injected UI (the HUD overlay/card/highlight/lightbox); pass
      *  `includeExtensionUi: true` to keep their hosts. Their shadow roots are closed, so nothing inside is reachable. */
     queryAll(selector: string, includeExtensionUi?: boolean): Element[];
     /** The screen-reader + actionable view of ONE element, as a single object — the same expertise the
@@ -384,6 +384,11 @@ export interface MlApi {
      *  toolbar button, and each site asks once (a later call answers the current state). Resolves, never throws. `reason`
      *  is shown to the person as the site's own words (plain text, cut at 200 characters). */
     requestAccess(opts?: { agents?: boolean; level?: "self-approve"; reason?: string }): Promise<AccessAnswer>;
+    /** Offer tools to a run the person starts on this page: each `{ name, capabilities, description?, parameters?, summary? }`
+     *  (`requiresApproval` is accepted and ignored). Replaces the last offer; `[]` withdraws it, and a refused offer clears
+     *  it. Held for this document only. Rejects with `ml.offerTools refused: <why>.` With the setting "Survey the page from code instead of tools" on, a
+     *  run the person starts stores the offer; nothing in this build calls the tools. */
+    offerTools(tools: unknown[]): Promise<{ offered: number }>;
     ps(): Promise<LoadedModel[]>;
     /** DEBUG DUMP of everything the resource panel derives its timeline from — the `__mlDebug` stream, the
      *  server's event frames, the current ps/info. Underscored: a debugging aid, not API, and its shape may

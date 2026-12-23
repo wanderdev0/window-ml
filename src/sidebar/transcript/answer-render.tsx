@@ -2,20 +2,26 @@
 // actual (focused) tool output, the provenance jump (click a citation → its source step, pulsed green), and
 // the bottom-of-answer Result / Feedback / Reused blocks. Extracted from app.tsx; sits above ./render-panel.
 import { withoutModelNotes } from "./model-notes";
+import { ViewDrawn, ViewFallback } from "./view-drawn";
+import { codeOf } from "./summaries";
+import { drawViewEmbed, findViewRecord, stepOrigin, viewNotInSession, viewPastCap, viewTooLargeToDraw, type EmbedDraw } from "../../view/view-embed";
+import { VIEW_EMBEDS_PER_ANSWER } from "../../view/view-node";
 import type { ComponentChildren } from "preact";
 import { h } from "preact";
 import { useRef, useState } from "preact/hooks";
 import type { ReusedGrant } from "../../contract/contract-agent";
 import type { RenderDescriptor, ToolFeedback } from "../../contract/contract-render";
+import { fullerOutCopy } from "../../contract/contract-render";
 import { splitAnswer, hasTokens, resolveTokenStep, answerWithoutShown } from "../../pointers/answer-tokens";
 import type { AnswerSegment } from "../../pointers/answer-tokens";
 import type { Session, AgentStep } from "../store";
 import { focusMode } from "../store";
 import { pretty, markdown, inlineMarkdown } from "../format";
-import { linkTipFor, onAddressClick } from "../links";
+import { linkTipFor } from "../links";
+import { linkClick, msgOpt, type MsgLinker } from "./msg-links";
 import { reveal } from "./transcript-window";
 import { IconChevron, IconEye, IconCheck, IconJumpUp } from "../icons";
-import { ClickableImg, SheetChip, cursorTipOn } from "../ui-kit";
+import { ClickableImg, SheetChip, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { RenderPanel, PyDfTable, CodeRender, ValueOut, LinkedLine } from "./render-panel";
 import type { CodeCtx } from "./render-panel";
 import { scrollToStepSeq } from "./step-scroll";
@@ -123,7 +129,8 @@ function tokenRender(d: RenderDescriptor | undefined, rawText: string, ctx?: Cod
 // `scope` narrows which steps a tool-name ALIAS (`@tool:python_exec`) resolves against — pass a single
 // turn/block's steps so a PRIOR answer's alias points at THAT turn's call, not a later turn's (an exact hex
 // id is anchored per-step and needs no scoping). Defaults to the whole run (correct for the latest answer).
-function TokenRef({ seg, run, scope, standalone }: { seg: Extract<AnswerSegment, { kind: "token" }>; run: Session; scope?: readonly AgentStep[]; standalone?: boolean }) {
+function TokenRef({ seg, run, scope, standalone, viewAt, atStep }: { seg: Extract<AnswerSegment, { kind: "token" }>; run: Session; scope?: readonly AgentStep[]; standalone?: boolean; viewAt?: number; atStep?: number }) {
+    if (seg.bare) return <BareViewRef seg={seg} run={run} scope={scope} standalone={standalone} viewAt={viewAt} atStep={atStep} />;
     // Exact hex → the WHOLE run (a hex anchors a specific step in ANY turn); a tool-name alias → `scope` (this
     // turn's steps) so it doesn't drift to a later call. Passing scope as run.steps here was the bug that made a
     // prior turn's hex citation show "unresolved" in the per-turn-scoped surfaces (the DevTools reply).
@@ -164,7 +171,7 @@ function TokenRef({ seg, run, scope, standalone }: { seg: Extract<AnswerSegment,
         // The PANEL's tooltip, not the browser's: a native `title` waits about a second before it says anything,
         // which on something you are hovering to decide whether to CLICK is long enough to have given up on
         // (AGENTS.md §the panel's tooltip). The embed form beside it has used ours all along.
-        return <a class="tok-link" role="button" tabIndex={0} {...cursorTipOn(provenance)}
+        return <a class="tok-link" role="button" tabIndex={0} {...cursorTipPlain(provenance)}
             onClick={(e) => { e.preventDefault(); jump(); }} onKeyDown={(e) => { if (e.key === "Enter") jump(); }}>{linkLabel}</a>;
     }
     const d = seg.slot === "in" ? step.renderIn : step.renderOut;
@@ -208,7 +215,24 @@ function TokenRef({ seg, run, scope, standalone }: { seg: Extract<AnswerSegment,
                 : tokenRender(d, rawText, step.seq != null ? { hash: run.hash, seq: step.seq, result: step.result } : undefined);
     const tip = (label && !block ? `${label} · ` : "") + provenance;   // inline → prepend the label to the tooltip
     const onKey = (e: KeyboardEvent) => { if (e.key === "Enter") jump(); };
-    if (block) return <TokBlock node={node} label={label} tip={tip} name={`${step.tool || "tool"} · step ${step.localStep ?? step.step}`} onJump={jump} />;
+    const name = `${step.tool || "tool"} · step ${step.localStep ?? step.step}`;
+    // A `| view:<id>` embed (docs/spec/PROVENANCE_TEMPLATES.md, "Applying a compiled view"): the view a step of THIS run
+    // recorded, checked again against this output's saved copy and drawn whole, or this output as it draws without the
+    // cast with a line saying why. Always a block: a view is laid out, never set in a sentence.
+    if (seg.view) {
+        const hash = run.hash.slice(run.hash.lastIndexOf(":") + 1);
+        // The copy the compile read (the pointer's fuller capture, `fullerOutCopy`), not the model's cut of it, so an
+        // output past the model's cap still draws. A step without one has its result.
+        const saved = viewSavedCopy(step);
+        const rec = (viewAt ?? 0) < VIEW_EMBEDS_PER_ANSWER ? findViewRecord(run.steps ?? [], hash, seg.view, atStep) : null;
+        const out: EmbedDraw = (viewAt ?? 0) >= VIEW_EMBEDS_PER_ANSWER ? { why: viewPastCap(seg.view) }
+            : !rec ? { why: viewNotInSession(seg.view) }
+            : typeof step.viewCopyChars === "number" && typeof step.viewCopy !== "string" ? { why: viewTooLargeToDraw(seg.view, step.viewCopyChars) }
+            : drawViewEmbed(rec, seg.view, saved, stepOrigin(step));
+        if ("drawn" in out) return <TokBlock node={<ViewDrawn drawn={out.drawn} frame={`view of @tool:${seg.id} · ${name}`} source={{ code: codeOf(step)?.text, jump: (seq) => scrollToStepSeq(seq, run.hash) }} />} label={label} tip={provenance} name={name} onJump={jump} />;
+        return <TokBlock node={<>{node}<ViewFallback why={out.why} /></>} label={label} tip={provenance} name={name} onJump={jump} />;
+    }
+    if (block) return <TokBlock node={node} label={label} tip={tip} name={name} onJump={jump} />;
     // `tt` + `.tt-pop` is the shared anchored tooltip (tooltip-layer.ts). The tip comes FIRST: the layer copies the
     // trigger's first `.tt-pop`, and the rendered value may hold tips of its own.
     return <span class="tok-ref tok-inline tt" role="button" tabIndex={0}
@@ -216,6 +240,38 @@ function TokenRef({ seg, run, scope, standalone }: { seg: Extract<AnswerSegment,
         <span class="tt-pop wrap" role="tooltip">{tip}</span>
         {node}
     </span>;
+}
+
+/**
+ * The text a `| view:` embed checks and draws a view against: the step's view copy where the worker wrote one
+ * (`AgentStep.viewCopy`: a fetched JSON body without its "Fetched" line, a piped dereference's reduction without its
+ * header), which is the text the view's pointer holds; else the fuller Out copy the step's pointer holds
+ * ({@link fullerOutCopy}, kept up to UI_OUT_CAP and scrubbed as the cell's is) where it is longer than the result, else
+ * the result, either without the notes written to the model alone ({@link withoutModelNotes}): the same text the view
+ * was compiled over. A step saved before the view copy existed has none, and draws as it did then.
+ * @param {AgentStep} step The cited step.
+ * @returns {string} The saved copy.
+ */
+export function viewSavedCopy(step: AgentStep): string {
+    if (typeof step.viewCopy === "string") return step.viewCopy;
+    const d = step.renderOut;
+    const full = fullerOutCopy(d);
+    return withoutModelNotes(full !== undefined && full.length > (step.result ?? "").length ? full : (step.result ?? ""));
+}
+
+/** A BARE view embed, `![caption](@view:<id>)`: the view's record from this run's steps, under the same check the `| view:`
+ *  form uses, drawn over the output the record names as if the embed had cited it. An id no step of this run minted
+ *  draws only the line saying so; a record whose output is no longer in the run draws as an unresolved citation. */
+function BareViewRef({ seg, run, scope, standalone, viewAt, atStep }: { seg: Extract<AnswerSegment, { kind: "token" }>; run: Session; scope?: readonly AgentStep[]; standalone?: boolean; viewAt?: number; atStep?: number }) {
+    const id = seg.view ?? "";
+    const hash = run.hash.slice(run.hash.lastIndexOf(":") + 1);
+    const rec = findViewRecord(run.steps ?? [], hash, id, atStep);
+    const out = rec?.handle.match(/^@tool:(\S+)$/)?.[1];
+    if (!out) {
+        const why = (viewAt ?? 0) >= VIEW_EMBEDS_PER_ANSWER ? viewPastCap(id) : viewNotInSession(id);
+        return <span class="tok-ref tok-block"><ViewFallback why={why} /></span>;
+    }
+    return <TokenRef seg={{ kind: "token", embed: true, label: seg.label, id: out, slot: "out", view: id }} run={run} scope={scope} standalone={standalone} viewAt={viewAt} atStep={atStep} />;
 }
 
 /** An output EMBEDDED in an answer as a block (a table, a plot, a value): the render, the model's caption under it, and
@@ -276,9 +332,9 @@ function TokBlock({ node, label, tip, name, onJump }: { node: ComponentChildren;
  *  @gallery embedded code revising {"text": "The script:\n\n![the revised script](@tool:abcdef5:in)\n\nThat is all.", "run": {"hash": "g3", "steps": [{"seq": 1, "step": 1, "tool": "exec", "token": "9d3822f", "result": "1", "renderIn": {"type": "code", "lang": "javascript", "text": "const n = 1;\nreturn n;"}}, {"seq": 2, "step": 2, "tool": "exec", "token": "abcdef5", "result": "2", "renderIn": {"type": "code", "lang": "javascript", "text": "const n = 1 + 1;\nreturn n;", "revision": {"ref":"9d3822f","tool":"exec","seq":1,"label":"the timeline survey","before":"const n = 1;\nreturn n;","claim":"Counts both lists."}}}]}}
  *  @gallery embedded code {"text": "The script:\n\n![the script that counted](@tool:abcdef5:in)\n\nThat is all.", "run": {"hash": "g2", "steps": [{"seq": 1, "step": 1, "tool": "python_exec", "token": "abcdef5", "result": "42", "renderIn": {"type": "python-in", "mode": "script", "code": "q = [1, 2, 3]\nreturn sum(q) * 7"}}]}}
  */
-export function AnswerBody({ text, run, cls = "card-answer", scope }: { text: string; run: Session; cls?: string; scope?: readonly AgentStep[] }) {
-    const mdHtml = (t: string) => ({ __html: markdown(t, { math: true, addr: linkTipFor }) });
-    if (!hasTokens(text, aliasOf(run))) return <div class={`${cls} md`} onClick={onAddressClick} dangerouslySetInnerHTML={mdHtml(text)} />;
+export function AnswerBody({ text, run, cls = "card-answer", scope, atStep, msg }: { text: string; run: Session; cls?: string; scope?: readonly AgentStep[]; atStep?: number; msg?: MsgLinker }) {
+    const mdHtml = (t: string) => ({ __html: markdown(t, { math: true, addr: linkTipFor, msg: msgOpt(msg) }) });
+    if (!hasTokens(text, aliasOf(run))) return <div class={`${cls} md`} onClick={linkClick(msg)} dangerouslySetInnerHTML={mdHtml(text)} />;
     const segs = splitAnswer(text, aliasOf(run));
     // A citation is STANDALONE (a display block) when it sits ALONE on its own source line — only whitespace
     // between it and a newline/boundary on each side. A citation that SHARES its line with prose
@@ -298,14 +354,15 @@ export function AnswerBody({ text, run, cls = "card-answer", scope }: { text: st
     // render, parse the HTML, and walk only the subtrees that contain a sentinel — so a list / blockquote /
     // paragraph that CONTAINS a citation stays intact (the old split-per-fragment approach rendered each prose
     // run as its OWN markdown block, which closed a list before the token and orphaned the trailing text).
-    const toks: { seg: Extract<AnswerSegment, { kind: "token" }>; standalone: boolean }[] = [];
-    let src = "";
+    const toks: { seg: Extract<AnswerSegment, { kind: "token" }>; standalone: boolean; viewAt?: number }[] = [];
+    let src = "", views = 0;
     segs.forEach((seg, i) => {
         if (seg.kind === "prose") { src += seg.text; return; }
-        toks.push({ seg, standalone: standaloneAt(i) });
+        // A view embed's place among this answer's view embeds, for the per-answer cap (VIEW_EMBEDS_PER_ANSWER).
+        toks.push({ seg, standalone: standaloneAt(i), ...(seg.view ? { viewAt: views++ } : {}) });
         src += `${toks.length - 1}`;
     });
-    return <div class={`${cls} md answer-rendered`} onClick={onAddressClick}>{hydrateAnswer(markdown(src, { math: true, addr: linkTipFor }), toks, run, scope)}</div>;
+    return <div class={`${cls} md answer-rendered`} onClick={linkClick(msg)}>{hydrateAnswer(markdown(src, { math: true, addr: linkTipFor, msg: msgOpt(msg) }), toks, run, scope, atStep ?? run.answers?.at(-1)?.atStep)}</div>;
 }
 
 // Splice real <TokenRef> components into rendered answer markdown at the sentinel positions its tokens left
@@ -316,7 +373,7 @@ export function AnswerBody({ text, run, cls = "card-answer", scope }: { text: st
 // The parsed HTML is our OWN markdown() output (user content already escaped), so recreating tags + copying
 // attributes introduces no injection surface.
 const SENTINEL_RE = /(\d+)/g;
-function hydrateAnswer(html: string, toks: { seg: Extract<AnswerSegment, { kind: "token" }>; standalone: boolean }[], run: Session, scope?: readonly AgentStep[]): ComponentChildren {
+function hydrateAnswer(html: string, toks: { seg: Extract<AnswerSegment, { kind: "token" }>; standalone: boolean; viewAt?: number }[], run: Session, scope?: readonly AgentStep[], atStep?: number): ComponentChildren {
     const tmpl = document.createElement("template");
     tmpl.innerHTML = html;
     let key = 0;
@@ -329,7 +386,7 @@ function hydrateAnswer(html: string, toks: { seg: Extract<AnswerSegment, { kind:
             while ((m = SENTINEL_RE.exec(text))) {
                 if (m.index > last) out.push(text.slice(last, m.index));
                 const t = toks[Number(m[1])];
-                if (t) out.push(<TokenRef key={key++} seg={t.seg} run={run} scope={scope} standalone={t.standalone} />);
+                if (t) out.push(<TokenRef key={key++} seg={t.seg} run={run} scope={scope} standalone={t.standalone} viewAt={t.viewAt} atStep={atStep} />);
                 last = m.index + m[0].length;
             }
             if (last < text.length) out.push(text.slice(last));

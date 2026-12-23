@@ -57,6 +57,7 @@ async function runCell(msg, result) {
     w.reply({ id: post.id, ok: true, stdout: "", ...result });
     return { answer: await answer, w, post, spawned: workers.length - before };
 }
+import { readState } from "../src/state-registry.ts";
 const bench = (names) => ({ bench: { id: "run-x", vars: names.map((name) => ({ name, type: "int" })) } });
 
 // --- deleting a run's namespace ---
@@ -474,4 +475,17 @@ test("RED TEAM: a mirror defect's error names the wheel with no character that h
     assert.ok(w, "the control cell reached a worker");
     w.reply({ id: lastPost(w).id, ok: true, stdout: "" });
     assert.equal((await ok).ok, true, "a cell with no install row runs");
+});
+
+// --- the manifest the state inspector reads is names and types only ---
+
+test("a run's kept-namespace manifest holds name and type and no value, whatever the worker's answer carried", async () => {
+    // The bench's tab shows a repr beside each variable; a RUN's manifest is read by the model's state inspector, so a value
+    // never rides it, and a field the worker added later is not copied in either.
+    const vars = [{ name: "n", type: "int", repr: "7" }, { name: "tok", type: "str", repr: "'hunter2'", value: "hunter2" }];
+    await runCell({ principal: "run:no-values", wire: { client: "mlw-nv", run: "no-values" } }, { bench: { id: "run-nv", vars } });
+    const kept = (await readState({ runId: "no-values" }, "model")).find((e) => e.id === "python.run-namespace");
+    assert.ok(kept, "positive control: the run's manifest is held");
+    assert.deepEqual(kept.value.vars, [{ name: "n", type: "int" }, { name: "tok", type: "str" }]);
+    assert.ok(!JSON.stringify(kept).includes("hunter2"), JSON.stringify(kept));
 });

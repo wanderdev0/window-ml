@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-const { checkWheel, ARCHIVE_BOUNDS } = await import("../src/python/pkg-archive.ts");
+const { checkWheel, unpackWheel, ARCHIVE_BOUNDS } = await import("../src/python/pkg-archive.ts");
 
 // The zip writer and the wheel builder: tests/fixtures/wheel-zip.mjs.
 import { zip, wheel } from "./fixtures/wheel-zip.mjs";
@@ -279,6 +279,56 @@ test("one budget is shared across calls and refuses past perCall", async () => {
     assert.equal(b.reason, "too-large");
     const c = await checkWheel(w, FN, none);
     assert.equal(c.ok, true, "without a budget the same wheel passes");
+});
+
+// --- unpackWheel: every entry in memory, for the worker to write with no Python in the window ---
+
+test("unpackWheel gives every file of a wheel, path and bytes, and no directory entry", async () => {
+    const z = zip([{ name: "pkg/" }, { name: "pkg/__init__.py", data: "A = 1\n", method: 8 }, { name: "pkg/b.py", data: "B = 2\n" }]);
+    const r = await unpackWheel(z);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.deepEqual(r.files.map(([n, b]) => [n, Buffer.from(b).toString()]), [["pkg/__init__.py", "A = 1\n"], ["pkg/b.py", "B = 2\n"]]);
+});
+
+test("every wheel in pyodide-wheels/ unpacks to the files and bytes checkWheel counts", { skip: have ? false : "pyodide-wheels/ is absent" }, async () => {
+    for (const f of fs.readdirSync(WHEELS).filter((n) => n.endsWith(".whl"))) {
+        const b = new Uint8Array(fs.readFileSync(path.join(WHEELS, f)));
+        const [c, u] = [await checkWheel(b, f, new Set()), await unpackWheel(b)];
+        assert.equal(u.ok, true, `${f}: ${u.why}`);
+        assert.equal(u.files.length, c.files, f);
+        assert.equal(u.files.reduce((n, [, d]) => n + d.length, 0), c.uncompressed, f);
+    }
+});
+
+test("unpackWheel refuses an unsafe or doubled name, so nothing is written", async () => {
+    for (const [name, why] of [["../evil.py", /segment/], ["/abs.py", /absolute/], ["a\\b.py", /backslash/]]) {
+        const r = await unpackWheel(zip([{ name: "pkg/__init__.py", data: "" }, { name, data: "x" }]));
+        assert.equal(r.ok, false, name);
+        assert.match(r.why, why, name);
+    }
+    const twice = await unpackWheel(zip([{ name: "pkg/a.py", data: "1" }, { name: "PKG/A.py", data: "2" }]));
+    assert.equal(twice.ok, false);
+    assert.match(twice.why, /listed twice/);
+});
+
+test("unpackWheel refuses a file that is also another entry's directory, so nothing of the wheel is put", async () => {
+    for (const names of [["pkg/a", "pkg/a/b.py"], ["pkg/a/b.py", "pkg/a"], ["pkg/A", "pkg/a/b.py"]]) {
+        const r = await unpackWheel(zip(names.map((name) => ({ name, data: "x" }))));
+        assert.equal(r.ok, false, names.join(" + "));
+        assert.match(r.why, /which is a file/, names.join(" + "));
+    }
+    const dirEntry = await unpackWheel(zip([{ name: "pkg/a", data: "x" }, { name: "pkg/a/", data: "" }]));
+    assert.equal(dirEntry.ok, false, "a directory entry of the same name");
+    assert.equal((await unpackWheel(zip([{ name: "pkg/a.py", data: "x" }, { name: "pkg/ab/c.py", data: "y" }]))).ok, true, "a shared prefix is not a clash");
+});
+
+test("unpackWheel refuses an entry that inflates past its declared size, or a wheel over the inflation bound", async () => {
+    const lies = await unpackWheel(zip([{ name: "pkg/a.py", data: "x".repeat(1000), method: 8, usize: 10 }]));
+    assert.equal(lies.ok, false);
+    assert.match(lies.why, /inflates past|not the size/);
+    const big = await unpackWheel(zip([{ name: "pkg/big.py", data: Buffer.alloc(50_000), method: 8 }]));
+    assert.equal(big.ok, false);
+    assert.equal(big.reason, "too-large");
 });
 
 // --- name collisions ---

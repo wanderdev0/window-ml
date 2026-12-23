@@ -19,7 +19,7 @@
 // what the page records is the extension's own doing. This file keeps its own copies of `readDom` and the config
 // helper rather than reaching into another spec: a row file that reads the page by its own hand is the point.
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchClean } from "./fixtures/detect/clean-browser.mjs";
 import { startProbeSite, DETECT_RESOLVER_ARGS } from "./fixtures/detect/server.mjs";
 import { openProbe, waitFor, sleep } from "./fixtures/detect/measure.mjs";

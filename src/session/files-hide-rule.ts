@@ -1,7 +1,7 @@
 // files-hide-rule.ts — the `/files` reader's hide rule in the offscreen document: the worker's resolved list for a session, asked for and kept briefly.
 
 import { resolveHidden, type HideEntry } from "../files-hide";
-import type { HideRule, HideWhy } from "./ranged-reader";
+import type { HideRule, HideSnapshot, HideWhy } from "./ranged-reader";
 
 /** How long one session's list is reused before it is asked for again: the backstop when a change's signal is missed. */
 export const HIDE_LIST_TTL_MS = 1_000;
@@ -13,7 +13,7 @@ export const HIDE_LIST_TTL_MS = 1_000;
  * @param ask the session's entries, or null when the worker cannot read its policies
  * @param now the clock, for tests
  */
-export function makeHideRule(ask: (session: string) => Promise<HideEntry[] | null>, now: () => number = Date.now): { rule: HideRule; why: HideWhy; forget(): void } {
+export function makeHideRule(ask: (session: string) => Promise<HideEntry[] | null>, now: () => number = Date.now): { rule: HideRule; why: HideWhy; at: HideSnapshot; forget(): void } {
     const lists = new Map<string, { at: number; entries: Promise<HideEntry[]> }>();   // state: cache — the worker's list, refetched after the TTL or a change
     const listOf = (session: string): Promise<HideEntry[]> => {
         const had = lists.get(session);
@@ -35,6 +35,11 @@ export function makeHideRule(ask: (session: string) => Promise<HideEntry[] | nul
             const e = entries.find((x) => x.id === by);
             const exact = !!e && e.layer === "session" && e.effect === "hide" && e.source === ruled(path);
             return { ...(by !== undefined ? { by } : {}), unhide: exact ? "remove" : "show" };
+        },
+        // The same cached list, read once, as a synchronous predicate: the store's commit asks it inside its transaction.
+        at: async (session) => {
+            const entries = await listOf(session);
+            return (path) => resolveHidden(ruled(path), entries).hidden;
         },
         forget: () => lists.clear(),
     };

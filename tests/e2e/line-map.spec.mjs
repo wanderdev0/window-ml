@@ -6,7 +6,7 @@
 // and the jsdom tests feed the renderer a traceback we wrote ourselves. NOTHING ran the chain end to end —
 // real CPython raising, the real offscreen worker returning, the real renderer mapping — which is exactly the
 // gap a narrated demo cannot close, because a demo asserts nothing and so cannot fail.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, openRunInSidebar } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 

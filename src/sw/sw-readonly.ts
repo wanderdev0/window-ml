@@ -23,7 +23,7 @@ import { expandPointers, execCodeIn } from "../pointers/pointer-macro";
 import { formatReadonlyExec } from "../agent/approval";
 import { descriptorFor } from "../tools/render-descriptor";
 import { outputCapEscalated } from "../contract/contract-pointers";
-import { errText } from "../dom/dom";
+import { errText, type RawCut } from "../dom/dom";
 import type { CurrentSnapshot } from "../agent/current-context";
 import type { MlTool } from "../contract/contract-agent";
 import type { RenderDescriptor } from "../contract/contract-render";
@@ -51,15 +51,19 @@ export interface WorkerReadonlyDeps {
     live?: LiveOutput;
     /** The run is offered `ml.sh` (the prompt's shell clause: the run's `shell`, set from `shellOffered` at its start): a budget trip names it. */
     shell?: boolean;
+    /** Where the scrub after the call would cut each clip of the result (sw-scrub.ts `cutSnapshot`): absent, the clips
+     *  cut at their caps. */
+    cut?: RawCut;
 }
 
 /** The outcome. `answered`: auto-approved, with the result the page path would have produced. `needs-page`: delegate
- *  it to the page as before. `refused`: out of dialect, so it goes to the human gate. A script that ran out of steps is `answered`, with the
+ *  it to the page as before. `refused`: out of dialect, so it goes to the human gate (`refusal`: the dialect's refusal, said
+ *  to the model only by a run with no tab, which has no gate to go to). A script that ran out of steps is `answered`, with the
  *  trip as its error result: asking a person about work that does not end is the wrong question. */
 export type WorkerReadonlyOutcome =
     | { kind: "answered"; result: string; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; cell?: CellNote }
     | { kind: "needs-page" }
-    | { kind: "refused"; cell?: CellNote };
+    | { kind: "refused"; cell?: CellNote; refusal?: string };
 
 /**
  * What the worker's meter saw of a survey, as the cell's note (docs/spec/CELL_FACTS.md): the step meter, each host
@@ -116,10 +120,10 @@ function heldLive(live: LiveOutput | undefined): { push: (line: string) => void;
 
 /** Evaluate one `exec` call's script in the worker. */
 export async function evalReadonlyInWorker(args: Record<string, unknown>, deps: WorkerReadonlyDeps): Promise<WorkerReadonlyOutcome> {
-    if (typeof args.js !== "string") return { kind: "refused", cell: { realm: "worker", why: { kind: "argument", name: "js" } } };
+    if (typeof args.js !== "string") return { kind: "refused", cell: { realm: "worker", why: { kind: "argument", name: "js" } }, refusal: "\"js\" must be a string" };
     const codeIn = execCodeIn(args.js);
     // A raised output cap is a request the human has to grant, wherever the script would run.
-    if (outputCapEscalated("exec", args)) return { kind: "refused", cell: { realm: "worker", why: { kind: "argument", name: "maxChars" } } };
+    if (outputCapEscalated("exec", args)) return { kind: "refused", cell: { realm: "worker", why: { kind: "argument", name: "maxChars" } }, refusal: "a raised output cap (`maxChars`) is the person's to grant" };
     // `@tool:` is not JavaScript, so the macro expands it to `ml.dereference(…)` before the tokenizer sees it.
     const { code } = expandPointers(args.js);
     // The snapshot is a copy of the whole context, so it is made only for a script that says `current`. A cost
@@ -132,12 +136,12 @@ export async function evalReadonlyInWorker(args: Record<string, unknown>, deps: 
         const ro = await evalReadonly(code, null, deps.ml ?? {}, undefined, { realm: "worker", current,
             onLog: out ? out.push : undefined, signal: deps.signal, meter, ...(deps.shell ? { shell: true } : {}) });
         out?.settle();
-        const { result, render } = formatReadonlyExec(ro.value, ro.logs, ro.prints, ro.dropped, args.maxChars);
+        const { result, render } = formatReadonlyExec(ro.value, ro.logs, ro.prints, ro.dropped, args.maxChars, undefined, deps.cut);
         const { in: renderIn, out: renderOut } = descriptorFor(deps.tool, { result, render, ...(deps.tool ? {} : { renderIn: codeIn }) }, args);
         return { kind: "answered", result, renderIn, renderOut, cell: noteOf(meter) };
     } catch (e) {
         if (e instanceof NeedsPage) { out?.drop(); return { kind: "needs-page" }; }
-        if (e instanceof NotInDialect || e instanceof Denied) { out?.drop(); return { kind: "refused", cell: noteOf(meter, e) }; }
+        if (e instanceof NotInDialect || e instanceof Denied) { out?.drop(); return { kind: "refused", cell: noteOf(meter, e), refusal: e.message }; }
         // A trip is answered here as an error, and what the run printed before it is taken back with the rest of the attempt.
         if (e instanceof ResourceStop) out?.drop(); else out?.settle();
         // A runtime error in the script is the model's to fix, reported with its line, exactly as the page path does.

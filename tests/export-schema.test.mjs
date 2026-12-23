@@ -110,6 +110,25 @@ test("an unstable ENUM still accepts a value added later — the case tagging al
     assert.deepEqual(validate(doc, schema), [], "an unknown event kind must validate");
 });
 
+// --- a field's own JSDoc survives an @unstable type ---
+
+test("a field typed by an @unstable alias keeps its OWN description beside the unstable note", () => {
+    // The inlined alias's node carries the note as `description`, and spreading it after the field's JSDoc
+    // overwrote that JSDoc: these four fields published only the note, losing what the field means.
+    const schema = buildSchema();
+    const cases = [
+        ["ExportStep", "renderIn", "Visualisation of the CALL"],
+        ["ExportStep", "renderOut", "Visualisation of the RESULT"],
+        ["ExportEvent", "kind", "What kind of thing happened"],
+        ["ExportedAsk", "taskEnd", "Only with `state` \"ended\" on a task ask"],
+    ];
+    for (const [def, field, own] of cases) {
+        const d = schema.$defs[def].properties[field].description ?? "";
+        assert.ok(d.startsWith(own), `${def}.${field}: the field's JSDoc comes first, got ${JSON.stringify(d.slice(0, 80))}`);
+        assert.ok(/UNSTABLE/.test(d), `${def}.${field}: the unstable note is still there`);
+    }
+});
+
 test("the borrowed types INSIDE the promise are resolved, not left as anything", () => {
     const schema = buildSchema();
     // TokenUsage is imported from contract.ts; a consumer needs its real shape, not an opaque object.
@@ -230,4 +249,21 @@ test("an export with a resume with no tab (no `url`) validates", () => {
     const doc = sessionToJson(agentSession({ resumes: [{ id: "x-r1", ts: 1_700_000_000_000, fromUrl: "https://old.example/", afterMs: 1, dropped: ["approval grants"] }] }));
     const errs = validate(doc, buildSchema());
     assert.deepEqual(errs, [], `export does not conform:\n${errs.join("\n")}`);
+});
+
+// --- a call the run was stopped on, and the calls of its reply that never started ---
+
+test("an export with a resumeResult step and a neverStarted-only step validates", () => {
+    const s = agentSession();
+    s.steps = [...s.steps, { step: 9, seq: 9, ts: 1_700_000_005_000, tool: "exec", arguments: {}, result: "cut", resumeResult: true, neverStarted: ["fetch_url"] }, { step: 9, ts: 1_700_000_005_500, neverStarted: ["exec"] }];
+    const errs = validate(sessionToJson(s), buildSchema());
+    assert.deepEqual(errs, [], `export does not conform:\n${errs.join("\n")}`);
+});
+
+test("UPGRADE: an export of a session with neither field validates as before, and the schema marks both optional", () => {
+    const errs = validate(sessionToJson(agentSession()), buildSchema());
+    assert.deepEqual(errs, [], `export does not conform:\n${errs.join("\n")}`);
+    const step = buildSchema().$defs.ExportStep;
+    assert.ok(step.properties.resumeResult && step.properties.neverStarted);
+    assert.ok(!(step.required || []).includes("resumeResult") && !(step.required || []).includes("neverStarted"));
 });

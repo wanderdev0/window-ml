@@ -2,8 +2,8 @@
 
 How a call that outlives its turn is built today. What each mode SHOULD do, the open questions and the rulings live in
 [`docs/spec/ASYNC_CALLS.md`](../spec/ASYNC_CALLS.md); this file holds only what the code does, and grows with each
-slice. Built so far: mode 1 (the escalation lease) on `ml.sh` and on `python_exec`. Not built: mode 1 on `exec`, modes 2
-and 3.
+slice. Built so far: mode 1 (the escalation lease) on `ml.sh` and on `python_exec`, and a pointer on a running task's
+tail. Not built: mode 1 on `exec` and on a fetch, modes 2 and 3.
 
 ## Two tiers, two kinds of executor
 
@@ -65,6 +65,9 @@ result reaches the model through the run inbox at the next step boundary, or thr
   words. A result an `await` took between the queue and the drain is dropped from the inbox, so the model never reads
   it twice and the transcript never shows a result the model did not read. A task message has no surface or client,
   and leaves `ml.current.client` the latest person's.
+- **The inbox also carries a files notice.** When a file a run was writing is discarded unsaved, `sw-files-lost.ts` puts
+  one line naming it in the run's inbox (shown as `agent-notice-say`, source `files`). It starts no turn: a live turn
+  reads it at its next step, and otherwise it waits for the start of the next turn the person starts.
 - **A task outlives its turn (rule 4b, slice A).** The run host's `settle` calls `closeTurnTasks`: it drops the turn's
   sink and any await and leaves the tasks running. A result that lands with no turn live stays in the task table,
   undelivered, and is logged `task`/`parked`; no inbox is kept between turns (`runInboxes` means "the turn is live").
@@ -79,7 +82,8 @@ result reaches the model through the run inbox at the next step boundary, or thr
   system prompt (`lifetimesClause`, `prompts.ts`). The HUD's per-run task mark is `task-mark.tsx`. Not built yet: the
   no-tab state on the chat page.
 - **The `task` tool** (`task-tool.ts`, a worker builtin offered with `ml.sh` or `python_exec`, not gated, not citable): `await` (with
-  its own `timeout_ms`, capped at `TASK_AWAIT_MAX_MS`), `cancel`, `tail`. It is keyed by the loop's run id, so another
+  its own `timeout_ms`, capped at `TASK_AWAIT_MAX_MS`, 150 s; past it the answer says what comes next, from
+  `wakesOnFinish` and `turnBound`), `cancel`, `tail`. It is keyed by the loop's run id, so another
   run's id and an invented one read the same `UnknownTask`. `ml.current.tasks` is computed at the snapshot's instant by
   `withTasks`, beside `withPolicies`. Python has no `ml.current` yet.
 - **Rendering.** The dev view draws a task's result as a labelled `UserBubble` (speaker `task <id>`); the calm surfaces
@@ -116,8 +120,17 @@ offscreen document:
   not run late.
 - **Cancel is the interrupt first** (`interruptCell`, offscreen.ts): SIGINT into the cell's worker's buffer, and the
   worker killed after `PY_INTERRUPT_KILL_MS` (1 s) if it has not answered. The cancel says which (`pyCancelText`): names
-  kept, or the sandbox restarted and the names lost. A cancel that arrives before the cell started is done when it starts,
-  since the worker clears the buffer before each cell.
+  kept, or the sandbox restarted and the names lost. A kill also carries WHY the interrupt did not end the cell
+  (`CellCancelWhy`), read from the flag at kill time: `unread` (still 2 — a C call held the thread, so the
+  KeyboardInterrupt can only come when it returns), `kept-running` (read to 0 and the cell kept running — it caught
+  KeyboardInterrupt, or handles SIGINT itself, signalmodule.c:1898; the flag cannot tell those apart), or `no-channel`
+  (no SharedArrayBuffer, so the kill is the only cancel there is). The text names what the flag showed and does not
+  guess beyond it; an answer without a `why` names none. The channel's second slot tells the ending that looks like
+  `kept-running` apart from it: a run that ends with its SIGINT still pending clears the slot in `endInterrupt` and
+  notes the ending there first, so the kill timer finds nothing to kill, answers the cancel as ended, and lets the
+  result — already on its way — arrive. What that does not cover is the few synchronous JS lines between the cell's
+  last bytecode and `endInterrupt`'s read: a kill timer firing there still reads 2 and answers `unread`. A cancel
+  that arrives before the cell started is done when it starts, since the worker clears the buffer before each cell.
 - **Stop reaches an attached cell.** The run's abort interrupts it by the same `interruptCell`. Before this, nothing on
   the Python path read the abort and a runaway cell ran to its 15 s kill. Once detached, neither a Stop nor the
   turn's end touches the cell: the model cancels it with `task cancel`, and `endTasks` does at session release. The
@@ -146,6 +159,31 @@ offscreen document:
 - **The messages are the service worker's alone.** `PY_STARTED`, `PY_CANCEL`, `PY_TAIL`, `PY_RESULT` and `PY_DONE` are not in `HANDLE_MAP`, are
   answered only for our own id with no tab, and name a cell by an id only the worker made. A `cell` on a `PY_RUN` is
   honoured only from the worker and only for the wire's own `run:<id>` principal.
+
+## Mode 1 on `exec`
+
+`src/sw/sw-exec-task.ts` (`leaseExec`), wrapped around `runIsolatedExec` in the exec branch of `delegateTool`
+(`sw-run-host.ts`); the figures are in `src/agent/exec-lease.ts`, so the prompt's lifetimes list can read the cap. The
+rules and the measurements behind them: docs/spec/ASYNC_CALLS.md, "Mode 1 on `exec`".
+
+- Only the isolated routes are leased; a page's-world exec gets `EXEC_EXPECT_IGNORED_NOTE` when it was given an estimate,
+  and `withoutWorld` drops `expect_ms` with `world` before anything goes to the page. `withExecLease` adds the parameter
+  and the description's sentence beside `withExecWorld`, so only a run the worker drives is told of either.
+- The lease gives the run its controls (`ExecLeaseCtl`): the console tap, present only while the run streams tool output
+  (the tail ring, and the step's sink only while attached; `redteam-isolated` pins that a call opens no messaging or
+  binding it would not otherwise, so with streaming off `task tail` answers `EXEC_TAIL_ABSENT`), `guard` over the call's server (every served call refused once a cancel began), `inner` around each `ml.sh`
+  call (its time is not charged), the sourceURL tag, and `onContext` for the CDP world.
+- The task is `pageBound` and `turnBound`. `settle` calls `endTurnTasksThenRelease`: with a turn-bound task running it
+  cancels first and releases the debugger after (at most `EXEC_CANCEL_BOUND_MS`, through `releaseDebuggerAfter`, which
+  leaves the attachment alone when anything called `ensureDebuggerAttached` meanwhile: a new turn's), otherwise it
+  releases at once as before. A Stop while the exec is still attached sets the guard, so its served calls fail, and the
+  lease never detaches once the turn's inbox is gone. A cancel verdict of not-confirmed or orphaned settles the task
+  `orphaned` (`confirmedVerdict`).
+  `endTurnTasks` and `cancelPageTasks` CLAIM the task before they cancel it, and `finish` drops an executor's own end on
+  a claimed task: an exec's cancel settles its task at once, and that end would otherwise park a result with no turn
+  live and start a turn.
+- The tab's Debugger domain is shared by its tasks (`armExecTask`, a count; the last `disarm` disables it), and its
+  cancels run one at a time, so a second pause never lands while the first is read.
 
 ## A finished task starts a turn (rule 4b, slice C)
 
@@ -234,6 +272,42 @@ so `state.md` needs nothing.
 Tests: `tests/task-row.test.mjs`, `tests/session-index.test.mjs`, `tests/task-mark.test.mjs`,
 `tests/event-admission.test.mjs`.
 
+## The person's task list (ruling b; CHAT_PAGE.md, "Background tasks")
+
+The chat page's `#/tasks` page and the session summary's tasks tab read this browser's worker through two messages,
+both for EXTENSION PAGES only: the router checks `isExtensionSender` before it reads the payload, neither is in
+`HANDLE_MAP` or `PAGE_STARTED_TYPES`, and no tool, `ml.*` member, `window-ml:` address or hub command reaches them.
+The page side is `src/sidebar/task-feed-client.ts`, plugged in by `chat-ext.tsx` (`HostReadings.tasks`) and
+`services-ext.ts`; the worker side is `src/sw/sw-task-feed.ts`.
+
+- `TASK_LIST` answers `{ rows: TaskRow[], at }` (`TaskRow` in `contract-debug.ts`): every run with a task table,
+  in memory or only in session storage (`taskRunIds` reads every `ml_tasks:*` key back first), sorted by session, then
+  newest start first. A row says what runs, never what it said: no text, result, tail, value or image.
+- Where each field comes from. `summary`: the executor's `what` at detach (`ml.sh` its argv joined; `python_exec` the
+  cell's first non-blank line; an `exec` its script's, or "exec" when it has none, passed by the run host), through `summaryText`
+  (`sw-tasks.ts`): whitespace collapsed, `forModel` (registered values; a command line can hold one), `forPage` (the
+  server URL, the key, the model filter), cut at 120 with "…", kept on the stored row so the raw line is never stored.
+  `step`: the call's step seq. `title`: the session index's title as the task detaches (`setTaskTitleReader`, bound by
+  `bindTaskFeed`), scrubbed the same way; the row's header uses the live index title and falls back to the kept one
+  once the session is gone. `stopCost`: by tool, except an `exec`, whose Stop ends the script through the debugger
+  (`kills-process`) and in the userScripts world only stops the run waiting (`stops-waiting`).
+- A run on a tab privacy mode covers (`tabCovered`, or with no tab its row's page by `urlCovered`) lists with an empty
+  summary and a null title.
+- `TASK_CANCEL { session, run, id }` is the person's Stop (`stopTaskByPerson`). The session key splits on its last
+  `:`; a runtime that is not this browser, a run that is not the session's or an id the run does not hold stops nothing.
+  The executor's own cancel runs, and the task is CLAIMED as a page change's cancel claims it, so the executor's later
+  end is dropped. It ends `cancelled`, or `orphaned` when the cancel is not confirmed (`PERSON_STOPPED`,
+  `PERSON_STOPPED_UNCONFIRMED`): the model reads "[task t3 cancelled after 12 s: the person stopped it from the task
+  list]", or "[task t3 orphaned after 12 s: the person stopped it from the task list, and its cancel was not
+  confirmed]", and an await waiting on it "task t3 cancelled after 12 s: the person stopped it from the task list". It
+  starts NO turn: a turn running now reads it at its next step, an await waiting on it is
+  answered with it, and otherwise the next turn's `openTasks` queues it. `personStopped` holds that even when the
+  task's own end won the race. A second Stop gets the first one's answer.
+- The stored row gains three optional fields (`summary`, `step`, `title`) and `stopCost`; `v` stays 1. A row stored before
+  them lists with an empty summary, a null step and title, and a field this build does not know is ignored.
+
+Tests: `tests/task-feed.test.mjs`.
+
 ## A run whose tab closed: the release (docs/spec/ASYNC_CALLS.md, points 1 to 7)
 
 `sw-release.ts` owns the deadline. `tabs.onRemoved` (`background.ts`) calls `onTabClosed`: each `bgRuns` run on that tab
@@ -283,8 +357,61 @@ yet (the chat page's Stop sends `session.cancel`): this browser's own pages only
 `forbidden`), `conflict` while a turn runs, reason `person`. Tests: `tests/release.test.mjs`
 (the bundle, with `loadBackground({ alarms: true })`), `tests/session-commands.test.mjs`.
 
+## A running task's tail gets a pointer (sign-in piece 1)
+
+A `task` tail of a RUNNING task answers with `cite: <task id>` (`ToolResult.cite`, `contract-agent.ts`), so the step
+mints a pointer although `task` is not citable, and names it with the same embed line `token: true` gets. Only
+OUTPUT is cited: an executor's `tail(lines, asked)` returns the program's output as a `TailAnswer` (`{ text, value?,
+chars? }`, `value` set only when a stream was cut) and its own notice ("it has just ended") as a plain string, and
+`taskAction` (`sw-tasks.ts`) sets `cite` only on the object. A tail of an ended task, `await` and `cancel` carry none.
+
+`cite` reaches the loop through the same hops as `textValue`: `tool-exec.ts`, then the worker's run host
+(`sw-run-host.ts`). The loop (`agent-loop.ts`) honours it only for a name in `WORKER_BUILTINS` and not `meta.remote`,
+which does not cover a page-built run: there the worker delegates even a worker builtin's name (`task`,
+`python_exec`) to the page, and the page's answer passes the name check. The run host's gate is what stops it: it
+passes `cite` only on an envelope in `workerEnvelopes`, one the worker made itself. A cited
+result is never withheld as failed for an `Error:` line in it: that is the program's output. The pointer's `out` is
+the scrubbed text the model read, and `TokenValue.citeKey` is the task id. `lastCited` reuses the newest pointer
+with the same tool and key when the text is byte-identical, so a model polling a quiet program adds nothing to the
+store; any other text mints a new pointer, and an old one never changes.
+
+The person's answer draws an embed from the saved step's `token` and `result`, not from the token store, so it
+survives the pointer's eviction. Tests: `tests/task-tail-pointer.test.mjs`; the executors' side in
+`tests/sh-lease.test.mjs` and `tests/python-lease.test.mjs`.
+
+## The sign-in worked example (sign-in piece 3)
+
+The flow is written once, as the static `agent_api_docs` section "Sign-in prompts" (`signInPromptsSection`,
+`api-docs-tool.ts`), and every executor's detached text ends its own words with `SIGN_IN_HINT` (`sw-tasks.ts`), a call
+that reaches it: `agent_api_docs({search: "sign-in prompts"})`. A static section goes in the tool's `env` list, so the
+default view only names it and `search` returns it. A section carries its own `gloss`, printed beside its name in the
+"Also searchable by name" line (`api-docs-query.ts`), so leaving a live section out never shifts another's gloss.
+
+Every call the section teaches is run by `tests/sign-in-docs.test.mjs`, extracted from the section's own text: a new
+step or a changed call must still pass `parseShRun` or its tool's schema, and the pipe must still return gh's link and
+code lines. Two traps it caught on the way in: `ml.sh` is not callable (`ml.sh.run` is), and the pipe's grep is
+JavaScript's regex, so `\|` is a literal bar and alternation is `-E 'a|b'`. The extraction keeps a backslash as the
+character the model reads; evaluating it as a JS string would turn `\|` into `|` and pass the broken form.
+
+## A step ask that moves at the detach (docs/spec/ASYNC_CALLS.md, "What a detached cell can still ask for", (A))
+
+`raiseKept` (`sw-asks.ts`) registers a mover for each waiting step ask, by its key, beside its ender. `leaseCell`'s
+detach (`sw-python-task.ts`) and the isolated exec's (`sw-exec-task.ts`) call `moveStepAsks(runId, seq, taskId)` after
+`detachTask` and before the step's DONE, so the step's asks are still live when they move.
+
+A mover first applies the decision order (`rejudgeApproval`, `sw-consent.ts`): a policy that now decides the ask answers
+it with no card. A judge that throws on facts it cannot read leaves the ask to the person. Otherwise it calls
+`raiseTaskKept` with `moving`, which keeps the id and the arrival time and returns null when the task cannot host the ask.
+On null the step's gate is put back and the ask stays with the step. A task ask settled at once (on_ask refuse, the run's
+8 waiting, five minutes gone) reports it through `MoveOut.settled`, and the step's copy takes that state and text instead
+of `moved`. Either way the step's own `pendingApprovals` entry is deleted when no task gate replaced it, or it would wait
+with nothing behind it and count toward the 8.
+
 ## Traps
 
+- **In a vm test, never `await` a `SET_APPROVAL` send.** The router answers it fire-and-forget, and `bg.send`
+  (`tests/helpers.js`) resolves only through `sendResponse`, so the await never returns and the test hangs to its timeout.
+  Send it with `void`, then wait on what it changes.
 - **A short `expectMs` shortens the lease.** The deadline is `expectMs ?? SH_LEASE_MS`, and models underestimate: on
   the bench every estimate for a 40 s build was 20 to 45 s. The `Detached` text, not the lease, is what carries a
   model through an underestimate.
@@ -293,3 +420,6 @@ yet (the chat page's Stop sends `session.cancel`): this browser's own pages only
   detaches. It made the first lease bench invalid (`docs/spec/SHELL.md`).
 - **An `ml.sh` task's `tail` is null only where the host cannot `peek`** (no `hello.peek`: an older host, or the hub),
   said in the tool's answer, never a fake empty string.
+- **Never send `Runtime.terminateExecution` for an exec that is not paused in its own frame.** It stops "the current or
+  next" script on the thread: sent while ours waits at an await, it kills whatever runs next, possibly the page's own.
+  An unarmed task's cancel therefore sends nothing at all (`cancelExecTask`, docs/spec/ASYNC_CALLS.md "Mode 1 on `exec`").

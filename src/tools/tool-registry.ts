@@ -25,6 +25,25 @@ export interface CardFacts {
     crossOrigin?: boolean;
 }
 
+/** A language a function form is written in, by the tool that runs it: `js` in `exec`, `py` in `python_exec`. */
+export type FormLanguage = "js" | "py";
+
+/** The tool that runs code in each language: a function form is reachable only where that tool is offered. */
+export const FORM_HOST: Readonly<Record<FormLanguage, string>> = Object.freeze({ js: "exec", py: "python_exec" });
+
+/** A setting a tool's leaving the offer depends on (docs/spec/FUNCTION_SURFACE.md). A closed set: each one is a field
+ *  of {@link OfferFacts}, so a new condition is added there and here together. */
+export type DropCondition = "autoApproveReadonly";
+
+/** The tool's job done from code: what lets the function surface (docs/spec/FUNCTION_SURFACE.md) take the tool out of
+ *  the offer. Declared once, here, and read only by {@link dropsFromOffer}. */
+export interface FunctionForm {
+    /** The languages the form is written in. */
+    languages: readonly FormLanguage[];
+    /** The setting that must be on for the tool to leave the offer: with it off, the code would ask where the tool does not. */
+    when: DropCondition;
+}
+
 /** One builtin tool's declaration. */
 export interface BuiltinToolDecl {
     /** The tool's name, as the model calls it. */
@@ -41,6 +60,12 @@ export interface BuiltinToolDecl {
      *  and the card shows it once. `null`: no line, the tool reaches nothing outside the run, the extension and the
      *  person (`answer` hands its elements to the person). */
     cardLine: string | ((facts: CardFacts) => string) | null;
+    /** Its output is a DIRECT call's output: what the tool itself returned (a fetch, a read of the page, a vision answer),
+     *  never a value the run's own code made. Only a builtin that says so lets a view draw from its pointer as VERBATIM
+     *  ({@link pointerOriginClass}); one that does not (a tool that runs code, or a new one) draws COMPUTED. */
+    direct?: true;
+    /** Its function form, if it has one. A tool without one is always offered. */
+    fn?: FunctionForm;
 }
 
 const registry = new Map<string, BuiltinToolDecl>(); // state: fixed
@@ -65,14 +90,16 @@ export function defineBuiltinTool(decl: BuiltinToolDecl): BuiltinToolDecl {
 const READ_PAGE = "Read this page";
 const SHOTS = "Take screenshots of this page and show them to the model";
 const CLICK_TYPE = "Click and type on this page";
+/** The page-survey tools' function form: a read-only `exec` survey (docs/spec/FUNCTION_SURFACE.md, kind b). */
+const SURVEY_JS: FunctionForm = Object.freeze({ languages: Object.freeze(["js"] as const), when: "autoApproveReadonly" });
 
-defineBuiltinTool({ name: "findByText", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE });
-defineBuiltinTool({ name: "interactives", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE });
-defineBuiltinTool({ name: "describeElement", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE });
-defineBuiltinTool({ name: "ancestors", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE });
-defineBuiltinTool({ name: "countMatches", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE });
-defineBuiltinTool({ name: "sampleText", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE });
-defineBuiltinTool({ name: "pageInfo", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE });
+defineBuiltinTool({ name: "findByText", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", direct: true, cardLine: READ_PAGE, fn: SURVEY_JS });
+defineBuiltinTool({ name: "interactives", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", direct: true, cardLine: READ_PAGE, fn: SURVEY_JS });
+defineBuiltinTool({ name: "describeElement", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", direct: true, cardLine: READ_PAGE, fn: SURVEY_JS });
+defineBuiltinTool({ name: "ancestors", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", direct: true, cardLine: READ_PAGE, fn: SURVEY_JS });
+defineBuiltinTool({ name: "countMatches", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", direct: true, cardLine: READ_PAGE, fn: SURVEY_JS });
+defineBuiltinTool({ name: "sampleText", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", direct: true, cardLine: READ_PAGE, fn: SURVEY_JS });
+defineBuiltinTool({ name: "pageInfo", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", direct: true, cardLine: READ_PAGE, fn: SURVEY_JS });
 // scroll acts on the page rather than reading it: a scroll can mark a chat's messages read or load more of a feed.
 defineBuiltinTool({ name: "scroll", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: "Scroll this page" });
 defineBuiltinTool({ name: "wait", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE });
@@ -88,8 +115,8 @@ defineBuiltinTool({ name: "type", factories: ["src/tools/builtin-tools.ts"], gat
 
 defineBuiltinTool({ name: "navigate", factories: ["src/ml/ml-tool-factories.ts"], gated: true, citable: false, realm: "page",
     cardLine: (f) => (f.crossOrigin ? "Open other pages in this tab, on any site" : "Open other pages of this site in this tab") });
-defineBuiltinTool({ name: "fetch_url", factories: ["src/ml/ml-tool-factories.ts"], gated: true, citable: true, realm: "worker", cardLine: "Read other websites (it asks you before each new one)" });
-defineBuiltinTool({ name: "chat_metadata", factories: ["src/ml/ml-tool-factories.ts"], gated: false, citable: false, realm: "page", cardLine: null });
+defineBuiltinTool({ name: "fetch_url", factories: ["src/ml/ml-tool-factories.ts"], gated: true, citable: true, realm: "worker", direct: true, cardLine: "Read other websites (it asks you before each new one)" });
+defineBuiltinTool({ name: "chat_metadata", factories: ["src/ml/ml-tool-factories.ts"], gated: false, citable: false, realm: "page", direct: true, cardLine: null });
 defineBuiltinTool({ name: "python_exec", factories: ["src/python/python-tool.ts"], gated: true, citable: true, realm: "worker", cardLine: "Run Python" });
 // propose_policy asks the person for a run policy: always a card, and the worker adds the policy only from its answer.
 defineBuiltinTool({ name: "propose_policy", factories: ["src/tools/propose-policy-tool.ts"], gated: true, citable: false, realm: "worker", cardLine: null });
@@ -106,9 +133,12 @@ defineBuiltinTool({ name: "python_install", factories: ["src/tools/python-instal
 defineBuiltinTool({ name: "change_setting", factories: ["src/tools/change-setting-tool.ts"], gated: true, citable: false, realm: "worker", cardLine: null });
 // task acts on the run's own detached calls (sw-tasks.ts): nothing outside the run, and the run is the worker's word.
 defineBuiltinTool({ name: "task", factories: ["src/tools/task-tool.ts"], gated: false, citable: false, realm: "worker", cardLine: null });
-defineBuiltinTool({ name: "agent_api_docs", factories: ["src/tools/api-docs-tool.ts"], gated: false, citable: true, realm: "worker", cardLine: null });
+defineBuiltinTool({ name: "agent_api_docs", factories: ["src/tools/api-docs-tool.ts"], gated: false, citable: true, realm: "worker", direct: true, cardLine: null });
+// compile_view compiles a view against a handle the run holds (PROVENANCE_TEMPLATES.md): the run host answers each call of
+// a worker-built run at the call's own step; it reads only what the run already holds and answers no value of it.
+defineBuiltinTool({ name: "compile_view", factories: ["src/tools/compile-view-tool.ts"], gated: false, citable: false, realm: "worker", cardLine: null });
 // A worker chat's one tool: the text of its own attached PDFs' pages the message did not send (FILE_ATTACHMENTS.md).
-defineBuiltinTool({ name: "read_pages", factories: ["src/tools/read-pages-tool.ts"], gated: false, citable: false, realm: "worker", cardLine: null });
+defineBuiltinTool({ name: "read_pages", factories: ["src/tools/read-pages-tool.ts"], gated: false, citable: false, realm: "worker", direct: true, cardLine: null });
 
 // --- what the rest of the code reads ---
 
@@ -117,6 +147,25 @@ export const isBuiltinTool = (name: unknown): boolean => typeof name === "string
 
 /** A builtin's declaration, or undefined for a name that is not one (the site's own tool). */
 export const builtinTool = (name: string): BuiltinToolDecl | undefined => registry.get(name);
+
+/**
+ * The class of a pointer by the tool that minted it, the one place a view's origin is decided: a builtin is `direct` only
+ * where its declaration says `direct` (so `exec`, `python_exec` and a builtin added without the property are
+ * `computed`); a tool that is not a builtin (a site's or a server's) is `direct`; a missing name is `computed`. It reads
+ * the NAME the stored step or pointer records: a site tool that takes a builtin's name is classed as that builtin.
+ * @param {unknown} tool The tool name a pointer or a stored step records.
+ * @returns {"direct" | "computed"} The class.
+ */
+export function pointerOriginClass(tool: unknown): "direct" | "computed" {
+    if (typeof tool !== "string" || !tool) return "computed";
+    const decl = registry.get(tool);
+    // A builtin is direct only where it says so; a tool the loop called that is not a builtin (a site's, a server's) is a direct call.
+    return decl ? (decl.direct === true ? "direct" : "computed") : "direct";
+}
+
+/** Whether a tool's result is read from the page: a builtin of realm "page", or a name that is not a builtin (the
+ *  site's own tool, which runs in the page). Such a result takes the scrub's whitespace-tolerant match. */
+export const pageRealm = (name: unknown): boolean => !isBuiltinTool(name) || registry.get(name as string)!.realm === "page";
 
 /** Every builtin's declaration, in declaration order. */
 export const builtinTools = (): BuiltinToolDecl[] => [...registry.values()];
@@ -144,3 +193,32 @@ export const CITABLE_BUILTINS: ReadonlySet<string> = namesWhere((d) => d.citable
 
 /** The builtins a worker-built run executes in the worker rather than the page. */
 export const WORKER_BUILTINS: ReadonlySet<string> = namesWhere((d) => d.realm === "worker");
+
+/** Whether a builtin declares a function form, so the function surface can take it out of an offer: the names a
+ *  model-facing hint checks against the run's offer before naming them (survey-hints.ts). */
+export const hasFunctionForm = (name: string): boolean => !!registry.get(name)?.fn;
+
+/** The facts of a run that decide whether a tool with a function form leaves its offer. */
+export interface OfferFacts {
+    /** The function-surface setting (`functionSurface`): off, every tool stays offered. */
+    functionSurface: boolean;
+    /** The tool names the run offers before the function surface applies: a form is reachable only through its host. */
+    names: readonly string[];
+    /** `autoApproveReadonly`: a read-only survey runs without asking. */
+    autoApproveReadonly: boolean;
+}
+
+/**
+ * Whether the function surface takes a tool out of a run's offer: the switch is on, the tool declares a function
+ * form, the form's condition holds and a tool that runs one of its languages is offered. A name with no declaration,
+ * a site's tool included, never leaves.
+ * @param name the tool's name
+ * @param facts the run's facts
+ * @returns true when the tool is not offered
+ */
+export function dropsFromOffer(name: string, facts: OfferFacts): boolean {
+    const fn = registry.get(name)?.fn;
+    if (!facts.functionSurface || !fn) return false;
+    if (!facts[fn.when]) return false;
+    return fn.languages.some((l) => facts.names.includes(FORM_HOST[l]));
+}

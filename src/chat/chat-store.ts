@@ -21,6 +21,15 @@ const CACHE_LOAD_MS = 1500;
 
 /** How long a fresh subscription may go without `backfilled` before its transcript is drawn anyway. */
 const LOADED_CEILING_MS = 4000;
+
+/** How long a fresh subscription may hear nothing at all before the page says it is waiting for the runtime: the same
+ *  beat after which a transcript that had begun would be drawn anyway. */
+export const WAIT_SLOW_MS = LOADED_CEILING_MS;
+/** How long a fresh subscription may hear nothing at all before the page says the runtime has not answered, and offers to ask again. */
+export const WAIT_SILENT_MS = 15_000;
+
+/** How long an opened session has heard nothing from its runtime: `slow` past {@link WAIT_SLOW_MS}, `silent` past {@link WAIT_SILENT_MS}. */
+export type Waiting = "slow" | "silent";
 import { speaksOurContract } from "./grants";
 import type { MlDebugEvent } from "../contract/contract-debug";
 
@@ -65,6 +74,12 @@ export class ChatStore {
     private readonly _truncated = signal<ReadonlySet<SessionKey>>(new Set());
     private readonly _earlier = signal<ReadonlyMap<SessionKey, EarlierState>>(new Map());
     private readonly _loaded = signal<ReadonlySet<SessionKey>>(new Set());
+    // state: ui — sessions whose history arrived without forming a session to draw; cleared by an event that forms one
+    private readonly _empty = signal<ReadonlySet<SessionKey>>(new Set());
+    // state: ui — how long the open session's fresh subscription has heard nothing; cleared by anything it hears
+    private readonly _waiting = signal<ReadonlyMap<SessionKey, Waiting>>(new Map());
+    // state: plumbing — the timers that set `_waiting` for the subscription now open
+    private waitTimers: ReturnType<typeof setTimeout>[] = [];
     /**
      * The raw events applied for a session that can still page back, oldest first. Paging REPLAYS rather than
      * prepending: the reduced session is cleared and the older page and these are applied again in history order, so
@@ -83,7 +98,7 @@ export class ChatStore {
      */
     private readonly deferred = new Map<SessionKey, { feed: SessionFeed; epoch: string; from: number; pages: { pos?: number; event: MlDebugEvent }[][] }>();
     /** How many files each session holds, as the root `files.list` last said (`count`); absent until asked, and after a
-     *  runtime that answered `unsupported`: the files button is drawn only for a session with an entry. */
+     *  runtime that answered `unsupported`: the session menu offers Files only for a session with an entry. */
     private readonly _filesCount = signal<ReadonlyMap<SessionKey, NonNullable<FilesListing["count"]>>>(new Map());
     /** Sessions whose root count is being asked now, and those that changed again meanwhile (asked once more after). */
     private readonly countAsking = new Map<SessionKey, boolean>();
@@ -127,6 +142,18 @@ export class ChatStore {
      * draws the session once.
      */
     get loaded(): ReadonlySignal<ReadonlySet<SessionKey>> { return this._loaded; }
+    /**
+     * Sessions whose history has finished arriving (`backfilled`) without any of it forming a session the transcript can
+     * draw: a run whose first event never reached its runtime's index, so all it holds is a result with no turn to put
+     * it in. The page says so instead of "Loading…" for good. An event that forms the session takes it out again.
+     */
+    get empty(): ReadonlySignal<ReadonlySet<SessionKey>> { return this._empty; }
+    /**
+     * The open session, when its fresh subscription has heard NOTHING from its runtime for a while: not an event, not
+     * `backfilled`, not even an empty one. A resume (the store or the phone's copy already holds the session) never waits:
+     * there is a transcript to show. Anything the subscription hears clears it.
+     */
+    get waiting(): ReadonlySignal<ReadonlyMap<SessionKey, Waiting>> { return this._waiting; }
     /** The session's file count, as the runtime last reported it (`files.list`'s root answer). */
     get filesCount(): ReadonlySignal<ReadonlyMap<SessionKey, NonNullable<FilesListing["count"]>>> { return this._filesCount; }
     /** Where each open session's transcript begins, for one that could page back. Absent: nothing to page. */
@@ -224,21 +251,29 @@ export class ChatStore {
         // `backfilled`, with a ceiling: a host that never sends one must not leave the session on "Loading…".
         if (since) this.setLoaded(key, true);
         else setTimeout(() => { if (this.openKey.value === key && sessionMap.has(key)) this.setLoaded(key, true); }, LOADED_CEILING_MS);
+        // Nothing heard at all is a different matter from no `backfilled`: the page has nothing to draw, so it says so.
+        let heard = !!since;
+        if (!heard) this.waitTimers.push(
+            setTimeout(() => { if (!heard && this.openKey.value === key) this.setWaiting(key, "slow"); }, WAIT_SLOW_MS),
+            setTimeout(() => { if (!heard && this.openKey.value === key) this.setWaiting(key, "silent"); }, WAIT_SILENT_MS));
         if (this.cache && !this.seen.has(key)) this.seen.set(key, { events: [], earlier: null, truncated: false });
         // A fresh subscription collects from its first event: `backfilled`, which says whether paging is possible,
         // arrives after the events it would have to replay. A resume adds to what is already held, if anything.
         if (!since) this.applied.set(key, []);
         this.eventsOff = this.host.events(id, (msg) => {
+            if (!heard) { heard = true; this.stopWaiting(key); }
             const act = f.handle(msg);
             switch (act.type) {
                 case "apply":
                     this.reduce(id.runtime, act.event);
+                    if (sessionMap.has(key)) this.setEmpty(key, false);
                     this.applied.get(key)?.push({ pos: act.pos, event: act.event });
                     this.seen.get(key)?.events.push({ pos: act.pos, event: act.event });
                     this.saveSoon(key);
                     break;
                 case "reset":
                     this.setLoaded(key, false);
+                    this.setEmpty(key, false);
                     this.forgetReduced(key);
                     this.applied.set(key, []);
                     this.setEarlier(key, null);
@@ -247,6 +282,7 @@ export class ChatStore {
                     break;
                 case "backfilled": {
                     this.setLoaded(key, true);
+                    this.setEmpty(key, !sessionMap.has(key));
                     this.setTruncated(key, act.truncated);
                     const s = this.seen.get(key);
                     if (s) {
@@ -270,6 +306,7 @@ export class ChatStore {
                 }
                 case "gone":
                     this.setLoaded(key, false);
+                    this.setEmpty(key, false);
                     this.removeSession(key, true);
                     this.seen.delete(key);
                     void this.cache?.drop(key).catch(() => undefined);
@@ -399,11 +436,47 @@ export class ChatStore {
         onDebug(offset ? { ...event, ts: event.ts - offset } : event, runtime);
     }
 
+    private setWaiting(key: SessionKey, w: Waiting): void {
+        const next = new Map(this._waiting.value);
+        next.set(key, w);
+        this._waiting.value = next;
+    }
+
+    /** Stop the open subscription's waiting timers and take back what they said. */
+    private stopWaiting(key: SessionKey): void {
+        for (const t of this.waitTimers.splice(0)) clearTimeout(t);
+        if (!this._waiting.value.has(key)) return;
+        const next = new Map(this._waiting.value);
+        next.delete(key);
+        this._waiting.value = next;
+    }
+
+    /**
+     * Ask the open session's runtime again: drop its subscription and make it anew, from where its feed is. That is all a
+     * retry sends — the subscription itself; no command, nothing that starts, resumes or reaches a run.
+     */
+    retry(key: SessionKey): void {
+        if (this.openKey.value !== key) return;
+        const id = parseSessionKey(key);
+        if (!id) return;
+        this.eventsOff?.();
+        this.eventsOff = null;
+        this.stopWaiting(key);
+        this.subscribe(key, id, this.feeds.get(key) ?? this.newFeed(key, id));
+    }
+
     private setLoaded(key: SessionKey, loaded: boolean): void {
         if (loaded === this._loaded.value.has(key)) return;
         const next = new Set(this._loaded.value);
         if (loaded) next.add(key); else next.delete(key);
         this._loaded.value = next;
+    }
+
+    private setEmpty(key: SessionKey, empty: boolean): void {
+        if (empty === this._empty.value.has(key)) return;
+        const next = new Set(this._empty.value);
+        if (empty) next.add(key); else next.delete(key);
+        this._empty.value = next;
     }
 
     private setTruncated(key: SessionKey, truncated: boolean): void {
@@ -423,13 +496,31 @@ export class ChatStore {
     /**
      * One page of one directory under a session's `/files/`. A failure is the caller's to show (it is quiet here: a
      * panel says "could not list" where the rows would have been), and the ROOT's answer also keeps the count.
+     * `mount` names another mount than the `/files/` shelf (absent is the shelf); only the shelf's root keeps the count.
      */
-    async listFiles(key: SessionKey, path: string, cursor?: string): Promise<CommandResult<"files.list">> {
+    async listFiles(key: SessionKey, path: string, cursor?: string, mount?: string): Promise<CommandResult<"files.list">> {
         const id = parseSessionKey(key);
         if (!id) return { ok: false, error: { code: "not-found", message: "no such session" } };
-        const r = await this.send({ type: "files.list", session: id, path, ...(cursor ? { cursor } : {}) }, { quiet: true });
-        if (path === "" && !cursor) this.takeCount(key, r);
+        const r = await this.send({ type: "files.list", session: id, path, ...(cursor ? { cursor } : {}), ...(mount ? { mount } : {}) }, { quiet: true });
+        if (path === "" && !cursor && !mount) this.takeCount(key, r);
         return r;
+    }
+
+    /** A small picture of one image file under a session's `/files/` (`files.thumbnail`). Quiet: a tile that gets none keeps
+     *  its icon, so no failure here becomes a notice. */
+    async fileThumbnail(key: SessionKey, path: string): Promise<CommandResult<"files.thumbnail">> {
+        const id = parseSessionKey(key);
+        if (!id) return { ok: false, error: { code: "not-found", message: "no such session" } };
+        return this.send({ type: "files.thumbnail", session: id, path }, { quiet: true });
+    }
+
+    /** The start of one text or binary file under a session's `/files/` (`files.preview`), no `max`: the runtime's own bound
+     *  applies. Quiet: the overlay says what went wrong in the runtime's fixed sentence. The answer is the caller's to hold
+     *  in memory and drop; this store keeps none of it. */
+    async filePreview(key: SessionKey, path: string): Promise<CommandResult<"files.preview">> {
+        const id = parseSessionKey(key);
+        if (!id) return { ok: false, error: { code: "not-found", message: "no such session" } };
+        return this.send({ type: "files.preview", session: id, path }, { quiet: true });
     }
 
     /** Ask the root for the count alone (one entry's worth). Asks that overlap run once more after, never in parallel. */
@@ -474,6 +565,7 @@ export class ChatStore {
     close(): void {
         this.eventsOff?.();
         this.eventsOff = null;
+        if (this.openKey.value) this.stopWaiting(this.openKey.value);
         this.openKey.value = null;
     }
 

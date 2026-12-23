@@ -35,10 +35,20 @@ as in AGENTS.md — they are all under `src/`.
     VRAM warm-up (a local model wants it warmed; the fake/API don't) · `FOLLOWUP="…"` runs a SECOND turn
     in the SAME session (createAgent + two run()s, same run hash) to reproduce multi-turn behaviour a
     single `ml.agent()` can't (a "…now show the work" follow-up; the cross-turn token-id collision).
+  - **`RUN_TIMEOUT_MS=<ms>`, `MAX_STEPS=<n>`** — a run's time limit and step budget, for a model slower than the
+    defaults (`runLimitsFromEnv` + `withRunLimits` in run-once.mjs; a bad value is refused before anything launches).
+    `RUN_TIMEOUT_MS` is `runOnce`'s `timeoutMs`, and it is not per turn: the first turn and the
+    `FOLLOWUP` share ONE deadline (default 120000, or 240000 with a followup, in total), on a console and a `SURFACE`
+    run alike; only the turns `nextTurn` or `keep` add get a deadline each, and observe passes neither. `MAX_STEPS`
+    goes to `agentOptions.maxSteps` on a console run and `maxSteps` on a `SURFACE` run, which the worker caps at 200.
   - **`SYNTHETIC=0`** — every observe and bench run sets `ml_synthetic_traffic`, so its requests carry
     `hint.synthetic: true` and a patched Ollama keeps them out of what it learns from (the timing is the
     harness's: instant approvals, scripted follow-ups, a killed browser). `SYNTHETIC=0` is for a run a person
     actually drives (`WATCH=1 APPROVE=hold`), which is real use. `runOnce({ synthetic })` underneath.
+  - **`POLICIES=<json>`** — GLOBAL policies in place before the run, a JSON list of `{consumer, effect, source,
+    label}` (`runOnce({ policies: { global } })`; a bench task's `policies` is the same, part of its hash). The
+    harness writes `ml_policies_global`, restarts the worker so its own read judges them, and logs each rule KEPT
+    or DROPPED by index and label (never a dropped rule's source). Only on the temporary profile it makes itself.
   - **`APPROVE=<policy>`** — how the built-in approval poller resolves a gate the run halts on (via the
     SW-only `__mlApprovals` channel; the run passes `approvalRouting:"both"`): `auto` (default, approve
     all), `deny`, `readonly` (approve exec + readonly python, deny the rest), `hold` (log but DON'T
@@ -88,6 +98,13 @@ as in AGENTS.md — they are all under `src/`.
   caller that ran it in the background learns it finished; with `--serve` it first hands the page to a detached
   `serve.mjs <sweep dir>` on the same port, which serves the final state from `page.json` and gives the port back to
   the next sweep (`artifacts/bench/server.json` names it; `serve.mjs --stop` stops it).
+  A CONFIRMATORY sweep sets `reruns` (a failed cell rerun in the same invocation by its `failureClass`: transport
+  without limit after a growing wait, anything else at most N times, then final; counted over its history under its
+  key), `interleave` (its arms side by side, `cells.mjs`) and `preflight` (each sitting refused on a dirty tree, a commit
+  other than the first sitting's, or a changed model digest, served sampling default or named text; `sitting.mjs`,
+  `sittings.jsonl`). A stream cut mid-turn is NOT retried by the worker: the run ends at once with the bare `network
+  error`, which `failureClass` counts as transport. Checked against the fake by `check-sweep-harness.mjs`; the bench
+  skill, "A confirmatory sweep".
   With a bench store configured (`BENCH_STORE_*` in `.env`), a sweep then pushes its rows and run directories to it
   (`bench/sync.mjs`: S3, Parquet, at-least-once and deduped on read; `sync: false` keeps a spec's or task's traces here).
   `--hold all | failures | k=v` (or `hold` on a task) runs those cells in a detached `bench/hold.mjs` process each, which
@@ -445,7 +462,31 @@ thing. The parts:
 - **`fake-llm.mjs`** — a scriptable OpenAI-shaped backend (`startFakeLlm()` → `setScript([...])`)
   so the REAL pipeline (background loop → tool delegation → page) runs **deterministically with
   no Ollama**. A script step is `{ content }`, `{ tool, args }`, or `(reqBody) => step` (reactive
-  — the final answer can echo a value a real DOM tool read off the page). This is the CI gate.
+  — the final answer can echo a value a real DOM tool read off the page; an async function returns a
+  promise the server awaits, which holds the reply until the page watching for it is ready). This is
+  the CI gate. Its
+  full request log — every chat request's body (messages, tools, model), arrival time, route and the
+  script step it took (`scriptIndex`, `side`), plus every other request's method, path and time — is
+  attached as `fake-calls.json` to the Playwright result of any test that failed or passed on retry
+  (`fake-log.mjs`, registered by `startFakeLlm`; a clean pass writes nothing). Every e2e spec imports
+  `test` from `fake-log-fixture.mjs`, whose automatic fixture attaches the log for each spec file a worker
+  loads; `tests/fake-llm-log.test.mjs` fails if any spec imports `test` straight from `@playwright/test`.
+  The same fixture drains the test's fake window at teardown: it waits until every extension launched in the
+  worker has no active run or pending approval gate (every gate, including default "ui" gates the external channel
+  does not list, counted by `__mlRunStateForTest().pendingApprovals`) and every fake reply in flight is answered. A
+  model call that arrives on a fake after the test body ended throws on THAT test (`left a late model call after it
+  ended`), never swallowed into the next test's script cursor (a non-chat health probe, e.g. `/api/models` after a
+  config restore, is not run traffic); a run left parked at an approval gate throws `left a run parked at an
+  approval gate (N pending gate(s), M active run(s))`; work still live at the drain's 15 s deadline — or a
+  `runState` evaluate that never answers within the time left — throws `left work running after it ended: N active
+  run(s), M in-flight fake request(s)`, naming the stalled extension's `runState` when that is what hung. The
+  deadline is `drainTestWindow`'s `deadlineMs` parameter; `tests/fake-llm-log.test.mjs` pins polling until idle,
+  the deadline message and a hung `runState`, and `tests/e2e/drain.spec.mjs` pins the wired drain's late-call
+  message on a run whose second model call lands during the drain, and the parked-gate message for a default "ui"
+  gate left parked at the end.
+  CI uploads `test-results/`
+  on every shard run (`if-no-files-found: ignore`), so a flaky pass's failed-attempt log is an artifact
+  too: `gh run download <run> -n e2e-results-<shard>`.
 - **The suite is `fullyParallel`** (3 workers in CI, half the cores locally). Each test gets its own browser and
   its own servers on port 0, so tests share nothing. A spec that DOES share state across its tests (one browser
   from a `beforeAll`) must pin itself with `test.describe.configure({ mode: "default" })`, or its tests land on
@@ -481,7 +522,7 @@ thing. The parts:
   are tagged **`@real-ok`**, and a `beforeEach` SKIPS every other test in the file when
   `E2E_BACKEND` is set: the rest script an exact turn sequence and read `fake.calls()` back, so
   they cannot mean anything against a real model — and without the skip they dereferenced a null
-  `fake` and failed, which reads as a product bug in the nightly real-model job. Tag a new test
+  `fake` and failed, which reads as a product bug in the real-model job. Tag a new test
   `@real-ok` only if it guards its fake usage (`if (fake) …`) and asserts on the run's own result.
 - **The self-tools** (details and gotchas: `docs/dev/e2e-harness.md`; each has a skill in `.claude/skills/`):
   `observe.mjs` drives ONE agent run and writes `run.md`/`run.json`/screenshots — how a model debugs the
@@ -595,8 +636,9 @@ thing. The parts:
 
 **CI (`.github/workflows/tests.yml`):** two Playwright jobs. `e2e` is the **deterministic gate**
 (fake-LLM, every push/PR, under `xvfb`). `e2e-real-model` is a **non-blocking** sanity check
-(`continue-on-error`, `workflow_dispatch` + nightly) that runs **only the `@real-ok` tests** (everything
-else scripts the model, so it skips or tests something a real model has no bearing on) against a free
+(`continue-on-error`, `workflow_dispatch` only; paused from the nightly schedule 2026-12-21) that runs
+**only the `@real-ok` tests** (everything else scripts the model, so it skips or tests something a real
+model has no bearing on) against a free
 hosted OpenAI-shaped model —
 default **Groq**, enabled by the repo secret `GROQ_API_KEY_FREE`, overridable via repo variables
 `E2E_REAL_BACKEND`/`E2E_REAL_MODEL`; it self-skips without the secret. Hard-won findings: a real model on this job produced a Groq

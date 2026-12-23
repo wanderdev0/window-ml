@@ -10,8 +10,13 @@
 
 import type { PageReadRequest, PageToolEnvelope } from "../contract/contract-messages";
 import { delegateSend } from "./delegate-send";
+import { PageUnreachable } from "./page-reachable";
 import { topDocument } from "./worker-vision";
 import { isCurrentPage } from "../dom/dom";
+import { refuseIfCovered } from "./sw-privacy";
+import { topFrame } from "./top-frame";
+import { isNoTab } from "./no-tab";
+import { maskThenCut } from "./sw-secret-registry";
 
 /** How long the page has to answer: a large table is read from the DOM in well under a second. */
 export const PAGE_READ_MS = 15_000;
@@ -33,6 +38,8 @@ export const PAGE_READ_MOVED = "the page changed while it was being read (it nav
 export const PAGE_READ_ELSEWHERE = "the tab is not on that page any more, so it was not read as it. Fetch the URL the tab is on, or navigate back first.";
 /** The sentence for a tab whose document the browser does not name. */
 export const PAGE_READ_NO_DOCUMENT = "the browser does not say which page the tab holds now, so the page was not read. Run it again.";
+/** The sentence for a run with no tab (no-tab.ts): there is no page to read, and running it again would not make one. */
+export const PAGE_READ_NO_TAB = "this run has no tab, so there is no page to read. The person can bring this session to a tab.";
 
 /** A page table's data, as `_hoistTable` reads a page table (ml-python.ts). */
 export type PageTableData = { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string };
@@ -48,7 +55,10 @@ export type PageTableData = { kind: "rows"; columns: string[]; rows: (string | n
  * @throws a sentence when the page cannot be asked, is too slow, or changed meanwhile
  */
 async function ask(runId: string, tabId: number, req: PageReadRequest, ms: number, expectUrl?: string): Promise<NonNullable<PageToolEnvelope["pageRead"]>> {
-    const frame = await Promise.resolve(chrome.webNavigation?.getFrame?.({ tabId, frameId: 0 })).catch(() => null) as { documentId?: unknown; url?: unknown } | null;
+    // Privacy mode (gate 1) before the URL check below, whose refusal would say whether a covered tab is on a URL.
+    await refuseIfCovered("delegate", tabId, runId);
+    if (isNoTab(tabId)) throw new Error(PAGE_READ_NO_TAB);
+    const frame = await topFrame(tabId) as { documentId?: unknown; url?: unknown } | null;
     const documentId = typeof frame?.documentId === "string" ? frame.documentId : null;
     if (!documentId) throw new Error(PAGE_READ_NO_DOCUMENT);
     // The document is the browser's, and so is its URL: a page answering for a URL is answering only while the tab is on
@@ -60,7 +70,12 @@ async function ask(runId: string, tabId: number, req: PageReadRequest, ms: numbe
     sent.catch(() => { /* a late failure after the timeout is already refused */ });
     let env: unknown;
     try { env = await Promise.race([sent, new Promise<typeof SLOW>((r) => { timer = setTimeout(() => r(SLOW), ms); })]); }
-    catch { throw new Error((await topDocument(tabId).catch(() => null)) === documentId ? PAGE_READ_REFUSED : PAGE_READ_MOVED); }
+    catch (e) {
+        // A crashed renderer is said as itself: read as "refused" or "moved", the model was told the page declined or
+        // navigated, and kept calling a tab whose tools cannot run until it is reloaded.
+        if (e instanceof PageUnreachable && e.state === "crashed") throw e;
+        throw new Error((await topDocument(tabId).catch(() => null)) === documentId ? PAGE_READ_REFUSED : PAGE_READ_MOVED);
+    }
     finally { clearTimeout(timer); }
     if (env === SLOW) throw new Error(PAGE_READ_SLOW);
     if ((await topDocument(tabId).catch(() => null)) !== documentId) throw new Error(PAGE_READ_MOVED);
@@ -69,8 +84,9 @@ async function ask(runId: string, tabId: number, req: PageReadRequest, ms: numbe
     return r as NonNullable<PageToolEnvelope["pageRead"]>;
 }
 
-/** The page's error sentence, bounded and on one line, as the tool's own words about the page. */
-const pageError = (e: unknown): string | null => (typeof e === "string" ? e.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, " ").slice(0, 300) : null);
+/** The page's error sentence, bounded and on one line, as the tool's own words about the page: its registered values
+ *  masked before the fold and the cut (`maskThenCut`). */
+const pageError = (e: unknown): string | null => (typeof e === "string" ? maskThenCut(e, (s) => s.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, " "), 300) : null);
 
 /**
  * Rebuild a page's table field by field: the shape `_resolveTable` returns, within {@link PAGE_TABLE_CAPS}, or null.

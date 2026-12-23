@@ -3,7 +3,7 @@
 // was never handed over still answers its media the page's way (main's `captureAnswer`: an <img> fetched from its src);
 // a worker-built answer of six elements gets six crops of the right element each; and the harness finding that
 // `watchRunEvents`'s watcher tab is what a headless capture of the run's window shows.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import http from "node:http";
 import zlib from "node:zlib";
 import { launchExtension, configureExtension, waitForMl, watchRunEvents, approveGates } from "./harness.mjs";

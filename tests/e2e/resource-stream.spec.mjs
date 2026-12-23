@@ -7,7 +7,7 @@
 //
 // What the recording contains that no hand-written fixture did: the stream names a model
 // `registry.ollama.ai/library/gemma4:31b` while `/api/ps`, in the very same frame, names it `gemma4:31b`.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { launchExtension, configureExtension, waitForMl, onChannel, inShell, waitInShell } from "./harness.mjs";

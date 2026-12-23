@@ -23,7 +23,7 @@ export const fromTab = { tab: { id: 7, url: SITE_URL }, url: SITE_URL, origin: "
 export const ROWS = MAX_TABLE_ROWS + 1;
 /** A CSV one row past the parse cap, so its pointer's table is a preview and the whole body is in the value store. */
 export const CSV = ["id,n,s", ...Array.from({ length: ROWS }, (_, i) => `${i},${(i * 7) % 1000},k${i % 13}`)].join("\n");
-const csvResponse = (url, body, type = "text/csv") => ({ ok: true, status: 200, url, headers: { get: (h) => (/content-type/i.test(h) ? type : null) }, text: async () => body });
+const csvResponse = (url, body, type = "text/csv") => ({ ok: true, status: 200, url, headers: { get: (h) => (/content-type/i.test(h) ? type : null) }, text: async () => body, json: async () => JSON.parse(body) });
 
 /** A vm context standing in for a world: its own globals, `window` among them, and a silent console. */
 export function world(extra = {}) {
@@ -87,11 +87,32 @@ export function cdpWorld(getBg, onEvaluate) {
     };
 }
 
+/** The panel's copy of each exec result `runOn` handed back, by the model's text. */
+const PANEL_COPY = new Map();
+
+/**
+ * The value an exec RETURNED as the step's panel copy keeps it (`renderOut.value`, to UI_OUT_CAP), found by the text the
+ * model read, which is cut at exec's cap: for a test about what a call answered, not about what the model saw of it. The
+ * model's copy must be the start of the panel's, so the two are one value. Undefined for a result with no returned value.
+ * An assertion that something is ABSENT must read the model's text as well.
+ */
+export function returnedValue(result) {
+    const value = PANEL_COPY.get(result);
+    if (value === undefined) return undefined;
+    const model = result.replace(/^[\s\S]*?(?:^|\n)value: /, "").split("\n\n(Ran in an isolated world")[0].replace(/… \[first \d+ of \d+ chars\][\s\S]*$/, "");
+    if (!value.startsWith(model)) throw new Error(`the model's copy is not the start of the panel's:\n${model}\n---\n${value}`);
+    return value;
+}
+
 /**
  * One worker-built run on tab 7 (an approved page) on `path` ("readonly", "userScripts", "cdp", or "none": no isolation,
  * so a pointer script runs in the main world): each of `fetches`, then each of `scripts` as an exec, each script a
- * function of the first fetch's pointer id. A script given as `{ name, args }` is that tool's call instead.
+ * function of the first fetch's pointer id. A script given as `{ name, args }` is that tool's call instead; `args` may be
+ * a function of the same id.
  * - `between(i, { bg, idb, id })`: awaited before script `i` is sent.
+ * - `onEnd(bg, hash)`: awaited before the person's follow-up turn starts (a worker restart, a settings change).
+ * - a script `{ name: "exec", script, world }` is a function script with the call's `world`; `between` runs before it too.
+ * - a script `{ end: true }` ends the turn there; the person's follow-up turn takes the scripts after it.
  * - `onExecute(bg, injection, worlds)`: a user-script injection has arrived and is about to run (its call is in flight).
  * - `onEvaluate(bg, params, ctx)`: an evaluate in the CDP world is about to run.
  * - `types`: a body's content type by URL, where it is not a CSV.
@@ -104,10 +125,11 @@ export function cdpWorld(getBg, onEvaluate) {
  * - `onPyRun(msg)`, `pyInside(msg)`: the offscreen sandbox's answer to a PY_RUN, and to one inside the dialect (tests/helpers.js).
  * @returns the exec results the model read, the run's routing records, its hash, the worker, and the fetches' ids
  */
-export async function runOn(path, scripts, { between, fetches = [{ url: DATA_URL, token: "orders" }], bodies = { [DATA_URL]: CSV }, types = {}, onExecute, onEvaluate, onBg, onStep, onRender, onNative, onPyRun, pyInside, onApproval = () => true, configExtra = {}, localExtra = {}, ticks = 4000 } = {}) {
+export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: DATA_URL, token: "orders" }], bodies = { [DATA_URL]: CSV }, types = {}, onExecute, onEvaluate, onBg, onStep, onRender, onNative, onPyRun, pyInside, onApproval = () => true, configExtra = {}, localExtra = {}, ticks = 4000 } = {}) {
     const idb = new IDBFactory();
-    let n = 0, bg, id;
+    let n = 0, bg, id, hash;
     const worlds = new Map();
+    const finished = new Map();   // each finished tool step's event, by its place in the run
     const userScripts = path !== "userScripts" ? undefined : {
         available: true,
         execute: async (inj) => {
@@ -137,13 +159,16 @@ export async function runOn(path, scripts, { between, fetches = [{ url: DATA_URL
             id ??= /@tool:([0-9a-f]{7})/.exec(tools[0] ?? "")?.[1];
             const step = steps[n++];
             if (!step) return jsonResponse({ choices: [{ message: { content: "done" } }] });
+            // `{ end: true }`: the turn ends here and the person sends a follow-up, whose turn takes the steps after it.
+            if (step.end) { setTimeout(() => void (async () => { await onEnd?.(bg, hash); await bg.context.__mlUserRunActionForTest(hash, "send", { text: "go on", surface: "hud" }); })(), 0); return jsonResponse({ choices: [{ message: { content: "done" } }] }); }
             if (step.script) await between?.(n - 1 - fetches.length, { bg, idb, id });
-            const args = step.script ? { js: step.script(id) } : step.args;
+            const args = step.script ? { js: step.script(id), ...(step.world ? { world: step.world } : {}) } : typeof step.args === "function" ? step.args(id) : step.args;
             return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${n}`, type: "function", function: { name: step.name, arguments: JSON.stringify(args) } }] } }] });
         },
         onTabMessage: async (_t, msg) => {
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
             if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: !!(await onApproval(msg.event)) } });
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-step" && msg.event.tool && msg.event.result !== undefined) finished.set(msg.event.seq, msg.event);
             if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-step") await onStep?.(bg, msg.event);
             if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
             if (msg.payload.finish) return { result: "" };
@@ -155,13 +180,16 @@ export async function runOn(path, scripts, { between, fetches = [{ url: DATA_URL
     });
     await onBg?.(bg);
     bg.commit?.(7, { documentId: "doc-1", url: SITE_URL });
-    const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 80 });
+    ({ hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 80 }));
     for (let i = 0; i < ticks && n <= steps.length; i++) await new Promise((r) => setTimeout(r, 0));
     for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 0));
     const last = bg.calls.filter((c) => c.url.includes("/chat/completions")).at(-1);
     const all = last.body.messages.filter((m) => m.role === "tool").map((m) => String(m.content));
     const ids = all.slice(0, fetches.length).map((t) => /@tool:([0-9a-f]{7})/.exec(t)?.[1]);
     const log = JSON.parse(JSON.stringify((await bg.context.__mlRunLog.all()).filter((r) => r.run === hash && r.subsystem === "routing")));
+    // One tool message per finished step, in order; a run where that does not hold (a history cut short) records none.
+    const events = [...finished.values()].sort((a, b) => a.seq - b.seq);
+    if (events.length === all.length) all.forEach((text, i) => { const v = events[i].renderOut?.type === "exec-out" ? events[i].renderOut.value : undefined; if (typeof v === "string") PANEL_COPY.set(text, v); else PANEL_COPY.delete(text); });
     return { results: all.slice(fetches.length), log, hash, bg, id, ids, idb };
 }
 

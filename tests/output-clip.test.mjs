@@ -170,3 +170,21 @@ test("a read-only survey printing 200 lines of 9 MB answers, cut at the ceiling,
     assert.match(render.stdout, /\[output stopped at the 32000000-char limit[^\]]*\]$/, "the panel's last line says so too");
     assert.ok(Date.now() - t0 < 5000, `quickly (${Date.now() - t0}ms)`);
 });
+
+// --- cuts a scrub made before the clip: each lands where its part does, and only a marker the clip keeps whole stays ---
+
+test("formatReadonlyExec places a scrub's cuts: a log line's and the value's move to where each lands; a marker the model's clip cuts through, or drops, is no cut", async () => {
+    const { formatReadonlyExec } = await import("../src/agent/approval.ts");
+    const M = "[REDACTED:K]";
+    const cap = OUTPUT_CAP.exec.default;
+    const first = `a ${M}`, long = `${"b".repeat(cap)} ${M}`;
+    const value = `${M}${"c".repeat(cap - M.length - 4)}${M}`;
+    const { result, redactions } = formatReadonlyExec(value, [first, long], undefined, 0, undefined, { console: [[[2, "K"]], [[cap + 1, "K"]]], value: [[0, "K"], [cap - 4, "K"]] });
+    const valueAt = result.indexOf("value: ") + "value: ".length;
+    assert.ok(result.slice(valueAt).startsWith(M), `control: the value starts with its marker: ${result.slice(valueAt, valueAt + 40)}`);
+    assert.ok(!result.slice(valueAt + M.length).includes(M), "control: the value's second marker is clipped through");
+    assert.ok(!result.includes(`b ${M}`), "control: the long line's marker is past the console's clip");
+    assert.deepEqual(redactions, [["console:\n".length + 2, "K"], [valueAt, "K"]]);
+    for (const [at, name] of redactions) assert.ok(result.startsWith(`[REDACTED:${name}]`, at), `a cut sits on its marker: ${at}`);
+    assert.equal(formatReadonlyExec("plain", ["line"]).redactions, undefined, "no cuts given, none returned");
+});

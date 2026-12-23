@@ -5,6 +5,7 @@
 
 import { listAvailableModels } from "./sw-llm";
 import { lastFolderReport } from "./sw-archive";
+import { electricityPriceSet } from "../spend/electricity-price";
 
 /** The codes this runtime reports. OPEN on the wire: a client words an unknown one generally. */
 export type AttentionCode =
@@ -19,20 +20,22 @@ export type AttentionCode =
     // Programs on this machine: no process host has answered in this profile, and a run has already happened.
     | "host-not-connected"
     // The installed process host is older than the one this build pins.
-    | "host-outdated";
+    | "host-outdated"
+    // The connected host is not keeping its record of hidden files (`hello.held`); Settings says why, nothing else does.
+    | "host-record-not-kept";
 
 /** How long an answer about the backend stands before a page connecting asks again. */
 const BACKEND_TTL_MS = 60_000;
 
 let codes: AttentionCode[] = [];
-let cfg: { model: string; utilityModel: string; chatUrl: string; priceSnapshotUrl: string; electricityPerKwh: number } | null = null;
+let cfg: { model: string; utilityModel: string; chatUrl: string; priceSnapshotUrl: string; electricityPerKwh: number; electricityOffPeakPerKwh: number; electricityMode: string; electricityZone: string } | null = null;
 let perms = { sites: true, groups: true };
 /** null: not asked yet, or no URL to ask */
 let backendOk: boolean | null = null;
 let backendAt = 0;
 let probing: Promise<void> | null = null;
 /** `archiveOn` answers null until the setting has been read: no archive code is a guess. */
-let deps: { archiveOn: () => boolean | null; onChange: () => void; pythonMissing?: () => boolean; hostMissing?: () => boolean; hostOutdated?: () => boolean } | null = null;
+let deps: { archiveOn: () => boolean | null; onChange: () => void; pythonMissing?: () => boolean; hostMissing?: () => boolean; hostOutdated?: () => boolean; hostRecordNotKept?: () => boolean } | null = null;
 
 /** The codes as they stand now, in a fixed order; empty until the first read. */
 export function attentionCodes(): AttentionCode[] {
@@ -59,9 +62,13 @@ export function recomputeAttention(): void {
         else if (folder === "none") next.push("archive-folder-none");
     } else if (archive === false) next.push("archive-off");
     if (deps.pythonMissing?.()) next.push("python-packages-missing");
-    if (deps.hostMissing?.()) next.push("host-not-connected");
-    if (deps.hostOutdated?.()) next.push("host-outdated");
-    if (cfg && cfg.priceSnapshotUrl.trim() && !(cfg.electricityPerKwh > 0)) next.push("spend-no-electricity-price");
+    // A host known to be behind the pin that no longer answers is one to UPDATE (it may answer under an older name), not
+    // one to connect: one item, the update, never both.
+    const outdated = !!deps.hostOutdated?.();
+    if (deps.hostMissing?.() && !outdated) next.push("host-not-connected");
+    if (outdated) next.push("host-outdated");
+    if (deps.hostRecordNotKept?.()) next.push("host-record-not-kept");
+    if (cfg && cfg.priceSnapshotUrl.trim() && !electricityPriceSet(cfg)) next.push("spend-no-electricity-price");
     if (next.join() === codes.join()) return;
     codes = next;
     deps.onChange();
@@ -94,10 +101,11 @@ async function readPermissions(): Promise<void> {
 }
 
 async function readConfig(): Promise<void> {
-    const c = await chrome.storage.sync.get({ model: "", utilityModel: "", chatUrl: "", priceSnapshotUrl: "", electricityPerKwh: 0 }).catch(() => null) as Record<string, unknown> | null;
+    const c = await chrome.storage.sync.get({ model: "", utilityModel: "", chatUrl: "", priceSnapshotUrl: "", electricityPerKwh: 0, electricityOffPeakPerKwh: 0, electricityMode: "auto", electricityZone: "" }).catch(() => null) as Record<string, unknown> | null;
     if (!c) return;
     cfg = { model: String(c.model ?? ""), utilityModel: String(c.utilityModel ?? ""), chatUrl: String(c.chatUrl ?? ""),
-        priceSnapshotUrl: String(c.priceSnapshotUrl ?? ""), electricityPerKwh: Number(c.electricityPerKwh) || 0 };
+        priceSnapshotUrl: String(c.priceSnapshotUrl ?? ""), electricityPerKwh: Number(c.electricityPerKwh) || 0,
+        electricityOffPeakPerKwh: Number(c.electricityOffPeakPerKwh) || 0, electricityMode: String(c.electricityMode ?? "auto"), electricityZone: String(c.electricityZone ?? "") };
     recomputeAttention();
 }
 
@@ -106,7 +114,7 @@ async function readConfig(): Promise<void> {
  * then on. `archiveOn` is the session store's reading of the setting; `onChange` re-sends the runtime's description.
  * The archive folder's own changes arrive through `recomputeAttention`, called by whoever hears them.
  */
-export function watchAttention(opts: { archiveOn: () => boolean | null; onChange: () => void; pythonMissing?: () => boolean; hostMissing?: () => boolean; hostOutdated?: () => boolean }): void {
+export function watchAttention(opts: { archiveOn: () => boolean | null; onChange: () => void; pythonMissing?: () => boolean; hostMissing?: () => boolean; hostOutdated?: () => boolean; hostRecordNotKept?: () => boolean }): void {
     deps = opts;
     // The backend is asked only when a page connects (`refreshBackendAttention`) or its settings change: a worker
     // stopped when idle starts again often, and a fetch at every start would be traffic nobody reads.
@@ -118,7 +126,7 @@ export function watchAttention(opts: { archiveOn: () => boolean | null; onChange
         chrome.storage.onChanged?.addListener((changes, area) => {
             if (area !== "sync") return;
             const backend = changes.chatUrl || changes.apiKey || changes.apiFormat;
-            if (!(changes.model || changes.utilityModel || backend || changes.sessionArchive || changes.priceSnapshotUrl || changes.electricityPerKwh)) return;
+            if (!(changes.model || changes.utilityModel || backend || changes.sessionArchive || changes.priceSnapshotUrl || changes.electricityPerKwh || changes.electricityMode || changes.electricityZone || changes.electricityOffPeakPerKwh)) return;
             void readConfig().then(() => { if (backend) { backendAt = 0; return probeBackend(); } });
         });
     } catch { /* no events (a test harness) */ }

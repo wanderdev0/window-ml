@@ -8,6 +8,8 @@ import { rev, cardShowWorkHash, revealSeq } from "../store";
 import { markdown, inlineMarkdown } from "../format";
 import { IconChevron } from "../icons";
 import { ClickableImg, inlineText } from "../ui-kit";
+import { services } from "../services";
+import { DetachItem } from "./card-detach";
 import { exportSession, exportSessionJson, printSession } from "../export/export";
 import { AnswerBody } from "../transcript/answer-render";
 import { AgentTurn, SteerSeen } from "../transcript/agent-detail";
@@ -26,7 +28,7 @@ export function ShowWork({ run }: { run: Session }) {
     // Drop empty groups — a turn carrying only a usage sample (final-answer token counts), no thought /
     // reasoning / tool — which otherwise render as a blank block in the trace (the same filter AgentRunView
     // uses). KEEP a reasoning-only turn (the final-answer turn shows its thinking).
-    const turns = groupTurns(run.steps || []).filter(t => t.thought || t.reasoning || t.tools.length);
+    const turns = groupTurns(run.steps || []).filter(t => t.thought || t.reasoning || t.tools.length || t.neverStarted?.length);
     // "N steps" = the number of loop iterations actually shown (turn-groups across ALL turns), not just the
     // tool calls — a thinking-only step is still a step, and the old tool-only count undercounted multi-turn runs.
     const n = turns.length;
@@ -83,6 +85,8 @@ export function ShowWork({ run }: { run: Session }) {
                         <button class="menu-item" role="menuitem" onClick={() => exp(exportSession)}>Markdown<span class="menu-hint">.zip with screenshots</span></button>
                         <button class="menu-item" role="menuitem" onClick={() => exp(printSession)}>PDF<span class="menu-hint">opens the print dialog</span></button>
                         <button class="menu-item" role="menuitem" onClick={() => exp(exportSessionJson)}>JSON<span class="menu-hint">for other programs</span></button>
+                        {services().detachRun ? <div class="menu-head">This session</div> : null}
+                        <DetachItem hash={run.hash} onDone={() => setExpMenu(false)} />
                     </div>
                 ) : null}
             </div>
@@ -102,7 +106,7 @@ export function ShowWork({ run }: { run: Session }) {
 // → ask → …). Collapsed with a one-line preview; expand for the full text. This is how a multi-turn HUD run
 // stays legible: you can tell which steps belonged to which of your prompts. A prompt with a `display` (context
 // folded into `text`) shows what was typed and the attachment, with the same rendered/raw switch as the transcript.
-export function CardTraceMsg({ label, text: modelText, cls, images, steer, run, scope, display }: { label: string; text: string; cls: string; images?: string[]; steer?: { seen?: boolean }; run?: Session; scope?: readonly AgentStep[]; display?: PromptDisplay }) {
+export function CardTraceMsg({ label, text: modelText, cls, images, steer, run, scope, atStep, display }: { label: string; text: string; cls: string; images?: string[]; steer?: { seen?: boolean }; run?: Session; scope?: readonly AgentStep[]; atStep?: number; display?: PromptDisplay }) {
     const [open, setOpen] = useState(false);
     const [raw, setRaw] = useState(false);
     const text = display && !raw ? display.typed : modelText;
@@ -122,7 +126,7 @@ export function CardTraceMsg({ label, text: modelText, cls, images, steer, run, 
                 (no `run`) is plain text. AnswerBody handles the no-token case, so passing `run` is always safe. */}
             {open && text
                 ? (run
-                    ? <AnswerBody text={text} run={run} cls="astep-body" scope={scope} />
+                    ? <AnswerBody text={text} run={run} cls="astep-body" scope={scope} atStep={atStep} />
                     : <div class="md astep-body" dangerouslySetInnerHTML={{ __html: markdown(text || "", { math: true }) }} />)
                 : null}
         </div>
@@ -174,7 +178,7 @@ export function RunTaskBlockView({ run, block, index, last }: { run: Session; bl
                     ].sort((a, b) => a.pos - b.pos).map(x => x.el)}
                     {/* Scope the answer's @tool aliases to THIS block's steps so a prior block's `@tool:python_exec`
                         points at its OWN call, not a later turn's (buildRunBlocks already split the turns per task). */}
-                    {block.answer && !last ? <CardTraceMsg label={block.answer.cancelled ? "cancelled" : block.answer.hitCap ? "stopped early" : "answered"} text={block.answer.text || "(no reply)"} cls="acard-ans" run={run} scope={block.turns.flatMap(t => t.tools)} /> : null}
+                    {block.answer && !last ? <CardTraceMsg label={block.answer.cancelled ? "cancelled" : block.answer.hitCap ? "stopped early" : "answered"} text={block.answer.text || "(no reply)"} cls="acard-ans" run={run} scope={block.turns.flatMap(t => t.tools)} atStep={block.answer.atStep} /> : null}
                 </div>
             ) : null}
         </div>

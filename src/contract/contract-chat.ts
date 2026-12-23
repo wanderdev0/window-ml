@@ -39,14 +39,35 @@ export interface ToolCall {
     arguments: Record<string, unknown> | string;
 }
 
-/** The electricity price a call ran under: the rate in effect then, and for a two-rate tariff the whole tariff. */
+/** The electricity price a call ran under: the rate in effect then, for a two-rate tariff the whole tariff, and for a
+ *  dynamic (hourly spot) contract its parameters and the spot body it is priced from. */
 export interface ElectricityPrice {
-    perKwh: number;
+    /** the rate per kWh in effect when the call ran; for a dynamic price, the price of the call's own hour, or null when
+     *  that hour has no published price (shown, never used to price energy: each hour is priced at its own rate) */
+    perKwh: number | null;
     currency: string;
     /** which rate applied, for a two-rate tariff */
     rate?: "normal" | "off-peak";
     /** the whole tariff, so energy over a stretch that crosses into off-peak is priced by each moment's own rate */
     tariff?: ElectricityTariff;
+    /** a dynamic contract: each hour on its clock priced at `(1 + vat) * (spot + addersPerKwh)` */
+    dynamic?: DynamicElectricity;
+}
+
+/** A dynamic (hourly spot) electricity contract as a call records it (docs/spec/DYNAMIC_ELECTRICITY.md, section 3). */
+export interface DynamicElectricity {
+    /** the bidding zone the box's price feed serves, as the person named it (a label; the extension cannot check it) */
+    zone: string;
+    /** the contract's IANA time zone: its hours are on this clock */
+    tz: string;
+    /** the billing period: "1h", the mean of an hour's four quarters ("15m" is reserved, not built) */
+    granularity: "1h";
+    /** the sum of the per-kWh surcharges, before VAT */
+    addersPerKwh: number;
+    /** the VAT rate, as a fraction (0.2 is 20 %); one outside 0 <= vat < 1 prices nothing */
+    vat: number;
+    /** the sha256 of the spot body the call's snapshot named, or null when it named none */
+    spot: string | null;
 }
 
 /** A two-rate electricity tariff. The hours are on the clock of `tz`, the device's IANA time zone. */
@@ -224,6 +245,64 @@ export interface LlmResult {
  *  Explicit options always override the profile ({ ...profile, ...explicit }). */
 export type ExtendProfile = "default" | "utility";
 
+/** How the model picks each next token. Every field is optional and an absent one is not sent, so the server's own
+ *  default applies. A value of the wrong type or out of range, or an unknown key, rejects the call with an error naming
+ *  the field. Both API formats send all six (docs/API.md). A server that refuses a key answers with its own error,
+ *  which reaches the caller like any server error; nothing retries without the key. */
+export interface Sampling {
+    /** randomness of each pick, >= 0; 0 asks for the most likely token each time, higher is more varied */
+    temperature?: number;
+    /** pick only among the K most likely tokens, an integer >= 0; 0 turns the limit off */
+    topK?: number;
+    /** pick only among the smallest set of tokens whose probabilities sum to P, in [0, 1] */
+    topP?: number;
+    /** drop tokens less likely than this fraction of the most likely one, in [0, 1] */
+    minP?: number;
+    /** integer random seed. The same seed and settings ask the server for the same draw; a server may ignore it, and
+     *  batching, another quantisation or GPU arithmetic can still change the reply */
+    seed?: number;
+    /** penalty on repeating tokens already in the text, > 0; 1 is none, above 1 discourages repeats */
+    repeatPenalty?: number;
+}
+
+/** Each sampling key with the range it must be in, as the error names it. */
+const SAMPLING_RANGES: Record<keyof Sampling, [(n: number) => boolean, string]> = {
+    temperature: [(n) => n >= 0, "a number >= 0"],
+    topK: [(n) => Number.isInteger(n) && n >= 0, "an integer >= 0"],
+    topP: [(n) => n >= 0 && n <= 1, "a number in [0, 1]"],
+    minP: [(n) => n >= 0 && n <= 1, "a number in [0, 1]"],
+    seed: [(n) => Number.isInteger(n), "an integer"],
+    repeatPenalty: [(n) => n > 0, "a number > 0"],
+};
+
+/**
+ * What is wrong with a `sampling` option, or null when it may be sent: null and undefined send none; otherwise a plain
+ * object whose every key is one of the six with a finite number in its range. The page side (ml.chat, ml.step,
+ * ml.agent) and the worker both call this, so a bad value is refused wherever it enters, never sent as the server's
+ * default while reported as set.
+ * @param raw what the caller passed
+ * @param at the option's name in the message
+ * @returns the first problem, naming the field and its range, or null
+ */
+export function samplingIssue(raw: unknown, at = "sampling"): string | null {
+    if (raw === null || raw === undefined) return null;
+    if (typeof raw !== "object" || Array.isArray(raw)) return `${at} must be an object of temperature, topK, topP, minP, seed, repeatPenalty`;
+    for (const [k, v] of Object.entries(raw)) {
+        if (v === undefined) continue;
+        const range = Object.prototype.hasOwnProperty.call(SAMPLING_RANGES, k) ? SAMPLING_RANGES[k as keyof Sampling] : null;
+        if (!range) return `${at}.${k} is not a sampling setting (temperature, topK, topP, minP, seed, repeatPenalty)`;
+        if (typeof v !== "number" || !Number.isFinite(v) || !range[0](v)) return `${at}.${k} must be ${range[1]} (got ${typeof v === "number" ? v : typeof v})`;
+    }
+    return null;
+}
+
+/** Throw a TypeError naming the call when `sampling` is not one that may be sent ({@link samplingIssue}): a bad argument,
+ *  refused before anything reaches the worker. */
+export function assertSampling(call: string, sampling: unknown): void {
+    const problem = samplingIssue(sampling);
+    if (problem) throw new TypeError(`${call}: ${problem}`);
+}
+
 /** Everything a chat call can be asked for: which model, how much context, whether to stream, what shape to
  *  answer in, which server tools to allow. Every field is optional and the defaults come from the saved
  *  config, so `ml.chat("hi")` and a fully specified call go down the same path. */
@@ -243,6 +322,8 @@ export interface ChatOptions {
     schema?: JsonSchema | null;
     toolIds?: string[] | null;
     maxTokens?: number | null;
+    /** Sampling settings for this call ({@link Sampling}); null or absent sends none, so the server's defaults apply. */
+    sampling?: Sampling | null;
     save?: boolean;
     /** STREAM the reply: passing this is what turns streaming on (there is no separate flag). Called as each piece
      *  arrives with `delta`, the new text (a chunk, not necessarily one token), and `full`, the reply so far. The
@@ -271,6 +352,7 @@ export interface MlHistory {
     schema: JsonSchema | null;
     toolIds: string[] | null;
     maxTokens: number | null;
+    sampling: Sampling | null;
     save: boolean;
     chat(this: MlHistory, prompt: string, opts?: ChatOptions): Promise<string | Record<string, unknown>>;
     fork(this: MlHistory): MlHistory;

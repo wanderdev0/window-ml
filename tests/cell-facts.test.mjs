@@ -298,3 +298,55 @@ test("removing the recorder changes no call's outcome: the same approvals, resul
     assert.ok(without.done.every((e) => !("cell" in e)) && throwing.done.every((e) => !("cell" in e)), "with no recorder, or a broken one, a step has none: unknown");
     assert.ok(!JSON.stringify(withIt.sent).includes("\"ran\""), "nothing of the facts reaches the model");
 });
+
+// --- realm "sandbox": an approved exec of a run with no tab, run in the JS sandbox (JS_SANDBOX.md, P3) ---
+
+const plain = (x) => JSON.parse(JSON.stringify(x));
+const SANDBOX_WIRE = [{ member: "config", calls: 2 }, { member: "fetch", calls: 1 }];
+
+test("a sandbox cell: realm sandbox is kept, ran is outside for a person's approval, and the wire is kept sorted largest first", () => {
+    assert.equal(ranOf("user"), "outside", "control: the approval string maps to outside");
+    const f = composeCellFacts("js", "user", { realm: "sandbox", wire: [{ member: "fetch", calls: 1 }, { member: "config", calls: 2 }] });
+    assert.deepEqual(plain(f), { lang: "js", ran: "outside", realm: "sandbox", wire: SANDBOX_WIRE });
+    const tie = composeCellFacts("js", "user", { realm: "sandbox", wire: [{ member: "b", calls: 1 }, { member: "a", calls: 1 }] });
+    assert.deepEqual(plain(tie.wire), [{ member: "a", calls: 1 }, { member: "b", calls: 1 }], "ties by name, as every wire list");
+});
+
+test("a sandbox cell keeps no worker-evaluator facts: no steps, lifted, why or stopped, even when the note carries them", () => {
+    const f = composeCellFacts("js", "user", { realm: "sandbox", wire: SANDBOX_WIRE, steps: { used: 5, budget: 9 }, lifted: [{ name: "array.map", calls: 1, charged: 2 }], why: { kind: "not-in-dialect", name: "eval" } });
+    assert.deepEqual(plain(f), { lang: "js", ran: "outside", realm: "sandbox", wire: SANDBOX_WIRE });
+});
+
+test("sanitizeCellFacts accepts a sandbox record, and its wire rows are rebuilt, never the raw objects", () => {
+    const raw = { lang: "js", ran: "outside", realm: "sandbox", wire: SANDBOX_WIRE.map((w) => ({ ...w })) };
+    const out = sanitizeCellFacts(raw);
+    assert.deepEqual(plain(out), raw);
+    assert.notEqual(out.wire[0], raw.wire[0]);
+    assert.deepEqual(plain(sanitizeCellFacts({ lang: "js", ran: "outside", realm: "sandbox" })), { lang: "js", ran: "outside", realm: "sandbox" }, "a cell that called nothing has no wire");
+});
+
+test("sanitizeCellFacts refuses realm sandbox on a Python cell", () => {
+    assert.equal(sanitizeCellFacts({ lang: "python", ran: "outside", realm: "sandbox" }), null);
+});
+
+test("an unknown realm makes the whole record null, never coerced", () => {
+    for (const realm of ["tab", "", 1, "Sandbox", "sandbox ", null, ["sandbox"], true]) {
+        assert.equal(sanitizeCellFacts({ lang: "js", ran: "outside", realm, wire: SANDBOX_WIRE }), null, `realm ${JSON.stringify(realm)}`);
+    }
+});
+
+test("UPGRADE: a record written with realm worker or page reads exactly as before", () => {
+    const worker = { lang: "js", ran: "inside", realm: "worker", steps: { used: 5, budget: 100 }, lifted: [{ name: "array.map", calls: 2, charged: 40 }], wire: [{ member: "models", calls: 1 }] };
+    const page = { lang: "js", ran: "outside", realm: "page", why: { kind: "not-in-dialect" } };
+    assert.deepEqual(plain(sanitizeCellFacts(worker)), worker);
+    assert.deepEqual(plain(sanitizeCellFacts(page)), page);
+    assert.equal(cellFactsLine(sanitizeCellFacts(worker)), "js · inside · worker · steps 5/100 · lifted array.map×2 (40) · wire models×1");
+    assert.equal(cellFactsLine(sanitizeCellFacts(page)), "js · outside · page · why not-in-dialect");
+    // The sandbox branch does not touch a page cell's or a worker cell's composition.
+    assert.deepEqual(plain(composeCellFacts("js", "user", { realm: "page", why: { kind: "not-in-dialect" }, wire: SANDBOX_WIRE })), page);
+    assert.equal(composeCellFacts("js", "user", { realm: "worker", why: { kind: "not-in-dialect", name: "eval" }, wire: SANDBOX_WIRE }).wire, undefined, "a worker cell outside the dialect keeps no wire, as before");
+});
+
+test("cellFactsLine prints the sandbox realm and its wire", () => {
+    assert.equal(cellFactsLine(sanitizeCellFacts({ lang: "js", ran: "outside", realm: "sandbox", wire: SANDBOX_WIRE })), "js · outside · sandbox · wire config×2, fetch×1");
+});

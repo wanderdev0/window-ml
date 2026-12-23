@@ -5,7 +5,7 @@
 // rolled twice, an unchanged digit that rolled with its neighbour, or a bar that slid for a frame when 9% became 10%. Each row reads the
 // footer per frame. The percentage needs a KNOWN context window, which only the extension's chat page has (it reads `/api/ps` from the
 // fake box); the web build's fake host reports none and draws the bare token figure instead, so it cannot be tested there.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 

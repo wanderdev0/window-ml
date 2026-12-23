@@ -47,7 +47,7 @@ export interface SidebarServices {
      *  approval, where there is nothing to explain. */
     /** Answer the gate of step `seq`, or the nested ask `ask` inside it. `files`: on approving a python_install card, the
      *  rows it showed, which the worker compares with the rows it froze (a surface that cannot carry them denies). */
-    answerApproval(session: string, seq: number, decision: boolean, persist: boolean, feedback?: string, ask?: string, files?: import("../contract/contract-render").PkgRow[]): void;
+    answerApproval(session: string, seq: number, decision: boolean, persist: boolean, feedback?: string, ask?: string, files?: import("../contract/contract-render").PkgRow[], rest?: boolean): void;
     /** Answer a site's start card (docs/spec/SITE_ACCESS_SLICE3.md 1.1). Only the surfaces that may show the card have
      *  it: the HUD card, the overlay and the DevTools panel (Q7). Absent elsewhere, and the card is then not drawn. */
     answerStart?(requestId: string, decision: "allow" | "always" | "deny"): void;
@@ -55,6 +55,13 @@ export interface SidebarServices {
      *  ruling 31); resolves once it is written. Only the extension's own frames have it: absent, the card draws the two
      *  answers only (the chat page and the phone). */
     revealsAllow?(program: string): Promise<void>;
+    /** Reload the page of a session's crashed tab (the crash note's button): the worker does it, on the tab it knows the
+     *  run is on. Only the extension's frames have it; an `error` is the worker's text, drawn beside the button. */
+    reloadCrashed?(hash: string): Promise<{ ok: true } | { error: string }>;
+    /** What a chat surface offers under a session whose last turn a page crash ended, read from the session's row
+     *  (`crash-offer.ts`); null when it did not. Only the chat page and the phone have it: the panels read the
+     *  worker's `agent-crashed` instead, and only for their own tab. Reads a signal, so a render stays subscribed. */
+    crashOffer?(session: string): import("../chat/crash-offer").CrashOffer | null;
     /** A message to a session: steers a running agent, or starts its next turn. Resolves when the host knows whether it
      *  was taken, so the composer can put the text back on a failure (drafts.ts); never rejects. `progress` hears how
      *  far each file's upload has got, on a surface that sends files ahead in chunks (the hub); others never call it. */
@@ -75,6 +82,9 @@ export interface SidebarServices {
     acceptsFiles(session: string): boolean;
     /** Does that runtime read a PDF sent with a message (`capabilities.attachPdf`)? Read during render. */
     acceptsPdf(session: string): boolean;
+    /** Does this host carry a "Deny the rest" answer (`rest: true`) to the worker? Absent means no: the deck then draws
+     *  no rest answer, since a host that drops the field would send a plain deny under that label. Read during render. */
+    answersRest?(session: string): boolean;
     cancelSession(session: string): void;
     /** continue a run stopped at its step cap, or retry a failed one. `maxSteps` is a budget chosen for this
      *  continuation; omitted keeps the run's own. A retry never carries one — it is the same turn again. */
@@ -96,6 +106,13 @@ export interface SidebarServices {
     /** Bring one of {@link bringable} to this tab: moved when the runtime holds it, resumed here when it is saved. `queued` is
      *  the worker's sentence when the run's turn is running: it moves at its next step boundary, not now. */
     bringHere?(session: string): Promise<{ ok: true; queued?: string } | { error: string }>;
+    /** Where the HUD composer keeps its draft on this tab: an opaque key from the worker, or null when the tab is covered
+     *  by privacy mode or the worker did not answer, and then nothing is saved or loaded. Only the HUD has it. */
+    draftKey?(): Promise<string | null>;
+    /** Detach a run from the tab this surface sits in, so it goes on with no tab (DETACH_RUN, TABLESS_RUN.md): the person talks to
+     *  it on the chat page after. `queued` is the worker's sentence when the run's turn is going: it detaches when the current step
+     *  ends. Only the HUD, which sits in the run's own tab, has it. */
+    detachRun?(session: string): Promise<{ ok: true; queued?: string } | { error: string }>;
     /**
      * Would the runtime still ACT on this session? Named for the fact rather than for one action, because two
      * controls depend on it and they fail differently: stopping is REFUSED ("the session is not running"), while
@@ -149,6 +166,21 @@ export interface SidebarServices {
      *  panel's own view, or on the HUD card the chat page at that view. Null or absent where this surface can open
      *  neither, and then such a link renders as its label. */
     openAddress?: ((route: import("../link-address").PanelRoute) => void) | null;
+    /** Open the chat page at a file of a session, by the session's hash and the path under `/files/`: the person's
+     *  Cmd or Ctrl-click on an edits row's file name, in the DevTools panel or the overlay sidebar. Absent where the
+     *  surface cannot open it, and on the chat page itself, whose own files panel answers (file-goto.ts). */
+    openChatAtFile?: ((hash: string, path: string) => void) | null;
+    /** The background tasks of {@link SidebarServices.tasksRuntime}, every session's, as the worker's task table answers
+     *  (docs/spec/CHAT_PAGE.md, "Background tasks"). Absent where nothing reaches a task table: the list then says the
+     *  runtime does not report tasks, and nothing polls. */
+    tasks?: (() => Promise<import("../contract/contract-debug").TaskFeed>) | null;
+    /** Stop one task. `confirmed: false` when the runtime could not say it stopped; the row then shows as not confirmed. */
+    cancelTask?: ((session: string, run: string, id: string) => Promise<{ confirmed: boolean }>) | null;
+    /** One task's output for its detail (docs/spec/CHAT_PAGE.md, "The data: TASK_TAIL"): a running task's tail, an ended
+     *  task's stored result, read-only. Present exactly where `tasks` is. A read that fails rejects. */
+    taskTail?: ((session: string, run: string, id: string) => Promise<import("../contract/contract-debug").TaskTailAnswer>) | null;
+    /** The runtime `tasks` answers for: the nav's count sums only its sessions' running tasks. */
+    tasksRuntime?: string | null;
     /** persist a display preference (the bench's state, and the like) */
     savePref(key: string, value: unknown): void;
     /** Hand a finished file to the person: a download in a browser, the share sheet on a phone. The EXPORTS go
@@ -176,6 +208,10 @@ export interface SidebarServices {
      * where the host cannot page: the extension panel holds a run's whole log already.
      */
     loadEarlier: ((session: string) => Promise<{ more: boolean }>) | null;
+    /** Whether an older page of a session's events can still be loaded (`loadEarlier` would fetch one), read without
+     *  subscribing to anything: a `msg:-N` link whose count outruns what is loaded is drawn only while this is true. Absent
+     *  where nothing pages. */
+    earlierMore?: (session: string) => boolean;
     /** Every row of a STORED table (a render's `value` key; docs/spec/POINTER_VALUES.md), as column arrays, for the table
      *  view's whole-table summary and copy. Rejects with the store's reason when the value is gone. `null` where this host
      *  cannot reach a value store: the view then works over its preview and says so. */

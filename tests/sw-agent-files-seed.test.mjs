@@ -24,7 +24,8 @@ const SETTINGS = `[db]\nhost = db.internal\npassword = ${VALUE}\nport = 5432\n`;
 /** A reader over the worker's database (the global fake), with the built-in hide rule and `forms` as the registry's. */
 function reader(session, forms = []) {
     const source = { attached: async () => [], blob: async () => new Blob([]), secretForms: async () => forms };
-    const r = new RangedReader({ source, agent: new AgentFiles(), hidden: makeHideRule(async () => []).rule, now: () => 1, onLost: () => {} });
+    const rule = makeHideRule(async () => []);
+    const r = new RangedReader({ source, agent: new AgentFiles(), hidden: rule.rule, hiddenAt: rule.at, now: () => 1, onLost: () => {} });
     const ch = r.openChannel("files");
     ch.setSession(session);
     return ch;

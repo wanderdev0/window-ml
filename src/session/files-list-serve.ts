@@ -6,6 +6,7 @@
 
 import { DIR_PAGE_MAX } from "./ranged-reader";
 import type { DirPage, FilesChannel } from "../python/files-reader";
+import { inMount } from "./mount-path";
 
 /** The most bytes of JSON one page's entries may take: what fits a sealed hub message with room for the envelope. */
 export const FILES_LIST_PAGE_BYTES = 256 * 1024;
@@ -46,12 +47,6 @@ export interface FilesListDeps {
     attachedCount: (session: string) => Promise<number>;
     /** How many files the session's runs made (AgentFiles.stats); a rejection leaves `agent` out of the count. */
     agentCount?: (session: string) => Promise<number>;
-}
-
-/** Is `p` a path inside the mount: "" or segments with no empty, `.` or `..` one, no leading or trailing slash, no NUL. */
-function inMount(p: unknown): p is string {
-    if (typeof p !== "string" || p.length > 4096 || p.includes("\0")) return false;
-    return p === "" || p.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
 }
 
 /** The reader's refusal as the command's: the codes `opendir` can answer, each to a sentence. */

@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert");
 const vm = require("node:vm");
-const { jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, ownRepo } = require("./helpers");
+const { jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, ownRepo, pageKey } = require("./helpers");
 
 const IMG = "data:image/png;base64,AAA";
 
@@ -924,8 +924,8 @@ test("a run's gate is not answered by a sender with no tab and no extension URL;
 // human approves it (via the fanned gate), the delegated page-side eval is CSP-BLOCKED and hands back a
 // cdpExec signal, and the background re-runs it via the debugger. The page echoes a DECOY source to prove the
 // background runs only the human-APPROVED args.js (unforgeable), never the page's value.
-async function driveCdpExec({ cdp, debuggerPermission = true, pageEcho, approvedJs = "await ml.fetch('https://api.example/x').then(r => r.type)", simulateLogs = [], realEval = false }) {
-    const evals = [];
+async function driveCdpExec({ cdp, debuggerPermission = true, pageEcho, approvedJs = "await ml.fetch('https://api.example/x').then(r => r.type)", simulateLogs = [], realEval = false, execArgs = {} }) {
+    const evals = [], steps = [];
     let toolResult = null, n = 0, bg;
     bg = loadBackground({
         config: baseConfig({ cdp }),
@@ -945,13 +945,14 @@ async function driveCdpExec({ cdp, debuggerPermission = true, pageEcho, approved
         },
         onFetch: (call) => {
             n++;
-            if (n === 1) return jsonResponse({ choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "exec", arguments: JSON.stringify({ js: approvedJs }) } }] } }] });
+            if (n === 1) return jsonResponse({ choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "exec", arguments: JSON.stringify({ js: approvedJs, ...execArgs }) } }] } }] });
             const msgs = call.body?.messages || [];
             const tr = [...msgs].reverse().find(m => m.role === "tool");
             toolResult = tr ? (typeof tr.content === "string" ? tr.content : JSON.stringify(tr.content)) : null;
             return jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
         onTabMessage: async (tabId, msg) => {
+            if (msg?.type === "ML_DEBUG_TO_PAGE" && msg.event?.tool === "exec" && msg.event.result !== undefined) steps.push(msg.event);
             if (msg?.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) {
                 await bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
             }
@@ -969,7 +970,7 @@ async function driveCdpExec({ cdp, debuggerPermission = true, pageEcho, approved
         model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
     } }, { tab: { id: 8 } });
     await new Promise(r => setTimeout(r, 0));   // let the run's .finally (releaseDebugger → detach) settle after sendResponse
-    return { res, evals, toolResult, approvedJs, attached: bg.debuggerCalls.some(c => c[0] === "attach"), detached: bg.debuggerCalls.some(c => c[0] === "detach") };
+    return { res, evals, steps, toolResult, approvedJs, attached: bg.debuggerCalls.some(c => c[0] === "attach"), detached: bg.debuggerCalls.some(c => c[0] === "detach") };
 }
 
 test("CDP exec (ON + granted): a CSP-blocked exec re-runs the APPROVED source via the debugger — never the page's echo", async () => {
@@ -995,6 +996,30 @@ test("CDP exec: console.log output is captured and prefixed onto the value (not 
     assert.match(toolResult, /page-writable \(ran in page world\):\nconsole:/, "console output is surfaced");
     assert.match(toolResult, /before: 3/, "the logged lines reach the model");
     assert.match(toolResult, /value: CDP-RAN/, "the completion value is still there, after the logs");
+});
+
+test("CDP exec: a long returned value is cut as the page-world exec cuts it: exec's cap for the model, raised by maxChars, UI_OUT_CAP for the panel and the pointer", async () => {
+    const { fullerOutCopy } = await import("../src/contract/contract-render.ts");
+    const { UI_OUT_CAP } = await import("../src/contract/contract-chat.ts");
+    const { OUTPUT_CAP } = await import("../src/contract/contract-pointers.ts");
+    const { default: DEF, ceiling: CEIL } = OUTPUT_CAP.exec;
+    const HEAD = "page-writable (ran in page world):\n", note = (n) => `… [first ${n} of 20000 chars]`;
+    const drive = (approvedJs, execArgs) => driveCdpExec({ cdp: true, debuggerPermission: true, pageEcho: "x", realEval: true, approvedJs, execArgs });
+    const long = await drive(`return "y".repeat(20000);`);
+    assert.equal(long.toolResult, HEAD + "y".repeat(DEF) + note(DEF));
+    const out = long.steps.at(-1).renderOut;
+    assert.equal(out.value, "y".repeat(UI_OUT_CAP) + note(UI_OUT_CAP));
+    assert.equal(out.valueSeen, DEF, "the panel marks where the model's copy ended");
+    assert.equal((await drive(`return "y".repeat(${DEF});`)).toolResult, HEAD + "y".repeat(DEF), "a value at the cap is unchanged");
+    const both = `console.log("c".repeat(20000)); return "y".repeat(20000);`;
+    const raised = await drive(both, { maxChars: 3000, maxCharsReason: "the list is long" });
+    assert.equal(raised.toolResult, `${HEAD}console:\n${"c".repeat(3000)}${note(3000)}\n\nvalue: ${"y".repeat(3000)}${note(3000)}`);
+    assert.equal(raised.steps.at(-1).renderOut.valueSeen, 3000);
+    assert.equal(raised.steps.at(-1).renderOut.seen, 3000);
+    const over = await drive(both, { maxChars: CEIL + 1, maxCharsReason: "the list is long" });
+    assert.ok(over.toolResult.endsWith(`${note(CEIL)}\n\n(output limit clamped to ${CEIL} chars — the hard ceiling.)`));
+    // With no console output the step's pointer keeps the value's copy.
+    assert.equal(fullerOutCopy(out), out.value);
 });
 
 test("CDP exec past the output ceiling: the page-side capture stops at it, and the model is told after its clip", async () => {
@@ -2053,13 +2078,14 @@ test("SAVE_SESSION persists a session that GET_SESSION reads back", async () => 
     const bg = loadBackground({ config: baseConfig(), onFetch: () => jsonResponse({}) });
     const session = { hash: "abc123", messages: [{ role: "user", content: "hi" }], model: "m", save: true };
 
-    const saved = await bg.send({ type: "SAVE_SESSION", payload: { hash: "abc123", session } });
+    const page = { tab: { id: 3, url: "https://site.example/" }, url: "https://site.example/", frameId: 0 };
+    const saved = await bg.send({ type: "SAVE_SESSION", payload: { hash: "abc123", session } }, page);
     assert.deepEqual(saved, { data: true });
 
-    const got = await bg.send({ type: "GET_SESSION", payload: { hash: "abc123" } });
+    const got = await bg.send({ type: "GET_SESSION", payload: { hash: "abc123" } }, page);
     assert.deepEqual(got.data, session);
 
-    const missing = await bg.send({ type: "GET_SESSION", payload: { hash: "nope" } });
+    const missing = await bg.send({ type: "GET_SESSION", payload: { hash: "nope" } }, page);
     assert.equal(missing.data, null);
 });
 
@@ -2134,9 +2160,13 @@ test("ML_SESSION_REMOTE: the panel's composer Send/Stop is relayed to the inspec
     // ML_SESSION_TO_PAGE to that tab's shell → the SAME page handlers (incl. the cross-page CANCEL_RUN fix).
     // Different backend mechanism, same behaviour. Fire-and-forget (no sendResponse) → don't await.
     // "abc" is a chat the page on tab 5 built (its builder recorded, page-route.ts), on a site that may use window.ml.
-    const bg = loadBackground({ config: baseConfig(), siteGate: true, local: { ml_site_always: ["https://site.example"] }, openTabs: [{ id: 5, url: "https://site.example/" }],
-        session: { ml_pagebuilt: { abc: { tabId: 5, origin: "https://site.example", kind: "chat", ts: 1 } } } });
-    bg.send({ type: "ML_SESSION_REMOTE", tabId: 5, action: "send", hash: "abc", text: "steer left", images: [] });
+    // The panel names it by the worker's id (the page's origin key); the page is handed its own raw "abc".
+    const bg = loadBackground({ config: baseConfig(), siteGate: true, local: { ml_site_always: ["https://site.example"] }, openTabs: [{ id: 5, url: "https://site.example/" }] });
+    const key = pageKey("https://site.example", "abc");
+    const builder = { tab: { id: 5, url: "https://site.example/" }, url: "https://site.example/", frameId: 0 };
+    await bg.send({ type: "ML_SESSION_EVENT", event: { kind: "chat", id: "abc", ts: 1, save: false, session: { hash: "abc", turn: 0 }, request: { model: "m", messages: [{ role: "user", content: "hi" }] }, config: {} } }, builder);
+    for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+    bg.send({ type: "ML_SESSION_REMOTE", tabId: 5, action: "send", hash: key, text: "steer left", images: [] });
     // A Send is offered to the worker first (a run it built is driven from there, sw-run-start.ts); "abc" is not one,
     // so it reaches the page once the route is decided.
     // The site gate also talks to the tab (presence), so only the relays are counted.
@@ -2146,13 +2176,14 @@ test("ML_SESSION_REMOTE: the panel's composer Send/Stop is relayed to the inspec
     assert.equal(relays()[0][0], 5, "addressed to the inspected tab");
     assert.deepEqual(relays()[0][1], { type: "ML_SESSION_TO_PAGE", action: "send", hash: "abc", text: "steer left", images: [] }, "Send is forwarded verbatim");
     // Stop (cancel) forwards too — this is the reverse-channel half of the composer Stop button on the panel.
-    bg.send({ type: "ML_SESSION_REMOTE", tabId: 5, action: "cancel", hash: "abc" });
+    bg.send({ type: "ML_SESSION_REMOTE", tabId: 5, action: "cancel", hash: key });
+    for (let i = 0; i < 100 && relays().length < 2; i++) await new Promise((r) => setTimeout(r, 2));   // the relay reads the tab's origin first
     const cancelMsg = relays()[1][1];
     assert.equal(cancelMsg.type, "ML_SESSION_TO_PAGE");
     assert.equal(cancelMsg.action, "cancel");
     assert.equal(cancelMsg.hash, "abc");
     // A non-numeric tabId is ignored (no throw, no relay) — mirrors ML_HL_REMOTE.
-    bg.send({ type: "ML_SESSION_REMOTE", action: "cancel", hash: "abc" });
+    bg.send({ type: "ML_SESSION_REMOTE", action: "cancel", hash: key });
     assert.equal(relays().length, 2, "no tabId → not relayed");
 });
 
@@ -2441,6 +2472,32 @@ test("chat_metadata: reports a PER-MODEL breakdown of delegated vision sub-calls
     assert.match(joined, /gemma4:31b — 1 call, ~1000 tokens/, "per-model line: the smaller spender");
     // Biggest spender first.
     assert.ok(joined.indexOf("qwen3-vl:30b") < joined.indexOf("gemma4:31b"), "ordered by spend, descending");
+});
+
+test("chat_metadata (worker host): the run model's context window and VRAM come from Ollama's /api/ps entry", async () => {
+    // The worker maps the raw /api/ps entry (context_length, size_vram) to chat-meta's names (residentFromPs); a mapping
+    // that drops or renames either leaves the model told "no context window" for a model that is resident.
+    let metaMessages = null;
+    let chats = 0;
+    const bg = loadBackground({
+        config: baseConfig(),
+        onFetch: (call) => {
+            if (call.url.includes("/api/ps")) return jsonResponse({ models: [{ name: "qwen3:8b", model: "qwen3:8b", context_length: 40960, size_vram: 6_000_000_000 }] });
+            if (call.url.includes("/api/show")) return jsonResponse({ capabilities: ["completion", "tools"] });
+            chats++;
+            if (chats === 1) return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "chat_metadata", arguments: "{}" } }] }, finish_reason: "tool_calls" }] });
+            metaMessages = call.body.messages;
+            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+    });
+    await bg.send({ type: "START_RUN", payload: {
+        runId: "metaps", task: "report", systemPrompt: "sys",
+        tools: [{ name: "chat_metadata", description: "run metadata", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: ["meta"] }],
+        model: "qwen3:8b", think: null, maxSteps: 4, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
+    } }, { tab: { id: 12 } });
+    const joined = (metaMessages || []).map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
+    assert.match(joined, /context window: 40960 tokens/, `the resident context length did not reach the model: ${joined}`);
+    assert.match(joined, /VRAM resident: /, `the resident VRAM did not reach the model: ${joined}`);
 });
 
 test("answer element visuals ride the run result + agent-result (HUD completion media)", async () => {
@@ -2764,9 +2821,57 @@ test("RESUME_RUN continues a stored background run with its accumulated history 
     const wrongTab = await bg.send({ type: "RESUME_RUN", payload: { runId: "rr1", task: "steal" } }, { tab: { id: 99 } });
     assert.match(wrongTab.error, /another tab/);
 
-    // An unknown / evicted run → actionable error, no run started.
+    // An unknown id from a page reads the one refusal, as another origin's would: an answer that told them apart would say
+    // whether the id exists (docs/dev/state.md, "One refusal"). No run started.
+    const callsBefore = calls.length;
     const ghost = await bg.send({ type: "RESUME_RUN", payload: { runId: "nope", task: "x" } }, { tab: { id: 9 } });
-    assert.match(ghost.error, /No resumable run/);
+    assert.equal(calls.length, callsBefore, "no model call for an unknown id");
+    const { WORKER_RUN_REFUSED } = require("../src/sw/page-session-map.ts");
+    assert.equal(ghost.error, WORKER_RUN_REFUSED);
+});
+
+test("a first turn whose loop threw with one of a step's two calls unanswered keeps nothing to resume: Retry is refused, and the call that ran ran once", async () => {
+    // A tool's own throw is its result, so the only way a step's calls stay unanswered is the loop itself throwing
+    // between them. Here the START of the second call cannot be sent (a synchronous throw from tabs.sendMessage, after
+    // the first call's result is in): the history the turn reached ends on that result with the second call open, which
+    // no model call may be sent from, so the catch keeps no `bgRuns` entry for it.
+    const SITE = ["pick_a", "pick_b"].map((name) => ({ name, description: "", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] }));
+    const ran = [];
+    const requests = [];
+    let call = 0;
+    const bg = loadBackground({
+        config: baseConfig(),
+        onFetch: (c) => {
+            requests.push(c.body.messages);
+            return jsonResponse({ choices: [{ message: ++call === 1
+                ? { content: "", tool_calls: SITE.map((t, i) => ({ id: `c${i}`, type: "function", function: { name: t.name, arguments: "{}" } })) }
+                : { content: "resumed" } }] });
+        },
+        onTabMessage: async (_t, msg) => {
+            if (msg?.type === "RUN_TOOL_IN_PAGE" && SITE.some((t) => t.name === msg.payload?.name) && !msg.payload.renderOnly && !msg.payload.precheck) { ran.push(msg.payload.name); return { result: `${msg.payload.name} done` }; }
+            return undefined;
+        },
+    });
+    const tabs = bg.context.chrome.tabs;
+    const send = tabs.sendMessage;
+    let thrown = false;
+    tabs.sendMessage = (...args) => {
+        const e = args[1]?.event;
+        if (!thrown && args[1]?.type === "ML_DEBUG_TO_PAGE" && e?.kind === "agent-step" && e.pending && e.tool === "pick_b") { thrown = true; throw new Error("Error in invocation of tabs.sendMessage"); }
+        return send(...args);
+    };
+    const first = await bg.send({ type: "START_RUN", payload: {
+        runId: "rq1", task: "pick both", systemPrompt: "SYS", env: false, tools: SITE, model: "m", think: null,
+        maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
+    } }, { tab: { id: 9 } });
+    assert.ok(thrown, "the loop threw between the two calls");
+    assert.match(first.error || "", /Error in invocation/);
+    assert.deepEqual(ran, ["pick_a"], "the first call ran; the second never started");
+
+    const retry = await bg.send({ type: "RESUME_RUN", payload: { runId: "rq1", task: "" } }, { tab: { id: 9 } });
+    assert.match(retry.error || "", /No resumable run/, "Retry is refused: there is no history a model call may be sent from");
+    assert.equal(requests.length, 1, "no request went out ending on the reply with pick_b unanswered");
+    assert.deepEqual(ran, ["pick_a"], "pick_a ran once");
 });
 
 test("RESUME_RUN takes a step budget, keeps it for later turns, and bounds what it is given", async () => {
@@ -4205,6 +4310,195 @@ test("protobuf stream: a stream CUT mid-frame is an error, not a short answer", 
     assert.equal(client.messages.find(m => m.type === "done"), undefined);
 });
 
+// --- a stream that closes before its end marker (sw-llm.ts `streamEnd`) ---
+
+const EARLY = /^The server closed the answer before saying it was finished, after \d+ bytes of it had arrived\.$/;
+const sseText = (t) => `data: {"choices":[{"delta":{"content":${JSON.stringify(t)}}}]}\n`;
+const SSE_FINISH = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n';
+const SSE_DONE = "data: [DONE]\n";
+const HOST = "http://host/api/chat/completions";
+/** The memory's key for a (chat URL, model) pair, as sw-llm.ts `streamEnd` writes it. */
+const pairKey = (url, model) => JSON.stringify([url, model]);
+/** One LLM_STREAM call through `bg` (with `model`, that model; else the config's `default-model`): its done message's
+ *  content, or its error's text. */
+async function streamOnce(bg, model) {
+    const client = bg.connect("LLM_STREAM");
+    client.send({ payload: { messages: [{ role: "user", content: "q" }], ...(model ? { model } : {}) } });
+    await settle();
+    const done = client.messages.find((m) => m.type === "done");
+    const err = client.messages.find((m) => m.type === "error");
+    return done ? { content: done.content } : { error: err?.error };
+}
+/** A worker whose backend answers each streamed call with the next of `bodies`. */
+const endWorld = (bodies, { config = {}, local = {} } = {}) => {
+    let i = 0;
+    return loadBackground({ config: { ...baseConfig(), ...config }, local, onFetch: () => bodies[i++]() });
+};
+
+test("SSE, a server not yet seen to send an end marker (old state has none stored): a clean close mid-answer is accepted as the answer, as before", async () => {
+    const bg = endWorld([() => streamResponse([sseText("Hel"), sseText("lo")])]);
+    assert.deepEqual(await streamOnce(bg), { content: "Hello" });
+    assert.equal(bg.localStore.ml_stream_end_seen, undefined, "a close with no marker teaches nothing");
+});
+
+test("SSE, a server seen to end with its marker: a later clean close mid-answer is StreamEndedEarly, never the partial text", async () => {
+    const bg = endWorld([
+        () => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]),
+        () => streamResponse([sseText("Hel"), sseText("lo")]),
+    ]);
+    assert.deepEqual(await streamOnce(bg), { content: "one" });
+    const r = await streamOnce(bg);
+    assert.match(r.error || "", EARLY);
+    assert.match(r.error, /after \d+ bytes/);
+    assert.doesNotMatch(r.error, /http:\/\/host|network error/, "no URL, and not called a network error");
+});
+
+test("SSE: a finish_reason without [DONE] is a whole answer, and marks the server as one that ends", async () => {
+    // A proxy that drops the sentinel keeps the finish_reason: keying on [DONE] alone would fail every answer from it.
+    const bg = endWorld([
+        () => streamResponse([sseText("one"), SSE_FINISH]),
+        () => streamResponse([sseText("Hel")]),
+    ]);
+    assert.deepEqual(await streamOnce(bg), { content: "one" });
+    assert.match((await streamOnce(bg)).error || "", EARLY);
+});
+
+test("SSE: [DONE] with no finish_reason is a whole answer, and marks the server too", async () => {
+    const bg = endWorld([
+        () => streamResponse([sseText("one"), SSE_DONE]),
+        () => streamResponse([sseText("Hel")]),
+    ]);
+    assert.deepEqual(await streamOnce(bg), { content: "one" });
+    assert.match((await streamOnce(bg)).error || "", EARLY);
+});
+
+test("SSE: the memory is per server, stored, and read by the next worker (an eviction does not forget it)", async () => {
+    const bg = endWorld([() => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]), () => streamResponse([sseText("Hel")])]);
+    assert.deepEqual(await streamOnce(bg), { content: "one" });
+    await settle();
+    assert.deepEqual(bg.localStore.ml_stream_end_seen, [pairKey(HOST, "default-model")], "kept by server AND model");
+    // Another server is not held to it.
+    const other = endWorld([() => streamResponse([sseText("Hel")])], { config: { chatUrl: "http://other/v1/chat/completions" }, local: { ml_stream_end_seen: bg.localStore.ml_stream_end_seen } });
+    assert.deepEqual(await streamOnce(other), { content: "Hel" });
+    // A new worker over the same storage holds the same server to it at once.
+    const next = endWorld([() => streamResponse([sseText("Hel")])], { local: { ml_stream_end_seen: bg.localStore.ml_stream_end_seen } });
+    assert.match((await streamOnce(next)).error || "", EARLY);
+});
+
+test("SSE: a marker from one model never holds another model behind the same URL to it", async () => {
+    // One OpenWebUI URL fronts many models and upstreams: a local Ollama that ends with a marker says nothing about a
+    // cloud model behind the same proxy that may never send one.
+    const bg = endWorld([
+        () => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]),
+        () => streamResponse([sseText("Hel")]),
+        () => streamResponse([sseText("Hel")]),
+    ]);
+    assert.deepEqual(await streamOnce(bg, "model-a"), { content: "one" });
+    assert.deepEqual(await streamOnce(bg, "model-b"), { content: "Hel" }, "model B is unseen: its close is its answer");
+    assert.match((await streamOnce(bg, "model-a")).error || "", EARLY, "model A is held to it");
+});
+
+test("SSE: two pairs whose joined text is the same are two pairs: one's marker never holds the other to it", async () => {
+    // `|` is legal in a URL and in a model name: (`…/x`, `y|z`) and (`…/x|y`, `z`) join to the same `…/x|y|z`.
+    const seen = endWorld([() => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]), () => streamResponse([sseText("Hel")])], { config: { chatUrl: "http://a/x" } });
+    assert.deepEqual(await streamOnce(seen, "y|z"), { content: "one" });
+    await settle();
+    const other = endWorld([() => streamResponse([sseText("Hel")])], { config: { chatUrl: "http://a/x|y" }, local: { ml_stream_end_seen: seen.localStore.ml_stream_end_seen } });
+    assert.deepEqual(await streamOnce(other, "z"), { content: "Hel" }, "the other pair's marker does not arm this one");
+    assert.match((await streamOnce(seen, "y|z")).error || "", EARLY, "the pair that sent it is held");
+});
+
+test("SSE: the memory keeps at most STREAM_END_SEEN_MAX pairs, dropping the first seen, which reads as unseen again", async () => {
+    const { STREAM_END_SEEN_MAX } = await import("../src/sw/sw-llm.ts");
+    const full = [pairKey(HOST, "default-model"), ...Array.from({ length: STREAM_END_SEEN_MAX - 1 }, (_, i) => pairKey(`http://s${i}/v1/chat/completions`, "m"))];
+    const bg = endWorld([
+        () => streamResponse([sseText("Hel")]),
+        () => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]),
+        () => streamResponse([sseText("Hel")]),
+    ], { local: { ml_stream_end_seen: full } });
+    assert.match((await streamOnce(bg)).error || "", EARLY, "at the bound, the first pair is still held");
+    assert.deepEqual(await streamOnce(bg, "newer"), { content: "one" }, "the bound plus one");
+    await settle();
+    const kept = bg.localStore.ml_stream_end_seen;
+    assert.equal(kept.length, STREAM_END_SEEN_MAX);
+    assert.ok(!kept.includes(pairKey(HOST, "default-model")), "the first seen was dropped");
+    assert.equal(kept.at(-1), pairKey(HOST, "newer"));
+    assert.deepEqual(await streamOnce(bg), { content: "Hel" }, "the dropped pair is unseen again: safe, never a false failure");
+});
+
+test("SSE: a body with no bytes at all keeps its own handling, even from a server seen to end", async () => {
+    const bg = endWorld([() => streamResponse([])], { local: { ml_stream_end_seen: [pairKey(HOST, "default-model")] } });
+    const r = await streamOnce(bg);
+    assert.doesNotMatch(r.error || "", EARLY);
+});
+
+test("NDJSON (Ollama's own route) defines its end: a clean close before `done: true` fails even from a server never seen", async () => {
+    const line = (o) => JSON.stringify(o) + "\n";
+    const ollama = { apiFormat: "ollama", chatUrl: "http://host/api/chat" };
+    const whole = endWorld([() => streamResponse([line({ message: { content: "Hel" } }), line({ message: { content: "lo" }, done: true, done_reason: "stop" })])], { config: ollama });
+    assert.deepEqual(await streamOnce(whole), { content: "Hello" });
+    const cut = endWorld([() => streamResponse([line({ message: { content: "Hel" } })])], { config: ollama });
+    assert.match((await streamOnce(cut)).error || "", EARLY);
+    assert.equal(cut.localStore.ml_stream_end_seen, undefined, "only SSE is remembered");
+});
+
+test("protobuf defines its end: whole frames with no `End` fail even from a server never seen", async () => {
+    const bg = endWorld([() => binaryStreamResponse([[...pbStart("chatcmpl-1", "m"), ...pbDelta("Hel"), ...pbDelta("lo")]])], { config: { protoStream: "auto" } });
+    const r = await streamOnce(bg);
+    assert.match(r.error || "", EARLY);
+});
+
+test("a run's streamed turn closed before its marker fails like a cut, and Retry asks the call again and finishes", async () => {
+    // StreamEndedEarly is a StreamCut: the run's error, what is stored and what Retry resumes from are the cut's (#2297).
+    const bodies = [];
+    const bg = loadBackground({
+        config: baseConfig(),
+        local: { ml_stream_end_seen: [pairKey(HOST, "m")] },
+        onFetch: (c) => {
+            bodies.push(c.body);
+            return bodies.length === 1 ? streamResponse([sseText("PARTIAL")]) : streamResponse([sseText("RESUMED"), SSE_FINISH, SSE_DONE]);
+        },
+    });
+    const first = await bg.send({ type: "START_RUN", payload: {
+        runId: "re1", task: "say it", systemPrompt: "SYS", env: false, tools: [], model: "m", think: null, stream: true,
+        maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
+    } }, { tab: { id: 9 } });
+    assert.match(first.error || "", /closed the answer before saying it was finished/);
+    const retry = await bg.send({ type: "RESUME_RUN", payload: { runId: "re1", task: "" } }, { tab: { id: 9 } });
+    assert.ok(!retry.error, retry.error);
+    assert.equal(bodies.length, 2, "one more call");
+    assert.equal(bodies[1].messages.at(-1).role, "user", "the same request again, ending on the person's message");
+    assert.doesNotMatch(JSON.stringify(bodies[1].messages), /PARTIAL/, "no partial answer was added to it");
+});
+
+/** A START_RUN (stream:true, model "m") through a worker on `config` whose backend answers with `body()`: the run's
+ *  reply. */
+const runEndOnce = (config, body) => {
+    const bg = loadBackground({ config: { ...baseConfig(), ...config }, onFetch: () => body() });
+    return bg.send({ type: "START_RUN", payload: {
+        runId: "re2", task: "say it", systemPrompt: "SYS", env: false, tools: [], model: "m", think: null, stream: true,
+        maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
+    } }, { tab: { id: 9 } });
+};
+
+test("a run's turn over protobuf: whole frames with no `End` fail the turn even from a server never seen, and an `End` finishes it", async () => {
+    const frames = [...pbStart("chatcmpl-1", "m"), ...pbDelta("Hel"), ...pbDelta("lo")];
+    const whole = await runEndOnce({ protoStream: "auto" }, () => binaryStreamResponse([[...frames, ...pbEnd("stop", 5, 2)]]));
+    assert.ok(!whole.error, whole.error);
+    const cut = await runEndOnce({ protoStream: "auto" }, () => binaryStreamResponse([frames]));
+    assert.match(cut.error || "", /closed the answer before saying it was finished/);
+});
+
+test("a run's turn on Ollama's own route: a clean close before `done: true` fails the turn even from a server never seen", async () => {
+    // Read as SSE, an unseen server's close would be accepted: the run path must judge NDJSON by its own wire.
+    const line = (o) => JSON.stringify(o) + "\n";
+    const ollama = { apiFormat: "ollama", chatUrl: "http://host/api/chat" };
+    const whole = await runEndOnce(ollama, () => streamResponse([line({ message: { role: "assistant", content: "Hel" } }), line({ message: { role: "assistant", content: "lo" }, done: true, done_reason: "stop" })]));
+    assert.ok(!whole.error, whole.error);
+    const cut = await runEndOnce(ollama, () => streamResponse([line({ message: { role: "assistant", content: "Hel" } })]));
+    assert.match(cut.error || "", /closed the answer before saying it was finished/);
+});
+
 test("protobuf stream: a backend that answers SSE anyway is parsed as SSE", async () => {
     // THE MISS IS THE FALLBACK. We ask hopefully; an older build, a proxy that drops the header, or a stock
     // server all answer with what they always did, and asking cost one header rather than a probe request.
@@ -4813,6 +5107,52 @@ test("FETCH_LLM: a transcript written before the field existed is resumed with a
     assert.equal(bodies.at(-1).messages[1].reasoning_content, "", "the field is there, empty: nothing was made up for it");
 });
 
+/** The memory's key for an (endpoint, model) pair, as sw-llm.ts writes `ml_wants_reasoning`. */
+const wantPair = (url, model) => JSON.stringify([url, model]);
+const WANT_HOST = "http://host/api/chat/completions";
+
+test("FETCH_LLM upgrade: a record the old build wrote (`url|model`) is dropped on read, so the first request goes bare, is refused once, and the list then holds only the new pair", async () => {
+    // The cost of the new key, in plain words: one refused request per pair the old build had learned.
+    const bodies = [];
+    const bg = loadBackground({ config: baseConfig(), local: { ml_wants_reasoning: [`${WANT_HOST}|default-model`] }, onFetch: demanding(bodies) });
+    assert.equal((await bg.send({ type: "FETCH_LLM", payload: { messages: toolTurn({ reasoning: "r" }) } })).data, "ok");
+    assert.deepEqual(bodies.map((b) => b.messages[1].reasoning_content), [undefined, "r"], "the old record is not read as a pair: sent bare, refused, retried with it");
+    await settle();
+    assert.deepEqual(bg.localStore.ml_wants_reasoning, [wantPair(WANT_HOST, "default-model")], "only the new pair, no old-format string");
+});
+
+test("FETCH_LLM upgrade: a list holding both formats keeps its new pairs, which are sent the field without a refusal", async () => {
+    const bodies = [];
+    const bg = loadBackground({ config: baseConfig(), local: { ml_wants_reasoning: ["http://other/v1|m", wantPair(WANT_HOST, "default-model")] }, onFetch: demanding(bodies) });
+    assert.equal((await bg.send({ type: "FETCH_LLM", payload: { messages: toolTurn({ reasoning: "r" }) } })).data, "ok");
+    assert.deepEqual(bodies.map((b) => b.messages[1].reasoning_content), ["r"], "no refusal: the pair was read");
+});
+
+test("FETCH_LLM: stored entries that are not a pair of strings are ignored, never matched and never thrown on", async () => {
+    const junk = [5, null, "5", "[", '["a","b","c"]', '{"a":1}', '[1,2]', JSON.stringify([WANT_HOST]), JSON.stringify([WANT_HOST, "default-model", "x"])];
+    const bodies = [];
+    const bg = loadBackground({ config: baseConfig(), local: { ml_wants_reasoning: junk }, onFetch: demanding(bodies) });
+    assert.equal((await bg.send({ type: "FETCH_LLM", payload: { messages: toolTurn({ reasoning: "r" }) } })).data, "ok", "the read did not throw");
+    assert.deepEqual(bodies.map((b) => b.messages[1].reasoning_content), [undefined, "r"], "nothing matched: sent bare first");
+    await settle();
+    assert.deepEqual(bg.localStore.ml_wants_reasoning, [wantPair(WANT_HOST, "default-model")], "the junk is gone with the next write");
+});
+
+test("FETCH_LLM: two pairs whose joined text is the same are two pairs: one's demand never sends the field to the other", async () => {
+    // `|` is legal in a URL and a model name: (`…/x`, `y|z`) and (`…/x|y`, `z`) join to the same `…/x|y|z`. A false
+    // send is the costly side: a strict host answers an unknown field with a 400 that nothing retries. One worker, so
+    // the pair learned is the one in memory, never re-read through storage.
+    const bodies = [];
+    const strict = ({ body }) => (body.messages.some((m) => "reasoning_content" in m) ? jsonResponse({ error: { message: "unknown field reasoning_content" } }, 400) : jsonResponse({ choices: [{ message: { content: "ok" } }] }));
+    let serve = demanding([]);
+    const bg = loadBackground({ config: baseConfig({ chatUrl: "http://a/x" }), onFetch: (c) => (c.body ? serve(c) : jsonResponse({ data: [] })) });
+    assert.equal((await bg.send({ type: "FETCH_LLM", payload: { messages: toolTurn({ reasoning: "r" }), model: "y|z" } })).data, "ok");
+    bg.setSync({ chatUrl: "http://a/x|y" });
+    serve = (c) => { bodies.push(c.body); return strict(c); };
+    assert.equal((await bg.send({ type: "FETCH_LLM", payload: { messages: toolTurn({ reasoning: "r" }), model: "z" } })).data, "ok");
+    assert.ok(bodies.length > 0 && bodies.every((b) => b.messages.every((m) => !("reasoning_content" in m))), "the other pair is never sent the field");
+});
+
 test("FETCH_LLM: a 400 that names reasoning_content is not blamed on the images", async () => {
     const bg = loadBackground({ config: baseConfig(), onFetch: () => jsonResponse(DEMAND, 400) });
     const r = await bg.send({ type: "FETCH_LLM", payload: { messages: [{ role: "user", content: "see", images: ["data:image/png;base64,AAAA"] }] } });
@@ -4922,7 +5262,7 @@ test("PYTHON_PREWARM starts Pyodide in the offscreen document and logs it only w
 // start out of the ring — a late DevTools panel had nowhere to put the steps, and `ml.__events()` dumped no run at all.
 test("debug ring: streamed deltas are coalesced per step, so a long streamed run keeps its start event", async () => {
     const bg = loadBackground({ onFetch: () => jsonResponse({}) });
-    const sender = { tab: { id: 12, url: "https://site.example/" } };
+    const sender = { tab: { id: 12, url: "https://site.example/" }, origin: "https://site.example" };
     // Fire-and-forget, like the content script: ML_DEBUG_EVENT never answers, so its promise never settles. Relaying is synchronous.
     const send = (event) => { void bg.send({ type: "ML_DEBUG_EVENT", event }, sender); };
     await send({ kind: "agent", id: "r1", ts: 1, session: { hash: "r1", turn: 0 }, task: "t" });
@@ -5006,6 +5346,32 @@ test("FETCH_URL: a page's fetch follows a hop that stays on the same site, and a
     assert.match(JSON.stringify(u.data), /secure/);
 });
 
+test("FETCH_URL: a page's fetch whose hop goes to a loopback address is refused, and the loopback target is never requested", async () => {
+    // SITE_ACCESS.md, "A fetch of your machine or local network": a hop is judged like any other, so a public URL the
+    // page may read cannot carry its fetch to 127.0.0.1.
+    const bg = redirectingWorker({ "https://start.example/go": "http://127.0.0.1:8080/admin", "http://127.0.0.1:8080/admin": { body: "LOCAL ADMIN" } });
+    const r = await bg.send({ type: "FETCH_URL", payload: { url: "https://start.example/go" } }, SELF_PAGE);
+    assert.match(r.error ?? "", /redirected to a different origin on another site, which hasn't been approved, so the redirect was not followed/, JSON.stringify(r));
+    assert.ok(!/127\.0\.0\.1|LOCAL ADMIN/.test(JSON.stringify(r)), "the page learns nothing of the target");
+    assert.deepEqual(fetchedUrls(bg), ["https://start.example/go"], "the loopback target was never requested");
+});
+
+test("FETCH_URL: a self-approving site's fetch follows a hop to a loopback address (a stated limit: it is not made to ask)", async () => {
+    // No judge, so the worker's fetch follows on its own (`redirect: "follow"`): the browser requests both and answers
+    // with the last. The stub plays that.
+    const bg = loadBackground({
+        config: baseConfig(), local: { ml_site_schema: 2, ml_site_selfapprove: ["https://start.example"] },
+        onFetch: (call) => {
+            assert.equal(call.opts?.redirect, "follow", "a self-approving site's fetch is not judged hop by hop");
+            return { type: "basic", redirected: true, ...fetchResponse("LOCAL ADMIN", { contentType: "text/plain", url: "http://127.0.0.1:8080/admin" }) };
+        },
+    });
+    const r = await bg.send({ type: "FETCH_URL", payload: { url: "https://start.example/go" } }, SELF_PAGE);
+    assert.ok(!r.error, r.error);
+    assert.equal(r.data?.url, "http://127.0.0.1:8080/admin", "the answer names the URL it came from, which the In render draws");
+    assert.match(JSON.stringify(r.data), /LOCAL ADMIN/);
+});
+
 /**
  * A worker whose tab 8 has approved `approvedUrl` through a run's fetch_url, the only way a tab's consent grows (as in
  * the consent-boundary test above), with `https://start.example/go` a 302 to it.
@@ -5055,6 +5421,17 @@ test("FETCH_URL: a hop to another site that the tab already approved is followed
     assert.ok(!mine.error, mine.error);
     assert.match(JSON.stringify(mine.data), /approved body/);
     assert.ok(fetchedUrls(bg).slice(before).includes(approvedUrl), "the approved target was requested");
+});
+
+test("POLICIES add: an extension page may add a `page` policy, a page may not, and an unknown consumer is still refused", async () => {
+    const bg = loadBackground({});
+    const ext = { url: "chrome-extension://test/sidebar.html" };
+    const add = (consumer, from) => bg.send({ type: "POLICIES", payload: { op: "add", consumer, effect: "deny", source: '(c) => c.tool === "add"', label: "never add" } }, from);
+    const done = await add("page", ext);
+    assert.ok(!done.error, done.error);
+    assert.deepEqual(done.data.global.map((p) => p.consumer), ["page"]);
+    assert.ok((await add("page", { tab: { id: 3, url: "https://shop.example/" }, url: "https://shop.example/" })).error, "a page's own add is refused");
+    assert.ok((await add("files", ext)).error, "a consumer outside the picker is still refused");
 });
 
 for (const effect of ["deny", "ask"])
@@ -5198,3 +5575,257 @@ test("USER_FOCUS says where the user is relative to the sender's tab, never name
     const off = loadBackground({ config: { ...baseConfig(), agentSeesFocus: false }, focusedWindow: () => win });
     assert.equal((await off.send({ type: "USER_FOCUS", payload: { hash: "abc12345" } }, { tab: { id: 7 } })).data, null);
 });
+
+// --- sampling: temperature, topK, topP, minP, seed, repeatPenalty placed per API format ---
+
+const ALL_SAMPLING = { temperature: 0.2, topK: 40, topP: 0.9, minP: 0.05, seed: 7, repeatPenalty: 1.1 };
+const sendSampling = async (cfg, sampling) => {
+    let sawBody;
+    const bg = loadBackground({
+        config: baseConfig(cfg),
+        onFetch: (call) => { sawBody = call.body; return jsonResponse({ choices: [{ message: { content: "ok" } }], message: { content: "ok" } }); }
+    });
+    await bg.send({ type: "FETCH_LLM", payload: { messages: [{ role: "user", content: "hi" }], ...(sampling === undefined ? {} : { sampling }) } });
+    return sawBody;
+};
+/** A request body without its per-request id (`hint.request` is fresh on every call), for comparing two bodies. */
+const withoutRequestId = (body) => ({ ...body, hint: { ...body.hint, request: undefined } });
+const ollamaCfg ={ apiFormat: "ollama", chatUrl: "http://host/ollama/api/chat" };
+
+test("sampling: the ollama format puts all six keys in options", async () => {
+    const body = await sendSampling(ollamaCfg, ALL_SAMPLING);
+    assert.deepEqual(body.options, { temperature: 0.2, top_k: 40, top_p: 0.9, min_p: 0.05, seed: 7, repeat_penalty: 1.1 });
+});
+
+test("sampling: the openai format puts all six keys in params, none top-level (OpenWebUI drops a top-level one for an Ollama model)", async () => {
+    const body = await sendSampling({}, ALL_SAMPLING);
+    assert.deepEqual(body.params, { temperature: 0.2, top_k: 40, top_p: 0.9, min_p: 0.05, seed: 7, repeat_penalty: 1.1 });
+    for (const k of ["temperature", "top_k", "top_p", "min_p", "seed", "repeat_penalty"]) assert.ok(!(k in body), `${k} not top-level`);
+});
+
+// One row per format per key: the wire name and channel docs/API.md states for each.
+const SAMPLING_WIRE = [["temperature", "temperature", 0.3], ["topK", "top_k", 20], ["topP", "top_p", 0.8], ["minP", "min_p", 0.1], ["seed", "seed", 11], ["repeatPenalty", "repeat_penalty", 1.2]];
+for (const [fmt, cfg, channel] of [["ollama", ollamaCfg, "options"], ["openai", {}, "params"]]) {
+    for (const [key, wire, value] of SAMPLING_WIRE) {
+        test(`sampling: ${fmt} sends ${key} alone as ${channel}.${wire}`, async () => {
+            const body = await sendSampling(cfg, { [key]: value });
+            assert.deepEqual(body[channel], { [wire]: value });
+            assert.ok(!(wire in body), `${wire} not top-level`);
+        });
+    }
+}
+
+test("sampling: only the keys that are set are sent, and temperature 0 and seed 0 count as set", async () => {
+    const o = await sendSampling(ollamaCfg, { temperature: 0, seed: 0 });
+    assert.deepEqual(o.options, { temperature: 0, seed: 0 });
+    const b = await sendSampling({}, { temperature: 0, seed: 0 });
+    assert.deepEqual(b.params, { temperature: 0, seed: 0 });
+});
+
+test("sampling: an unknown key, a wrong type or an out-of-range value is refused with an error naming the field, and nothing is sent", async () => {
+    const cases = [
+        [{ temperature: -1 }, /sampling\.temperature must be a number >= 0 \(got -1\)/], [{ topK: 1.5 }, /sampling\.topK must be an integer >= 0/],
+        [{ topK: -1 }, /sampling\.topK must be an integer >= 0/], [{ topP: 1.5 }, /sampling\.topP must be a number in \[0, 1\]/],
+        [{ minP: -0.1 }, /sampling\.minP must be a number in \[0, 1\]/], [{ seed: 1.5 }, /sampling\.seed must be an integer/],
+        [{ seed: "1" }, /sampling\.seed must be an integer \(got string\)/], [{ repeatPenalty: 0 }, /sampling\.repeatPenalty must be a number > 0/],
+        [{ temperature: NaN }, /sampling\.temperature must be/], [{ temperature: Infinity }, /sampling\.temperature must be/], [{ repeatPenalty: Infinity }, /sampling\.repeatPenalty must be/], [{ topP: Infinity }, /sampling\.topP must be/], [{ minP: {} }, /sampling\.minP must be/],
+        [{ repeatPenalty: null }, /sampling\.repeatPenalty must be/], [{ top_p: 0.5 }, /sampling\.top_p is not a sampling setting/],
+        [{ temperature: 0.5, topP: 2 }, /sampling\.topP/], ["greedy", /sampling must be an object/], [5, /sampling must be an object/], [[1], /sampling must be an object/],
+        [true, /sampling must be an object/],
+    ];
+    for (const cfg of [{}, ollamaCfg]) for (const [sampling, want] of cases) {
+        let fetched = false;
+        const bg = loadBackground({ config: baseConfig(cfg), onFetch: () => { fetched = true; return jsonResponse({ choices: [{ message: { content: "ok" } }], message: { content: "ok" } }); } });
+        const res = await bg.send({ type: "FETCH_LLM", payload: { messages: [{ role: "user", content: "hi" }], sampling } });
+        assert.match(res.error ?? "", want, `${JSON.stringify(sampling)} on ${cfg.apiFormat ?? "openai"}`);
+        assert.equal(fetched, false, `${JSON.stringify(sampling)}: nothing sent`);
+    }
+});
+
+test("sampling: the boundary values of each range are accepted", async () => {
+    const body = await sendSampling(ollamaCfg, { temperature: 0, topK: 0, topP: 1, minP: 0, seed: -3, repeatPenalty: 0.01 });
+    assert.deepEqual(body.options, { temperature: 0, top_k: 0, top_p: 1, min_p: 0, seed: -3, repeat_penalty: 0.01 });
+});
+
+test("sampling: absent or null sampling leaves the request body identical to one without it", async () => {
+    for (const cfg of [{}, ollamaCfg]) {
+        const plain = withoutRequestId(await sendSampling(cfg, undefined));
+        assert.deepEqual(withoutRequestId(await sendSampling(cfg, null)), plain);
+        assert.deepEqual(withoutRequestId(await sendSampling(cfg, {})), plain);
+    }
+});
+
+test("sampling: an absent, null or empty sampling sends exactly the body main sent before sampling existed, on both formats", async () => {
+    // The fixture was recorded from main at cfa17f55 with the same payloads; a bench cell run before sampling must
+    // mean the same thing after it.
+    const { bodies } = require("./fixtures/llm-bodies-before-sampling.json");
+    const formats = { openai: {}, ollama: ollamaCfg };
+    const msgs = [{ role: "user", content: "hi" }];
+    const payloads = {
+        plain: { messages: msgs },
+        numCtx: { messages: msgs, numCtx: 4096, maxTokens: 9 },
+        thinkOff: { messages: msgs, think: false },
+        thinkOn: { messages: msgs, think: true },
+        all: { messages: [{ role: "system", content: "s" }, ...msgs], numCtx: 8192, maxTokens: 64, think: false },
+    };
+    assert.equal(Object.keys(bodies).length, 10, "every format × payload is in the fixture");
+    for (const [f, cfg] of Object.entries(formats)) for (const [p, payload] of Object.entries(payloads)) for (const sampling of [undefined, null, {}]) {
+        let body;
+        const bg = loadBackground({ config: baseConfig(cfg), onFetch: (c) => { body = c.body; return jsonResponse({ choices: [{ message: { content: "ok" } }], message: { content: "ok" } }); } });
+        await bg.send({ type: "FETCH_LLM", payload: { ...payload, ...(sampling === undefined ? {} : { sampling }) } });
+        assert.deepEqual(JSON.parse(JSON.stringify(withoutRequestId(body))), bodies[`${f}/${p}`], `${f}/${p} with sampling ${JSON.stringify(sampling)}`);
+    }
+});
+
+test("sampling: it merges with num_ctx/num_gpu and think rather than replacing them", async () => {
+    let sawBody;
+    const bg = loadBackground({
+        config: baseConfig(ollamaCfg),
+        onFetch: (call) => { sawBody = call.body; return jsonResponse({ message: { content: "ok" } }); }
+    });
+    await bg.send({ type: "FETCH_LLM", payload: { messages: [{ role: "user", content: "hi" }], numCtx: 4096, maxTokens: 9, sampling: { topK: 5 } } });
+    assert.equal(sawBody.options.num_ctx, 4096);
+    assert.equal(sawBody.options.num_predict, 9);
+    assert.equal(sawBody.options.top_k, 5);
+});
+
+test("sampling: on the openai format it shares params with num_ctx and think", async () => {
+    let sawBody;
+    const bg = loadBackground({ config: baseConfig(), onFetch: (call) => { sawBody = call.body; return jsonResponse({ choices: [{ message: { content: "ok" } }] }); } });
+    await bg.send({ type: "FETCH_LLM", payload: { messages: [{ role: "user", content: "hi" }], numCtx: 4096, think: false, sampling: { temperature: 0.3 } } });
+    assert.deepEqual(sawBody.params, { temperature: 0.3, num_ctx: 4096, think: false });
+});
+
+test("sampling: a saved chat keeps a valid sampling, stores a bad one as null, and leaves an absent one out", async () => {
+    const page = { tab: { id: 7, url: "https://example.com/a" }, url: "https://example.com/a", origin: "https://example.com" };
+    const bg = loadBackground({ config: baseConfig() });
+    const saveAndRead = async (hash, extra) => {
+        const saved = await bg.send({ type: "SAVE_SESSION", payload: { hash, session: { messages: [{ role: "user", content: "hi" }], ...extra } } }, page);
+        assert.equal(saved.data, true, JSON.stringify(saved));
+        return (await bg.send({ type: "GET_SESSION", payload: { hash } }, page)).data;
+    };
+    const good = { temperature: 0, seed: 42 };
+    assert.deepEqual((await saveAndRead("aaaa0001", { sampling: good })).sampling, good);
+    for (const [i, bad] of [{ temperature: -1 }, { top_p: 0.5 }, "greedy", [1]].entries()) {
+        assert.equal((await saveAndRead(`aaaa001${i}`, { sampling: bad })).sampling, null, JSON.stringify(bad));
+    }
+    assert.ok(!("sampling" in await saveAndRead("aaaa0002", {})));
+});
+
+for (const stream of [true, false]) {
+    test(`sampling: a worker-hosted run (stream: ${stream}) sends it on every step's model request and records it in the run's config; absent sends none`, async () => {
+        const drive = async (sampling) => {
+            const bodies = [];
+            const delta = (d, finish) => `data: ${JSON.stringify({ choices: [{ delta: d, ...(finish ? { finish_reason: finish } : {}) }] })}\n`;
+            const ping = [{ index: 0, id: "c1", type: "function", function: { name: "ping", arguments: "{}" } }];
+            const bg = loadBackground({
+                config: baseConfig(),
+                onTabMessage: (_tabId, msg) => (msg?.type === "RUN_TOOL_IN_PAGE" ? { result: "pong" } : undefined),
+                onFetch: (call) => {
+                    bodies.push(call.body);
+                    const first = bodies.length === 1;
+                    if (stream) return streamResponse([first ? delta({ tool_calls: ping }, "tool_calls") : delta({ content: "done" }), "data: [DONE]\n"]);
+                    return jsonResponse({ choices: [{ message: first ? { content: "", tool_calls: ping } : { content: "done" } }] });
+                },
+            });
+            const panel = bg.connect("ml-devtools");
+            panel.send({ type: "ml-devtools-init", tabId: 7 });
+            const res = await bg.send({ type: "START_RUN", payload: {
+                runId: "samp1", task: "x", systemPrompt: "s",
+                tools: [{ name: "ping", description: "", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] }],
+                model: "m", think: null, maxSteps: 3, autoApprovePython: false, autoApproveReadonly: false, surface: "off", stream,   // off: the worker announces the run itself
+                ...(sampling ? { sampling } : {}),
+            } }, { tab: { id: 7 } });
+            assert.equal(res.data?.summary, "done", JSON.stringify(res));
+            assert.equal(bodies.length, 2, "two steps, two model requests");
+            for (const b of bodies) assert.equal(!!b.stream, stream, "the request took the path under test");
+            return { bodies, config: panel.messages.map((m) => m.__mlDebug).find((e) => e?.kind === "agent").config };
+        };
+        const sampling = { temperature: 0, topK: 20, seed: 7 };
+        const set = await drive(sampling);
+        for (const b of set.bodies) {
+            assert.deepEqual([b.params?.temperature, b.params?.top_k, b.params?.seed], [0, 20, 7], JSON.stringify(b.params));
+        }
+        assert.deepEqual(set.config.sampling, sampling, "the run's start event records it");
+        const none = await drive(null);
+        for (const b of none.bodies) for (const k of ["temperature", "top_k", "seed"]) assert.ok(!(k in (b.params ?? {})), k);
+        assert.ok(!("sampling" in none.config));
+    });
+}
+
+// --- an image entry that is not a data URL never reaches the wire ---
+
+const showVision = (call) => (call.url === "http://host/ollama/api/show" ? jsonResponse({ capabilities: ["completion", "vision"] }) : null);
+const showNoVision = (call) => (call.url === "http://host/ollama/api/show" ? jsonResponse({ capabilities: ["completion"] }) : null);
+const HINT = { session: "wml-nullimgsess" };
+
+/** Sends one message through FETCH_LLM in `format` (with no `images` key when `noKey`); answers the wire body of the chat request (and the bg). */
+async function sendImages(format, images, { vision = true, hint, noKey = false } = {}) {
+    let wire;
+    const bg = loadBackground({
+        config: format === "ollama" ? baseConfig({ apiFormat: "ollama", chatUrl: "http://host/ollama/api/chat" }) : baseConfig(),
+        onFetch: (call) => {
+            const shown = (vision ? showVision : showNoVision)(call);
+            if (shown) return shown;
+            wire = call.body.messages;
+            return jsonResponse(format === "ollama" ? { message: { content: "ok" } } : { choices: [{ message: { content: "ok" } }] });
+        },
+    });
+    const res = await bg.send({ type: "FETCH_LLM", payload: { messages: [noKey ? { role: "user", content: "look" } : { role: "user", content: "look", images }], ...(hint ? { hint } : {}) } });
+    return { res, wire, bg };
+}
+
+const llmNotes = async (bg, run) => (await bg.send({ type: "DUMP_RUN_LOG", payload: { run } }, { url: "chrome-extension://test/popup.html" })).data.events.filter((e) => e.subsystem === "llm");
+
+for (const format of ["openai", "ollama"]) {
+    test(`FETCH_LLM ${format}: [null, dataURL] sends exactly the one image`, async () => {
+        const { res, wire } = await sendImages(format, [null, IMG]);
+        assert.equal(res.data, "ok");
+        assert.deepEqual(wire, [format === "ollama"
+            ? { role: "user", content: "look", images: ["AAA"] }
+            : { role: "user", content: [{ type: "text", text: "look" }, { type: "image_url", image_url: { url: IMG } }] }]);
+    });
+
+    test(`FETCH_LLM ${format}: [null] alone is plain text, and no vision refusal`, async () => {
+        const { res, wire } = await sendImages(format, [null], { vision: false });
+        assert.equal(res.error, undefined);
+        assert.deepEqual(wire, [{ role: "user", content: "look" }]);
+    });
+
+    test(`FETCH_LLM ${format}: a string with no comma, a non-data string with a comma, a number and an object are dropped`, async () => {
+        const { res, wire } = await sendImages(format, ["data:image/png;base64", "https://x.example/a,b.png", 7, { url: IMG }, IMG]);
+        assert.equal(res.data, "ok");
+        assert.deepEqual(wire, [format === "ollama"
+            ? { role: "user", content: "look", images: ["AAA"] }
+            : { role: "user", content: [{ type: "text", text: "look" }, { type: "image_url", image_url: { url: IMG } }] }]);
+    });
+
+    test(`FETCH_LLM ${format}: an images value that is not a list is dropped whole, as one entry`, async () => {
+        const { res, wire, bg } = await sendImages(format, IMG, { hint: HINT });
+        assert.equal(res.data, "ok");
+        assert.deepEqual(wire, [{ role: "user", content: "look" }]);
+        assert.deepEqual((await llmNotes(bg, "nullimgsess")).map((e) => e.detail), [{ dropped: 1, format }]);
+    });
+
+    test(`FETCH_LLM ${format}: images: null is dropped as one entry`, async () => {
+        const { res, wire, bg } = await sendImages(format, null, { vision: false, hint: HINT });
+        assert.equal(res.data, "ok");
+        assert.deepEqual(wire, [{ role: "user", content: "look" }]);
+        assert.deepEqual((await llmNotes(bg, "nullimgsess")).map((e) => e.detail), [{ dropped: 1, format }]);
+    });
+
+    test(`FETCH_LLM ${format}: a message with no images key goes out unchanged, with no note`, async () => {
+        const { res, wire, bg } = await sendImages(format, undefined, { noKey: true, hint: HINT });
+        assert.equal(res.data, "ok");
+        assert.deepEqual(wire, [{ role: "user", content: "look" }]);
+        assert.deepEqual(await llmNotes(bg, "nullimgsess"), []);
+    });
+
+    test(`FETCH_LLM ${format}: a dropped entry writes one run-log note with the count and format only; none when nothing dropped`, async () => {
+        const { bg } = await sendImages(format, [null, 7, IMG], { hint: HINT });
+        assert.deepEqual((await llmNotes(bg, "nullimgsess")).map((e) => ({ level: e.level, kind: e.kind, detail: e.detail })),
+            [{ level: "warn", kind: "image-dropped", detail: { dropped: 2, format } }]);
+        const clean = await sendImages(format, [IMG], { hint: { session: "wml-cleansess" } });
+        assert.deepEqual(await llmNotes(clean.bg, "cleansess"), []);
+    });
+}

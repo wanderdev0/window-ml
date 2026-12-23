@@ -8,7 +8,6 @@
 // The handle is a view, not an authority. It asks the run to do something and the run decides; a transcript
 // still changes only through the session's own events.
 
-import { resolveOutputs } from "../pointers/answer-set";
 import { renderArgs } from "../agent/approval";
 import { makeBackgroundTaskPromise } from "../bridge";
 import { setCdpEnabled } from "../tools/builtin-tools";
@@ -16,7 +15,7 @@ import { handleRegistry, agentRegistry, enterAgentRun, emitDebug, exitAgentRun }
 import type { MlApi, AgentOptions, MlAgentHandle, ApprovalRequest, RebuildConfig, MlTool, VisionMemory, AgentResult } from "../contract";
 import { setPierceClosedShadow } from "../dom/dom";
 import { AgentHandle } from "./ml-agent";
-import { registerRun, endRun, runAnswer } from "../agent/run-delegation";
+import { registerRun, finishDelegatedRun, failDelegatedRun } from "../agent/run-delegation";
 import { suspiciousArgsWarning } from "../agent/security";
 
 /**
@@ -166,12 +165,9 @@ export const _adoptRun = function(this: MlApi, runId: string, rebuild: RebuildCo
             enterAgentRun();
             try {
                 const res = await makeBackgroundTaskPromise<AgentResult>("RESUME_RUN_REQUEST", "RESUME_RUN_RESPONSE", { runId, task: t, ...(steps ? { maxSteps: steps } : {}) });
-                const run = endRun(runId);
-                const { tokenRenders, ...resClean } = res;   // loop-internal — don't leak to the caller
-                const a = run ? runAnswer(run, res.summary) : { elements: [], media: [], answer: "" };
-            const outputs = resolveOutputs(a.answer, res.summary, tokenRenders || []);   // structured data → res.outputs (headless)
-                emitDebug({ kind: "agent-result", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: res.steps }, summary: res.summary, steps: res.steps, hitCap: !!res.hitCap, cancelled: !!res.cancelled, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}) });
-                return { ...resClean, elements: a.elements, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}), ...(outputs.length ? { outputs } : {}), hash: runId };
+                return finishDelegatedRun(runId, res);
+            } catch (e) {
+                return failDelegatedRun(runId, e);
             } finally { exitAgentRun(); }
         },
     });

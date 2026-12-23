@@ -7,6 +7,7 @@
 // docs/spec/PROMPT_BUDGET.md, step 3.
 
 import type { MlTool } from "../contract/contract-agent";
+import { VIEW_EMBEDS_PER_ANSWER } from "../view/view-node";
 
 /** `python_exec`'s `ml.table` and `cast` texts in full: its MECHANICS, served by {@link TOOL_DETAILS}. The
  *  schema carries {@link PYTHON}, the triggers (docs/spec/PROMPT_BUDGET.md, round 3: measured on five models). */
@@ -43,7 +44,14 @@ export const EXEC_SHORT = (cap: number, ceiling: number): string =>
     "roots and same-origin iframes; `ml.a11y(el)` gives a control's role, name and the selector for click/type; " +
     "`ml.fetch(url)` reads another URL inline, and re-reading an approved one from a read-only survey is free; " +
     "`state` (`ml.state`) persists across calls: stash results and helpers there and reuse them. " +
-    "Prefer a dedicated tool when one fits; exec is for what none does (a custom filter, a computation).";
+    EXEC_PREFER_TOOL;
+
+/** The last sentence of {@link EXEC_SHORT}: a dedicated tool first. A run that surveys in code swaps it (`withCodeSurvey`). */
+export const EXEC_PREFER_TOOL = "Prefer a dedicated tool when one fits; exec is for what none does (a custom filter, a computation).";
+
+/** What replaces {@link EXEC_PREFER_TOOL} when the run is not offered the page-survey tools (`functionSurface`). */
+export const EXEC_SURVEY_NOTE = "Survey the page here: `ml.queryAll(sel).map(el => ml.a11y(el))` gives each control's role, " +
+    "name, state and selector; exec is also for a custom filter or a computation.";
 
 /** exec's `world` parameter, as the model reads it (exec-routing.ts decides what each value does). */
 export const EXEC_WORLD_PARAM = `"page": page JS globals. "isolated": hidden from page scripts.`;
@@ -147,6 +155,17 @@ export const LOCATE: typeof LOCATE_FULL = {
     },
 };
 
+/** compile_view's worked example in its details: a template with one wrong key, and the compiler's answer to it and to
+ *  the fixed one (the view id is the one the docs' fixture mints). tests/compile-view-docs.test.mjs compiles both. */
+export const VIEW_DOCS_EXAMPLE = {
+    bad: "({ data }) => <List>{data.hotels.map(h => <Li key={h.name}><Link href={h.link}>{h.name}</Link> {h.price}</Li>)}</List>",
+    badAnswer: "not compiled, 1 error\nL1:72 h has no key \"link\"; keys: name, price, url (in item 0 of data.hotels)",
+    goodAnswer: "compiled @view:a59a260 for @tool:3c9e41a\nrequires { hotels: { url: string, name: string, price: number }[] }\n" +
+        "draws List[Li per data.hotels (2): Link(h.url)[h.name], lit, h.price]",
+    /** The value the example compiles against. */
+    value: { hotels: [{ name: "Ambra", price: 89, url: "https://example.com/a" }, { name: "Borgo", price: 120, url: "https://example.com/b" }] },
+};
+
 /** Each split tool's MECHANICS, served by `agent_api_docs({ tool })` (or appended inline without that tool). */
 export const TOOL_DETAILS: Readonly<Record<string, string>> = {
     exec: [
@@ -232,6 +251,33 @@ export const TOOL_DETAILS: Readonly<Record<string, string>> = {
         "/docs-evil matches).",
         "Prefer those to a regex. A regex with a repeated group that holds a quantifier or `|`, such as `(-[a-z]+)*`, is " +
         "refused as one that could backtrack, even where it would not; one without `^` matches inside other URLs.",
+    ].join("\n\n"),
+    // compile_view (PROVENANCE_TEMPLATES.md, "How the model learns of it"): the language, served only to a run that has the
+    // tool. The example's two answers are the compiler's own (tests/compile-view-docs.test.mjs compiles them); no run of two
+    // spaces, which a model would copy into its own templates.
+    compile_view: [
+        "A view is a TSX arrow function over ONE JSON tool output: ({ data }) => <Stack>...</Stack>. Each {chain} draws a " +
+        "value the extension copies from that output and marks as copied; text you write draws unmarked. Learn the " +
+        "output's shape first: dereference({ token: \"@tool:<id>\", pipe: \"schema\" }).",
+        "Components: Stack, Row, Text, List with Li, Link href={chain}; each is described in agent_api_docs({ search: " +
+        "\"View component\" }). Any other tag is an error that names what is admitted. Iterate with " +
+        "{data.items.map(x => <Li key={x.id}>{x.name}</Li>)} inside Stack or List; a long list draws its first part and " +
+        "says \"n of N\".",
+        "A slot is a member chain only: {data.a.b}, {x.price}, {data.a?.b}. Refused: arithmetic, calls other than .map, " +
+        "template strings, spreads, style, className and on* attributes. href takes one chain or one http(s) string.",
+        "The answer names the view, the shape it requires and what it draws, or each error with its line and column. It " +
+        "never shows a value.",
+        "To show it, write ![caption](@tool:<id> | view:<view-id>) in your answer, with the handle it was compiled for or a " +
+        "later output of the same shape. The person sees the values drawn and marked as copied; where a view cannot be " +
+        "drawn, the output is shown as itself with a line saying why. " +
+        `At most ${VIEW_EMBEDS_PER_ANSWER} views draw in one answer.`,
+        "Give a view a name to embed it by: with name: \"hotel-list\", write ![caption](@view:hotel-list) or " +
+        "![caption](@tool:<id> | view:hotel-list). Its id works too. If you compile another view under the same name, later " +
+        "messages draw the new one and earlier messages keep theirs.",
+        `Example: compile_view({ template: ${JSON.stringify(VIEW_DOCS_EXAMPLE.bad)}, tokens: [\"@tool:3c9e41a\"] }) answers\n` +
+        `${VIEW_DOCS_EXAMPLE.badAnswer}\nWith h.url it answers\n${VIEW_DOCS_EXAMPLE.goodAnswer}`,
+        "ml.view.compile(template, \"@tool:<id>\", { name: \"hotel-list\" }) does the same from an exec and returns these facts as fields; this tool " +
+        "is one call of it.",
     ].join("\n\n"),
     locate: [LOCATE_FULL.description, ...Object.entries(LOCATE_FULL.params).map(([k, v]) => `\`${k}\`: ${v}`)].join("\n\n"),
     python_exec: Object.entries(PYTHON_FULL).map(([k, v]) => `\`${k}\`: ${v}`).join("\n\n"),

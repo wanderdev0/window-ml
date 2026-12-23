@@ -36,14 +36,13 @@ test("files.list answers the page the reader gave, for the session the command n
     assert.deepEqual(calls, [[HASH, "", { detail: true }], [HASH, "attached", { cursor: "c:2:x", limit: 10 }]], "detail is asked for this browser only; the hub device's call carries none");
 });
 
-test("files.list refuses before asking the reader: no session, another runtime's, unknown, a mount other than files, a bad path, cursor or limit", T, async () => {
+test("files.list refuses before asking the reader: no session, another runtime's, unknown, a mount token it never gave, a bad path, cursor or limit", T, async () => {
     const { run, calls } = handler(async () => ({ ok: PAGE }));
     const code = async (c) => (await run({ type: "files.list", ...c })).error?.code;
     assert.equal(await code({ path: "" }), "invalid");
     assert.equal(await code({ session: { runtime: "other", hash: HASH }, path: "" }), "not-found");
     assert.equal(await code({ session: { runtime: "local", hash: "deadbeef" }, path: "" }), "not-found");
-    assert.equal(await code({ session: SESSION, path: "", mount: "history" }), "unsupported");
-    assert.equal(await code({ session: SESSION, path: "", mount: "" }), "unsupported");
+    for (const mount of ["history", "", 7, null, {}]) assert.equal(await code({ session: SESSION, path: "", mount }), "invalid", `mount ${JSON.stringify(mount)}`);
     for (const path of [undefined, null, 5, ["attached"]]) assert.equal(await code({ session: SESSION, path }), "invalid");
     for (const cursor of [5, null, {}]) assert.equal(await code({ session: SESSION, path: "", cursor }), "invalid");
     for (const limit of [0, 501, 1.5, "5", null]) assert.equal(await code({ session: SESSION, path: "", limit }), "invalid");
