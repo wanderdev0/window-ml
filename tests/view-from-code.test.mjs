@@ -237,3 +237,15 @@ test("HOST: a compile that throws with the server URL, the API key and the model
     } });
     assert.deepEqual(answerOf(r.results[0]), { threw: true, boom: true, url: false, key: false, filter: false }, r.results[0]);
 });
+
+test("HOST: a script that drops a failed compile's answer is told in its result; one that returns the answer is not", HT, async () => {
+    const T = "({ data }) => <Text>{data.missing}</Text>";
+    const r = await overView({ a: "x" }, [
+        (at) => `await ml.view.compile(${JSON.stringify(T)}, "@tool:${at.id}", { name: "one" }); return "compiled";`,
+        (at) => `return await ml.view.compile(${JSON.stringify(T)}, "@tool:${at.id}");`,
+        (at) => `await ml.view.compile("({ data }) => <Text>{data.a}</Text>", "@tool:${at.id}"); return "compiled";`,
+    ]);
+    assert.match(r.results[0], /^compiled\n[^]*\n\(An ml\.view\.compile call in this exec did not compile and made no view: L1:\d+ [^\n]*missing[^\n]*\)$/);
+    assert.ok(answerOf(r.results[1]).errors.length, r.results[1]);
+    for (const k of [1, 2]) assert.doesNotMatch(r.results[k], /made no view/, r.results[k]);
+});

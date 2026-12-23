@@ -160,6 +160,32 @@ export function compileAnswerText(r: ViewCompileResult): string {
     return [`not compiled, ${total} error${total === 1 ? "" : "s"}`, ...r.errors.map(errorLine), ...(r.more ? [`+${r.more} more`] : [])].join("\n");
 }
 
+/** The most text of a compile's errors the note below quotes; an error past it is left out whole, never cut. */
+const UNREAD_ERRORS_CHARS = 600;
+
+/**
+ * The line an exec's result ends with when a compile in it failed and the result does not say so: compile returns
+ * `{ errors }` and does not throw, so a script that drops the answer reads as one that made its view. A failure whose
+ * first error the result already shows, as printed or inside a JSON string, is not repeated. One parenthesised line, so
+ * `withoutModelNotes` takes it off again where a view reads the exec's result as JSON.
+ * @param {ViewCompileResult[]} answers What each compile of the exec answered, in order.
+ * @param {string} result The exec's result, as the model gets it.
+ * @returns {string} The note, or "" when every failure is in the result.
+ */
+export function unreadErrorsNote(answers: ViewCompileResult[], result: string): string {
+    const unread = answers.filter((r): r is ViewNotCompiled => !compiled(r) && !r.errors.some(e => result.includes(e.text) || result.includes(JSON.stringify(e.text).slice(1, -1))));
+    if (!unread.length) return "";
+    const lines: string[] = [];
+    let used = 0;
+    for (const line of unread.flatMap(r => r.errors.map(errorLine))) {
+        if (line.includes("\n") || used + line.length > UNREAD_ERRORS_CHARS) continue;
+        lines.push(line);
+        used += line.length;
+    }
+    const n = unread.length;
+    return `(${n === 1 ? "An ml.view.compile call" : `${n} ml.view.compile calls`} in this exec did not compile and made no view${lines.length ? `: ${lines.join("; ")}` : ""}. ml.view.compile returns { errors } and does not throw, so return its answer.)`;
+}
+
 /** Whether a result compiled. */
 export const compiled = (r: ViewCompileResult): r is ViewCompiled => "view" in r;
 

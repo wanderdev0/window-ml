@@ -14,3 +14,13 @@ test("text without notes is returned as it was, and a mid-line mention is left a
     assert.equal(withoutModelNotes("a (ml.sh waited 2 s for the person to approve.) b"), "a (ml.sh waited 2 s for the person to approve.) b");
     assert.equal(withoutModelNotes("plain"), "plain");
 });
+
+test("the line about a failed view compile is dropped as the worker writes it, so the JSON a script returned still parses", async () => {
+    const { unreadErrorsNote } = await import("../src/sw/sw-view-compile.ts");
+    const failed = { errors: [{ line: 1, col: 3, text: "unknown handle @tool:zzzzzzz (x)" }], more: 0 };
+    for (const n of [1, 2]) {
+        const note = unreadErrorsNote(Array(n).fill(failed), "{}");
+        assert.ok(note);
+        assert.equal(withoutModelNotes(`{"a":1}\n\n(Ran in an isolated world because x.)\n${note}`), '{"a":1}');
+    }
+});

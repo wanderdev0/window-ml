@@ -85,7 +85,7 @@ import { pageParentKey } from "../session/page-session-key";
 import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
 import { isoServer, type IsoAnswer, type IsoDeps } from "./iso-channel";
-import { compileView, heldValues, viewCallFor, viewRecordOf, type HeldValues } from "./sw-view-compile";
+import { compileView, heldValues, unreadErrorsNote, viewCallFor, viewRecordOf, type HeldValues } from "./sw-view-compile";
 import { compileViewTool, COMPILE_VIEW_NOT_RUN, COMPILE_VIEW_PAGE_RUN } from "../tools/compile-view-tool";
 import { defineTool } from "../ml/ml-tool-factories";
 import { fsCallFor, withNoSpace } from "./sw-fs-call";
@@ -1909,8 +1909,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // (sw-view-compile.ts). Its answer carries no value; an error crosses scrubbed, as ml.sh's does.
                             // Each view the cell compiles is recorded on the step (ViewRecord), by this host only.
                             const viewRecords: Promise<import("../contract").ViewRecord | null>[] = [];
+                            const viewAnswers: import("../contract").ViewCompileResult[] = [];
                             const viewCall = execNames(js).view && call ? viewCallFor({ runHash: runId, seq: seqBase + call.seq }, runHeldValues(runId),
-                                (r, t, h, k, name) => { viewRecords.push(viewRecordOf(r, t, h, k, scrubForModel, name)); }) : undefined;
+                                (r, t, h, k, name) => { viewAnswers.push(r); viewRecords.push(viewRecordOf(r, t, h, k, scrubForModel, name)); }) : undefined;
                             const view = viewCall ? async (template: string, handle: string, name?: string | false): Promise<IsoAnswer> => {
                                 try { return { ok: await viewCall(template, handle, name) }; }
                                 catch (e) { return { error: (await forPage({ error: (e as Error)?.message || String(e) })).error }; }
@@ -1951,7 +1952,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             }).finally(() => fsCall?.end());
                             // A reading taken after a wait for the person is not simultaneous with one taken before: say so.
                             const views = (await Promise.all(viewRecords)).filter((v): v is import("../contract").ViewRecord => !!v);
-                            const spaced = { ...out, result: withNoSpace(out.result, fsCall?.noSpace()), ...(views.length ? { views } : {}) };
+                            // A compile that failed and whose answer the script dropped: said here, or the run embeds a view that was never made.
+                            const unread = unreadErrorsNote(viewAnswers, out.result);
+                            const spaced = { ...out, result: withNoSpace(out.result, fsCall?.noSpace()) + (unread ? `\n${unread}` : ""), ...(views.length ? { views } : {}) };
                             return shWaited >= 1000 ? { ...spaced, result: `${spaced.result}\n(ml.sh waited ${Math.round(shWaited / 1000)} s for the person to approve.)` } : spaced;
                                 },
                             });

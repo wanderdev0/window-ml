@@ -821,6 +821,10 @@ const r = await ml.view.compile({ template, tokens: [handle], name });  // the s
   list, or one of several strings, is refused with a sentence that says so (`ISO_REFUSED.viewOneHandle`).
 - The result keeps the [two levels](#two-levels) and carries the same facts as the tool's answer, as fields. No value
   of the output is in it.
+- A failed compile returns `{ errors }` and does not throw. When an `exec`'s result shows none of a failed compile's
+  errors, the worker ends the result with one line saying that the call made no view and quoting the errors
+  (`unreadErrorsNote`). The line is for the model alone: `withoutModelNotes` removes it where the result is read as
+  JSON or drawn in an answer.
 - Applying from code: the embed string `![caption](@tool:<id> | view:<view-id>)`, added to the answer set with
   `ml.answer({ add })` ([`TOOL_TOKENS.md`](TOOL_TOKENS.md)) or written in the final prose. Not checked: whether
   `ml.answer`'s `add` accepts an embed with a pipe today.
