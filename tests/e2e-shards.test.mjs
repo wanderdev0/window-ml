@@ -5,11 +5,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-    DEFAULT_MS, SHARD_COUNT, WEIGHT_MIN_MS, WEIGHTS_PATH, buildWeights, coverage, fileSums, loadWeights, partition, specFiles, specKey, times, weightOf,
+    DEFAULT_MS, SHARD_COUNT, WEIGHT_MIN_MS, WEIGHTS_PATH, buildWeights, coverage, fileSums, gitSpecFiles, loadWeights, partition, specFiles, specKey, times, weightOf,
 } from "../scripts/e2e-shards.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -100,6 +101,15 @@ test("heaviest first: a shard's total is within one heaviest spec of the lightes
     assert.ok(Math.max(...sums) - Math.min(...sums) <= heaviest, `shard sums ${sums.join(", ")} differ by more than ${heaviest} ms`);
 });
 
+test("weights decide the split: a 8, b 5, c 4, d 3 over two shards gives [a, d] and [b, c]", () => {
+    const w = { default: 100, files: { "tests/e2e/a.spec.mjs": 8, "tests/e2e/b.spec.mjs": 5, "tests/e2e/c.spec.mjs": 4, "tests/e2e/d.spec.mjs": 3 } };
+    const files = ["tests/e2e/a.spec.mjs", "tests/e2e/b.spec.mjs", "tests/e2e/c.spec.mjs", "tests/e2e/d.spec.mjs"];
+    assert.deepEqual(partition(files, 2, w), [
+        ["tests/e2e/a.spec.mjs", "tests/e2e/d.spec.mjs"],
+        ["tests/e2e/b.spec.mjs", "tests/e2e/c.spec.mjs"],
+    ]);
+});
+
 test("partition accepts bare spec names and normalizes paths to tests/e2e/ keys", () => {
     assert.equal(specKey("a.spec.mjs"), "tests/e2e/a.spec.mjs");
     assert.equal(specKey("e2e/a.spec.mjs"), "tests/e2e/a.spec.mjs");
@@ -127,7 +137,31 @@ test("coverage names a spec on disk that is in no shard's list, one in two shard
 
 test("`e2e-shards.mjs check` passes on the real tree and reports every spec's shard count", () => {
     const ok = execFileSync(process.execPath, [path.join(ROOT, "scripts", "e2e-shards.mjs"), "check"], { cwd: ROOT, encoding: "utf8" });
-    assert.match(ok, new RegExp(`e2e-shards: ${SPECS.length} spec file\\(s\\) in ${SHARD_COUNT} shards`));
+    assert.match(ok, new RegExp(`e2e-shards: ${gitSpecFiles().length} spec file\\(s\\) in ${SHARD_COUNT} shards`));
+    assert.deepEqual(gitSpecFiles(), SPECS, "git's tracked spec files and the walk agree on the real tree");
+});
+
+test("`e2e-shards.mjs check` exits non-zero and names a tracked spec that no shard's list covers", () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), "e2e-shards-check-"));
+    try {
+        execFileSync("git", ["init", "-q"], { cwd: tmp });
+        mkdirSync(path.join(tmp, "tests", "e2e"), { recursive: true });
+        writeFileSync(path.join(tmp, "tests", "e2e", "a.spec.mjs"), "");
+        writeFileSync(path.join(tmp, "tests", "e2e", "b.spec.mjs"), "");
+        execFileSync("git", ["add", "tests/e2e/a.spec.mjs", "tests/e2e/b.spec.mjs"], { cwd: tmp });
+        rmSync(path.join(tmp, "tests", "e2e", "b.spec.mjs"));
+        let err;
+        try {
+            execFileSync(process.execPath, [path.join(ROOT, "scripts", "e2e-shards.mjs"), "check", tmp], { cwd: ROOT, encoding: "utf8" });
+        } catch (e) {
+            err = e;
+        }
+        assert.ok(err, "check exits non-zero");
+        assert.equal(err.status, 1);
+        assert.match(String(err.stderr), /spec file\(s\) in no shard: tests\/e2e\/b\.spec\.mjs/);
+    } finally {
+        rmSync(tmp, { recursive: true, force: true });
+    }
 });
 
 // --- the weights file and the timing artifacts ---
@@ -136,7 +170,7 @@ test("weights: repo-relative tests/e2e/ spec paths mapping to positive ms, nothi
     const raw = JSON.parse(readFileSync(WEIGHTS_PATH, "utf8"));
     assert.deepEqual(Object.keys(raw).sort(), ["about", "default", "files"]);
     assert.equal(raw.default, DEFAULT_MS);
-    assert.ok(typeof raw.about === "string" && raw.about.includes("e2e-times-"));
+    assert.ok(typeof raw.about === "string" && raw.about.includes("e2e-times-*/*.jsonl"), "the refresh command's glob matches the downloaded folders");
     for (const [f, ms] of Object.entries(raw.files)) {
         assert.match(f, /^tests\/e2e\/(?:.+\/)?[^/]+\.spec\.mjs$/, `weight key ${f} is a repo-relative tests/e2e/ spec path`);
         assert.equal(typeof ms, "number", `weight of ${f} is a number`);
@@ -219,7 +253,8 @@ test("e2e-shard runs SHARD_COUNT shards, each handed its file list from e2e-shar
     assert.match(run, /node scripts\/e2e-shards\.mjs list \$\{\{ matrix\.shard \}\}\/4/, "the list command is the source of the files");
     assert.match(run, /mapfile -t files/, "the files are read into a bash array");
     assert.match(run, /--reporter=list,json/, "the list reporter and the JSON report are both on (the JSON feeds the weights)");
-    assert.match(run, /"\$\{files\[@\]\}"/, "every listed file is passed to Playwright");
+    assert.match(run, /--reporter=list,json "\$\{files\[@\]\}"/, "every listed file is passed to Playwright");
+    assert.match(run, /test -n "\$files"/, "an empty list fails the step before mapfile makes one empty element");
     assert.match(run, /PLAYWRIGHT_JSON_OUTPUT_NAME: e2e-report\.json/, "the JSON report goes to a known file");
     assert.doesNotMatch(job, /--shard=/, "Playwright's test-count sharding is gone");
 });

@@ -11,13 +11,18 @@
 // `test.describe.configure({ mode: "default" })` still runs serially on that shard.
 //
 //   node scripts/e2e-shards.mjs list 1/4                    # the repo-relative spec files in shard 1 of 4
-//   node scripts/e2e-shards.mjs check                       # every spec on disk is in exactly one shard (CI runs it)
+//   node scripts/e2e-shards.mjs check                       # every git-tracked spec is in exactly one shard (CI runs it)
 //   node scripts/e2e-shards.mjs times e2e-report.json       # Playwright's JSON report -> the timing artifact (JSONL)
-//   node scripts/e2e-shards.mjs build e2e-times-*.jsonl     # rewrite tests/e2e-shard-weights.json from artifacts
+//   node scripts/e2e-shards.mjs build e2e-times-*/*.jsonl   # rewrite tests/e2e-shard-weights.json from artifacts
+//
+// Refresh the weights from main's artifacts: `gh run download <run> -p 'e2e-times-*'` pulls the shards into
+// `e2e-times-<shard>/e2e-times-<shard>.jsonl` folders; for several runs give each its own `-D <dir>` and pass
+// `<dir>/e2e-times-*/*.jsonl` to `build`.
 //
 // A timing file is the JSONL `times` writes for one shard job: `{"file","ms"}` per spec, repo-relative, nothing
 // else. `build` sums each spec's ms per timing file and takes the p90 across the timing files of the runs given;
 // only specs at or above `WEIGHT_MIN_MS` are listed.
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,6 +68,18 @@ export function specFiles(dir = E2E_DIR, prefix = "tests/e2e") {
         else if (entry.isFile() && entry.name.endsWith(".spec.mjs")) out.push(`${prefix}/${entry.name}`);
     }
     return out.sort();
+}
+
+/**
+ * The spec files git tracks under tests/e2e — the on-disk side of `check`, independent of `specFiles`' walk, so a
+ * spec the walk misses (a new folder, a filter) is still seen and reported. Git's `*` crosses folders.
+ *
+ * @param {string} [root] repository root
+ * @returns {string[]} repo-relative spec paths, sorted
+ */
+export function gitSpecFiles(root = ROOT) {
+    const out = execFileSync("git", ["ls-files", "-z", "--", "tests/e2e/*.spec.mjs"], { cwd: root, encoding: "utf8" });
+    return [...new Set(out.split("\0").filter(Boolean).map(specKey))].sort();
 }
 
 /**
@@ -118,7 +135,7 @@ export function partition(files, total, weights = loadWeights()) {
  * Check the shard lists against the spec files on disk: a spec file in no shard would never run, one in two
  * shards would run twice, and a list naming a file that is not there would fail Playwright.
  *
- * @param {string[]} onDisk spec files present under tests/e2e
+ * @param {string[]} onDisk spec files on disk under tests/e2e (`gitSpecFiles` for the CLI)
  * @param {string[][]} bins the shard lists (`partition`)
  * @returns {{missing: string[], duplicate: string[], absent: string[]}}
  */
@@ -201,7 +218,7 @@ export function buildWeights(texts, { minMs = WEIGHT_MIN_MS, defaultMs = DEFAULT
         if (ms >= minMs) files[f] = ms;
     }
     return {
-        about: `sum of a spec's test ms per CI run, p90 across the runs given to \`node scripts/e2e-shards.mjs build\`; specs under ${minMs} ms are unlisted and weigh \`default\`. Refresh: gh run download <main run> -p 'e2e-times-*', then node scripts/e2e-shards.mjs build e2e-times-*.jsonl`,
+        about: `sum of a spec's test ms per CI run, p90 across the runs given to \`node scripts/e2e-shards.mjs build\`; specs under ${minMs} ms are unlisted and weigh \`default\`. Refresh from main: gh run download <run> -p 'e2e-times-*' (each shard lands in e2e-times-<shard>/e2e-times-<shard>.jsonl; for several runs give each its own -D <dir>), then node scripts/e2e-shards.mjs build e2e-times-*/*.jsonl`,
         default: defaultMs,
         files,
     };
@@ -214,8 +231,9 @@ if (invokedDirectly) {
         const { index, total } = parseShard(rest[0]);
         for (const f of partition(specFiles(), total, loadWeights())[index - 1]) console.log(f);
     } else if (cmd === "check") {
-        const disk = specFiles();
-        const bins = partition(disk, SHARD_COUNT, loadWeights());
+        const root = rest[0] ? path.resolve(rest[0]) : ROOT;
+        const bins = partition(specFiles(path.join(root, "tests", "e2e"), "tests/e2e"), SHARD_COUNT, loadWeights());
+        const disk = gitSpecFiles(root);
         const bad = coverage(disk, bins);
         if (bad.missing.length || bad.duplicate.length || bad.absent.length) {
             if (bad.missing.length) console.error(`spec file(s) in no shard: ${bad.missing.join(", ")}`);

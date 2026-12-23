@@ -723,25 +723,27 @@ jobs:
         run: npm run fetch-hub
       - name: The specs can see the hub
         run: node --import tsx -e "import('./tests/fixtures/hub-harness.mjs').then((h) => { if (!h.HAVE_HUB) { console.error(h.NO_HUB); process.exit(1); } console.log('hub binary:', h.BIN); })"
+      # A spec that git tracks under tests/e2e and that is in no shard's list would simply never run; `check`
+      # compares the lists with `git ls-files`, so the job fails on that, on a spec in more than one shard, and on
+      # a listed file missing from disk.
+      - name: Every spec file is in exactly one shard
+        run: node scripts/e2e-shards.mjs check
       # `test:e2e` runs `pretest:e2e` (npm run build) first, so it exercises the built dist/. The harness is
       # headless now (full Chromium in --headless=new); xvfb stays as a safety net for anything that asks
       # for a window (the narrated demos, E2E_HEADFUL=1) so such a run fails on its assertion, not on DISPLAY.
-      # A spec file on disk that is in no shard's list would simply never run; `check` fails the job on that, on a
-      # spec in more than one shard, and on a listed file missing from disk.
-      - name: Every spec file is in exactly one shard
-        run: node scripts/e2e-shards.mjs check
       - name: Run E2E
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: e2e-report.json
         run: |
           files=$(node scripts/e2e-shards.mjs list ${{ matrix.shard }}/4)
+          test -n "$files"
           mapfile -t files <<< "$files"
-          test "${#files[@]}" -gt 0
           echo "shard ${{ matrix.shard }}/4: ${#files[@]} spec file(s)"
           printf '%s\n' "${files[@]}"
           xvfb-run -a npm run test:e2e -- --reporter=list,json "${files[@]}"
       # Each shard's spec times, read from the JSON report the run above wrote, are the input to
-      # `node scripts/e2e-shards.mjs build e2e-times-*.jsonl` (rewrites tests/e2e-shard-weights.json). Still
+      # `gh run download <run> -p 'e2e-times-*'` then `node scripts/e2e-shards.mjs build e2e-times-*/*.jsonl`
+      # (rewrites tests/e2e-shard-weights.json). Still
       # written when a test failed: Playwright writes the report at the end of the run either way.
       - name: Extract spec times
         if: always()

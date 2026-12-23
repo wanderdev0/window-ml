@@ -1,5 +1,5 @@
 {
-  "about": "sum of a spec's test ms per CI run, p90 across the runs given to `node scripts/e2e-shards.mjs build`; specs under 5000 ms are unlisted and weigh `default`. Refresh: gh run download <main run> -p 'e2e-times-*', then node scripts/e2e-shards.mjs build e2e-times-*.jsonl",
+  "about": "sum of a spec's test ms per CI run, p90 across the runs given to `node scripts/e2e-shards.mjs build`; specs under 5000 ms are unlisted and weigh `default`. Refresh from main: gh run download <run> -p 'e2e-times-*' (each shard lands in e2e-times-<shard>/e2e-times-<shard>.jsonl; for several runs give each its own -D <dir>), then node scripts/e2e-shards.mjs build e2e-times-*/*.jsonl",
   "default": 5000,
   "files": {
     "tests/e2e/annotate-diff.spec.mjs": 276500,
