@@ -10,17 +10,7 @@ import "./stub-css.mjs";   // export.ts imports a bundled .css (hljs theme)
 const dom = new JSDOM("<body></body>", { pretendToBeVisual: true, url: "https://chat.test/start" });
 const scrolled = [];
 const opened = [];
-const scrollWaiters = new Set();
-/** Resolve when an element matching `pred` is scrolled into view (or already was): the scroll itself is the signal. */
-function scrolledTo(pred) {
-    const hit = scrolled.find(pred);
-    if (hit) return Promise.resolve(hit);
-    return new Promise((resolve) => scrollWaiters.add({ pred, resolve }));
-}
-dom.window.Element.prototype.scrollIntoView = function () {
-    scrolled.push(this);
-    for (const w of [...scrollWaiters]) if (w.pred(this)) { scrollWaiters.delete(w); w.resolve(this); }
-};
+dom.window.Element.prototype.scrollIntoView = function () { scrolled.push(this); };
 dom.window.open = (...a) => { opened.push(a); return null; };
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element,
     CustomEvent: dom.window.CustomEvent, MouseEvent: dom.window.MouseEvent,
@@ -42,6 +32,19 @@ const { ReplyBubble } = await import("../src/sidebar/transcript/reply.tsx");
 const BASE = services();
 /** Poll until `cond` holds (the panel's effects run on a timer in jsdom, so nothing here counts ticks). */
 async function until(cond, cap = 3000) { for (const end = Date.now() + cap; !cond();) { if (Date.now() > end) return false; await new Promise((r) => setTimeout(r, 5)); } return true; }
+/** Wait for `cond` (expected value or counted signal), yielding timer turns; throws with `what()` after `max` turns. */
+async function waitFor(cond, what, max = 4000) {
+    for (let i = 0; i < max; i++) {
+        if (cond()) return true;
+        await new Promise((r) => setTimeout(r, 0));
+    }
+    if (cond()) return true;
+    throw new Error(typeof what === "function" ? what() : what);
+}
+/** Wait for a scroll to a drawn element matching `pred`; throws with the drawn finals after the counted bound. */
+async function scrolledTo(pred, what) {
+    await waitFor(() => scrolled.some(pred), () => `scrolledTo timed out: wanted ${what}, got [${scrolled.map((el) => el.getAttribute("data-final")).join(", ")}]`);
+}
 const yes = () => true;
 
 // --- the form, drawn by markdown() ---
@@ -212,15 +215,13 @@ document.addEventListener(STEP_GONE_EVENT, () => gone.push(1));
 /** A services seam whose older pages are chat turns `from-1 … 1`, `per` at a time, replayed the way the store does. */
 function pagedHost(hash, firstLoaded, per, reply) {
     let from = firstLoaded;
-    const waiters = [];
     const state = { more: from > 1, pages: 0 };
-    /** Resolve once `n` pages have been loaded: the paging itself is the signal. */
-    state.waitPages = (n) => (state.pages >= n ? Promise.resolve() : new Promise((res) => waiters.push({ n, res })));
+    /** Resolve once `n` pages have been loaded; throws after the counted bound naming what was wanted and drawn. */
+    state.waitPages = (n) => waitFor(() => state.pages >= n, () => `waitPages timed out: wanted ${n}, got ${state.pages}`);
     installServices({
         ...BASE, earlierMore: () => state.more,
         loadEarlier: async () => {
             state.pages++;
-            for (const w of [...waiters]) if (state.pages >= w.n) { waiters.splice(waiters.indexOf(w), 1); w.res(); }
             const lo = Math.max(1, from - per);
             const older = []; for (let i = lo; i < from; i++) older.push(...chatTurn(hash, i, reply(i)));
             const held = [...sessionMap.get(hash).turns];
@@ -264,7 +265,7 @@ test("click: a target older than what is loaded is found after paging, through t
         assert.ok(await until(() => m.root.querySelector("button.md-msg")), "drawn: older history can still be paged");
         m.root.querySelector("button.md-msg").click();
         await host.waitPages(2);
-        await scrolledTo((el) => el.getAttribute("data-final") === "cp/tcp-15");
+        await scrolledTo((el) => el.getAttribute("data-final") === "cp/tcp-15", "cp/tcp-15");
         assert.ok(pulsed().includes("cp/tcp-15"), "turn 15 is the 45th final message back");
         assert.equal(host.pages, 2, "two pages, no more than the paging needed");
     } finally { m.stop(); }
