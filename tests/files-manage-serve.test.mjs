@@ -5,9 +5,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { JSDOM } from "jsdom";
+import "./stub-css.mjs";
 import { RangedReader } from "../src/session/ranged-reader.ts";
 import { AgentFiles } from "../src/session/agent-files.ts";
 import { filesManageServer } from "../src/session/files-manage-serve.ts";
+import { filesListServer } from "../src/session/files-list-serve.ts";
 import { MANAGE_SENTENCE as S } from "../src/session/files-manage.ts";
 import { resolveHidden } from "../src/files-hide.ts";
 import { snapshotOf } from "./hide-snapshot.mjs";
@@ -135,6 +138,23 @@ test("a rename onto a file holding a value the source shows as a fake is refused
     assert.deepEqual(await tree(w.agent), ["copy.txt", "real.txt"]);
 });
 
+test("the panel's move of a file and a folder whose shown names are masked keeps their stored names", T, async () => {
+    const dom = new JSDOM("<body></body>");
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node });
+    const { moveRows } = await import("../src/chat/files-actions.tsx");
+    const forms = [{ find: "hunter2hunter2", put: "[REDACTED:K]" }];
+    const w = await setup({ "hunter2hunter2.txt": "A", "dir hunter2hunter2/x.txt": "X", "d/hunter2hunter2.md": "M", "to/": "" }, { forms });
+    const lister = filesListServer({ open: () => w.reader.openPersonChannel(), attachedCount: async () => 0 });
+    const rowsOf = async (dir) => (await lister.list("s1", dir, { detail: true })).ok.entries.filter((e) => e.realName).map((entry) => ({ path: `${dir}/${entry.name}`, entry, detail: true }));
+    const rows = [...await rowsOf("agent"), ...await rowsOf("agent/d")];
+    assert.deepEqual(rows.map((r) => r.path).sort(), ["agent/[REDACTED:K].txt", "agent/d/[REDACTED:K].md", "agent/dir [REDACTED:K]"]);
+    const send = async (from, to) => { const r = await w.server.rename("s1", from, to); return "ok" in r ? { ok: true } : { ok: false, message: r.message }; };
+    assert.deepEqual(await moveRows(rows, "agent/to", "agent/to", send), []);
+    assert.deepEqual(await tree(w.agent), ["d/", "to/", "to/dir hunter2hunter2/", "to/dir hunter2hunter2/x.txt", "to/hunter2hunter2.md", "to/hunter2hunter2.txt"]);
+    // The masked name is no target: the runtime keeps it for itself.
+    refused(await w.server.rename("s1", "agent/to/[REDACTED:K].txt", "agent/[REDACTED:K].txt"), "invalid", S.reserved);
+});
+
 // --- refusals, by their sentence ---
 
 test("each refusal is its fixed sentence, and changes nothing", T, async () => {
@@ -163,7 +183,77 @@ test("each refusal is its fixed sentence, and changes nothing", T, async () => {
     assert.deepEqual(w.commits, []);
 });
 
+test("a shown name two stored files share is refused by its own sentence, and neither file changes", T, async () => {
+    const forms = ["hunter2hunter2", "swordfish123456"].map((find, i) => ({ find, put: "[secret:K]", fake: `fakevalue0000${i}` }));
+    const w = await setup({ "k-hunter2hunter2.txt": "1", "k-swordfish123456.txt": "2" }, { forms });
+    refused(await w.server.remove("s1", "agent/k-[secret:K].txt"), "conflict", S.shared);
+    refused(await w.server.rename("s1", "agent/k-[secret:K].txt", "agent/c.txt"), "conflict", S.shared);
+    assert.deepEqual(await tree(w.agent), ["k-hunter2hunter2.txt", "k-swordfish123456.txt"]);
+    assert.deepEqual(w.commits, []);
+});
+
+// --- the channel a change runs on ---
+
+for (const [how, fails] of [["lands", false], ["is refused", true]]) {
+    test(`a delete and a rename each dispose their channel once when the change ${how}`, T, async () => {
+        let disposed = 0;
+        const answer = async (v) => { if (fails) throw Object.assign(new Error("no"), { code: "ENOENT" }); return v; };
+        const open = () => ({
+            setSession() {}, dispose() { disposed++; },
+            removeTree: () => answer({ files: 1, folders: 0, hidden: 0, kind: "file" }),
+            stat: () => answer({}), begin: async () => 1, rename: async () => {}, commitTx: async () => {},
+        });
+        const server = filesManageServer({ open, shown: async (_s, p) => p });
+        assert.equal("ok" in await server.remove("s1", "agent/a.txt"), !fails);
+        assert.equal(disposed, 1, "after the delete");
+        assert.equal("ok" in await server.rename("s1", "agent/a.txt", "agent/b.txt"), !fails);
+        assert.equal(disposed, 2, "after the rename");
+    });
+}
+
+// --- what is gone by the time a rename lands ---
+
+/** Make the store run `ops` once, between the rename's check of its source and its commit. */
+function meanwhile(agent, ops) {
+    const commit = agent.commit.bind(agent);
+    let done = false;
+    agent.commit = async (s, mine, o) => {
+        if (!done) { done = true; await commit(s, ops, { hidden: () => false }); }
+        return commit(s, mine, o);
+    };
+}
+
+for (const [what, from, to, ops] of [
+    ["a file", "agent/a.txt", "agent/c.txt", [{ op: "unlink", path: "a.txt" }]],
+    ["a folder", "agent/empty", "agent/c", [{ op: "rmdir", path: "empty" }]],
+]) {
+    test(`${what} gone between the check and the commit of its rename is a missing file, not a missing folder`, T, async () => {
+        const w = await setup(FILES);
+        meanwhile(w.agent, ops);
+        refused(await w.server.rename("s1", from, to), "not-found", S.missing);
+        assert.deepEqual(w.commits, []);
+    });
+}
+
+test("a destination folder gone between the check and the commit is a missing folder, and the source stays", T, async () => {
+    const w = await setup(FILES);
+    meanwhile(w.agent, [{ op: "rmdir", path: "empty" }]);
+    refused(await w.server.rename("s1", "agent/a.txt", "agent/empty/a.txt"), "not-found", S.noFolder);
+    assert.equal(await text(w.agent, "a.txt"), "A");
+    assert.deepEqual(w.commits, []);
+});
+
 // --- what every other caller keeps ---
+
+test("the person's channel deletes only under agent/: any other path is EROFS, and nothing changes", T, async () => {
+    const w = await setup(FILES);
+    const ch = w.reader.openPersonChannel();
+    ch.setSession("s1");
+    // "attach/a.txt" is as long before its name as "agent/a.txt": cut as an agent path, it would name a file of the store.
+    for (const p of ["attached/h/a.txt", "attached", "agent", "a.txt", "attach/a.txt", ""]) await assert.rejects(ch.removeTree(p), { code: "EROFS" }, p);
+    ch.dispose();
+    assert.deepEqual(await tree(w.agent), ["a.txt", "b.txt", "d/", "d/e/", "d/e/y.txt", "d/x.txt", "empty/"]);
+});
 
 test("a rename through an ordinary channel still replaces a file and an empty folder", T, async () => {
     const w = await setup(FILES);

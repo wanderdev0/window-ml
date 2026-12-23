@@ -41,6 +41,14 @@ before(async () => {
 after(() => services.installServices(ext));
 
 const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
+/** Wait for `cond` (the expected value, or a counted read attempt), yielding timer turns; throws after `max` turns. */
+async function waitFor(cond, what, max = 4000) {
+    for (let i = 0; i < max; i++) {
+        if (cond()) { await new Promise((r) => setTimeout(r, 0)); if (cond()) return; }
+        await new Promise((r) => setTimeout(r, 0));
+    }
+    throw new Error(`waitFor timed out: ${what}`);
+}
 const root = () => doc.getElementById("root");
 const box = () => root().querySelector("textarea");
 const K = "a".repeat(64), K2 = "b".repeat(64);
@@ -94,12 +102,17 @@ afterEach(afterEachClean);
 test("covered after typing saves nothing: no new draft value and no ml-drafts record", async () => {
     await open();
     await type("before the cover");
+    await waitFor(() => draftOf(NEW(K)) != null, "positive control: saved while uncovered");
     assert.equal(draftOf(NEW(K)), "before the cover", "positive control: saved while uncovered");
     assert.deepEqual([...store.keys()], [`wml-draft:${NEW(K)}`], "typing wrote a key beside the draft's (the fixture starts with an empty store)");
     const keys = hudKeys(), raw = store.get(`wml-draft:${NEW(K)}`);
     answer = null;
+    let before = asked;
     await type("typed while covered");
+    await waitFor(() => asked >= before + 1, "the first covered save attempted and refused");
+    before = asked;
     await type("and more, after the cover");
+    await waitFor(() => asked >= before + 1, "the second covered save attempted and refused");
     assert.deepEqual(hudKeys(), keys, "a key was added");
     assert.equal(store.get(`wml-draft:${NEW(K)}`), raw, "the draft was overwritten while covered");
     assert.ok(![...store.values()].some((v) => v.includes("covered")), "the covered text reached the store");
@@ -112,6 +125,7 @@ test("a draft saved while uncovered is not loaded once covered, and the store is
     const before = [...store.entries()];
     answer = null;
     await open();
+    await waitFor(() => asked >= 1, "the covered read attempted and refused");
     assert.equal(box().value, "", "a covered box showed the stored draft");
     await type("typed while covered");
     assert.deepEqual([...store.entries()], before, "the store changed under a covered box");
@@ -119,15 +133,19 @@ test("a draft saved while uncovered is not loaded once covered, and the store is
     await close();
     answer = K;
     await open();
+    await waitFor(() => box().value !== "", "positive control: the uncovered box stayed empty");
     assert.equal(box().value, "the private text", "positive control: uncovered again, it is read");
 });
 
 test("a navigation between typing and saving: the later typing is written under neither the old key nor the new one", async () => {
     await open();
     await type("on page one");
+    await waitFor(() => draftOf(NEW(K)) != null, "positive control: saved on page one");
     assert.equal(draftOf(NEW(K)), "on page one");
     answer = K2;
+    const before = asked;
     await type("typed after the page changed");
+    await waitFor(() => asked >= before + 1, "the save under the new page's key attempted and refused");
     assert.equal(draftOf(NEW(K)), "on page one", "the old key's draft took text typed on another page");
     assert.equal(draftOf(NEW(K2)), null, "the new key took text from a box that was loaded under the old one");
     assert.deepEqual(hudKeys(), [`wml-draft:${NEW(K)}`]);
@@ -139,7 +157,9 @@ test("a box opened with no key, or a key that rejects, keeps and loads nothing, 
         store.set(`wml-draft:${NEW(K)}`, JSON.stringify("kept elsewhere"));
         const before = [...store.entries()];
         answer = a;
+        const beforeOpen = asked;
         await open();
+        await waitFor(() => asked >= beforeOpen + 1, "the keyless read attempted and refused");
         assert.equal(box().value, "", "loaded a draft with no key");
         await type("send me");
         assert.deepEqual([...store.entries()], before, `the store changed (answer ${a})`);
@@ -147,6 +167,7 @@ test("a box opened with no key, or a key that rejects, keeps and loads nothing, 
         await type("send me, still");
         assert.deepEqual([...store.entries()], before, "a box that opened with no key wrote once a key came");
         await send();
+        await waitFor(() => posts.some((p) => p.__mlSidebarApp === "startRun"), `the run did not go (answer ${a})`);
         const run = posts.find((p) => p.__mlSidebarApp === "startRun");
         assert.equal(run?.task, "send me, still", `the run did not go (answer ${a})`);
         assert.deepEqual([...store.entries()], before, "a send with no key held something in the store");
@@ -164,9 +185,11 @@ test("a new task sent after the tab was covered, or navigated, empties what the 
         store.clear(); posts.length = 0;
         await open();
         await type("sent once");
+        await waitFor(() => draftOf(NEW(K)) != null, "positive control: saved while the key held");
         assert.equal(draftOf(NEW(K)), "sent once", "positive control: saved while the key held");
         answer = later;
         await send();
+        await waitFor(() => posts.some((p) => p.__mlSidebarApp === "startRun"), `the run did not go (answer ${later})`);
         assert.equal(posts.find((p) => p.__mlSidebarApp === "startRun")?.task, "sent once", `the run did not go (answer ${later})`);
         assert.equal(store.has(`wml-draft:${NEW(K)}`), false, `the old key's draft is still in the store, emptied or not (answer ${later})`);
         assert.ok(![...store.keys()].some((k) => k.startsWith("wml-sending:")), "a send was held under a key that no longer holds");
@@ -174,7 +197,9 @@ test("a new task sent after the tab was covered, or navigated, empties what the 
         S.startSurfaced(Date.now() + 1000);
         await close();
         answer = K;
+        const beforeOpen = asked;
         await open();
+        await waitFor(() => asked >= beforeOpen + 1, "the reopen read attempted and refused");
         assert.equal(box().value, "", `the sent text came back on reopen (answer ${later})`);
         await close();
         render(null, root()); render(h(Host, {}), root());
@@ -185,9 +210,11 @@ test("a follow-up sent after the tab was covered empties the run's kept draft", 
     const RUN = "hud:run:h1";
     S.composerTarget.value = { mode: "append", hash: "h1" }; S.composerOpen.value = true; await tick();
     await type("follow up");
+    await waitFor(() => draftOf(RUN) != null, "positive control: a follow-up is kept by the run's hash");
     assert.equal(draftOf(RUN), "follow up", "positive control: a follow-up is kept by the run's hash");
     answer = null;
     await send();
+    await waitFor(() => posts.some((p) => p.__mlSidebarApp === "sessionSend"), "the follow-up did not go");
     assert.equal(posts.find((p) => p.__mlSidebarApp === "sessionSend")?.text, "follow up", "the follow-up did not go");
     assert.equal(store.has(`wml-draft:${RUN}`), false, "the run's draft is still in the store, emptied or not");
     assert.ok(![...store.values()].some((v) => v.includes("follow up")), "the sent text is still in the store");
@@ -198,19 +225,24 @@ test("a follow-up sent after the tab was covered empties the run's kept draft", 
 test("close and reopen keeps the text under the same key", async () => {
     await open();
     await type("half a thought");
+    await waitFor(() => draftOf(NEW(K)) != null, "positive control: the draft saved");
     await close();
     assert.equal(draftOf(NEW(K)), "half a thought");
     await open();
+    await waitFor(() => box().value !== "", "the restored draft never appeared");
     assert.equal(box().value, "half a thought");
     answer = K2;
     await close();
+    const beforeOpen = asked;
     await open();
+    await waitFor(() => asked >= beforeOpen + 1, "the other page's read attempted and refused");
     assert.equal(box().value, "", "another page's box showed this page's draft");
 });
 
 test("an accepted start drops the held draft; the 10 s Starting bridge running out alone is not a failure", async () => {
     await open();
     await type("task accepted");
+    await waitFor(() => draftOf(NEW(K)) != null, "positive control: the accepted task saved");
     const realSetTimeout = globalThis.setTimeout, held = [];
     globalThis.setTimeout = (fn, ms, ...rest) => (ms === 10000 ? (held.push(fn), 0) : realSetTimeout(fn, ms, ...rest));
     try { await send(); } finally { globalThis.setTimeout = realSetTimeout; }
@@ -225,7 +257,9 @@ test("an accepted start drops the held draft; the 10 s Starting bridge running o
     S.startSurfaced(Date.now() + 1000);
     await tick();
     assert.ok(![...store.keys()].some((k) => k.includes("hud:")), `the held draft is still there: ${[...store.keys()]}`);
+    const beforeOpen = asked;
     await open();
+    await waitFor(() => asked >= beforeOpen + 1, "the reopen read attempted and refused");
     assert.equal(box().value, "", "an accepted send came back");
 });
 
@@ -235,15 +269,19 @@ test("a refused start puts the text back once, in the box and in the store, with
     await send();
     assert.ok(store.has(`wml-sending:${NEW(K)}`), "positive control: held while in flight");
     assert.equal(S.composerOpen.value, false);
+    const before = asked;
     S.startRefused("the page cannot host a run");
-    await tick(60);
+    await waitFor(() => box() && box().value !== "", "a refusal did not reopen the composer with the text");
+    await waitFor(() => asked >= before + 2, "the reopened box asked for its key and saved the restored text");
     assert.equal(S.composerOpen.value, true, "a refusal did not reopen the composer");
     assert.equal(box().value, "task refused", "the text did not come back exactly once");
     assert.ok(root().textContent.includes("the page cannot host a run"), "the reason is not shown");
+    await waitFor(() => draftOf(NEW(K)) === "task refused", "the store holds a duplicate or nothing");
     assert.equal(draftOf(NEW(K)), "task refused", "the store holds a duplicate or nothing");
     assert.equal(store.get(`wml-sending:${NEW(K)}`) ?? "[]", "[]", "the held record is still there after the refusal");
     await close();
     await open();
+    await waitFor(() => box().value !== "", "the restored refusal text never appeared");
     assert.equal(box().value, "task refused", "after close and reopen the text doubled or was lost");
     // The same refusal again, with nothing in flight: nothing more comes back.
     S.startRefused("again");
@@ -262,10 +300,12 @@ test("UPGRADE: the transcript composer's drafts and a held send are left byte-id
     };
     for (const [k, v] of Object.entries(fixture)) store.set(k, v);
     await open();
+    await waitFor(() => asked >= 1, "the HUD read attempted");
     assert.equal(box().value, "", "the HUD composer opened with a session box's text");
     await type("hud text");
     await close();
     await open();
+    await waitFor(() => box().value !== "", "the restored HUD text never appeared");
     assert.equal(box().value, "hud text");
     for (const [k, v] of Object.entries(fixture)) assert.equal(store.get(k), v, `${k} changed`);
     assert.deepEqual([...store.keys()].filter((k) => !(k in fixture)), [`wml-draft:${NEW(K)}`], "the HUD wrote more than its own draft");
