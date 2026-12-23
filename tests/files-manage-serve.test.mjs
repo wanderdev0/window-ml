@@ -163,6 +163,38 @@ test("each refusal is its fixed sentence, and changes nothing", T, async () => {
     assert.deepEqual(w.commits, []);
 });
 
+// --- what is gone by the time a rename lands ---
+
+/** Make the store run `ops` once, between the rename's check of its source and its commit. */
+function meanwhile(agent, ops) {
+    const commit = agent.commit.bind(agent);
+    let done = false;
+    agent.commit = async (s, mine, o) => {
+        if (!done) { done = true; await commit(s, ops, { hidden: () => false }); }
+        return commit(s, mine, o);
+    };
+}
+
+for (const [what, from, to, ops] of [
+    ["a file", "agent/a.txt", "agent/c.txt", [{ op: "unlink", path: "a.txt" }]],
+    ["a folder", "agent/empty", "agent/c", [{ op: "rmdir", path: "empty" }]],
+]) {
+    test(`${what} gone between the check and the commit of its rename is a missing file, not a missing folder`, T, async () => {
+        const w = await setup(FILES);
+        meanwhile(w.agent, ops);
+        refused(await w.server.rename("s1", from, to), "not-found", S.missing);
+        assert.deepEqual(w.commits, []);
+    });
+}
+
+test("a destination folder gone between the check and the commit is a missing folder, and the source stays", T, async () => {
+    const w = await setup(FILES);
+    meanwhile(w.agent, [{ op: "rmdir", path: "empty" }]);
+    refused(await w.server.rename("s1", "agent/a.txt", "agent/empty/a.txt"), "not-found", S.noFolder);
+    assert.equal(await text(w.agent, "a.txt"), "A");
+    assert.deepEqual(w.commits, []);
+});
+
 // --- what every other caller keeps ---
 
 test("a rename through an ordinary channel still replaces a file and an empty folder", T, async () => {
