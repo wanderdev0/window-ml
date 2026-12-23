@@ -83,6 +83,18 @@ test("a dot segment or an escape after the name in an operand leaves no target",
     for (const a of ["repos/o/r/../../c/d/pulls", "repos/o/r/./x", "repos/o/r/%2e%2e/x", "repos/o/r/..\\x", "repos/o/r/..?x", "repos/{owner}/{repo}/pulls"]) assert.equal(t(a), null, a);
 });
 
+test("a resource with no cwd source takes nothing from the repository the call runs in", () => {
+    const api = structuredClone(M);
+    api.resources.apiRepo = { pattern: PATTERN, from: [{ operand: { pattern: "^repos/([^/]+/[^/]+)/" } }] };
+    api.command.subcommands.api = { effects: [{ resource: "apiRepo", family: "api", op: "read" }], paths: "none", flags: { "-f": { value: true, effects: [{ resource: "apiRepo", family: "api", op: "write" }] } } };
+    assert.deepEqual(validateManifest(api), []);
+    const t = (...args) => describeCall(["tool", "api", ...args], api, { remotes: [remote("o/r")] }).effects.map((e) => e.res.target);
+    for (const a of [["graphql"], ["user/repos"], ["x/repos/o/r/pulls"], ["search?q=repos/o/r/pulls"], ["user?next=/repos/o/r/"], [" repos/o/r/pulls"]]) assert.deepEqual(t(...a), [null], a.join(" "));
+    assert.deepEqual(t("graphql", "-f", "q=repos/o/r/pulls"), [null, null], "a flag's value names nothing");
+    assert.deepEqual(t("graphql", "-f", "repos/o/r/pulls"), [null, null]);
+    assert.deepEqual(t("repos/o/r/pulls"), ["o/r"], "control: the same route resolves an endpoint that starts with it");
+});
+
 // --- the repository the call runs in ---
 
 test("the cwd's remotes name the target only when the arguments name none and every listed host's remote agrees", () => {

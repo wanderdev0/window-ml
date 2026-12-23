@@ -65,7 +65,8 @@ A program that wraps an API acts on things the filesystem does not name, such as
 manifest can now name such a THING, and where a call's argv, environment and cwd say which one it is. The rule that
 uses it is in [`POLICIES.md`](POLICIES.md), "A call that sends the person's credential". The case is Shane's: the
 person allows every read the manifest describes, plus one write family only on a matching target, for example a repo
-prefix and a PR merge. Nothing here is specific to gh. Nothing is built yet.
+prefix and a PR merge. Nothing here is specific to gh. Only a shipped manifest may declare `resources`; a stored or
+proposed one may not yet.
 
 **What the manifest says.** A manifest declares its resource kinds once, at the top, under `resources`. Each command
 or flag names, in its `effects`, the family it reads or writes on one of them:
@@ -96,7 +97,9 @@ fact, `facts.repo.remotes`.
 **The rules.** They are evaluated over the whole argv together, never first-match:
 
 - Every source that yields a value is collected: each occurrence of a flag, each matching operand, and the cwd.
-- The cwd is used only when argv gives none. That is gh's own precedence.
+- The cwd is used only when argv gives none. That is gh's own precedence. So a resource with a cwd source takes the cwd
+  whenever argv names nothing, whatever the command does. A command whose target must come from its arguments names a
+  resource of its own, with no cwd source.
 - Two argv values that differ, after canonicalizing, give `null`. A repeated `-R a/b -R c/d` is `null`, although gh
   takes the last. So is `-R a/b` beside a URL operand naming `c/d`.
 - A value with a host part other than the listed ones gives `null` (`-R ghe.example.com/o/r`). So does one that fails
@@ -138,9 +141,10 @@ The rule is written once here, and both sides run one shared vector file. A poli
 **The shapes a wrapper manifest must close.** Each closure is a manifest fact or a describer rule, never a policy's
 job. Each is a committed red-team row.
 
-1. **A raw API subcommand with a write method.** `api` carries `{ resource: "repo", family: "api", op: "read" }`,
-   with a non-null target only when its endpoint operand matches `^repos/([^/]+/[^/]+)/` literally, with no `{owner}`
-   placeholder. Every flag that adds a write (`-X`, `--method`, `-f`, `-F`, `--field`, `--raw-field`, `--input`,
+1. **A raw API subcommand with a write method.** `api` carries `{ resource: "apiRepo", family: "api", op: "read" }`.
+   `apiRepo` is a second resource, with the operand source alone: `gh api user/repos` acts on no repository, whatever
+   the cwd is. Its target is non-null only when the endpoint operand matches `^repos/([^/]+/[^/]+)/` literally, with no
+   `{owner}` placeholder. Every flag that adds a write (`-X`, `--method`, `-f`, `-F`, `--field`, `--raw-field`, `--input`,
    `-H`) also adds `{ …, family: "api", op: "write" }`. So `gh api -X PUT repos/o/r/pulls/1/merge` is an `api` write,
    never a `pr.merge`, and `gh api graphql` has a `null` target.
 2. **Aliases.** `alias set` is `unknown`. Calling an alias is a subcommand not in the manifest, so it is unknown. The

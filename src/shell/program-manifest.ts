@@ -196,10 +196,11 @@ export type ManifestNetwork = {
 };
 
 /** A credential provider the process host knows (window-ml-host `src/credential.rs` holds the same table): the one
- *  program that may name it, the ports and host names its call may reach, and what the card says the call sends. */
-export const CREDENTIAL_PROVIDERS: Readonly<Record<string, { program: string; ports: readonly number[]; hosts: readonly string[]; sends: string }>> = {
+ *  program that may name it, the ports and host names its call may reach, what the card says the call sends, and whether
+ *  anything holds the credential to the resource a call names (`scopeEnforced`: github's token reaches every repository it can). */
+export const CREDENTIAL_PROVIDERS: Readonly<Record<string, { program: string; ports: readonly number[]; hosts: readonly string[]; sends: string; scopeEnforced: boolean }>> = {
     github: {
-        program: "gh", ports: [443], sends: "your GitHub token",
+        program: "gh", ports: [443], sends: "your GitHub token", scopeEnforced: false,
         hosts: ["api.github.com", "github.com", "uploads.github.com", "codeload.github.com", "raw.githubusercontent.com", "release-assets.githubusercontent.com"],
     },
 };
@@ -752,7 +753,8 @@ const FLAG_NAME = /^-{1,2}[A-Za-z0-9][A-Za-z0-9-]*$/;
 /** How many groups a regex captures, or null when it is not one. */
 function groupsOf(p: unknown): number | null {
     if (typeof p !== "string" || !p) return null;
-    try { return new RegExp(`${p}|`).exec("")!.length - 1; } catch { return null; }
+    // The empty alternative comes first, so the pattern itself is compiled and never run.
+    try { new RegExp(p); return new RegExp(`|${p}`).exec("")!.length - 1; } catch { return null; }
 }
 const OVERLAY_KEYS = new Set(["flags", "argOrder", "harden"]);
 const FLAVOUR_NAMES: ReadonlySet<string> = new Set<FlavourName>(["gnu", "bsd"]);
@@ -775,10 +777,12 @@ export function revealsRefusal(m: { program?: unknown; reveals?: unknown }, reso
     return name && m.reveals !== "processes" ? `${name} shows other processes, so its manifest carries reveals: "processes"` : undefined;
 }
 
-/** Why a manifest that is not shipped may not carry `m`'s credential fields, or undefined: the host honours a
- *  credential only for manifest bytes it pinned, which are the shipped ones, so a stored `credential` or `network`
- *  could only end in `CredentialRefused` after the person was asked. */
-export function shippedOnlyRefusal(m: { credential?: unknown; network?: unknown }): string | undefined {
+/** Why a manifest that is not shipped may not carry one of `m`'s fields, or undefined. `credential` and `network`: the
+ *  host honours a credential only for manifest bytes it pinned, which are the shipped ones, so a stored one could only
+ *  end in `CredentialRefused` after the person was asked. `resources`: its regexes would run here over an argv the same
+ *  author chose, with nothing bounding the matching yet, so callers ask this BEFORE `validateManifest` compiles them. */
+export function shippedOnlyRefusal(m: { credential?: unknown; network?: unknown; resources?: unknown }): string | undefined {
+    if (m.resources !== undefined) return "resources belong to a shipped manifest only, for now";
     return m.credential !== undefined || m.network !== undefined
         ? "credential and network belong to a shipped manifest only: the process host honours a credential only for the manifest bytes it pinned"
         : undefined;
