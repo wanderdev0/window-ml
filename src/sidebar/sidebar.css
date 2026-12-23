@@ -1773,6 +1773,13 @@ details.io[open] > summary .io-preview { display: none; }
   padding: 1px 8px; font-size: 0.78em; cursor: pointer; }
 .r-df-btn:hover { background: var(--panel-2-hover); color: var(--fg); }
 .r-df-scroll { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+/* The page control under a grid longer than one page (PageControl): previous, next, and which rows are on screen. */
+.r-df-pages { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
+.r-df-pages .r-df-btn { display: inline-flex; padding: 1px 5px; }
+.r-df-pages .r-df-btn svg { width: 12px; height: 12px; }
+.r-df-pages .r-df-btn:disabled { opacity: 0.4; cursor: default; background: var(--panel-2); color: var(--fg-dim); }
+/* Which rows of a long table are on screen, "201-400 of 50,000", or what a sort covered. */
+.r-df-range { font-size: 0.8em; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 /* The table view's SUMMARY mode (TableSummary): one row per column. `.r-df-basis` says what it was computed over (all
    rows, or only the preview), because a prefix summary must never pass for the table's. */
 .r-df-basis { padding: 4px 8px; font-size: 0.8em; border-bottom: 1px solid var(--border); position: sticky; left: 0; }
