@@ -1829,6 +1829,8 @@ details.io[open] > summary .io-preview { display: none; }
 .r-el-text { color: var(--fg); }
 .r-el-path { color: var(--fg-dim); font: 0.82em ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
 .r-keyval { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; font-size: 0.92em; }
+/* One key and value pair of a keyval render: no box of its own, so both are cells of the `.r-keyval` grid. */
+.r-kv { display: contents; }
 .r-k { color: var(--fg-dim); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .r-v { color: var(--fg); word-break: break-word; }
 /* A navigate/fetch action in the debug In view: verb + its URL, rendered as a readable line (not raw JSON). */

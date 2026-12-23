@@ -69,7 +69,7 @@ const { onMlCall } = await import("../src/sw/sw-ml-wire.ts");
 const { openWireClient, markWireTask, wireClient } = await import("../src/sw/ml-wire-serve.ts");
 const { sheetAsk } = await import("../src/sw/sw-ml-table.ts");
 const { DYNAMIC_MEMBER } = await import("../src/sw/sw-ml-dynamic.ts");
-const { hostAsks, hostTaskAsks, stepAsks, raiseAsk, WAITING_REFUSED, MAX_WAITING_TASK_ASKS } = await import("../src/sw/sw-asks.ts");
+const { hostAsks, hostTaskAsks, stepAsks, raiseAsk, WAITING_REFUSED, MAX_WAITING_TASK_ASKS, TASK_LIMIT_REFUSED, MAX_ASKS_PER_STEP } = await import("../src/sw/sw-asks.ts");
 const { detachTask } = await import("../src/sw/sw-tasks.ts");
 const { pendingApprovals, resolveApproval, externalApprovals } = await import("../src/sw/sw-consent.ts");
 const { runControllers, sessionTokens, turnByRun, stepsByRun, workerRunsStarting, bgRuns } = await import("../src/sw/sw-runs.ts");
@@ -253,6 +253,10 @@ const REFUSALS = [
             void raiseAsk(c.runId, SEQ, { kind: "fetch", consumer: "fetch", facts: { url: URL_ }, task: { id, arrivedAt: Date.now() } });
         }
     }],
+    ["the task's own limit of asks", {}, (c, p) => p(), TASK_LIMIT_REFUSED, async (c, call) => {
+        for (let i = 0; i < MAX_ASKS_PER_STEP; i++) { const p = call(); await denyCard(c); await p; }
+        assert.equal(c.taskAsks().filter((a) => a.state === "denied").length, MAX_ASKS_PER_STEP, "control: each of them had a card");
+    }],
     ["nobody in time", { waitMs: 60 }, (c, p) => p(), "nobody answered in time"],
 ];
 for (const [i, [member, argsOf]] of MEMBERS.slice(0, 2).entries()) for (const [who, opts, answer, says, before] of REFUSALS) {
@@ -277,6 +281,21 @@ for (const [i, [member, argsOf]] of MEMBERS.slice(0, 2).entries()) test(`${["ml.
         const r = await withPolicy({ consumer: "sh", effect: "deny", source: "() => true", label: 'no "x"\nof it' }, () => c.call(member, argsOf(c)));
         assert.equal(r.error?.message, ["ml.sh: the policy \"no 'x'of it\" refuses it; the program did not run", "ml.sh.put: the policy \"no 'x'of it\" refuses it; nothing was written"][i]);
         assert.deepEqual([c.taskAsks(), effects()], [[], []]);
+    } finally { c.close(); }
+});
+for (const [i, [member, argsOf]] of MEMBERS.slice(0, 2).entries()) test(`${["ml.sh.run", "ml.sh.put"][i]} allowed by the person, and a policy that refuses it saved before it starts: the policy is named, and that nothing was done`, async () => {
+    native = host().onNative;
+    asked.length = 0;
+    const c = await cell();
+    try {
+        const p = c.call(member, argsOf(c));
+        const key = await gateOf(c);
+        // Same turn: the card is answered already, so the policy cannot settle it, and the call has not gone on yet.
+        resolveApproval(key, { approved: true, source: "user" });
+        const r = await withPolicy({ consumer: "sh", effect: "deny", source: "() => true", label: "too late" }, () => p);
+        assert.deepEqual(c.taskAsks().at(-1).state, "allowed", "control: the person's yes stands on the card");
+        assert.equal(r.error?.message, ['ml.sh: the policy "too late" refuses it; the program did not run', 'ml.sh.put: the policy "too late" refuses it; nothing was written'][i]);
+        assert.deepEqual(effects(), []);
     } finally { c.close(); }
 });
 test("control: the same two calls, allowed by the person, reach the host", async () => {

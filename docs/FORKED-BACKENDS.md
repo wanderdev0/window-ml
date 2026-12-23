@@ -208,6 +208,22 @@ Where the whole call differs from the fragments, and what the client does about 
 Raw captures from the deployed build, replayed by `tests/background-stream-calls.test.js`:
 `tests/fixtures/tool-call-deltas/`.
 
+### `cache_prompt: false`: evaluate the whole prompt (`30fdd5ca` or newer)
+
+A top-level field, not one of `options`, on the native `/api/chat` and `/api/generate`. The server then ignores its
+prompt cache for that request and reports `prompt_eval_cached_count` 0. It works through OpenWebUI's
+`/ollama/api/chat`; `/ollama/api/generate` there is untested, and `/v1` does not take it. **An older server ignores the
+field silently**, so check `fork_commit` in `/api/version`, or the count on a repeated prompt. The extension never sends
+it.
+
+It is for replaying a seeded call. A seed fixes the sampler's draws, not the probabilities it draws from, and those
+shift slightly with how much of the prompt came from the cache. Measured on gemma4:31b on 2026-12-23 (temperature 1,
+one 39-token prompt, one request at a time): for each of two seeds the cached calls all gave one text and the uncached
+calls another, with every returned logprob equal inside a group, and the two texts parted after 82 and 69 tokens. So
+either send the field on every call, or discard the first call of each new prompt and compare only calls whose
+`prompt_eval_cached_count` matches. A warm-up with a different prompt does not help. This does not make every model
+repeat: qwen4 differed between identical requests too, cause not established.
+
 ## OpenWebUI — `wanderdev0/open-webui`, branch `ml/tool-execute-api`
 
 Two commits ahead of upstream: `POST /api/v1/tools/id/{id}/execute`, which runs exactly the callable the
