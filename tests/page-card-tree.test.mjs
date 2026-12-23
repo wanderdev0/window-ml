@@ -222,6 +222,7 @@ test("ValueOut's tree is not inert: a hover card for a string with escapes, its 
     assert.equal(esc.length, 1, "only the string with an escape in it carries a hover card");
     assert.ok(esc[0].querySelector(".ctl-mark"), "the character is drawn as a marker");
     assert.ok(!host.textContent.includes("\u202e"), "and raw nowhere");
+    assert.deepEqual([...new Set([...host.querySelectorAll(".ctl-mark")].map((m) => m.closest(".jt-row")))], [esc[0].closest(".jt-row")], "an ordinary value beside it draws no marker");
     assert.equal(host.querySelectorAll(".jt-hidden").length, 0, "no hidden count");
     assert.ok(node.textContent.includes("{ d, e }"), "the closed node keeps its preview");
     render(null, host);

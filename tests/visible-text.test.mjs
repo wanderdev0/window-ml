@@ -158,9 +158,12 @@ test("a collapsed object's preview shows the class in the keys it names", () => 
 });
 
 test("a tree marks the class with no prop asking for it", () => {
-    drawn(h(JsonNode, { v: { k: "a\u200bb" }, defaultOpen: true }), (root) => {
+    drawn(h(JsonNode, { v: { k: "a\u200bb", plain: "a b" }, defaultOpen: true }), (root) => {
         assert.deepEqual([...root.querySelectorAll(".ctl-mark")].map((m) => m.textContent), ["\\u200b"]);
         assert.ok(!root.textContent.includes("\u200b"));
+        const plain = [...root.querySelectorAll(".jt-row")].find((r) => r.textContent.startsWith('"plain"'));
+        assert.equal(plain.textContent, '"plain":"a b"', "an ordinary value beside it is drawn as it is");
+        assert.equal(plain.querySelector(".ctl-mark"), null);
     });
 });
 

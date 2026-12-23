@@ -3,6 +3,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
+import "./stub-css.mjs";   // export.ts imports a bundled .css: stubbed before it is imported
 const require_ = createRequire(import.meta.url);
 
 let h, render, doc, win, V, F, ui, D, R, Code, SplitLines, LiveCall, Prose, TaskAskDeck, S, sessionMap;
@@ -359,6 +360,30 @@ test("copying a returned value gives the exact characters, as text and as a tree
             });
         }
     } finally { Object.defineProperty(globalThis, "navigator", was); }
+});
+
+test("the mark loses nothing: it names the exact character, and the step's raw view and both exports still carry the character", async () => {
+    const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
+    const { serializeSession } = await import("../src/sidebar/export/export.ts");
+    const text = '{"k":"a\u202eb\u200bc"}', result = `Exec result: ${text}`;
+    const st = { step: 1, seq: 1, ts: 1, tool: "exec", arguments: { js: "1" }, result, modelResult: result, renderOut: { type: "exec-out", value: text } };
+    await drawn(h(D.ToolStep, { st }), async (root) => {
+        if (!root.querySelector(".astep-body")) { clickAt(root.querySelector(".astep-head")); await settled(); }
+        const out = [...root.querySelectorAll("details.io")].find((d) => d.querySelector(".io-label").textContent.startsWith("Out"));
+        assert.deepEqual(marksOf(out.querySelector(".r-py-val")), ["\\u202e", "\\u200b"], "the value's text");
+        clickAt(out.querySelector('button[aria-pressed="false"]'));
+        await settled();
+        assert.deepEqual(marksOf(out.querySelector(".jt-value")), ["\\u202e", "\\u200b"], "the value's tree");
+        clickAt([...out.querySelectorAll(".rr-toggle button")].find((b) => b.textContent === "raw"));
+        await settled();
+        assert.equal(out.querySelector(".io-raw code").textContent, result, "the raw view, character for character");
+    }, false);
+    const session = {
+        hash: "mark0001", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", config: {}, turns: [],
+        task: "t", maxSteps: 20, steps: [st], answers: [], summary: "",
+    };
+    assert.equal(sessionToJson(session).session.steps[0].result, result, "the JSON export");
+    assert.ok(serializeSession(session).md.includes(text), "the Markdown export");
 });
 
 // Green before and after the trees and the value's text began to mark: a console is what a program printed, drawn as it is.
