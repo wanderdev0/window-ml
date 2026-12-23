@@ -121,6 +121,8 @@ test("a backtick or `$$` pairs only where the renderer pairs it: not into the ne
         (t) => tick + tick + "[" + t + u + "|" + tick + "\n- ",
         (t) => "[" + t + tick + u + tick.repeat(8),
         (t) => "[$$" + t + "\n" + tick.repeat(3) + "\n$$" + u,
+        (t) => "[" + t + " " + tick + "|]" + tick + " " + tick + u + "\n> " + tick,   // a `|` inside a span, outside a table
+        (t) => "> [" + t + " " + tick + "a]\n> b" + tick + u,                          // a span over two quote lines
     ];
     for (const at of shapes) {
         assert.equal(linked(markdown(at("tok"), OPTS)).length, 1, `the renderer draws ${JSON.stringify(at("tok"))}`);
@@ -141,8 +143,10 @@ test("the streaming reply sets aside exactly what the settled one draws", () => 
     assert.equal(setAsideTokens(`on [0, 1) see ${TOKENS.link}`).md, "on [0, 1) see @@TOK0@@");
 });
 
-test("tokenIdsIn names the citations drawn, and not the one mentioned beside them", () =>
-    assert.deepEqual([...tokenIdsIn(`[a ![x](@tool:${A})](https://example.com/a) and ![y](@tool:${B})`)], [B]));
+test("tokenIdsIn names the citations drawn, one by tool name included, and not the one mentioned beside them", () => {
+    assert.deepEqual([...tokenIdsIn(`[a ![x](@tool:${A})](https://example.com/a) and ![y](@tool:${B})`)], [B]);
+    assert.deepEqual([...tokenIdsIn("on [0, 1) see ![y](@tool:python_exec) and `![z](@tool:exec)`")], ["python_exec"]);
+});
 
 // --- any mixture ---
 
