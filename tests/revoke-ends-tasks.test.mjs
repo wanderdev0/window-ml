@@ -754,16 +754,17 @@ test("after a person's Stop a detached cell still has a policy-allowed ml.fetch 
  * @param idb the database both keep the session in
  * @param lists site lists that changed while no worker ran, put over the stored ones
  * @param session the session storage it finds: the first worker's, unless a fixture says otherwise
+ * @param o `ended`: the sandbox no longer runs the cell; `sessionFails`: which reads of the session storage fail (tests/helpers.js); `midTurn`: the run's snapshot is there, as when the worker died before its turn had ended
  * @returns the worker, its stored python row, and the model calls it has made
  */
-function nextWorker(run, idb, lists = {}, session = structuredClone(run.bg.sessionStore)) {
+function nextWorker(run, idb, lists = {}, session = structuredClone(run.bg.sessionStore), { ended = false, sessionFails = {}, midTurn = false } = {}) {
     const local = { ...structuredClone(run.bg.localStore), ...lists };
-    for (const k of Object.keys(local)) if (k.startsWith("ml_bgrun_")) delete local[k];
+    if (!midTurn) for (const k of Object.keys(local)) if (k.startsWith("ml_bgrun_")) delete local[k];
     let turns = 0;
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApprovePython: true, cdp: true, ...ON },
         siteGate: true, siteAgents: null, openTabs: [SITE], indexedDB: idb, local, session,
-        onPyTail: () => ({ running: true, text: "" }),
+        sessionFails, onPyTail: () => (ended ? undefined : { running: true, text: "" }),
         onFetch: async (c) => {
             if (/\/(api|v1)\/models$/.test(c.url)) return jsonResponse({ data: [{ id: "default-model" }] });
             if (!c.url.includes("/chat/completions")) return jsonResponse({});
@@ -1113,6 +1114,24 @@ test("a tab close that starts the worker: the stored approval's site is kept, an
     } finally { await end(run); await next?.bg.context.__mlCancelAllRunsForTest(); }
 });
 
+test("tab closed while the run's stored tasks cannot be read: the site is kept, and once they can a lost level ends the task", T, async () => {
+    const { run, idb } = await keptRun();
+    const key = `ml_tasks:${run.hash}`;
+    let next, failed = 0;
+    const sessionFails = { get: (keys) => [keys].flat().includes(key) && ++failed > 0 };
+    try {
+        next = nextWorker(run, idb, {}, undefined, { sessionFails });
+        next.bg.closeTab(SITE.id);
+        await until(() => !storedApproval(next.bg));
+        await until(() => failed > 0);
+        await sleep(200);   // a release after the close would have been written by now
+        assert.equal(storedSite(next.bg), ORIGIN);
+        sessionFails.get = undefined;
+        await dropLevel(next.bg);
+        await assertEndedByNext(run, next);
+    } finally { await end(run); await next?.bg.context.__mlCancelAllRunsForTest(); }
+});
+
 test("tab closed, then window.ml lost altogether: the run's task keeps running, and its site is named no more", T, async () => {
     const run = await levelRun();
     try {
@@ -1187,6 +1206,33 @@ test("a worker that dies before a lost level's cancel answers: the next one send
         assert.equal(next.rowOf().levelLost, undefined, "an ended row does not carry it");
     } finally { free?.(); await end(run); await next?.bg.context.__mlCancelAllRunsForTest(); }
 });
+
+for (const marked of [true, false]) {
+    test(`${marked ? "" : "control: "}a worker that dies with a turn and a task still ending, the cell ended by itself meanwhile, its row ${marked ? "marked for a lost level: read back as ended, it starts no turn" : "not marked: read back as ended, it starts one"}`, T, async () => {
+        const idb = new IDBFactory();
+        const run = await levelRun({ idb, hold: true });
+        let next, free;
+        try {
+            await until(() => (run.bg.sessionStore[`ml_tasks:${run.hash}`] ?? []).some((t) => t.tool === "python_exec" && t.status === "running"));
+            free = await dropWithCancelHeld(run);
+            const session = structuredClone(run.bg.sessionStore);
+            assert.ok(run.bg.localStore[`ml_bgrun_${run.hash}`], "control: the turn had not ended");
+            const row = session[`ml_tasks:${run.hash}`].find((t) => t.tool === "python_exec");
+            assert.equal(row.levelLost, true, "control: the row says so");
+            if (!marked) delete row.levelLost;
+            // Neither an approval nor a site is left to say it, and the site holds the level again: only the row can.
+            delete session.ml_start_approved; delete session.ml_run_sites;
+            next = nextWorker(run, idb, { ml_site_agents: { [ORIGIN]: "always" } }, session, { ended: true, midTurn: true });
+            await next.bg.send({ type: "TASK_LIST" }, { ...EXT });
+            await until(() => next.rowOf()?.status === "failed");
+            const parked = await runLog({ bg: next.bg, hash: run.hash }, (e) => e.subsystem === "task" && e.kind === "parked");
+            assert.equal(parked.length, 1, "control: it ended with no turn live");
+            if (marked) await sleep(400); else await until(() => next.turns() > 0);
+            assert.equal(next.turns(), marked ? 0 : 1);
+            assert.equal(cancelsOf(next.bg), 0, "control: nothing cancelled it");
+        } finally { free?.(); await end(run); await next?.bg.context.__mlCancelAllRunsForTest(); }
+    });
+}
 
 test("what the build before stored (a row without the mark, an approval, no kept sites) reads as before: the task runs, and a closed tab's loss ends it", T, async () => {
     const { run, idb } = await keptRun();
