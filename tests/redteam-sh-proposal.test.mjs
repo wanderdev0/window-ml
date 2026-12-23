@@ -219,7 +219,7 @@ test("RED TEAM sh proposal: no lifted tree is drawn with a raw bidi, control or 
             // Refusing to write the tree is a defence only if the proposal path refuses the same source, with no card.
             assert.match(String(e?.message ?? e), /cannot be written/, `U+${hex} was refused for another reason: ${e?.message}`);
             const checked = checkShRule(src);
-            assert.equal(checked.error, SH_REFUSAL_BREADTH, `U+${hex}: the proposal path did not refuse a tree renderPredicate cannot write`);
+            assert.equal(checked.error, SH_REFUSAL_LIFT(SH_LIFT_REASONS[46]), `U+${hex}: the proposal path did not refuse a hidden character with its own listed reason`);
             assert.ok(!("source" in checked) && !("tree" in checked), `U+${hex}: a refused check returned a source or tree`);
             continue;
         }
@@ -230,7 +230,7 @@ test("RED TEAM sh proposal: no lifted tree is drawn with a raw bidi, control or 
     const r = await shellRun(badSources.map((when) => ({ name: "propose_policy", args: { consumer: "sh", effect: "allow", when, label: "x" } })), { approve: false });
     assert.equal(r.results.length, BAD.length, `positive control: the worker answered all ${BAD.length} proposals; got ${JSON.stringify(r.results).slice(0, 300)}`);
     assert.equal(r.cards.length, 0, "a rule with an unseen character reached a card");
-    for (const [i, res] of r.results.entries()) assert.equal(res, SH_REFUSAL_BREADTH, `U+${BAD[i].toString(16)}: the model got a different refusal`);
+    for (const [i, res] of r.results.entries()) assert.equal(res, SH_REFUSAL_LIFT(SH_LIFT_REASONS[46]), `U+${BAD[i].toString(16)}: the model got a different refusal`);
     assert.equal(allPolicies(await r.policies()).length, 0, "a refused proposal stored a policy");
 });
 
@@ -358,6 +358,7 @@ test("RED TEAM sh proposal: an over-cap or unpinned refusal equals its fixed sen
     // One source per listed reason a source can reach, each on its own listed reason.
     // SH_LIFT_REASONS[14] is the lifter's internal-error catch and SH_LIFT_REASONS[44] liftWhy's fallback: no source reaches either.
     // SH_LIFT_REASONS[45] (an argument position or count past 24) is reached only past the reach cap, pinned in the reach-cap row below.
+    // SH_LIFT_REASONS[46] (a constant with an invisible, control or text-direction character) is reached only by the hidden-character row above.
     const cases = [
         [0, "(c) => ("], // does not parse
         [1, "(c) => SEQ_SECRET_TOKEN"], // unknown name
