@@ -285,10 +285,34 @@ test("the reason for .includes on a list fact names only forms that lift: argv h
     const forms = [...argv.matchAll(/c\.argv(?:\[1\] === "…"|\.some\(\(x\) => x\.startsWith\("…"\)\))/g)].map((m) => m[0].replace("…", "--force"));
     assert.equal(forms.length, 2, "control: both forms were read");
     for (const f of forms) lifts(f);
-    // An object is not compared with a constant, so that reason names no form.
-    for (const list of ["paths", "effects.pairs", "effects.reads", "effects.writes"])
-        assert.equal(why(`c.${list}.includes("A")`), "a method call the rule language does not have", list);
-    assert.match(why('c.secrets.includes("A")'), /write it as \.some/, "a list of single values keeps its advice");
+});
+test("every list fact of an sh call gets a reason for .includes that is true of it: a form that lifts, or no form", async () => {
+    const { readFileSync } = await import("node:fs");
+    // Read from the lifter's own table, so a list fact added later is in this row without being typed here.
+    const lists = [];
+    const walk = (type, path) => {
+        if (type.t === "obj") for (const [k, t] of Object.entries(type.fields)) walk(t, [...path, k]);
+        else if (type.t === "list" || type.t === "argv") lists.push({ path: path.join("."), type });
+        else if (type.t === "effects") {
+            const members = readFileSync(new URL("../src/readonly-exec/policy-lift.ts", import.meta.url), "utf8").match(/t\.t === "effects"\) ft = \(\{(.*)\} as Record/);
+            assert.ok(members, "control: the effect set's members were read");
+            for (const m of members[1].matchAll(/(\w+): \{ t: "list"/g)) lists.push({ path: [...path, m[1]].join("."), type: { t: "list" } });
+        }
+    };
+    walk(LIFT.CONSUMER_FIELDS.sh, []);
+    for (const known of ["argv", "secrets", "env.set", "paths", "effects.pairs"]) assert.ok(lists.some((l) => l.path === known), `control: the walk found ${known}`);
+    const OLD = ".includes(…) on a list fact (write it as .some((x) => x === …))", NONE = "a method call the rule language does not have";
+    const seen = { old: 0, none: 0, argv: 0 };
+    for (const { path, type } of lists) {
+        const l = LIFT.liftPolicy(`(c) => c.${path}.includes("A")`, "sh");
+        assert.ok(!l.tree, `control: ${path}.includes does not lift`);
+        const reason = SHP.liftWhy(l.why);
+        const equality = LIFT.liftPolicy(`(c) => c.${path}.some((x) => x === "A")`, "sh");
+        if (reason === OLD) { seen.old++; assert.ok(equality.tree, `${path}: the form its reason names does not lift (${equality.why})`); }
+        else if (type.t === "argv") { seen.argv++; assert.match(reason, /^\.includes\(…\) on argv \(no exact test/); }
+        else { seen.none++; assert.equal(reason, NONE, path); assert.ok(!equality.tree, `${path}: equality on an element lifts, so its reason should name that form`); }
+    }
+    assert.ok(seen.old && seen.none && seen.argv === 1, `control: each of the three reasons was met: ${JSON.stringify(seen)}`);
 });
 test("for every reason the lifter returns, refusal 1 carries no identifier, string literal or non-ASCII character of the source", async () => {
     const { readFileSync } = await import("node:fs");
