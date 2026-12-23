@@ -21,5 +21,6 @@ README naming every notebook. How they are made, run and checked: [docs/dev/note
 - [move-run/](move-run/README.md): moving a run off its tab: whether a page crash ends the turn, by the text of the crash error (D5, designed, not yet run).
 - [thumbs/](thumbs/README.md): the file thumbnail spec's unchecked figures: WebP bytes at 160 px, decode time of a 20 MiB JPEG, and whether `createImageBitmap` with `resizeWidth` decodes at reduced scale.
 - [cell-edits/](cell-edits/README.md): what a python_exec step's stored `edits` costs (bytes, time) and whether its bounds cut an ordinary cell.
+- [view-interaction/](view-interaction/README.md): how models write a view that pages, sorts or switches before the view language has any of it, and what they put inside a list item.
 - `pyproject.toml`, `uv.lock`: the one environment (`node scripts/nb.mjs setup`).
 - `src/wmlnb/`: what every notebook shares (`extract`, `open_ro`, `provenance`, `find_sweep`, `store`).

@@ -183,6 +183,44 @@ export function lookNote(seen, driver, look) {
     return `  look for ${driver}: ${said}${first ? "" : " (changed)"}`;
 }
 
+/**
+ * The limits a person sets on one run from the environment (observe.mjs): `RUN_TIMEOUT_MS`, the run's `timeoutMs`,
+ * and `MAX_STEPS`, its step budget. Read before anything launches, so a typo is refused and does not become a run that
+ * times out at once. Unset or empty leaves a limit out, and runOnce's default stands.
+ *
+ * @param {Record<string, string|undefined>} [env] the environment
+ * @returns {{timeoutMs?: number, maxSteps?: number}} only the limits that are set
+ * @throws {Error} a one-line message naming the variable whose value is not a positive finite number (`MAX_STEPS`: a positive integer)
+ */
+export function runLimitsFromEnv(env = process.env) {
+    const read = (name, ok, what) => {
+        const raw = env[name];
+        if (!raw) return null;
+        const n = Number(raw);
+        if (!ok(n)) throw new Error(`${name} must be ${what}, got ${JSON.stringify(raw)}`);
+        return n;
+    };
+    const timeoutMs = read("RUN_TIMEOUT_MS", (n) => Number.isFinite(n) && n > 0, "a positive number of milliseconds");
+    const maxSteps = read("MAX_STEPS", (n) => Number.isSafeInteger(n) && n > 0, "a positive integer");
+    return { ...(timeoutMs != null ? { timeoutMs } : {}), ...(maxSteps != null ? { maxSteps } : {}) };
+}
+
+/**
+ * A runOnce config with {@link runLimitsFromEnv}'s limits put where runOnce takes them: a UI run (`surface`) takes the
+ * step budget as `maxSteps`, a console run as `agentOptions.maxSteps` (runOnce refuses `maxSteps` there).
+ *
+ * @param {object} cfg the runOnce config; not changed
+ * @param {{timeoutMs?: number, maxSteps?: number}} limits the limits that are set
+ * @returns {object} the config to run; its other keys, and other `agentOptions`, are kept
+ */
+export function withRunLimits(cfg, { timeoutMs, maxSteps }) {
+    return {
+        ...cfg,
+        ...(timeoutMs != null ? { timeoutMs } : {}),
+        ...(maxSteps == null ? {} : cfg.surface ? { maxSteps } : { agentOptions: { ...cfg.agentOptions, maxSteps } }),
+    };
+}
+
 export async function resolveBackendFromEnv(env = process.env) {
     if (env.E2E_BACKEND) {
         return {

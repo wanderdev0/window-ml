@@ -105,6 +105,15 @@ test("past VIEW_EMBEDS_PER_ANSWER, each further embed draws as plain output with
     for (const l of lines) assert.match(l, /^this answer embeds more than \d+ views, so view @view:[0-9a-f]{7} is shown as plain output$/);
 });
 
+test("`| view:@view:<id>`, the id copied whole from the compile's answer, draws the view and leaves no raw reference in the text", async () => {
+    const r = await record(2);
+    const w = await viewRun(`![the hotels](@tool:${OUT} | view:${r.view})`, { views: [r] });
+    const a = answerEl(w);
+    assert.equal(a.querySelectorAll(".view-drawn").length, 1);
+    assert.equal(a.querySelector(".view-fallback"), null);
+    assert.ok(!a.textContent.includes("| view:"), "the reference is drawn, not printed");
+});
+
 test("a page's step event carrying a record draws nothing as a view: the page path drops the field", async () => {
     // The reducer keeps what the worker sent; what a page sends reaches it only through the admission strip
     // (event-admission.ts, both paths), whose own row is in view-embed.test.mjs. Here: the reducer with the field
@@ -377,6 +386,16 @@ test("BARE: a mixed `@view:<id> | view:<id>`, a link form and a code span stay p
     assert.ok(code, "the code span keeps its text");
 });
 
+test("`| view:<id>` and `| view:@view:<id>` count as one kind toward VIEW_EMBEDS_PER_ANSWER", async () => {
+    const r = await record(2);
+    const { VIEW_EMBEDS_PER_ANSWER } = await import("../src/view/view-node.ts");
+    const forms = Array.from({ length: VIEW_EMBEDS_PER_ANSWER + 2 }, (_, i) => `![h${i}](@tool:${OUT} | view:${i % 2 ? r.view : r.view.slice(6)})`);
+    const a = answerEl(await viewRun(forms.join("\n\n"), { views: [r] }));
+    assert.equal(a.querySelectorAll(".view-drawn").length, VIEW_EMBEDS_PER_ANSWER);
+    const lines = [...a.querySelectorAll(".view-fallback")].map((e) => e.textContent);
+    assert.deepEqual(lines, Array(2).fill(`this answer embeds more than ${VIEW_EMBEDS_PER_ANSWER} views, so view ${r.view} is shown as plain output`));
+});
+
 test("BARE AND PIPE count together toward VIEW_EMBEDS_PER_ANSWER: past it each further one of either form gets the cap's line", async () => {
     const r = await record(2);
     const v = r.view.slice(6);
@@ -486,4 +505,26 @@ test("UPGRADE: the saved session of the build before the class (fixture): the ex
     assert.equal(a.querySelectorAll(".view-drawn").length, 2);
     assert.equal(a.querySelectorAll(".view-drawn .view-v").length, 0, "no leaf of a view over code's value is copied");
     assert.ok(a.querySelectorAll(".view-drawn .view-c").length > 0);
+});
+
+// --- a table output ---
+
+test("a view over a table output draws from the step's own table, cell by cell, with the source's row count, and not from its text", async () => {
+    const tpl = "({ data }) => <List>{data.rows.map(r => <Li>no. {r.sku} <Text>has {r.units}</Text><Row><Text>row {r.sku}</Text></Row><Stack><Text>stack {r.units}</Text></Stack></Li>)}</List>";
+    const r = await record(2, tpl);
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart(HASH, "stock"));
+    await w.dispatch(agentStep(HASH, 1, { seq: 1, tool: "fetch_url", token: OUT, result: "sku,units\nA1,3", renderOut: { type: "table", columns: ["sku", "units"], rows: [["A1", 3], ["B2", 5]], rowCount: 5000 } }));
+    await w.dispatch(agentStep(HASH, 2, { seq: 2, tool: "compile_view", arguments: { template: tpl, tokens: [`@tool:${OUT}`] }, result: "compiled", views: [r] }));
+    await w.dispatch(agentResult(HASH, `![stock](@tool:${OUT} | view:${r.view.slice(6)})`, 2));
+    await w.flush();
+    await openRun(w);
+    const drawn = answerEl(w).querySelector(".view-drawn");
+    assert.ok(drawn, answerEl(w).innerHTML.slice(0, 400));
+    // Each child kind an <Li> holds keeps the mark on the value and leaves the template's own words unmarked.
+    assert.deepEqual([...drawn.querySelectorAll("li .view-v")].map((e) => e.textContent), ["A1", "3", "A1", "3", "B2", "5", "B2", "5"]);
+    const first = drawn.querySelector("li");
+    assert.match(first.textContent, /no\. A1 *has 3row A1stack 3/);
+    assert.ok(![...drawn.querySelectorAll(".view-v")].some((e) => /no\.|has|row|stack/.test(e.textContent)));
+    assert.match(drawn.textContent, /2 of 5000/);
 });

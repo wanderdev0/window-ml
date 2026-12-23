@@ -6,6 +6,7 @@
 // nothing outside the session's files completes or opens. What it shows of a folder is the listing's own entry, so a
 // hidden folder completes with its mark and its content is never read.
 import { useEffect, useRef, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
 import type { FileListEntry } from "../session/session-host";
 import { cursorTipPlain } from "../sidebar/ui-kit";
 import { RowNotes, rowLabel, truncated } from "./files-rows";
@@ -51,7 +52,9 @@ const IconPathEdit = () => (
  * @gallery root {"cwd": ""}
  * @gallery editing {"cwd": "agent", "editing": "agent/p"}
  */
-export function PathBar({ cwd, root = "Files", onGo, complete, onEnd, editing: startEditing, note }: {
+export function PathBar({ cwd, root = "Files", onGo, complete, onEnd, editing: startEditing, note, trailing }: {
+    /** drawn at the right of the bar's row (what is selected); the row is the same height with it or without */
+    trailing?: ComponentChildren;
     /** a sentence shown where `onGo`'s message is, when nothing of the bar's own is (a "go to" that found no one file) */
     note?: string | null;
     cwd: string;
@@ -123,43 +126,46 @@ export function PathBar({ cwd, root = "Files", onGo, complete, onEnd, editing: s
     };
     return (
         <div class="fp-pathwrap">
-            {editing ? (
-                <div class="fp-path editing">
-                    <input ref={input} class="fp-path-input" type="text" spellcheck={false} autocomplete="off" aria-label="Path" role="combobox"
-                        aria-expanded={sugg.length > 0} aria-controls="fp-path-list" aria-autocomplete="list"
-                        aria-activedescendant={active >= 0 ? `fp-path-opt-${active}` : undefined}
-                        value={text ?? ""} onInput={(e) => { setText((e.currentTarget as HTMLInputElement).value); setErr(null); }}
-                        onKeyDown={onKey} onBlur={end} />
-                    {sugg.length ? (
-                        <ul class="fp-path-list" id="fp-path-list" role="listbox" aria-label="Folders" onMouseDown={(e) => e.preventDefault()}>
-                            {sugg.map((e, i) => (
-                                <li key={i} id={`fp-path-opt-${i}`} role="option" aria-selected={i === active} class={`fp-path-opt${i === active ? " on" : ""}`}
-                                    onClick={() => accept(i)}>
-                                    <span class="fp-path-name">{rowLabel(e)}</span>
-                                    <RowNotes entry={e} />
-                                </li>
-                            ))}
-                        </ul>
-                    ) : null}
-                </div>
-            ) : (
-                <div class="fp-path" onClick={barDown}>
-                    <nav class="fp-crumbs" aria-label="Path">
-                        <button class="fp-crumb" aria-current={segs.length === 0 ? "location" : undefined} onClick={() => void go2(onGo, "", setErr)}>{root}</button>
-                        {segs.map((s, i) => {
-                            const to = segs.slice(0, i + 1).join("/");
-                            return (
-                                <span key={to} class="fp-crumb-item">
-                                    <span class="fp-crumb-sep" aria-hidden="true">/</span>
-                                    <button class="fp-crumb" aria-current={i === segs.length - 1 ? "location" : undefined}
-                                        {...cursorTipPlain(s, { delayMs: 500, onlyIf: truncated })} onClick={() => void go2(onGo, to, setErr)}>{s}</button>
-                                </span>
-                            );
-                        })}
-                    </nav>
-                    <button class="hbtn fp-path-edit" aria-label="Edit path" onClick={() => setText(cwd)}><IconPathEdit /></button>
-                </div>
-            )}
+            <div class="fp-pathrow">
+                {editing ? (
+                    <div class="fp-path editing">
+                        <input ref={input} class="fp-path-input" type="text" spellcheck={false} autocomplete="off" aria-label="Path" role="combobox"
+                            aria-expanded={sugg.length > 0} aria-controls="fp-path-list" aria-autocomplete="list"
+                            aria-activedescendant={active >= 0 ? `fp-path-opt-${active}` : undefined}
+                            value={text ?? ""} onInput={(e) => { setText((e.currentTarget as HTMLInputElement).value); setErr(null); }}
+                            onKeyDown={onKey} onBlur={end} />
+                        {sugg.length ? (
+                            <ul class="fp-path-list" id="fp-path-list" role="listbox" aria-label="Folders" onMouseDown={(e) => e.preventDefault()}>
+                                {sugg.map((e, i) => (
+                                    <li key={i} id={`fp-path-opt-${i}`} role="option" aria-selected={i === active} class={`fp-path-opt${i === active ? " on" : ""}`}
+                                        onClick={() => accept(i)}>
+                                        <span class="fp-path-name">{rowLabel(e)}</span>
+                                        <RowNotes entry={e} />
+                                    </li>
+                                ))}
+                            </ul>
+                        ) : null}
+                    </div>
+                ) : (
+                    <div class="fp-path" onClick={barDown}>
+                        <nav class="fp-crumbs" aria-label="Path">
+                            <button class="fp-crumb" aria-current={segs.length === 0 ? "location" : undefined} onClick={() => void go2(onGo, "", setErr)}>{root}</button>
+                            {segs.map((s, i) => {
+                                const to = segs.slice(0, i + 1).join("/");
+                                return (
+                                    <span key={to} class="fp-crumb-item">
+                                        <span class="fp-crumb-sep" aria-hidden="true">/</span>
+                                        <button class="fp-crumb" aria-current={i === segs.length - 1 ? "location" : undefined}
+                                            {...cursorTipPlain(s, { delayMs: 500, onlyIf: truncated })} onClick={() => void go2(onGo, to, setErr)}>{s}</button>
+                                    </span>
+                                );
+                            })}
+                        </nav>
+                        <button class="hbtn fp-path-edit" aria-label="Edit path" onClick={() => setText(cwd)}><IconPathEdit /></button>
+                    </div>
+                )}
+    {trailing}
+            </div>
             {err ?? note ? <div class="fp-path-err" role="alert">{err ?? note}</div> : null}
         </div>
     );

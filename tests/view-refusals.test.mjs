@@ -517,7 +517,7 @@ test("a path read two incompatible ways is one shape-conflict error, naming both
 // --- .map: where it stands and what it takes ---
 
 test(".map: placement, the callee, the callback and the body, each refused form named", () => {
-    for (const c of ["Row", "Text", "Li", "Link"]) {
+    for (const c of ["Text", "Li", "Link"]) {
         const wrapOpen = c === "Li" ? "<List><Li>" : c === "Link" ? '<Link href="https://a.example/">' : `<${c}>`;
         const wrapClose = c === "Li" ? "</Li></List>" : `</${c}>`;
         refused(`({ data }) => ${wrapOpen}{data.a.map(i => <Text>{i}</Text>)}${wrapClose}`, "map-placement", c);
@@ -560,11 +560,11 @@ test("child fit: every slice-1 parent against every kind of child, as the spec s
     const blocks = ["Stack", "Row", "Text", "List", "Link"];
     const ADMITS = {
         Stack: [...blocks, "mapText"],
-        Row: [...blocks],
+        Row: [...blocks, "mapText"],   // slice 3
         List: ["Li", "map"],
         // an inline Link (Shane, 2026-12-08)
         Text: ["text", "slot", "string", "Link"],
-        Li: ["text", "slot", "string", "Link"],
+        Li: ["text", "slot", "string", "Link", "Text", "Row", "Stack"],   // slice 3, coordinator 2026-12-22
         Link: ["text", "slot", "string"],
     };
     assert.deepEqual(Object.keys(ADMITS).sort(), [...VIEW_DOCUMENTED].sort(), "one row per documented component");
@@ -907,7 +907,7 @@ test("one pass: every construct family a refusal row answered is a carrier with 
 
 test("one pass: a .map over a refused receiver still checks its body, and records none of its chains", () => {
     const r = checkTemplate(inStack(`{data.xs.slice(0, 3).map(x => <Li><Bogus /></Li>)}`));
-    assert.deepEqual(r.errors.map(e => e.construct), ["slice", "li-outside-list", "element-in-text", "unknown:Bogus"]);
+    assert.deepEqual(r.errors.map(e => e.construct), ["slice", "li-outside-list", "unknown:Bogus"]);
     const q = checkTemplate(`({ data }) => <List>{data.xs.filter(x => x.ok).map(x => <Li>{x.name.toFixed(1)}</Li>)}</List>`);
     assert.deepEqual(q.errors.map(e => e.construct), ["filter", "toFixed"]);
     assert.deepEqual(q.chains.map(c => c.chain.text), ["data.xs"], "only the receiver's chain reaches level 2");
@@ -1169,7 +1169,8 @@ const MODEL_READ = [
     "({ data }) => <Stack><ul><li>a</li></ul></Stack>",
     "({ data }) => <Stack><a href=\"https://a.example/\">a</a></Stack>",
     "({ data }) => <Stack><div>a</div></Stack>",
-    "({ data }) => <Row>{data.a.map(i => <Text>{i}</Text>)}</Row>",
+    "({ data }) => <List><Li>{data.a.map(i => <Text>{i}</Text>)}</Li></List>",
+    "({ data }) => <List><Li><List><Li>a</Li></List></Li></List>",
     "({ data }) => <Text>{data.a.map(i => <Text>{i}</Text>)}</Text>",
     "({ data }) => <Text>{f(data.a)}</Text>",
     "({ data }) => <Text>{data.f()(1)}</Text>",
@@ -1225,7 +1226,7 @@ test("the refusal texts, one form each", () => {
     assert.equal(text("({ data }) => <Stack><text>a</text></Stack>"), `unknown tag <text>; did you mean <Text>? (the components are ${list})`);
     assert.equal(text("({ data }) => <Stack><Table /></Stack>"), `<Table> is not in the view language; the components are ${list}`);
     assert.equal(text("({ data }) => <Stack><p>a</p></Stack>"), "<p> is not in the view language; write <Text>");
-    assert.equal(text("({ data }) => <Row>{data.a.map(i => <Text>{i}</Text>)}</Row>"), "iteration in <Row> is not in the view language; iterate in a <Stack> or <List>");
+    assert.equal(text("({ data }) => <Text>{data.a.map(i => <Link href={i.u}>x</Link>)}</Text>"), "iteration stands in a <Stack>, <Row> or <List>, not in <Text>");
     assert.equal(text("({ data }) => <Text>{f(data.a)}</Text>"), "the function f is not in the view language; a view calls no functions");
     assert.equal(text("({ data }) => <Text>{data.f()(1)}</Text>"), "a call is not in the view language; a view calls no functions");
 });
@@ -1243,4 +1244,39 @@ test("a near-miss suggests only a documented component: <IMAGE /> and <image /> 
         assert.equal(e.text, `unknown component ${t} ${list}`, t);
         assert.ok(!e.text.includes("did you mean"), `${t} is pointed at a component the next compile refuses`);
     }
+});
+
+// --- what a bullet holds, and iteration in a Row (slice 3) ---
+
+const li = (inner) => checkTemplate(`({ data }) => <List>{data.a.map(x => <Li>${inner}</Li>)}</List>`).errors;
+
+test("an <Li> holds text, slots, <Link>, <Text>, <Row> and <Stack> in any mix", () => {
+    for (const ok of ["<Text>{x.n}</Text>", "<Text>{x.n}</Text> from {x.p}", "{x.p}<Text>a</Text><Text>b</Text>", "<Row><Text>{x.n}</Text><Text>{x.p}</Text></Row>",
+        "<Stack><Text>{x.n}</Text><List><Li>{x.p}</Li></List></Stack>", "<><Text>a</Text></>", "a <Link href={x.u}>b</Link><Row><Link href={x.u}>c</Link></Row>"]) assert.deepEqual(li(ok), [], ok);
+});
+
+test("what an <Li> refuses it refuses as elsewhere, with advice that compiles inside it", () => {
+    assert.deepEqual(li("<List><Li>a</Li></List>").map((e) => e.text), ["<Li> holds text, slots, <Link>, <Text>, <Row> and <Stack>; put <List> inside a <Stack> in the <Li>"]);
+    assert.deepEqual(li("<Li>a</Li>").map((e) => e.text), ["<Li> holds text, slots, <Link>, <Text>, <Row> and <Stack>; an <Li> stands in a <List>"]);
+    const outside = (inner) => checkTemplate(`({ data }) => <Stack>${inner}</Stack>`).errors.map((e) => [e.construct, e.text]);
+    for (const bad of ["<Text><Text>a</Text></Text>", "<Text bold>a</Text>", "<Row>a</Row>", "<Row>{data.c}</Row>", "<Row><Li>a</Li></Row>", "<Card>a</Card>", "<Link>a</Link>",
+        '<Link href="https://a.example"><Text>a</Text></Link>', "<Text>\u202Ea</Text>", '<Stack style="x"></Stack>', "<Marquee />"]) {
+        assert.ok(outside(bad).length, bad);
+        assert.deepEqual(li(bad).map((e) => [e.construct, e.text]), outside(bad), bad);
+    }
+    assert.equal(li("{x.b.map(y => <Text>{y}</Text>)}")[0].text, "iteration stands in a <Stack>, <Row> or <List>, not in <Li>");
+    assert.deepEqual(li("<Stack>{x.b.map(y => <Text>{y}</Text>)}</Stack>"), []);
+});
+
+test("the depth cap counts blocks inside an <Li>", () => {
+    const nest = (n) => "<Stack>".repeat(n) + "<Text>a</Text>" + "</Stack>".repeat(n);
+    let most = 0;
+    while (!li(nest(most + 1)).length) most++;
+    assert.ok(most > 0 && most < 24, `${most}`);
+    assert.deepEqual(li(nest(most + 1)).map((e) => e.construct), ["depth-cap"]);
+});
+
+test("a .map stands in a <Row>, under the same rule for what it returns as a <Stack>", () => {
+    assert.deepEqual(checkTemplate("({ data }) => <Row>{data.a.map(i => <Text>{i}</Text>)}</Row>").errors, []);
+    assert.equal(checkTemplate("({ data }) => <Row>{data.a.map(i => <Li>{i}</Li>)}</Row>").errors[0].construct, "li-outside-list");
 });

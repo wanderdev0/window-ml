@@ -17,7 +17,9 @@ background-hosted paths with no page round-trip and no approval.
   lacked: `keys` · `values` · `schema` (alias `jsonschema`) · `type` · `count` · and jq-style `.a.b[0]` paths,
   composing with the line verbs in either order. Bare words are verbs, a leading dot is a path, so the two
   families can never collide — `.keys()` is spelled `keys`, and "the keys of that field" is `.items | keys`.
-  Structural stages REFUSE non-JSON rather than inventing a shape for prose. `count` is the structure-aware
+  Structural stages REFUSE non-JSON rather than inventing a shape for prose. `schema` as the FIRST stage on a
+  table pointer prints the shape a compiled view binds (rows as objects by column name, the source's row count);
+  every other stage reads a table's rows as cell arrays. `count` is the structure-aware
   size (`wc -l` counts LINES, so after a path stage it counts the lines of pretty-printed JSON — true and
   useless). **`PIPE_CMDS` is the single source** for EVERY description of the dialect: `PIPE_USAGE` (a total
   `Record` over it, so adding a verb without describing it is a COMPILE error) feeds `PIPE_SYNTAX` for the

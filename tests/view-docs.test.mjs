@@ -25,10 +25,10 @@ const ok = (t) => checkTemplate(t).errors.length === 0;
 
 const RULED = {
     Stack: "## View component Stack\nStack: blocks one under another. Children: Stack, Row, Text, List, Link, or a .map that returns them.\nExample: <Stack><Text>{data.name}</Text><List>{data.items.map(x => <Li key={x.id}>{x.name}</Li>)}</List></Stack>",
-    Row: "## View component Row\nRow: blocks side by side. Children: Stack, Row, Text, List, Link; no .map.\nExample: <Row><Text>{h.name}</Text><Text>{h.price}</Text></Row>",
+    Row: "## View component Row\nRow: blocks side by side. Children: Stack, Row, Text, List, Link, or a .map that returns them.\nExample: <Row><Text>{h.name}</Text><Text>{h.price}</Text></Row>",
     Text: "## View component Text\nText: one paragraph of your words, {chain} slots and <Link>; each slot draws a string, a number, a boolean or null.\nExample: <Text>Price: {h.price}</Text>",
     List: "## View component List\nList: a bulleted list. Children: Li, or a .map that returns Li; a long list draws its first part and says \"n of N\".\nExample: <List>{data.items.map(x => <Li key={x.id}>{x.name}</Li>)}</List>",
-    Li: "## View component Li\nLi: one item of a List: your words, {chain} slots and <Link>.\nExample: <Li key={x.id}>{x.name}</Li>",
+    Li: "## View component Li\nLi: one item of a List: your words, {chain} slots, <Link>, <Text>, <Row> and <Stack>, in any mix.\nExample: <Li key={x.id}>{x.name}</Li>",
     Link: "## View component Link\nLink href={chain}: a link; href is one chain or one http(s) string, required; its text is your words and {chain} slots.\nExample: <Link href={h.url}>{h.name}</Link>",
 };
 
@@ -102,15 +102,14 @@ test("for every (parent, child) pair of the six components, the compile admits e
     assert.deepEqual(claimedChildren("Row"), ["Stack", "Row", "Text", "List", "Link"]);
     assert.deepEqual(claimedChildren("List"), ["Li"]);
     assert.deepEqual(claimedChildren("Text"), ["Link"]);
-    assert.deepEqual(claimedChildren("Li"), ["Link"]);
+    assert.deepEqual(claimedChildren("Li"), ["Stack", "Row", "Text", "Link"]);
     assert.deepEqual(claimedChildren("Link"), []);
 });
 
-test("for every parent, a .map is admitted exactly where its section says `or a .map`, and refused where it says `no .map` or nothing", () => {
+test("for every parent, a .map is admitted exactly where its section says `or a .map`, and refused where it does not", () => {
     for (const p of VIEW_DOCUMENTED) {
         const doc = VIEW_COMPONENTS[p].doc;
         const says = /or a \.map/.test(doc);
-        if (p === "Row") assert.match(doc, /no \.map/);
         const child = p === "List" ? "<Li key={x.id}>{x.name}</Li>" : "<Text>{x.name}</Text>";
         const t = place(p, `{data.items.map(x => ${child})}`);
         assert.equal(ok(t), says, `${p}: section says .map ${says ? "admitted" : "refused"}`);
