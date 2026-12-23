@@ -1107,14 +1107,16 @@ test("a right click on one of several selected keeps them, and its hide is for e
     assert.equal(menuText(), null);
 });
 
-test("the ⋮ of one of several selected rows is the selection's menu; another row's, or a lone selected row's, is its own", async () => {
-    await listing("list");
-    const more = (name) => lrow(name).querySelector(".fp-more-btn");
-    await click(lrow("a.txt"));
+for (const mode of ["tree", "list", "grid"]) test(`the ⋮ of one of several selected rows is the selection's menu; another row's, or a lone selected row's, is its own (${mode})`, async () => {
+    await listing(mode);
+    const wrap = (name) => [...root.querySelectorAll(".fp-lrow, .fp-tilewrap, .fp-row-wrap")].find((w) => w.querySelector(".fp-name").textContent === name);
+    const row = (name) => (wrap(name).matches("[data-sel]") ? wrap(name) : wrap(name).querySelector("[data-sel]"));
+    const more = (name) => wrap(name).querySelector(".fp-more-btn");
+    await click(row("a.txt"));
     await click(more("a.txt"));
     assert.equal(menuText(), "Hide from the model");
     await click(more("a.txt"));
-    await mouse(lrow("b.txt"), "click", MOD);
+    await mouse(row("b.txt"), "click", MOD);
     await click(more("c.txt"));
     assert.equal(menuText(), "Hide from the model");
     await click(more("c.txt"));
@@ -1159,6 +1161,70 @@ test("by touch: a tap opens a folder, a long press selects and the click after i
     await mouse(lrow("plots"), "click");
     await flush(10);
     assert.equal(root.querySelector(".fp-crumb[aria-current=location]").textContent, "plots");
+});
+
+test("by touch: the contextmenu a long press raises opens no menu and leaves the selection as the press made it", async () => {
+    await listing("list");
+    const longPress = async (name) => {
+        await pointer(lrow(name), "PointerDown");
+        await until(() => pressSeen(name));
+        const e = new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+        lrow(name).dispatchEvent(e);
+        await flush();
+        assert.equal(e.defaultPrevented, true, "nor the browser's own menu");
+        assert.equal(menuText(), null);
+        await pointer(lrow(name), "PointerUp");
+        await click(lrow(name));
+    };
+    let pressSeen = (name) => selectedNames().includes(name);
+    await longPress("a.txt");
+    assert.deepEqual(selectedNames(), ["a.txt"]);
+    await longPress("b.txt");
+    assert.deepEqual(selectedNames(), ["a.txt", "b.txt"], "no menu of several rows either");
+    pressSeen = (name) => !selectedNames().includes(name);
+    await longPress("a.txt");
+    assert.deepEqual(selectedNames(), ["b.txt"], "a press that removed a row is not undone");
+});
+
+test("a double click with Cmd, Ctrl or Shift, or by touch, opens nothing", async () => {
+    await listing("list");
+    const here = () => root.querySelector(".fp-crumb[aria-current=location]").textContent;
+    for (const init of [MOD, { shiftKey: true }]) {
+        await mouse(lrow("plots"), "dblclick", init);
+        await flush(10);
+        assert.equal(here(), "agent", JSON.stringify(init));
+    }
+    await pointer(lrow("plots"), "PointerDown");
+    await pointer(lrow("plots"), "PointerUp");
+    await mouse(lrow("plots"), "dblclick");
+    await flush(10);
+    assert.equal(here(), "agent", "touch");
+    await pointer(lrow("plots"), "PointerDown", { pointerType: "mouse" });
+    await mouse(lrow("plots"), "dblclick");
+    await flush(10);
+    assert.equal(here(), "plots", "positive control: a plain one opens");
+});
+
+test("after a touch, a keyboard or assistive click on a folder selects it and does not open it", async () => {
+    await listing("list");
+    await pointer(lrow("a.txt"), "PointerDown");
+    await pointer(lrow("a.txt"), "PointerUp");
+    await mouse(lrow("plots"), "click", { detail: 0 });
+    await flush(10);
+    assert.equal(root.querySelector(".fp-crumb[aria-current=location]").textContent, "agent");
+    assert.deepEqual(selectedNames(), ["plots"]);
+});
+
+test("Clear selection puts focus on the row the selection was anchored at", async () => {
+    await listing("list");
+    await click(lrow("a.txt"));
+    await mouse(lrow("c.txt"), "click", { shiftKey: true });
+    assert.equal(document.activeElement, lrow("c.txt"), "positive control: focus is elsewhere");
+    const x = root.querySelector("[aria-label='Clear selection']");
+    x.focus();
+    await click(x);
+    assert.equal(barText(), null);
+    assert.equal(document.activeElement, lrow("a.txt"));
 });
 
 test("by touch: a finger that moves is scrolling, not pressing", async () => {

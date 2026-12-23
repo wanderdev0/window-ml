@@ -27,8 +27,12 @@ const OVER_THE_PANEL = ".chat-menu:not(.leaving), .chat-dialog, .chat-lightbox";
 const eventName = (prop: string) => prop.slice(2);
 /** Ask a row to open, or its `⋮` to act. */
 const send = (el: Element, prop: string, detail?: unknown) => el.dispatchEvent(new (el.ownerDocument.defaultView!.CustomEvent)(eventName(prop), { detail }));
+/** What holds a row and its `⋮`: the list's row itself, or in the tree and the grid the element around both. */
+const ROW_WRAP = ".fp-lrow, .fp-tilewrap, .fp-row-wrap";
 /** The `⋮` of a row, or null when it has none. */
-const menuButtonOf = (row: Element) => row.closest(".fp-lrow, .fp-tilewrap, .fp-row-wrap")?.querySelector(".fp-more-btn") ?? null;
+const menuButtonOf = (row: Element) => row.closest(ROW_WRAP)?.querySelector(".fp-more-btn") ?? null;
+/** The row a `⋮` belongs to: only the list nests the button inside its row. */
+const rowOfButton = (button: Element) => { const w = button.closest<HTMLElement>(ROW_WRAP); return w?.matches("[data-sel]") ? w : w?.querySelector<HTMLElement>("[data-sel]") ?? null; };
 
 /** What the panel needs of the selection: the selected keys, how to clear them, the body's handlers, and the menu of several rows. */
 export interface FilesSelection {
@@ -91,8 +95,8 @@ export function useFilesSelection(body: { current: HTMLDivElement | null }, scop
         onPointerCancel: endPress,
         // ⋮ on one of several selected rows is the selection's menu, as a right click there is: on touch, the only way to it.
         onClickCapture: (e) => {
-            const row = rowAt(e.target), button = row && menuButtonOf(row), now = latest.current.sel.keys;
-            if (!button?.contains(e.target as Node) || now.size < 2 || !now.has(row!.dataset.sel!)) return;
+            const button = (e.target as Element).closest?.(".fp-more-btn"), row = button && rowOfButton(button), now = latest.current.sel.keys;
+            if (!row || now.size < 2 || !now.has(row.dataset.sel!)) return;
             e.preventDefault();
             e.stopPropagation();
             const r = button.getBoundingClientRect();
