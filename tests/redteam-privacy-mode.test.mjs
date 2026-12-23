@@ -765,7 +765,14 @@ test("the focus line with a covered tab in front answers as unknown focus", T, a
 
 // --- the composer, and a session command: told, not sent; a cancel sent --------------------------------------------
 
-async function boundSession() {
+// A page event's session key is an async digest, so the index row is not there the moment the event is relayed: wait
+// for it by polling, bounded, and throw if it never arrives so an unindexed session fails its row instead of skipping
+// the route it names.
+const ROUTE_POLL_ATTEMPTS = 300;
+const ROUTE_POLL_MS = 10;
+
+/** A page session bound to tab 7, indexed and (unless `covered: false`) on a covered tab. Throws if it never indexes. */
+async function boundSession({ covered = true } = {}) {
     const pageSends = [], completions = [];
     const bg = loadBackground({
         siteGate: true,
@@ -786,11 +793,27 @@ async function boundSession() {
         },
     });
     const HASH = "aaaa0001";
-    await bg.send({ type: "ML_SESSION_EVENT", event: { kind: "agent", id: HASH, ts: 1, save: false, session: { hash: HASH, turn: 0 }, task: "go", model: "m", maxSteps: 5, config: null } }, pageSender(7, VAULT));
-    await new Promise((r) => setTimeout(r, 50));
-    bg.setLocal({ [KEY]: onTab([7]) });
+    const origin = new URL(VAULT).origin;
     // The person names a page-built session by the worker's id: the page's origin key (docs/dev/state.md).
-    return { bg, HASH: pageKey(new URL(VAULT).origin, HASH), pageSends, completions };
+    const key = pageKey(origin, HASH);
+    await bg.send({ type: "ML_SESSION_EVENT", event: { kind: "agent", id: HASH, ts: 1, save: false, session: { hash: HASH, turn: 0 }, task: "go", model: "m", maxSteps: 5, config: null } }, pageSender(7, VAULT));
+    // Poll the index (the snapshot an extension page reads over the ml-sessions port) until the session is routable:
+    // its row exists on the tab's origin, which is what pageHashFor needs before it hands the page a message.
+    const probe = bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
+    const routable = () => {
+        probe.send({ type: "sessions" });
+        const snapshot = probe.messages.filter((m) => m.type === "index" && m.update?.type === "snapshot").pop();
+        return !!snapshot?.update.sessions.some((s) => s.id?.hash === key && s.origin === origin);
+    };
+    let ready = false;
+    for (let i = 0; i < ROUTE_POLL_ATTEMPTS && !ready; i++) {
+        ready = routable();
+        if (!ready) await new Promise((r) => setTimeout(r, ROUTE_POLL_MS));
+    }
+    probe.disconnect();
+    if (!ready) throw new Error(`boundSession: session ${key} was not routable after ${ROUTE_POLL_ATTEMPTS} attempts`);
+    if (covered) bg.setLocal({ [KEY]: onTab([7]) });
+    return { bg, HASH: key, pageSends, completions };
 }
 const race = (p, ms = 200) => Promise.race([p.then((r) => ({ answered: r }), (e) => ({ rejected: String(e) })), new Promise((r) => setTimeout(() => r({ timeout: true }), ms))]);
 
@@ -798,6 +821,10 @@ test("the composer: a send to a covered page-bound session is not relayed to the
     const { bg, HASH, pageSends } = await boundSession();
     await race(bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: HASH, text: "hi" }, EXT));
     assert.deepEqual(pageSends.filter(([, ty]) => ty === "ML_SESSION_TO_PAGE"), [], "the person's message was relayed to a covered tab");
+    // Positive control: the same send is relayed when the tab is not covered.
+    const open = await boundSession({ covered: false });
+    await race(open.bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: open.HASH, text: "hi" }, EXT));
+    assert.ok(open.pageSends.some(([, ty, action]) => ty === "ML_SESSION_TO_PAGE" && action === "send"), `positive control: the send was not relayed to an uncovered tab: ${JSON.stringify(open.pageSends)}`);
 });
 
 test("the composer: a cancel is still sent to the covered tab", T, async () => {
@@ -825,6 +852,15 @@ test("a session command to a covered page-bound session sends nothing to the pag
     port.send({ type: "cmd", id: 10, command: { type: "session.cancel", session: { runtime: "local", hash: HASH } } });
     for (let i = 0; i < 100 && !port.messages.some((m) => m.type === "result" && m.id === 10); i++) await tick();
     assert.ok(pageSends.some(([, ty, action]) => ty === "ML_SESSION_TO_PAGE" && action === "cancel"), `the cancel was not relayed: ${JSON.stringify(pageSends)}`);
+    // Positive control: the same session.send command is relayed when the tab is not covered.
+    const open = await boundSession({ covered: false });
+    const openPort = open.bg.connect("ml-sessions", EXT);
+    openPort.send({ type: "sessions" });
+    await new Promise((r) => setTimeout(r, 30));
+    openPort.send({ type: "cmd", id: 12, command: { type: "session.send", session: { runtime: "local", hash: open.HASH }, text: "from the chat page" } });
+    for (let i = 0; i < 100 && !openPort.messages.some((m) => m.type === "result" && m.id === 12); i++) await tick();
+    assert.ok(openPort.messages.some((m) => m.type === "result" && m.id === 12), "positive control: the command was never answered");
+    assert.ok(open.pageSends.some(([, ty, action]) => ty === "ML_SESSION_TO_PAGE" && action === "send"), `positive control: a session send was not relayed to an uncovered tab: ${JSON.stringify(open.pageSends)}`);
 });
 
 test("a session command's answer names privacy mode, not a false reachability", T, async () => {
