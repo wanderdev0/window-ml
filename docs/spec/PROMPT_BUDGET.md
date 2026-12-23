@@ -816,3 +816,21 @@ characters of the request's JSON and estimated at ~4 characters a token (`estTok
   DEFAULT row in `tests/compile-view-host.test.mjs` asserts on both exec paths. A page-built run, and one handed over to the
   worker, is never offered `compile_view` (`PAGE_RUN_UNUSABLE_BUILTINS`), so `withToolDetails` never has to inline
   compile_view's details for a run that has no docs tool.
+
+## 2026-12-23: the tools a page offered (`src/sw/page-tool-text.ts`, FUNCTION_SURFACE.md, "Page-offered tools")
+
+Paid only with `functionSurface` on, by a run the person starts on an approved page that offered tools. Every other run:
+zero characters, the same bytes. Measured with the origin `https://shop.example.com` (24 characters).
+
+| Text | Who pays | Characters | Tokens (÷4) |
+| --- | --- | ---: | ---: |
+| The prompt line, one tool named `add_to_basket` | every call of such a run | 287 | ~72 |
+| The prompt line, five tools | the same | 333 | ~83 |
+| The prompt line at its bound (32 names of 64 characters, 256 tools), without the origin | the same | 2,376 | ~594 |
+| The listing's first line | one listing call | 151 | ~38 |
+| The listing at its bound, in UTF-8 bytes | one listing call | 8,219 | ~2,055 |
+| A refusal (`PAGE_REFUSAL`, a tool named `search`) | one refused call | 100 to 172 | 25 to 43 |
+
+The page chooses the names, so it chooses the line's length up to the bound: that is why the line has a bound of its own
+and carries no description. Descriptions and parameters are paid only when code lists them, and `exec`'s own result limit
+(500 characters unless the call asks for more) applies to what it returns of them.

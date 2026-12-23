@@ -387,7 +387,8 @@ export interface MlApi {
     /** Offer tools to a run the person starts on this page: each `{ name, capabilities, description?, parameters?, summary? }`
      *  (`requiresApproval` is accepted and ignored). Replaces the last offer; `[]` withdraws it, and a refused offer clears
      *  it. Held for this document only. Rejects with `ml.offerTools refused: <why>.` With the setting "Survey the page from code instead of tools" on, a
-     *  run the person starts stores the offer; nothing in this build calls the tools. */
+     *  run the person starts stores the offer. A person-started run calls them as `ml.dynamicTools["@page"].<name>(args)`,
+     *  each call asked unless the person's own policy allows it. */
     offerTools(tools: unknown[]): Promise<{ offered: number }>;
     ps(): Promise<LoadedModel[]>;
     /** DEBUG DUMP of everything the resource panel derives its timeline from — the `__mlDebug` stream, the
