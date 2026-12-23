@@ -125,6 +125,8 @@ test("new file, an allow saved while the card waits: it answers the card, no rep
     assert.deepEqual(r.asks.map((a) => [a.state, a.by]), [["allowed", { policy: "my rule" }]]);
     assert.deepEqual(commitsOf(host), [false]);
     assert.deepEqual(reasonOf(r, "put"), ["policy"]);
+    assert.equal(r.value.replaced, false, JSON.stringify(r.value));
+    assert.ok(!JSON.stringify(r.value).includes("my rule"), "the call's code does not read the policy's label");
 });
 
 // --- ml.sh.run: the verdict names who answered the card ---
