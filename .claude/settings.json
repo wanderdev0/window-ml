@@ -1,4 +1,10 @@
 {
+  "permissions": {
+    "allow": [
+      "Bash(node scripts/pr-intake.mjs)",
+      "Bash(node scripts/pr-intake.mjs *)"
+    ]
+  },
   "hooks": {
     "PostToolUse": [
       {

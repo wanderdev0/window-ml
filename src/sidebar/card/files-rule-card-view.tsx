@@ -6,13 +6,14 @@
 
 import type { RenderDescriptor } from "../../contract/contract-render";
 import { shownText } from "../../python/pkg-card";
+import { VisibleText } from "../visible-text";
 
 type FilesRuleCard = Extract<RenderDescriptor, { type: "files-rule" }>;
 
 /** One line of text with its hidden characters replaced, and those characters listed beside it. */
 function Shown({ cls, text }: { cls: string; text: string }) {
     const s = shownText(text);
-    return <span class={cls}>{s.text}{s.hidden.length ? <span class="pkg-escaped">{s.hidden.join(" ")}</span> : null}</span>;
+    return <span class={cls}><VisibleText text={s.text} line />{s.hidden.length ? <span class="pkg-escaped">{s.hidden.join(" ")}</span> : null}</span>;
 }
 
 /**

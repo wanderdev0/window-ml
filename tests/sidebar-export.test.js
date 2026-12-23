@@ -115,6 +115,7 @@ test("export: keeps the raw args alongside a rendered In (both, since there's no
     assert.match(text, /return 6 \* 7/, "the rendered python source is shown");
     assert.match(text, /In · raw args/, "and the raw args disclosure is present");
     assert.match(text, /"cast": "pt"/, "the raw args carry the full tool call the model emitted (not just the code)");
+    assert.match(text, /Mode: pt/, "a cast keeps its line");
 });
 
 test("export: a python_exec df renders as a real <table> (PDF) and a GFM table (markdown)", async () => {
@@ -132,6 +133,7 @@ test("export: a python_exec df renders as a real <table> (PDF) and a GFM table (
     const md = await (await captureExport(w)).blob.text();
     assert.match(md, /<details><summary>input table → df \(2 × 2\)/, "markdown → the df is collapsed into a disclosure (doesn't flood the .md)");
     assert.match(md, /\| Rep \| Q1 \|/, "markdown → GFM table header (inside the disclosure)");
+    assert.doesNotMatch(md, /Mode: /, "a plain script has no mode line, a step stored with one included");
     assert.match(md, /\| Ada \| 120 \|/, "markdown → GFM row (all rows, uncapped)");
 
     const { html } = await capturePrint(w);
