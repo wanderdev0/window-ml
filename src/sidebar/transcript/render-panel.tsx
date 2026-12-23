@@ -498,9 +498,12 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
     const long = total > PY_DF_ROWS || (unknownCount && rows.length >= PY_DF_ROWS);
     const lastRow = data ? data.rowCount : reachable ? count ?? Infinity : rows.length;
     const heldOnly = partial && !data && !reachable;
-    const sortedHeld = heldOnly && at.sort ? `sorted within the first ${fmtN(rows.length)}${ofCount}` : null;
-    const range = at.pending ? "reading the whole table…"
-        : sortedHeld ?? `${shown.length ? `${fmtN(start + 1)}-${fmtN(start + shown.length)}` : "0"}${heldOnly ? ` of the first ${fmtN(rows.length)}${ofCount}` : ofCount}`;
+    const onScreen = shown.length ? `${fmtN(start + 1)}-${fmtN(start + shown.length)}` : "0";
+    // Rows held with the rest unreadable: one page of them is said once, more than one says which page as well.
+    const heldRows = `first ${fmtN(rows.length)}`, onePage = rows.length <= PY_DF_ROWS;
+    const heldText = at.sort ? `${onePage ? "" : `${onScreen}, `}sorted within the ${heldRows}${ofCount}`
+        : onePage ? `${heldRows}${ofCount} rows` : `${onScreen} of the ${heldRows}${count === null ? "" : ` (${fmtN(count)} in all)`}`;
+    const range = at.pending ? "reading the whole table…" : heldOnly ? heldText : `${onScreen}${ofCount}`;
     const rangeTip = heldOnly && !at.pending ? `The whole table cannot be read: ${blocked}. The pages and the sort cover only the rows the panel holds.` : undefined;
     const more = (count ?? rows.length) - shown.length;
     const startResize = (c: number, e: any) => {
@@ -591,7 +594,7 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
                     : <>
                         {more > 0 ? <div class="dim r-py-more">… {fmtN(more)} more rows</div> : null}
                         {/* A short table can still be held in part (a page's rows cut to the cell cap). */}
-                        {sortedHeld ? <div class="dim r-py-more">{sortedHeld}</div> : null}
+                        {heldOnly && at.sort ? <div class="dim r-py-more">{heldText}</div> : null}
                     </>}
                 </>}
             </div>

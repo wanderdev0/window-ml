@@ -152,14 +152,15 @@ copy control make, shared with them (`readWholeTable`, the last 4 tables kept).
 **The bound.** That read answers every row or refuses. It never answers a part. It refuses past 5,000,000 cells, rows
 times columns (`MAX_STORED_READ_CELLS`), and the decoded table is held in the panel's memory while it is one of the 4.
 
-**Where the whole table cannot be read** the control pages the rows held and says what they are: `1-200 of the first 200
-of 50,000`, with the reason on its tip. That is a host with no value store (the chat page), a value the store no longer
+**Where the whole table cannot be read** the control pages the rows held and says what they are: `first 200 of 50,000 rows`, or
+with more than a page held `201-400 of the first 1,000 (50,000 in all)`, with the reason on its tip. That is a host with no value store (the chat page), a value the store no longer
 has, a table past the bound, and a table with two columns of one name, because the read finds a column by its name and
 would answer the first one's cells for both.
 
 **A sort orders the whole table or says it did not.** While the whole table loads, the rows stay in the order they
 were and the control says it is reading. Where it cannot be read, the sort orders the rows held and the control reads
-`sorted within the first 200 of 50,000`. A sort returns to the first page. The index gutter keeps each row's place in the source.
+`sorted within the first 200 of 50,000`, after the rows on screen where more than a page is held (`201-400, sorted within
+the first 1,000 of 50,000`). A sort returns to the first page. The index gutter keeps each row's place in the source.
 
 **The count** is the source's own (`rowCount`), or the rows held where they are all there is. Where the source's count
 is not known, none is printed.

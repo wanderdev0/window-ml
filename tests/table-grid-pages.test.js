@@ -201,8 +201,8 @@ test("pages: where the whole table cannot be read, the control names the rows he
         await openTableStep(w, "pgno", table(200, { rowCount: c.rowCount, ...(c.columns ? { columns: c.columns } : {}), ...(value ? { value } : {}) }));
         await showRows(w);
         const of = c.rowCount.toLocaleString("en-US");
-        await until(w, () => range(w) === `1-200 of the first 200 of ${of}`);
-        assert.equal(range(w), `1-200 of the first 200 of ${of}`, c.name);
+        await until(w, () => range(w) === `first 200 of ${of} rows`);
+        assert.equal(range(w), `first 200 of ${of} rows`, c.name);
         assert.match(await hoverTip(w, $(w, ".r-df-range")), c.why, c.name);
         assert.equal(nextBtn(w).disabled, true, c.name);
         assert.ok(byName(w, /^copy 200 rows$/), c.name);
@@ -218,8 +218,13 @@ test("pages: rows held past one page are paged, and > stops at the last of them 
     await openTableStep(w, "pg250", table(250, { rowCount: 50_000 }));
     await showRows(w);
     await press(w, nextBtn(w));
-    assert.equal(range(w), "201-250 of the first 250 of 50,000");
+    assert.equal(range(w), "201-250 of the first 250 (50,000 in all)");
     assert.equal(nextBtn(w).disabled, true);
+    // Sorted, the line still says which page this is.
+    await press(w, header(w, "id"));
+    assert.equal(range(w), "1-200, sorted within the first 250 of 50,000");
+    await press(w, nextBtn(w));
+    assert.equal(range(w), "201-250, sorted within the first 250 of 50,000");
 });
 
 test("pages: a table at the cell bound is offered whole, one row past it is not, and the read refuses rather than cuts", async () => {
@@ -246,7 +251,7 @@ test("pages: where the source's count is not known, none is printed", async () =
     const w = await loadSidebarWorld();
     await openTableStep(w, "pgunk", table(200, { truncated: true }));
     await showRows(w);
-    assert.equal(range(w), "1-200 of the first 200");
+    assert.equal(range(w), "first 200 rows");
     await press(w, header(w, "id"));
     assert.equal(range(w), "sorted within the first 200");
     assert.ok(byName(w, /^copy 200 rows$/));
