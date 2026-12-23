@@ -710,7 +710,7 @@ test("a page cannot make the worker replay a run's history to its tab again and 
 const FORMER_RUN_TAB_TYPES = [
     "FETCH_LLM", "ABORT_TASK", "MODEL_CAPS", "GET_MODEL", "GET_CONFIG",
     "CAPTURE_TAB", "FETCH_IMAGE_B64", "FETCH_URL", "PYTHON_EXEC", "FETCH_SHEET",
-    "LIST_SERVER_TOOLS", "SERVER_TOOL_EXEC", "CDP_SHADOW_RESOLVE",
+    "LIST_SERVER_TOOLS", "SERVER_TOOL_EXEC",   // CDP_SHADOW_RESOLVE was one too: no page can start it at all now (sealed-root-reach.test.mjs)
 ];
 
 /** `bg.send`, raced against a bound: a type let through to a handler that never answers must fail the test, not hang it. */

@@ -1095,56 +1095,69 @@ function shadowCdp(method, params) {
     return undefined;   // Runtime.releaseObject etc.
 }
 
-test("CDP_SHADOW_RESOLVE reads inside a SEALED closed shadow root via CDP (read-only: never clicks)", async () => {
+/** One describeElement call in a run the person started, whose worker resolves the model's `>>>` selector over `cdp`.
+ *  Returns the worker and what the model was told. */
+async function driveSealedDescribe(cdp, { on = true, selector = "sealed-host >>> .inner" } = {}) {
+    let n = 0, told = null;
+    const bg = loadBackground({
+        config: baseConfig({ cdp: on }), openTabs: [{ id: 7, windowId: 1, active: true, url: "https://x.test/", title: "x" }], onDebuggerCommand: cdp,
+        onFetch: (call) => {
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
+            if (++n === 1) return jsonResponse({ choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "describeElement", arguments: JSON.stringify({ selector }) } }] } }] });
+            told = String([...call.body.messages].reverse().find((m) => m.role === "tool")?.content);
+            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: async (_t, msg) => (msg?.type === "RUN_TOOL_IN_PAGE" && msg.payload?.name === "describeElement" && !msg.payload.precheck ? { result: "", cdpShadowResolve: { selector } } : undefined),
+    });
+    await bg.context.__mlStartUserRunForTest(7, { task: "describe it", surface: "hud" });
+    for (let i = 0; i < 3000 && n < 2; i++) await new Promise((r) => setTimeout(r, 0));
+    assert.equal(n, 2, "control: the run took both its turns");
+    return { bg, told };
+}
+const insideRootAsked = (bg) => bg.debuggerCalls.some((c) => c[2] === "DOM.querySelectorAll" && c[3]?.nodeId === 20);
+
+test("the shadow resolver reads inside a SEALED closed shadow root via CDP (read-only: never clicks)", async () => {
     const clicks = [];
-    const bg = loadBackground({ config: baseConfig({ cdp: true }), onDebuggerCommand: (m, p) => { if (m === "Input.dispatchMouseEvent") clicks.push(p); return shadowCdp(m, p); } });
-    const res = await bg.send({ type: "CDP_SHADOW_RESOLVE", payload: { selector: "sealed-host >>> .inner", tabId: 7 } }, { tab: { id: 7, url: "https://x.test/" } });
-    assert.deepEqual(res.data, [{ line: 'button.inner "Go"', cx: 50, cy: 60, w: 40, h: 20 }], "resolved the sealed inner element via CDP");
+    const { bg, told } = await driveSealedDescribe((m, p) => { if (m === "Input.dispatchMouseEvent") clicks.push(p); return shadowCdp(m, p); });
+    assert.match(told, /1 element inside a sealed shadow root[\s\S]*#0: button\.inner "Go"/, "resolved the sealed inner element via CDP");
     assert.equal(clicks.length, 0, "READ-ONLY: it dispatches no click");
     assert.ok(bg.debuggerCalls.some(c => c[0] === "attach"), "attached the debugger to read");
 });
 
-// Attack 17: the shell's own roots are CLOSED to the page, and CDP pierces closed roots. A page sends this message, so
-// the resolver must not walk into one of our hosts: `#ml-sb-card >>> *` would read the card's DOM (describe lines, text,
-// coordinates) that `host.shadowRoot` no longer gives.
+// Attack 17: the shell's own roots are CLOSED to the page, and CDP pierces closed roots. A page's reply can name the
+// call but not its selector; still, no selector may walk into one of our hosts: `#ml-sb-card >>> *` would read the card's
+// DOM (describe lines, text, coordinates) that `host.shadowRoot` no longer gives.
 for (const id of ["ml-sb-root", "ml-sb-card", "ml-sb-root-hl"]) {
-    test(`CDP_SHADOW_RESOLVE never descends into the shell's own host #${id} (a page's selector cannot read our closed root)`, async () => {
-        const cdp = (m, p) => (m === "DOM.describeNode" && p.nodeId === 10)
+    test(`the shadow resolver never descends into the shell's own host #${id}`, async () => {
+        const { bg, told } = await driveSealedDescribe((m, p) => (m === "DOM.describeNode" && p.nodeId === 10)
             ? { node: { attributes: ["style", "all: initial !important;", "id", id], shadowRoots: [{ nodeId: 20 }] } }
-            : shadowCdp(m, p);
-        const bg = loadBackground({ config: baseConfig({ cdp: true }), onDebuggerCommand: cdp });
-        const res = await bg.send({ type: "CDP_SHADOW_RESOLVE", payload: { selector: "sealed-host >>> .inner" } }, { tab: { id: 7, url: "https://x.test/" } });
-        assert.deepEqual(res.data, [], "nothing inside our root is resolved");
-        assert.ok(!bg.debuggerCalls.some((c) => c[2] === "DOM.querySelectorAll" && c[3]?.nodeId === 20), "never queried inside our root");
+            : shadowCdp(m, p));
+        assert.match(told, /found nothing there/, "nothing inside our root is resolved");
+        assert.ok(bg.debuggerCalls.some((c) => c[2] === "DOM.querySelectorAll" && c[3]?.selector === "sealed-host"), "control: the resolver ran");
+        assert.ok(!insideRootAsked(bg), "never queried inside our root");
     });
 }
-test("CDP_SHADOW_RESOLVE never descends into our root under a host the page renamed (the root holds the shell's stylesheet)", async () => {
+test("the shadow resolver never descends into our root under a host the page renamed (the root holds the shell's stylesheet)", async () => {
     // The host's id is the page's to change; what is inside our closed root is not.
-    const cdp = (m, p) => (m === "DOM.describeNode" && p.nodeId === 10) ? { node: { attributes: ["id", "renamed"], shadowRoots: [{ nodeId: 20 }] } }
+    const { bg, told } = await driveSealedDescribe((m, p) => (m === "DOM.describeNode" && p.nodeId === 10) ? { node: { attributes: ["id", "renamed"], shadowRoots: [{ nodeId: 20 }] } }
         : (m === "DOM.describeNode" && p.nodeId === 20) ? { node: { children: [{ attributes: ["id", "ml-sb-style"] }, { attributes: ["id", "ml-sb-card-wrap"] }] } }
-        : shadowCdp(m, p);
-    const bg = loadBackground({ config: baseConfig({ cdp: true }), onDebuggerCommand: cdp });
-    const res = await bg.send({ type: "CDP_SHADOW_RESOLVE", payload: { selector: "sealed-host >>> .inner" } }, { tab: { id: 7, url: "https://x.test/" } });
-    assert.deepEqual(res.data, [], "nothing inside our root is resolved");
-    assert.ok(!bg.debuggerCalls.some((c) => c[2] === "DOM.querySelectorAll" && c[3]?.nodeId === 20), "never queried inside our root");
+        : shadowCdp(m, p));
+    assert.match(told, /found nothing there/, "nothing inside our root is resolved");
+    assert.ok(!insideRootAsked(bg), "never queried inside our root");
 });
-test("CDP_SHADOW_RESOLVE skips a root it cannot describe (fails closed)", async () => {
-    const cdp = (m, p) => { if (m === "DOM.describeNode" && p.nodeId === 20) throw new Error("No node with given id found"); return shadowCdp(m, p); };
-    const bg = loadBackground({ config: baseConfig({ cdp: true }), onDebuggerCommand: cdp });
-    const res = await bg.send({ type: "CDP_SHADOW_RESOLVE", payload: { selector: "sealed-host >>> .inner" } }, { tab: { id: 7, url: "https://x.test/" } });
-    assert.deepEqual(res.data, []);
+test("the shadow resolver skips a root it cannot describe (fails closed)", async () => {
+    const { bg, told } = await driveSealedDescribe((m, p) => { if (m === "DOM.describeNode" && p.nodeId === 20) throw new Error("No node with given id found"); return shadowCdp(m, p); });
+    assert.match(told, /found nothing there/);
+    assert.ok(!insideRootAsked(bg));
 });
-test("CDP_SHADOW_RESOLVE still descends into a page host whose id only resembles ours", async () => {
-    const cdp = (m, p) => (m === "DOM.describeNode" && p.nodeId === 10) ? { node: { attributes: ["id", "my-ml-sb-root"], shadowRoots: [{ nodeId: 20 }] } } : shadowCdp(m, p);
-    const bg = loadBackground({ config: baseConfig({ cdp: true }), onDebuggerCommand: cdp });
-    const res = await bg.send({ type: "CDP_SHADOW_RESOLVE", payload: { selector: "sealed-host >>> .inner" } }, { tab: { id: 7, url: "https://x.test/" } });
-    assert.equal(res.data.length, 1);
+test("the shadow resolver still descends into a page host whose id only resembles ours", async () => {
+    const { told } = await driveSealedDescribe((m, p) => (m === "DOM.describeNode" && p.nodeId === 10) ? { node: { attributes: ["id", "my-ml-sb-root"], shadowRoots: [{ nodeId: 20 }] } } : shadowCdp(m, p));
+    assert.match(told, /1 element inside a sealed shadow root/);
 });
 
-test("CDP_SHADOW_RESOLVE is refused when the cdp flag is off (never attaches)", async () => {
-    const bg = loadBackground({ config: baseConfig({ cdp: false }) });
-    const res = await bg.send({ type: "CDP_SHADOW_RESOLVE", payload: { selector: "sealed-host >>> .inner", tabId: 7 } }, { tab: { id: 7 } });
-    assert.match(res.error, /off|enable/i, "actionable: enable CDP");
+test("the shadow resolver never attaches when the cdp flag is off", async () => {
+    const { bg, told } = await driveSealedDescribe(shadowCdp, { on: false });
+    assert.match(told, /turn on "Debugger-based actions \(CDP\)"/, "actionable: enable CDP");
     assert.equal(bg.debuggerCalls.length, 0, "never attached the debugger");
 });
 
@@ -1156,7 +1169,7 @@ async function driveCdpShadowClick({ cdp, resolveEmpty = false }) {
     let toolResult = null, n = 0, bg;
     const sel = "sealed-host >>> .inner";
     bg = loadBackground({
-        config: baseConfig({ cdp }),
+        config: baseConfig({ cdp }), openTabs: [{ id: 8, windowId: 1, active: true, url: "https://x.test/", title: "x" }],
         onDebuggerCommand: (m, p) => {
             if (m === "Input.dispatchMouseEvent") { clicks.push(p); return undefined; }
             if (resolveEmpty && m === "DOM.querySelectorAll" && p.selector === ".inner") return { nodeIds: [] };
@@ -1180,11 +1193,8 @@ async function driveCdpShadowClick({ cdp, resolveEmpty = false }) {
             return undefined;
         },
     });
-    await bg.send({ type: "START_RUN", payload: {
-        runId: "cs", task: "click it", systemPrompt: "S",
-        tools: [{ name: "click", requiresApproval: true, description: "", parameters: { type: "object", properties: { selector: { type: "string" } } }, capabilities: [] }],
-        model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
-    } }, { tab: { id: 8 } });
+    await bg.context.__mlStartUserRunForTest(8, { task: "click it", surface: "hud" });
+    for (let i = 0; i < 3000 && toolResult === null; i++) await new Promise((r) => setTimeout(r, 0));
     await new Promise(r => setTimeout(r, 0));   // let the run's .finally (releaseDebugger) settle
     return { toolResult, clicks, attached: bg.debuggerCalls.some(c => c[0] === "attach") };
 }
@@ -1223,7 +1233,7 @@ async function driveCdpType({ cdp, mode = "focus", text = "hi", submit = false, 
     const selector = mode === "focus" ? "@focus" : mode === "pt" ? "@pt:1" : "sealed-host >>> .inner";
     const callArgs = toolName === "type" ? { selector, text, ...(submit ? { submit } : {}) } : { selector };
     bg = loadBackground({
-        config: baseConfig({ cdp }),
+        config: baseConfig({ cdp }), openTabs: [{ id: 8, windowId: 1, active: true, url: "https://x.test/", title: "x" }],
         onDebuggerCommand: (m, p) => {
             if (m === "Input.dispatchKeyEvent") { keys.push(p); return undefined; }
             if (m === "Input.dispatchMouseEvent") { mouse.push(p); return undefined; }
@@ -1244,11 +1254,8 @@ async function driveCdpType({ cdp, mode = "focus", text = "hi", submit = false, 
             return undefined;
         },
     });
-    await bg.send({ type: "START_RUN", payload: {
-        runId: "ct", task: "type it", systemPrompt: "S",
-        tools: [{ name: toolName, requiresApproval: true, description: "", parameters: { type: "object", properties: { selector: { type: "string" }, text: { type: "string" }, submit: { type: "boolean" } } }, capabilities: [] }],
-        model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
-    } }, { tab: { id: 8 } });
+    await bg.context.__mlStartUserRunForTest(8, { task: "type it", surface: "hud" });
+    for (let i = 0; i < 3000 && toolResult === null; i++) await new Promise((r) => setTimeout(r, 0));
     await new Promise(r => setTimeout(r, 0));
     return { toolResult, keys, mouse, attached: bg.debuggerCalls.some(c => c[0] === "attach") };
 }

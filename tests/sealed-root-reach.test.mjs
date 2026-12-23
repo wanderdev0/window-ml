@@ -71,7 +71,7 @@ async function run(by, call, reply) {
     for (let i = 0; i < 3000 && turns < 2; i++) await tick();
     assert.equal(turns, 2, "control: the run took both its turns");
     assert.equal(sent, 1, "control: the call reached the page");
-    return { ...seen, answer: JSON.stringify(answer ?? null), result: (last ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)).join("\n") };
+    return { ...seen, attached: bg.debuggerCalls.some((c) => c[0] === "attach"), answer: JSON.stringify(answer ?? null), result: (last ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)).join("\n") };
 }
 
 const click = (args = {}) => ({ name: "click", args: { selector: SEL, ...args } });
@@ -79,19 +79,22 @@ const type = (args = {}) => ({ name: "type", args: { selector: SEL, text: "hi", 
 
 // --- what a page sends ---
 
-test("a page's own request to resolve a sealed root is answered, with nothing, and the debugger is never attached", T, async () => {
+test("a page's own request to resolve a sealed root gets nothing, never attaches the debugger, and is not left waiting", T, async () => {
     const { seen, cmd } = sealed();
     const bg = loadBackground({ config, openTabs: [SITE], onDebuggerCommand: cmd });
-    let timer;
-    const late = new Promise((r) => { timer = setTimeout(() => r("no answer"), 3000); });
-    try {
-        const res = await Promise.race([bg.send({ type: "CDP_SHADOW_RESOLVE", payload: { selector: SEL } }, { tab: { id: SITE.id, url: SITE.url } }), late]);
-        assert.notEqual(res, "no answer", "a page still running the script from before an update must not wait for ever");
-        assert.equal(res?.data, undefined);
-        assert.ok(!JSON.stringify(res ?? null).includes("Inner-4471"));
-    } finally { clearTimeout(timer); }
+    const { kept, answered } = bg.sendKept({ type: "CDP_SHADOW_RESOLVE", payload: { selector: SEL } }, { tab: { id: SITE.id, url: SITE.url } });
+    // A handler that keeps no channel open lets Chrome close it, which answers the asker with an error.
+    if (kept) assert.equal((await answered)?.data, undefined);
+    for (let i = 0; i < 50; i++) await tick();
     assert.deepEqual(seen.asked, []);
     assert.equal(bg.debuggerCalls.length, 0);
+    assert.ok(!kept, "the worker has no handler that holds this message");
+});
+
+test("control: describeElement in a run the person started attaches the debugger and resolves", T, async () => {
+    const r = await run("person", { name: "describeElement", args: { selector: SEL } }, { result: "", cdpShadowResolve: { selector: SEL } });
+    assert.ok(r.attached);
+    assert.match(r.result, /2 elements inside a sealed shadow root[\s\S]*Inner-4471/);
 });
 
 // --- a run a page built ---

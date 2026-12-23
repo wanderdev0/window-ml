@@ -6,7 +6,7 @@
 
 import type { MlTool, ToolResult, ToolContext } from "../contract/contract-agent";
 import type { AnswerMedia } from "../contract/contract-render";
-import { verifiesInWorker, type VerifyArea } from "./builtin-tools";
+import { sealedRefused, verifiesInWorker, type VerifyArea } from "./builtin-tools";
 /** Serialize a screenshot-crop of each designated `answer` element for the HUD completion card. ml-backed
  *  (built in injected.ts), so the pure domTools stay pure — the answer tool just calls it when present. */
 export type CaptureAnswer = (els: Element[], note?: string, show?: "inline" | "highlight") => Promise<AnswerMedia[]>;
@@ -29,11 +29,6 @@ export function answerMediaShape(els: Element[], show?: "inline" | "highlight"):
         return { image: "", selector: elPath(el), kind: isImg ? "image" : "element", mode: show || (isImg ? "inline" : "highlight") };
     });
 }
-// A CDP-backed resolve of a `>>>` selector across SEALED (closed/declarative) shadow roots — the discovery
-// half of the sealed-shadow reach. Returns describe lines (tag#id.classes "text") for each match, or null when
-// the debugger is off / nothing resolved. ml-backed (round-trips to the background), injected so the pure
-// domTools stay ml-free. Used by describeElement to reveal content a page selector can't enter.
-export type ShadowResolve = (selector: string) => Promise<{ line: string }[] | null>;
 import { truncate, clipOut, clipValue, errText, elPath, normalizeText, clickSelector, elLine, describeSkeleton, queryAll, deepQueryAll, closedShadowHosts, frameHostOf, selectorError, isCspEvalBlocked, firstHopSealed, isSealedHost } from "../dom/dom";
 import { expandPointers, execCodeIn } from "../pointers/pointer-macro";   // `@tool:` fantasy syntax → a real dereference call
 import { execErrorLine, execErrorExcerpt, evalWrapper, asyncWrapper } from "./exec-trace";       // a stack frame → the model's own line number
@@ -76,7 +71,7 @@ function derefValue(read: DerefRead, warn: (s: string) => void): DerefText {
 // a loose selector's wrong pick doesn't silently mislead the run (the model can narrow it).
 /**
  * describeElement's result for a `>>>` path into a sealed shadow root: what the debugger resolved inside it, or the
- * sentence for nothing found (or the debugger off). One text for the page's resolve and the worker's (sw-run-host.ts).
+ * sentence for nothing found (or the debugger off). For a run the worker drives (sw-run-host.ts).
  * @param selector the model's `>>>` selector
  * @param matches the resolved describe lines, or null when nothing was resolved
  * @returns the tool's result
@@ -146,7 +141,7 @@ const shadowScanNote = (ctx?: ToolContext): string => {
 
 // Pass this array (or a superset — `[...ml.domTools, myTool]`) to ml.agent. Each
 // tool returns a short string; observations never balloon into raw HTML.
-export const makeDomTools = (defineTool: (tool?: Partial<MlTool>) => MlTool, verifyArea?: VerifyArea, captureAnswer?: CaptureAnswer, shadowResolve?: ShadowResolve): MlTool[] => {
+export const makeDomTools = (defineTool: (tool?: Partial<MlTool>) => MlTool, verifyArea?: VerifyArea, captureAnswer?: CaptureAnswer): MlTool[] => {
     const T = defineTool;
     /** Resolve an `answer` designation in this page's DOM: the matches (the first 50 kept), their preview, and a
      *  screenshot crop of each for the HUD card (best effort: a failed capture omits the media, the answer stands).
@@ -325,25 +320,21 @@ export const makeDomTools = (defineTool: (tool?: Partial<MlTool>) => MlTool, ver
                 },
                 required: ["selector"]
             },
-            // Stays SYNCHRONOUS on the common paths; ONLY the sealed-shadow discovery (rare, `>>>` into a closed
-            // root) returns a Promise — so the CDP round-trip is awaited without making every describe async.
-            run: ({ selector, depth = 2 }: { selector: string; depth?: number }, ctx?: ToolContext): string | ToolResult | Promise<string | ToolResult> => {
+            run: ({ selector, depth = 2 }: { selector: string; depth?: number }, ctx?: ToolContext): string | ToolResult => {
                 let els: Element[];
                 try { els = queryAll(selector); }
                 catch (e) { return selectorError(selector, e as Error); }
                 const el = els[0];
                 if (!el) {
-                    // A `>>>` path into a SEALED (closed/declarative) shadow root finds nothing HERE. If the
-                    // debugger is on, resolve it via CDP (which pierces the closed root) and LIST what's inside —
-                    // so the model can discover the content, then click({ selector, index }) reaches it the same way.
-                    // For a run the worker drives, the WORKER resolves it (the page sends nothing for such a run).
-                    if (firstHopSealed(selector) && verifiesInWorker(ctx)) return { content: "", cdpShadowResolve: { selector } };
-                    if (firstHopSealed(selector)) return (async (): Promise<string> => sealedDescribe(selector, shadowResolve ? await shadowResolve(selector).catch(() => null) : null))();
+                    // A `>>>` path into a SEALED (closed/declarative) shadow root finds nothing HERE. For a run the worker
+                    // drives, the WORKER resolves the model's selector through the debugger and LISTS what is inside, and
+                    // click({ selector, index }) reaches it the same way. Any other caller is told it cannot be entered.
+                    if (firstHopSealed(selector)) return verifiesInWorker(ctx) ? { content: "", cdpShadowResolve: { selector } } : sealedRefused(selector, ctx?.hasTool);
                     return `No element matches "${selector}".`;
                 }
                 // If the matched element is ITSELF a sealed host, describeSkeleton stops at its boundary — point the
-                // model at the `>>>` + debugger path to see inside (only when the resolver is wired this run).
-                const sealedHint = shadowResolve && isSealedHost(el)
+                // model at the `>>>` + debugger path to see inside (only in a run whose sealed roots the worker resolves).
+                const sealedHint = verifiesInWorker(ctx) && isSealedHost(el)
                     ? `\n\n⚠ ${elLine(el)} is a SEALED shadow host — its contents are behind a boundary describeSkeleton can't enter. Inspect them with describeElement({ selector: "${selector} >>> *" }); the debugger pierces it.`
                     : "";
                 return { content: firstOfNote(selector, els.length) + describeSkeleton(el, Math.min(Math.max(depth, 0), 4), "", ctx?.hasTool("locate")) + sealedHint, elements: [el] };

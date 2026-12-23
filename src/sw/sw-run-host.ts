@@ -40,6 +40,7 @@ import { asOurBuiltins, builtinTexts, ourToolTexts, toolsRemovedLine } from "./b
 import { type RequestHint, hintSession, HASH_RE } from "../contract/contract-run";
 import { externalSheetIds, clipOut, clipValue, isCurrentPage } from "../dom/dom";
 import { sealedDescribe } from "../tools/tools";
+import { sealedRefused } from "../tools/builtin-tools";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
 import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission, releaseDebugger, releaseDebuggerAfter } from "./sw-cdp";
 import { grantsFor, dropCallGrants, serverToolKey, pendingApprovals, grantCredFetch, grantOnceFetch, consentFetch, fetchConsent, resolveApproval } from "./sw-consent";
@@ -2146,11 +2147,16 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         // above, and the trusted background performs the CDP click (the page can't). Gated on
                         // the `cdp` flag (on by default; cdpClick() itself checks the debugger permission).
                         // describeElement into a SEALED shadow root, for a run the worker drives: the worker resolves the MODEL's
-                        // selector through the debugger and writes the result (tools.ts `sealedDescribe`), where the page used to
-                        // send CDP_SHADOW_RESOLVE itself. A page-built run's page resolves its own (an approved site's).
+                        // selector through the debugger and writes the result (tools.ts `sealedDescribe`). A run a
+                        // page built resolves nothing in a sealed root, for any of the three tools: see `sealedAsk` below.
                         // Only describeElement asks for it: the page's echo on another tool is dropped, so it cannot drive the debugger.
                         if (env?.cdpShadowResolve && name !== "describeElement") { env = { ...env }; delete env.cdpShadowResolve; }
-                        if (env?.cdpShadowResolve && byWorker()) {
+                        const sealedAsk = env?.cdpShadowResolve || env?.cdpShadowClick || typeof env?.cdpType?.selector === "string";
+                        if (sealedAsk && !byWorker()) {
+                            const sel = typeof (args as { selector?: unknown }).selector === "string" ? (args as { selector: string }).selector : "";
+                            return { result: sealedRefused(sel, (n) => p.tools.some((t) => t.name === n)), renderIn: env!.renderIn, renderOut: env!.renderOut };
+                        }
+                        if (env?.cdpShadowResolve) {
                             const sel = typeof (args as { selector?: unknown }).selector === "string" ? (args as { selector: string }).selector : "";
                             // A `>>>` path is all the worker can check: whether its first hop is sealed is the page's DOM's to say.
                             const hops = sel.split(">>>").map((h) => h.trim()).filter(Boolean).length;
