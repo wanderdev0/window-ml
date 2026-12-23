@@ -235,6 +235,18 @@ export const shellClause = (docs: boolean, current: boolean): string =>
     (current ? "It is there only when `ml.current.runtime.capabilities` has `shellHost`; otherwise do not promise a program run. " : "") +
     (docs ? "`agent_api_docs({ search: \"ml.sh\" })` has the rest (results, long output, background tasks)." : "Say what you need, and they can run it themselves.");
 
+/**
+ * HEAVY COMPUTATION goes to a program, not a cell: said right after {@link shellClause}, only to a run that has `python_exec`
+ * beside it. Code and input in the argv is the one route that needs no file: `ml.sh.run` takes no stdin, and the `/files/` a
+ * cell reads is the browser's own, not a folder on the host's disk.
+ */
+export const HEAVY_COMPUTE_CLAUSE =
+    "\n\nFor heavy computation (minutes of work, or several cores), run a script through `ml.sh` instead of a `python_exec` cell: " +
+    "a cell is one thread in WebAssembly, while a program is its own process on their machine, and several can run at once. " +
+    "Each run is decided or asked as above. A program sees neither your cell's variables nor `/files/`: pass code and input " +
+    "in the argv (`[\"python3\", \"-c\", code]`) or name a file in their workspace folder, and read the result from its stdout. " +
+    "Check that a package is installed there before relying on it.";
+
 /** The python section: compute with a script, never in your head, and RETURN the value. Appended when python_exec is wired. */
 export const PYTHON_CLAUSE = "\n\nYou have `python_exec`. You predict tokens and do NOT calculate: multi-step arithmetic, counts, date math, " +
     "unit conversions and any other exact number come from a script you run, never from your head. Only the RETURNED " +
