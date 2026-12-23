@@ -1041,11 +1041,12 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
    to send it as is. The name only, never the value. Quiet until chosen, then the accent says it will go as it is. */
 .tchips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 /* One registered value found in the draft: its name and its "send as is" control, outlined until chosen. */
-.tchip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 1px 4px 1px 8px; line-height: 1.5;
+.tchip { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; padding: 1px 4px 1px 8px; line-height: 1.5;
   border: 1px solid var(--border); border-radius: 999px; background: var(--panel); font-size: 0.85em; color: var(--fg-dim); }
 .tchip.on { border-color: var(--accent); }
-/* The value's registry name on its chip, cut with an ellipsis when long; never the value. */
-.tchip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 0.95em; }
+/* The value's registry name on its chip, cut with an ellipsis when long; never the value. The code face reaches deeper
+   below the baseline than the control beside it: the negative bottom margin keeps the baseline-aligned chip its height. */
+.tchip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 0.95em; margin-bottom: -0.12em; }
 /* The control on a chip, and on a file's chip with a count: text, so it needs no name of its own, and the panel's tip says what it does. */
 .tchip-as { flex: 0 0 auto; padding: 0 6px; border: none; border-radius: 999px; background: transparent; color: var(--fg-faint);
   font: inherit; font-size: 0.95em; cursor: pointer; white-space: nowrap; }
@@ -4137,7 +4138,7 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
    Above the code, not inside it: the diff is about the RELATIONSHIP between two calls, and folding it into
    the block would make the reader parse one thing as two. */
 .r-diff { margin: 0 0 6px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-.r-diff-head { display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: var(--panel); flex-wrap: wrap; }
+.r-diff-head { display: flex; align-items: baseline; gap: 6px; padding: 4px 8px; background: var(--panel); flex-wrap: wrap; }
 /* The header's right end: the view switch (code | diff | split) and the maximise button. `auto` margin pushes
    the pair to the edge; when the row wraps in a narrow panel they wrap together. */
 .r-diff-tools { margin-left: auto; display: flex; align-items: center; gap: 6px; }
