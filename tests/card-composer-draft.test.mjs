@@ -40,7 +40,8 @@ before(async () => {
 });
 after(() => services.installServices(ext));
 
-const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
+/** Let Preact's post-paint effects (a rAF and a timer) and their promises run: a counted number of event-loop turns. */
+const settle = async (turns = 8) => { for (let i = 0; i < turns; i++) await new Promise((r) => setTimeout(r, 0)); };
 const root = () => doc.getElementById("root");
 const box = () => root().querySelector("textarea");
 const K = "a".repeat(64), K2 = "b".repeat(64);
@@ -53,10 +54,10 @@ let answer, asked, posts, onPost;
 const draftKey = async () => { asked++; if (answer instanceof Error) throw answer; return answer; };
 /** The composer as the HUD draws it: open while `composerOpen` says so, over a services table whose `draftKey` is the test's. */
 function Host() { return S.composerOpen.value ? h(C.ComposerCard, {}) : null; }
-const open = async () => { S.composerTarget.value = { mode: "new" }; S.composerOpen.value = true; await tick(); };
-const close = async () => { S.composerOpen.value = false; await tick(); };
-const type = async (v) => { const ta = box(); ta.value = v; ta.dispatchEvent(new win.Event("input", { bubbles: true })); await tick(); };
-const send = async () => { [...root().querySelectorAll("button")].find((b) => b.textContent === "Send").click(); await tick(); };
+const open = async () => { S.composerTarget.value = { mode: "new" }; S.composerOpen.value = true; await settle(); };
+const close = async () => { S.composerOpen.value = false; await settle(); };
+const type = async (v) => { const ta = box(); ta.value = v; ta.dispatchEvent(new win.Event("input", { bubbles: true })); await settle(); };
+const send = async () => { [...root().querySelectorAll("button")].find((b) => b.textContent === "Send").click(); await settle(); };
 const onMsg = (e) => { if (e.data?.__mlSidebarApp) posts.push(e.data); };
 /** Every record in the `ml-drafts` IndexedDB, as [store, key] pairs; none when it was never opened. */
 async function idbRecords() {
@@ -83,7 +84,7 @@ beforeEach(async () => {
     services.installServices({ ...ext, draftKey });
     win.addEventListener("message", onMsg);
     render(h(Host, {}), root());
-    await tick();
+    await settle();
 });
 const afterEachClean = () => win.removeEventListener("message", onMsg);
 import { afterEach } from "node:test";
@@ -183,7 +184,7 @@ test("a new task sent after the tab was covered, or navigated, empties what the 
 
 test("a follow-up sent after the tab was covered empties the run's kept draft", async () => {
     const RUN = "hud:run:h1";
-    S.composerTarget.value = { mode: "append", hash: "h1" }; S.composerOpen.value = true; await tick();
+    S.composerTarget.value = { mode: "append", hash: "h1" }; S.composerOpen.value = true; await settle();
     await type("follow up");
     assert.equal(draftOf(RUN), "follow up", "positive control: a follow-up is kept by the run's hash");
     answer = null;
@@ -218,12 +219,12 @@ test("an accepted start drops the held draft; the 10 s Starting bridge running o
     assert.ok([...store.keys()].some((k) => k === `wml-sending:${NEW(K)}`), "the send is not held while it is in flight");
     assert.equal(held.length, 1, "the bridge timer is not the one of 10 s");
     held[0]();
-    await tick();
+    await settle();
     assert.equal(S.composerStarting.value, 0, "the bridge did not end");
     assert.ok(store.has(`wml-sending:${NEW(K)}`), "the bridge running out settled the send");
     assert.equal(draftOf(NEW(K)), null, "the bridge running out put the text back");
     S.startSurfaced(Date.now() + 1000);
-    await tick();
+    await settle();
     assert.ok(![...store.keys()].some((k) => k.includes("hud:")), `the held draft is still there: ${[...store.keys()]}`);
     await open();
     assert.equal(box().value, "", "an accepted send came back");
@@ -236,7 +237,7 @@ test("a refused start puts the text back once, in the box and in the store, with
     assert.ok(store.has(`wml-sending:${NEW(K)}`), "positive control: held while in flight");
     assert.equal(S.composerOpen.value, false);
     S.startRefused("the page cannot host a run");
-    await tick(60);
+    await settle();
     assert.equal(S.composerOpen.value, true, "a refusal did not reopen the composer");
     assert.equal(box().value, "task refused", "the text did not come back exactly once");
     assert.ok(root().textContent.includes("the page cannot host a run"), "the reason is not shown");
@@ -247,7 +248,7 @@ test("a refused start puts the text back once, in the box and in the store, with
     assert.equal(box().value, "task refused", "after close and reopen the text doubled or was lost");
     // The same refusal again, with nothing in flight: nothing more comes back.
     S.startRefused("again");
-    await tick();
+    await settle();
     assert.equal(draftOf(NEW(K)), "task refused");
 });
 

@@ -32,6 +32,8 @@ const { ReplyBubble } = await import("../src/sidebar/transcript/reply.tsx");
 const BASE = services();
 /** Poll until `cond` holds (the panel's effects run on a timer in jsdom, so nothing here counts ticks). */
 async function until(cond, cap = 3000) { for (const end = Date.now() + cap; !cond();) { if (Date.now() > end) return false; await new Promise((r) => setTimeout(r, 5)); } return true; }
+/** Wait for `cond`, giving each paging or reveal frame its own timer turn: a counted bound, no wall-clock cap. */
+async function untilTurns(cond, max = 2000) { for (let i = 0; i < max && !cond(); i++) await new Promise((r) => setTimeout(r, 0)); return cond(); }
 const yes = () => true;
 
 // --- the form, drawn by markdown() ---
@@ -247,9 +249,9 @@ test("click: a target older than what is loaded is found after paging, through t
     const host = pagedHost("cp", 41, 20, (i) => `reply ${i}`);
     const m = mount("cp");
     try {
-        assert.ok(await until(() => m.root.querySelector("button.md-msg")), "drawn: older history can still be paged");
+        assert.ok(await untilTurns(() => m.root.querySelector("button.md-msg")), "drawn: older history can still be paged");
         m.root.querySelector("button.md-msg").click();
-        assert.ok(await until(() => pulsed().includes("cp/tcp-15")), "turn 15 is the 45th final message back");
+        assert.ok(await untilTurns(() => pulsed().includes("cp/tcp-15")), "turn 15 is the 45th final message back");
         assert.equal(host.pages, 2, "two pages, no more than the paging needed");
     } finally { m.stop(); }
 });
