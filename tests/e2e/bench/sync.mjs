@@ -80,14 +80,18 @@ export function storeFromEnv(env = process.env, dotenv = null) {
 /**
  * This machine's own name. On a Mac, its LocalHostName: with no HostName set, `os.hostname()` there is whatever the
  * network calls the machine, so it changes with Tailscale up or down. Elsewhere, or if that fails, `os.hostname()`.
+ * `platform`, `read` and `hostname` are injected by the tests.
  */
-function machineName() {
-    if (process.platform === "darwin") try { return execFileSync("/usr/sbin/scutil", ["--get", "LocalHostName"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || os.hostname(); } catch { /* no such name: the network's */ }
-    return os.hostname();
+export function machineName({ platform = process.platform, read = readLocalHostName, hostname = os.hostname } = {}) {
+    if (platform === "darwin") try { return read().trim() || hostname(); } catch { /* no such name: the network's */ }
+    return hostname();
 }
 
+/** macOS's LocalHostName, as `scutil` prints it. Throws when it is not set. */
+const readLocalHostName = () => execFileSync("/usr/sbin/scutil", ["--get", "LocalHostName"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+
 /** This clone's name in the store's object names: BENCH_CLONE, else `<host, lowercase>-<checkout dir>`. Stable per checkout. */
-export const cloneName = (env = process.env, host = null) => env.BENCH_CLONE || `${(host ?? machineName()).split(".")[0].toLowerCase()}-${path.basename(ROOT)}`.replace(/[^\w.-]+/g, "-");
+export const cloneName = (env = process.env, host = machineName()) => env.BENCH_CLONE || `${host.split(".")[0].toLowerCase()}-${path.basename(ROOT)}`.replace(/[^\w.-]+/g, "-");
 
 // --- the two logs, as Parquet ---
 
