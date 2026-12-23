@@ -269,9 +269,11 @@ def _ml_names_check(restricted, _admitted, _refused):
                 _names = [_s.name]
             elif isinstance(_s, (ast.Import, ast.ImportFrom)):
                 _names = [_a.asname or _a.name.split(".")[0] for _a in _s.names]
-            # Everything a statement evaluates comes before it binds. Only a def's body runs later, so its name counts from
-            # its first body statement: its decorators, defaults and annotations are reads like any other.
-            _pos = (_s.body[0].lineno, _s.body[0].col_offset) if isinstance(_s, ast.FunctionDef) else (_s.end_lineno, _s.end_col_offset)
+            # Everything a statement evaluates comes before it binds. Only a plain def's body runs later, so its name
+            # counts from its first body statement: its defaults and annotations are reads like any other. A decorator
+            # may call the body before the name is bound, so a decorated def counts from its end.
+            _plain = isinstance(_s, ast.FunctionDef) and not _s.decorator_list
+            _pos = (_s.body[0].lineno, _s.body[0].col_offset) if _plain else (_s.end_lineno, _s.end_col_offset)
             for _n in _names:
                 _at.setdefault(_n, _pos)
         for _n in ast.walk(_tree):

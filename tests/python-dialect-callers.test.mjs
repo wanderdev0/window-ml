@@ -306,6 +306,12 @@ const BEFORE_BOUND = {
     "the return annotation": "def N() -> N:\n    return 1\nr = N()",
     "a decorator": "def g(h):\n    return lambda f: h\n@g(N)\ndef N():\n    return 1\nr = N",
     "a decorator called with no arguments": "@N\ndef N():\n    return 1\nr = N",
+    "a body its decorator calls": "def g(h):\n    return h()\n@g\ndef N():\n    return N\nr = N",
+    "a body called before a later assignment": "def g():\n    return N\nr = g()\nN = 1",
+    "a lambda called before a later assignment": "g = lambda: N\nr = g()\nN = 1",
+    "a subscript beside its own name": "d = {}\nr = [0]\nd[len([N])], N = 1, 2",
+    "a chained target before its own name": "d = {}\nr = [0]\nd[len([N])] = N = 1",
+    "a starred target's own value": "N, *r = [N, N]\nr = r[0]",
     "a lambda's default": "N = lambda x=N: x\nr = N()",
     "a lambda's keyword-only default": "N = lambda *, x=N: x\nr = N()",
     "a nested def's default, called before the outer name": "def g():\n    def h(x=N):\n        return x\n    return h()\nr = g()\ndef N():\n    return 1",
@@ -322,6 +328,11 @@ test("a name read before its statement binds it asks, a refused builtin and a le
     });
 });
 
+test("a top-level annotated assignment binds its name once its value is read", { todo: "the core refuses to compile `x: T = v` at a cell's top level; the fork's change to it lets this run", timeout: 60000 }, async (t) => {
+    await runs(t, "m: int = 1\nm + 1", 2, LEFT_MAP);
+    await asks(t, "m: int = len([m])", /the name m, which holds /, LEFT_MAP);
+});
+
 test("a def's own name, once bound, is the cell's, and innocent defaults run", { timeout: 120000 }, async (t) => {
     for (const [code, value] of [
         ["def m(n=3, *, k=1):\n    return k if n < 2 else n * m(n - 1)\nm()", 6],
@@ -332,7 +343,12 @@ test("a def's own name, once bound, is the cell's, and innocent defaults run", {
         ["m, (f, *z) = 1, (2, 3, 4)\n[m, f, z]", [1, 2, [3, 4]]],
         ["[m, f] = [1, 2]\nm + f", 3],
         ["d = {}\nd[[m for m in [0]][0]] = 1\nlen(d)", 1],
+        ["def g(h):\n    return h\n@g\ndef m(n=2):\n    return n\nm()", 2],
     ]) await runs(t, code, value, LEFT_MAP);
+    // A chain binds left to right, which the check does not follow: a target that reads the name bound just before it asks
+    // over such a leftover, and runs where there is none.
+    await asks(t, "d = {}\nm = d[len([m])] = 1", /the name m, which holds /, LEFT_MAP);
+    await runs(t, "d = {}\nm = d[len([m])] = 1\nm", 1);
 });
 
 test("every part of a def evaluated where it is written comes before its body, and nothing else in the dialect defines", { timeout: 60000 }, async (t) => {
@@ -364,7 +380,13 @@ def _callers_generate(seed, count, wrong=None):
             types.CellType(wrong) if n == "_bound_at" else c for n, c in zip(reads.__code__.co_freevars, reads.__closure__)))
     class Val:                      # takes part in anything the grammar writes, and iterates to two of itself
         def _v(self, *a, **k): return V
-        __call__ = __getitem__ = __add__ = __radd__ = __iadd__ = __neg__ = _v
+        def __call__(self, *a, **k):        # calls a function it is handed, as a decorator or a caller does
+            for f in a:
+                if type(f) is types.FunctionType:
+                    try: f(*[V] * (f.__code__.co_argcount - len(f.__defaults__ or ())))
+                    except Exception: pass
+            return V
+        __getitem__ = __add__ = __radd__ = __iadd__ = __neg__ = _v
         def __setitem__(self, k, v): pass
         def __delitem__(self, k): pass
         def __iter__(self): return iter((V, V))
@@ -383,6 +405,7 @@ def _callers_generate(seed, count, wrong=None):
                 if f.f_code.co_filename == "<cell>":
                     line, _, col, _ = list(f.f_code.co_positions())[f.f_lasti // 2]
                     self.seen.add((k, line or 0, col or 0))
+                    self.inner += f.f_code.co_name != "_user"
                 if k == "m": return V       # so a name the cell binds to what it read is not the leftover itself
             return dict.__getitem__(self, k)
     N = lambda: R.choice(("m", "m", "m", "open", "a", "V"))
@@ -412,16 +435,20 @@ def _callers_generate(seed, count, wrong=None):
         return "f'{V and 1}{" + N() + " and 1}'"
     def target(d):
         n = R.choice(("m", "m", "open", "a"))
-        return R.choice((n, n, n, n + ", " + R.choice(("m", "a", "open")), "[" + n + ", *a]", "(" + n + ", V[" + expr(d - 1) + "])", "V[" + expr(d) + "]", "V[" + comp(d) + "]", "V.x"))
+        return R.choice((n, n, n, n + ", " + R.choice(("m", "a", "open")), "[" + n + ", *a]", "a, *" + n, "(" + n + ", V[" + expr(d - 1) + "])", "V[" + expr(d - 1) + "], " + n, "V[" + expr(d) + "]", "V[" + comp(d) + "]", "V.x"))
     def block(depth, ind, d):
         return "\n".join(stmt(depth, ind, d) for _ in range(R.randrange(1, 3)))
     def stmt(depth, ind, d=2):
         k, n = R.randrange(20), R.choice(("m", "m", "open", "a"))
-        if k < 5: return ind + target(d) + " = " + expr(d)
+        if k < 2 and R.random() < .5:       # a body, then a call of it, then the name
+            f = R.choice(("def a(): return " + expr(d), "a = lambda: " + expr(d)))
+            return ind + f + "\n" + ind + R.choice(("a()", "V(a)", n + " = a()")) + "\n" + ind + n + " = " + expr(1)
+        if k < 5:
+            return ind + " = ".join(target(d) for _ in range(R.choice((1, 1, 1, 2, 3)))) + " = " + expr(d)
         if k < 6: return ind + n + " += " + expr(d)
         if k < 7: return ind + n + ": " + expr(1) + " = " + expr(d)
         if k < 11:
-            deco = ind + "@" + "V(" + expr(1) + ")\n" if R.random() < .15 else ""
+            deco = ind + "@" + R.choice(("V", "V(" + expr(1) + ")")) + "\n" if R.random() < .25 else ""
             head = deco + ind + "def " + n + "(" + ", ".join(params(d)) + ")" + (" -> " + expr(1) if R.random() < .15 else "") + ":"
             if depth <= 0 or R.random() < .3: return head + " return " + expr(d)
             return head + "\n" + block(depth - 1, ind + "    ", d) + "\n" + ind + "    return " + expr(d)
@@ -434,7 +461,22 @@ def _callers_generate(seed, count, wrong=None):
         return ind + expr(d)
     def plain(c):
         return c.replace(co_flags=c.co_flags & ~restricted.CO_RESTRICTED, co_consts=tuple(plain(k) if isinstance(k, types.CodeType) else k for k in c.co_consts))
-    out = dict(cells=count, ran=0, refused=0, forbidden_ran=0, leftover=0, own=0, cells_leftover=0, wrong=[], missed=[])
+    def shapes(tree):               # which of the ways a statement reads a name before binding it a cell holds
+        loads = lambda x: any(isinstance(y, ast.Name) and isinstance(y.ctx, ast.Load) and y.id in ("m", "open") for y in ast.walk(x))
+        for s in tree.body:
+            if isinstance(s, ast.Assign):
+                names = {y.id for y in ast.walk(s) if isinstance(y, ast.Name) and isinstance(y.ctx, ast.Store)} & {"m", "open"}
+                if names and any(loads(t) for t in s.targets): yield "read in a target"
+                if names and len(s.targets) > 1: yield "chained targets"
+                if any(isinstance(y, ast.Starred) for t in s.targets for y in ast.walk(t)) and loads(s.value): yield "starred, reading in its value"
+                if any(isinstance(y, (ast.ListComp, ast.DictComp)) for t in s.targets for y in ast.walk(t)): yield "comprehension in a target"
+            if isinstance(s, ast.FunctionDef):
+                if any(loads(x) for x in s.args.defaults): yield "default"
+                if any(loads(x) for x in s.args.kw_defaults if x): yield "keyword-only default"
+                if s.decorator_list and any(loads(x) for x in s.body): yield "decorated body"
+                if any(loads(x) for x in s.decorator_list): yield "decorator"
+                if s.returns and loads(s.returns): yield "annotation"
+    out = dict(cells=count, ran=0, refused=0, forbidden_ran=0, leftover=0, own=0, cells_leftover=0, in_a_body=0, shapes={}, wrong=[], missed=[])
     for _ in range(count):
         src = "\n".join(stmt(1, "") for _ in range(R.randrange(1, 5)))
         try:
@@ -449,13 +491,15 @@ def _callers_generate(seed, count, wrong=None):
         for n, pos, mine, _gone in reads(src, co):
             key = (n, *pos)
             said[key] = said.get(key, False) or mine
-        ns = NS(m=LEFT, a=V, V=V); ns.n, ns.seen = 0, set()
+        ns = NS(m=LEFT, a=V, V=V); ns.n, ns.seen, ns.inner = 0, set(), 0
         depth = sys.getrecursionlimit()
         sys.setrecursionlimit(len(__import__("inspect").stack(0)) + 120)
         try: exec(plain(co), ns)
         except (Exception, Stop): pass
         finally: sys.setrecursionlimit(depth)
         out["ran"] += 1
+        out["in_a_body"] += bool(ns.inner)
+        for name in set(shapes(ast.parse(src))): out["shapes"][name] = out["shapes"].get(name, 0) + 1
         out["leftover"] += len(ns.seen); out["cells_leftover"] += bool(ns.seen)
         out["own"] += sum(1 for k, v in said.items() if v and k[0] in ("m", "open"))
         for key in ns.seen:
@@ -467,6 +511,11 @@ def _bound_first_line(src):         # a def's name from its first line, and ever
     at, gone = {}, set()
     for s in ast.parse(src).body:
         if isinstance(s, ast.FunctionDef): at.setdefault(s.name, (s.lineno, s.col_offset))
+    return at, gone
+def _bound_decorated_body(src):     # a decorated def's name from its first body statement
+    at, gone = {}, set()
+    for s in ast.parse(src).body:
+        if isinstance(s, ast.FunctionDef): at.setdefault(s.name, (s.body[0].lineno, s.body[0].col_offset))
     return at, gone
 def _bound_any_store(src):
     at, gone = {}, set()
@@ -487,9 +536,11 @@ test("over random cells, no read the interpreter gives a leftover is one the che
     t.diagnostic(JSON.stringify(got));
     assert.deepStrictEqual([got.wrong, got.missed, got.forbidden_ran], [[], [], 0]);
     // Not vacuous: the cells ran, many read a leftover, and the check did call many reads the cell's own.
-    assert.ok(got.ran > 3000 && got.cells_leftover > 1500 && got.own > 500, JSON.stringify(got));
-    // The two rules this one replaced are each found out by the first 1,500 of the same cells.
-    for (const rule of ["_bound_first_line", "_bound_any_store"]) {
+    assert.ok(got.ran >= 4000 && got.leftover >= 6000 && got.cells_leftover >= 2500 && got.own >= 3000 && got.in_a_body >= 300, JSON.stringify(got));
+    for (const shape of ["default", "keyword-only default", "annotation", "decorator", "decorated body", "read in a target", "chained targets", "comprehension in a target", "starred, reading in its value"])
+        assert.ok(got.shapes[shape] >= 100, `${shape}: ${got.shapes[shape]} cells`);
+    // The rules this one replaced are each found out by the first 1,500 of the same cells.
+    for (const rule of ["_bound_first_line", "_bound_any_store", "_bound_decorated_body"]) {
         const bad = run(`20261223, 1500, ${rule}`);
         t.diagnostic(`${rule}: ${bad.wrong_count} disagreements, e.g. ${JSON.stringify(bad.wrong[0])}`);
         assert.ok(bad.wrong_count > 0, `${rule} passes: the cells do not reach it`);
