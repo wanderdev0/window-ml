@@ -7,7 +7,10 @@
 
 import { tokenize } from "./tokenizer";
 import { Parser, Node } from "./parser";
-import { OPS, RESOURCE_KINDS as KINDS } from "../effects";
+import { OPS, RESOURCE_KINDS } from "../effects";
+
+/** The resource kinds a proposal may name: every one but `api`, whose atoms and card lines are a later slice (POLICIES.md, "A call that sends the person's credential"). */
+const KINDS = RESOURCE_KINDS.filter((k) => k !== "api");   // state: fixed
 
 /** A field, as a path from `c` (or from a list's element, after `"@"`). A number follows `"argv"` only. */
 export type TreeField = readonly (string | number)[];

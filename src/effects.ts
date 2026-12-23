@@ -14,12 +14,15 @@ export type HeapOwner = "owned" | "unowned" | { arg: number };
 
 /** What a call affects. An `fs` path's `inRoot` and `secret` are the host's to resolve: unset means "not vouched for",
  *  which no bound covers. `exists`, `topLevel` (the path's parent is a root) and `isRoot` are resolved facts too; `names`
- *  marks a `write` that creates, removes or renames the ENTRY rather than writing bytes into it (`write-names`). A `net` host of `"*"` is any host. A `secret` is only ever `use`d. `unknown` is the top
- *  element's resource, shown where a list of resources is asked of a set nobody described. */
+ *  marks a `write` that creates, removes or renames the ENTRY rather than writing bytes into it (`write-names`). A `net` host of `"*"` is any host. An `api`
+ *  resource is a thing an API program acts on beyond the filesystem: `scope` the manifest's resource (`repo`), `family` the operation family
+ *  (`pr.merge`), `target` its canonical name (`owner/repo`), or null when the describer cannot tell; no enforcer bounds one. A `secret` is only
+ *  ever `use`d. `unknown` is the top element's resource, shown where a list of resources is asked of a set nobody described. */
 export type Resource =
     | { kind: "heap"; of: HeapOwner }
     | { kind: "fs"; path: string; inRoot?: boolean; secret?: boolean; exists?: boolean; topLevel?: boolean; isRoot?: boolean; names?: boolean }
     | { kind: "net"; host: string }
+    | { kind: "api"; scope: string; family: string; target: string | null }
     | { kind: "process" }
     | { kind: "entropy" }
     | { kind: "secret"; name: string }
@@ -54,7 +57,7 @@ export type EffectSet = {
 /** Every field any resource kind has. A policy sees each resource with ALL of them (absent ones `undefined`), so
  *  `reads.every((r) => r.inRoot)` over a network read is false rather than a broken policy, while a misspelt field
  *  is still refused by the policy realm. */
-export const RESOURCE_FIELDS = ["kind", "of", "path", "inRoot", "secret", "exists", "topLevel", "isRoot", "names", "host", "name"] as const;
+export const RESOURCE_FIELDS = ["kind", "of", "path", "inRoot", "secret", "exists", "topLevel", "isRoot", "names", "host", "name", "scope", "family", "target"] as const;
 
 /** A resource as a policy reads it: every field of {@link RESOURCE_FIELDS} present, frozen. */
 function asRecord(r: Resource): Resource {
@@ -92,7 +95,7 @@ export function effectSet(data: EffectsData): EffectSet {
 export const OPS: readonly Op[] = Object.freeze(["read", "write", "exec", "use", "alloc"]);
 
 /** Every resource kind. */
-export const RESOURCE_KINDS: readonly Resource["kind"][] = Object.freeze(["heap", "fs", "net", "process", "entropy", "secret", "unknown"]);
+export const RESOURCE_KINDS: readonly Resource["kind"][] = Object.freeze(["heap", "fs", "net", "api", "process", "entropy", "secret", "unknown"]);
 
 /** Refuse a question about an operation or kind the algebra does not have: `has("wirte")` would otherwise be a quiet
  *  `false`, and a `deny` that never fires. */
@@ -119,6 +122,8 @@ export function effectKey(e: Effect): string {
         case "heap": return `${e.op}:heap:${typeof r.of === "string" ? r.of : `arg${r.of.arg}`}`;
         case "fs": return `${e.op}${r.names ? "-names" : ""}:fs:${r.path}:${r.inRoot ?? "?"}:${r.secret ?? "?"}${fsPlace(r)}`;
         case "net": return `${e.op}:net:${r.host.toLowerCase()}`;
+        // `?` is a target nobody could tell; the manifest's parse refuses a `:` in a scope or a family, so the parts cannot run together.
+        case "api": return `${e.op}:api:${r.scope}:${r.family}:${r.target ?? "?"}`;
         case "secret": return `${e.op}:secret:${r.name}`;
         default: return `${e.op}:${r.kind}`;
     }
@@ -177,15 +182,22 @@ export function fromLibraryEffect(term: LibraryEffect, arity: number): EffectsDa
  *  absent, it is both, since any outbound request can carry data out. */
 export type ProgramEffect =
     | "read" | "write" | "write-names" | "runs-code" | "unknown"
-    | { network: { direction?: "read" | "write" | "both" } };
+    | { network: { direction?: "read" | "write" | "both" } }
+    | ResourceTerm;
 
-/** What the call resolved for a program term: the concrete path arguments (inRoot/secret from the host, or unset), and
- *  the network destination when the manifest says where it comes from. */
-export type ProgramCallFacts = { paths?: readonly Resource[]; host?: string };
+/** A program manifest's term for one operation family on a resource it declares under `resources`: `{ resource: "repo",
+ *  family: "pr.merge", op: "write" }`. Which one a call names is the describer's to resolve. */
+export type ResourceTerm = { resource: string; family: string; op: "read" | "write" };
+
+/** What the call resolved for a program term: the concrete path arguments (inRoot/secret from the host, or unset),
+ *  the network destination when the manifest says where it comes from, and the canonical target of a resource term (absent
+ *  or null: nobody could tell). */
+export type ProgramCallFacts = { paths?: readonly Resource[]; host?: string; target?: string | null };
 
 /** Project a program manifest's term over one call's facts. `read`/`write` touch each path argument and nothing else,
  *  and `write-names` is a `write` of each marked `names` (it creates, removes or renames the entry: `rm`, `mv`, `sed -i`);
- *  `runs-code` is `exec(process)`; `network` reads and/or writes the named host, or any host when none is named. */
+ *  `runs-code` is `exec(process)`; `network` reads and/or writes the named host, or any host when none is named; a resource term is its
+ *  operation on that `api` resource. */
 export function fromProgramEffect(term: ProgramEffect, facts: ProgramCallFacts = {}): EffectsData {
     if (term === "unknown") return "unknown";
     if (term === "runs-code") return [{ op: "exec", res: { kind: "process" } }];
@@ -197,6 +209,7 @@ export function fromProgramEffect(term: ProgramEffect, facts: ProgramCallFacts =
         const paths = (facts.paths ?? []).filter((p) => p.kind === "fs");
         return paths.map((p) => ({ op: "write", res: { ...p, names: true } }));
     }
+    if ("resource" in term) return [{ op: term.op, res: { kind: "api", scope: term.resource, family: term.family, target: facts.target ?? null } }];
     const res: Resource = { kind: "net", host: facts.host || ANY_HOST };
     const dir = term.network.direction ?? "both";
     const ops: Op[] = dir === "both" ? ["read", "write"] : [dir];
