@@ -412,7 +412,7 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
         : !value ? "the whole table is not stored"
         : !services().storedTable ? "this view cannot read the value store"
         : twice !== undefined ? `two columns are named "${mark(twice, true)}", and the read finds a column by its name`
-        : cells > MAX_STORED_READ_CELLS ? `it is ${cells.toLocaleString("en-US")} cells, past the ${MAX_STORED_READ_CELLS.toLocaleString("en-US")} one read hands back`
+        : cells > MAX_STORED_READ_CELLS ? `it has ${cells.toLocaleString("en-US")} cells, and one read returns at most ${MAX_STORED_READ_CELLS.toLocaleString("en-US")}`
         : whole.error ?? null;
     const reachable = partial && !blocked;
     const loadWhole = (): Promise<WholeTable | null> => {
