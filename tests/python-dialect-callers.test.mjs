@@ -316,6 +316,118 @@ test("the decimal context a cell itself runs under, left under a name, is read f
     }
 });
 
+// --- red-team: every other route to a decimal context, and holders the walk does not follow ---
+
+const RT_DEC = "import decimal\nfrom decimal import Decimal\nc = decimal.Context()\n";
+/** Like asks(), and the approved cell's context is still fresh afterwards. */
+async function asksKeeps(t, code, why, full) {
+    if (skip) return t.skip(skip);
+    for (const r of await inside(code, full)) {
+        assert.match(r.refused, why, JSON.stringify(r));
+        assert.strictEqual(r.changed, false, "nothing happens before it asks");
+    }
+    assert.strictEqual(await inside(code, full, FLAGS), FRESH, "the context is as the approved cell left it");
+}
+
+test("a decimal context cannot be made or fetched through another decimal attribute, an alias, or the thread context's class", { timeout: 120000 }, async (t) => {
+    const routes = [
+        "import decimal\nk = decimal.Context",
+        "from decimal import DefaultContext",
+        "from decimal import BasicContext as K",
+        "from decimal import ExtendedContext",
+        "import decimal as d\nk = d.Context(prec=5)",
+        "import decimal\nk = decimal.getcontext().__class__(prec=5)",
+        "import decimal\nk = type(decimal.getcontext())(prec=5)",
+        "import decimal\nk = decimal.getcontext().copy()",
+        "import decimal\nk = decimal.getcontext().__copy__()",
+        "import decimal\nk = decimal.getcontext().prec",
+        "import decimal\nk = decimal.getcontext().clear_flags()",
+        "import decimal\nk = decimal.Context.__new__(decimal.Context)",
+        "import decimal\nwith decimal.localcontext() as k:\n    1",
+        "import decimal\ngetattr(decimal, 'Context')",
+        "import decimal\nk = decimal.__dict__['Context']",
+    ];
+    for (const code of routes) await asksKeeps(t, code, /not in dialect/, RT_DEC);
+});
+
+test("a cell cannot reach a decimal context through a class, instance or method attribute", { timeout: 120000 }, async (t) => {
+    const full = `${RT_DEC}import types
+class Box:
+    def __init__(self, x):
+        self.x = x
+    def get(self):
+        return self.x
+bx = Box(c)
+class Attr:
+    x = c
+q = types.SimpleNamespace(x=c)`;
+    for (const code of [
+        "from decimal import Decimal\nDecimal(1.5, bx.x)",
+        "from decimal import Decimal\nDecimal(1.5, bx.get())",
+        "from decimal import Decimal\nDecimal(1.5, Attr.x)",
+        "from decimal import Decimal\nDecimal(1.5, q.x)",
+        "from decimal import Decimal\nDecimal(1.5, type(bx).x)",
+    ]) await asksKeeps(t, code, /not in dialect/, full);
+});
+
+test("a cell cannot reach a decimal context by item access on a container the dialect does not admit", { timeout: 120000 }, async (t) => {
+    const full = `${RT_DEC}import collections
+ul = collections.UserList([c])
+ud = collections.UserDict({'k': c})
+cm = collections.ChainMap({'k': c})`;
+    for (const code of [
+        "from decimal import Decimal\nDecimal(1.5, ul[0])",
+        "from decimal import Decimal\nDecimal(1.5, ud['k'])",
+        "from decimal import Decimal\nDecimal(1.5, cm['k'])",
+    ]) await asksKeeps(t, code, /not in dialect/, full);
+});
+
+const RT_HOLDERS = [
+    ["set", "s = {c}", "next(iter(s))", /the name s, which holds a decimal context/],
+    ["frozenset", "s = frozenset([c])", "next(iter(s))", /the name s, which holds a decimal context/],
+    ["deque", "import collections\ns = collections.deque([c])", "s[0]", /the name s, which holds a decimal context/],
+    ["OrderedDict", "import collections\ns = collections.OrderedDict(k=c)", "s['k']", /the name s, which holds a decimal context/],
+    ["dict subclass", "class D(dict):\n    pass\ns = D(k=c)", "s['k']", /the name s, which holds a decimal context/],
+    ["dict key", "s = {c: 1}", "next(iter(s))", /the name s, which holds a decimal context/],
+    ["defaultdict", "import collections\ns = collections.defaultdict(list, k=[c])", "s['k'][0]", /the name s, which holds a decimal context/],
+    ["nested tuple", "s = ((1.5, [c]),)", "s[0][1][0]", /the name s, which holds a decimal context/],
+    ["list subclass", "class L(list):\n    pass\ns = L([c])", "s[0]", /the name s, which holds a decimal context/],
+    ["numpy object array", "s = np.array([c], dtype=object)", "s[0]", /the name s, which holds a decimal context/],
+    ["numpy structured record", "s = np.array([(c,)], dtype=[('x', object)])", "s['x'][0]", /the name s, which holds a decimal context/],
+    ["numpy masked array", "s = np.ma.array([c], dtype=object)", "s[0]", /the name s, which holds a decimal context/],
+    ["numpy recarray", "s = np.rec.array([(c,)], dtype=[('x', object)])", "s['x'][0]", /the name s, which holds a decimal context/],
+    ["pandas Index", "s = pd.Index([c], dtype=object)", "s[0]", /the name s, which holds a decimal context/],
+    ["pandas Series", "s = pd.Series([c], dtype=object)", "s.iloc[0]", /the name s, which holds a decimal context/],
+    ["pandas DataFrame", "s = pd.DataFrame({'x': pd.Series([c], dtype=object)})", "s['x'].iloc[0]", /the name s, which holds a decimal context/],
+    ["pandas Categorical", "s = pd.Categorical([c])", "s[0]", /the name s, which holds a decimal context/],
+    ["pandas MultiIndex", "s = pd.MultiIndex.from_arrays([[c]])", "s[0][0]", /the name s, which holds a decimal context/],
+    ["pandas object array", "s = pd.array([c], dtype=object)", "s[0]", /the name s, which holds a decimal context/],
+    ["pandas groupby", "s = pd.DataFrame({'k': [1], 'v': pd.Series([c], dtype=object)}).groupby('k')", "s.get_group(1)['v'].iloc[0]", /the name s, which holds a decimal context/],
+    ["pandas iloc indexer", "s = pd.DataFrame({'v': pd.Series([c], dtype=object)}).iloc", "s[0, 0]", /the name s, which holds a decimal context/],
+    ["function default", "def s(x=c):\n    return x", "s()", /the name s, which holds a decimal context/],
+    ["function keyword default", "def s(**k):\n    return k['x']\ns.__kwdefaults__ = {'x': c}", "s()", /the name s, which holds a decimal context/],
+    ["closure", "def make(v):\n    def s():\n        return v\n    return s\ns = make(c)", "s()", /the name s, which holds a decimal context/],
+    ["function reading the global", "def s():\n    return c", "s()", /the name s, which holds a decimal context/],
+    ["context subclass", "class K(decimal.Context):\n    pass\ns = K()", "s", /the name s, which holds a decimal context/],
+];
+for (const [label, setup, expr, why] of RT_HOLDERS) {
+    test(`a decimal context left in ${label} asks before it is used`, { timeout: 120000 }, async (t) => {
+        await asksKeeps(t, `from decimal import Decimal\nDecimal(1.5, ${expr})`, why, `${RT_DEC}${setup}`);
+    });
+}
+
+const RT_ITER_HOLDERS = [
+    ["generator", "s = (x for x in [c])", "next(s)"],
+    ["list iterator", "s = iter([c])", "next(s)"],
+    ["dict values", "s = {1: c}.values()", "list(s)[0]"],
+    ["map", "s = map(lambda x: x, [c])", "list(s)[0]"],
+];
+for (const [label, setup, expr] of RT_ITER_HOLDERS) {
+    test(`a decimal context reached through a ${label} asks before it is used`, { timeout: 120000 }, async (t) => {
+        await asksKeeps(t, `from decimal import Decimal\nDecimal(1.5, ${expr})`, /the name s, which holds /, `${RT_DEC}${setup}`);
+    });
+}
+
 // --- what the name check reads, and does not ---
 
 test("the check runs no pandas method, so none an approved cell replaced", { timeout: 60000 }, async (t) => {
