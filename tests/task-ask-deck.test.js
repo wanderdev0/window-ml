@@ -38,6 +38,15 @@ async function detached(hash, asks = []) {
     await w.tick();
     return w;
 }
+/** Raises ask 1 on a card whose clock stands at `h`:`m` today, local time: detached a minute before, due 150 s after. */
+async function askedAt(hash, h, m) {
+    const w = await detached(hash);
+    const at = new Date(T0).setHours(h, m, 0, 0);
+    w.window.Date.now = () => at;
+    await w.dispatch(taskAsk(hash, ask(1, { raisedAt: at, task: task(1, { detachedAt: at - 60_000 }), expiresAt: at + 150_000 })));
+    await settle(w);
+    return { w, at };
+}
 const settle = async (w) => { await w.tick(); await w.tick(); };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Polls the world until `pred` holds, up to `ms`: the deck redraws on its own timer, and a fixed wait races it on a slow runner. */
@@ -74,7 +83,7 @@ const held = (w) => [".appr-btn.yes", ".appr-btn.no", ".task-ask-rest"].map((s) 
 // --- the deck's shape ---
 
 test("a waiting task ask draws one deck after the run's last step: region, no count and no arrows at one card, one card with its lines and three buttons", async () => {
-    const w = await detached("tdk1", [ask(1)]);
+    const { w } = await askedAt("tdk1", 12, 0);   // midday: on the real clock a due time past midnight carries its date
     const d = deck(w);
     assert.ok(d, "no .task-ask-deck");
     assert.equal(d.getAttribute("role"), "region");
@@ -88,15 +97,23 @@ test("a waiting task ask draws one deck after the run's last step: region, no co
     const c = shown(w);
     assert.equal(c.getAttribute("data-ask-id"), aid(1));
     assert.equal(c.querySelector(".appr-ask").textContent.trim(), "An earlier cell is asking for approval");
-    assert.match(c.querySelector(".task-ask-sub").textContent, /Detached from step 2 at \d\d:\d\d\. It kept running and has reached a call that needs you\./);
+    assert.match(c.querySelector(".task-ask-sub").textContent, /Detached from step 2 at 11:59\. It kept running and has reached a call that needs you\./);
     assert.ok(c.querySelector(".task-ask-sub a.task-ask-step-link"), "the step link");
     assert.match(c.querySelector(".task-ask-left").textContent, /^\d+ (min|s) left$/);
-    assert.match(c.querySelector(".task-ask-expiry").textContent, /If no one answers by \d\d:\d\d, this call does not run\./);
+    assert.match(c.querySelector(".task-ask-expiry").textContent, /If no one answers by 12:02, this call does not run\./);
     assert.match(c.textContent, /git --no-pager status/, "the call's facts");
     assert.equal(btn(w, "yes").textContent.trim(), "Approve");
     assert.equal(btn(w, "no").textContent.trim(), "Deny");
     assert.equal(btn(w, "rest").textContent.trim(), "Deny the rest of step 2's cell");
     assert.equal(foot(w) || "", "", "no foot line");
+});
+
+test("a card due past midnight names the due time with its date, and the time it detached, on the day it is read, without one", async () => {
+    const { w, at } = await askedAt("tdk1m", 23, 59);
+    const due = new Date(at + 150_000);
+    const day = [due.getFullYear(), due.getMonth() + 1, due.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+    assert.match(shown(w).querySelector(".task-ask-sub").textContent, /Detached from step 2 at 23:58\. It/);
+    assert.equal(shown(w).querySelector(".task-ask-expiry").textContent.trim(), `If no one answers by ${day} 00:01, this call does not run.`);
 });
 
 // --- answering ---
