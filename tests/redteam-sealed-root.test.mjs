@@ -67,7 +67,7 @@ function cdpThatResolves(hops, line, leafSelector = ".sealed-inner") {
         if (method === "Runtime.callFunctionOn") return { result: { value: { line, cx: 5, cy: 5, w: 10, h: 10 } } };
         return undefined;
     };
-    return { seen, onDebuggerCommand };
+    return { seen, onDebuggerCommand, cmd: onDebuggerCommand };
 }
 
 /** A page world wired to a worker for its CDP_SHADOW_RESOLVE_REQUEST messages; records every such request. */
@@ -160,17 +160,24 @@ test("control: a run the person started describes a two-hop sealed selector thro
 
 // --- the page's message alone never attaches the debugger ---
 
+// Positive control on the same fake: "control: a run the person started describes a one-hop sealed selector through the
+// fake CDP and gets the token" attaches the debugger and resolves the same path.
 test("a page's CDP_SHADOW_RESOLVE message alone never attaches the debugger", T, async () => {
     const { seen, onDebuggerCommand } = cdpThatResolves([{ selector: "sealed-widget", parent: 1, nodeId: 10, shadow: 20 }], TOKEN);
     const bg = loadBackground({ config: CONFIG, openTabs: [SITE], local: LISTS, debuggerPermission: true, onDebuggerCommand });
     try {
         for (const selector of ["sealed-widget >>> .sealed-inner", "sealed-widget", "button"]) {
-            const res = await bg.send({ type: "CDP_SHADOW_RESOLVE", payload: { selector } }, PAGE_SENDER);
-            assert.ok(!JSON.stringify(res ?? null).includes(TOKEN), `the page's message is answered with nothing: ${JSON.stringify(res)}`);
-            assert.equal(res?.data, undefined);
+            const { kept, answered } = bg.sendKept({ type: "CDP_SHADOW_RESOLVE", payload: { selector } }, PAGE_SENDER);
+            let got = "unanswered";
+            void answered.then((v) => { got = v; });
+            for (let i = 0; i < 20; i++) await tick();
+            assert.notEqual(kept, true, `the page's message is not kept open for an answer: ${selector}`);
+            assert.equal(got, "unanswered", `the page's message is answered with nothing: ${JSON.stringify(got ?? null)}`);
+            assert.ok(!JSON.stringify(got ?? null).includes(TOKEN), `the page's message carries nothing inside a sealed root: ${JSON.stringify(got ?? null)}`);
         }
         assert.deepEqual(seen.methods, [], "no debugger command was sent");
-        assert.equal(bg.debuggerCalls.length, 0, `the page's message alone never attaches the debugger: ${JSON.stringify(bg.debuggerCalls)}`);
+        assert.equal(bg.debuggerCalls.filter(([m]) => m === "attach").length, 0, `the page's message alone never attaches the debugger: ${JSON.stringify(bg.debuggerCalls)}`);
+        assert.equal(bg.debuggerCalls.length, 0, "no debugger call of any kind");
     } finally { await bg.context.__mlCancelAllRunsForTest(); }
 });
 
