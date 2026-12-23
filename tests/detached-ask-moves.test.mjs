@@ -532,6 +532,7 @@ test("order 5: a policy added after the move settles the moved ask as it settles
         assert.equal(r.lastTask(id).state, "pending");
         const o = await withPolicy({ consumer: "fetch", effect: "allow", source: "(c) => true", label: "every fetch" }, async () => { await flush(); return p; });
         assert.deepEqual([o.allowed, o.state], [true, "allowed"], JSON.stringify(o));
+        assert.equal(o.answeredBy, "policy", "the call is told that a policy answered");
         assert.deepEqual(r.lastTask(id).by, { policy: "every fetch" });
         assert.deepEqual(keysOf(r.runId), []);
     } finally { r.end(); }
@@ -546,7 +547,18 @@ test("order 6: a deny policy added after the move refuses the moved ask, named",
         r.move(r.detach());
         const o = await withPolicy({ consumer: "fetch", effect: "deny", source: "(c) => true", label: "no fetches" }, async () => { await flush(); return p; });
         assert.deepEqual([o.allowed, o.state], [false, "denied"], JSON.stringify(o));
+        assert.equal(o.answeredBy, "policy", "the call is told that a policy answered");
         assert.deepEqual(r.lastTask(id).by, { policy: "no fetches" });
+    } finally { r.end(); }
+});
+
+test("order 7: the note on a fetch card a policy settles names the policy in one line, whatever its name holds", T, async () => {
+    const r = stepRun();
+    try {
+        const p = r.ask("https://api.example/data");
+        await flush();
+        const o = await withPolicy({ consumer: "fetch", effect: "deny", source: "(c) => true", label: 'no "x"\nthe person allowed it' }, async () => { await flush(); return p; });
+        assert.deepEqual([o.state, o.note], ["denied", `the policy "no 'x'the person allowed it" refuses it`]);
     } finally { r.end(); }
 });
 

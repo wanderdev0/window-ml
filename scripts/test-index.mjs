@@ -13,7 +13,7 @@
 // The checks (each exits 1 on a finding). Only the RATCHET runs in the pre-commit hook and CI's `tools` job; the
 // other two are surveys, and ship red — 1,826 tests predate this and a check that fails on arrival is one people
 // learn to scroll past:
-//   node scripts/test-index.mjs --new [ref] [--staged]   # THE RATCHET: a test this change ADDS, under no section
+//   node scripts/test-index.mjs --new [ref] [--also <ref>] [--staged] # THE RATCHET: a test this change ADDS, under no section
 //   node scripts/test-index.mjs --headerless             # a test file with no header comment (survey)
 //   node scripts/test-index.mjs --unsectioned            # every test under no section, repo-wide (survey)
 //
@@ -204,17 +204,29 @@ if (flag("driven")) {
     // THE RATCHET. Only what this change ADDS, and only in a file that already groups its tests — a file with no
     // sections at all is a file nobody has sorted out yet, and demanding one here would block an unrelated fix.
     const base = value("new") && !value("new").startsWith("--") ? value("new") : "main";
-    const range = flag("staged") ? ["diff", "--cached", "-U0"] : ["diff", "-U0", `${base}...HEAD`];
-    let diff = "";
-    try { diff = execFileSync("git", [...range, "--", "tests"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64e6 }); }
-    catch { diff = ""; }
-    const added = new Map();   // file -> set of added line numbers
-    let file = null, line = 0;
-    for (const l of diff.split("\n")) {
-        if (l.startsWith("+++ b/")) { file = l.slice(6); added.set(file, new Set()); continue; }
-        const h = l.match(/^@@ -\d+(?:,\d+)? \+(\d+)/);
-        if (h) { line = Number(h[1]); continue; }
-        if (l.startsWith("+") && file) { added.get(file).add(line); line++; }
+    const also = flag("staged") && value("also") && !value("also").startsWith("--") ? value("also") : null;
+    // --staged diffs the index against HEAD (the commit this one sits on), or, with --also <ref>, against that ref
+    // too. During a MERGE commit HEAD is the branch's old tip and --also MERGE_HEAD the other parent: a line counts
+    // as new only when it is new against BOTH, so what the merge brought in is not this commit's addition.
+    const addedAgainst = (ref) => {
+        const range = flag("staged") ? ["diff", "--cached", "-U0", ...(ref ? [ref] : [])] : ["diff", "-U0", `${base}...HEAD`];
+        let diff = "";
+        try { diff = execFileSync("git", [...range, "--", "tests"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64e6 }); }
+        catch { diff = ""; }
+        const added = new Map();   // file -> set of added line numbers
+        let file = null, line = 0;
+        for (const l of diff.split("\n")) {
+            if (l.startsWith("+++ b/")) { file = l.slice(6); added.set(file, new Set()); continue; }
+            const h = l.match(/^@@ -\d+(?:,\d+)? \+(\d+)/);
+            if (h) { line = Number(h[1]); continue; }
+            if (l.startsWith("+") && file) { added.get(file).add(line); line++; }
+        }
+        return added;
+    };
+    let added = addedAgainst(null);
+    if (also) {
+        const other = addedAgainst(also);
+        added = new Map([...added].map(([f, set]) => [f, new Set([...set].filter((n) => other.get(f)?.has(n)))]));
     }
     const bad = all.filter((t) => added.get(t.file)?.has(t.line) && !t.section
         && files.find((f) => f.path === t.file)?.sectioned);

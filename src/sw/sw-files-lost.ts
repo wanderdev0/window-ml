@@ -106,7 +106,7 @@ function queueLine(runId: string, parkedNow: LostEntry[]): void {
     const list = parkedNow.filter((e) => !read.has(entryKey(e)));
     if (!inbox || !list.length) return;
     const item = { text: filesLostLine(list), notice: "files" as const, lost: list };
-    const at = inbox.queue.findIndex((it) => it.notice === "files");
+    const at = inbox.queue.findIndex((it) => it.notice === "files" && !it.person);   // the person's changes are another line
     if (at >= 0) inbox.queue[at] = item; else inbox.queue.push(item);
 }
 

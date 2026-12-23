@@ -15,6 +15,8 @@ import { decidedSteps, sendApproval, askKey, cursorTipOn, cursorTipPlain } from 
 import { services } from "../services";
 import { CopyableCode, PauseBadge, hotAsk, type PauseSite } from "../code-block";
 import { ApprovalRow } from "./approval-row";
+import { ApprovalSurface, VisibleText } from "../visible-text";
+import { visibleControls } from "../../agent/security";
 import { IconWarn } from "../icons";
 import { REVEALS_CAUSE, shCardLines, type ShCardLine, type ShFacts } from "../../shell/sh-call";
 import { isCallAsk } from "../../shell/sh-entries";
@@ -117,22 +119,22 @@ export function askLines(a: StepAsk): ShCardLine[] {
  *  @param skipCommand leave the command out, where the caller has drawn it already */
 export function FactList({ lines, cls = "ask-facts", skipCommand }: { lines: ShCardLine[]; cls?: string; skipCommand?: boolean }) {
     return (
-        <>
+        <ApprovalSurface.Provider value={true}>
             {skipCommand ? null : lines.filter((l) => l.command).map((l, i) => (
                 <div key={`cmd${i}`} class="ask-cmd">
                     <CopyableCode text={l.script ?? l.value} block lang="bash" tip="copy the command" />
-                    {l.script != null ? <div class="shc-via">run as <code>{l.value.match(/^\S+ -\w*c(?= )/)?.[0] ?? "a shell"} …</code></div> : null}
+                    {l.script != null ? <div class="shc-via">run as <code><VisibleText text={l.value.match(/^\S+ -\w*c(?= )/)?.[0] ?? "a shell"} line /> …</code></div> : null}
                 </div>
             ))}
             <dl class={`ask-facts ${cls}`}>
                 {lines.filter((l) => !l.command).map((l, i) => (
                     <div key={i} class={l.warn ? "warn" : undefined}>
-                        <dt>{l.warn ? <IconWarn /> : null}{l.label}</dt>
-                        <dd class={l.tip ? "has-tip" : undefined} {...(l.tip ? { tabIndex: 0, ...cursorTipPlain(l.tip) } : {})}>{l.value}</dd>
+                        <dt>{l.warn ? <IconWarn /> : null}<VisibleText text={l.label} line /></dt>
+                        <dd class={l.tip ? "has-tip" : undefined} {...(l.tip ? { tabIndex: 0, ...cursorTipPlain(visibleControls(l.tip)) } : {})}><VisibleText text={l.value} /></dd>
                     </div>
                 ))}
             </dl>
-        </>
+        </ApprovalSurface.Provider>
     );
 }
 
@@ -194,8 +196,8 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                 // THE CARD AS IT WAS, buttons held in their place unseen, so its first frame is as tall as its last: a copy that
                 // dropped the note and the buttons was 40px shorter than the card it replaced, and the exit began with a jump.
                 <div key={`leave-${a.id}`} class="astep-approve ask leaving" aria-hidden="true">
-                    <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind] : String(a.kind)}</span>
-                    {a.why ? <div class="appr-note"><IconWarn /><span>{a.why.line}</span></div> : null}
+                    <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind] : <VisibleText text={String(a.kind)} line />}</span>
+                    {a.why ? <div class="appr-note"><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
                     <FactList lines={askLines(a)} />
                     <div class="ask-leave-row" inert><ApprovalRow grants={false} decide={() => {}} /></div>
                 </div>
@@ -210,14 +212,14 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                         {live && waitingNow.length > 1 ? <PauseBadge n={waitingNow.indexOf(a) + 1} of={waitingNow.length} /> : null}
                         {arrival
                             // An arrival's card is its line: the page, and the policy that holds the run there.
-                            ? <span class="appr-ask">{a.why?.line ?? String(a.facts?.url ?? "")}</span>
+                            ? <span class="appr-ask"><VisibleText text={a.why?.line ?? String(a.facts?.url ?? "")} line /></span>
                             : <>
-                                <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind] : <>While it runs, this step asks for <b>{String(a.kind)}</b>:</>}</span>
+                                <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind] : <>While it runs, this step asks for <b><VisibleText text={String(a.kind)} line /></b>:</>}</span>
                                 {a.kind === PAGE_ASK_KIND
                                     // The reason is one of its rows, so it is drawn once.
                                     ? <PageAskFacts a={a} />
                                     : <>
-                                        {a.why ? <div class="appr-note" {...cursorTipPlain(a.why.detail)}><IconWarn /><span>{a.why.line}</span></div> : null}
+                                        {a.why ? <div class="appr-note" {...cursorTipPlain(visibleControls(a.why.detail))}><IconWarn /><span><VisibleText text={a.why.line} line /></span></div> : null}
                                         <FactList lines={askLines(a)} />
                                     </>}
                             </>}

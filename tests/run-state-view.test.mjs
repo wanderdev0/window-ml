@@ -754,6 +754,58 @@ test("an echoed line drawn after the bundle is already there is coloured at once
     } finally { delete win.__mlCodeEditor; }
 });
 
+// --- the trees mark hidden characters ---
+
+const HID = "a\u202eb\u200bc";
+/** The tree in `scope` holds no raw hidden character, folded or open, and has a marker for each. */
+async function treeMarks(scope, what) {
+    const clean = () => {
+        assert.doesNotMatch(scope.textContent, /[\u202e\u200b]/, `${what}: no raw character`);
+        assert.ok(scope.querySelector(".ctl-mark"), `${what}: a marker`);
+    };
+    clean();   // folded: the preview
+    await act(async () => { scope.querySelector(".jt-branch").click(); });
+    clean();
+    assert.ok([...scope.querySelectorAll(".jt-key-text")].some((k) => k.querySelector(".ctl-mark")), `${what}: a key`);
+    assert.ok([...scope.querySelectorAll(".jt-string")].some((v) => v.querySelector(".ctl-mark")), `${what}: a string`);
+}
+
+test("a member's tree marks hidden characters, and its menu copies them exact", async () => {
+    const init = member("run.init");
+    const dump = { members: [init], entries: [entry(init, { [HID]: HID })] };
+    V.watches.value = [];
+    withWatches(dump, {});
+    const host = await show(dump);
+    await treeMarks(row(host, "run.init"), "member");
+    const copied = [];
+    const was = navigator.clipboard.writeText;
+    navigator.clipboard.writeText = async (s) => { copied.push(s); };
+    try {
+        const leaf = row(host, "run.init").querySelector(".jt-string").closest(".jt-row");
+        leaf.dispatchEvent(new win.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+        await act(async () => { ui.ctxMenu.value.items.find((i) => i.label === "Copy value").run(); });
+        assert.deepEqual(copied, [HID]);
+    } finally { navigator.clipboard.writeText = was; ui.ctxMenu.value = null; }
+});
+
+test("a watch's tree marks hidden characters: a JS value, one match, and several matches", async () => {
+    V.watches.value = ["inspector.v", "inspector.one", "inspector.many"];
+    const value = { [HID]: HID };
+    withWatches({ members: [], entries: [] }, {
+        "inspector.v": { expr: "inspector.v", value },
+        "inspector.one": { expr: "inspector.one", nodes: [{ path: "$['inspector']['one']", value }] },
+        "inspector.many": { expr: "inspector.many", nodes: [{ path: "$['inspector']['a']", value: { [HID]: HID } }, { path: "$['inspector']['b']", value: 2 }] },
+    });
+    const host = await show({ members: [], entries: [] });
+    await treeMarks(watchRow(host, "inspector.v"), "a JS value");
+    await treeMarks(watchRow(host, "inspector.one"), "one match");
+    const many = watchRow(host, "inspector.many");
+    assert.ok(many.querySelector(".jt-preview"), "several: folded");
+    await act(async () => { many.querySelector(".jt-branch").click(); });
+    await treeMarks(many.querySelectorAll(".jt-node")[1], "several matches");
+    V.watches.value = [];
+});
+
 // --- the text size: the bench's, by its own rule ---
 
 const css = async (f) => (await import("node:fs")).readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
