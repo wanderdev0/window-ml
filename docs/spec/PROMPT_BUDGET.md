@@ -47,6 +47,11 @@ approved asks them once. No other network here." A page-hosted run has no `ml.fe
 unchanged; `tests/sent-tool-texts.test.mjs` holds both. Not measured against a bench: the coordinator accepted it as a
 pointer to a member that exists, and put it on the prompt review list.
 
+**2026-12-23: `python_exec` names `ml.Point` and `ml.Box`, +149 characters a call.** One sentence
+(`POINTS_DESCRIPTION`, src/python/ml-points.ts), in every run that offers the tool, page-hosted ones included: a run the
+worker built is sent a description of 2,206 characters, 2,057 before. Read from the request in the built extension
+(tests/e2e/python-ml-points.spec.mjs). Not measured against a bench.
+
 ## How the problems were found: the model panel
 
 `converse` (`.claude/skills/converse/SKILL.md`) runs a real model in the built extension and lets a session talk to it
