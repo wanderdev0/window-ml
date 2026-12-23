@@ -552,7 +552,7 @@ html, body, #root { height: 100%; }
 /* "default" on the runtime's default model: a word that has to be read whole, so the NAME beside it is what gets cut. */
 .tp-host.tp-default { flex: 0 0 auto; max-width: none; }
 /* A cut-off model name in full, in the cursor tip (`nameTip`). */
-.tp-name-tip { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+.tp-name-tip { font-family: var(--mono); word-break: break-all; }
 /* ATTACHMENTS SIT ON THE BOX THEY WILL BE SENT WITH. The strip is a sibling of the field rather than a child, so
    at full width it floated off to the left of a centred pill, attached to nothing — a screenshot you had just
    pasted, apparently belonging to the page. It takes the pill's own width and rounds its bottom corners into it,
@@ -2142,7 +2142,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    that did was cut off mid-word in a short window, and the LIST is what scrolls, so the list gives up the room. */
 .tp-foot { flex: 0 0 auto; margin: 4px 6px 0; padding: 8px 4px 2px; border-top: 1px solid var(--border); color: var(--fg-faint); font-size: 12px; line-height: 1.4; }
 /* The full address in the host's cursor tip: broken anywhere, since a URL has no spaces to wrap at. */
-.tp-url { word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; }
+.tp-url { word-break: break-all; font-family: var(--mono); font-size: .92em; }
 
 
 /* A search row's title with, under it, why it matched: the runtime's snippet, the match picked out. */
@@ -2233,7 +2233,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    NO PILL HERE. In a narrow header the model does not sit BESIDE the title — it IS the title slot — and a filled,
    rounded chip between a back chevron and a `⋮` reads as something floating in the bar rather than as the bar's own
    heading. It keeps the caret, which is what says it can be changed, and the surface arrives on hover. */
-.chat-head-model { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; }
+.chat-head-model { font-family: var(--mono); font-weight: 600; }
 .tp-pill.chat-head-model, .tp-pill.chat-head-model:hover, .tp-pill.chat-head-model[aria-expanded="true"] {
     background: none; border-color: transparent; padding-left: 4px; padding-right: 4px;
 }
