@@ -6,8 +6,8 @@ description: Say whether a failing test is a known flake on main, from the last 
 # ci-flaky: is this failure a known flake?
 
 `scripts/ci-flaky.mjs` reads the job logs of the last N finished `tests` runs on main (push events): every `e2e (N/4)` shard
-(Playwright list reporter) and every unit job, `unit (N/3)` and `unit (isolated bundle)` (node:test; `test (node 26)` in runs from
-before the unit suite was sharded). Needs `gh`, logged in. Read-only against GitHub, and it writes nothing unless you name a cache
+(Playwright list reporter) and every unit job, `unit (N/3)` (shard 1 also runs the isolated-bundle suite since 2026-12-23; older runs
+name it `unit (isolated bundle)`) (node:test; `test (node 26)` in runs from before the unit suite was sharded). Needs `gh`, logged in. Read-only against GitHub, and it writes nothing unless you name a cache
 folder: `--cache <your scratchpad>/ci-flaky` (or `CI_FLAKY_CACHE`) keeps the logs by job id, which never change, so a second
 scan is local. A scan of 30 runs downloads about 150 logs.
 

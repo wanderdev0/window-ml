@@ -412,16 +412,31 @@ test("a site's task, instructions and waiting prompt show control and direction 
 
 // --- the site-requests reason ---
 
-test("a site's reason for asking is stored with control and direction characters written out, and drawn as that text", () => {
+test("a site's reason for asking is stored as sent, and where it is drawn every control and direction character is its own marker", async () => {
+    const { RequestRow } = await import("../src/sidebar/settings/requests-section.tsx");
     const created = (reason) => site.askAccess({ v: site.REQUESTS_SCHEMA, entries: [] }, { always: [], session: [], denied: [], agents: {}, selfApprove: [] }, { reason },
         { origin: "https://a.example", domain: "a.example", gesture: true, sitesMayAsk: true, openedByAgent: false, now: 1_000_000 }).created;
-    for (const c of CLASS) {
-        const r = created(`a${c}b`);
-        assert.equal(r.reason, `a${prose(c)}b`, hex(c));
-        expectNoRaw(r.reason, `reason, ${hex(c)}`);
-    }
-    const r = created("a\u202eb ⟨U+202E⟩");
-    assert.ok(r.reason.includes(`a${prose("\u202e")}b ⟨U+202E⟩`));
+    const root = doc.getElementById("root");
+    const drawn = (r) => {
+        render(null, root);
+        render(h(RequestRow, { r: { ...r, allowed: false } }), root);
+        return root.querySelector(".req-says");
+    };
+    try {
+        for (const c of CLASS) {
+            const r = created(`a${c}b`);
+            assert.equal(r.reason, `a${c}b`, `${hex(c)}: stored as sent`);
+            const says = drawn(r);
+            assert.equal(says.textContent, `The site says: “a${prose(c)}b”`, `${hex(c)}: drawn with the marker`);
+            assert.deepEqual([...says.querySelectorAll(MARK_CLS)].map((m) => m.textContent), [prose(c)], `${hex(c)}: one marker element`);
+            expectNoRaw(says.textContent, `drawn reason, ${hex(c)}`);
+        }
+        const r = created("a\u202eb ⟨U+202E⟩");
+        assert.equal(r.reason, "a\u202eb ⟨U+202E⟩", "a reason with a typed marker is stored as sent");
+        const says = drawn(r);
+        assert.equal(says.textContent, `The site says: “a${prose("\u202e")}b ⟨U+202E⟩”`, "only the raw character is marked, the typed marker stays text");
+        assert.deepEqual([...says.querySelectorAll(MARK_CLS)].map((m) => m.textContent), [prose("\u202e")]);
+    } finally { render(null, root); }
 });
 
 // --- the warning ---

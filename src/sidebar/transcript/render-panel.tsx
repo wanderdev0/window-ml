@@ -39,6 +39,7 @@ import {
 import { displaySource } from "../code-block";
 import { outputLinks, hasOutputLink, outputLinkTip } from "../output-links";
 import { DiffLines, SplitLines } from "../code-diff";
+import { SurfaceText, useSurfaceText } from "../visible-text";
 import { Dialog } from "../dialog";
 import { copyText } from "../clipboard";
 import { PkgCardRender } from "../card/pkg-card-view";
@@ -74,8 +75,8 @@ export function RenderElements({ items }: { items: { path: string; text?: string
                         onPointerLeave={() => { tip?.onPointerLeave?.(); clearHighlight(); }}
                         onContextMenu={isTok ? undefined : menu}>
                         {single ? null : <span class="r-el-idx">#{it.index ?? i}</span>}
-                        {it.text ? <span class="r-el-text">«{it.text}»</span> : null}
-                        <code class="r-el-path">{it.path}</code>
+                        {it.text ? <span class="r-el-text">«<SurfaceText text={it.text} line />»</span> : null}
+                        <code class="r-el-path"><SurfaceText text={it.path} line /></code>
                     </div>
                 );
             })}
@@ -117,10 +118,11 @@ function FetchAsk({ ask, answeredBy }: { ask: string; answeredBy?: string }) {
     rev.value;   // reactive: re-read when sessions change
     const driver = view.value.name === "detail" ? sessionMap.get(view.value.hash)?.model : undefined;
     const reader = answeredBy || "a reader model";
+    const mark = useSurfaceText();
     const tip = driver && driver === answeredBy
         ? `${driver} wrote this question and sent the fetched page to a SEPARATE call of itself with it. That call read the page; this conversation got back only its answer.`
         : `${driver || "The model running this session"} wrote this question and sent the fetched page to ${reader} with it. It never read the page itself, only the answer below.`;
-    return <div class="r-action-ask"><span class="r-action-ask-lbl" {...cursorTipPlain(tip)}>Model asked:</span>{" "}<q class="r-action-ask-q">{ask}</q></div>;
+    return <div class="r-action-ask"><span class="r-action-ask-lbl" {...cursorTipPlain(mark(tip))}>Model asked:</span>{" "}<q class="r-action-ask-q"><SurfaceText text={ask} /></q></div>;
 }
 
 function LocateRender({ d }: { d: Extract<RenderDescriptor, { type: "locate" }> }) {
@@ -144,13 +146,12 @@ function LocateRender({ d }: { d: Extract<RenderDescriptor, { type: "locate" }> 
     );
 }
 
-// `python_exec`'s In slot: a notebook-cell header — the run mode (hover explains what
-// `script`/`cast:pt`/`cast:box` mean), the input screenshot the script saw, and the source.
-const PY_MODE = {
-    script: { label: "script", tip: "General scripting — the return comes back as text." },
+// `python_exec`'s In slot: a notebook-cell header — what a cast makes of the return (hover explains `cast: pt` and
+// `cast: box`; a plain script has no line), the input screenshot the script saw, and the source.
+const PY_CAST: Partial<Record<string, { label: string; tip: string }>> = {
     pt: { label: "cast: pt", tip: "The return is validated as a point ([x,y]/{x,y}) and minted as a clickable @pt." },
     box: { label: "cast: box", tip: "The return is validated as a box and minted as an @box region." },
-} as const;
+};
 // A Jupyter/DataFrame-style preview of the injected `df`: a numbered index gutter, sticky
 // header, zebra rows + vertical rules, right-aligned monospace numbers — plus click-to-sort
 // (cycles asc→desc→none, preserving the pandas index), drag-to-resize columns, collapse, and
@@ -333,6 +334,7 @@ function TableSummary({ summary, basis, style }: { summary: ColumnSummary[]; bas
  *  of the whole table when `rows` is its preview: the summary is then computed over every row, and the copy control
  *  copies (or saves) all of them. Without it, both work over the preview and say so. */
 export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimiter, headerless, value }: { columns: string[]; rows: (string | number | boolean | null)[][]; noCollapse?: boolean; rowCount?: number; dtypes?: Record<string, string>; delimiter?: string; headerless?: boolean; value?: string }) {
+    const mark = useSurfaceText();
     const cols = columns.length ? columns : (rows[0] || []).map((_, i) => String(i));
     const [collapsed, setCollapsed] = useState(false);
     const [sort, setSort] = useState<{ c: number; dir: 1 | -1 } | null>(null);
@@ -479,8 +481,8 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
                         <thead><tr>
                             <th class="r-df-idx"></th>
                             {cols.map((c, j) => (
-                                <th key={j} style={widths[j] ? { width: `${widths[j]}px` } : undefined} onClick={() => cycleSort(j)} {...cursorTipOn(<ColumnTip name={c} dtype={dtypes?.[c]} rows={rows} col={j} total={total} />)}>
-                                    {c}{sort && sort.c === j ? <span class="r-df-sort">{sort.dir === 1 ? " ▲" : " ▼"}</span> : null}
+                                <th key={j} style={widths[j] ? { width: `${widths[j]}px` } : undefined} onClick={() => cycleSort(j)} {...cursorTipOn(<ColumnTip name={mark(c, true)} dtype={dtypes?.[c]} rows={rows} col={j} total={total} />)}>
+                                    <SurfaceText text={c} line />{sort && sort.c === j ? <span class="r-df-sort">{sort.dir === 1 ? " ▲" : " ▼"}</span> : null}
                                     <span class="r-df-resize" aria-label="Drag to resize this column" {...cursorTipOn("Drag to resize this column.")} onPointerDown={(e: any) => startResize(j, e)} onClick={(e: any) => e.stopPropagation()} />
                                 </th>
                             ))}
@@ -502,7 +504,7 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
                                             flattened it to an empty object) versus one that arrived here and
                                             could not be serialised (circular, a Map, a Set). Naming the wrong
                                             cause sends the reader looking in the wrong half of the system. */}
-                                        {text ?? <span class="tok-unresolved r-td-unrend"
+                                        {text != null ? <SurfaceText text={text} /> : <span class="tok-unresolved r-td-unrend"
                                             {...cursorTipPlain(markedType(c)
                                                 ? `This cell holds a ${dfCellType(c)}, which has no JSON form — without this marker it would show as an empty object, which is a value it is not. The run itself is unaffected; only this preview cannot show it.`
                                                 : `This cell holds a ${dfCellType(c)} that could not be serialised for display (circular, or not JSON-representable). The model received the value itself; only this preview cannot show it.`)}>unrenderable {dfCellType(c)}</span>}
@@ -538,7 +540,7 @@ function PyInTable({ fold, label, children }: { fold: boolean; label: ComponentC
     return (
         <details class={`r-py-table r-py-sec${fold ? " focus-fold" : ""}${touched ? " touched" : ""}`} open={open}
             onToggle={(e: any) => setOpen(!!e.currentTarget.open)}>
-            <summary class="r-py-lbl">{label}</summary>
+            <summary class="r-py-lbl"><span class="r-py-lbltext">{label}</span></summary>
             {children}
         </details>
     );
@@ -676,6 +678,7 @@ function RevisionSwitch({ views, picked, narrow, onPick }: { views: [RevisionVie
  *  @gallery failed step opens on the diff {"revision":{"ref":"9d3822f","tool":"exec","seq":1,"before":"const n = 1;\nreturn n;"},"after":"const n = 2;\nreturn nn;","lang":"javascript","failed":true}
  */
 export function CodeDiff({ revision, after, lang, hash, failed, view: initial, splitMinPx = SPLIT_MIN_PX, children }: { revision: CodeRevision; after: string; lang: string; hash?: string; failed?: boolean; view?: RevisionView; splitMinPx?: number; children?: ComponentChildren }) {
+    const mark = useSurfaceText();
     // THE DIFF IS WHERE IT OPENS ONLY WHEN THE STEP FAILED. That is when "what did I change" is the question you
     // are actually asking — a retry that WORKED is a step whose output you want, and a diff in front of the
     // code answers a question nobody asked. The code is one click away, and the header still says what it
@@ -731,9 +734,9 @@ export function CodeDiff({ revision, after, lang, hash, failed, view: initial, s
                     so `the q1+q2 totals` is not mistaken for a step title — and the raw pointer when it did
                     not, because an id you can copy beats a name we invented. */}
                 <PointerChip cls="r-diff-ref"
-                    label={revision.label ? `${revision.tool}: ${revision.label}` : revision.ref}
+                    label={mark(revision.label ? `${revision.tool}: ${revision.label}` : revision.ref, true)}
                     onClick={() => scrollToStepSeq(revisionStepSeq(revision.ref, sessionMap.get(hash || "")?.steps), hash, "in")}
-                    tip={<>Go to the {revision.tool} call this revises{revision.label ? <> — the model called it "{revision.label}"</> : null}.</>} />
+                    tip={<>Go to the {revision.tool} call this revises{revision.label ? <> — the model called it "{mark(revision.label, true)}"</> : null}.</>} />
                 {rows
                     ? <span class="r-diff-stat"><b class="r-diff-add">+{stat.added}</b> <b class="r-diff-del">−{stat.removed}</b></span>
                     : <span class="r-diff-same">no change — the source is identical</span>}
@@ -754,7 +757,7 @@ export function CodeDiff({ revision, after, lang, hash, failed, view: initial, s
                 ? <Dialog onClose={() => setMaxed(false)} labelledBy={`rev-max-${revision.ref}`}>
                     <div class="r-max">
                         <div class="r-max-head">
-                            <h2 class="r-max-title" id={`rev-max-${revision.ref}`}>Revises {revision.label ? `${revision.tool}: ${revision.label}` : revision.ref} · {mshown}</h2>
+                            <h2 class="r-max-title" id={`rev-max-${revision.ref}`}>Revises {mark(revision.label ? `${revision.tool}: ${revision.label}` : revision.ref, true)} · {mshown}</h2>
                             <span class="r-diff-tools">
                                 {rows ? <RevisionSwitch views={viewsFor(false)} picked={picked} narrow={false} onPick={setPicked} /> : null}
                                 <button type="button" class="icon-btn" aria-label="Close" onClick={() => setMaxed(false)} {...cursorTipOn("Close (Esc).")}><IconClose /></button>
@@ -787,9 +790,10 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<
     }, [d.code, fmt.text, pause]);
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
+    const cast = PY_CAST[d.mode];
     return (
         <div class="r-python r-py-in">
-            <div class="r-py-mode">Mode: <span class="tt"><span class="r-py-modeval">{PY_MODE[d.mode].label}</span><span class="tt-pop left" role="tooltip">{PY_MODE[d.mode].tip}</span></span></div>
+            {cast ? <div class="r-py-mode">Mode: <span class="tt"><span class="r-py-modeval">{cast.label}</span><span class="tt-pop left" role="tooltip">{cast.tip}</span></span></div> : null}
             {d.image ? <div class="r-image r-py-img"
                 {...(d.imageToken ? { onPointerEnter: () => highlightToken(d.imageToken!), onPointerLeave: clearHighlight } : {})}>
                 <ClickableImg src={d.image} alt="input image" /><div class="r-image-label">input image (img / img_np){d.imageToken ? " — hover to locate on page" : ""}</div></div> : null}
@@ -801,11 +805,11 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<
                 // dataframe that went in is the debugger's half. Open everywhere else, so nothing is hidden
                 // from the view whose job is debugging.
                 return <PyInTable key={i} fold={!live} label={<>
-                        input table → <b class="r-py-var">{t.name}</b>{t.rows ? ` (${t.rows.length} × ${cols})` : ""}
+                        input table → <b class="r-py-var"><SurfaceText text={t.name} line /></b>{t.rows ? <>{" "}<span class="r-py-shape">({t.rows.length} × {cols})</span></> : ""}
                         {" · "}
                         {t.source.kind === "sheet-external"
                             ? <SheetChip id={t.source.label} label={t.source.name || undefined} />   /* id → a friendly chip; name = the real sheet title */
-                            : <span class="tt r-py-src"><span class="r-py-srcval">{src.short}</span><span class="tt-pop left" role="tooltip">{src.tip}</span></span>}
+                            : <span class="tt r-py-src"><span class="r-py-srcval"><SurfaceText text={src.short} line /></span><span class="tt-pop left" role="tooltip"><SurfaceText text={src.tip} line /></span></span>}
                 </>}>
                     {t.rows ? <PyDfTable columns={t.columns || []} rows={t.rows} rowCount={t.rowCount} />
                         : <div class="dim r-py-more">loaded via pd.read_html (no clean row preview)</div>}
@@ -1739,7 +1743,7 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
                 <section class="rule-section" data-effect={r.effect} key={i}>
                     <div class="rule-head"><span class="rule-n">Rule {i + 1} of {d.rules!.length}</span><span class={`rule-effect rule-${r.effect}`}>{r.effect}</span></div>
                     <Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} />
-                    <div class="rp-note">{r.note}</div>
+                    <div class="rp-note"><SurfaceText text={r.note} /></div>
                 </section>
             ))}
         </div>
@@ -1749,7 +1753,7 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
             {/* Said out loud, because the rendered text is not always what the caller typed: `exec` expands
                 pointer macros before running, so a reader comparing this against the raw args would
                 otherwise conclude the log is lying to them. */}
-            {d.note ? <div class="rp-note">{d.note}</div> : null}
+            {d.note ? <div class="rp-note"><SurfaceText text={d.note} /></div> : null}
             {/* The same caveat the python side carries, and for the same reason: a beautifier breaks one
                 statement across several rows, so the marked row is where the statement STARTS and the token
                 that actually threw can be a few lines down. Said only when the line really moved — an
@@ -1970,9 +1974,9 @@ function FetchLadder({ attempts, resolvedBy }: { attempts: import("../../contrac
                     <div class={`r-lad-row${a.outcome === "skipped" ? " r-lad-unused" : ""}`} key={`${a.strategy}-${i}`}>
                         <span class="r-lad-rail">{last ? "└─" : "├─"}</span>
                         <span class={`r-lad-glyph r-lad-${a.outcome}`}>{GLYPH[a.outcome] || "·"}</span>
-                        <span class="r-lad-label">{rungLabel(a)}</span>
-                        {meta ? <span class="r-lad-meta">{meta}</span> : null}
-                        {a.note ? <span class="r-lad-note">{a.note}</span> : null}
+                        <span class="r-lad-label"><SurfaceText text={rungLabel(a)} line /></span>
+                        {meta ? <span class="r-lad-meta"><SurfaceText text={meta} line /></span> : null}
+                        {a.note ? <span class="r-lad-note"><SurfaceText text={a.note} line /></span> : null}
                     </div>
                 );
             })}
@@ -1999,7 +2003,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
             // outlines that point/region on the page — same overlay setup.
             const th = tokenHover(d.label);
             return <div class={`r-image${th.onPointerEnter ? " r-hoverable" : ""}`} {...th}>
-                <ClickableImg src={d.src} alt={d.label || "image"} />{d.label ? <div class="r-image-label">{d.label}</div> : null}</div>;
+                <ClickableImg src={d.src} alt={d.label || "image"} />{d.label ? <div class="r-image-label"><SurfaceText text={d.label} line /></div> : null}</div>;
         }
         case "code": return <CodeRender d={d} failLine={failLine} ctx={ctx} failed={failed} />;
         case "packages": return <PkgCardRender request={d.request} verdict={d.verdict} />;
@@ -2009,7 +2013,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
         // already made this call for a cited df, and a fetched CSV is the same kind of object. The bare
         // alternative had no max-height, so a 200-row fetched table rendered as an unbroken wall in the step.
         case "table": return <PyDfTable columns={d.columns} rows={d.rows} rowCount={d.rowCount} dtypes={d.dtypes} delimiter={d.delimiter} headerless={d.headerless} value={d.value} />;
-        case "keyval": return <div class="r-keyval">{d.pairs.map(([k, v], i) => <div class="r-kv" key={i}><span class="r-k">{k}</span><span class="r-v">{v}</span></div>)}</div>;
+        case "keyval": return <div class="r-keyval">{d.pairs.map(([k, v], i) => <div class="r-kv" key={i}><span class="r-k"><SurfaceText text={k} line /></span><span class="r-v"><SurfaceText text={v} /></span></div>)}</div>;
         case "elements": return <RenderElements items={d.items} />;
         case "action":
             // DEBUG In view (overlay/devtools + HUD "show work"): a hoverable ELEMENT reference when the action
@@ -2024,14 +2028,14 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
                 return (
                     <div class="r-action">
                         <div>
-                            <span class="r-action-verb">{d.verb}</span>{" "}
-                            {d.input ? <><b class="r-action-input">“{truncate(d.input, 120)}”</b>{" "}</> : null}
+                            <span class="r-action-verb"><SurfaceText text={d.verb} line /></span>{" "}
+                            {d.input ? <><b class="r-action-input">“<SurfaceText text={truncate(d.input, 120)} line />”</b>{" "}</> : null}
                             <span class="r-action-target" {...cursorTipOn("Right-click to open this or copy it.")}
                                 onContextMenu={e => openCtxMenu(e, [
                                     { label: "Open in new tab", run: () => { try { window.open(target, "_blank", "noopener"); } catch { /* popup blocked */ } } },
                                     { label: "Copy URL", run: () => { try { void navigator.clipboard?.writeText(target); } catch { /* no clipboard */ } } },
-                                ])}>{target}</span>
-                            {d.note ? <span class="r-action-note"> · {d.note}</span> : null}
+                                ])}><SurfaceText text={target} line /></span>
+                            {d.note ? <span class="r-action-note"> · <SurfaceText text={d.note} line /></span> : null}
                         </div>
                         {local ? <LocalAddressLine host={local} /> : null}
                         {/* The Markdown ladder — which URL these bytes actually came from, and whether the
@@ -2040,7 +2044,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
                         {/* fetch `ask` mode: the question gets its own line (FULL, never truncated), then who answered
                             it + the tokens that reader sub-call spent — so the distill is legible, not a squeezed note. */}
                         {d.ask ? <FetchAsk ask={d.ask} answeredBy={d.answeredBy} /> : null}
-                        {d.answeredBy ? <div class="r-action-meta">Answered by: <span class="r-action-model">{d.answeredBy}</span>{d.tokens ? <> · {d.tokens.toLocaleString()} tokens</> : null}</div> : null}
+                        {d.answeredBy ? <div class="r-action-meta">Answered by: <span class="r-action-model"><SurfaceText text={d.answeredBy} line /></span>{d.tokens ? <> · {d.tokens.toLocaleString()} tokens</> : null}</div> : null}
                         {/* The in-the-middle step: the RAW content the reader model actually saw before answering.
                             Collapsed (it can be large), like locate's per-substep prompt — open it to audit the distill. */}
                         {d.askBody ? <details class="r-py-sec r-action-body-sec"><summary class="r-py-lbl">content read by the model{d.askBodyTruncated ? " (truncated)" : ""} · {d.askBody.length.toLocaleString()} chars</summary>

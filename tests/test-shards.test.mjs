@@ -162,21 +162,22 @@ test("unit-shard runs SHARD_COUNT shards, each its --shard=k/N slice, and upload
     assert.match(job, /fail-fast: false/);
 });
 
-test("typecheck runs once in the unit work, in the isolated-bundle job", () => {
+test("typecheck runs once in the unit work, in shard 1 beside the isolated-bundle suites", () => {
     const runs = WORKFLOW.split("\n").filter((l) => /^\s*-?\s*run: npm run typecheck\s*$/.test(l));
     assert.equal(runs.length, 1, "npm run typecheck appears once as a run step");
-    assert.match(jobBlock("unit-isolated-bundle"), /- run: npm run typecheck/);
-    assert.doesNotMatch(jobBlock("unit-shard"), /npm run typecheck/);
+    assert.match(jobBlock("unit-shard"), /- name: Typecheck\n\s+if: matrix\.shard == 1\n\s+run: npm run typecheck/);
+    assert.match(jobBlock("unit-shard"), /- name: The tools' suites against the isolated bundle\n\s+if: matrix\.shard == 1\n\s+run: node scripts\/test-isolated-bundle\.mjs/);
+    assert.equal(WORKFLOW.includes("\n  unit-isolated-bundle:\n"), false, "the isolated-bundle job folds into shard 1");
 });
 
-test("the gate test (node 26) needs every unit job and requires success from each, not just non-failure", () => {
+test("the gate test (node 26) needs the unit work and requires success from it, not just non-failure", () => {
     const gate = jobBlock("test");
     assert.match(gate, /name: test \(node \$\{\{ matrix\.node \}\}\)/);
-    assert.match(gate, /needs: \[changes, unit-shard, unit-isolated-bundle\]/);
+    assert.match(gate, /needs: \[changes, unit-shard\]/);
     assert.match(gate, /if: always\(\)/);
     assert.match(gate, /test "\$\{\{ needs\.changes\.result \}\}" = "success"/);
     assert.match(gate, /test "\$\{\{ needs\.unit-shard\.result \}\}" = "success"/);
-    assert.match(gate, /test "\$\{\{ needs\.unit-isolated-bundle\.result \}\}" = "success"/);
+    assert.doesNotMatch(gate, /unit-isolated-bundle/);
     assert.doesNotMatch(gate, /!=\s*"failure"/, "a skipped or cancelled job must fail the gate too");
     assert.match(gate, /needs\.changes\.outputs\.code/);
 });
