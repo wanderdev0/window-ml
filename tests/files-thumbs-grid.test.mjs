@@ -53,7 +53,7 @@ async function setup(children, opts = {}) {
     await frame(); await flush();
     // open the folder the grid shows
     const go = [...root.querySelectorAll(".fp-tile")].find((t) => t.textContent.includes("agent"));
-    go.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+    go.dispatchEvent(new dom.window.Event("dblclick", { bubbles: true }));
     await frame(); await flush(20);
 }
 const asked = () => host.commands.filter((c) => c.type === "files.thumbnail").map((c) => c.path);
@@ -120,7 +120,7 @@ test("a failed decode is held as a refusal: a relist and a fresh render of the g
     root.querySelector(".fp-up").dispatchEvent(new dom.window.Event("click", { bubbles: true }));
     await frame(); await flush(20);
     assert.equal(tile("a.png"), undefined, "out of the folder");
-    [...root.querySelectorAll(".fp-tile")].find((t) => t.textContent.includes("agent")).dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+    [...root.querySelectorAll(".fp-tile")].find((t) => t.textContent.includes("agent")).dispatchEvent(new dom.window.Event("dblclick", { bubbles: true }));
     await frame(); await flush(30);
     assert.equal(state("a.png"), "icon");
     assert.equal(decodes.length, n, "decoded once, not again");
@@ -244,7 +244,7 @@ test("a handle folder's one image file is asked for under the handle folder's pa
     if (up) { up.dispatchEvent(new dom.window.Event("click", { bubbles: true })); await frame(); await flush(20); }
     const go = [...root.querySelectorAll(".fp-tile")].find((t) => t.textContent.includes("attached"));
     assert.ok(go, "the root is shown: " + root.textContent.slice(0, 200));
-    go.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+    go.dispatchEvent(new dom.window.Event("dblclick", { bubbles: true }));
     await frame(); await flush(30);
     await until(() => state("photo.png") === "drawn");   // the tile's effect runs on a timer: wait for it, not a fixed time
     assert.deepEqual(asked(), ["attached/3fa91c2/photo.png"]);

@@ -20,6 +20,7 @@
 // is (see docs/POINTER-IDENTIFIERS.md §6).
 
 import { runOnce, resolveBackendFromEnv, DEFAULT_TASK, lookNote, runLimitsFromEnv, withRunLimits } from "./run-once.mjs";
+import { replayFromEnv } from "./replay.mjs";
 import { joinLedger } from "./bench/memory-budget.mjs";
 import { writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -32,9 +33,9 @@ const ARTROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "arti
 const ART = path.join(ARTROOT, RUN);
 
 const main = async () => {
-    // First: a bad limit is refused before anything is made or launched.
-    let limits;
-    try { limits = runLimitsFromEnv(); } catch (e) { console.error(e.message); process.exit(1); }
+    // First: a bad limit or replay time is refused before anything is made or launched.
+    let limits, replay;
+    try { limits = runLimitsFromEnv(); replay = replayFromEnv(); } catch (e) { console.error(e.message); process.exit(1); }
     // Its browser counts against every bench sweep's memory budget while it runs (held open with WATCH=1 too).
     joinLedger({ tool: "observe", cmd: [path.relative(process.cwd(), process.argv[1]), ...process.argv.slice(2)].join(" "), repo: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..") });
     await mkdir(ART, { recursive: true });   // never rm the root — keep prior runs to diff
@@ -70,6 +71,8 @@ const main = async () => {
         surface: process.env.SURFACE || null,
         // SAMPLING='{"seed":42,"temperature":0}' → the sampling settings of every model step, console or UI run (runOnce `sampling`).
         sampling: process.env.SAMPLING ? JSON.parse(process.env.SAMPLING) : null,
+        // REPLAY=1 (or an ISO time) → the same prompt every time: a fixed `Now:` and fixed ports (runOnce `replay`).
+        replay,
         backend,
         warm: process.env.WARM !== "0",
         warmAll: !!process.env.WARM_ALL,

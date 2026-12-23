@@ -68,7 +68,9 @@ const rowOf = (label) => [...root.querySelectorAll(".fp-row")].find((r) => r.que
 const dialog = () => document.querySelector('[role="dialog"]');
 const click = async (el) => { assert.ok(el, "no such element"); el.dispatchEvent(new dom.window.Event("click", { bubbles: true })); await flush(); };
 const esc = async () => { dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await flush(); };
-const openFile = async (name) => { await click(rowOf(name)); await until(() => dialog() && !/Loading/.test(dialog().textContent)); };
+/** Open a row or tile the way a person does: a click (which selects), then the double click. */
+const openRow = async (el) => { await click(el); el.dispatchEvent(new dom.window.Event("dblclick", { bubbles: true })); await flush(); };
+const openFile = async (name) => { await openRow(rowOf(name)); await until(() => dialog() && !/Loading/.test(dialog().textContent)); };
 
 beforeEach(() => { filesOpen.value = false; filesMode.value = "tree"; filePreviewOpen.value = null; lightboxSrc.value = null; });
 afterEach(() => { filePreviewOpen.value = null; });
@@ -178,7 +180,7 @@ test("a read that stopped says the first <read> of <size> in one line, and nothi
 test("a refusal draws the runtime's sentence as text, and Loading shows while it is asked", async () => {
     await setup(TREE());
     const release = host.holdPreviews();
-    await click(rowOf("locked.txt"));
+    await openRow(rowOf("locked.txt"));
     assert.match(dialog().textContent, /Loading/);
     release();
     await until(() => !/Loading/.test(dialog().textContent));
@@ -189,7 +191,7 @@ test("a refusal draws the runtime's sentence as text, and Loading shows while it
 
 // --- what opens it ---
 
-test("a click or Enter on a file row opens it, in the tree, the list and the grid", async () => {
+test("a double click or Enter on a file row opens it, in the tree, the list and the grid", async () => {
     await setup(TREE());
     rowOf("notes.txt").dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await until(() => dialog());
@@ -198,25 +200,25 @@ test("a click or Enter on a file row opens it, in the tree, the list and the gri
     await flush();
     filesMode.value = "list";
     await frame();
-    await click([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "notes.txt"));
+    await openRow([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "notes.txt"));
     await until(() => dialog());
     assert.equal(dialog().getAttribute("aria-label"), "File notes.txt", "a list row");
     closeFilePreview();
     await flush();
     filesMode.value = "grid";
     await frame();
-    await click([...root.querySelectorAll(".fp-tile")].find((r) => r.querySelector(".fp-name").textContent === "data.csv"));
+    await openRow([...root.querySelectorAll(".fp-tile")].find((r) => r.querySelector(".fp-name").textContent === "data.csv"));
     await until(() => dialog());
     assert.equal(dialog().getAttribute("aria-label"), "File data.csv", "a grid tile");
 });
 
 test("a hidden file and a name two files share never call filePreview", async () => {
     await setup(TREE());
-    await click(rowOf("keys.env"));
-    for (const t of [...root.querySelectorAll(".fp-row")].filter((r) => r.querySelector(".fp-name")?.textContent === "twin.txt")) await click(t);
+    await openRow(rowOf("keys.env"));
+    for (const t of [...root.querySelectorAll(".fp-row")].filter((r) => r.querySelector(".fp-name")?.textContent === "twin.txt")) await openRow(t);
     filesMode.value = "grid";
     await frame();
-    for (const t of [...root.querySelectorAll(".fp-tile")].filter((r) => ["keys.env", "twin.txt"].includes(r.querySelector(".fp-name").textContent))) await click(t);
+    for (const t of [...root.querySelectorAll(".fp-tile")].filter((r) => ["keys.env", "twin.txt"].includes(r.querySelector(".fp-name").textContent))) await openRow(t);
     await flush();
     assert.equal(dialog(), null);
     assert.equal(previews().length, 0);
@@ -224,8 +226,8 @@ test("a hidden file and a name two files share never call filePreview", async ()
 
 test("a runtime that lists no filePreview has no opener; the runtime refuses a mount path", async () => {
     await setup(TREE(), { runtime: { ...runtime, capabilities: { chat: true, agent: true } } });
-    await click(rowOf("notes.txt"));
-    assert.equal(rowOf("notes.txt").getAttribute("tabindex"), null);
+    await openRow(rowOf("notes.txt"));
+    assert.equal(rowOf("notes.txt").hasAttribute("data-opens"), false);
     assert.equal(dialog(), null);
     assert.equal(previews().length, 0);
     // The panel only ever draws the shelf; a mount path is what the runtime refuses.
@@ -316,7 +318,7 @@ test("a re-listing that still shows the file leaves its text", async () => {
 test("an answer that arrives after the overlay closed is discarded", async () => {
     await setup(TREE());
     const release = host.holdPreviews();
-    await click(rowOf("notes.txt"));
+    await openRow(rowOf("notes.txt"));
     closeFilePreview();
     await flush();
     release();
@@ -331,7 +333,7 @@ test("an answer that arrives after the overlay closed is discarded", async () =>
 test("an answer for a file replaced by another open is discarded", async () => {
     await setup(TREE());
     const release = host.holdPreviews();
-    await click(rowOf("notes.txt"));
+    await openRow(rowOf("notes.txt"));
     openFilePreview(KEY, "blob.bin", "blob.bin");
     await flush();
     release();
@@ -339,4 +341,16 @@ test("an answer for a file replaced by another open is discarded", async () => {
     await flush(10);
     assert.equal(dialog().getAttribute("aria-label"), "File blob.bin");
     assert.equal(document.body.innerHTML.includes(MARK), false, "the first file's text never replaced the second's answer");
+});
+
+test("a tap opens the preview; a mouse click only selects the row", async () => {
+    await setup(TREE());
+    await click(rowOf("notes.txt"));
+    assert.equal(dialog(), null, "a mouse click selects");
+    assert.equal(rowOf("notes.txt").closest("li").getAttribute("aria-selected"), "true");
+    // jsdom has no `onpointerdown`, so Preact listens under the cased name
+    for (const t of ["pointerdown", "PointerDown"]) rowOf("notes.txt").dispatchEvent(Object.assign(new dom.window.Event(t, { bubbles: true }), { pointerType: "touch" }));
+    rowOf("notes.txt").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, detail: 1 }));
+    await until(() => dialog());
+    assert.equal(dialog().getAttribute("aria-label"), "File notes.txt");
 });
