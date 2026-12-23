@@ -30,12 +30,13 @@ export type AnswerSegment =
 // fresh each call so no shared lastIndex state.
 // The cast is one lowercase word, or `view:<id>` naming a compiled view (docs/spec/PROVENANCE_TEMPLATES.md,
 // "Applying a compiled view"): a view id has a pointer id's shape, and the form counts only as an EMBED of an
-// output by its minted id (`![caption](@tool:<id> | view:<id>)`). Any other spelling of it stays prose.
+// output by its minted id (`![caption](@tool:<id> | view:<id>)`). The id may keep the `@view:` its compile's answer writes
+// (`| view:@view:<id>`), which says the same. Any other spelling of it stays prose.
 // The BARE view form `![caption](@view:<id>)` (group 7) names a compiled view alone: the surface finds the view's record
 // in this run and draws it over the output the record names (a segment with `bare`, and no `id` of its own). Only as
 // an embed, with a well-formed id and nothing after it; the link form, a pipe or a slot stays prose.
 // In both forms the view may be written by its NAME instead (view-name.ts); what has an id's form is an id.
-const tokenLinkRe = (): RegExp => new RegExp(`(!?)\\[([^\\]]*)\\]\\((?:@tool:(${TOKEN_HEX_SRC}|${TOOL_NAME_SRC})(?::(in|out))?(?:\\s*\\|\\s*(?:view:(${VIEW_REF_SRC})|([a-z][a-z0-9]*)))?|@view:(${VIEW_REF_SRC}))\\)`, "g");
+const tokenLinkRe = (): RegExp => new RegExp(`(!?)\\[([^\\]]*)\\]\\((?:@tool:(${TOKEN_HEX_SRC}|${TOOL_NAME_SRC})(?::(in|out))?(?:\\s*\\|\\s*(?:view:(?:@view:)?(${VIEW_REF_SRC})|([a-z][a-z0-9]*)))?|@view:(${VIEW_REF_SRC}))\\)`, "g");
 const isHex6 = (s: string): boolean => isTokenShape(s);
 /** Whether a match wrote `| view:` in a form that is not a view embed, and so is no token at all. */
 const badViewForm = (m: RegExpMatchArray): boolean =>

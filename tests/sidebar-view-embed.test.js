@@ -105,6 +105,15 @@ test("past VIEW_EMBEDS_PER_ANSWER, each further embed draws as plain output with
     for (const l of lines) assert.match(l, /^this answer embeds more than \d+ views, so view @view:[0-9a-f]{7} is shown as plain output$/);
 });
 
+test("`| view:@view:<id>`, the id copied whole from the compile's answer, draws the view and leaves no raw reference in the text", async () => {
+    const r = await record(2);
+    const w = await viewRun(`![the hotels](@tool:${OUT} | view:${r.view})`, { views: [r] });
+    const a = answerEl(w);
+    assert.equal(a.querySelectorAll(".view-drawn").length, 1);
+    assert.equal(a.querySelector(".view-fallback"), null);
+    assert.ok(!a.textContent.includes("| view:"), "the reference is drawn, not printed");
+});
+
 test("a page's step event carrying a record draws nothing as a view: the page path drops the field", async () => {
     // The reducer keeps what the worker sent; what a page sends reaches it only through the admission strip
     // (event-admission.ts, both paths), whose own row is in view-embed.test.mjs. Here: the reducer with the field

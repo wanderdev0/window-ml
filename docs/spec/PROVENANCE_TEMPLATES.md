@@ -982,6 +982,9 @@ An answer instantiates a view by id with a handle. The proposed form extends the
 Today the part after `|` is one lowercase word (`latex`, `img`, `raw`; the regex in `answer-tokens.ts`), so this
 is a grammar change; the alternative forms are open ([Open](#open)).
 
+- `| view:@view:<view-id>` is the same embed as `| view:<view-id>`, for an id or a name: a compile's answer writes the
+  id with its `@view:`, and models copy it whole into this form. Everything else about the form is unchanged: only an
+  embed, only over an output's minted id, and one `@view:` at most.
 - Raw template text in an answer is not interpreted. It draws as text, like any other prose.
 - The handle may be the one compiled against or a later one. Before drawing, the worker checks the later value
   against the view's required shape. A mismatch never draws a broken layout: the instance falls back to the generic

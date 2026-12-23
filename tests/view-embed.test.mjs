@@ -60,6 +60,34 @@ test("every other spelling of `| view:` is no token: the link form, `:in`, an al
     }
 });
 
+test("`| view:@view:<id>` is the same token as `| view:<id>`, an id or a name; one `@view:` at most, and every other refusal stands", () => {
+    const v = hex(record(COMPILE_STEP));
+    const badCheck = v.slice(0, 6) + (v[6] === "0" ? "1" : "0");
+    const tok = (md) => splitAnswer(md, (n) => n === "exec").filter((s) => s.kind === "token");
+    for (const ref of [v, "hotel-list"]) for (const [slot, bar] of [["", " | "], [":out", "|"]]) {
+        const plain = tok(`![c](@tool:${H}${slot}${bar}view:${ref})`);
+        assert.equal(plain.length, 1, "positive control");
+        assert.deepEqual(tok(`![c](@tool:${H}${slot}${bar}view:@view:${ref})`), plain, `${slot}${bar}${ref}`);
+    }
+    assert.deepEqual([...tokenIdsIn(`![c](@tool:${H} | view:@view:${v})`)], [H], "it names its output for the dedup");
+    const refused = [
+        `[link](@tool:${H} | view:@view:${v})`,
+        `![in](@tool:${H}:in | view:@view:${v})`,
+        `![alias](@tool:exec | view:@view:${v})`,
+        `![bad](@tool:${H} | view:@view:${badCheck})`,
+        `![twice](@tool:${H} | view:@view:@view:${v})`,
+        `![tool](@tool:${H} | view:@tool:${v})`,
+        `![noview](@tool:${H} | @view:${v})`,
+        `![none](@tool:${H} | view:@view:)`,
+        `![case](@tool:${H} | view:@VIEW:${v})`,
+        `![second](@tool:${H} | view:@view:${v} | raw)`,
+        `![bare](@view:@view:${v})`,
+        "`![code](@tool:" + H + " | view:@view:" + v + ")`",
+        `[see ![x](@tool:${H} | view:@view:${v}) here](https://example.com)`,
+    ];
+    for (const md of refused) assert.equal(tok(md).length, 0, `stays prose: ${md}`);
+});
+
 test("a view embed inside code is being explained, not drawn", () => {
     const v = hex(record(COMPILE_STEP));
     for (const md of ["`![x](@tool:" + H + " | view:" + v + ")`", "```\n![x](@tool:" + H + " | view:" + v + ")\n```"]) {
