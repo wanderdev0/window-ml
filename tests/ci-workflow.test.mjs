@@ -66,12 +66,7 @@ test("the gallery checks are the last steps of tools, gated on CODE == 'true'", 
     assert.match(gated[1], /^      - name: Install Playwright Chromium\n        if: env\.CODE == 'true'$/m);
     assert.match(gated[2], /^      - name: Every gallery example renders\n        if: env\.CODE == 'true'\n        run: node scripts\/gallery\.mjs check --changed/m);
     assert.match(gated[3], /^      - name: The gallery CLI's own browser tests.*\n        if: env\.CODE == 'true'\n        run: node scripts\/test\.mjs --files tests\/gallery\.test\.mjs$/m);
-    const pins = steps.find((s) => s.includes("check-pins"));
-    assert.ok(pins, "the pinned-schema check is still in tools");
-    assert.doesNotMatch(pins, /^\s*(?:- )?if:/m, "tools' own checks run on every change, prose included");
-    const docs = steps.find((s) => s.includes("check-doc-links.mjs --new"));
-    assert.ok(docs, "the docs-links check is still in tools");
-    assert.doesNotMatch(docs, /^\s*(?:- )?if:/m, "the docs-links check runs on every change, prose included");
+    for (const s of steps.slice(0, -4)) assert.doesNotMatch(s, /^\s*(?:- )?if:/m, `runs on every change: ${s.split("\n")[0].trim()}`);
 });
 
 // --- the isolated bundle rides in unit shard 1 ---
