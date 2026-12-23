@@ -135,12 +135,6 @@ const SINK_PARAMS = ["buf", "path", "file", "fname", "fp", "path_or_buf", "path_
 const REASONS = {
     "DataFrame.to_string": "in DIALECT_BUFFER_ARGS; the route rows above",
     "Series.to_string": "in DIALECT_BUFFER_ARGS; the route rows above",
-    // A C method's out= is not in DIALECT_OUT_ARGS (that lists module functions, whose checker survives * and **); it
-    // takes an ndarray, so a path raises TypeError, probed below. ndarray.round is no longer lifted (#1993, UNLISTED).
-    "ndarray.any": "out= takes an ndarray, so a path raises TypeError (probed below)",
-    "ndarray.max": "out= takes an ndarray, so a path raises TypeError (probed below)",
-    "ndarray.mean": "out= takes an ndarray, so a path raises TypeError (probed below)",
-    "ndarray.sum": "out= takes an ndarray, so a path raises TypeError (probed below)",
 };
 
 /** Every lifted method of a pandas or numpy kind whose signature has a sink parameter, by name, from the gate's own tables.
@@ -179,11 +173,4 @@ test("RED TEAM (#1991): no lifted method gained a buffer or path parameter witho
         "a lifted method gained or lost a sink parameter: probe it, or give its reason");
     const listed = DIALECT_BUFFER_ARGS.map(([, kind, name]) => `${kind}.${name}`);
     assert.deepStrictEqual(listed.sort(), Object.keys(REASONS).filter((n) => REASONS[n].includes("DIALECT_BUFFER_ARGS")).sort());
-    for (const name of Object.keys(sinks).filter((n) => n.startsWith("ndarray."))) {
-        await cleaning([A_FILE], async () => {
-            const r = await inside(`import numpy as np\na = np.array([1.4, 2.6])\na.${name.split(".")[1]}(out="${A_FILE}")`);
-            assert.ok(r.refused || r.error, `${name} accepted a path as out=: ${JSON.stringify(r)}`);
-            assert.strictEqual(wrote(A_FILE), false, `${name}(out=path) wrote ${A_FILE}`);
-        });
-    }
 });

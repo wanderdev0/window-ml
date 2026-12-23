@@ -290,9 +290,9 @@ worker drives with `autoApprovePython` on:
    is invisible to the ownership check**, which sees only the interpreter's own store sites (an item assignment, an
    in-place operator, a listed mutator read off an unowned value). So a module function or ufunc taking `out` is in
    `DIALECT_OUT_ARGS`, re-registered with a check that refuses `out` bound to anything but None. A C method with an
-   argument that can write is not listed at all (`UNLISTED` in make-corpus-count.py, `ndarray.round`): a checker on a
-   C method does not survive a `*` or `**` call, which reaches the gate as the bound builtin rather than the descriptor
-   its tables key on. `tests/python-dialect-out-args.test.mjs` enumerates both.
+   argument that can write is not listed at all (`UNLISTED` in make-corpus-count.py): `ndarray.any`, `max`, `sum` and
+   `mean` are out of the listed kinds, as `round` is, because a checker on a C method does not survive a `*` or `**`
+   call, which reaches the gate as the bound builtin rather than the descriptor its tables key on. These calls ask. `tests/python-dialect-out-args.test.mjs` enumerates both.
    **The fork's `load_manifests` admits reading each standard-library name but registers no call**, so `decimal.Decimal`,
    `io.StringIO` or `csv.reader` was refused inside although `manifest-stdlib.json` lists it. `_ml_stdlib` registers
    each listed callable from its row (lifted; fresh when the row returns fresh), its kind's listed methods, and a listed

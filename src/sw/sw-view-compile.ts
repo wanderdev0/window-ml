@@ -21,6 +21,7 @@ import { VIEW_MAX_CHARS, VIEW_MAX_ERRORS, type ViewError } from "../view/view-no
 import type { ViewCompileResult, ViewCompiled, ViewNotCompiled, ViewRecord } from "../contract/contract-view";
 import { fakeValue, FakedKeysClash, type FakedForm } from "../secret-fake";
 import { type ViewMint, viewId } from "../view/view-id";
+import { VIEW_NAME_NOT_KEPT, viewNameOf } from "../view/view-name";
 /** Re-exported where PR 4 and its red-team rows import it from; the id itself is pure and lives in view-id.ts. */
 export { viewId, type ViewMint };
 
@@ -39,6 +40,16 @@ export interface HeldValues {
     /** Whether a text longer than `UI_OUT_CAP` is refused (`viewTooLong`): set by {@link heldValues} for `compile_view`
      *  and `ml.view.compile` alike, since the panel draws either's view against its copy of at most that many characters. */
     bounded?: boolean;
+    /** The secret scrub at the crossing into model context (sw-scrub.ts `forModel`), which a view's name is checked
+     *  against before it is kept. Without it no name is kept. */
+    scrub?(text: string): Promise<{ changed: boolean }>;
+}
+
+/** The name a compile keeps: the cleaned one, or none when the scrub would change it as written or as cleaned. Cleaning
+ *  alters a registered value (its case, a dropped character, the cut) into text the scrub no longer knows, so both are read. */
+async function keptName(written: unknown, name: string | undefined, held: HeldValues): Promise<string | undefined> {
+    if (!name || !held.scrub) return undefined;
+    return (await held.scrub(String(written))).changed || (await held.scrub(name)).changed ? undefined : name;
 }
 
 /** Why a compile is withheld when the registered secrets cannot be read. */
@@ -128,9 +139,12 @@ async function faked(handle: string, value: unknown, held: HeldValues): Promise<
  * @param {string} written The handle as the run wrote it.
  * @param {ViewMint} mint Where the view is minted.
  * @param {HeldValues} held The run's own pointers and stored values.
+ * @param {unknown} [named] The name the call gave the view, as written. One that cannot be a name is the compile's one error.
  * @returns {Promise<ViewCompileResult>} The compiled record, or the first errors and how many more.
  */
-export async function compileView(template: string, written: string, mint: ViewMint, held: HeldValues): Promise<ViewCompileResult> {
+export async function compileView(template: string, written: string, mint: ViewMint, held: HeldValues, named?: unknown): Promise<ViewCompileResult> {
+    const nm = viewNameOf(named);
+    if ("error" in nm) return notCompiled([{ line: 0, col: 0, endLine: 0, endCol: 0, text: nm.error }]);
     const l1 = checkTemplate(template);
     const b = boundHandle(written, held);
     if ("error" in b) return notCompiled([{ line: 0, col: 0, endLine: 0, endCol: 0, text: b.error }, ...l1.errors]);
@@ -139,7 +153,8 @@ export async function compileView(template: string, written: string, mint: ViewM
     if ("error" in r) return notCompiled([{ line: 0, col: 0, endLine: 0, endCol: 0, text: r.error }, ...l1.errors]);
     const l2 = checkAgainst(l1, r.value, r.totals);
     if (l2.errors.length || l2.requires === undefined || l2.draws === undefined) return notCompiled(l2.errors);
-    return { view: viewId(mint, template, handle), handle, requires: l2.requires, draws: l2.draws };
+    const name = await keptName(named, nm.name, held);
+    return { view: viewId(mint, template, handle), handle, ...(name ? { name } : nm.name ? { note: VIEW_NAME_NOT_KEPT } : {}), requires: l2.requires, draws: l2.draws };
 }
 
 function notCompiled(errors: ViewError[]): ViewNotCompiled {
@@ -152,10 +167,10 @@ function notCompiled(errors: ViewError[]): ViewNotCompiled {
 /**
  * The answer as text, for the tool form: the compiled record's three lines, or the error lines.
  * @param {ViewCompileResult} r What compiling answered.
- * @returns {string} `compiled @view:<id> for @tool:<id>`, `requires …`, `draws …`; or `not compiled, N errors` and the lines.
+ * @returns {string} `compiled @view:<id> for @tool:<id>`, for a named view how to embed it by name or that no name was kept, `requires …`, `draws …`; or `not compiled, N errors` and the lines.
  */
 export function compileAnswerText(r: ViewCompileResult): string {
-    if ("view" in r) return `compiled ${r.view} for ${r.handle}\nrequires ${r.requires}\ndraws ${r.draws}`;
+    if ("view" in r) return `compiled ${r.view} for ${r.handle}\n${r.name ? `name ${r.name}, embed it with ![caption](@view:${r.name})\n` : r.note ? `${r.note}\n` : ""}requires ${r.requires}\ndraws ${r.draws}`;
     const total = r.errors.length + r.more;
     return [`not compiled, ${total} error${total === 1 ? "" : "s"}`, ...r.errors.map(errorLine), ...(r.more ? [`+${r.more} more`] : [])].join("\n");
 }
@@ -195,31 +210,36 @@ export function heldValues(store: PointerStore, readStored: (key: string) => Pro
  * where it compiles the same template and handle, and new ones where it does not.
  * @param {{ runHash: string; seq: number }} at The run and the step's sequence number.
  * @param {HeldValues} held The run's held values.
- * @returns {(template: string, handle: string) => Promise<ViewCompileResult>} The exec's compile.
+ * @returns {(template: string, handle: string, name?: unknown) => Promise<ViewCompileResult>} The exec's compile. `name`: a
+ *  name to embed the view by, `![caption](@view:<name>)`, beside its id. a-z, 0-9, `_` and `-`; spaces become `-` and upper
+ *  case becomes lower. The result's `name` is the spelling to write. The latest view under a name is the one later messages draw.
  */
-export function viewCallFor(at: { runHash: string; seq: number }, held: HeldValues, minted?: (r: ViewCompileResult, template: string, handle: string, n: number) => void): (template: string, handle: string) => Promise<ViewCompileResult> {
+export function viewCallFor(at: { runHash: string; seq: number }, held: HeldValues, minted?: (r: ViewCompileResult, template: string, handle: string, n: number, name: unknown) => void): (template: string, handle: string, name?: unknown) => Promise<ViewCompileResult> {
     let n = 0;
-    return async (template, handle) => {
+    return async (template, handle, name) => {
         const k = n++;
-        const r = await compileView(template, handle, { runHash: at.runHash, seq: at.seq, n: k }, held);
-        minted?.(r, template, handle, k);
+        const r = await compileView(template, handle, { runHash: at.runHash, seq: at.seq, n: k }, held, name);
+        minted?.(r, template, handle, k, name);
         return r;
     };
 }
 
 /**
- * The saved record of a view a step compiled, or null: none for a refused compile, and none for a template or handle
- * the secret scrub would change, so the record never holds a registered value the step's own text would not show (the
+ * The saved record of a view a step compiled, or null: none for a refused compile, none for a template or handle the
+ * secret scrub would change, and none for a view whose name the compile did not keep (`keptName`), so the record never holds a registered value the step's own text would not show (the
  * embed then draws as plain output). Docs/spec/PROVENANCE_TEMPLATES.md, "State".
  * @param {ViewCompileResult} r The compile's result.
  * @param {string} template The template as compiled.
  * @param {string} handle The handle as compiled.
  * @param {number} n The call's place within the step.
  * @param {(text: string) => Promise<{ changed: boolean }>} scrub The scrub at the crossing into model context (sw-scrub.ts `forModel`).
+ * @param {unknown} [named] The name the call gave, as written.
  * @returns {Promise<ViewRecord | null>} The record.
  */
-export async function viewRecordOf(r: ViewCompileResult, template: string, handle: string, n: number, scrub: (text: string) => Promise<{ changed: boolean }>): Promise<ViewRecord | null> {
+export async function viewRecordOf(r: ViewCompileResult, template: string, handle: string, n: number, scrub: (text: string) => Promise<{ changed: boolean }>, named?: unknown): Promise<ViewRecord | null> {
     if (!compiled(r) || template.length > VIEW_MAX_CHARS) return null;
+    const asked = viewNameOf(named);
+    if ("error" in asked || asked.name !== r.name) return null;
     if ((await scrub(template)).changed || (await scrub(handle)).changed) return null;
-    return { view: r.view, template, handle, n };
+    return { view: r.view, template, handle, n, ...(r.name ? { name: r.name } : {}) };
 }

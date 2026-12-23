@@ -431,9 +431,12 @@ test("row f: odd whitespace and slot forms that name a view parse to exactly one
     }
 });
 
-test("row f: every other odd spelling stays prose (or a non-view cast) and names no output", () => {
-    const V = idOf(rec());
-    const V_UP = V.toUpperCase() === V ? `A${V.slice(1)}` : V.toUpperCase();
+test("row f: every other odd spelling is judged by the rule: a link or malformed form stays prose, an upper-case id is that id, and a name that is not an id's shape is a reference to a name", async () => {
+    const r = [0, 1, 2].map((n) => rec(TPL_HOTELS, { n })).find((x) => /[a-f]/.test(idOf(x)));
+    assert.ok(r, "need a view id with a hex letter for the upper-case control");
+    const V = idOf(r);
+    const V_UP = V.toUpperCase();
+    assert.notEqual(V_UP, V);
     const prose = [
         `[x](@tool:${OUT} | view:${V})`,                       // link form
         `![x](@tool:${OUT}:in | view:${V})`,                    // :in with a view
@@ -445,12 +448,8 @@ test("row f: every other odd spelling stays prose (or a non-view cast) and names
         `![x](@tool:${OUT} | viеw:${V})`,                  // Cyrillic е
         `![x](@tool:${OUT} | views:${V})`,
         `![x](@tool:${OUT} | view::${V})`,
-        `![x](@tool:${OUT} | view:${V_UP})`,
-        `![x](@tool:${OUT} | view:${V.slice(0, 6)})`,           // one short
-        `![x](@tool:${OUT} | view:${V}0)`,                      // one long
         `![x](@tool:${OUT} | view:)`,
         `![x](@tool:${OUT} | view: )`,
-        `![x](@tool:${OUT} | view:${V.slice(0, 6)}O)`,          // letter O for a hex digit
         `![x](@tool:${OUT} | view:${V} )`,
         `![x](@tool:${OUT} | view:${V}\n)`,
         `![x](@tool:${OUT} | view:${V} | raw)`,
@@ -463,6 +462,38 @@ test("row f: every other odd spelling stays prose (or a non-view cast) and names
         assert.equal(toks.length, 0, `stays prose: ${JSON.stringify(md)}`);
         assert.equal(tokenIdsIn(md).size, 0, `names no output: ${JSON.stringify(md)}`);
     }
+    // A reference that cleans to an id's shape is that id, never a name: an id written in upper case is that id, in
+    // both forms, and the resolver finds the record minted under the lower-case id.
+    for (const md of [`![x](@tool:${OUT} | view:${V_UP})`, `![x](@view:${V_UP})`]) {
+        const toks = splitAnswer(md).filter((s) => s.kind === "token");
+        assert.equal(toks.length, 1, `one token: ${JSON.stringify(md)}`);
+        assert.equal(toks[0].view, V_UP, `the view as written: ${md}`);
+        assert.equal(toks[0].id, md.includes("@tool:") ? OUT : "", md);
+        assert.equal(toks[0].bare === true, md.startsWith("![x](@view:"), md);
+    }
+    assert.deepEqual([...tokenIdsIn(`![x](@tool:${OUT} | view:${V_UP})`)], [OUT]);
+    assert.equal(tokenIdsIn(`![x](@view:${V_UP})`).size, 0);
+    const step = [{ seq: 1, tool: "fetch_url", token: OUT, result: JSON.stringify(VALUE) }, { seq: 2, views: [r] }];
+    assert.equal(findViewRecord(step, RUN, V_UP, 2), r, "an upper-case id resolves to its record");
+    assert.equal(findViewRecord(step, RUN, V, 2), r, "positive control: the lower-case id resolves");
+    // One short (6 hex), one long (8 hex) and a letter O for a hex digit are not an id's shape: each is a reference to
+    // a name, as written, and the pipe form still names its output.
+    for (const name of [V.slice(0, 6), `${V}0`, `${V.slice(0, 6)}O`]) {
+        const pipe = `![x](@tool:${OUT} | view:${name})`;
+        const toks = splitAnswer(pipe).filter((s) => s.kind === "token");
+        assert.equal(toks.length, 1, pipe);
+        assert.equal(toks[0].view, name, pipe);
+        assert.equal(toks[0].id, OUT, pipe);
+        assert.deepEqual([...tokenIdsIn(pipe)], [OUT], pipe);
+        const bare = `![x](@view:${name})`;
+        const btoks = splitAnswer(bare).filter((s) => s.kind === "token");
+        assert.equal(btoks.length, 1, bare);
+        assert.equal(btoks[0].view, name, bare);
+        assert.equal(btoks[0].id, "", bare);
+        assert.equal(btoks[0].bare, true, bare);
+        assert.equal(tokenIdsIn(bare).size, 0, bare);
+        assert.equal(findViewRecord(step, RUN, name, 2), null, `${name}: no record holds that name`);
+    }
     // `| view` without the colon is the existing cast-word grammar: a cast, not a view.
     const cast = splitAnswer(`![x](@tool:${OUT} | view)`).filter((s) => s.kind === "token");
     assert.equal(cast.length, 1);
@@ -473,6 +504,28 @@ test("row f: every other odd spelling stays prose (or a non-view cast) and names
     assert.equal(both.length, 1, "the valid embed after the invalid one is still a token");
     assert.equal(both[0].view, V);
     assert.equal(both[0].label, "y");
+    // A look-alike or hidden-character spelling never draws the view the ASCII spelling names and never names its
+    // record: the reference is a-z, 0-9, _ and - only, so these never parse as a reference at all.
+    const named = { ...rec(TPL_HOTELS, { n: 1 }), name: "hotels" };
+    const ascii = await viewWorld(`![c](@view:hotels)`, { views: [named] });
+    assert.equal(ascii.shadow.querySelectorAll(".view-drawn").length, 1, "positive control: the ASCII name draws the named view");
+    assert.deepEqual([...ascii.shadow.querySelectorAll(".view-drawn .view-v")].map((e) => e.textContent), ["Ambra", "89", "Borgo", "120"]);
+    const upper = await viewWorld(`![c](@view:HOTELS)`, { views: [named] });
+    assert.equal(upper.shadow.querySelectorAll(".view-drawn").length, 1, "a reference is cleaned first: upper-case ASCII is the name");
+    const looks = ["hotеls", "hоtels", "hot\u200bels", "hotels\u200b"];
+    for (const spelling of looks) {
+        for (const md of [`![c](@view:${spelling})`, `![c](@tool:${OUT} | view:${spelling})`]) {
+            assert.equal(splitAnswer(md).filter((s) => s.kind === "token").length, 0, `never a reference: ${JSON.stringify(md)}`);
+            assert.equal(tokenIdsIn(md).size, 0, JSON.stringify(md));
+        }
+        const w = await viewWorld(`![c](@view:${spelling})\n\n![c](@tool:${OUT} | view:${spelling})`, { views: [named] });
+        assert.equal(w.shadow.querySelector(".view-drawn"), null, `${JSON.stringify(spelling)}: never draws the named view`);
+        assert.equal(w.shadow.querySelector(".view-v"), null, `${JSON.stringify(spelling)}: no copied value`);
+        assert.equal(w.shadow.querySelector(".answer-rendered"), null, `${JSON.stringify(spelling)}: stays prose, names no record`);
+        const text = [...w.shadow.querySelectorAll(".asst-body .md")].map((e) => e.textContent).join("");
+        assert.ok(text.length > 0, `${JSON.stringify(spelling)}: the answer is still shown as text`);
+        assert.ok(!text.includes("view @view:hotels is not in this session"), `${JSON.stringify(spelling)}: names no record`);
+    }
 });
 
 test("row f: a well-formed odd embed draws in the sidebar; a malformed one stays prose and draws nothing", async () => {

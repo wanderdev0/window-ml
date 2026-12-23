@@ -11,6 +11,8 @@
 import type { ViewRecord } from "../contract/contract-view";
 import { checkTemplate } from "./view-compile";
 import { viewId } from "./view-id";
+import { cleanViewName } from "./view-name";
+import { isTokenShape } from "../pointers/token-id";
 import { checkAgainst } from "./view-value";
 import { errorLine } from "./view-outline";
 import { renderView, UNKNOWN_ORIGIN, viewOriginOf, type Drawn, type ViewOrigin } from "./view-render";
@@ -24,29 +26,40 @@ export { VIEW_EMBEDS_PER_ANSWER };
  *  value's keys are a page's text. */
 export const VIEW_WHY_MAX_CHARS = 200;
 
-/** A step as the resolver reads it: its sequence number and the views its host recorded. */
+/** A step as the resolver reads it: its sequence number, its place in the session and the views its host recorded. */
 export interface StepWithViews {
     seq?: number;
+    step?: number;
     views?: readonly ViewRecord[];
 }
 
 /**
- * The record of the view an embed names, from this run's own steps: the one whose id is what `viewId` mints from it.
+ * The record of the view an embed names, from this run's own steps: the one whose id is what `viewId` mints from it. A
+ * reference with an id's form is an id and never a name. Any other is a name, cleaned as the compile cleaned it: the LATEST
+ * view so named, of those compiled by the time of the message that embeds it, so a name used again leaves an earlier message's
+ * view as it was. A name has no authority of its own: its record passes the same id check.
  * @param {readonly StepWithViews[]} steps The run's steps.
  * @param {string} runHash The run's hash, as the worker minted with it.
- * @param {string} id The view id the embed wrote, without `@view:`.
+ * @param {string} ref The view id or name the embed wrote, without `@view:`.
+ * @param {number} [atStep] The step the embedding message arrived at (`answers[].atStep`); without it every step counts.
  * @returns {ViewRecord | null} The record, or null when no step of the run compiled that view.
  */
-export function findViewRecord(steps: readonly StepWithViews[], runHash: string, id: string): ViewRecord | null {
-    const want = `@view:${id}`;
+export function findViewRecord(steps: readonly StepWithViews[], runHash: string, ref: string, atStep?: number): ViewRecord | null {
+    const clean = cleanViewName(ref);
+    if (!clean) return null;
+    const name = isTokenShape(clean) ? undefined : clean;
+    let found: { r: ViewRecord; seq: number } | null = null;
     for (const s of steps) {
         if (typeof s.seq !== "number" || !Array.isArray(s.views)) continue;
         for (const r of s.views) {
-            if (!r || r.view !== want || typeof r.template !== "string" || typeof r.handle !== "string" || typeof r.n !== "number") continue;
-            if (viewId({ runHash, seq: s.seq, n: r.n }, r.template, r.handle) === want) return r;
+            if (!r || typeof r.view !== "string" || (name === undefined ? r.view !== `@view:${clean}` : r.name !== name) || typeof r.template !== "string" || typeof r.handle !== "string" || typeof r.n !== "number") continue;
+            if (viewId({ runHash, seq: s.seq, n: r.n }, r.template, r.handle) !== r.view) continue;
+            if (name === undefined) return r;
+            if (atStep !== undefined && typeof s.step === "number" && s.step > atStep) continue;
+            if (!found || s.seq > found.seq || (s.seq === found.seq && r.n > found.r.n)) found = { r, seq: s.seq };
         }
     }
-    return null;
+    return found?.r ?? null;
 }
 
 /**
@@ -62,7 +75,7 @@ export function stepOrigin(step: { tool?: string; step: number; localStep?: numb
 /** What drawing an embed answers: the drawn view, or the reason it is shown as plain output. */
 export type EmbedDraw = { drawn: Drawn } | { why: string };
 
-/** The fallback line for an id no step of this run compiled. */
+/** The fallback line for an id or a name no step of this run compiled. */
 export const viewNotInSession = (id: string): string => `view @view:${id} is not in this session, shown as plain output`;
 /** The fallback line for a view over a JSON output past the panel's copy (`UI_OUT_CAP`), which the step keeps no copy of to
  *  draw against (`AgentStep.viewCopyChars`). */

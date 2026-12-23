@@ -51,6 +51,9 @@ export interface StartApproval {
 }
 
 const approvals = new Map<string, StartApproval>();   // state: declared below (run.startApproval)
+/** Approvals a lost level dropped whose run's tasks are still being cancelled: stored until they have ended, so a worker
+ *  that dies first finds the site of the run again and {@link dropRevoked} cancels them at its start. */
+const leaving = new Map<string, StartApproval>();   // state: plumbing — approves nothing: only `save` and the cancel read it
 const denials = new Map<string, { count: number; level: string }>();   // state: declared below (site.startDenials)
 
 /** An ask waiting for the person. */
@@ -114,7 +117,7 @@ function isApproval(v: unknown): v is StartApproval {
 /** Store both maps as they are now. */
 function save(): Promise<void> {
     const run = writes.catch(() => undefined).then(() => chrome.storage?.session?.set({
-        [APPROVALS_KEY]: Object.fromEntries(approvals), [DENIALS_KEY]: Object.fromEntries(denials),
+        [APPROVALS_KEY]: Object.fromEntries([...leaving, ...approvals]), [DENIALS_KEY]: Object.fromEntries(denials),
         [OPENED_KEY]: Object.fromEntries([...agentOpened].map(([tab, docs]) => [String(tab), Object.fromEntries(docs)])),
     }));
     writes = run.catch(() => undefined);
@@ -128,17 +131,20 @@ export function approvalFor(runId: string): StartApproval | undefined {
 
 // --- hooks the router gives this module ---
 
-let cancelRun: (runId: string, o?: { tasks?: boolean }) => void = () => { /* set by background.ts */ };   // state: plumbing (the router's hook)
+let cancelRun: (runId: string, o?: { levelLost?: boolean }) => void = () => { /* set by background.ts */ };   // state: plumbing (the router's hook)
+let cancelTasks: (runId: string) => Promise<void> = async () => { /* set by background.ts */ };   // state: plumbing (the router's hook)
 
 /** The reason a run was cancelled for, when it was this module that cancelled it (Q9): its result's summary. */
 export const cancelReasons = new Map<string, string>();   // state: plumbing (read once, at the run's end)
 
 /**
  * Give this module what it needs from the router.
- * @param hooks `cancelRun` aborts a live run and closes its gates; with `{ tasks: true }` it settles the waiting asks of its detached tasks too (a Stop leaves them)
+ * @param hooks `cancelRun` aborts a live run and closes its gates; with `{ levelLost: true }` it also settles the waiting asks of its detached tasks (a Stop leaves them).
+ *   `cancelTasks` cancels the detached tasks of a run whose site lost the agent level, resolved when each has ended
  */
-export function configureStartApproval(hooks: { cancelRun: (runId: string, o?: { tasks?: boolean }) => void }): void {
+export function configureStartApproval(hooks: { cancelRun: (runId: string, o?: { levelLost?: boolean }) => void; cancelTasks: (runId: string) => Promise<void> }): void {
     cancelRun = hooks.cancelRun;
+    cancelTasks = hooks.cancelTasks;
 }
 
 // --- the navigation rule (Q17) ---
@@ -633,9 +639,10 @@ export function onStartsChanged(f: () => void): void {
 // --- revokes (3.4, Q9) ---
 
 /**
- * Drop every approval whose site lost the agent level or window.ml, and cancel the live runs of a site that may still
- * use window.ml but no longer start agents (Q9). A site revoked whole is handed to the worker instead (nav-handover.ts),
- * so only its approvals go. Denial counts of a site whose level changed are reset (Q8). Called on every change to the
+ * Drop every approval whose site lost the agent level or window.ml. A site that may still use window.ml but no longer
+ * start agents (Q9) has its run's turn cancelled when one is running, and its detached tasks cancelled and their waiting
+ * asks settled whether or not one is. A site revoked whole is handed to the worker instead (nav-handover.ts), so only its
+ * approvals go. Denial counts of a site whose level changed are reset (Q8). Called on every change to the
  * lists and at worker start.
  */
 export async function dropRevoked(): Promise<void> {
@@ -644,9 +651,19 @@ export async function dropRevoked(): Promise<void> {
         const lv = await siteLevels(a.origin);
         const mayUse = lv.use === "always" || lv.use === "session";
         if (mayUse && (lv.agents === "ask" || lv.agents === "always")) continue;
-        approvals.delete(runId);
+        // One edit of the lists can call this twice at once: the call that drops the approval is the one that cancels, or the
+        // other would let the stored copy go while the cancel is still out.
+        if (!approvals.delete(runId)) continue;
         changed = true;
-        if (mayUse && runInboxes.has(runId)) { cancelReasons.set(runId, CANCELLED_NO_LEVEL); cancelRun(runId, { tasks: true }); }
+        // Lost whole: handed to the worker (nav-handover.ts), so its tasks and their asks stay, the person's.
+        if (!mayUse) continue;
+        // A turn running now ends with the no-level text; with or without one, the run's tasks end and their asks settle.
+        if (runInboxes.has(runId)) cancelReasons.set(runId, CANCELLED_NO_LEVEL);
+        cancelRun(runId, { levelLost: true });
+        // Kept as one that rode on "always": should the site hold the level again before a new worker reads it, "ask" asks.
+        const kept: StartApproval = { ...a, scope: "always" };
+        leaving.set(runId, kept);
+        void cancelTasks(runId).catch(() => { /* each task's cancel records its own failure */ }).then(() => { if (leaving.get(runId) === kept) { leaving.delete(runId); return save(); } });
     }
     for (const [origin, d] of [...denials]) {
         if (String((await siteLevels(origin)).agents) !== d.level) { denials.delete(origin); changed = true; }

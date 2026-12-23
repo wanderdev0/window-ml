@@ -927,6 +927,10 @@
                   },
                   "description": "One @tool:<id> handle"
                 },
+                "name": {
+                  "type": "string",
+                  "description": "Optional name to embed the view by, e.g. hotel-list"
+                },
                 "title": {
                   "type": "string",
                   "description": "What this call is for, in a few words."
@@ -1809,6 +1813,10 @@
                     "type": "string"
                   },
                   "description": "One @tool:<id> handle"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Optional name to embed the view by, e.g. hotel-list"
                 },
                 "title": {
                   "type": "string",
