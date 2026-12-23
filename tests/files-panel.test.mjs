@@ -622,6 +622,66 @@ test("typing a path does not expand the tree: completions are read from a listin
     assert.equal(root.querySelector('li[data-path="attached"]').getAttribute("aria-expanded"), "false");
 });
 
+// --- a typed path names a folder as its row does: the stored name of one whose shown name is masked ---
+
+const MASKED = () => [dir("agent", [dir("h1", [dir("h2", [file("x.txt")], { realName: "deep notes" }), file("y.txt")], { realName: "my notes" }), dir("plain", [])]), dir("attached", [])];
+
+test("a masked folder's completion opens it, and the folders inside it complete too", async () => {
+    for (const pageSize of [undefined, 1]) {
+        await setup(MASKED(), pageSize);
+        loadFilesOpen(prefs());
+        await mountPanel();
+        await click(modeBtn("List"));
+        await editPath();
+        await typeInto("agent/my");
+        await until(() => opts().length);
+        assert.deepEqual(opts(), ["my notes"]);
+        await press("Tab");
+        assert.equal(pbInput().value, "agent/my notes/");
+        await until(() => opts().includes("deep notes"));
+        await press("Tab");
+        assert.equal(pbInput().value, "agent/my notes/deep notes/");
+        await press("Enter");
+        await until(() => !pbInput());
+        assert.equal(alertText(), null, `pages of ${pageSize ?? "any size"}`);
+        assert.deepEqual(crumbs(), ["Files", "agent", "h1", "h2"]);
+        await until(() => lnames().length);
+        assert.deepEqual(lnames(), ["x.txt"]);
+        // A crumb is the shown path, and still goes there.
+        await click(root.querySelectorAll(".fp-crumb")[2]);
+        await until(() => crumbs().length === 3);
+        assert.equal(lnames()[0], "deep notes");
+    }
+});
+
+test("the page a typed name is found on is the one with the row that shows it, not an earlier row's masked name", async () => {
+    await setup([dir("agent", [dir("b", [file("shown-b.txt")], { realName: "c" }), dir("z", [file("stored-b.txt")], { realName: "b" })])], 1);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(modeBtn("List"));
+    await editPath();
+    await typeInto("agent/b");
+    await press("Enter");
+    await until(() => !pbInput() || alertText());
+    assert.deepEqual([alertText(), crumbs()], [null, ["Files", "agent", "z"]]);
+});
+
+test("a typed name is a row's stored name before it is another's shown one, and two rows of one name open neither", async () => {
+    await setup([dir("agent", [dir("b", [file("shown-b.txt")], { realName: "c" }), dir("a", [file("stored-b.txt")], { realName: "b" }), dir("t1", [], { realName: "same" }), dir("t2", [], { realName: "same" }), dir("twin", [], { realName: "one" }), dir("twin", [], { realName: "two" })])]);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(modeBtn("List"));
+    const goTo = async (p) => { await editPath(); await typeInto(p); await press("Enter"); await until(() => !pbInput() || alertText()); const said = alertText(); if (pbInput()) await press("Escape"); return said; };
+    assert.equal(await goTo("agent/b"), null);
+    await until(() => lnames().length);
+    assert.deepEqual([crumbs(), lnames()], [["Files", "agent", "a"], ["stored-b.txt"]]);
+    assert.equal(await goTo("agent/t1"), null, "a shown name no row stores still opens");
+    assert.deepEqual(crumbs(), ["Files", "agent", "t1"]);
+    assert.equal(await goTo("agent/same"), "Two entries are named “same”, so it cannot be opened");
+    assert.equal(await goTo("agent/one"), "Two entries are named “one”, so it cannot be opened");
+    assert.deepEqual(crumbs(), ["Files", "agent", "t1"], "and goes nowhere");
+});
+
 // --- the path bar only navigates, inside the session's files ---
 
 const REFUSED = ["..", "../x", "/etc", "/", "~", "~/x", "a\\b", "a//b", ".", "./a", "attached/..", "attached/../x", "attached/./sub", "attached//sub", "attached\\sub", "attached/a\u0001b", "attached/\u007f", "attached/ /sub", "attached/ /"];

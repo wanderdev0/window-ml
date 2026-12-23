@@ -212,12 +212,13 @@ export class FilesTree {
      * @param path the open folder, as a shown path
      * @param name the shown name looked for
      * @param live whether the listing is still wanted: once it is not, no further page is asked for
+     * @param typed look for the name a row shows (its stored one) instead
      * @returns the settled listing, or undefined when the folder is not open
      */
-    async find(path: string, name: string, live: () => boolean = () => true): Promise<DirState | undefined> {
+    async find(path: string, name: string, live: () => boolean = () => true, typed = false): Promise<DirState | undefined> {
         for (;;) {
             const d = await this.settled(path);
-            if (!live() || !d || d.error || !d.next || d.entries.some((e) => e.name === name)) return d;
+            if (!live() || !d || d.error || !d.next || d.entries.some((e) => (typed ? rowLabel(e) : e.name) === name)) return d;
             this.more(path);
         }
     }
@@ -228,29 +229,33 @@ export class FilesTree {
      * `parsePath`), one that does not exist, a file, or a name two entries share, answers with the sentence for why not
      * and asks for nothing outside the session's files.
      * Once `live` says the request is no longer wanted, no further folder is opened and no further page read.
+     * `typed` is a path a person wrote: a name in it is the one the rows show (a masked folder's stored name), else a
+     * shown name. The answer's `path` is the shown path either way.
      */
-    async reveal(path: string, live: () => boolean = () => true): Promise<{ ok: true } | { ok: false; message: string }> {
+    async reveal(path: string, live: () => boolean = () => true, typed = false): Promise<{ ok: true; path: string } | { ok: false; message: string }> {
         const p = parsePath(path);
         const fail = (message: string) => ({ ok: false as const, message });
         if (p == null) return fail(noSuchFolder(path));
         this.open("");
         let cur = "";
         for (const seg of p === "" ? [] : p.split("/")) {
-            const d = await this.find(cur, seg, live);
+            const d = await this.find(cur, seg, live, typed);
             if (!live()) return fail("");   // nobody reads it: the caller asks `live` first
             if (!d) return fail(noSuchFolder(p));
             if (d.error) return fail(d.error);
-            const hits = d.entries.filter((e) => e.name === seg);
+            const labelled = typed ? d.entries.filter((e) => rowLabel(e) === seg) : [];
+            const hits = labelled.length ? labelled : d.entries.filter((e) => e.name === seg);
             if (hits.length === 0) return fail(noSuchFolder(p));
-            if (hits.length > 1) return fail(`Two entries are named “${seg}”, so it cannot be opened`);
+            const name = hits[0].name;   // what a listing resolves: two entries that show it cannot be told apart
+            if (hits.length > 1 || d.entries.filter((e) => e.name === name).length > 1) return fail(`Two entries are named “${seg}”, so it cannot be opened`);
             if (hits[0].kind !== "dir") return fail(`“${seg}” is a file, not a folder`);
-            this.open(join(cur, seg), storedOf(d, hits[0]));
-            cur = join(cur, seg);
+            this.open(join(cur, name), storedOf(d, hits[0]));
+            cur = join(cur, name);
         }
         const last = await this.settled(cur);
         if (!last) return fail(noSuchFolder(p));
         if (last.error) return fail(last.error);
-        return { ok: true };
+        return { ok: true, path: cur };
     }
 
     /** Read `pages` pages from the start (`from` absent), or the one page after `from`'s cursor; a stale answer, from a
@@ -378,7 +383,7 @@ function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, co
     initial?: readonly string[];
     onPreview?: (path: string, entry: FileListEntry) => void; thumbs?: ThumbSource; target?: string; note?: string | null;
     dirs: ReadonlyMap<string, DirState>; mode: FilesMode; cwd: string; mount?: string; onMode?: (m: FilesMode) => void; nav?: FilesNav;
-    onGo?: (path: string) => Promise<string | null>; onOpen?: (path: string, stored: string | null) => void; onUp?: () => void;
+    onGo?: (path: string, typed?: boolean) => Promise<string | null>; onOpen?: (path: string, stored: string | null) => void; onUp?: () => void;
     complete?: (parent: string) => Promise<readonly FileListEntry[] | null>; onPathEnd?: () => void;
     onToggle: (path: string, stored: string | null) => void; onMore: (path: string) => void; menuFor?: RowMenuFor; editing?: string;
 }) {
@@ -520,7 +525,7 @@ export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, n
     cwd?: string;
     /** the mount `cwd` is in (absent: the shelf), which names the breadcrumbs' root */
     mount?: string;
-    onGo?: (path: string) => Promise<string | null>; onOpen?: (path: string, stored: string | null) => void; onUp?: () => void;
+    onGo?: (path: string, typed?: boolean) => Promise<string | null>; onOpen?: (path: string, stored: string | null) => void; onUp?: () => void;
     complete?: (parent: string) => Promise<readonly FileListEntry[] | null>; onPathEnd?: () => void;
     onToggle?: (path: string, stored: string | null) => void; onMore?: (path: string) => void;
     /** each row's menu; absent, rows have none */
@@ -593,11 +598,11 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
             onRename={offer.rename ? () => acts.startRename(key) : undefined} onMove={offer.move ? () => acts.move([key]) : undefined} onDelete={offer.remove ? () => acts.remove([key]) : undefined} /> : null;
     };
     /** Go to a folder: open the way to it, make it the view's folder, and in the tree scroll it into view. */
-    const go = async (path: string, live?: () => boolean): Promise<string | null> => {
-        const r = await tree.reveal(path, live);
+    const go = async (path: string, live?: () => boolean, typed = false): Promise<string | null> => {
+        const r = await tree.reveal(path, live, typed);
         if (live && !live()) return null;   // a later "go to" is being answered: this one moves nothing
         if (!r.ok) return r.message;
-        const p = parsePath(path) ?? "";
+        const p = r.path;
         setCwd(p);
         if (filesMode.value === "tree") {
             (globalThis.requestAnimationFrame ?? setTimeout)(() => {
@@ -653,8 +658,8 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
         onBack: () => step(hist.back[hist.back.length - 1], goBack), onForward: () => step(hist.forward[0], goForward),
     };
     const complete = async (parent: string): Promise<readonly FileListEntry[] | null> => {
-        const r = await probe.reveal(parent);
-        return r.ok ? probe.dirs.value.get(parent)?.entries ?? null : null;
+        const r = await probe.reveal(parent, undefined, true);
+        return r.ok ? probe.dirs.value.get(r.path)?.entries ?? null : null;
     };
     // The file overlay opens from a file row only for the `/files/` shelf and a runtime that lists `filePreview`.
     const idOf = parseSessionKey(sessionKey);
@@ -673,7 +678,7 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
         setHist((h) => replaceAt(h, tree.dirs.value.has(p) ? p : parentOf(p)));
     };
     return <>
-        <FilesPanelView scope={sessionKey} dirs={Object.fromEntries(tree.dirs.value)} mode={mode} mount={loc.mount} onMode={setFilesMode} nav={nav} cwd={cwd} onGo={go} complete={complete} onPathEnd={() => probe.clear()}
+        <FilesPanelView scope={sessionKey} dirs={Object.fromEntries(tree.dirs.value)} mode={mode} mount={loc.mount} onMode={setFilesMode} nav={nav} cwd={cwd} onGo={(p, typed) => go(p, undefined, typed)} complete={complete} onPathEnd={() => probe.clear()}
             onOpen={(p, stored) => { tree.open(p, stored); setCwd(p); }} onUp={() => setCwd(parentOf(cwd))}
             onToggle={onToggle} onMore={(p) => tree.more(p)} menuFor={menuFor} thumbs={tree.thumbs} target={target} note={note} onPreview={onPreview} acts={acts} />
         <FileShowConfirm />

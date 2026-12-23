@@ -64,8 +64,8 @@ export function PathBar({ cwd, root = "Files", onGo, complete, onEnd, editing: s
     cwd: string;
     /** the root segment's label: the mount's (the shelf is "Files") */
     root?: string;
-    /** go to a path: null when it worked, else the sentence for why not */
-    onGo?: (path: string) => Promise<string | null>;
+    /** go to a path: null when it worked, else the sentence for why not; `typed` when a person wrote it, by the names rows show */
+    onGo?: (path: string, typed?: boolean) => Promise<string | null>;
     /** the folders inside `parent`, null when `parent` is not a folder */
     complete?: (parent: string) => Promise<readonly FileListEntry[] | null>;
     /** the field is closed (gone, or cancelled): whatever listed completions can be let go */
@@ -98,7 +98,7 @@ export function PathBar({ cwd, root = "Files", onGo, complete, onEnd, editing: s
     }, [text]);
     const end = () => { setText(null); setErr(null); setSugg([]); onEnd?.(); };
     const go = async (path: string) => {
-        const msg = await (onGo ? onGo(path) : Promise.resolve(null));
+        const msg = await (onGo ? onGo(path, true) : Promise.resolve(null));
         if (msg) setErr(msg); else end();
         return msg;
     };
