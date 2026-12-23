@@ -2647,8 +2647,14 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-pathrow > .fp-path { flex: 1 1 auto; }
 /* How many rows are selected, in the path bar's row: never taller than the path box, so the rows below stay where they are. */
 .fp-selbar { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; height: 30px; padding: 0 2px 0 10px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 18%, transparent); font-size: .88em; white-space: nowrap; }
-.fp-selclear { width: 26px; height: 26px; padding: 0; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; color: var(--fg); }
-.fp-selclear svg { width: 13px; height: 13px; }
+.fp-selbtn { width: 26px; height: 26px; padding: 0; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; color: var(--fg); }
+/* A finger's button is as tall as the bar's row, which does not grow. */
+@media (pointer: coarse) { .fp-selbtn { width: 30px; height: 30px; } }
+/* Even sizes, so an icon is centred in its even button without landing on half pixels. */
+.fp-selbtn svg { width: 16px; height: 16px; }
+.fp-selclear svg { width: 14px; height: 14px; }
+/* The font's own line box draws the words a pixel above the icons beside them. */
+.fp-selcount { line-height: 1; }
 /* A row is selected by a click: no text selection on a double or Shift click, no callout on a long press. */
 .fp-body [data-sel] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .fp-body [data-sel]:hover { background: var(--panel-2); }
@@ -2752,3 +2758,25 @@ button.fp-tile.fp-file { cursor: pointer; }
 @media (pointer: coarse) { .fp-more-btn { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .fp-more-btn { transition: none; } }
 .fp-menu { position: fixed; z-index: 60; }
+
+/* The files panel's delete and move dialogs and its rename field (files-dialogs.tsx). A name may be long and unbroken:
+   it wraps anywhere rather than widening the card. */
+.fdlg-wrap { overflow-wrap: anywhere; min-width: 0; }
+.chat-dialog .fdlg-body + .fdlg-body { margin-top: -12px; }
+/* The label over a dialog's folder field. */
+.fdlg-label { display: block; font-size: .92em; color: var(--fg-dim); }
+.chat-dialog .fdlg-marked { margin: 0 0 8px; font-size: .9em; color: var(--fg-dim); }
+/* The move dialog's completions, in the card's flow: the card grows and nothing is laid over its buttons. */
+.fdlg-list { margin: 0 0 8px; padding: 4px; list-style: none; max-height: 10em; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+/* The button row of the move dialog, spaced below its completion list. */
+.fdlg-actions { margin-top: 12px; }
+/* Rename in place: a file row's name as a text field, with the marked-character line and a refusal stacked under it. */
+.fdlg-rename { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+/* The rename-in-place text field itself, sized to sit in a file row. */
+.fdlg-rename-input { width: 100%; min-width: 0; box-sizing: border-box; padding: 2px 6px; border: 1px solid var(--fg-dim); border-radius: 5px; background: var(--bg); color: var(--fg); font: inherit; font-size: .92em; }
+.fdlg-rename .fdlg-marked, .fdlg-rename-err { font-size: .86em; color: var(--fg-dim); padding: 0 2px; }
+/* A row's text is not selectable; the field that replaces its name is. A tile's field takes the tile's width. */
+.fp-body .fdlg-rename-input { user-select: text; -webkit-user-select: text; }
+.fp-tile .fdlg-rename { flex: 0 0 auto; align-self: stretch; text-align: left; }
+/* The folder, row or part of the path, that a drag of rows would drop into. */
+.fp .fp-drop, .fp .fp-body .fp-drop[data-sel] { outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 18%, transparent); }

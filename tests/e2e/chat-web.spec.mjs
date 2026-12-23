@@ -4975,7 +4975,7 @@ test("files panel selection, by touch: a long press selects, and a tap opens a f
         await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     }
     await page.locator(".fp-lrow", { hasText: "b.txt" }).locator(".fp-more-btn").tap();
-    await expect(page.locator(".fp-menu")).toHaveText("Hide 2 items from the model");
+    await expect(page.locator(".fp-menu .chat-menu-item")).toHaveText(["Hide 2 items from the model", "Move to…", "Delete…"]);
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -5046,6 +5046,136 @@ test("files panel menu: Hide marks the row at once, Show asks first and then cle
     ]);
     expect(errors).toEqual([]);
     await page.close();
+});
+
+// --- the files panel's actions: rename, move and delete, through the fake host's real tree ---
+
+const ACTION_FILES = [{ name: "agent", children: [{ name: "plots", children: [] }, ...["a.txt", "b.txt", "c.txt", "d.txt"].map((name) => ({ name, size: 10, mtimeMs: 1795100000000 }))] }];
+const managed = (page) => page.evaluate(() => globalThis.__chatFake.commands.filter((c) => c.type === "files.delete" || c.type === "files.rename").map((c) => (c.type === "files.delete" ? `delete ${c.path}` : `rename ${c.from} > ${c.to}`)));
+/** The files panel on `agent/` of a session holding `ACTION_FILES`, in one of the three views. */
+async function actionPanel(viewport, mode, touch = false) {
+    const opened = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`, { "view.filesMode": mode }, touch);
+    const { page } = opened;
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, ACTION_FILES]);
+    await openFilesPanel(page);
+    const agent = page.locator(".fp-body [data-sel='agent']");
+    if (mode === "tree") await agent.locator(".tri").click();
+    else await (touch ? agent.locator(".fp-name").tap() : agent.dblclick());
+    await page.locator(".fp-body [data-sel='agent/a.txt']").waitFor();
+    return { ...opened, at: (path) => page.locator(`.fp-body [data-sel="${path}"]`) };
+}
+
+test("files panel actions: F2 renames in every view, and Delete asks before it sends", async () => {
+    for (const mode of ["tree", "list", "grid"]) {
+        const { page, errors, at } = await actionPanel(DESKTOP, mode);
+        await at("agent/a.txt").click();
+        await page.keyboard.press("F2");
+        const field = page.getByRole("textbox", { name: "Rename" });
+        await expect(field, mode).toBeFocused();
+        const box = await field.boundingBox(), panel = await page.locator(".fp").boundingBox();
+        expect(box.width, `${mode}: the field is drawn`).toBeGreaterThan(40);
+        expect(box.x + box.width, `${mode}: inside the panel`).toBeLessThanOrEqual(panel.x + panel.width);
+        await page.keyboard.type("z");
+        await page.keyboard.press("Enter");
+        await expect(at("agent/z.txt"), mode).toBeVisible();
+        await expect(field).toHaveCount(0);
+        await at("agent/b.txt").click();
+        await page.keyboard.press("Delete");
+        const dialog = page.getByRole("alertdialog", { name: "Delete b.txt?" });
+        await expect(dialog).toBeVisible();
+        expect(await managed(page), `${mode}: nothing sent yet`).toEqual(["rename agent/a.txt > agent/z.txt"]);
+        await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+        await expect(at("agent/b.txt"), mode).toHaveCount(0);
+        expect(await managed(page)).toEqual(["rename agent/a.txt > agent/z.txt", "delete agent/b.txt"]);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("files panel actions: Move to by its dialog from the row menu, and by dragging rows onto a folder and a crumb", async () => {
+    const { page, errors, at } = await actionPanel(DESKTOP, "list");
+    await at("agent/a.txt").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Move to…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Move a.txt" });
+    await dialog.getByRole("combobox").fill("agent/plots");
+    await dialog.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(at("agent/a.txt")).toHaveCount(0);
+    await expect(dialog).toHaveCount(0);
+
+    const mod = await page.evaluate(() => /Mac/i.test(navigator.userAgentData?.platform || navigator.platform)) ? "Meta" : "Control";
+    await at("agent/b.txt").click();
+    await at("agent/c.txt").click({ modifiers: [mod] });
+    // The drop target is drawn while the drag is over it.
+    const from = await at("agent/c.txt").locator(".fp-name").boundingBox(), to = await at("agent/plots").locator(".fp-name").boundingBox();
+    await page.mouse.move(from.x + 5, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 5, to.y + to.height / 2, { steps: 8 });
+    await page.mouse.move(to.x + 8, to.y + to.height / 2);
+    await expect.poll(() => at("agent/plots").evaluate((r) => getComputedStyle(r).outlineStyle)).toBe("solid");
+    await page.mouse.up();
+    await expect(at("agent/b.txt")).toHaveCount(0);
+    await expect(at("agent/c.txt")).toHaveCount(0);
+    await expect(page.locator(".fp-drop")).toHaveCount(0);
+
+    await at("agent/plots").dblclick();
+    await at("agent/plots/b.txt").dragTo(page.locator(".fp-crumb", { hasText: "agent" }));
+    await expect(at("agent/plots/b.txt")).toHaveCount(0);
+    expect(await managed(page)).toEqual([
+        "rename agent/a.txt > agent/plots/a.txt",
+        "rename agent/b.txt > agent/plots/b.txt",
+        "rename agent/c.txt > agent/plots/c.txt",
+        "rename agent/plots/b.txt > agent/b.txt",
+    ]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel actions: the selection bar's buttons move no row, at desktop and at phone width, and the row menu stays in the window", async () => {
+    for (const [viewport, touch] of [[DESKTOP, false], [PHONE, true]]) {
+        const { page, errors, at } = await actionPanel(viewport, "list", touch);
+        const places = () => page.locator(".fp-body [data-sel]").evaluateAll((rs) => rs.map((r) => { const b = r.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; }));
+        const before = await places();
+        // The menu is as wide as its font makes it: a wide one must stay in the window too. Measured once it has opened.
+        await page.addStyleTag({ content: ".fp-menu .chat-menu-label { letter-spacing: 3px; }" });
+        const inWindow = async (menu) => {
+            await menu.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+            const m = await menu.boundingBox();
+            expect(m.width, "the wide font made the menu wide").toBeGreaterThan(205);
+            expect(m.x).toBeGreaterThanOrEqual(0);
+            expect(m.x + m.width).toBeLessThanOrEqual(viewport.width);
+            expect(m.y + m.height).toBeLessThanOrEqual(viewport.height);
+        };
+        if (!touch) {
+            const r = await at("agent/a.txt").boundingBox();
+            await page.mouse.click(r.x + r.width - 4, r.y + r.height / 2, { button: "right" });
+            await expect(page.locator(".fp-menu").getByRole("menuitem", { name: "Delete…" })).toBeVisible();
+            await inWindow(page.locator(".fp-menu"));
+            await page.keyboard.press("Escape");
+        }
+        if (touch) {
+            await at("agent/a.txt").locator(".fp-more-btn").tap();
+            const menu = page.locator(".fp-menu");
+            await expect(menu.getByRole("menuitem", { name: "Delete…" })).toBeVisible();
+            await inWindow(menu);
+            await page.keyboard.press("Escape");
+            const cdp = await page.context().newCDPSession(page);
+            const b = await at("agent/a.txt").locator(".fp-name").boundingBox();
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: b.x + b.width / 2, y: b.y + b.height / 2 }] });
+            await expect(page.locator(".fp-selcount")).toHaveText("1 selected");
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+            expect(await at("agent/a.txt").getAttribute("draggable"), "a finger's long press selects; it drags nothing").toBeNull();
+        } else await at("agent/a.txt").click();
+        for (const name of ["Move to…", "Delete…", "Clear selection"]) {
+            const button = page.locator(".fp-selbar").getByRole("button", { name });
+            await expect(button).toBeVisible();
+            const b = await button.boundingBox();
+            expect(b.x + b.width, `${name} is on screen`).toBeLessThanOrEqual(viewport.width);
+            expect(Math.min(b.width, b.height), name).toBeGreaterThanOrEqual(touch ? 30 : 26);
+        }
+        expect(await places(), `no row moved at ${viewport.width}px`).toEqual(before);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
 });
 
 test("files panel, phone width: the header holds no Files button, does not overflow, and the panel opens over the chat from the menu", async () => {

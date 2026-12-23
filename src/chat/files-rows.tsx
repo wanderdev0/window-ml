@@ -19,6 +19,25 @@ export const IconFolder = () => (
     </svg>
 );
 
+/** A folder with an arrow into it: move to. */
+export const IconFolderMove = () => (
+    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M1.8 3.8h4l1.4 1.6h7v7.4H1.8z M5.5 9.1h5 M8.6 7.2l1.9 1.9-1.9 1.9" />
+    </svg>
+);
+
+/**
+ * What a row wears beyond its entry, decided by the panel: the field that replaces its name while it is renamed, whether
+ * it can be dragged, and, for a folder that takes a drop, its path and whether a drag is over it.
+ */
+export interface RowExtra { field?: import("preact").ComponentChildren; drag?: boolean; drop?: string; over?: boolean }
+
+/** What says what a row wears, by its selection key. */
+export type RowExtras = (key: string, entry: FileListEntry) => RowExtra;
+
+/** The attributes of a row for its extras. */
+export const dragProps = (x: RowExtra | undefined) => ({ ...(x?.drag ? { draggable: true } : {}), ...(x?.drop != null ? { "data-drop": x.drop } : {}) });
+
 /** A padlock: the entry cannot be written to. */
 const IconLock = () => (
     <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">

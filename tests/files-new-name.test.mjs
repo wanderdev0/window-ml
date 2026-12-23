@@ -7,6 +7,7 @@ import { filesManageServer } from "../src/session/files-manage-serve.ts";
 import { MANAGE_SENTENCE as S } from "../src/session/files-manage.ts";
 import { NEW_NAME_REFUSED, NEW_NAME_SENTENCE, holdsRefusedChar } from "../src/session/new-name.ts";
 import { fsOver } from "./ml-fs-harness.mjs";
+import { quotedPath } from "../src/python/files-reader.ts";
 
 const T = { timeout: 30000 };
 const REFUSED = NEW_NAME_REFUSED.flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, i) => a + i));
@@ -112,4 +113,10 @@ test("an older folder with such a name takes a clean file, refuses a new bad one
     assert.deepEqual(await w.server.rename("s1", "agent/o\nd/in\u202E.txt", "agent/in\u202E.txt"), nameRefusal, "a move sets the name at a new path");
     assert.ok((await w.server.rename("s1", "agent/o\nd", "agent/od")).ok);
     assert.deepEqual(await w.names("od"), ["od/a.txt", "od/in\u202E.txt", "od/new.txt"]);
+});
+
+test("readlink of an older file with such a name is the plain EINVAL with its path: it sets no name", T, async () => {
+    const w = await setup(["o\nd.txt"]);
+    const path = "/files/agent/o\nd.txt";
+    await assert.rejects(w.fs.readlink(path), { code: "EINVAL", syscall: "readlink", path, message: `EINVAL: invalid argument, readlink ${quotedPath(path)}` });
 });

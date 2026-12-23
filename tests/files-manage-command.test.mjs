@@ -13,6 +13,7 @@ import { maskName } from "../src/secret-mask.ts";
 import { snapshotOf } from "./hide-snapshot.mjs";
 import { deleteSessionFile, renameSessionFile, personChangeWords, personChangesLine, tellPersonChange, PERSON_CHANGES_NAMED_MAX, PERSON_CHANGES_LINE_MAX, PERSON_CHANGE_PATH_MAX } from "../src/sw/sw-files-manage.ts";
 import { runInboxes } from "../src/sw/sw-runs.ts";
+import { lostEntry, parkFilesLost } from "../src/sw/sw-files-lost.ts";
 
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 const T = { timeout: 10000 };
@@ -78,6 +79,13 @@ test("the relay sends one message with the worker's session, and passes on only 
     }
 });
 
+test("a delete answered with a malformed count of hidden files is unavailable", T, async () => {
+    for (const hidden of [undefined, null, -1, 0.5, "1", NaN, Number.MAX_SAFE_INTEGER + 1]) {
+        const send = async () => ({ ok: { files: 1, folders: 0, hidden } });
+        assert.deepEqual(await deleteSessionFile(HASH, "agent/a", { send }), { fail: "unavailable", message: S.unavailable }, String(hidden));
+    }
+});
+
 // --- the line a live run reads ---
 
 const del = (path, folder = false) => ({ change: "delete", path, folder });
@@ -121,6 +129,25 @@ test("with no live turn nothing is queued or kept, and the line leaves a discard
     assert.equal(runInboxes.has("feedbeef"), false);
     const queue = [{ text: "[files: lost]", notice: "files", lost: [] }, { text: "hello" }];
     assert.deepEqual(lines([del("agent/a"), del("agent/b")], queue), ["[files: lost]", "hello", "[files: the person made 2 changes: deleted '/files/agent/a'; deleted '/files/agent/b'.]"]);
+});
+
+test("a discarded write parked after the person's line is queued is a second item: neither line replaces the other", T, async () => {
+    const store = {};
+    const had = globalThis.chrome;
+    globalThis.chrome = { storage: { session: { get: async (k) => (k in store ? { [k]: store[k] } : {}), set: async (o) => { Object.assign(store, o); }, remove: async (k) => { delete store[k]; } } } };
+    const queue = [];
+    runInboxes.set(HASH, { tabId: 1, queue });
+    try {
+        tellPersonChange(HASH, del("agent/a"));
+        await parkFilesLost(HASH, lostEntry("agent/w.npy", 1));
+        assert.deepEqual(queue.map((i) => i.text), [
+            "[files: the person deleted '/files/agent/a'.]",
+            "[files: '/files/agent/w.npy' was not saved: it was opened for writing and never closed. Nothing of that write was kept.]",
+        ]);
+    } finally {
+        runInboxes.delete(HASH);
+        globalThis.chrome = had;
+    }
 });
 
 test("the line names a file only as the run's own listing names it at that moment: a hidden one, and one whose name holds a secret", T, async () => {
