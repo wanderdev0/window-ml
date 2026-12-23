@@ -208,6 +208,25 @@ test("every monospaced declaration names the whole code font stack, through --mo
     assert.deepStrictEqual(bad, []);
 });
 
+// The code font's metrics differ from the UI face's, so a row that CENTRES its items draws a mono word higher than the
+// words beside it. Each item's baseline is read off an empty inline-block put before its first text.
+test("a turn chip's name and a diff header's cited chip share a baseline with the words beside them", { skip: !HAVE_BROWSER && "no Playwright Chromium here (the gallery CI job runs it)" }, () => {
+    const expr = "[...document.querySelectorAll('.gl-frame :is(.tchip, .r-diff-head)')].map((row) => [...row.querySelectorAll('.tchip-name, .tchip-as, .r-diff-lbl, .r-diff-ref code, .r-diff-stat')].map((el) => {"
+        + " const probe = document.createElement('wml-probe'); probe.style.cssText = 'display:inline-block;width:0;height:0';"
+        + " const span = document.createElement('wml-text'), text = [...el.childNodes].find((n) => n.textContent.trim()); text.replaceWith(span); span.append(probe, text);"
+        + " return probe.getBoundingClientRect().bottom; }))";
+    const r = execFileSync("node", ["scripts/gallery.mjs", "shot", "TurnChips", "CodeDiff", "--eval", expr], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 180_000 });
+    const perId = [...r.matchAll(/^eval: (.*)$/gm)].map((m) => JSON.parse(m[1]));
+    assert.strictEqual(perId.length, 2, r);
+    for (const rows of perId) {
+        assert.ok(rows.length, "no row drawn, so it checks nothing");
+        for (const baselines of rows) {
+            assert.ok(baselines.length > 1, r);
+            assert.ok(Math.max(...baselines) - Math.min(...baselines) < 0.5, `baselines ${baselines.join(", ")}`);
+        }
+    }
+});
+
 test("shot fails when a custom entry draws something other than its props ask for (the stage's ready contract)", { skip: !HAVE_BROWSER && "no Playwright Chromium here (the gallery CI job runs it)" }, () => {
     const dir = mkdtempSync(path.join(tmpdir(), "gallery-mismatch-"));
     try {
