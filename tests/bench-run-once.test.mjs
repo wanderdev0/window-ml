@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { FACTORY_TOOLS, declaredVision, lookRoute, lookNote } from "../tests/e2e/run-once.mjs";
+import { FACTORY_TOOLS, declaredVision, lookRoute, lookNote, runLimitsFromEnv, withRunLimits } from "../tests/e2e/run-once.mjs";
 import * as factories from "../src/ml/ml-tool-factories.ts";
 
 // --- tools a subset gets from a factory ---
@@ -58,4 +58,39 @@ test("lookNote: says a driver's route once, again only when it changes, and neve
     assert.equal(lookNote(seen, "x", { route: "none", reader: null }), "  look for x: none (nothing resolved that sees)");
     assert.equal(lookNote(seen, "y", null), null);
     assert.equal(lookNote(seen, null, reader), null);
+});
+
+// --- a run's time limit and step budget from the environment (observe: TURN_TIMEOUT_MS, MAX_STEPS) ---
+
+test("unset or empty sets no limit, and leaves a run's config as it was", () => {
+    assert.deepEqual(runLimitsFromEnv({}), {});
+    assert.deepEqual(runLimitsFromEnv({ TURN_TIMEOUT_MS: "", MAX_STEPS: "" }), {});
+    for (const surface of [null, "hud"]) {
+        const cfg = { task: "t", surface };
+        assert.deepEqual(withRunLimits(cfg, {}), cfg);
+    }
+});
+
+test("a set limit is read as a number", () => {
+    assert.deepEqual(runLimitsFromEnv({ TURN_TIMEOUT_MS: "600000" }), { timeoutMs: 600000 });
+    assert.deepEqual(runLimitsFromEnv({ MAX_STEPS: "30" }), { maxSteps: 30 });
+    assert.deepEqual(runLimitsFromEnv({ TURN_TIMEOUT_MS: "1.5", MAX_STEPS: "1" }), { timeoutMs: 1.5, maxSteps: 1 });
+});
+
+test("a value that is not a positive finite number is refused in one line naming the variable", () => {
+    for (const name of ["TURN_TIMEOUT_MS", "MAX_STEPS"]) {
+        for (const bad of ["0", "-5", "abc", "NaN", "Infinity", " "]) {
+            assert.throws(() => runLimitsFromEnv({ [name]: bad }), (e) => e.message.startsWith(`${name} must be `) && !e.message.includes("\n"), `${name}=${bad}`);
+        }
+    }
+    assert.throws(() => runLimitsFromEnv({ MAX_STEPS: "1.5" }), /^Error: MAX_STEPS must be a positive integer, got "1.5"$/);
+});
+
+test("the step budget goes to `maxSteps` on a UI run and `agentOptions.maxSteps` on a console run, keeping the rest", () => {
+    const limits = { timeoutMs: 5000, maxSteps: 7 };
+    const agentOptions = { stream: true };
+    assert.deepEqual(withRunLimits({ surface: "hud", task: "t", agentOptions }, limits), { surface: "hud", task: "t", agentOptions, timeoutMs: 5000, maxSteps: 7 });
+    assert.deepEqual(withRunLimits({ surface: null, task: "t", agentOptions }, limits), { surface: null, task: "t", agentOptions: { stream: true, maxSteps: 7 }, timeoutMs: 5000 });
+    assert.deepEqual(withRunLimits({ surface: null }, { maxSteps: 7 }), { surface: null, agentOptions: { maxSteps: 7 } });
+    assert.deepEqual(agentOptions, { stream: true }, "the caller's options are not changed");
 });

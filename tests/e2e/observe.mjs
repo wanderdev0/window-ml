@@ -10,11 +10,16 @@
 // Writes tests/e2e/artifacts/: run.md (canonical), run.json (programmatic), transcript.txt, events.json,
 // step-<n>.png, final.png.
 //
+// Limits, for a model slower than the defaults (run-once.mjs `runLimitsFromEnv`; unset or empty keeps the default):
+//   TURN_TIMEOUT_MS=<ms>   runOnce's `timeoutMs`. NOT per turn despite the name: TASK and FOLLOWUP share ONE such
+//                          deadline, in total (default 120000, 240000 with a FOLLOWUP).
+//   MAX_STEPS=<n>          the step budget, console or SURFACE run (a SURFACE run's is capped at 200).
+//
 // This file is a THIN CLI: env vars in, one `runOnce()` call, a summary out. The run-driving core lives in
 // run-once.mjs, shared with the bench — one function, two CLIs, so the core never learns what a benchmark
 // is (see docs/POINTER-IDENTIFIERS.md §6).
 
-import { runOnce, resolveBackendFromEnv, DEFAULT_TASK, lookNote } from "./run-once.mjs";
+import { runOnce, resolveBackendFromEnv, DEFAULT_TASK, lookNote, runLimitsFromEnv, withRunLimits } from "./run-once.mjs";
 import { joinLedger } from "./bench/memory-budget.mjs";
 import { writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -27,6 +32,9 @@ const ARTROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "arti
 const ART = path.join(ARTROOT, RUN);
 
 const main = async () => {
+    // First: a bad limit is refused before anything is made or launched.
+    let limits;
+    try { limits = runLimitsFromEnv(); } catch (e) { console.error(e.message); process.exit(1); }
     // Its browser counts against every bench sweep's memory budget while it runs (held open with WATCH=1 too).
     joinLedger({ tool: "observe", cmd: [path.relative(process.cwd(), process.argv[1]), ...process.argv.slice(2)].join(" "), repo: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..") });
     await mkdir(ART, { recursive: true });   // never rm the root — keep prior runs to diff
@@ -48,7 +56,7 @@ const main = async () => {
 
     console.log(`\n  observing: "${task}"\n  start: ${start}   backend: ${backend ? backend.chatUrl + ` (model ${backend.model})` : "fake-LLM"}   approvals: ${approve}\n`);
 
-    const r = await runOnce({
+    const r = await runOnce(withRunLimits({
         task, followup, start, tools, approve,
         python: !!process.env.PYTHON,
         toolTokens: !!process.env.TOOLTOKENS,
@@ -80,7 +88,7 @@ const main = async () => {
         // still capture it either way — that is DOM work, not a window manager's.
         headful: !!process.env.HEADFUL && process.env.HEADFUL !== "0",
         log: (s) => console.log(s),
-    });
+    }, limits));
 
     await writeFile(path.join(ARTROOT, "latest.txt"), RUN);   // pointer to the newest run dir
     console.log(`\n  → ${r.error ? `ERROR: ${r.error}` : "done"} in ${(r.runMs / 1000).toFixed(1)}s (run only). final url: ${r.finalUrl}, ${r.stepCount} steps, ${r.events.length} events.`);
