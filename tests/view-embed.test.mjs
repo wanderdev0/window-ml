@@ -82,6 +82,7 @@ test("`| view:@view:<id>` is the same token as `| view:<id>`, an id or a name; o
         `![case](@tool:${H} | view:@VIEW:${v})`,
         `![second](@tool:${H} | view:@view:${v} | raw)`,
         `![bare](@view:@view:${v})`,
+        `![mixed](@view:${v} | view:@view:${v})`,
         "`![code](@tool:" + H + " | view:@view:" + v + ")`",
         `[see ![x](@tool:${H} | view:@view:${v}) here](https://example.com)`,
     ];

@@ -386,6 +386,16 @@ test("BARE: a mixed `@view:<id> | view:<id>`, a link form and a code span stay p
     assert.ok(code, "the code span keeps its text");
 });
 
+test("`| view:<id>` and `| view:@view:<id>` count as one kind toward VIEW_EMBEDS_PER_ANSWER", async () => {
+    const r = await record(2);
+    const { VIEW_EMBEDS_PER_ANSWER } = await import("../src/view/view-node.ts");
+    const forms = Array.from({ length: VIEW_EMBEDS_PER_ANSWER + 2 }, (_, i) => `![h${i}](@tool:${OUT} | view:${i % 2 ? r.view : r.view.slice(6)})`);
+    const a = answerEl(await viewRun(forms.join("\n\n"), { views: [r] }));
+    assert.equal(a.querySelectorAll(".view-drawn").length, VIEW_EMBEDS_PER_ANSWER);
+    const lines = [...a.querySelectorAll(".view-fallback")].map((e) => e.textContent);
+    assert.deepEqual(lines, Array(2).fill(`this answer embeds more than ${VIEW_EMBEDS_PER_ANSWER} views, so view ${r.view} is shown as plain output`));
+});
+
 test("BARE AND PIPE count together toward VIEW_EMBEDS_PER_ANSWER: past it each further one of either form gets the cap's line", async () => {
     const r = await record(2);
     const v = r.view.slice(6);
