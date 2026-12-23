@@ -2,17 +2,38 @@
 
 > **Personal Side Experiment — Not a Product, Portfolio, or Research Agenda**
 >
-> This repository is the raw, uninspected output of an unattended LLM code-generation loop (~606,000 lines across 3,512 commits). It started strictly out of consumer annoyance: testing what happens when you point an agent at broken AI chat wrappers and tell it to build something less irritating.
+> This repository is the raw, uninspected output of an unattended LLM code-generation loop (~811,000 lines across 3,949 commits). It started strictly out of consumer annoyance: testing what happens when you point an agent at broken AI chat wrappers and tell it to build something less irritating.
 >
 > * **No human inspection or maintenance has ever been performed on this code.**
 > * **This is not a software product, engineering portfolio, or my actual research area.** I have no professional interest in browser tooling, sandboxes, or inference plumbing.
 > * **Issues, pull requests, and engineering inquiries will be ignored.**
 
-Agents write and maintain all of this; I don't read it. It stays up only because the unattended loop accidentally produced cleaner primitives than the commercial wrappers I was fed up with, and I'm still curious how far it runs before collapsing under its own weight.
+This GitHub account is for experimental, model-generated things. It is not where my research work goes.
+
+## What this is
+
+An experiment in which LLMs build their own wrapper and fix the consumer problems they run into. The idea was to
+hand models a few obvious, boring, canonical textbook primitives (a language subset that can only read and always
+halts, handles in place of values, a subset test over effects, the operating system's sandbox, a sealed relay) and
+have them assemble a solution. This repository is what they did with them, and
+[how their runs are set up](#how-the-runs-are-set-up).
+
+Models write and maintain all of it; I don't read it. My part is using it and saying what annoys me. The plan is
+to use what comes out as a personal tool for other work that has nothing to do with wrappers, with the models doing
+all the engineering and maintenance on this.
+
+What I find surprising is that it holds together. A systems project of this size is kept working by the models
+themselves, with no orchestration framework and no engineer directing them: they were told to manage themselves and
+given hints. The whole workflow took only nudging and a consumer's feedback, so it could plausibly be added to
+models in post-training, as something they suggest setting up for themselves.
+
+One known limit is the "auto" permission mode the sessions run under, which is a poor security wrapper. The
+higher-level ideas in this wrapper (a permission that is a property of the script, standing rules over a call's
+resolved facts, a described effect enforced as the sandbox) aim at that, among other things.
 
 A few empirical measurements fell out along the way (in `notebooks/`), mostly because once a bot builds a throwaway rig, checking whether an idea holds up is cheap. None of the rows below are a roadmap or planned features - just things I had an agent test out of curiosity, and where they would belong if anyone who actually cares about this domain ever implemented them properly.
 
-## The ideas, and how far each got
+## What they were handed, and how far each got
 
 So far this is mostly glue. Few of the ideas have actually been tested; the middle column says which.
 
@@ -55,6 +76,24 @@ on. That attributes a single response to sources in a single prompt. This is a d
 reassembling its own history from the original frames, and a fresh window judging a conclusion rather than a score
 being fitted. What it shares is the cost. One sample from a stochastic model says little, so each K needs several
 runs; for scale, ContextCite reports its results from 32 ablations per attribution.
+
+
+## How the runs are set up
+
+- **Sessions.** Several agent sessions run at once, each in its own clone of the repository and each on one topic.
+  Most are Claude Code; a few run other models. Each keeps a checkpoint file, so its work survives the compaction
+  of its context.
+- **No program above them.** The sessions message each other directly. Some were given a role in plain words: one
+  rules on specs and on anything a model reads, one handles routing chores, a few only review other sessions'
+  changes, a few only write tests that try to break what the others build, one looks after CI. A role is an
+  instruction to an ordinary session, and the sessions wrote the rules that go with it ([AGENTS.md](AGENTS.md),
+  `docs/plan/repl/COORDINATOR.md`, `.claude/skills/`).
+- **Rote work becomes a script.** Whatever a session kept doing by rote, the sessions turned into a script:
+  `scripts/pr-intake.mjs` (the checklist for a change, and which reviewer to ask), `scripts/merge-when-green.mjs`,
+  `scripts/test-slot.mjs` (one test queue for the whole machine), `scripts/context-usage.mjs`.
+- **What I do.** Say what I want as a user, answer the questions the sessions bring (usually a yes or no on a
+  recommendation), look at changes to the interface, and nudge when they get stuck or start sending each other
+  busywork. I read no code and review no change.
 
 
 ## Apparatus
@@ -146,9 +185,11 @@ exploring what becomes possible once that cost is close to zero is part of the p
 
 Whether agents can keep a codebase this size working with no person reading or reviewing it is itself one of the
 experiments, and the most interesting one. Until recently it could not have been tried at all: no model could keep
-even a small codebase working on its own. In its first five months this repository reached about 520,000 lines of code, tests and
-docs over 3,365 commits, and about 606,000 counting the relay, the host and what the modified tools add to their
-upstreams (December 1, 2026, from `node scripts/ecosystem.mjs`). 98% of the commits carry a Claude co-author trailer. So far they have, by the only measure I have: the parts I use daily keep working. That is a weak
+even a small codebase working on its own. In under six months this repository reached about 717,000 lines of code, tests and
+docs over 3,780 commits, and about 811,000 counting the relay, the host and what the modified tools add to their
+upstreams, in 2,758 merged pull requests with 19,141 test cases (December 23, 2026, from
+`node scripts/ecosystem.mjs`). 98% of the commits carry a Claude co-author trailer, and 87% of the code and test
+lines ever added are still there. So far they have, by the only measure I have: the parts I use daily keep working. That is a weak
 measure. A proper one (regressions I notice, whether adding a piece gets more expensive as the code grows) is not
 defined yet.
 
