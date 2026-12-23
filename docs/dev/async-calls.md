@@ -30,6 +30,10 @@ result. That is the sandbox's guarantee that no Python runs that nobody sees. It
 whole: a coroutine left running would interleave with the next cell at every `await`, on the same variables. And it
 would be invisible to the task table below, which is the only thing a model can await, tail or cancel.
 
+This is what the code does today. The decided direction is that an approved cell's Tasks run on after it, under a task
+row; its plan is pending and nothing of it is built (`docs/spec/ASYNC_CALLS.md`, "Python work that outlives its cell",
+item 3).
+
 ## Mode 1 on `ml.sh`
 
 A call that runs past its lease DETACHES into a task instead of holding the step: the script's `await
