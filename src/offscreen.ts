@@ -58,6 +58,8 @@ import { fsServer } from "./session/fs-serve";
 import { filesListServer, notifyingCommits } from "./session/files-list-serve";
 import { THUMB_SIDE, THUMB_SOURCE_MAX, filesThumbServer, type ThumbDrawn } from "./session/files-thumb-serve";
 import { filesPreviewServer } from "./session/files-preview-serve";
+import { filesManageServer } from "./session/files-manage-serve";
+import { maskName } from "./secret-mask";
 import { createImageWorkers } from "./image-workers";
 import type { SlotWorker } from "./worker-slot";
 import { scanCode } from "./python/pkg-scan";
@@ -152,6 +154,13 @@ async function drawSent(msg: { bytes?: unknown; width?: unknown; height?: unknow
 // files.preview (files-preview-serve.ts): the start of one file a request, through the model's reader (hide rule and mask),
 // a fresh channel each time, the session the worker's word; nothing is kept once the answer is sent.
 const filesPreview = filesPreviewServer({ open: () => filesReader.openChannel("files", { formsOnce: true }) });
+// files.delete and files.rename (files-manage-serve.ts): the person's own change, one transaction on a fresh channel, the
+// session the worker's word; the names it is told by are masked as a listing masks them.
+const filesManage = filesManageServer({
+    open: () => filesReader.openPersonChannel(),
+    shown: async (session, path) => { const forms = await filesSource.secretForms(session); return path.split("/").map((n) => maskName(n, forms)).join("/"); },
+    onCommit: committed,
+});
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab) return undefined;   // the service worker's word only, like every message here
     if (msg?.type === "FS_CALL") { void fsChannels.call(msg.key, msg.session, msg.op, msg.args).then(sendResponse); return true; }
@@ -159,6 +168,8 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (msg?.type === "FILES_LIST") { void filesList.list(msg.session, msg.path, { cursor: msg.cursor, limit: msg.limit, detail: msg.detail === true }).then(sendResponse); return true; }
     if (msg?.type === "FILES_THUMB") { void filesThumb.thumbnail(msg.session, msg.path).then(sendResponse); return true; }
     if (msg?.type === "FILES_THUMB_DRAW") { void drawSent(msg).then(sendResponse); return true; }
+    if (msg?.type === "FILES_DELETE") { void filesManage.remove(msg.session, msg.path).then(sendResponse); return true; }
+    if (msg?.type === "FILES_RENAME") { void filesManage.rename(msg.session, msg.from, msg.to).then(sendResponse); return true; }
     if (msg?.type === "FILES_PREVIEW") { void filesPreview.preview(msg.session, msg.path, msg.max).then(sendResponse); return true; }
     return undefined;
 });

@@ -1379,7 +1379,7 @@ test("python_exec render: a Python error surfaces the traceback in the Out block
     toolStep.querySelector(".astep-head").click();
     await w.tick();
 
-    assert.match(toolStep.querySelector(".r-py-mode").textContent, /script/, "no cast → script mode");
+    assert.equal(toolStep.querySelector(".r-py-mode"), null, "no cast → no mode line, a stored \"script\" step included");
     assert.equal(toolStep.querySelector(".r-py-in .r-py-img"), null, "no input image row for an image-less run");
     assert.match(toolStep.querySelector(".r-py-err").textContent, /ZeroDivisionError/, "traceback shown");
 });
