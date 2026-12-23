@@ -86,6 +86,10 @@ object. It ranks running reviewers by active plus waiting (each unread peer mess
 before a stale one; a dead reviewer is listed with its PRs and never picked. With no folder, input it does not recognise
 or no usable reviewer it prints `ask: <reason>` and exits 0.
 
+The project's `.claude/settings.json` allows `node scripts/pr-intake.mjs` with any arguments, so a session whose
+permission mode asks or refuses can still run it. The rule matches a command that STARTS with those words: pass the two
+folders as flags, since a command that starts with the env vars is not that command.
+
 The reviewer posts its verdict as the first line of its comment (`Named <full sha>, no change asked.` or `Reviewed at
 <full sha>, change asked.`) and tells the lane.
 
