@@ -333,8 +333,8 @@ defines `__ML_MSG_LINKS_SENTENCE__` as `"off"`. The wording is the coordinator's
 
 ## Slice 4a: a link to a file of the same session
 
-**Status: accepted 2026-12-22 (the coordinator; Shane agreed that a click on a model-written link opens the files panel
-at that file); not built yet.** Like `msg:-N` it is not part of the `window-ml:` grammar: it names no view, and it means
+**Status: built (`src/sidebar/transcript/file-links.ts`); accepted 2026-12-22 (the coordinator; Shane agreed that a click
+on a model-written link opens the files panel at that file).** Like `msg:-N` it is not part of the `window-ml:` grammar: it names no view, and it means
 nothing outside the session it is written in.
 
 **The form.** `[label](/files/agent/<name>)` or `[label](/files/attached/<name>)`, with folders between if there are any.
@@ -344,14 +344,15 @@ target that breaks any rule below is not the form, and stays the text it was wri
 - **As written**: it starts with exactly `/files/agent/` or `/files/attached/`, those characters unescaped. It holds no
   whitespace and no `(` or `)`; a name with one writes it as `%20`, `%28` or `%29`. Every other character the rules
   below do not refuse is an ordinary character of a name, written raw or escaped: `?`, `#`, `"`, `'`, `<`, `>` and `&`
-  among them. Drawing escapes the path, so none of them can end an attribute or start a tag.
+  among them. Drawing escapes the path, so none of them can end an attribute or start a tag. A reply's code spans and
+  math are read before its links, so a target one is drawn inside (a pair of backticks or of `$`) stays text: `%60`, `%24`.
 - **Length**: at most 4096 UTF-16 code units (a JavaScript string's `length`, so an astral character counts as two). It
   is counted on the whole target as written, prefix included, before any escape is decoded.
 - **Escapes**: the target is split at its `/` characters first, then each segment is percent-decoded once, as UTF-8. A
   malformed escape is not the form. So an escape never makes a separator: `%2F` decodes to a `/` inside a segment, which
   is refused, and `%252F` decodes to the three characters `%2F`, which name a file called exactly that.
 - **Each decoded segment**: not empty, not `.` or `..`, with no whitespace (what JavaScript's `trim` removes) at its own
-  start or end, and holding no `/`, backslash, control character, or character that draws nothing or changes the
+  start or end, and holding no `/`, backslash, control character, line or paragraph separator, or character that draws nothing or changes the
   direction of the text around it (`INVISIBLE`, `src/agent/security.ts`). So `a%20b.txt` is a name, and `%20x` and `x%20`
   are not the form in any segment, a folder's included: in the tip they would look like `x`. A target that ends in `/`
   names a folder and is not the form.
@@ -375,7 +376,7 @@ written. Nothing about the click, or about whether the file is there or hidden, 
 
 **Exports** keep the form byte for byte.
 
-**How the model learns it.** One sentence in the default prompt, only where the run's code can name a `/files/` path: a
+**How the model learns it.** `FILE_LINKS_CLAUSE` (`src/agent/prompts.ts`), one sentence in the default prompt, only where the run's code can name a `/files/` path: a
 run with `python_exec`, or an attended run with `exec`. An unattended `exec` runs only the read-only dialect, which has no
 `ml.fs`. A run the page hosts has no `/files/` and is not told. The wording is the coordinator's.
 

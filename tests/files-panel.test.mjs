@@ -900,6 +900,19 @@ test("a name two entries share marks nothing and says so", async () => {
     assert.equal(marked().length, 0);
 });
 
+test("a file whose folder is gone lists the nearest folder that exists, and names the file", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    await setup(GOTO_TREE);
+    await mountPanel();
+    filesMode.value = "list";
+    requestFileGoTo("aaaa0001", "agent/a/old/deep/x.csv");
+    await until(() => sayings());
+    await flush();
+    assert.equal(sayings(), GO_TO_SENTENCE.missing("x.csv"));
+    assert.equal(root.querySelector(".fp-crumb[aria-current=location]")?.textContent, "a");
+    assert.equal(marked().length, 0);
+});
+
 test("a folder that cannot be opened shows go's own message and marks nothing", async () => {
     const { requestFileGoTo } = await goToSignal();
     await setup(GOTO_TREE);

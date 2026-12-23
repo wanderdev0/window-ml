@@ -443,6 +443,21 @@ export const mountLabel = (mount?: string): string => (mount ? mount : "Files");
 /** The parent of a shown path (`""` for a top-level folder and for the root). */
 const parentOf = (p: string): string => p.slice(0, Math.max(0, p.lastIndexOf("/")));
 
+/**
+ * Go to `folder`, or, where it does not exist, to the nearest folder above it that does (the root at the last). A folder
+ * that could not be listed for another reason is not climbed past: whether it exists is not known.
+ * @param go the panel's own navigation: null when it worked, else the sentence for why not
+ * @param folder the folder asked for, as a shown path
+ * @returns the folder listed, or `msg`, why none was
+ */
+async function goToNearest(go: (path: string) => Promise<string | null>, folder: string): Promise<{ at: string; msg?: string }> {
+    for (let at = folder; ; at = parentOf(at)) {
+        const msg = await go(at);
+        if (!msg) return { at };
+        if (at === "" || msg !== noSuchFolder(at)) return { at, msg };
+    }
+}
+
 /** The panel for one session: its files, listing the root when it opens and following the runtime's `files-changed`. The
  *  tree, the list and the grid read one `FilesTree`; a second, unseen one lists the folders a typed path completes against,
  *  so typing never expands the tree.
@@ -508,8 +523,9 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
         setTarget(undefined);
         setNote(null);
         const parent = parentOf(req.path), name = req.path.slice(parent.length + (parent ? 1 : 0));
-        void go(parent).then((msg) => {
+        void goToNearest(go, parent).then(({ at, msg }) => {
             if (msg) { setNote(msg); return; }
+            if (at !== parent) { setNote(GO_TO_SENTENCE.missing(name)); return; }
             const same = (tree.dirs.value.get(parent)?.entries ?? []).filter((e) => e.name === name);
             if (same.length === 1) {
                 setTarget(req.path);
