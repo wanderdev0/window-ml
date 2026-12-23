@@ -1578,7 +1578,7 @@ test("a window-ml: link in a reply on the chat page opens that settings section"
             return c.hash;
         });
         await chat.locator(`.chat-row[data-session="local:${pageSessionKeyOf(new URL(site.url).origin, hash)}"]`).click();
-        const link = chat.locator(".chat-main button.md-addr", { hasText: "Programs" });
+        const link = chat.locator(".chat-main span.md-addr", { hasText: "Programs" });
         // The link is in the REPLY, so this waits on the worker's first delivery of the session to the page, not on the link: a
         // loaded runner has taken over 5 s for it (main, 12-05 to 12-09, passed on retry each time). On a timeout it says how far
         // the session got.

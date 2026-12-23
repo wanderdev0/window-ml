@@ -206,7 +206,8 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
         .replace(/(?<![*\w])\*(?!\s)([\s\S]+?)(?<!\s)\*(?![*\w])/g, (_m, c: string) => `<em>${emph(c)}</em>`)
         .replace(/(?<![_\w])_(?!\s)([\s\S]+?)(?<!\s)_(?![_\w])/g, (_m, c: string) => `<em>${emph(c)}</em>`);
     // `opts.addr` is given only for the MODEL'S OWN reply (docs/spec/LINKS.md, threat 4): a `window-ml:` link there
-    // becomes a button naming its address, which `onAddressClick` (links.ts) parses again and opens; `addr` says
+    // becomes a span with the button role (rule 4: a `<button>` is laid out as one box, so its label would not wrap with
+    // the sentence) naming its address, which `onAddressClick` (links.ts) parses again and opens; `addr` says
     // whether it resolves here and with what tip, and null leaves the label. Inside a `>` quote, and everywhere
     // `addr` is absent (a tool's output, a description), it stays the text it was written as.
     const inline = (t: string, quoted = false): string => {
@@ -231,12 +232,12 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
                 if (!opts.msg || quoted) return m;
                 const label = emph(txt.replace(/@@IS(\d+)@@/g, span).replace(/<[^>]*>/g, ""));
                 if (!opts.msg(+n)) return stash(label);
-                return stash(`<button type="button" class="md-link md-msg" data-msg="${n}">${label}</button>`);
+                return stash(`<span role="button" tabindex="0" class="md-link md-msg" data-msg="${n}">${label}</span>`);
             })
             .replace(ADDRESS_LINK, (m: string, txt: string, address: string) => {
                 const tip = opts.addr && !quoted ? opts.addr(address) : null;
                 if (tip === null) return opts.addr && !quoted ? emph(txt) : m;
-                return stash(`<button type="button" class="md-link md-addr tt" data-addr="${address}" data-tip="${escapeHtml(tip)}">${putBack(emph(txt))}</button>`);
+                return stash(`<span role="button" tabindex="0" class="md-link md-addr tt" data-addr="${address}" data-tip="${escapeHtml(tip)}">${putBack(emph(txt))}</span>`);
             })
             // `opts.file` is given where `opts.msg` is (LINKS.md, "Slice 4a"): a `/files/` target file-links.ts accepts is a button
             // that opens the files panel at it. A target holding one of our own placeholders (code or math was drawn inside
@@ -247,7 +248,7 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
                 const label = putBack(emph(txt));
                 if (f === "label") return stash(label);
                 const attr = (s: string): string => escapeHtml(s).replace(/@/g, "&#64;");
-                return stash(`<button type="button" class="md-link md-file tt" data-file="${attr(f.path)}" data-tip="${attr(f.tip)}">${label}</button>`);
+                return stash(`<span role="button" tabindex="0" class="md-link md-file tt" data-file="${attr(f.path)}" data-tip="${attr(f.tip)}">${label}</span>`);
             })
             .replace(WEB_LINK, (m: string, txt: string, url: string) => opts.links === false ? stash(putBack(m))
                 : stash(`<a class="md-link tt" href="${url}" target="_blank" rel="noopener" data-tip="${linkTip(url)}">${putBack(emph(txt))}</a>`));

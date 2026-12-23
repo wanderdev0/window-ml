@@ -54,8 +54,12 @@ changes to them proposed here are the chat-page lane's to make (`src/chat/route.
    that view, as it is today.
 3. **The model writes one form, and the surface resolves it.** The model never writes a `chrome-extension://` URL, an
    extension id or a hash of its own surface.
-4. **A link is never an `<a href>`.** It renders as a button that calls the surface's service, so no destination a
-   model or a page wrote reaches the browser as a navigation.
+4. **A link is never an `<a href>`.** It renders as an inline element with the button role that calls the surface's
+   service, so no destination a model or a page wrote reaches the browser as a navigation. It carries no `href`, no
+   `target` and no attribute a browser navigates by, and it sits inside no `<a>`. The built form is
+   `<span role="button" tabindex="0">`: not a `<button>`, because a browser lays one out as a single box and a long label
+   would not wrap with its sentence. Enter and Space do what a click does, and Space does not scroll the page. A key held
+   down acts once.
 
 ## The form the model writes
 
@@ -156,7 +160,7 @@ view; so the questions are what opening can cost, and whether the form leaks int
    row shows the person a field and reads nothing back to the model.
 2. **A link that acts.** Ruled out by the grammar (rule 1): the parser accepts only the addresses above and returns a
    `Route`, which has no field that acts.
-3. **A destination reaching the browser.** A `window-ml:` link is a button, never an `<a href>` (rule 4); a destination
+3. **A destination reaching the browser.** A `window-ml:` link has the button role and is never an `<a href>` (rule 4); a destination
    that is not `http(s)` or `window-ml:` stays text, as today (`javascript:`, `data:`, `chrome-extension:`,
    `chrome:`).
 4. **A page using the form itself.** A link is drawn only in the extension's own transcript views, from the model's
@@ -302,7 +306,7 @@ body of that message's own session: the renderer is given the option only there,
 (threat 4 above). Prose beside an agent's steps keeps the form as text, as it does a `window-ml:` link. In a `>` quote inside that message, in inline code, and everywhere else a message's
 text is drawn (a user message, a page's text, a tool's arguments or output, a session list's preview, a title, a
 notification, the task feed, the event lane, a tooltip), it stays the text it was written as. The label is drawn as
-text: no link, `window-ml:` button or image inside it.
+text: no link, `window-ml:` link or image inside it.
 
 **When the target is missing.** A count that reaches the start of the session's log (position 0, which in a fork is
 the fork's own first event: a fork's log does not hold its parent's answers) before N final messages draws as text.
@@ -356,8 +360,8 @@ target that breaks any rule below is not the form, and stays the text it was wri
   are not the form in any segment, a folder's included: in the tip they would look like `x`. A target that ends in `/`
   names a folder and is not the form.
 
-**Where it is drawn.** Exactly where a `msg:-N` link is, and with the same label rules. It is a button, never an `<a>`,
-and it is text until its closing `)` arrives. A surface that can open no files panel draws the label alone. Drawing asks
+**Where it is drawn.** Exactly where a `msg:-N` link is, and with the same label rules. It has the button role (rule 4) and
+is never an `<a>`, and it is text until its closing `)` arrives. A surface that can open no files panel draws the label alone. Drawing asks
 for nothing: whether the file exists is not looked up, and the link looks the same either way.
 
 **The tip** is the decoded path that opens, `/files/` included, set as text. The label is the model's and can name a
@@ -391,7 +395,7 @@ run with `python_exec`, or an attended run with `exec`. An unattended `exec` run
   unknown tab, section or key returning nothing a link resolves; `s/<runtime:hash>` with a runtime id that itself
   contains a colon (`hub:box-2:3fa91c2e` names runtime `hub:box-2`, hash `3fa91c2e`).
 - The setting-place table against `DEFAULT_CONFIG` (above).
-- The renderer: a `window-ml:` destination is a button with the resolved tip; an unresolved one is its label; every
+- The renderer: a `window-ml:` destination has the button role and the resolved tip; an unresolved one is its label; every
   other non-`http(s)` destination is text.
 - **The upgrade**: a transcript written before this has no `window-ml:` links, so nothing changes for it; a transcript
   with one, read by an older build, shows the literal `[label](window-ml:…)` as text, which is what an old build does

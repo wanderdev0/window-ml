@@ -51,7 +51,7 @@ export const linkTipFor = (address: string): string | null => resolveLink(addres
  * @returns whether the click was a link's
  */
 export function onAddressClick(e: Event): boolean {
-    const btn = (e.target as Element | null)?.closest?.("button.md-addr");
+    const btn = (e.target as Element | null)?.closest?.("span.md-addr");
     const address = btn?.getAttribute("data-addr");
     if (!address) return false;
     const r = resolveLink(address);
@@ -59,3 +59,34 @@ export function onAddressClick(e: Event): boolean {
     e.preventDefault();
     return true;
 }
+
+// state: ui (the link Space was pressed on, until the key comes up or the focus leaves it)
+let spaceOn: HTMLElement | null = null;
+/** The link of ours a key event is on, whichever of the three forms it is: a web link is an `<a>` and has its own keys. */
+const linkAt = (e: Event): HTMLElement | null => (e.target as Element | null)?.closest?.<HTMLElement>('span.md-link[role="button"]') ?? null;
+
+/**
+ * The keys of the links `markdown()` draws, for the element that holds its HTML beside the click handler: they are spans
+ * with the button role, so a browser gives them none. Enter acts as it goes down and Space as it comes up, as on a native
+ * button; Space does not scroll the page, and a key held down acts once. Each acts by clicking the link, so what it does
+ * is what the click does.
+ */
+export const linkKeys = {
+    onKeyDown(e: KeyboardEvent): void {
+        const el = linkAt(e);
+        if (!el || (e.key !== "Enter" && e.key !== " ") || e.ctrlKey || e.metaKey || e.altKey) return;
+        e.preventDefault();
+        if (e.repeat) return;
+        if (e.key === "Enter") { el.click(); return; }
+        spaceOn = el;
+        el.addEventListener("blur", () => { if (spaceOn === el) spaceOn = null; }, { once: true });
+    },
+    onKeyUp(e: KeyboardEvent): void {
+        if (e.key !== " ") return;
+        const el = linkAt(e), was = spaceOn;
+        spaceOn = null;
+        if (!el) return;
+        e.preventDefault();
+        if (el === was) el.click();
+    },
+};
