@@ -28,6 +28,11 @@ const GENRES = {
             "context-container.test.mjs", "sidebar-prompt-display.test.js", "fold-badges.test.mjs", "tooltip-layer.test.mjs", "tip.test.mjs", "code-diff.test.mjs", "views.test.mjs",
             "json-tree.test.mjs", "json-tree-strings.test.mjs", "json-tree-theme.test.mjs", "live-hold.test.mjs", "step-settle.test.mjs", "raw-view.test.mjs", "run-state-view.test.mjs", "run-state-console-editor.test.mjs", "run-state-console-live.test.mjs", "run-log-view.test.mjs", "chart-gestures.test.mjs", "stacked-area.test.mjs", "sidebar-bench-stop.test.js"],
     },
+    // Text shown as it is (src/sidebar/visible-text.tsx): hidden characters marked wherever a person approves.
+    visible: {
+        about: "text on an approval surface: control, direction and invisible characters marked, in arguments, names, reasons, rendered Markdown and tips",
+        files: ["visible-text.test.mjs", "visible-approval-text.test.mjs", "visible-rendered-text.test.mjs", "visible-site-reason.test.mjs"],
+    },
     // The repo's own checks (scripts/check-*.mjs): broken doc links, JSDoc that contradicts its code, the prompt
     // review's age, and notebooks committed without the evidence they were run.
     checks: {
@@ -195,7 +200,7 @@ const GENRES = {
         about: "the policy store's consumers and views: asks over a policy, the lifter and its tree, proposals, and a session's effective rows",
         files: ["policy-ask-worker.test.mjs", "policy-lift.test.mjs", "policy-tree.test.mjs", "sh-breadth.test.mjs", "policy-proposals.test.mjs", "policy-effective-view.test.mjs", "policies-session-view-handler.test.mjs"],
     },
-    "files-panel": { about: "the chat page's files panel: its tree, list and grid, the path bar, and the grid's thumbnails (what it may ask for, the cache, the queue of four), and the file overlay a row opens (docs: its bytes live only while it is open)", files: ["files-panel.test.mjs", "files-thumbs.test.mjs", "files-thumbs-grid.test.mjs", "file-preview-overlay.test.mjs"] },
+    "files-panel": { about: "the chat page's files panel: its tree, list and grid, the path bar, and the grid's thumbnails (what it may ask for, the cache, the queue of four), and the file overlay a row opens (docs: its bytes live only while it is open)", files: ["files-selection.test.mjs", "files-panel.test.mjs", "files-thumbs.test.mjs", "files-thumbs-grid.test.mjs", "file-preview-overlay.test.mjs"] },
     thumb: { about: "files.thumbnail's offscreen side: the image header and its EXIF orientation, the server's bounds and read cap, the image workers' slots and their wiring, the drawing host's queue, and what may reach it", files: ["thumb-host.test.mjs", "thumb-image-header.test.mjs", "thumb-image-workers.test.mjs", "thumb-orientation.test.mjs", "thumb-reach.test.mjs", "thumb-worker-slot.test.mjs"] },
     electricity: { about: "the price of a box's electricity: flat, two-rate and dynamic (hourly spot) prices, a stretch's energy split by hour, the guard, and old records read by new code", files: ["electricity-price.test.mjs", "electricity-dynamic.test.mjs", "electricity-guard.test.mjs", "electricity-upgrade.test.mjs", "energy-stretch.test.mjs"] },
     privacy: { about: "privacy mode: the switch and its restart match, every worker choke point, the order a run's start and end take under it, and the session rows that never name a covered page", files: ["privacy-mode.test.mjs", "privacy-mode-gates.test.mjs", "privacy-run-order.test.mjs", "privacy-session-rows.test.mjs", "privacy-session-rows-sw.test.mjs"] },

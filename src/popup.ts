@@ -8,6 +8,7 @@ import { DEFAULT_CONFIG, fmtCtx } from "./contract/contract-config";
 import { generatesText } from "./contract/contract-server";
 import { browserInfo, extensionDetailsUrl } from "./util";   // browser-correct internal scheme + details-page URL
 import { originOf, type SiteDecision, type SiteEdit, type SiteLevels } from "./site-access";
+import { markedParts } from "./agent/security";
 import { requestAge, type WaitingRequest, type RequestDecision } from "./site-requests";
 
 // The popup is a QUICK LAUNCHER: connection (the bare minimum to work) + the two
@@ -544,6 +545,18 @@ async function decide(origin: string, decision: RequestDecision): Promise<void> 
     renderWaiting();
     if (siteOrigin) renderSite(await siteAccess({ origin: siteOrigin }));
 }
+/** A site's reason as a quote: its words as text, never markup, each control, direction or invisible character a marker in
+ *  an element of its own (the panel's `VisibleText`, without preact). */
+function siteSays(reason: string): (string | HTMLElement)[] {
+    const words = markedParts(reason, "prose", false).map((p) => {
+        if (!p.mark) return p.text;
+        const mark = document.createElement("span");
+        mark.className = "ctl-mark";
+        mark.textContent = p.text;
+        return mark;
+    });
+    return ["The site says: “", ...words, "”"];
+}
 /** One site asking for access (SITE_ACCESS_SLICE3.md 1.3): the origin as the browser reported it, never a title the
  *  page set; its reason only as a quote of its own words. */
 function requestRow(r: WaitingRequest): HTMLElement {
@@ -560,7 +573,7 @@ function requestRow(r: WaitingRequest): HTMLElement {
     if (r.reason) {
         const says = document.createElement("div");
         says.className = "site-says";
-        says.textContent = `The site says: “${r.reason}”`;   // textContent: the site's words never become markup
+        says.append(...siteSays(r.reason));
         row.append(says);
     }
     let agentsBox: HTMLInputElement | null = null;
@@ -599,7 +612,7 @@ function openSelfApproval(r: WaitingRequest): void {
     $("selfApproveOrigin").textContent = `${r.origin} wants to approve its own actions.`;
     const says = $("selfApproveSays");
     says.hidden = !r.reason;
-    says.textContent = r.reason ? `The site says: “${r.reason}”` : "";
+    says.replaceChildren(...(r.reason ? siteSays(r.reason) : []));
     const allow = $("selfApproveAllow");
     allow.disabled = true;
     setTimeout(() => { allow.disabled = false; }, 1000);

@@ -28,7 +28,7 @@ before(async () => {
     ({ PageAskFacts } = await import("../src/sidebar/transcript/page-ask-card.tsx"));
     ({ SiteQuote, SiteWaitPrompt } = await import("../src/sidebar/card/card-start.tsx"));
 });
-after(() => { render(null, doc.getElementById("root")); });
+after(() => { render(null, doc.getElementById("root")); doc.defaultView.close(); });
 
 /** Draws one node and gives the root to `body`. */
 function drawn(node, body) {
@@ -301,10 +301,10 @@ test("a site's quote and its waiting prompt show the class and keep their lines"
     }
 });
 
-test("a site's reason for asking is stored with the class written out as text, so there a marker is not an element of its own", () => {
+test("a site's reason for asking is stored exactly as sent: the marker is made where it is drawn", () => {
     const reasonOf = (reason) => site.askAccess({ v: site.REQUESTS_SCHEMA, entries: [] }, { always: [], session: [], denied: [], agents: {}, selfApprove: [] }, { reason },
         { origin: "https://a.example", domain: "a.example", gesture: true, sitesMayAsk: true, openedByAgent: false, now: 1_000_000 }).created.reason;
-    for (const c of CLASS) assert.equal(reasonOf(`a${c}b`), `a${mark(c)}b`, hex(c));
+    for (const c of CLASS) assert.equal(reasonOf(`a${c}b`), `a${c}b`, hex(c));
 });
 
 // --- the warning reads keys and nested values ---
