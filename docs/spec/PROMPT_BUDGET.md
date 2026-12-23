@@ -844,6 +844,7 @@ cut of the result itself. Without it the only total the model could read was the
 | --- | --- |
 | nothing cut | 0 |
 | one answer, `("@page.fares" answered 14167 chars; this code received the first 12000.)` | 73 |
+| one thrown text, `("@page.fares" threw 14167 chars; this code received the first 12000.)` | 70 |
 | three named and the rest counted, `(2 more page tool answers were cut the same way.)` | 271 |
 
 - It moves no cap: not the system prompt, a tool definition, `exec`'s output limit or the 12,000-character answer cap. The

@@ -8,9 +8,9 @@ import { UI_OUT_CAP } from "../src/contract/contract-chat.ts";
 
 const T = { timeout: 60000 };
 const LONG = 14167;
-const line = (name, total = LONG, first = UI_OUT_CAP) => `("@page.${name}" answered ${total} chars; this code received the first ${first}.)`;
+const line = (name, total = LONG, first = UI_OUT_CAP, verb = "answered") => `("@page.${name}" ${verb} ${total} chars; this code received the first ${first}.)`;
 /** How many lines of a result tell a cut. */
-const told = (text) => (text.match(/answered \d+ chars/g) ?? []).length;
+const told = (text) => (text.match(/(?:answered|threw) \d+ chars/g) ?? []).length;
 /** A page tool that answers `n` characters. */
 const tool = (name, n = LONG) => ({ name, description: "d", body: `return "x".repeat(${n});` });
 const call = (name) => `await ml.dynamicTools["@page"][${JSON.stringify(name)}]({})`;
@@ -76,9 +76,12 @@ test("three answers are named and the others counted in one line", T, async () =
     assert.ok(four.includes("\n(1 more page tool answer was cut the same way.)\n\n"), four);
 });
 
-test("a tool's own failure that was cut is told by its text's length", T, async () => {
+test("a tool's own failure that was cut is told as thrown, by its text's length", T, async () => {
     const text = await exec([{ name: "bad", description: "d", body: `throw new Error("y".repeat(${LONG}));` }], `try { ${call("bad")}; } catch { return "caught"; }`);
     assert.equal(told(text), 1, text);
+    const [, total] = /threw (\d+) chars/.exec(text) ?? [];
+    assert.ok(Number(total) >= LONG, "the whole error text is counted");
+    assert.ok(text.startsWith(`caught\n\n${line("bad", total, UI_OUT_CAP, "threw")}\n\n`), text);
 });
 
 test("a registered value at the cut: the figure is where the text was cut", T, async () => {
@@ -90,6 +93,17 @@ test("a registered value at the cut: the figure is where the text was cut", T, a
     assert.ok(m, text);
     assert.equal(Number(m[1]), UI_OUT_CAP - 10 + value.length + 500);
     assert.equal(Number(m[2]), UI_OUT_CAP - 10, "the cut is before the value it would split");
+});
+
+test("a registered value inside the kept part: the figure is the length of what the code holds, in the line and in the text's own note", T, async () => {
+    const value = "AKR_0123456789abcdefghij";
+    const w = isoWorld({ local: { ml_secret_registry: [{ name: "TOK", value }] }, script: [execIso(`(async () => { const t = ${call("t")}; return [t.lastIndexOf("… [first "), t.includes("[REDACTED:TOK]"), t.slice(-40)]; })()`)] });
+    await offerInPage(w.join(7), [{ name: "t", description: "d", body: `return ${JSON.stringify(value)} + "z".repeat(${LONG - value.length});` }]);
+    const text = (await runToEnd(w)).results[0];
+    const held = UI_OUT_CAP - value.length + "[REDACTED:TOK]".length;
+    assert.match(text, new RegExp(`^\\[\\s*${held},\\s*true,`), "the length the code measures, the value masked");
+    assert.ok(text.includes(`[first ${held} of ${LONG} chars]`), text);
+    assert.ok(text.includes(line("t", LONG, held)), text);
 });
 
 // --- python_exec ---

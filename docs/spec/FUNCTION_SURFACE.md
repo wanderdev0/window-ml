@@ -427,8 +427,11 @@ In this order, each refusal one sentence of `PAGE_REFUSAL` (`src/sw/page-tool-te
 8. The answer's text alone is read, cut to the top-level cap and scrubbed. An answer from a tab covered since the send
    is refused. The run log gets `wire`/`page-tool`, and the ask its outcome. A cut answer is told in the step's result,
    after the result's own cut: `("@page.<name>" answered 14167 chars; this code received the first 12000.)`, one line
-   each for the first three and a count of the rest. Both figures are the worker's, taken where it cuts; the name is the
-   call's own. `exec`'s and `python_exec`'s own note counts the string the code returned.
+   each for the first three and a count of the rest. A text the tool threw reads `threw` for `answered`. Both figures are
+   the worker's: the length of the text the page sent, and the length of the masked start the code received, which the
+   code can measure. A masking marker can be longer than the value it replaces, so the second figure can pass the cap,
+   and for an answer barely over the cap it can pass the first figure too: both are still true. The name is the call's
+   own. `exec`'s and `python_exec`'s own note counts the string the code returned.
 
 A tool that throws fails the call as `ml.dynamicTools: "@page.<name>": <message>`, the message cut and scrubbed the same way.
 

@@ -24,7 +24,6 @@ import { cutSnapshot, forModel } from "./sw-scrub";
 import { FORMS_UNREADABLE } from "./worker-readonly-ml";
 import { hasRemoteTool } from "./sw-local-tools";
 import { UI_OUT_CAP } from "../contract";
-import { clipOut } from "../dom/dom";
 import type { ServerOutcome } from "../tools/server-ask";
 
 /** What an offered call sends the tab: the run, the tool, the arguments the card showed, and the offer's id for the content script alone. */
@@ -108,14 +107,20 @@ async function samePlace(runId: string, host: PageToolHost, name: string, origin
 
 /**
  * A page's text as the model may read it: cut to the top-level result's cap, then without a config secret or a registered
- * value, however the page spelled it.
+ * value, however the page spelled it. The cut comes first and splits no value; the count of what was kept is taken after
+ * the masking, which can change its length, so it is the length of the text the code can measure.
  * @param raw the text
- * @param onCut told the text's length and how much of its start was kept, when it was cut
+ * @param onCut told the page's whole length and the length of the masked start the code gets, when it was cut
  */
 async function pageText(raw: string, onCut?: (total: number, first: number) => void): Promise<string> {
-    const cut = (await cutSnapshot(true)) ?? undefined;
-    if (raw.length > UI_OUT_CAP) onCut?.(raw.length, cut ? cut(raw, UI_OUT_CAP, "head") : UI_OUT_CAP);
-    return (await forModel(clipOut(raw, UI_OUT_CAP, cut), true)).text;
+    if (raw.length <= UI_OUT_CAP) return (await forModel(raw, true)).text;
+    const cut = await cutSnapshot(true);
+    const masked = await forModel(raw.slice(0, cut ? cut(raw, UI_OUT_CAP, "head") : UI_OUT_CAP), true);
+    const kept = masked.text;
+    // The secrets could not be read: the text is that failure's sentence and nothing of the page's, so there is no count.
+    if (masked.failed) return kept;
+    onCut?.(raw.length, kept.length);
+    return `${kept}… [first ${kept.length} of ${raw.length} chars]`;
 }
 
 /**
@@ -186,8 +191,9 @@ export async function pageToolCall(ctx: DynamicCallCtx, name: string, args: Reco
     }
     // Only the text: nothing else a page's answer carries is read.
     const raw = undelivered !== undefined ? `Error: ${undelivered}` : typeof answer?.result === "string" ? answer.result : "";
-    const onCut = (total: number, first: number): void => ctx.cuts?.note(name, total, first);
-    if (raw.startsWith("Error: ")) {
+    const threw = raw.startsWith("Error: ");
+    const onCut = (total: number, first: number): void => ctx.cuts?.note(name, total, first, threw);
+    if (threw) {
         const why = await pageText(raw.slice(7), onCut);
         await ended({ error: why });
         throw new WireError("Failed", `ml.dynamicTools: ${pageToolLabel(name)}: ${why}`);

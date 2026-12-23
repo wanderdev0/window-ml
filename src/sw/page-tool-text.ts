@@ -26,8 +26,8 @@ const ANSWER_CUT_LINES = 3;
 
 /** One cell's cut page tool answers, as the worker counted them where it cut each: kept in call order, read once the cell has ended. */
 export interface AnswerCuts {
-    /** Record one: the name the call wrote, the answer's whole length, and how much of its start the code received. */
-    note(name: string, total: number, first: number): void;
+    /** Record one: the name the call wrote, the whole length of the text the page sent, the length of the masked start the code received, and whether the tool threw it. */
+    note(name: string, total: number, first: number, threw?: boolean): void;
     /** What the model reads of them after the cell's own result, or "" when nothing was cut. */
     text(): string;
 }
@@ -37,8 +37,8 @@ export function answerCuts(): AnswerCuts {
     const lines: string[] = [];
     let more = 0;
     return {
-        note(name, total, first) {
-            if (lines.length < ANSWER_CUT_LINES) lines.push(`(${pageToolLabel(name)} answered ${total} chars; this code received the first ${first}.)`);
+        note(name, total, first, threw = false) {
+            if (lines.length < ANSWER_CUT_LINES) lines.push(`(${pageToolLabel(name)} ${threw ? "threw" : "answered"} ${total} chars; this code received the first ${first}.)`);
             else more++;
         },
         text: () => [...lines, ...(more ? [`(${more} more page tool ${more === 1 ? "answer was" : "answers were"} cut the same way.)`] : [])].join("\n"),
