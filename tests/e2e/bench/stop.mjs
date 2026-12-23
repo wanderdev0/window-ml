@@ -3,7 +3,8 @@
 //
 // Playwright answers SIGTERM and SIGHUP by closing every browser it launched and does NOT exit, and its listener also
 // takes away Node's default exit. So without this a signalled sweep lost its running cells' browsers, saved those runs
-// as failures of the model, and went on to the next cell.
+// as failures of the model, and went on to the next cell. Its SIGINT listener does exit, before the report is written, so
+// the bench's launches turn that one off (`handleSIGINT: false`).
 
 import os from "node:os";
 

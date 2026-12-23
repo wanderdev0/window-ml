@@ -209,40 +209,75 @@ test("read-back's seed reads the real table and leaves the measured turn only it
     expect(toolMsg, "the cut note names the pointer to the rest").toMatch(/@tool:/);
 });
 
-
 // --- a sweep told to stop ---
 
-test("a sweep sent SIGTERM mid-run exits 143, starts no further cell, and records nothing for the run it cut", async () => {
-    // Playwright closes every browser on SIGTERM and does not exit, so without bench/stop.mjs the cut run was saved as
-    // the model's failure and the sweep went on to its next cell.
-    const name = `stop-selftest-${process.pid}`;
+/**
+ * Run a two-cell sweep of `js` as the whole of each cell's slow call, wait until `ready()` in the middle of the first,
+ * send `signal`, call `after()`, and hand back what a stopped sweep leaves: its exit, its output, and its files.
+ */
+async function stopSweep(signal, js, { ready = () => true, after = () => {} } = {}) {
+    const name = `stop-selftest-${process.pid}-${signal}-${Date.now()}`;
     const root = new URL("../..", import.meta.url).pathname;
     const sweepDir = join(root, "tests/e2e/artifacts/bench", name);
     const spec = join(mkdtempSync(join(tmpdir(), "bench-stop-")), "stop.bench.mjs");
-    const slow = { start: "/step3", tools: ["exec", "answer"], task: "Wait.", script: [{ tool: "exec", args: { js: "await new Promise((r) => setTimeout(r, 45000)); return 1;" } }, { content: "done" }] };
+    const slow = { start: "/step3", tools: ["exec", "answer"], task: "Wait.", script: [{ tool: "exec", args: { js } }, { content: "done" }] };
     writeFileSync(spec, `export default ${JSON.stringify({ name, description: "A sweep to stop.", repeats: 1, timeoutMs: 60000, tasks: [{ id: "one", ...slow }, { id: "two", ...slow }] })};`);
     let out = "";
     const bench = spawn(process.execPath, ["--import", "tsx", "tests/e2e/bench/run.mjs", spec, "--jobs", "1", "--no-sync", "--memory-limit", "4G"],
         { cwd: root, env: { ...process.env, USE_ENV: "", E2E_BACKEND: "" }, stdio: ["ignore", "pipe", "pipe"] });
     for (const s of [bench.stdout, bench.stderr]) s.on("data", (d) => { out += d; });
-    const ended = new Promise((r) => bench.on("exit", (code, signal) => r({ code, signal })));
+    const ended = new Promise((r) => bench.on("exit", (code, sig) => r({ code, signal: sig })));
     try {
         // In the middle of the first cell's slow call, from the sweep's own status file.
         const inCall = () => { try { return JSON.parse(readFileSync(join(sweepDir, "status.json"), "utf8")).runs.some((r) => r.live?.tool === "exec"); } catch { return false; } };
-        await expect.poll(() => inCall() || bench.exitCode !== null, { timeout: 60000 }).toBe(true);
+        await expect.poll(() => (inCall() && ready()) || bench.exitCode !== null, { timeout: 60000 }).toBe(true);
         expect(bench.exitCode, out).toBe(null);
         const at = Date.now();
-        bench.kill("SIGTERM");
-        expect(await Promise.race([ended, new Promise((r) => setTimeout(() => r("still running"), 25000))]), out).toEqual({ code: 143, signal: null });
-        expect(Date.now() - at, "inside the queue's 30 s before SIGKILL").toBeLessThan(25000);
-        expect(out.match(/▶/g), "only the first cell started").toHaveLength(1);
-        expect(existsSync(join(sweepDir, "one", "base", "r0", "cell.json"))).toBe(false);
-        expect(out).toMatch(/BENCH DONE .* ran=0 .* errors=0 .* stopped=SIGTERM/);
-        const done = JSON.parse(readFileSync(join(sweepDir, "done.json"), "utf8"));
-        expect(done).toMatchObject({ stopped: "SIGTERM", exit: 143, runs: 2, ran: 0, errors: 0 });
-        expect(done.resume).toContain("run.mjs");
+        bench.kill(signal);
+        await after(() => out);
+        const exit = await Promise.race([ended, new Promise((r) => setTimeout(() => r("still running"), 25000))]);
+        const read = (f) => existsSync(join(sweepDir, f)) ? JSON.parse(readFileSync(join(sweepDir, f), "utf8")) : null;
+        return { exit, out, ms: Date.now() - at, done: read("done.json"), cell: read("one/base/r0/cell.json") };
     } finally {
         bench.kill("SIGKILL");
         rmSync(sweepDir, { recursive: true, force: true });
     }
+}
+
+/** What every stopped sweep leaves: the signal's exit status, one cell started, none recorded, and the report written. */
+function expectStopped(r, signal, code) {
+    expect(r.exit, r.out).toEqual({ code, signal: null });
+    expect(r.ms, "inside the queue's 30 s before SIGKILL").toBeLessThan(25000);
+    expect(r.out.match(/▶/g), "only the first cell started").toHaveLength(1);
+    expect(r.cell, "the cut run is not recorded").toBe(null);
+    expect(r.out).toMatch(new RegExp(`BENCH DONE .* ran=0 .* errors=0 .* stopped=${signal}`));
+    expect(r.done).toMatchObject({ stopped: signal, exit: code, runs: 2, ran: 0, errors: 0 });
+    expect(r.done.resume).toContain("run.mjs");
+}
+
+// Playwright closes every browser on SIGTERM and does not exit, so without bench/stop.mjs the cut run was saved as the
+// model's failure and the sweep went on to its next cell. On SIGINT it exits with 130 itself, before the report.
+for (const [signal, code] of [["SIGTERM", 143], ["SIGINT", 130]]) {
+    test(`a sweep sent ${signal} mid-run exits ${code}, starts no further cell, and records nothing for the run it cut`, async () => {
+        expectStopped(await stopSweep(signal, "await new Promise((r) => setTimeout(r, 45000)); return 1;"), signal, code);
+    });
+}
+
+test("a run that ends between the signal and the settle time is not recorded either, and no cell follows it", async () => {
+    // SIGINT leaves the browser open, so the run can finish by itself: its call waits on this server, which answers only
+    // once the sweep has said it is stopping.
+    const held = [];
+    const gate = createServer((_req, res) => { held.push(res); });
+    await new Promise((r) => gate.listen(0, "127.0.0.1", r));
+    try {
+        const r = await stopSweep("SIGINT", `await fetch("http://127.0.0.1:${gate.address().port}/", { mode: "no-cors" }); return 1;`, {
+            ready: () => held.length > 0,
+            after: async (out) => {
+                await expect.poll(() => out().includes("STOPPING (SIGINT)"), { timeout: 2000, intervals: [20] }).toBe(true);
+                for (const res of held) res.end("go");
+            },
+        });
+        expectStopped(r, "SIGINT", 130);
+        expect(r.out, "the run came back inside the settle time").toContain("cut short by SIGINT, not recorded");
+    } finally { gate.closeAllConnections(); gate.close(); }
 });

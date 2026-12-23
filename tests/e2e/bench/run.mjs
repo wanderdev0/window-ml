@@ -227,7 +227,7 @@ async function renderPdf(session, dir, name) {
     await writeFile(path.join(dir, "run.html"), html);
     // `||=` on a promise, not on the browser: with --jobs N several cells reach here at once, and awaiting
     // the value would let each start its own launch.
-    pdfBrowser ||= chromium.launch({ headless: true });
+    pdfBrowser ||= chromium.launch({ headless: true, handleSIGINT: false });
     const page = await (await pdfBrowser).newPage();
     try {
         await page.setContent(html, { waitUntil: "load" });
@@ -380,7 +380,7 @@ async function runCell(cell, ctx, index) {
             // In the ledger while it runs, so the budget counts its browser (a detached child is not the runner's).
             try { register({ kind: "running", pid: held.pid, sweep: ctx.spec.name, repo: ROOT, cell: label, task: t.id, model: driverModel(cell, ctx) }); } catch { /* the budget then counts it under the runner */ }
             ({ run, statuses } = await held.ran);
-        } else run = await runOnce(runConfig(cell, env, dir, { ...(nextTurn ? { nextTurn } : {}), onEvent,
+        } else run = await runOnce(runConfig(cell, env, dir, { ...(nextTurn ? { nextTurn } : {}), onEvent, handleSIGINT: false,
             havePrice: ctx.scores ? (h) => !missingSnapshots(ctx.scores, [h]).length : null }));
     } catch (err) {
         run = { events: [], result: null, error: String(err), runMs: 0, approvals: [], seedBoundaryStep: -1 };
