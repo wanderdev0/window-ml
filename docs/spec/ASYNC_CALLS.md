@@ -1201,6 +1201,7 @@ the coordinator first:
    - Its lease and its start bound start when the kernel frees.
    - A Stop or a cancel of the waiting cell removes it from the queue and never touches the running cell.
    - `pyKernelBusy` remains only for a full queue, and the plan brings the queue's bound with a reason.
+   - The queue does not take "no cell is running" to mean the kernel is idle: under item 3 a cell's Tasks run on after it.
 2. **Call handles** (form C below).
    - Wire members await and cancel a task from code. They are scoped to the run, and a foreign or unknown id reads the
      one refusal.
@@ -1211,13 +1212,33 @@ the coordinator first:
    - The members are the same in JavaScript and Python. They are new members, so they get a red-team pass by a
      session, with its rows live before the merge. `fn-surface` builds none of this, and uses them.
 3. **Background Python tasks** (form T below).
-   - A task is registered explicitly, from an APPROVED cell only, and the registration returns a task row.
+   - Direction changed 2026-12-23, the plan for it PENDING: the asyncio Tasks an APPROVED cell leaves pending run on
+     after it by themselves, as a page script's promises do. The cell calls nothing to register them. (Before: only a
+     task registered explicitly.)
+   - The CELL is the task, and every asyncio Task started in it, or by one of those, is its child. One row, the cell's,
+     however many children; it ends when the last child has. Children get no rows of their own.
+   - Cancelling the cell cancels it and all its children, whether or not its own code has returned.
+   - An `ml.sh` task is NOT a child: it is a process with a row of its own and belongs to the RUN, as today, so a cell can
+     start a build and return, and cancelling the cell leaves the build running.
+   - The same parent and child rule holds for an `exec` script in JavaScript: cancelling the script ends what it left
+     pending, `ml.sh` excepted. How far a cancel reaches depends on the engine:
+     - With no page (QuickJS, `docs/spec/JS_SANDBOX.md`): everything. Each cell has a runtime of its own, so disposing it
+       ends the script and every promise. The last child has ended when the runtime's job queue is empty and no wire call
+       of the cell is open. To build: the runtime is kept while children are pending, not disposed when the script
+       returns. This one is built first.
+     - On a page (the browser's engine): in part. Running code is interrupted and the script's later `ml.*` calls are
+       refused; a promise or timer that only touches the page may go on until the page changes, since JavaScript has no
+       list of a script's pending promises. Open, for the plan: whether timers and a `fetch` of our own in the isolated
+       world bring most of those under the cancel (not tested), and how the row knows its last child ended.
+   - Tasks only: a bare `call_later` or `call_soon` callback the cell left is cut at its end, as today.
+   - The cell's result says that work is still running, and how to stop it. The text comes with the plan.
+   - The plan settles how the row ends: its cap, a Stop from the task list, and what a kill takes with it.
    - A read-only cell's leftovers are cancelled at its end, as today.
    - Restriction comes from the harness hold (route a under condition 2). The hold is needed, because a read-only
      cell does reach the loop while `ml.table` waits.
-   - The task gets a grant keyed to it, and output of its own.
-   - Its cancel order is: `task.cancel()`, then an aimed interrupt, then the kill last. The kill's text says it ends
-     every task.
+   - The row's work gets a grant keyed to it, and output of its own.
+   - Its cancel order is: `task.cancel()` on every child, then an aimed interrupt, then the kill last. The kill's text
+     says it ends every task.
    - The aimed interrupt is a fork change. Its plan, read against the PINNED commit rather than the tip, comes to the
      coordinator before any fork commit or pin bump.
    - A red-team pass by a session over the lockdown happens before it merges.
@@ -1259,7 +1280,8 @@ was not read.
     reading `UnknownTask`. Then an explicit lease-zero flag in place of `expectMs: 1`.
 - **T: an asyncio task outlives its cell.** Under the candidate rule it does so only when an approved cell started
   it, and only through an explicit registration that returns a task-table row. A read-only cell's leftovers are still
-  cancelled at its end, as today.
+  cancelled at its end, as today. (Since 2026-12-23 no registration is needed: item 3 above. Below, "a registered task"
+  reads as a Task an approved cell left running.)
 
 **What T needs, from the facts.**
 1. *The cancel.*
