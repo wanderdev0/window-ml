@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { judge, alreadyExit, blockedPlan, testLineCounts, deletedTests, diskOnly, keepBench, agentMarker, isOwnPost, postKey, pickUnread, postedByOthersAfter, awaitCount, unreadLine, localImports, pinPlan, PIN_SUPPORT, touchesTool, diffPaths, missingContexts } from "../scripts/merge-when-green.mjs";
-import { parseApiResponse, rateWait } from "../scripts/merge-when-green.mjs";
+import { parseApiResponse, rateWait, isRateLimited, api, gh, hooks, resetApiBudget, spareTheBudget, POLL_MS } from "../scripts/merge-when-green.mjs";
 
 // --- the rule: green pipeline, no test removed, nothing unread ---
 
@@ -637,4 +637,106 @@ test("a 403 or 429 always waits for the reset, never becomes a red result", () =
     assert.ok(low && /budget low/.test(low.why));
     assert.equal(rateWait({ status: 200, remaining: 300, reset: 1766500000 }, now), null);
     assert.equal(rateWait({ status: 200, remaining: null, reset: null }, now), null, "no headers seen yet: nothing to wait for");
+});
+
+function driveHooks(responses, now = 1_000_000) {
+    const saved = { spawn: hooks.spawn, sleep: hooks.sleep, now: hooks.now };
+    const sleeps = [], calls = [];
+    let i = 0;
+    hooks.sleep = (ms) => sleeps.push(ms);
+    hooks.now = () => now;
+    hooks.spawn = (...args) => {
+        calls.push(args);
+        const r = responses[Math.min(i++, responses.length - 1)];
+        return r;
+    };
+    resetApiBudget();
+    return { sleeps, calls, restore: () => { Object.assign(hooks, saved); resetApiBudget(); } };
+}
+
+test("a rate-limit 403 waits once for its reset and returns the next call's body", () => {
+    const now = 1_000_000, reset = 1_100;
+    const h = driveHooks([
+        { status: 1, stdout: `HTTP/2.0 403 Forbidden\nX-RateLimit-Remaining: 0\nX-RateLimit-Reset: ${reset}\n\n{"message":"API rate limit exceeded"}` },
+        { status: 0, stdout: `HTTP/2.0 200 OK\nX-RateLimit-Remaining: 4999\nX-RateLimit-Reset: ${reset + 3600}\n\n{"ok":true}` },
+    ], now);
+    try {
+        assert.equal(api("repos/x/y").trim(), '{"ok":true}');
+        assert.equal(h.sleeps.length, 1);
+        assert.equal(h.sleeps[0], (reset * 1000 - now) + 5_000);
+        assert.equal(h.calls.length, 2);
+    } finally { h.restore(); }
+});
+
+test("a permission 403 prints its status and message and does not wait", () => {
+    const h = driveHooks([{ status: 1, stdout: 'HTTP/2.0 403 Forbidden\nX-RateLimit-Remaining: 4742\nX-RateLimit-Reset: 1003600\n\n{"message":"Resource not accessible by personal access token"}' }]);
+    try {
+        assert.equal(isRateLimited(parseApiResponse('HTTP/2.0 403 Forbidden\nX-RateLimit-Remaining: 4742\n\n{"message":"Resource not accessible by personal access token"}')), false);
+        assert.throws(() => api("repos/x/y"), /GitHub API 403: Resource not accessible by personal access token/);
+        assert.equal(h.sleeps.length, 0);
+        assert.equal(h.calls.length, 1);
+    } finally { h.restore(); }
+});
+
+test("a GraphQL rate limit waits until the graphql reset it reads from rate_limit", () => {
+    const now = 1_000_000, graphqlReset = 1_180;
+    const h = driveHooks([
+        { status: 1, stdout: "", stderr: "GraphQL: API rate limit already exceeded" },
+        { status: 0, stdout: `${graphqlReset}\n`, stderr: "" },
+        { status: 0, stdout: '{"state":"OPEN"}', stderr: "" },
+    ], now);
+    try {
+        assert.equal(gh("pr", "view", "2714", "--json", "state"), '{"state":"OPEN"}');
+        assert.equal(h.sleeps.length, 1);
+        assert.equal(h.sleeps[0], (graphqlReset * 1000 - now) + 5_000);
+        assert.match(h.calls[1][1].join(" "), /rate_limit.*graphql/);
+    } finally { h.restore(); }
+});
+
+test("exhausted rate-limit waits refuse a verdict instead of returning an empty answer", () => {
+    const limited = { status: 1, stdout: 'HTTP/2.0 429 Too Many Requests\nX-RateLimit-Remaining: 0\nRetry-After: 30\n\n{"message":"rate limit"}' };
+    const h = driveHooks([limited]);
+    try {
+        assert.throws(() => api("repos/x/y"), /rate limited.*no verdict/);
+        assert.equal(h.sleeps.length, 3);
+    } finally { h.restore(); }
+    const err = { status: 1, stderr: "GraphQL: API rate limit already exceeded" };
+    const reset = { status: 0, stdout: "1000\n" };
+    const g = driveHooks([err, reset, err, reset, err, reset, err]);
+    try {
+        assert.throws(() => gh("pr", "view", "1"), /rate limited.*no verdict/);
+        assert.equal(g.sleeps.length, 3);
+    } finally { g.restore(); }
+});
+
+test("a low budget in a response's headers makes the next poll wait for the reset", () => {
+    const now = 1_000_000, reset = 1_060;
+    const h = driveHooks([{ status: 0, stdout: `HTTP/2.0 200 OK\nX-RateLimit-Remaining: 100\nX-RateLimit-Reset: ${reset}\n\n{"ok":true}` }], now);
+    try {
+        assert.equal(api("repos/x/y").trim(), '{"ok":true}');
+        assert.equal(h.sleeps.length, 0, "the answer is already in hand");
+        spareTheBudget();
+        assert.equal(h.sleeps.length, 1);
+        assert.equal(h.sleeps[0], (reset * 1000 - now) + 5_000);
+        spareTheBudget();
+        assert.equal(h.sleeps.length, 1, "the budget is forgotten once waited out");
+    } finally { h.restore(); }
+});
+
+test("rateWait treats 429 as a limit even with budget left and honours Retry-After", () => {
+    const now = 1_000_000;
+    const tooMany = rateWait({ status: 429, remaining: 4000, reset: 1_100, retryAfter: null }, now);
+    assert.ok(tooMany);
+    assert.match(tooMany.why, /answered 429/);
+    assert.equal(tooMany.ms, 105_000);
+    const secondary = rateWait({ status: 403, remaining: 4500, reset: 1_100, retryAfter: 30, body: "secondary rate limit" }, now);
+    assert.ok(secondary);
+    assert.equal(secondary.ms, 30_000);
+    assert.match(secondary.why, /Retry-After 30s/);
+    assert.ok(rateWait({ status: 403, remaining: 4000, reset: 1_100, retryAfter: null, body: "You have exceeded a secondary rate limit" }, now));
+    assert.equal(rateWait({ status: 403, remaining: 4742, reset: 1_100, retryAfter: null, body: "Resource not accessible by personal access token" }, now), null);
+});
+
+test("the poll interval is at least 180 s", () => {
+    assert.ok(POLL_MS >= 180_000, `POLL_MS was ${POLL_MS}`);
 });
