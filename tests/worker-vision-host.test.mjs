@@ -243,6 +243,20 @@ test("an endless stitch is cut at nine tiles by the worker, whatever the page sa
     });
 });
 
+test("a stitch stopped after its first step asks for no further one, and the page is still told the stitch ended", T, async () => {
+    await onPage(async () => {
+        let stopped = false;
+        const w = world(), h = w.host({ stopped: () => stopped });
+        await h.geo.stitchBegin();
+        await h.geo.stitchTile({ y: 0 });
+        const asked = w.geoMsgs().length;
+        stopped = true;
+        await assert.rejects(h.geo.stitchTile({ y: 768 }), /stopped/);
+        await h.geo.stitchEnd();
+        assert.deepEqual(w.geoMsgs().slice(asked).map((g) => g.op), ["stitchEnd"]);
+    });
+});
+
 test("a stitch whose canvas would be taller than 65536 device pixels is refused before a tile is taken", T, async () => {
     await onPage(async () => {
         const w = world({ shot: png(2048, 1536), page: (q) => (q.op === "stitchBegin" ? { result: "", geometry: { seq: q.seq, stitch: q.stitch, reply: { total: 40000, vh: 5000, startY: 0, dpr: 2 } } } : q.op === "view" ? { result: "", geometry: { seq: q.seq, reply: { w: 1024, h: 5000, dpr: 2, sx: 0, sy: 0 } } } : undefined) });

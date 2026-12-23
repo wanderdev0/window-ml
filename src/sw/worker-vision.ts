@@ -49,11 +49,11 @@ const cdpFailedNotShowing = (err: string): string => `Can't screenshot this tab:
  * shoots that tab even in the background, bounded by `cdpTimeoutMs`; when it fails or runs out, and with the setting
  * off, `captureOwnTab` shoots it only while it is the one showing, and refuses otherwise. Never switches tabs.
  * @param tabId the run's tab
- * @param opts `cdpTimeoutMs`: the debugger shot's bound ({@link CDP_SHOT_MS})
+ * @param opts `cdpTimeoutMs`: the debugger shot's bound ({@link CDP_SHOT_MS}); `stopped`: the check of the shot's turn, read before each capture
  * @returns the PNG data URL and its pixel size, read from its header
  * @throws {@link NOT_SHOWING} (or its debugger-failed variant) for a tab not showing; the browser's error otherwise
  */
-export async function captureRunTab(tabId: number, opts: { cdpTimeoutMs?: number } = {}): Promise<Required<Shot>> {
+export async function captureRunTab(tabId: number, opts: { cdpTimeoutMs?: number; stopped?: StopCheck } = {}): Promise<Required<Shot>> {
     // Privacy mode (gates 2 and 3) first: a refusal is the fixed text, never folded into "the debugger failed, and the
     // tab is not showing", which would say whether the covered tab is in front.
     await refuseIfCovered("capture", tabId);
@@ -62,11 +62,12 @@ export async function captureRunTab(tabId: number, opts: { cdpTimeoutMs?: number
     if (cfg.cdp) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timeout = new Promise<{ error: string }>((r) => { timer = setTimeout(() => r({ error: "it did not finish in time" }), opts.cdpTimeoutMs ?? CDP_SHOT_MS); });
-        const shot = await Promise.race([cdpScreenshot(tabId).catch((e) => ({ error: String((e as Error)?.message || e) })), timeout]).finally(() => clearTimeout(timer));
+        const shot = await Promise.race([cdpScreenshot(tabId, opts.stopped ?? null).catch((e) => ({ error: String((e as Error)?.message || e) })), timeout]).finally(() => clearTimeout(timer));
         if ("ok" in shot) return sized(shot.dataUrl);
         cdpErr = shot.error;
     }
     for (let attempt = 0; ; attempt++) {
+        refuseIfStopped(opts.stopped ?? null);
         try { return sized(await captureOwnTab(tabId)); }
         catch (e) {
             const msg = (e as Error)?.message || String(e);

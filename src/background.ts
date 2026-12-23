@@ -1690,7 +1690,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             // once per run (reused), so a multi-look run shows the infobar steadily rather than per-shot.
             let cdpErr = "";
             if (cfg.cdp && tabId != null) {
-                const shot = await cdpScreenshot(tabId);
+                const shot = await cdpScreenshot(tabId, null);
                 if ("ok" in shot) { sendResponse({ data: shot.dataUrl }); return; }
                 cdpErr = shot.error;   // attach conflict (real DevTools open) / no debugger permission → fall back below
             }

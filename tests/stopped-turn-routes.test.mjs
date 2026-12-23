@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { wireCall, wireRun, SITE } from "./ml-wire-harness.mjs";
+import { wireCall, wireRun, OFFSCREEN, SITE } from "./ml-wire-harness.mjs";
 import { builtinTools } from "../src/tools/tool-registry.ts";
 
 const { loadBackground, jsonResponse } = createRequire(import.meta.url)("./helpers");
@@ -30,16 +30,19 @@ const isCall = (m) => m?.type === "RUN_TOOL_IN_PAGE" && !!m.payload?.name && !["
  * @param call the model's call
  * @param o `at(where, detail)`: whether the Stop lands at this await ("document": the read of the tab's document right
  *   before the send; "answer": the page's answer to the call; "command": a debugger command; "hide": a click's hide;
- *   "geometry": the page's answer to one of the worker's questions; "read": the document read before a cell's page table is
+ *   "geometry": the page's answer to one of the worker's questions; "state": the read of a sleeping tab's state; "attach": the debugger's attach; "later": the model's second request; "read": the document read before a cell's page table is
  *   asked for; "frame": any read of the tab's document, whose detail is the stack it is made from; "select": the page's
  *   answer to an `answer` call's selector);
  *   `answer`: what the page answers the call with; `debug(method)`: what a debugger command answers; `table`: a page
- *   table the python_exec cell reads; `during(bg)`: runs while the page holds its answer to the call; `extra`: more options of the harness
+ *   table the python_exec cell reads; `during(bg)`: runs while the page holds its answer to the call; `extra`: more options of the harness;
+ *   `asleep`: the browser discards the tab while the call is out, until it is reloaded;
+ *   `detached`: the python_exec cell detaches, and answers once the person's Stop of its turn has landed (`stop: false`: with no Stop)
  */
 async function runCall(call, o = {}) {
     let hash, bg, hit = false, resumed = false;
     const commands = [], sent = [], questions = [], tables = [], documents = [], selected = [];
-    let reading = false;
+    let reading = false, reloads = 0, shots = 0, release;
+    const released = new Promise((r) => { release = r; });
     const pass = async (where, detail) => {
         if (hit || !o.at?.(where, detail)) return;
         hit = true;
@@ -47,7 +50,8 @@ async function runCall(call, o = {}) {
         await sleep(STOP_LANDS_MS);
         resumed = true;
     };
-    const cell = async (wire, b) => {
+    const cell = async (wire, b, msg) => {
+        if (o.detached) { void b.send({ type: "PY_STARTED", cell: msg.cell, client: wire.client, startedAt: Date.now() }, { ...OFFSCREEN }); await released; return; }
         if (!o.table) return;
         reading = true;
         await wireCall(b, wire, "table", [o.table]).finally(() => { reading = false; });
@@ -56,16 +60,26 @@ async function runCall(call, o = {}) {
         ...o.extra,
         calls: [call], openTabs: [SITE], local: LISTS, configExtra: { autoApproveReadonly: false }, stopped: () => resumed,
         onEvent: (e) => { hash ??= e?.id; },
-        beforeModel: (n, b) => {
+        beforeModel: async (n, b) => {
+            if (n === 1 && o.detached) { if (o.detached.stop !== false) await pass("later"); release(); }
             if (n !== 0) return;
             bg = b;
+            const dbg = b.context.chrome.debugger, attach = dbg.attach;
+            dbg.attach = async (...a) => { await pass("attach"); return attach.apply(dbg, a); };
             const nav = b.context.chrome.webNavigation, getFrame = nav.getFrame;
             nav.getFrame = (...a) => (/againIfHandedOver/.test(String(new Error().stack)) ? pass("document") : reading ? pass("read") : pass("frame", String(new Error().stack))).then(() => getFrame.apply(nav, a));
-            const tabs = b.context.chrome.tabs, send = tabs.sendMessage;
+            const tabs = b.context.chrome.tabs, send = tabs.sendMessage, get = tabs.get, reload = tabs.reload;
+            const visible = tabs.captureVisibleTab;
+            tabs.captureVisibleTab = async (...a) => { shots++; return visible.apply(tabs, a); };
+            if (o.asleep) {
+                tabs.get = async (...a) => { const t = await get.apply(tabs, a); if (!sent.length || reloads) return t; await pass("state"); return { ...t, discarded: true, status: "unloaded" }; };
+                tabs.reload = async (...a) => { reloads++; return reload.apply(tabs, a); };
+            }
             tabs.sendMessage = async (...a) => { if (a[1]?.type === "CLICK_HIDE" && a[1].hidden) await pass("hide"); return send.apply(tabs, a); };
         },
         onDebuggerCommand: async (method, params) => {
             commands.push([method, params]);
+            if (method === "Page.captureScreenshot") shots++;
             await pass("command", method);
             return o.debug?.(method);
         },
@@ -77,14 +91,16 @@ async function runCall(call, o = {}) {
             if (pageRead) { tables.push(pageRead.src); return { result: "", pageRead: { table: TABLE } }; }
             if (!isCall(msg)) return { result: "" };
             sent.push(msg.payload.name);
+            if (o.asleep && !reloads) return new Promise(() => {});   // its document is gone: no answer comes
             await o.during?.(bg);
             await pass("answer");
             return o.answer ?? { result: "ran" };
         },
     });
+    if (o.asleep) for (const t0 = Date.now(); !reloads && !resumed && Date.now() - t0 < 10000;) await sleep(20);
     await sleep(300);
     try {
-        return { ...r, sent, commands, questions, tables, documents, selected, landed: hit && resumed, inputs: commands.filter(([m]) => INPUT.test(m)).map(([m]) => m), evals: commands.filter(([m, p]) => m === "Runtime.evaluate" && String(p?.expression).includes(SCRIPT)).length };
+        return { ...r, sent, commands, questions, tables, documents, selected, reloads, shots, landed: hit && resumed, inputs: commands.filter(([m]) => INPUT.test(m)).map(([m]) => m), evals: commands.filter(([m, p]) => m === "Runtime.evaluate" && String(p?.expression).includes(SCRIPT)).length };
     } finally { await r.bg.context.__mlCancelAllRunsForTest(); }
 }
 
@@ -158,12 +174,13 @@ test("Stop in the middle of a debugger type: each key pressed is released, and n
     assert.deepEqual(unreleased(events(run)), []);
     assert.deepEqual(events(run), whole.filter((e) => e.endsWith(" h")));
 });
-test("Stop in the middle of a debugger type's held Shift: Shift and the key are released, and nothing follows", T, async () => {
+for (const [when, nth] of [["at a debugger type's press of Shift", 1], ["in the middle of a debugger type's held Shift", 2]]) test(`Stop ${when}: what was pressed is released, and nothing follows`, T, async () => {
     const answer = { cdpType: { text: "AB" } };
     let keys = 0;
-    const run = await runCall({ name: "type", args: { selector: "@focus", text: "AB" } }, { answer, at: (w, m) => w === "command" && m === "Input.dispatchKeyEvent" && ++keys === 2 });
+    const run = await runCall({ name: "type", args: { selector: "@focus", text: "AB" } }, { answer, at: (w, m) => w === "command" && m === "Input.dispatchKeyEvent" && ++keys === nth });
     assert.ok(run.landed, "control: the Stop landed there");
     assert.deepEqual(unreleased(events(run)), []);
+    assert.ok(events(run).includes("keyUp Shift"), `control: Shift was pressed (${events(run)})`);
     assert.equal(events(run).filter((e) => e.endsWith(" B")).length, 0, String(events(run)));
 });
 for (const [when, nth, sent] of [["at a debugger click's move", 1, ["mouseMoved"]], ["at a debugger click's press", 2, ["mouseMoved", "mousePressed", "mouseReleased"]]]) {
@@ -210,6 +227,15 @@ test("Stop while the page answers, before a describe inside a sealed shadow root
     const run = await runCall(call, { ...o, at: (w) => w === "answer" });
     assert.ok(run.landed, "control: the Stop landed there");
     assert.equal(resolves(run), 0);
+});
+test("Stop at the first command of a describe inside a sealed shadow root: no further lookup, and nothing is run on the node", T, async () => {
+    const o = { answer: { result: "sealed", cdpShadowResolve: { selector: SEALED } }, debug: sealedPage }, call = { name: "describeElement", args: { selector: SEALED } };
+    const calledOn = (run) => run.commands.filter(([m]) => m === "Runtime.callFunctionOn").length;
+    assert.ok(calledOn(await runCall(call, o)) > 0, "control: with no Stop the node is described");
+    const run = await runCall(call, { ...o, at: (w, m) => w === "command" && m === "DOM.getDocument" });
+    assert.ok(run.landed, "control: the Stop landed there");
+    assert.equal(resolves(run), 1);
+    assert.equal(calledOn(run), 0);
 });
 
 test("Stop while the extension's UI hides, before a click inside a sealed shadow root: no input is dispatched", T, async () => {
@@ -289,4 +315,38 @@ test("Stop between a cell's ml.table and its send: the page is not asked for the
     const run = await runCall(call, { ...o, at: (w) => w === "read" });
     assert.ok(run.landed, "control: the Stop landed there");
     assert.deepEqual(run.tables, []);
+});
+
+// --- a look's picture ---
+
+for (const [when, at] of [["before the extension's UI is asked where it is", readIn("workerShot")], ["while the debugger attaches for the picture", (w) => w === "attach"]]) {
+    test(`Stop ${when}: a look takes no picture`, T, async () => {
+        const call = { name: "look", args: { selector: "h1" } };
+        assert.ok((await runCall(call, { extra: SEES })).shots > 0, "control: with no Stop a picture is taken");
+        const run = await runCall(call, { extra: SEES, at });
+        assert.ok(run.landed, "control: the Stop landed there");
+        assert.equal(run.shots, 0, "neither the debugger's nor the browser's own");
+    });
+}
+
+// --- a tab the browser discarded ---
+
+test("Stop while a sleeping tab's state is read: the tab is not reloaded for the call", T, async () => {
+    const call = { name: "countMatches", args: SEL };
+    assert.equal((await runCall(call, { asleep: true })).reloads, 1, "control: with no Stop it is reloaded");
+    const run = await runCall(call, { asleep: true, at: (w) => w === "state" });
+    assert.ok(run.landed, "control: the Stop landed there");
+    assert.equal(run.reloads, 0);
+});
+
+// --- a detached cell's late result: its task's, which a Stop of the turn does not end ---
+
+test("a detached cell's cast that settles after its turn was stopped still has its token minted", T, async () => {
+    const call = { name: "python_exec", args: { code: "return [10, 5]", cast: "pt", expect_ms: 30 } };
+    const extra = { pyAnswer: () => ({ ok: true, value: [10, 5], stdout: "" }) };
+    assert.deepEqual((await runCall(call, { extra, detached: { stop: false } })).questions, ["mint"], "control: with no Stop it is minted");
+    const run = await runCall(call, { extra, detached: {}, at: (w) => w === "later" });
+    assert.ok(run.landed, "control: the Stop landed while the cell was out");
+    assert.match(String(run.asked[1]?.at(-1)?.content), /t[0-9a-f]{6}/, "control: the call had answered with its task");
+    assert.deepEqual(run.questions, ["mint"]);
 });

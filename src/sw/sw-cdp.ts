@@ -438,11 +438,13 @@ ${inner}
  *  access withholds <all_urls> — so look/locate/screenshot fail on e.g. GitHub. The DEBUGGER is exempt (same
  *  as exec/click), so when CDP is enabled we capture through it instead, no host grant needed. Returns a PNG
  *  data URL matching captureVisibleTab's shape. Reuses the run's live attachment (attach once, see the
- *  lifecycle above). */
-export async function cdpScreenshot(tabId: number): Promise<{ ok: true; dataUrl: string } | { error: string; needsPermission?: true }> {
+ *  lifecycle above). `stopped` is the check of the turn the shot belongs to (null: no turn of this worker's asked for
+ *  it), read right before the capture. */
+export async function cdpScreenshot(tabId: number, stopped: StopCheck | null): Promise<{ ok: true; dataUrl: string } | { error: string; needsPermission?: true }> {
     const at = await ensureDebuggerAttached(tabId);
     if ("error" in at) return { error: at.error, ...(at.needsPermission ? { needsPermission: true } : {}) };
     try {
+        if (stopped?.()) return { error: TURN_STOPPED };
         const r = await chrome.debugger.sendCommand({ tabId }, "Page.captureScreenshot", { format: "png", captureBeyondViewport: false }) as { data?: string };
         if (!r?.data) return { error: "the CDP screenshot returned no data." };
         return { ok: true, dataUrl: `data:image/png;base64,${r.data}` };
