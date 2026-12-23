@@ -342,17 +342,19 @@ The path is always in the message's own session: the form has no place for a ses
 target that breaks any rule below is not the form, and stays the text it was written as.
 
 - **As written**: it starts with exactly `/files/agent/` or `/files/attached/`, those characters unescaped. It holds no
-  whitespace and no `(` or `)`; a name with one writes it as `%20`, `%28` or `%29`. `?` and `#` are ordinary characters
-  of a name.
+  whitespace and no `(` or `)`; a name with one writes it as `%20`, `%28` or `%29`. Every other character the rules
+  below do not refuse is an ordinary character of a name, written raw or escaped: `?`, `#`, `"`, `'`, `<`, `>` and `&`
+  among them. Drawing escapes the path, so none of them can end an attribute or start a tag.
 - **Length**: at most 4096 UTF-16 code units (a JavaScript string's `length`, so an astral character counts as two). It
   is counted on the whole target as written, prefix included, before any escape is decoded.
 - **Escapes**: the target is split at its `/` characters first, then each segment is percent-decoded once, as UTF-8. A
   malformed escape is not the form. So an escape never makes a separator: `%2F` decodes to a `/` inside a segment, which
   is refused, and `%252F` decodes to the three characters `%2F`, which name a file called exactly that.
-- **Each decoded segment**: not empty, not only whitespace, not `.` or `..`, with no whitespace at the start or the end
-  of the path, and holding no `/`, backslash, control character, or character that draws nothing or changes the
-  direction of the text around it (`INVISIBLE`, `src/agent/security.ts`). A target that ends in `/` names a folder and is
-  not the form.
+- **Each decoded segment**: not empty, not `.` or `..`, with no whitespace (what JavaScript's `trim` removes) at its own
+  start or end, and holding no `/`, backslash, control character, or character that draws nothing or changes the
+  direction of the text around it (`INVISIBLE`, `src/agent/security.ts`). So `a%20b.txt` is a name, and `%20x` and `x%20`
+  are not the form in any segment, a folder's included: in the tip they would look like `x`. A target that ends in `/`
+  names a folder and is not the form.
 
 **Where it is drawn.** Exactly where a `msg:-N` link is, and with the same label rules. It is a button, never an `<a>`,
 and it is text until its closing `)` arrives. A surface that can open no files panel draws the label alone. Drawing asks
