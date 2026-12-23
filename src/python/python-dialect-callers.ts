@@ -247,6 +247,14 @@ def _ml_names_check(restricted, _admitted, _refused):
                 except LookupError:
                     return "a " + _t.__name__ + " whose contents cannot be read"
         return None
+    def _targets(_t):
+        # The names an assignment target binds. A subscript or attribute target binds none, and a comprehension inside
+        # one binds only its own.
+        if isinstance(_t, ast.Name):
+            return [_t.id]
+        if isinstance(_t, (ast.Tuple, ast.List)):
+            return [_n for _e in _t.elts for _n in _targets(_e)]
+        return _targets(_t.value) if isinstance(_t, ast.Starred) else []
     def _bound_at(_src):
         # Where each name a cell binds for certain is bound: a plain top-level assignment, def or import.
         _at, _gone = {}, set()
@@ -254,16 +262,18 @@ def _ml_names_check(restricted, _admitted, _refused):
         for _s in _tree.body:
             _names = []
             if isinstance(_s, ast.Assign):
-                _names = [_n.id for _t in _s.targets for _n in ast.walk(_t) if isinstance(_n, ast.Name) and isinstance(_n.ctx, ast.Store)]
+                _names = [_n for _t in _s.targets for _n in _targets(_t)]
             elif isinstance(_s, ast.AnnAssign) and _s.value is not None and isinstance(_s.target, ast.Name):
                 _names = [_s.target.id]
             elif isinstance(_s, ast.FunctionDef):
                 _names = [_s.name]
             elif isinstance(_s, (ast.Import, ast.ImportFrom)):
                 _names = [_a.asname or _a.name.split(".")[0] for _a in _s.names]
+            # Everything a statement evaluates comes before it binds. Only a def's body runs later, so its name counts from
+            # its first body statement: its decorators, defaults and annotations are reads like any other.
+            _pos = (_s.body[0].lineno, _s.body[0].col_offset) if isinstance(_s, ast.FunctionDef) else (_s.end_lineno, _s.end_col_offset)
             for _n in _names:
-                # A def's own body reads the name only once it is bound, so it counts from its first line.
-                _at.setdefault(_n, (_s.lineno, _s.col_offset) if isinstance(_s, ast.FunctionDef) else (_s.end_lineno, _s.end_col_offset))
+                _at.setdefault(_n, _pos)
         for _n in ast.walk(_tree):
             if isinstance(_n, ast.Name) and isinstance(_n.ctx, ast.Del):
                 _gone.add(_n.id)

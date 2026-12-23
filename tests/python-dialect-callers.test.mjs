@@ -278,6 +278,63 @@ for (const [label, full, cells] of LEFT) {
         for (const code of cells) await asks(t, code, /the name f, which holds /, full);
     });
 }
+// --- a name is the cell's own only once its statement has bound it ---
+
+const LEFT_MAP = `m = map(open, [${JSON.stringify(NEW)}], ["w"])\nf = b.fill`;
+/** Each place in a def, a lambda or an assignment that is evaluated before the name is bound, reading the name `N`. */
+const BEFORE_BOUND = {
+    "a default": "def N(x=N):\n    return x\nr = N()",
+    "a keyword-only default": "def N(*, x=N):\n    return x\nr = N()",
+    "a default on a one-line def": "def N(x=N): return x\nr = N()",
+    "a default inside a container": "def N(x=[N]):\n    return x[0]\nr = N()",
+    "a lambda in a default": "def N(x=lambda: N):\n    return x\nr = N()()",
+    "a lambda's own default in a default": "def N(x=lambda y=N: y):\n    return x\nr = N()()",
+    "a default over several lines": "def N(\n    a=1,\n    x=N,\n):\n    return x\nr = N()",
+    "a parameter's annotation": "def N(x: N = 1):\n    return x\nr = N()",
+    "the return annotation": "def N() -> N:\n    return 1\nr = N()",
+    "a decorator": "def g(h):\n    return lambda f: h\n@g(N)\ndef N():\n    return 1\nr = N",
+    "a decorator called with no arguments": "@N\ndef N():\n    return 1\nr = N",
+    "a lambda's default": "N = lambda x=N: x\nr = N()",
+    "a lambda's keyword-only default": "N = lambda *, x=N: x\nr = N()",
+    "a nested def's default, called before the outer name": "def g():\n    def h(x=N):\n        return x\n    return h()\nr = g()\ndef N():\n    return 1",
+    "a comprehension in an assignment's subscript": "d = {}\nd[[N for N in [0]][0]] = 1\nr = N",
+    "a comprehension in a slice of a tuple target": "d = {}\nd[[N for N in [0]][0]], q = 1, 2\nr = N",
+    "the value of its own assignment": "N = [N]\nr = N[0]",
+};
+
+test("a name read before its statement binds it asks, a refused builtin and a leftover alike", { timeout: 120000 }, async (t) => {
+    for (const [where, code] of Object.entries(BEFORE_BOUND)) await t.test(where, async (t) => {
+        await asks(t, code.replace(/\bN\b/g, "open"), /the name open/);
+        await asks(t, code.replace(/\bN\b/g, "m") + "\nlen(list(r))", /the name m, which holds /, LEFT_MAP);
+        await asks(t, code.replace(/\bN\b/g, "f") + "\nr(0)", /the name f, which holds /, LEFT_MAP);
+    });
+});
+
+test("a def's own name, once bound, is the cell's, and innocent defaults run", { timeout: 120000 }, async (t) => {
+    for (const [code, value] of [
+        ["def m(n=3, *, k=1):\n    return k if n < 2 else n * m(n - 1)\nm()", 6],
+        ["def m(n): return 1 if n < 2 else n * m(n - 1)\nm(4)", 24],
+        ["def open(n=2):\n    return n\nopen() + open(3)", 5],
+        ["def m(x):\n    def h(y=m):\n        return 1\n    return h() + x\nm(1)", 2],
+        ["q = 4\ndef m(x=q, f=lambda y=q: y):\n    return x + f()\nm()", 8],
+        ["m, (f, *z) = 1, (2, 3, 4)\n[m, f, z]", [1, 2, [3, 4]]],
+        ["[m, f] = [1, 2]\nm + f", 3],
+        ["d = {}\nd[[m for m in [0]][0]] = 1\nlen(d)", 1],
+    ]) await runs(t, code, value, LEFT_MAP);
+});
+
+test("every part of a def evaluated where it is written comes before its body, and nothing else in the dialect defines", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const fields = JSON.parse(py.runPython(`import ast, json
+json.dumps({k: [f for f in getattr(ast, k)._fields if f in ("args", "defaults", "kw_defaults", "decorator_list", "bases", "keywords", "returns", "annotation", "type_params", "bound", "default_value")] for k in ${JSON.stringify(NODES)} if hasattr(ast, k)})`));
+    // Call and keyword take arguments, not definitions. A kind added to the dialect with such a field needs its rows above.
+    const defines = Object.entries(fields).filter(([k, f]) => f.length && k !== "Call").map(([k]) => k).sort();
+    assert.deepStrictEqual(defines, ["AnnAssign", "FunctionDef", "Lambda", "arg", "arguments"]);
+    assert.deepStrictEqual(JSON.parse(py.runPython(`json.dumps(ast.FunctionDef._fields)`)), ["name", "args", "body", "decorator_list", "returns", "type_comment", "type_params"]);
+    for (const code of ["class m(m):\n    x = 1", "class m(k=m):\n    x = 1", "class K:\n    m = m", "async def m(x=m):\n    return x", "def m[T: m]():\n    return 1", "def m[T = m]():\n    return 1",
+        "def m(x=(m := m)):\n    return x", "def g():\n    global m\n    return m", "def g():\n    m = 1\n    def h():\n        nonlocal m\n        return m\n    return h()"]) await asks(t, code, /not in dialect/, LEFT_MAP);
+});
+
 // --- a decimal context an approved cell left ---
 
 const CTX = "import decimal\nfrom decimal import Decimal\nc = decimal.Context()\nboxed = [c]\nkeyed = {'k': {'c': c}}\nspread = (1.5, c)\nnamed = {'value': 1.5, 'context': c}\nmade = pd.Series([c], dtype=object)\nC = decimal.Context\ndef mk():\n    return c";
