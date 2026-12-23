@@ -1197,6 +1197,107 @@ test("an sh proposal is for its run only: another run does not hold it", WK_T, a
     assert.deepEqual(view.runs.map((x) => x.hash), [a.hash]);
 });
 
+// --- a proposed allow answers only a call the manifest describes ---
+
+/** An exec that makes each call and answers only who approved it, or that the person's no refused it: whole messages would pass the length the model is shown. */
+const wkWho = (...calls) => ({ name: "exec", args: { js: `(async () => { const out = []; ${calls.map((c) => `try { out.push((await ${c}).approvedBy); } catch (e) { out.push(e.message.startsWith("ml.sh: the person declined") ? "asked" : e.message); }`).join(" ")} return JSON.stringify(out); })()` } });
+/** What reached the shell, less the host's own version probe. */
+const wkRan = (host) => wkStarted(host).filter((c) => !/(^|\/)git --version$/.test(c));
+/** A host whose git reports a version the manifest covers: with none reported, no git call is described. */
+const wkGit = (o = {}) => wkWorker({ host: fakeNativeHost({ done: (_id, spawn) => ({ out: spawn?.argv?.[1] === "--version" ? "git version 2.44.0\n" : "", err: "", code: 0 }) }), ...o });
+const GIT_ALLOW = wkPropose("allow", '(c) => c.argv[0] === "git"', "Run git");
+const NOT_DESCRIBED = [["git", "push", "--forc"], ["git", "push", "--no-such-flag"], ["git", "no-such-subcommand"]];
+const DESCRIBED = ["git", "push", "--force"];
+
+test("a proposed allow leaves an abbreviated option, an unlisted flag and an unknown subcommand to the person, and answers the described spelling", WK_T, async () => {
+    const w = wkGit();
+    const r = await w.run([
+        wkWho(wkSh(...DESCRIBED)),   // control: with no policy it asks
+        GIT_ALLOW,
+        wkWho(...NOT_DESCRIBED.map((a) => wkSh(...a)), wkSh(...DESCRIBED)),
+        wkExec(wkSh(...NOT_DESCRIBED[0])),
+    ]);
+    assert.deepEqual(wkOut(r.results[0]), ["asked"]);
+    assert.deepEqual(wkOut(r.results[2]), ["asked", "asked", "asked", 'policy "Run git"']);
+    assert.deepEqual(wkRan(w.host), ["git --no-pager push --force"]);
+    assert.equal(r.asks.length, 5);
+    for (const [i, a] of r.asks.slice(1).entries())
+        assert.equal(a.why?.line, 'Asking because the policy "Run git" allows only a call its program\'s manifest describes, and this one is not.', `call ${i}`);
+    const [{ threw }] = wkOut(r.results[3]);
+    assert.ok(threw.endsWith('This call needed approval because its program\'s manifest does not describe it, and the policy "Run git" allows only calls a manifest describes.'), threw);
+});
+
+test("the hold follows the policy's origin through an edit, a removed proposed allow is not named as the reason, and a name is drawn on one line", async () => {
+    const { shFacts } = await import("../src/shell/sh-call.ts");
+    const P = await import("../src/sw/sw-policies.ts");
+    await P.policiesReady;
+    const git = (word) => shFacts({ argv: ["git", word], program: { path: "/usr/bin/git", inRoot: false, fingerprint: "1:2:3:4" }, cwd: { path: "/w/proj", inRoot: true }, env: { set: [], secrets: [], free: true },
+        paths: [], repo: { root: "/w/proj", reasons: [] }, repoConfigRunsCode: false, mode: "host", sandboxed: true, placement: "host-sandbox" }, "2.50.0", { roots: ["/w/proj"] });
+    const judge = (run, f) => P.judgeCall(run, "sh", f, "host-sandbox");
+    const RULE = '(c) => c.argv[0] === "git"', odd = git("no-such-subcommand");
+    assert.deepEqual([git("push").described, git("push").annotated, odd.described, odd.annotated], [true, true, false, true]);
+
+    const run = newRun();
+    const p = P.addRunPolicy(run, { consumer: "sh", effect: "allow", source: RULE, label: 'Run "git"\nand more', origin: "proposed" });
+    assert.equal(judge(run, git("push")).decision, "allow");
+    const why = P.askWhyOf(judge(run, odd));
+    assert.equal(why.line, `Asking because the policy "Run 'git'and more" allows only a call its program's manifest describes, and this one is not.`);
+    assert.equal(why.detail, `This call needed approval because its program's manifest does not describe it, and the policy "Run 'git'and more" allows only calls a manifest describes.`);
+
+    P.editPolicy(p.id, { source: `${RULE} && true`, label: "Edited" });
+    assert.equal(judge(run, git("push")).decision, "allow");
+    assert.equal(judge(run, odd).undescribed?.label, "Edited");
+    const { annotated: _a, ...silent } = odd;
+    assert.equal(judge(run, silent).decision, undefined, "facts that do not say count as not described");
+
+    await new Promise((res) => setTimeout(res, 2));   // the latest change is the one named: not in the edit's own millisecond
+    P.removePolicy(p.id);
+    assert.equal(P.askWhyOf(judge(run, git("push")))?.cause, "removed", "control: a call it answered names it");
+    assert.equal(P.askWhyOf(judge(run, odd)), undefined);
+});
+
+test("no policy can read whether the program has a manifest: a hand-written rule that asks is broken by it, as by any field a call does not have", async () => {
+    const { evalPolicy } = await import("../src/readonly-exec.ts");
+    const facts = { argv: ["git"], described: false, annotated: true, effects: "unknown" };
+    assert.deepEqual(evalPolicy("(c) => c.described === false", facts, "allow"), { decision: "allow" });
+    const read = evalPolicy("(c) => c.annotated === true", facts, "allow"), madeUp = evalPolicy("(c) => c.annotatex === true", facts, "allow");
+    assert.equal(read.decision, undefined);
+    assert.equal(read.broken, madeUp.broken.replace("annotatex", "annotated"));
+    assert.deepEqual(evalPolicy('(c) => Object.keys(c).includes("annotated")', facts, "allow").decision, undefined);
+});
+
+test("a proposed deny refuses calls the manifest does not describe, with no card", WK_T, async () => {
+    const w = wkGit();
+    const r = await w.run([wkPropose("deny", '(c) => c.argv[0] === "git"', "No git"), wkExec(...NOT_DESCRIBED.map((a) => wkSh(...a)))]);
+    assert.deepEqual(r.asks, []);
+    assert.equal(wkOut(r.results[1]).length, 3);
+    for (const o of wkOut(r.results[1])) assert.match(o.threw, /the policy "No git"/);
+    assert.deepEqual(wkRan(w.host), []);
+});
+
+test("a hand-written allow answers calls the manifest does not describe, also beside a proposed one with the same rule", WK_T, async () => {
+    const w = wkGit({ local: { ml_policies_global: [wkRec("hand", "global", "sh", "allow", '(c) => c.argv[0] === "git"', "Mine", "person")] } });
+    const r = await w.run([GIT_ALLOW, wkWho(...NOT_DESCRIBED.map((a) => wkSh(...a)))]);
+    assert.deepEqual(r.asks, []);
+    assert.deepEqual(wkOut(r.results[1]), ['policy "Mine"', 'policy "Mine"', 'policy "Mine"']);
+});
+
+test("a proposed allow for a program with no manifest answers its calls", WK_T, async () => {
+    const w = wkWorker();
+    const r = await w.run([wkPropose("allow", '(c) => c.argv[0] === "mytool"', "Run mytool"), wkWho(wkSh("mytool", "--anything"))]);
+    assert.deepEqual(r.asks, []);
+    assert.deepEqual(wkOut(r.results[1]), ['policy "Run mytool"']);
+});
+
+test("the card of an allow for a program with a manifest says a call it does not describe still asks, as its second line; no other card does", () => {
+    const LINE = "A call its program's manifest does not describe still asks.";
+    const of = (when, effect) => cardOf(when, { effect }).split("\n");
+    for (const when of ['(c) => c.argv[0] === "git"', '(c) => c.argv[0] === "git" && c.argv[1] === "log"', '(c) => c.argv[0] === "git" || c.argv[0] === "mytool"'])
+        assert.equal(of(when, "allow").indexOf(LINE), 1, when);
+    for (const effect of ["ask", "deny"]) assert.ok(!of('(c) => c.argv[0] === "git"', effect).includes(LINE), effect);
+    assert.ok(!of('(c) => c.argv[0] === "mytool"', "allow").includes(LINE), "no manifest: the unannotated line speaks instead");
+});
+
 // --- upgrade ---
 
 // The record shape main writes (origin/main: src/sw/sw-policies.ts `StoredPolicy`, `addGlobalPolicy`, `addRunPolicy`;
@@ -1279,5 +1380,6 @@ test("a stored sh proposed record whose source the current lifter refuses is jud
         assert.ok(row, "the record has a row");
         assert.equal(row.querySelector(".pol-code code")?.textContent, source, "shown as code");
         assert.match(row.textContent, /not derived/i, "marked not derived");
+        assert.ok(row.textContent.includes(CARD.SH_CARD.describedOnly), "the row says how far the allow reaches");
     } finally { closeSidebarWorlds(); }
 });
