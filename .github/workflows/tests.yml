@@ -638,15 +638,6 @@ jobs:
           name: dist-app
           path: dist-app/
 
-  # End-to-end: load the BUILT extension in a real Chromium (Playwright) and drive the actual pipeline
-  # (background loop → tool delegation → page) against a scripted fake-LLM — deterministic, no Ollama.
-  # Kept minimal on purpose (real browsers are slow); only behaviour that genuinely needs a browser
-  # lives here (see CLAUDE.md "End-to-end tests"). Everything else is in the fast `test` job above.
-  # SHARDED across four jobs, each with the config's three workers: the suite is ~94 minutes of worker time, and
-  # one job took ~11 minutes of wall time on every PR. Playwright splits by TEST (fullyParallel), so the two
-  # heavy specs (resource-panel, bench-dock) spread across shards instead of pinning one; a spec pinned with
-  # `mode: "default"` stays whole on one shard. `fail-fast: false` so one red shard does not cancel the others'
-  # report — the failures you need to read may be in all four.
   # THE COMPONENT GALLERY renders every component and custom entry (scripts/gallery.mjs check). A broken @gallery
   # example or custom entry FAILS the job; a component that does not render from its inferred props is a warning,
   # annotated on the components this PR touched (docs/spec/COMPONENT_GALLERY.md, "The check").
@@ -673,6 +664,16 @@ jobs:
       - name: The gallery CLI's own browser tests (skipped in the unit job, which has no browser)
         run: node scripts/test.mjs --files tests/gallery.test.mjs
 
+  # End-to-end: load the BUILT extension in a real Chromium (Playwright) and drive the actual pipeline
+  # (background loop → tool delegation → page) against a scripted fake-LLM — deterministic, no Ollama.
+  # Kept minimal on purpose (real browsers are slow); only behaviour that genuinely needs a browser
+  # lives here (see CLAUDE.md "End-to-end tests"). Everything else is in the fast `test` job above.
+  # SHARDED across four jobs, each with the config's three workers, by TIME rather than test count:
+  # `scripts/e2e-shards.mjs list k/4` partitions the spec files longest-first using the p90 CI ms per spec in
+  # tests/e2e-shard-weights.json. Playwright's own `--shard` splits by test count, and left the four shards 9 to
+  # 39 worker-minutes apart with the slowest setting the wall time. A spec now runs whole on one shard, a spec
+  # pinned with `mode: "default"` included. `fail-fast: false` so one red shard does not cancel the others'
+  # report — the failures you need to read may be in all four.
   e2e-shard:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -722,11 +723,43 @@ jobs:
         run: npm run fetch-hub
       - name: The specs can see the hub
         run: node --import tsx -e "import('./tests/fixtures/hub-harness.mjs').then((h) => { if (!h.HAVE_HUB) { console.error(h.NO_HUB); process.exit(1); } console.log('hub binary:', h.BIN); })"
+      # A spec that git tracks under tests/e2e and that is in no shard's list would simply never run; `check`
+      # compares the lists with `git ls-files`, so the job fails on that, on a spec in more than one shard, and on
+      # a listed file missing from disk.
+      - name: Every spec file is in exactly one shard
+        run: node scripts/e2e-shards.mjs check
       # `test:e2e` runs `pretest:e2e` (npm run build) first, so it exercises the built dist/. The harness is
       # headless now (full Chromium in --headless=new); xvfb stays as a safety net for anything that asks
       # for a window (the narrated demos, E2E_HEADFUL=1) so such a run fails on its assertion, not on DISPLAY.
       - name: Run E2E
-        run: xvfb-run -a npm run test:e2e -- --shard=${{ matrix.shard }}/4
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: e2e-report.json
+        run: |
+          files=$(node scripts/e2e-shards.mjs list ${{ matrix.shard }}/4)
+          test -n "$files"
+          mapfile -t files <<< "$files"
+          echo "shard ${{ matrix.shard }}/4: ${#files[@]} spec file(s)"
+          printf '%s\n' "${files[@]}"
+          xvfb-run -a npm run test:e2e -- --reporter=list,json "${files[@]}"
+      # Each shard's spec times, read from the JSON report the run above wrote, are the input to
+      # `gh run download <run> -p 'e2e-times-*'` then `node scripts/e2e-shards.mjs build e2e-times-*/*.jsonl`
+      # (rewrites tests/e2e-shard-weights.json). Still
+      # written when a test failed: Playwright writes the report at the end of the run either way.
+      - name: Extract spec times
+        if: always()
+        run: |
+          if [ -f e2e-report.json ]; then
+            node scripts/e2e-shards.mjs times e2e-report.json > e2e-times-${{ matrix.shard }}.jsonl
+          else
+            echo "no e2e-report.json: the run did not reach the reporter"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e2e-times-${{ matrix.shard }}
+          path: e2e-times-${{ matrix.shard }}.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
       # What a failing test SAW: Playwright's error-context snapshot of the page, its trace and screenshots, and the
       # fake-LLM request log fake-log.mjs attaches (every chat request's body and arrival time, and the script step
       # it took) to any test that failed or passed on retry. Uploaded on a flaky-pass run too, where the shard is
