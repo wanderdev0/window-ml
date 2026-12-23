@@ -1218,8 +1218,12 @@ the coordinator first:
    - The CELL is the task, and every asyncio Task started in it, or by one of those, is its child. One row, the cell's,
      however many children; it ends when the last child has. Children get no rows of their own.
    - Cancelling the cell cancels it and all its children, whether or not its own code has returned.
-   - Open, for the plan: whether an `ml.sh` task the cell started is a child too. Today it belongs to the RUN, so a cell
-     can start a build and return (`docs/dev/async-calls.md`, "Two tiers, two kinds of executor").
+   - An `ml.sh` task is NOT a child: it is a process with a row of its own and belongs to the RUN, as today, so a cell can
+     start a build and return, and cancelling the cell leaves the build running.
+   - The same parent and child rule holds for an `exec` script in JavaScript: cancelling the script ends what it left
+     pending, `ml.sh` excepted. Open, for the plan: JavaScript has no list of a script's pending promises and no way to
+     cancel one, so the plan says what a cancel can stop there (the script's later `ml.*` calls are refused today once
+     its cancel began) and how the row knows its last child ended.
    - Tasks only: a bare `call_later` or `call_soon` callback the cell left is cut at its end, as today.
    - The cell's result says that work is still running, and how to stop it. The text comes with the plan.
    - The plan settles how the row ends: its cap, a Stop from the task list, and what a kill takes with it.
@@ -1227,8 +1231,8 @@ the coordinator first:
    - Restriction comes from the harness hold (route a under condition 2). The hold is needed, because a read-only
      cell does reach the loop while `ml.table` waits.
    - The row's work gets a grant keyed to it, and output of its own.
-   - Its cancel order is: `task.cancel()` on every child, then an aimed interrupt, then the kill last. The kill's text says it ends
-     every task.
+   - Its cancel order is: `task.cancel()` on every child, then an aimed interrupt, then the kill last. The kill's text
+     says it ends every task.
    - The aimed interrupt is a fork change. Its plan, read against the PINNED commit rather than the tip, comes to the
      coordinator before any fork commit or pin bump.
    - A red-team pass by a session over the lockdown happens before it merges.
