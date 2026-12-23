@@ -1422,7 +1422,7 @@ function Traceback({ text, map }: { text: string; map?: number[] | null }) {
             // the bare number. Two characters is a poor hit target, and the reference is the semantic unit:
             // what you are clicking is the FRAME, so that is what should look clickable.
             const m = /^(\s*)(File "<python_exec>", line )(\d+)(.*)$/.exec(r0);
-            if (!m) return <span class={`tbline${/File "<exec>"/.test(r) ? " dim" : ""}`} key={i}>{r0}{"\n"}</span>;
+            if (!m) return <span class={`tbline${/File "<exec>"/.test(r) ? " dim" : ""}`} key={i}><VisibleText text={r0} />{"\n"}</span>;
             const line = Number(m[3]);
             // As DRAWN, for the same reason ExecError does it: the block above is reflowed, so the
             // traceback's own number names a row that is not the one it means. The raw view keeps the
@@ -1431,7 +1431,7 @@ function Traceback({ text, map }: { text: string; map?: number[] | null }) {
             const at = shownLine(map, line);
             return (
                 <span class={`tbline${i === deepest ? " tb-fail" : ""}`} key={i}>
-                    {m[1]}
+                    <VisibleText text={m[1]} />
                     {/* The panel's own tooltip, not the native one: `title` waits about a second before it
                         appears, which on something you are hovering to decide whether to click is long
                         enough to have moved on. */}
@@ -1442,7 +1442,7 @@ function Traceback({ text, map }: { text: string; map?: number[] | null }) {
                             : `Line ${at}. Click to show it in the code above.`)
                             + (at !== line ? ` The model wrote it as line ${line}; the code is reflowed for reading here.` : "")}</span>
                     </span>
-                    {m[4]}
+                    <VisibleText text={m[4]} />
                     {changed === i ? <span class="tb-changed" role="status"> — that line has changed since this ran</span> : null}
                     {"\n"}
                 </span>
@@ -1568,7 +1568,7 @@ function PyOutBody({ id, d, marks, lineMap, fill, live }: { id: PyOutSectionId; 
         case "stdout": return <OutputCell text fill={fill} tail={live}><SeenSplit text={d.stdout!} seen={d.seen} marks={alignedMarks(marks, d.stdout!)} /></OutputCell>;
         case "error": return <OutputCell fill={fill} tail><Traceback text={d.error!} map={lineMap} /></OutputCell>;
         case "image": return <div class="r-image"><ClickableImg src={d.image!} alt="output image" /><div class="r-image-label">returned image</div></div>;
-        case "token": return <code class="r-hoverable" onPointerEnter={() => highlightToken(d.token!)} onPointerLeave={clearHighlight}>{d.token}</code>;
+        case "token": return <code class="r-hoverable" onPointerEnter={() => highlightToken(d.token!)} onPointerLeave={clearHighlight}><VisibleText text={d.token!} line /></code>;
         case "df": return <PyDfTable columns={d.df!.columns} rows={d.df!.rows} rowCount={d.df!.rowCount} value={d.df!.value} noCollapse={fill} />;
         // A sympy return auto-flagged `latex` → typeset the value (display mode), not a raw code block.
         case "latex": return <div class="md" dangerouslySetInnerHTML={{ __html: markdown(`\\[${d.value}\\]`, { math: true }) }} />;
@@ -1790,7 +1790,7 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
  *  received. No line → the message verbatim, which is what it always was. */
 function ExecError({ text, line, map }: { text: string; line?: number; map?: number[] | null }) {
     const m = line != null ? /^([\s\S]*)\(line (\d+)\)([\s\S]*)$/.exec(text) : null;
-    if (!m) return <Code text={text} lang="text" />;
+    if (!m) return <Code text={text} lang="text" visible="prose" />;
     // THE NUMBER SHOWN IS THE ROW ABOVE. The model was told its own line, and that is what the raw view (and
     // its context) keeps — but the block beside this one is REFLOWED, so repeating the model's number here
     // points the reader at a line that is not the one that failed. The remap belongs to the human-facing
@@ -1799,14 +1799,14 @@ function ExecError({ text, line, map }: { text: string; line?: number; map?: num
     const at = shownLine(map, line!);
     return (
         <pre class="code tb"><code class="hljs"><span class="tbline tb-fail">
-            {m[1]}
+            <VisibleText text={m[1]} />
             <span class="tt tb-line-wrap">
                 {/* The whole `(line 9)`, for the same reason the python frame is: the number alone is a
                     two-character target, and what you are clicking is the reference. */}
                 <button class="tb-line" onClick={(e: MouseEvent) => jumpToLine(line!, true, e.currentTarget as Element)}>(line {at})</button>
                 <span class="tt-pop wrap" role="tooltip">Line {at} — where it failed. Click to show it in the code above.{at !== line ? ` The model wrote it as line ${line}; the code is reflowed for reading here.` : ""}</span>
             </span>
-            {m[3]}
+            <VisibleText text={m[3]} />
         </span></code></pre>
     );
 }
@@ -1929,7 +1929,7 @@ function ExecOutRender({ d, marks, live, ranMs, ranSince, lineMap, remoteMs }: {
                     {d.stdoutNotes?.length ? <PrintNotes notes={d.stdoutNotes} /> : null}</OutputCell>
                 <RanFor live={live} ms={ranMs} since={ranSince} remote={remoteMs} />
             </PyOutSection> : null}
-            {d.token ? <PyOutSection label="token" cls="r-py-token"><code class="r-hoverable" onPointerEnter={() => highlightToken(d.token!)} onPointerLeave={clearHighlight}>{d.token}</code></PyOutSection> : null}
+            {d.token ? <PyOutSection label="token" cls="r-py-token"><code class="r-hoverable" onPointerEnter={() => highlightToken(d.token!)} onPointerLeave={clearHighlight}><VisibleText text={d.token!} line /></code></PyOutSection> : null}
             {d.error ? <PyOutSection label="error" cls="r-py-err"><OutputCell text><ExecError text={d.error} line={d.errorLine} map={lineMap} /></OutputCell></PyOutSection> : null}
             {d.value != null && !d.error ? <PyOutSection label="value" cls="r-py-val"><ValueOut text={d.value} seen={d.valueSeen} treeFirst={focusMode.value}
                 after={d.valueNotes?.length ? <PrintNotes notes={d.valueNotes} /> : null} /></PyOutSection> : null}

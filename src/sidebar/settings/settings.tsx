@@ -6,6 +6,7 @@
 import { SITE_ACCESS_KEYS, levelsFor, originFromInput, uncoveredApprovals, type AgentLevel, type SiteEdit, type SiteLists } from "../../site-access";
 import { cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { SecretInput } from "../secret-input";
+import { VisibleText } from "../visible-text";
 import { StorageBody } from "./storage-section";
 import { LocalArchiveFolder } from "./archive-section";
 import { LocalBackup } from "./backup-section";
@@ -212,7 +213,7 @@ function ServerToolsSection() {
                         {matching.map((b) => (
                             <div class="srv-bundle" key={b.id}>
                                 <div class="srv-bundle-head">
-                                    <span class="srv-bundle-name">{b.name || b.id}</span>
+                                    <span class="srv-bundle-name"><VisibleText text={b.name || b.id} line /></span>
                                     <span class="sp" />
                                     <label class="set-check tt">
                                         <input type="checkbox" checked={(c.commanderServerTools || []).includes(b.id)}
@@ -230,8 +231,8 @@ function ServerToolsSection() {
                                             <input type="checkbox" checked={on}
                                                 onChange={(e: any) => setField("serverToolsOff",
                                                     toggled(c.serverToolsOff || [], name, !e.target.checked))} />
-                                            <code>{f.name}</code>
-                                            {f.description ? <span class="hint">{f.description}</span> : null}
+                                            <code><VisibleText text={f.name} line /></code>
+                                            {f.description ? <span class="hint"><VisibleText text={f.description} /></span> : null}
                                         </label>
                                     );
                                 })}
