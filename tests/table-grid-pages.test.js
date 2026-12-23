@@ -163,6 +163,39 @@ test("pages: while the whole table loads the rows keep their order, and a failed
     }
 });
 
+test("pages: a page turn whose read fails keeps the rows held on screen and says why", async () => {
+    const { idb, key } = await store(csvOfIds(450));
+    const release = holdReads();
+    try {
+        const w = await loadSidebarWorld({ indexedDB: idb });
+        await openTableStep(w, "pgturn", table(200, { rowCount: 450, value: key }));
+        await showRows(w);
+        await press(w, nextBtn(w));
+        assert.equal(range(w), "reading the whole table…");
+        release(new Error("disk says no"));
+        await until(w, () => range(w) !== "reading the whole table…");
+        assert.equal(range(w), "first 200 of 450 rows");
+        assert.deepEqual([gutter(w).length, gutter(w)[0]], [200, 0]);
+        assert.match(await hoverTip(w, $(w, ".r-df-range")), /disk says no/);
+    } finally { release(); }
+});
+
+test("pages: a table that replaces one shown sorted on page 2 opens on its own first page, in its own order", async () => {
+    const w = await loadSidebarWorld();
+    await openTableStep(w, "pgnew", table(450, { value: "v00000000000000aa" }), "a1b2c3d");
+    await showRows(w);
+    await press(w, header(w, "id"));
+    await press(w, header(w, "id"));
+    await press(w, nextBtn(w));
+    assert.equal(range(w), "201-400 of 450");
+    const other = { type: "table", columns: ["id", "name"], rows: ids(450, 5000), value: "v00000000000000ff" };
+    await w.dispatch(agentStep("pgnew", 1, { tool: "fetch_url", arguments: { url: "https://x.test/u.csv" }, result: "type: csv", renderOut: other, seq: 1, token: "a1b2c3d" }));
+    await w.flush();
+    await showRows(w);
+    assert.equal(range(w), "1-200 of 450");
+    assert.equal(column(w, 0)[0], "5000");
+});
+
 test("pages: a read still in flight does not land on the table that replaced it", async () => {
     const { idb, key } = await store(csvOfIds(450));
     const release = holdReads();
@@ -181,6 +214,29 @@ test("pages: a read still in flight does not land on the table that replaced it"
         assert.equal(column(w, 0)[0], "5000");
         assert.match(range(w), /^1-200 of (900|the first 200 of 900)$/);
     } finally { release(); }
+});
+
+// --- find ------------------------------------------------------------------------------------------------
+
+test("pages: find covers the page on screen, and its count follows a page turn", async () => {
+    const w = await loadSidebarWorld();
+    await openTableStep(w, "pgfind", table(450));
+    await showRows(w);
+    const KeyboardEvent = w.window.KeyboardEvent;
+    $(w, ".r-df-body").dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true }));
+    await w.flush();
+    const q = $(w, ".r-find-q");
+    q.value = "r250";
+    q.dispatchEvent(new w.window.Event("input", { bubbles: true }));
+    const count = () => $(w, ".r-find-n")?.textContent;
+    await until(w, () => !!count());
+    assert.equal(count(), "No results");
+    await press(w, nextBtn(w));
+    await until(w, () => count() !== "No results");
+    assert.equal(count(), "1 of 1");
+    await press(w, prevBtn(w));
+    await until(w, () => count() === "No results");
+    assert.equal(count(), "No results");
 });
 
 // --- where the whole table cannot be read ------------------------------------------------------------------
