@@ -163,6 +163,17 @@ in the comment above it, or `state: <id>` naming a declaration in another file. 
 plain run lists the stores that predate it, and a store whose name was already at module scope at the base is a move,
 not an addition. Why it exists, and the scopes to choose from: `docs/dev/state.md`.
 
+## The ratchets on a merge commit
+
+When `git commit` finishes a conflicted merge, `MERGE_HEAD` exists and `HEAD` is the branch's old tip. Diffing the index
+against the merge base, or against either parent alone, counts everything the other side brought in as new, so every
+`--new --staged` ratchet failed on main's tests and docs that the merge carried over. The hook then passes
+`--new HEAD --also MERGE_HEAD --staged` to `test-index.mjs`, `index.mjs`, `check-jsdoc.mjs`, `check-state.mjs` and
+`check-doc-links.mjs`: a line counts as the commit's addition only when it is added against BOTH parents, so what the
+merged-in side brought is not new, while a conflict edit that itself adds an unsectioned test, an undocumented export or
+a broken path still fails. `tests/merge-ratchet.test.mjs` runs one passing and one failing merge per script, plus the
+hook's own argument wiring.
+
 ## No merge-conflict marker left behind
 
 **`node scripts/check-markers.mjs`** fails on a line that is exactly seven `<`, `=` or `>`, alone or followed by a space,

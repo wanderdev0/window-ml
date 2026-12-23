@@ -3,7 +3,7 @@
 //
 //   node scripts/check-jsdoc.mjs                 # every finding, repo-wide
 //   node scripts/check-jsdoc.mjs --new [ref]     # only what this branch ADDS (the ratchet the hook + CI run)
-//   node scripts/check-jsdoc.mjs --new [ref] --staged
+//   node scripts/check-jsdoc.mjs --new [ref] --staged [--also <ref>]
 //
 // WHY IT EXISTS. In a `.ts` file, JSDoc types and `@param` names are PROSE: the compiler ignores them entirely
 // (they are only authoritative under `checkJs`, in `.js`). So a comment can document an argument the function
@@ -213,10 +213,13 @@ const all = sources().flatMap(check);
 if (flag("new")) {
     const { execFileSync } = await import("node:child_process");
     const base = opt("new") || "origin/main";
-    const range = flag("staged") ? ["diff", "--cached", "--unified=0", base] : ["diff", "--unified=0", `${base}...HEAD`];
-    let diff;
-    try { diff = execFileSync("git", [...range, "--", "src"], { cwd: ROOT, encoding: "utf8" }); }
-    catch { console.log(`check-jsdoc: cannot diff against ${base} — skipping.`); process.exit(0); }
+    const also = flag("staged") ? opt("also") : undefined;
+    const diffAgainst = (ref) => {
+        const range = flag("staged") ? ["diff", "--cached", "--unified=0", ref] : ["diff", "--unified=0", `${ref}...HEAD`];
+        try { return execFileSync("git", [...range, "--", "src"], { cwd: ROOT, encoding: "utf8" }); }
+        catch { console.log(`check-jsdoc: cannot diff against ${ref} — skipping.`); process.exit(0); }
+    };
+    const diff = diffAgainst(base);
     // Same staleness warning as the code index: `base...HEAD` cannot see staged work, and a falsely clean
     // answer is the worst thing a check can produce.
     if (!flag("staged")) {
@@ -232,7 +235,18 @@ if (flag("new")) {
     // fail an unrelated change for editing a file that already had one. It counts only when the change ADDED a
     // line inside its span (the stranded block's first line through the next block's last), which is what an
     // insertion between a doc and its declaration, or a doc written above a doc, does.
-    const addedLines = addedLinesByFile(diff);
+    let addedLines = addedLinesByFile(diff);
+    if (also) {
+        // A merge commit: a line counts as added only when it is added against BOTH parents, so what the merged-in
+        // side brought is not this commit's edit.
+        const other = addedLinesByFile(diffAgainst(also));
+        const kept = new Map();
+        for (const [rel, lines] of addedLines) {
+            const both = new Map([...lines].filter(([n]) => other.get(rel)?.has(n)));
+            if (both.size) kept.set(rel, both);
+        }
+        addedLines = kept;
+    }
     const touched = new Set(addedLines.keys());
     const addedDocs = new Set([...addedLines].filter(([, added]) => [...added.values()].some((t) => /@param|\/\*\*/.test(t)))
         .map(([rel]) => rel));
