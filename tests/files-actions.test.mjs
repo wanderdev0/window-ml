@@ -241,7 +241,7 @@ test("a refused rename says why by the field, which stays open with the text", a
 
 test("the refusal table: each of the runtime's constants to its sentence, anything else to the last", () => {
     const on = { name: "n", folder: "f" };
-    const say = (m) => A.refusalSays(m, on);
+    const say = (m, doing = "rename", several = false) => A.refusalSays(m, on, doing, several);
     assert.equal(say(MANAGE_SENTENCE.taken), "A file named n is already in f.");
     assert.equal(say(MANAGE_SENTENCE.noFolder), "There is no folder f in this session's files.");
     assert.equal(say(MANAGE_SENTENCE.hidden), "Show this file before you rename it: the rule that hides it would not follow the new name.");
@@ -249,7 +249,104 @@ test("the refusal table: each of the runtime's constants to its sentence, anythi
     assert.equal(say(MANAGE_SENTENCE.reserved), "That name is reserved.");
     assert.equal(say(MANAGE_SENTENCE.shared), "That name could be read as another file's.");
     assert.equal(say(MANAGE_SENTENCE.changed), "This file was changed while you were renaming it. Try again.");
-    for (const m of [MANAGE_SENTENCE.unavailable, MANAGE_SENTENCE.missing, MANAGE_SENTENCE.inside, "some other words"]) assert.equal(say(m), "The session's files could not be changed.");
+    assert.equal(say(MANAGE_SENTENCE.missing), "This file or folder is no longer there.");
+    assert.equal(say(MANAGE_SENTENCE.inside), "A folder cannot be moved into itself.");
+    for (const doing of ["move", "delete"]) assert.equal(say(MANAGE_SENTENCE.changed, doing), "The files changed while this ran. Try again.", doing);
+    for (const m of [MANAGE_SENTENCE.unavailable, "some other words"]) {
+        assert.equal(say(m, "delete"), "The session's files could not be changed.");
+        assert.equal(say(m, "delete", true), "It could not be changed.");
+    }
+});
+
+/** Take a file from the fake's tree with no `files-changed`: the panel still draws it, and a command on it finds nothing. */
+const vanish = (name) => host.setFiles(KEY, TREE().map((n) => (n.name === "agent" ? { ...n, children: n.children.filter((c) => c.name !== name) } : n)));
+const alerts = () => $$(".chat-dialog [role=alert]").map((n) => n.textContent);
+
+test("a file that is gone says so, to a rename, a delete and a move", async () => {
+    await panel();
+    vanish("a.txt");
+    await select("agent/a.txt");
+    await key(row("agent/a.txt"), "F2");
+    await type(field(), "c.txt");
+    await key(field(), "Enter");
+    await until(() => $(".fdlg-rename-err"));
+    assert.equal($(".fdlg-rename-err").textContent, "This file or folder is no longer there.");
+    await key(field(), "Escape");
+    await key(row("agent/a.txt"), "Delete");
+    await click(button("Delete"));
+    await until(() => alerts().length);
+    assert.deepEqual(alerts(), ["This file or folder is no longer there."]);
+    await click(button("Cancel"));
+    await item("agent/a.txt", "Move to\u2026");
+    await moveTo("agent/plots");
+    await until(() => alerts().length);
+    assert.deepEqual(alerts(), ["This file or folder is no longer there."]);
+});
+
+test("a folder moved into itself says so", async () => {
+    await panel();
+    await item("agent/plots", "Move to\u2026");
+    await moveTo("agent/plots/deep");
+    await until(() => alerts().length);
+    assert.deepEqual(alerts(), ["A folder cannot be moved into itself."]);
+});
+
+test("a lost race reads one way for a rename and another for a move and a delete", async () => {
+    await panel();
+    const lost = () => ({ ok: false, error: { code: "conflict", message: MANAGE_SENTENCE.changed } });
+    host.handlers["files.rename"] = lost;
+    host.handlers["files.delete"] = lost;
+    await select("agent/a.txt");
+    await key(row("agent/a.txt"), "F2");
+    await type(field(), "c.txt");
+    await key(field(), "Enter");
+    await until(() => $(".fdlg-rename-err"));
+    assert.equal($(".fdlg-rename-err").textContent, "This file was changed while you were renaming it. Try again.");
+    await key(field(), "Escape");
+    await item("agent/a.txt", "Move to\u2026");
+    await moveTo("agent/plots");
+    await until(() => alerts().length);
+    assert.deepEqual(alerts(), ["The files changed while this ran. Try again."]);
+    await click(button("Cancel"));
+    await key(row("agent/a.txt"), "Delete");
+    await click(button("Delete"));
+    await until(() => alerts().length);
+    assert.deepEqual(alerts(), ["The files changed while this ran. Try again."]);
+});
+
+test("any other refusal is the general sentence for one row, and names the row among several", async () => {
+    await panel();
+    const no = () => ({ ok: false, error: { code: "unavailable", message: MANAGE_SENTENCE.unavailable } });
+    host.handlers["files.rename"] = no;
+    host.handlers["files.delete"] = no;
+    const both = ["a.txt: It could not be changed.", "b.txt: It could not be changed."];
+    await select("agent/a.txt");
+    await key(row("agent/a.txt"), "Delete");
+    await click(button("Delete"));
+    await until(() => alerts().length);
+    assert.deepEqual(alerts(), ["The session's files could not be changed."]);
+    await click(button("Cancel"));
+    await item("agent/a.txt", "Move to\u2026");
+    await moveTo("agent/plots");
+    await until(() => alerts().length);
+    assert.deepEqual(alerts(), ["The session's files could not be changed."]);
+    await click(button("Cancel"));
+    await select("agent/a.txt", "agent/b.txt");
+    await key(row("agent/b.txt"), "Delete");
+    await click(button("Delete"));
+    await until(() => alerts().length);
+    assert.deepEqual(alerts(), both);
+    await click(button("Cancel"));
+    await click($(".fp-selmove"));
+    await moveTo("agent/plots");
+    await until(() => alerts().length);
+    assert.deepEqual(alerts(), both);
+    await click(button("Cancel"));
+    const t = transfer();
+    await drag(row("agent/b.txt"), "dragstart", t);
+    await drag(row("agent/plots"), "drop", t);
+    await until(() => notes().length === 2);
+    assert.deepEqual(notes(), both);
 });
 
 // --- delete ---
@@ -283,7 +380,7 @@ test("a row inside a selected folder is not sent as its own command, and one ref
     const rows = [actRow("agent/plots", { kind: "dir" }), actRow("agent/plots/two.png"), actRow("agent/a.txt"), actRow("agent/plots-2.txt")];
     const refused = await A.deleteRows(rows, () => "agent", async (p) => { asked.push(p); return p === "agent/a.txt" ? { ok: false, message: MANAGE_SENTENCE.unavailable } : { ok: true }; });
     assert.deepEqual(asked, ["agent/plots", "agent/a.txt", "agent/plots-2.txt"]);
-    assert.deepEqual(refused.map((r) => [r.row.path, r.sentence]), [["agent/a.txt", A.UNAVAILABLE_SAYS]]);
+    assert.deepEqual(refused.map((r) => [r.row.path, r.sentence]), [["agent/a.txt", "It could not be changed."]]);
 });
 
 test("Delete opens the dialog with the counts and sends nothing until its button is pressed", async () => {
@@ -381,7 +478,7 @@ test("a partly refused delete keeps the dialog on the refused rows and names the
     await key(row("agent/b.txt"), "Delete");
     await click(button("Delete"));
     await until(() => $(".chat-dialog [role=alert]"));
-    assert.equal($(".chat-dialog [role=alert]").textContent, "b.txt: This file was changed while you were renaming it. Try again.");
+    assert.equal($(".chat-dialog [role=alert]").textContent, "b.txt: The files changed while this ran. Try again.");
     assert.equal($(".chat-dialog h2").textContent, "Delete b.txt?");
     await until(() => !row("agent/a.txt"));
     assert.equal(row("agent/a.txt"), undefined, "what was deleted stays deleted");

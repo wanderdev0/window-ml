@@ -152,9 +152,15 @@ export function renameTarget(row: ActRow, typed: string): { to: string } | "same
     return to === row.path ? "same" : { to };
 }
 
-/** The person-facing sentence for each refusal a command answers with, matched on the runtime's own constant
- *  (FILE_MANAGE.md, "The person-facing strings"). Any other answer is the last of them: the files could not be changed. */
-export function refusalSays(message: string, on: { name: string; folder: string }): string {
+/** What a command was doing when it was refused. */
+export type Doing = "rename" | "move" | "delete";
+
+/**
+ * The person-facing sentence for each refusal a command answers with, matched on the runtime's own constant
+ * (FILE_MANAGE.md, "The person-facing strings"). Any other answer says the files could not be changed, or, for one row
+ * of `several` acted on, that this one could not be.
+ */
+export function refusalSays(message: string, on: { name: string; folder: string }, doing: Doing, several: boolean): string {
     switch (message) {
         case MANAGE_SENTENCE.taken: return `A file named ${on.name} is already in ${on.folder}.`;
         case MANAGE_SENTENCE.noFolder: return FILE_DIALOG_SAYS.noFolder(on.folder);
@@ -162,8 +168,10 @@ export function refusalSays(message: string, on: { name: string; folder: string 
         case MANAGE_SENTENCE.name: return "A new file or folder name cannot hold a control character, a line separator or a text-direction character.";
         case MANAGE_SENTENCE.reserved: return "That name is reserved.";
         case MANAGE_SENTENCE.shared: return "That name could be read as another file's.";
-        case MANAGE_SENTENCE.changed: return "This file was changed while you were renaming it. Try again.";
-        default: return UNAVAILABLE_SAYS;
+        case MANAGE_SENTENCE.changed: return doing === "rename" ? "This file was changed while you were renaming it. Try again." : "The files changed while this ran. Try again.";
+        case MANAGE_SENTENCE.missing: return "This file or folder is no longer there.";
+        case MANAGE_SENTENCE.inside: return "A folder cannot be moved into itself.";
+        default: return several ? "It could not be changed." : UNAVAILABLE_SAYS;
     }
 }
 
@@ -186,7 +194,7 @@ export async function moveRows(rows: readonly ActRow[], target: string, folder: 
     for (const row of covering(rows)) {
         if (parentOf(row.path) === target) continue;
         const r = await send(row.path, join(target, row.entry.name));
-        if (!r.ok) refused.push({ row, sentence: refusalSays(r.message, { name: rowLabel(row.entry), folder }) });
+        if (!r.ok) refused.push({ row, sentence: refusalSays(r.message, { name: rowLabel(row.entry), folder }, "move", rows.length > 1) });
     }
     return refused;
 }
@@ -196,7 +204,7 @@ export async function deleteRows(rows: readonly ActRow[], folderOf: (row: ActRow
     const refused: Refused[] = [];
     for (const row of covering(rows)) {
         const r = await send(row.path);
-        if (!r.ok) refused.push({ row, sentence: refusalSays(r.message, { name: rowLabel(row.entry), folder: folderOf(row) }) });
+        if (!r.ok) refused.push({ row, sentence: refusalSays(r.message, { name: rowLabel(row.entry), folder: folderOf(row) }, "delete", rows.length > 1) });
     }
     return refused;
 }
@@ -308,7 +316,7 @@ export function useFileActions({ store, sessionKey, tree, mount }: { store: Chat
         const folder = storedFolder(tree.dirs.value, parentOf(row.path));
         const r = await sendRename(row.path, t.to);
         if (at !== epoch.current) return;
-        const why = r.ok ? null : refusalSays(r.message, { name: typed, folder });
+        const why = r.ok ? null : refusalSays(r.message, { name: typed, folder }, "rename", false);
         // The field was closed while this ran: a refusal is still said, in the panel.
         if (naming.current !== mine) { if (why) setNotes([{ sentence: why }]); return; }
         naming.current = null;
