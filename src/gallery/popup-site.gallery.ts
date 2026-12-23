@@ -6,6 +6,7 @@ import { h, render as renderPreact } from "preact";
 import type { GalleryEntry, MountedEntry } from "./gallery-entry";
 import { ModelPicker } from "../chat/model-picker";
 import type { ModelChoice } from "../session/session-host";
+import { markedParts } from "../agent/security";
 
 /** The server's models, as the chat page's picker takes them. */
 const MODELS: ModelChoice[] = [
@@ -15,6 +16,10 @@ const MODELS: ModelChoice[] = [
 
 /** One session "bring a session here" offers, as `LIST_BRINGABLE` answers. */
 interface Bringable { title: string; host: string; age: string; running?: boolean }
+
+/** A site's request for access that still waits for an answer: its own reason, whether it also asks for agents, and the
+ *  line saying how long it has waited. */
+interface Waiting { reason: string; agents: boolean; age: string }
 
 type Access = "unknown" | "session" | "always" | "denied";
 type Agents = "off" | "ask" | "always" | "denied";
@@ -37,6 +42,8 @@ interface SiteMockProps {
     /** The two grants the Permissions group switches: host access to Google Sheets, and the browser's incognito allowance. */
     sheets: boolean;
     incognito: boolean;
+    /** The request this site has waiting, drawn as the first card; null when nothing waits. */
+    waiting: Waiting | null;
 }
 
 /** A model resident on the box, as `OLLAMA_PS` reports it (sizes in GiB). */
@@ -67,7 +74,7 @@ const SESSIONS: Bringable[] = [
 const BASE: SiteMockProps = {
     theme: "dark", origin: "https://github.com", access: "always", presence: "hidden", agents: "off",
     selfApprove: false, bringOpen: false, sessions: SESSIONS, view: "main", section: "none",
-    sheets: true, incognito: false,
+    sheets: true, incognito: false, waiting: null,
     vram: { capacityGB: 48, models: [GEMMA] },
 };
 
@@ -95,12 +102,12 @@ const ICON = {
 const EASE = "cubic-bezier(.3,.7,.4,1)";
 const CSS = /* css */ `
 .pm { --bg:#1e1f24; --panel:#27272a; --panel-2:#3f3f46; --panel-2-hover:#52525b; --border:#3f3f46; --fg:#e4e4e7;
-  --fg-dim:#a1a1aa; --fg-faint:#71717a; --accent:#6366f1; --ok:#4ade80; --err:#f87171; --warn:#fbbf24; --busy:var(--accent);
+  --fg-dim:#a1a1aa; --fg-faint:#71717a; --accent:#6366f1; --ok:#4ade80; --err:#f87171; --warn:#fbbf24; --mark:#eab308; --busy:var(--accent);
   --card-border:rgba(255,255,255,.10); --radius:13px;
   width:340px; box-sizing:border-box; padding:14px; background:var(--bg); color:var(--fg);
   font:13px system-ui,-apple-system,sans-serif; }
 .pm[data-theme=light] { --bg:#fff; --panel:#f4f4f5; --panel-2:#e4e4e7; --panel-2-hover:#d4d4d8; --border:#d4d4d8;
-  --fg:#18181b; --fg-dim:#52525b; --fg-faint:#a1a1aa; --ok:#16a34a; --err:#dc2626; --warn:#b45309; --card-border:rgba(0,0,0,.09); }
+  --fg:#18181b; --fg-dim:#52525b; --fg-faint:#a1a1aa; --ok:#16a34a; --err:#dc2626; --warn:#b45309; --mark:#ca8a04; --card-border:rgba(0,0,0,.09); }
 .pm button { font:inherit; color:inherit; cursor:pointer; }
 .pm .ic { display:inline-flex; align-items:center; justify-content:center; flex:none; line-height:0; }
 .pm .ic svg { width:16px; height:16px; }
@@ -122,6 +129,19 @@ const CSS = /* css */ `
 .pm-manage-row { display:flex; gap:8px; align-items:center; }
 .pm-manage-row .pm-hint { flex:1; }
 .pm-sep { border-top:1px solid var(--border); margin:10px 0; }
+
+/* a site's waiting request: its line, its own words quoted, the agents tick, the three answers, its age */
+.wt-line { line-height:1.45; overflow-wrap:anywhere; }
+.wt-says { margin-top:6px; padding-left:8px; border-left:2px solid var(--border); color:var(--fg-dim); font-size:12px;
+  font-style:italic; line-height:1.5; overflow-wrap:anywhere; }
+/* A hidden character of the site's words, written out (popup.html's .ctl-mark). */
+.pm .ctl-mark { color:var(--mark); outline:1px solid currentColor; outline-offset:-1px; border-radius:3px; padding:0 2px; unicode-bidi:isolate; }
+.wt-check { display:flex; align-items:flex-start; gap:7px; margin-top:9px; font-size:12px; line-height:16px; cursor:pointer; }
+.wt-check input { flex:none; width:13px; height:13px; margin:1.5px 0 0; accent-color:var(--accent); color-scheme:dark; }
+.pm[data-theme=light] .wt-check input { color-scheme:light; }
+.wt-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+.wt-actions .pm-btn { padding:6px 8px; }
+.wt-age { margin-top:7px; }
 
 /* the VRAM block: a head (label, use of capacity, refresh, Free), a bar split by model, one row per model */
 .vr-head { display:flex; align-items:center; gap:6px; }
@@ -374,11 +394,27 @@ function vramBlock(v: Vram): string {
     return `<div class="vr-head"><b class="pm-k">VRAM</b><span class="vr-use">${use}</span><span class="tt"><button class="icon-btn" aria-label="Refresh">${ICON.refresh}</button><span class="tt-pop" role="tooltip">Refresh</span></span>${v.models.length ? `<button class="pm-btn">Free all</button>` : ""}</div>${bar}<div class="vr-list">${rows}</div>`;
 }
 
+/** The waiting request's card. The site's words are only ever text, each hidden character of them a marker of its own, from
+ *  the same function as the real popup's. */
+function waitingCard(p: SiteMockProps): string {
+    const w = p.waiting;
+    if (!w) return "";
+    const words = markedParts(w.reason, "prose", false).map((m) => m.mark ? `<span class="ctl-mark">${esc(m.text)}</span>` : esc(m.text)).join("");
+    return `<div class="pm-card"><div class="pm-card-h">Waiting for you</div>
+    <div class="wt-line"><b class="pm-k">${esc(p.origin)}</b> asks to use window.ml${w.agents ? " and to start agents" : ""}.</div>
+    ${w.reason ? `<div class="wt-says">The site says: “${words}”</div>` : ""}
+    ${w.agents ? `<label class="wt-check"><input type="checkbox" data-wait-agents><span>Let it start agents too. Each start asks you.</span></label>` : ""}
+    <div class="wt-actions"><button class="pm-btn" data-wait="session">Allow this session</button><button class="pm-btn" data-wait="always">Always allow</button><button class="pm-btn" data-wait="deny">Deny</button></div>
+    <div class="pm-hint wt-age">${esc(w.age)}</div>
+  </div>`;
+}
+
 function mainPane(p: SiteMockProps): string {
     const u = (() => { try { return new URL(p.origin); } catch { return null; } })();
     const origin = u ? `<span class="st-scheme">${esc(u.protocol)}//</span>${esc(u.host)}` : esc(p.origin);
     const [pc, pt] = pill(p);
-    return `<div class="pm-card"><div class="pm-card-h">Manage</div>
+    return `<div data-waiting>${waitingCard(p)}</div>
+  <div class="pm-card"><div class="pm-card-h">Manage</div>
     <div class="pm-manage-row"><div class="pm-hint"><b class="pm-k">Agent runs.</b> Stop every background run and clear any that would auto-resume: the panic button for a run you can't reach.</div><button class="pm-btn">Stop all</button></div>
     <div class="pm-sep"></div>
     ${vramBlock(p.vram)}
@@ -440,6 +476,12 @@ function render(p: SiteMockProps): string {
 
 const v = (o: Partial<SiteMockProps>): SiteMockProps => ({ ...BASE, ...o });
 
+const ASKING: Waiting = { reason: "Summarise the notes on this page and file them by project.", agents: true, age: "Asked 3 minutes ago · expires in 7 days" };
+/** A reason carrying a right-to-left override and a zero width space. */
+const HIDDEN: Waiting = { ...ASKING, reason: "Summarise the notes\u202E on this page and file them by pro\u200Bject." };
+/** A site that may not use window.ml yet, with a request waiting. */
+const waits = (waiting: Waiting, o: Partial<SiteMockProps> = {}) => v({ origin: "https://notes.example.com", access: "unknown", presence: "ask", waiting, ...o });
+
 /** The popup redesign mockup as a gallery entry: every access and agent state, the bring list, the settings view, light. */
 export const gallery: GalleryEntry[] = [{
     id: "popup-site-mock",
@@ -471,6 +513,11 @@ export const gallery: GalleryEntry[] = [{
         "vram: nothing loaded": v({ vram: { capacityGB: 48, models: [] } }),
         "light, bring open": v({ theme: "light", agents: "ask", bringOpen: true }),
         "light, settings": v({ theme: "light", view: "settings", section: "permissions" }),
+        "waiting request": waits(ASKING),
+        "waiting request, hidden characters": waits(HIDDEN),
+        "light, waiting request": waits(ASKING, { theme: "light" }),
+        "light, waiting request, hidden characters": waits(HIDDEN, { theme: "light" }),
+        "waiting request, no agents asked": waits({ ...ASKING, agents: false }),
     },
     notes: [
         "A mockup: HTML in the popup's tokens and icons, nothing wired. CLICK it: every choice, the bring row, the gear, Back and the settings rows work, so the motion can be judged.",
@@ -482,6 +529,7 @@ export const gallery: GalleryEntry[] = [{
         "- Permissions are switches (`role=switch`), a primitive the build adds to ui-kit. Google Sheets: on asks the browser (`chrome.permissions.request`), the knob waiting mid-track while its prompt is up; off removes the grant. Incognito: the browser alone changes it, so the switch shows `isAllowedIncognitoAccess()` and a click opens the extension's page (↗); the popup re-reads it when it opens.",
         "- Many sessions: past five the list gets a search (title and host, matches in bold, focused when the list opens), groups this site's sessions above Recent, scrolls inside a five-row area, and ends with All sessions ↗ (the chat page). The worker sends every bringable session today, uncapped; past a few hundred the query should go to the worker instead.",
         "- On a site that may not use window.ml, the bring list says what bringing a session means there: the move itself is the consent the run needs for that origin (MOVE_RUN.md step 4), so nothing more is asked.",
+        "- A waiting request is the first card, above Manage: the origin and what it asks, its own words as a quote with each hidden character written out as a marker (`markedParts`, the same function as the real popup's), an unticked agents box beside its label when it asks for agents, the three answers and its age. Answering removes the card and the site card shows the new state.",
         "- Settings is a second view that slides over the first, with Back; its groups are rows of one card that open in place, rather than separate boxes appended above Manage.",
         "- VRAM: one row per resident model (name, context, size; an Unload in the size's place on hover: `OLLAMA_UNLOAD` already takes one model), a bar split by model against the box's capacity when `OLLAMA_INFO` reports it (no bar when it does not: unknown is never drawn as a guess), and a `% CPU` chip when part of a model sits in system RAM.",
         "- Motion: the thumb slides (220 ms), collapsibles ease their height, the views slide (280 ms) with the height following. All of it is off under prefers-reduced-motion.",
@@ -559,6 +607,22 @@ export const gallery: GalleryEntry[] = [{
                     r.nextElementSibling!.classList.toggle("shut", !open);
                 });
                 setTimeout(fit, 0); setTimeout(fit, 240);
+                return;
+            }
+            const answer = t.closest<HTMLElement>("[data-wait]")?.dataset.wait;
+            if (answer) {
+                const ticked = host.querySelector<HTMLInputElement>("[data-wait-agents]")?.checked === true;
+                p = answer === "deny" ? { ...p, access: "denied", waiting: null }
+                    : { ...p, access: answer as Access, agents: ticked ? "ask" : p.agents, waiting: null };
+                q("[data-waiting]").innerHTML = "";
+                q("[data-access]").innerHTML = accessLine(p);
+                // The agents line's content only, so its collapsible stays in place and eases open.
+                const next = document.createElement("div");
+                next.innerHTML = agentsLine(p);
+                q('[data-coll="agents"] > div').innerHTML = next.querySelector('[data-coll="agents"] > div')!.innerHTML;
+                if (allowedOf(p)) host.querySelector(".st-bring-note")?.remove();
+                patchSite();
+                fit();
                 return;
             }
             const act = t.closest<HTMLElement>("[data-act]")?.dataset.act;

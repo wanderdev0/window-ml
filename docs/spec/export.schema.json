@@ -3258,7 +3258,7 @@
           ]
         },
         "by": {
-          "description": "Set when a policy added or changed while the ask waited answered it (`state` \"allowed\" or \"denied\"): the policy's label as stored, kept through the same scrub as `note`. Only the worker sets it, from its own re-judge; drawn on the card and recorded in both exports; the call's outcome (`AskOutcome`) does not carry it.",
+          "description": "Set when a policy added or changed while the ask waited answered it (`state` \"allowed\" or \"denied\"): the policy's label as stored, kept through the same scrub as `note`. Only the worker sets it, from its own re-judge; drawn on the card and recorded in both exports; the call's outcome (`AskOutcome`) says only that a policy answered, never which.",
           "type": "object",
           "properties": {
             "policy": {
