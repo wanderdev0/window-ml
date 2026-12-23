@@ -5,7 +5,7 @@ import assert from "node:assert";
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { judge, alreadyExit, blockedPlan, testLineCounts, deletedTests, diskOnly, keepBench, agentMarker, isOwnPost, postKey, pickUnread, postedByOthersAfter, awaitCount, unreadLine, localImports, pinPlan, PIN_SUPPORT, touchesTool, diffPaths, missingContexts } from "../scripts/merge-when-green.mjs";
+import { judge, alreadyExit, blockedPlan, testLineCounts, deletedTests, diskOnly, keepBench, agentMarker, isOwnPost, postKey, pickUnread, postedByOthersAfter, awaitCount, unreadLine, localImports, pinPlan, PIN_SUPPORT, touchesTool, diffPaths, missingContexts, parseApiResponse, rateWait } from "../scripts/merge-when-green.mjs";
 
 // --- the rule: green pipeline, no test removed, nothing unread ---
 
@@ -607,4 +607,33 @@ test("a rename or copy away from the tool names the tool too: both paths of ever
     assert.deepEqual(diffPaths(status), ["docs/x.md", "scripts/merge-when-green.mjs", "scripts/mwg.mjs", "scripts/lib/h.mjs", "scripts/lib/h2.mjs", "scripts/old.mjs"]);
     assert.deepEqual(touchesTool(diffPaths(status), ["scripts/merge-when-green.mjs"]), ["scripts/merge-when-green.mjs"]);
     assert.deepEqual(diffPaths(""), []);
+});
+
+// --- the API budget guard: X-RateLimit headers of a real call, and a 403 waits for the reset ---
+
+test("a gh api -i response carries the call's own X-RateLimit headers and body", () => {
+    const raw = "HTTP/2.0 200 OK\r\nContent-Type: application/json\r\nX-RateLimit-Remaining: 4871\r\nX-RateLimit-Reset: 1766500000\r\n\r\n{\"ok\":true}\n";
+    const p = parseApiResponse(raw);
+    assert.equal(p.status, 200);
+    assert.equal(p.remaining, 4871);
+    assert.equal(p.reset, 1766500000);
+    assert.equal(p.body.trim(), '{"ok":true}');
+
+    const err = parseApiResponse("HTTP/2.0 403 Forbidden\nX-RateLimit-Remaining: 0\nX-RateLimit-Reset: 1766500000\n\n{\"message\":\"API rate limit exceeded\"}");
+    assert.equal(err.status, 403);
+    assert.equal(err.remaining, 0);
+    assert.equal(parseApiResponse("").status, 0, "empty output is no status, not a success");
+});
+
+test("a 403 or 429 always waits for the reset, never becomes a red result", () => {
+    const now = 1766499000 * 1000;
+    const limited = rateWait({ status: 403, remaining: 0, reset: 1766500000 }, now);
+    assert.ok(limited && limited.ms >= 1_000_000, "waits until the reset");
+    assert.match(limited.why, /answered 403/);
+    assert.ok(rateWait({ status: 429, remaining: 0, reset: 1766500000 }, now), "429 is rate limiting too");
+    // The old rate_limit reading was wrong: this real header says the budget is nearly gone even before a 403.
+    const low = rateWait({ status: 200, remaining: 299, reset: 1766500000 }, now);
+    assert.ok(low && /budget low/.test(low.why));
+    assert.equal(rateWait({ status: 200, remaining: 300, reset: 1766500000 }, now), null);
+    assert.equal(rateWait({ status: 200, remaining: null, reset: null }, now), null, "no headers seen yet: nothing to wait for");
 });
