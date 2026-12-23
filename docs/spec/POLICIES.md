@@ -550,11 +550,17 @@ tree's evaluator and by the policy realm on the predicate. A probe the realm can
 `sed` have no shipped manifest, so they get no flag probes and the card says no manifest describes them. The calls the
 run made are then asked the derivation's half of the same question.
 
-A flag with an effect that the card does not list is searched for in every base call the rule's constants give: after
-each way its subcommand can stand there (the plain one, and at most two behind the rule's own options), at every place.
-The search has bounds: 64 ways of satisfying the rule, 128 words read per base call for where a subcommand can stand, and
-20,000 calls built for one rule. Past any of them, with no admitted call found, the rule is REFUSED as too large to
-describe; it never passes with that flag unprobed.
+A flag with an effect that the card does not list is searched for in every base call the rule's constants give. Each way
+of satisfying the rule gives up to three: the words it names, the same filled with plain words to one past the last place
+the rule names, and the same filled with options. The words at one place satisfy every condition on that place together.
+The flag is tried after each way its subcommand can stand there (the plain one, and at most two behind the rule's own
+options), at every place. An admitted call with it refuses the rule, since the card should have listed it.
+
+The search has bounds: 64 ways of satisfying the rule, 128 words read per base call for where a subcommand can stand, two
+such ways kept beside the plain one, and 20,000 calls built for one rule. Whenever one of them drops something the search
+for a flag would have tried, and no admitted call with that flag was found, the rule is REFUSED as too large to describe.
+So is a rule with a way of satisfying it that does not contradict itself and gave no admitted call. A rule never passes on
+a search that was cut short.
 
 The card leads with what the rule does and its DERIVED breadth, one line per dimension, always the same lines in the same
 order; then how many of the run's judged calls it matches (a count, never a call), what else it covers, the model's name

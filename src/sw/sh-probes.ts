@@ -5,7 +5,7 @@
 // policy realm on the written source. A probe the tree admits that the derivation said it cannot is a defect in the
 // derivation, and the rule is refused, never shown with a wrong card.
 
-import { CONSUMER_FIELDS, type PolicyTree, type TreeField } from "../readonly-exec/policy-lift";
+import { CONSUMER_FIELDS, type FieldType, type PolicyTree, type TreeField, type TreeScalar } from "../readonly-exec/policy-lift";
 import { evalTree, treeVerdict, type TreeFacts } from "../readonly-exec/policy-tree";
 import { evalPolicy, type PolicyEffect } from "../readonly-exec";
 import { effectSet, type EffectsData } from "../effects";
@@ -99,8 +99,63 @@ const factsOf = (d: Draft): TreeFacts => shFacts(d.host, d.version, { roots: [ro
 /** A version the program's manifest describes (the lowest of its range), so a probe's effects are the manifest's and not `unknown`. */
 const describedVersion = (program: string, manifests: Manifests): string | null => /^>=(\S+)/.exec(candidateManifests(program, Object.values(manifests))[0]?.version?.range ?? "")?.[1] ?? null;
 
-/** The call one way of satisfying the tree describes, for `program`; undefined when it names an argument no real call has. */
-function draftFor(way: readonly Literal[], program: string, manifests: Manifests): Draft | undefined {
+/** The values a field's type lists in full, or undefined for one that has no such list. */
+function domainOf(t: FieldType | undefined): TreeScalar[] | undefined {
+    if (t?.t === "bool") return [false, true];
+    if (t?.t === "enum") return [...t.values];
+    if (t?.t !== "nullable") return undefined;
+    const of = domainOf(t.of);
+    return of && [...of, null];
+}
+
+/** The type of a fact, by its field. */
+const typeOf = (field: TreeField): FieldType | undefined => field.reduce<FieldType | undefined>((t, k) => (t?.t === "obj" ? t.fields[k] : undefined), ROOT);
+
+/** Whether a literal on one field, or one that speaks of every argv word, holds when that field or word is `v`. */
+function holdsFor({ atom, want }: Literal, v: TreeScalar): boolean {
+    const [head, sub] = "field" in atom ? atom.field : ["argv", 0];
+    const at = typeof sub === "number" ? Array.from({ length: sub + 1 }, () => v) : sub === undefined ? v : { [sub]: v };
+    return evalTree(atom, { [head]: at } as unknown as TreeFacts, ROOT) === want;
+}
+
+/** Whether a literal speaks of every argv word. */
+const ofEveryWord = ({ atom, want }: Literal): boolean => (atom.op === "every" ? want : atom.op === "some" && !want) && "list" in atom && atom.list[0] === "argv";
+
+/** No value satisfies the literals. */
+const NONE = Symbol("none");
+
+/**
+ * A value that satisfies every literal on ONE field together: the first constant all of them allow, else a random word
+ * after the longest prefix they allow, else for a field with a full list of values the first they do not rule out.
+ * @param first a value to try before the others
+ * @returns the value, undefined when they only rule strings out, or {@link NONE} when they contradict each other
+ */
+function solve(lits: readonly Literal[], domain?: readonly TreeScalar[], first?: string): TreeScalar | undefined | typeof NONE {
+    const held = lits.filter((l) => l.want).map((l) => l.atom);
+    const exact = held.flatMap((a): TreeScalar[] => (a.op === "is" ? [a.value] : a.op === "oneOf" ? a.values : []));
+    const starts = held.flatMap((a) => (a.op === "startsWith" ? a.values : a.op === "under" ? [`${a.value}/`] : [])).sort((a, b) => b.length - a.length);
+    const tries = exact.length ? exact : starts.length ? starts.map((p) => p + randomLabel()) : lits.some((l) => !l.want) ? domain : undefined;
+    if (!tries) return undefined;
+    const got = [...(first !== undefined ? [first] : []), ...tries].find((v) => lits.every((l) => holdsFor(l, v)));
+    return got === undefined ? NONE : got;
+}
+
+/** How a base call's open words are written: none past the last the rule names, or up to the rule's reach with words or with options. */
+type Fill = "none" | "words" | "options";
+
+/** The first plain option of the level `words` stand at that `ok` allows, or undefined. */
+function optionAt(words: readonly string[], m: ProgramManifest | undefined, ok: (w: string) => boolean): string | undefined {
+    if (!m) return undefined;
+    const cmd = describeCall([...words], m).subcommand.reduce<CommandSpec>((c, name) => c.subcommands![name], m.command);
+    return Object.entries(cmd.flags ?? {}).find(([f, spec]) => !spec.value && ok(f))?.[0];
+}
+
+/**
+ * The call one way of satisfying the tree describes, for `program`.
+ * @param reach the last place in argv the tree names: past it no word is constrained by its place, so a filled call has one more
+ * @returns the call; {@link NONE} when the way's literals contradict each other, so no call has them; undefined when it names an argument past the reach the derivation reads
+ */
+function draftFor(way: readonly Literal[], program: string, manifests: Manifests, reach = 0, fill: Fill = "none"): Draft | undefined | typeof NONE {
     const root = `/${randomLabel()}/${randomLabel()}`;
     const base = program.split("/").pop() || program;
     const host: HostFacts = {
@@ -109,12 +164,11 @@ function draftFor(way: readonly Literal[], program: string, manifests: Manifests
         mode: "host", sandboxed: true, placement: "host-sandbox", expiresInMs: 0,
     };
     const d: Draft = { host, version: describedVersion(program, manifests) };
-    const at = new Map<number, string>([[0, program]]);
-    const extra: string[] = [], pathSets: Literal[][] = [], each: Literal[] = [];
-    let count: number | undefined;
+    const everyWord = way.filter(ofEveryWord), byField = new Map<string, Literal[]>(), words = new Map<number, Literal[]>([[0, []]]);
+    const extra: string[] = [], pathSets: Literal[][] = [], each: Literal[] = [], counts: Literal[] = [];
     for (const lit of way) {
         const { atom, want } = lit;
-        if (atom.op === "argCount") { if (want && atom.values.length) count = Math.max(...atom.values); continue; }
+        if (atom.op === "argCount") { counts.push(lit); continue; }
         if (atom.op === "some" || atom.op === "every") {
             const holds = (atom.op === "some") === want;
             for (const inner of ways(atom.test, want).slice(0, 1)) {
@@ -125,14 +179,40 @@ function draftFor(way: readonly Literal[], program: string, manifests: Manifests
         }
         if (!("field" in atom)) continue;
         const [head, sub] = atom.field;
-        if (head === "argv" && typeof sub === "number") { const s = stringFor(lit); if (s !== undefined && sub > 0) at.set(sub, s); continue; }
-        const v = scalarFor(lit);
-        if (v !== undefined) setFact(d, atom.field, v);
+        if (head === "argv" && typeof sub === "number") words.set(sub, [...(words.get(sub) ?? []), lit]);
+        else { const k = atom.field.join("."); byField.set(k, [...(byField.get(k) ?? []), lit]); }
     }
-    const length = Math.max(count ?? 0, ...[...at.keys()].map((k) => k + 1));
-    if (length > BREADTH_REACH_CAP + 1) return undefined;
-    d.host.argv = Array.from({ length }, (_, i) => at.get(i) ?? randomLabel());
-    d.host.argv.push(...extra.filter((x) => !d.host.argv.includes(x)));
+    for (const lits of byField.values()) {
+        const field = (lits[0].atom as { field: TreeField }).field;
+        const v = solve(lits, domainOf(typeOf(field)), field.join(".") === "program.path" && program.startsWith("/") ? program : undefined);
+        if (v === NONE) return NONE;
+        if (v !== undefined) setFact(d, field, v as string | number | boolean | null);
+    }
+    const at = new Map<number, string>([[0, program]]);
+    if (![...words.get(0)!, ...everyWord].every((l) => holdsFor(l, program))) return NONE;
+    for (const [i, lits] of words) {
+        if (i === 0) continue;
+        const v = solve([...lits, ...(lits.some((l) => l.want) ? everyWord : [])]);
+        if (v === NONE) return NONE;
+        if (typeof v === "string") at.set(i, v);
+    }
+    const named = Math.max(...at.keys()) + 1;
+    const held = counts.filter((l) => l.want).map((l) => (l.atom as { values: number[] }).values);
+    const lengths = held.length ? held[0].filter((n) => n >= named && counts.every((l) => (l.atom as { values: number[] }).values.includes(n) === l.want)) : undefined;
+    if (lengths && !lengths.length) return NONE;
+    const length = lengths ? Math.max(...lengths) : fill === "none" ? named : Math.max(named, reach + 2);
+    if (named > BREADTH_REACH_CAP + 1 || (lengths && length > BREADTH_REACH_CAP + 1)) return undefined;
+    const m = fill === "options" ? candidateManifests(program, Object.values(manifests))[0] : undefined;
+    for (let i = 0; i < length; i++) {
+        const ok = (w: string): boolean => [...(words.get(i) ?? []), ...everyWord].every((l) => holdsFor(l, w));
+        host.argv.push(at.get(i) ?? optionAt(host.argv, m, ok) ?? randomLabel());
+    }
+    for (const x of extra) {
+        if (host.argv.includes(x)) continue;
+        // A call of a fixed length has the word in its last open place.
+        const open = lengths ? [...host.argv.keys()].filter((i) => !at.has(i) && (words.get(i) ?? []).every((l) => holdsFor(l, x))).pop() : undefined;
+        if (open !== undefined) { host.argv[open] = x; at.set(open, x); } else host.argv.push(x);
+    }
     for (const set of pathSets) d.host.paths.push(pathWith(d, [...set, ...each]));
     // A rule about every path is tried on a call that has one.
     if (each.length && !pathSets.length) d.host.paths.push(pathWith(d, each));
@@ -169,12 +249,32 @@ function pathWith(d: Draft, lits: readonly Literal[]): HostPathFact {
     return p;
 }
 
-/** The base calls for one program: those the tree admits, or the first it does not when it admits none it was given. */
-function basesFor(tree: PolicyTree, all: readonly Literal[][], program: string, manifests: Manifests): Draft[] {
-    const drafts = all.map((w) => draftFor(w, program, manifests)).filter((d): d is Draft => d !== undefined);
-    const good = drafts.filter((d) => admits(tree, factsOf(d)));
-    if (good.length) return good;
-    return drafts.length ? drafts.slice(0, 1) : [draftFor([], program, manifests)!];
+/** The last place in argv a tree names, by an index or a count. */
+function reachOf(t: PolicyTree): number {
+    if (t.op === "all" || t.op === "any") return Math.max(0, ...t.of.map(reachOf));
+    if (t.op === "not") return reachOf(t.of);
+    if (t.op === "argCount") return Math.max(0, ...t.values) - 1;
+    return "field" in t && t.field[0] === "argv" && typeof t.field[1] === "number" ? t.field[1] : 0;
+}
+
+/**
+ * The base calls for one program: those the tree admits, each way of satisfying it written with no more words than it
+ * names, then filled past the tree's reach with words, then with options. When none is admitted, one it does not admit.
+ * @returns the calls, and `cut` when a way that does not contradict itself gave no call the tree admits: what that
+ *  way admits is then unsearched
+ */
+function basesFor(tree: PolicyTree, all: readonly Literal[][], program: string, manifests: Manifests): { bases: Draft[]; cut: boolean } {
+    const reach = reachOf(tree), good: Draft[] = [], gave = new Set<number>(), open = new Set<number>();
+    let other: Draft | undefined;
+    for (const fill of ["none", "words", "options"] as const) all.forEach((way, i) => {
+        const d = draftFor(way, program, manifests, reach, fill);
+        if (d === NONE) return;
+        open.add(i);
+        if (!d) return;
+        if (admits(tree, factsOf(d))) { good.push(d); gave.add(i); } else other ??= d;
+    });
+    const cut = [...open].some((i) => !gave.has(i));
+    return { bases: good.length ? good : [other ?? (draftFor([], program, manifests) as Draft)], cut };
 }
 
 // --- the probes ---
@@ -462,9 +562,10 @@ function programsOf(t: PolicyTree, out = new Set<string>()): Set<string> {
  * @param manifests the manifests it was derived over (default: the shipped ones)
  */
 export function* shProbes(tree: PolicyTree, breadth: Breadth, manifests: Manifests = SHIPPED_MANIFESTS): Generator<ShProbe> {
-    const all = ways(tree, true), search = { left: SEARCH_CALLS, cut: all.length >= WAYS_MAX };
+    const all = ways(tree, true), search = { left: SEARCH_CALLS, cut: false };
     for (const program of new Set([...programsOf(tree), ...breadth.program.values, ...breadth.programPath.values])) {
-        const bases = basesFor(tree, all, program, manifests);
+        const { bases, cut } = basesFor(tree, all, program, manifests);
+        search.cut = cut || all.length >= WAYS_MAX;
         for (const m of candidateManifests(program, Object.values(manifests))) yield* tokenProbes(tree, bases, m, breadth, search);
         yield* programProbes(bases[0], manifests);
         for (const b of bases.slice(0, BASES_MAX)) { yield* pathProbes(tree, b); yield* contextProbes(b); }
