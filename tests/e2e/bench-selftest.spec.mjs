@@ -9,7 +9,8 @@
 // so every expected reading is known before the run starts.
 
 import { test, expect } from "./fake-log-fixture.mjs";
-import { mkdtempSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -206,4 +207,42 @@ test("read-back's seed reads the real table and leaves the measured turn only it
     expect(toolMsg).toContain("Ada,North,120,150,130,160");
     expect(toolMsg, "the last row is behind the cut").not.toContain("Leo,West");
     expect(toolMsg, "the cut note names the pointer to the rest").toMatch(/@tool:/);
+});
+
+
+// --- a sweep told to stop ---
+
+test("a sweep sent SIGTERM mid-run exits 143, starts no further cell, and records nothing for the run it cut", async () => {
+    // Playwright closes every browser on SIGTERM and does not exit, so without bench/stop.mjs the cut run was saved as
+    // the model's failure and the sweep went on to its next cell.
+    const name = `stop-selftest-${process.pid}`;
+    const root = new URL("../..", import.meta.url).pathname;
+    const sweepDir = join(root, "tests/e2e/artifacts/bench", name);
+    const spec = join(mkdtempSync(join(tmpdir(), "bench-stop-")), "stop.bench.mjs");
+    const slow = { start: "/step3", tools: ["exec", "answer"], task: "Wait.", script: [{ tool: "exec", args: { js: "await new Promise((r) => setTimeout(r, 45000)); return 1;" } }, { content: "done" }] };
+    writeFileSync(spec, `export default ${JSON.stringify({ name, description: "A sweep to stop.", repeats: 1, timeoutMs: 60000, tasks: [{ id: "one", ...slow }, { id: "two", ...slow }] })};`);
+    let out = "";
+    const bench = spawn(process.execPath, ["--import", "tsx", "tests/e2e/bench/run.mjs", spec, "--jobs", "1", "--no-sync", "--memory-limit", "4G"],
+        { cwd: root, env: { ...process.env, USE_ENV: "", E2E_BACKEND: "" }, stdio: ["ignore", "pipe", "pipe"] });
+    for (const s of [bench.stdout, bench.stderr]) s.on("data", (d) => { out += d; });
+    const ended = new Promise((r) => bench.on("exit", (code, signal) => r({ code, signal })));
+    try {
+        // In the middle of the first cell's slow call, from the sweep's own status file.
+        const inCall = () => { try { return JSON.parse(readFileSync(join(sweepDir, "status.json"), "utf8")).runs.some((r) => r.live?.tool === "exec"); } catch { return false; } };
+        await expect.poll(() => inCall() || bench.exitCode !== null, { timeout: 60000 }).toBe(true);
+        expect(bench.exitCode, out).toBe(null);
+        const at = Date.now();
+        bench.kill("SIGTERM");
+        expect(await Promise.race([ended, new Promise((r) => setTimeout(() => r("still running"), 25000))]), out).toEqual({ code: 143, signal: null });
+        expect(Date.now() - at, "inside the queue's 30 s before SIGKILL").toBeLessThan(25000);
+        expect(out.match(/▶/g), "only the first cell started").toHaveLength(1);
+        expect(existsSync(join(sweepDir, "one", "base", "r0", "cell.json"))).toBe(false);
+        expect(out).toMatch(/BENCH DONE .* ran=0 .* errors=0 .* stopped=SIGTERM/);
+        const done = JSON.parse(readFileSync(join(sweepDir, "done.json"), "utf8"));
+        expect(done).toMatchObject({ stopped: "SIGTERM", exit: 143, runs: 2, ran: 0, errors: 0 });
+        expect(done.resume).toContain("run.mjs");
+    } finally {
+        bench.kill("SIGKILL");
+        rmSync(sweepDir, { recursive: true, force: true });
+    }
 });
