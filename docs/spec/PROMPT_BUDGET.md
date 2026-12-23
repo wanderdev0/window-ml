@@ -828,3 +828,19 @@ characters of the request's JSON and estimated at ~4 characters a token (`estTok
   DEFAULT row in `tests/compile-view-host.test.mjs` asserts on both exec paths. A page-built run, and one handed over to the
   worker, is never offered `compile_view` (`PAGE_RUN_UNUSABLE_BUILTINS`), so `withToolDetails` never has to inline
   compile_view's details for a run that has no docs tool.
+
+## 2026-12-22: `compile_view` takes an optional `name` (docs/spec/PROVENANCE_TEMPLATES.md, "A view's name")
+
+The same request measured the same way: the `person` request of `tests/fixtures/handover-offer-golden.json`, before and
+after the parameter.
+
+| | before | after | added |
+| --- | --- | --- | --- |
+| `compile_view`'s definition | 597 chars, ~150 tokens | 690 chars, ~173 tokens | 93 chars, ~23 tokens |
+| tool definitions | 32,656 chars | 32,749 chars | 93 chars |
+| whole request | 40,969 chars | 41,062 chars | 93 chars |
+
+- This replaces the 2026-12-20 entry's figure for the definition's size. `BUDGET` in `tests/compile-view-host.test.mjs`
+  goes from 150 to 175.
+- The parameter's schema and its one-line description are the whole cost, paid on every request of a run that offers
+  `compile_view`. How to embed by name is in the tool's details, served only when the model asks `agent_api_docs`.

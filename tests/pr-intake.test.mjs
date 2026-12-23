@@ -755,7 +755,7 @@ test("the verdict flag goes by its state: none to a first review, a change asked
         const r = m.resolveVerdict(comments, commits, head);
         return { name: "verdict", level: r.level, detail: r.detail, items: [], state: r.state, atHead: r.atHead };
     };
-    const FIRST = " -> reviewer (the desk names one for a first review)", REREVIEW = " -> reviewer (re-review by the reviewer who asked; a clean merge of main needs none)";
+    const FIRST = " -> reviewer (first review: see the `review` line below)", REREVIEW = " -> reviewer (re-review by the reviewer who asked; a clean merge of main needs none)";
     const none = v([]);
     assert.equal(lineOf([none], "verdict"), `flag  verdict: ${none.detail}${FIRST}`);
     const asked = v([{ id: 1, created_at: "2026-01-01", body: `Reviewed at ${H}, change asked.` }]);
@@ -790,7 +790,7 @@ test("through the real report: a change asked at the head goes to the lane, at a
     assert.match(text(report(post(A))), / -> reviewer \(re-review/);
     const none = verdictOf(report([]));
     assert.equal(none.to, "reviewer");
-    assert.match(text(report([])), / -> reviewer \(the desk names one/);
+    assert.match(text(report([])), / -> reviewer \(first review: see the/);
 });
 
 test("through buildChecks: a PR both not OPEN and DIRTY goes to the coordinator, only not OPEN to the coordinator, only DIRTY to the desk", () => {
@@ -803,4 +803,116 @@ test("through buildChecks: a PR both not OPEN and DIRTY goes to the coordinator,
     assert.equal(to({ state: "CLOSED" }), "coordinator");
     assert.equal(to({ mergeStateStatus: "DIRTY" }), "desk");
     assert.equal(to({ labels: [] }), "lane");
+});
+
+// --- who to ask for a first review ---
+
+const REVIEW_CHECKS = [{ name: "verdict", level: "flag", detail: "no verdict", items: [], state: "none or stale", atHead: undefined }];
+const ARM = "not armable: verdict";
+const REPORT = { pr: 12, checks: REVIEW_CHECKS, armLine: ARM };
+const found = (o) => () => ({ pick: null, stale: false, ask: null, ...o });
+const ask = (o) => m.firstReview(REPORT, { repo: "wanderdev0/window-ml", files: ["src/a.ts"], ...o });
+
+test("a first review names the pick and the whole message to send, above the arm line", () => {
+    const review = ask({ load: found({ pick: "reviews-2" }) });
+    const raw = m.renderReport(REVIEW_CHECKS, ARM);
+    assert.equal(review.message, `Can you take the first review of #12 now? Answer yes or no.\n${raw.replace("first review: see the `review` line below", "first review")}\nEnd every turn with: REVIEW-QUEUE: active #n; waiting #n`);
+    const text = m.renderReport(REVIEW_CHECKS, ARM, review);
+    assert.ok(text.includes(`review: ask reviews-2. Send it this message:\n----- message -----\n${review.message}\n----- end of message -----`), text);
+    assert.equal(text.split("\n").at(-1), ARM);
+    assert.match(m.renderReport(REVIEW_CHECKS, ARM, ask({ load: found({ pick: "reviews-3", stale: true }) })), /review: ask reviews-3 \(ask first, its line is stale\)/);
+});
+
+test("with no pick the report says to ask the desk, with the reason", () => {
+    const review = ask({ load: found({ ask: "no transcript folder given" }) });
+    assert.deepEqual(review, { note: "ask the desk for a reviewer (no transcript folder given)" });
+    assert.ok(m.renderReport(REVIEW_CHECKS, ARM, review).includes("\nreview: ask the desk for a reviewer (no transcript folder given)\n"));
+});
+
+test("a re-review gets no pick, and another repository or a docs or notebook PR goes to the coordinator", () => {
+    const load = () => assert.fail("no pick is read");
+    const rereview = { ...REPORT, checks: [{ ...REVIEW_CHECKS[0], atHead: false }] };
+    assert.equal(m.firstReview(rereview, { repo: "wanderdev0/window-ml", files: ["src/a.ts"], load }), null);
+    assert.match(ask({ repo: "o/other", load }).note, /coordinator/);
+    assert.match(ask({ files: ["docs/a.md", "notebooks/n/a.ipynb"], load }).note, /coordinator/);
+});
+
+/** `firstReview` over a real report of a PR with no verdict, its pick always found: a PR field, file list or CI run may differ. */
+function firstOf({ prOver = {}, files = ["src/a.ts"], status = "modified", conclusion = "success", commitChecks = [] } = {}) {
+    const pr = { number: 9, state: "OPEN", headRefOid: H, headRefName: "x", title: "feat: x", labels: [{ name: "@core" }], mergeStateStatus: "CLEAN", body: "text\n<!-- agent-post: x -->", ...prOver };
+    const ci = m.judgeCi([run(1, "tests", "completed", conclusion)], { 1: [{ name: "unit", status: "completed", conclusion }] }, []);
+    const changed = files.map((filename) => ({ filename, status, additions: 1, deletions: 0 }));
+    const checks = m.buildChecks(pr, [{ sha: H, parents: 1, message: "feat: x" }], changed, [], ci, { commitChecks, clean: {}, ofMain: {} });
+    const review = m.firstReview({ pr: 9, checks, armLine: "ARM" }, { repo: R, files, load: found({ pick: "reviews-2" }) });
+    return { checks, review };
+}
+const flagsOf = (checks) => checks.filter((c) => c.level === "flag").map((c) => c.name);
+
+test("a closing keyword holds the first review: one line, no message", () => {
+    const { checks, review } = firstOf({ prOver: { body: "Fixes #12\n<!-- agent-post: x -->" } });
+    assert.deepEqual(review, { note: "not yet, clear first: closing keywords" });
+    assert.ok(m.renderReport(checks, "ARM", review).endsWith("\n\nreview: not yet, clear first: closing keywords\n\nARM"));
+});
+
+test("a deleted test holds the first review", () => {
+    assert.deepEqual(firstOf({ files: ["tests/a.test.mjs"], status: "removed" }).review, { note: "not yet, clear first: deleted tests" });
+});
+
+test("a PR that is not open holds the first review", () => {
+    assert.deepEqual(firstOf({ prOver: { state: "CLOSED" } }).review, { note: "not yet, clear first: state" });
+});
+
+test("hand-merge files alone do not hold the first review", () => {
+    const { checks, review } = firstOf({ files: ["scripts/merge-when-green.mjs"] });
+    assert.deepEqual(flagsOf(checks), ["hand-merge files", "verdict"]);
+    assert.equal(review.pick, "reviews-2");
+});
+
+test("red CI alone does not hold the first review", () => {
+    const { checks, review } = firstOf({ conclusion: "failure" });
+    assert.deepEqual(flagsOf(checks), ["verdict", "CI"]);
+    assert.equal(review.pick, "reviews-2");
+});
+
+test("a conflict with main holds the first review", () => {
+    assert.deepEqual(firstOf({ commitChecks: [flagged("conflict with main")] }).review, { note: "not yet, clear first: conflict with main" });
+});
+
+test("a missing footer holds the first review", () => {
+    assert.deepEqual(firstOf({ prOver: { body: "text" } }).review, { note: "not yet, clear first: footer" });
+});
+
+test("the commits, removed-test-lines, red-team and test-hook notices do not hold the first review", () => {
+    const notices = ["commits", "removed test lines", "red-team files", "test hooks"];
+    const { checks, review } = firstOf({ commitChecks: notices.map((n) => flagged(n)) });
+    assert.deepEqual(flagsOf(checks), [...notices, "verdict"]);
+    assert.equal(review.pick, "reviews-2");
+    assert.match(review.message, /^Can you take the first review of #9 now\?/);
+});
+
+test("a state flag on an open PR, here a missing topic label, does not hold the first review", () => {
+    const { checks, review } = firstOf({ prOver: { labels: [] } });
+    assert.deepEqual(flagsOf(checks), ["state", "verdict"]);
+    assert.equal(review.pick, "reviews-2");
+});
+
+test("posts after the naming alone do not hold the first review", () => {
+    const checks = [...REVIEW_CHECKS, flagged("posts after the naming")];
+    assert.equal(m.firstReview({ ...REPORT, checks }, { repo: R, files: ["src/a.ts"], load: found({ pick: "reviews-2" }) }).pick, "reviews-2");
+});
+
+test("the message sent to the reviewer points at no line below it", () => {
+    const { checks, review } = firstOf();
+    assert.match(m.renderReport(checks, "ARM"), /see the `review` line below/);
+    assert.ok(!review.message.includes("line below"), review.message);
+    assert.match(review.message, / -> reviewer \(first review\)/);
+});
+
+test("a PR with both docs and code files gets a reviewer, not the coordinator", () => {
+    assert.equal(ask({ files: ["docs/a.md", "src/a.ts"], load: found({ pick: "reviews-2" }) }).pick, "reviews-2");
+});
+
+test("the folder flags are parsed", () => {
+    const o = m.parseArgs(["12", "--transcripts", "t", "--sessions", "s"]);
+    assert.deepEqual([o.pr, o.transcripts, o.sessions], [12, "t", "s"]);
 });
