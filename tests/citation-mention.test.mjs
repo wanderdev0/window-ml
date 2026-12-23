@@ -146,11 +146,21 @@ test("a citation in a long fence stays prose past a shorter run, another charact
     }
 });
 
-test("over any mixture of fences, a citation is drawn exactly when the renderer puts its place outside a code block", () => {
+test("a citation after a bare fence nothing closes stays prose, and one before it, or after a block opened mid-line, is drawn", () => {
+    for (const tok of Object.values(TOKENS)) for (const nl of ["\n", "\r\n"]) for (const f of ["```", "~~~", "````"]) {
+        prose(`${f}${nl}${tok}`);
+        prose(`${f}js${nl}${tok}`);
+        prose(`text${nl}${nl}${f}${nl}a${nl}${nl}${tok}`);
+        assert.equal(tokens(`${tok}${nl}${nl}${f}${nl}${tok}`).length, 1);
+        assert.equal(tokens(`here: \`\`\`js${nl}x${nl}\`\`\`${nl}${nl}${tok}`).length, 1);
+    }
+});
+
+test("over any mixture of fences, a citation is drawn exactly when the renderer puts its place outside a code block and no fence is left open before it", () => {
     let seed = 95;
     const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 8) % n; };
     const bits = ["\n```\n", "\n````\n", "\n`````\n", "\n~~~\n", "\n~~~~\n", "\n```js\n", "\n````md\n", "\n~~~~ md\n", "\n   ```\n", "\n    ```\n", "\n    ~~~\n", "```", "\n", "\n\n", " a ", TOKENS.embed, TOKENS.embed, TOKENS.view];
-    let code = 0, drawn = 0;
+    let code = 0, drawn = 0, cut = 0;
     for (let i = 0; i < 20_000; i++) {
         const lf = Array.from({ length: 2 + rnd(9) }, () => bits[rnd(bits.length)]).join(""), md = i % 4 ? lf : lf.replace(/\n/g, "\r\n");
         let n = 0;
@@ -158,10 +168,14 @@ test("over any mixture of fences, a citation is drawn exactly when the renderer 
         const outside = html.replace(/<(pre|code)\b[\s\S]*?<\/\1>/g, "");
         const expect = found.filter((_, k) => outside.includes(`cite${k}z`)).map((m) => m[0]);
         const got = tokens(md);
-        assert.equal(got.length, expect.length, `${JSON.stringify(md)}\n${html}`);
+        if (got.length !== expect.length) {   // only what follows a fence left open, which the renderer shows as text
+            const lost = found.filter((_, k) => outside.includes(`cite${k}z`))[got.length], before = md.slice(0, lost?.index ?? 0);
+            assert.ok(got.length < expect.length && /^ {0,3}(`{3,}[^`\n]*|~{3,}[^\n]*)$/m.test(before) && /```|~~~/.test(outside), `${JSON.stringify(md)}\n${html}`);
+            cut++;
+        }
         drawn += got.length; code += found.length - got.length;
     }
-    assert.ok(code > 1000 && drawn > 1000, `the mixtures reach both sides: ${code} in code, ${drawn} drawn`);
+    assert.ok(code > 1000 && drawn > 1000 && cut > 100, `the mixtures reach every side: ${code} not drawn, ${drawn} drawn, ${cut} after an open fence`);
 });
 
 // --- the other readers of a reply ---
@@ -193,6 +207,14 @@ test("a tool that never ran does not change which outputs count as shown", () =>
     set.add(answerItemFromString(`@tool:${A}:out`));
     assert.equal(finalizeAnswer(set, md, renders).includes(A), !drawn.includes(A), "the designated output is dropped only when the prose shows it");
     assert.equal(resolveOutputs("", md, renders).length, drawn.length);
+});
+
+test("an output cited by the name of a tool that ran counts as shown, and is handed back", () => {
+    const renders = [{ id: A, tool: "exec", result: "42" }], set = new AnswerSet();
+    set.add(answerItemFromString("@tool:exec:out"));
+    assert.equal(finalizeAnswer(set, "the total is ![x](@tool:exec)", renders), "", "not repeated under the reply");
+    assert.notEqual(finalizeAnswer(set, "the total is ![x](@tool:look)", renders), "");
+    assert.deepEqual(resolveOutputs("", "the total is ![x](@tool:exec)", renders).map((o) => o.id), [A]);
 });
 
 // --- any mixture ---

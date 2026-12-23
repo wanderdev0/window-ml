@@ -46,8 +46,7 @@ const badViewForm = (m: RegExpMatchArray): boolean =>
 /** Whether a match is the bare view form written as one: an embed with a well-formed view id. */
 const bareView = (m: RegExpMatchArray): boolean => m[7] !== undefined && m[1] === "!" && isViewRef(m[7]);
 
-/** The citations of `md` that are DRAWN, in order: each written as a token (`isAlias` confirms a tool name; without it every
- *  name counts) and used, not mentioned (citation-mention.ts). What every reader below starts from, so none disagrees. */
+/** The citations of `md` that are DRAWN, in order: each written as a token (`isAlias` confirms a tool name) and used, not mentioned (citation-mention.ts). What every reader below starts from, so none disagrees. */
 function citations(md: string, isAlias: (name: string) => boolean): RegExpMatchArray[] {
     // A view embed names the output by its minted id, as an embed of its result, and the view by a well-formed id:
     // anything else written with `| view:` is not a token (an alias, `:in`, the link form, a bad check character).
@@ -83,14 +82,14 @@ export const hasTokens = (md: string, isAlias?: (name: string) => boolean): bool
     splitAnswer(md, isAlias).some(s => s.kind === "token");
 
 /** The set of tool-output ids referenced in a piece of markdown (the model's final answer) — EMBED or LINK form,
- *  hex OR tool-name alias. Used to DEDUP the bottom-of-answer render (an output shown inline shouldn't also be
+ *  hex OR a tool-name alias `isAlias` confirms, exactly the ones {@link splitAnswer} draws given the same `isAlias`. Used to DEDUP the bottom-of-answer render (an output shown inline shouldn't also be
  *  appended) and to drive `res.outputs`; an alias that resolves to no render is harmlessly skipped downstream. */
-export function tokenIdsIn(md: string): Set<string> {
+export function tokenIdsIn(md: string, isAlias?: (name: string) => boolean): Set<string> {
     const ids = new Set<string>();
     // The same rule as `splitAnswer`, or a citation that is only MENTIONED would still dedup the
     // bottom-of-answer render — removing an output on the strength of a mention that never showed it.
     // The bare view form names no output id of its own: its record does, and only the surface reads records.
-    for (const m of citations(md || "", () => true)) if (m[3] !== undefined) ids.add(m[3]);
+    for (const m of citations(md || "", (name) => !!isAlias?.(name))) if (m[3] !== undefined) ids.add(m[3]);
     return ids;
 }
 
@@ -141,7 +140,7 @@ export function answerWithoutShown(
     isAlias?: (name: string) => boolean,
 ): string {
     const shown = new Set<unknown>();
-    for (const id of tokenIdsIn(shownMd)) { const step = resolve(id); if (step != null) shown.add(step); }
+    for (const id of tokenIdsIn(shownMd, isAlias)) { const step = resolve(id); if (step != null) shown.add(step); }
     if (!shown.size) return answerMd;
     return splitAnswer(answerMd, isAlias)
         .filter(seg => {

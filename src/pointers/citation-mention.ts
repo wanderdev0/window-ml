@@ -4,7 +4,23 @@
 // inside an outer `[…](` or `![…](`. It is judged on the text the renderer GETS, where each drawn citation is already cut
 // out for a mark, so `markdown()` (src/sidebar/format.ts) never draws a link around one.
 
-import { fencesOf } from "../sidebar/md-fence";
+import { fencesOf, MIDLINE_FENCE, openFenceAt } from "../sidebar/md-fence";
+
+type Range = [number, number];
+/** What stands in for a set-aside character: no bracket, no delimiter and no space, as the renderer's own placeholders. */
+const FILL = "\uE000";
+const blank = (s: string): string => FILL.repeat(s.length);
+/** `md` with each range (in order, none overlapping) set aside, every offset kept. */
+const fill = (md: string, ranges: readonly Range[]): string => {
+    let out = "", at = 0;
+    for (const [a, b] of ranges) { out += md.slice(at, a) + FILL.repeat(b - a); at = b; }
+    return out + md.slice(at);
+};
+/** `md` with its whole-line fences set aside, as `markdown()` first does, and their ranges. */
+const withoutFences = (md: string): { rest: string; fences: Range[] } => {
+    const fences = fencesOf(md).map((f): Range => [f.from, f.to]);
+    return { rest: fill(md, fences), fences };
+};
 
 /** The character ranges of markdown CODE — fenced blocks and inline `` ` `` spans.
  *
@@ -14,8 +30,11 @@ import { fencesOf } from "../sidebar/md-fence";
  *  not expand inside a string or a comment — arrived at here from the other direction.
  *
  *  Fences are matched FIRST and their interior is skipped wholesale, because a fenced block may contain an
- *  odd number of backticks and pairing them across it would mark half the document as code. Inline spans
- *  honour the CommonMark run rule: a span opened with N backticks closes on the next run of exactly N.
+ *  odd number of backticks and pairing them across it would mark half the document as code. What a fence IS comes
+ *  from the renderer's own reader (md-fence.ts), never a second pattern: a closer at least as long as its opener, a
+ *  run opened mid-line. The one difference is a fence nothing closes: the renderer leaves a bare one as text, and here any
+ *  runs to the end, so a citation shown in a block the model forgot to close stays prose, as it was while streaming.
+ *  Inline spans honour the CommonMark run rule: a span opened with N backticks closes on the next run of exactly N.
  *
  *  A 4-SPACE INDENTED BLOCK IS DELIBERATELY NOT CODE HERE, because it is not code in the renderer either —
  *  `markdown()` emits an ordinary paragraph for it. This function exists to keep the citation parser and the
@@ -23,16 +42,13 @@ import { fencesOf } from "../sidebar/md-fence";
  *  `![x](@tool:…)` sitting in plain prose, which reads as a BROKEN citation rather than as an explanation.
  *  If the renderer ever grows indented-code support, this has to grow with it — `tests/answer-tokens` pins
  *  both halves of that coupling so the decision surfaces instead of drifting. */
-export function codeRanges(md: string): [number, number][] {
-    const out: [number, number][] = [];
-    const fence = /^[ \t]*(`{3,}|~{3,})[^\n]*$/gm;
+export function codeRanges(md: string): Range[] {
+    const { rest, fences: out } = withoutFences(md);
     let m: RegExpExecArray | null;
-    let openAt = -1, marker = "";
-    while ((m = fence.exec(md))) {
-        if (openAt < 0) { openAt = m.index; marker = m[1][0].repeat(3); }
-        else if (m[1][0].repeat(3) === marker) { out.push([openAt, m.index + m[0].length]); openAt = -1; }
-    }
-    if (openAt >= 0) out.push([openAt, md.length]);   // an UNCLOSED fence runs to the end — as markdown renders it
+    for (const f of rest.matchAll(MIDLINE_FENCE)) out.push([f.index, f.index + f[0].length]);
+    const left = rest.replace(MIDLINE_FENCE, blank).split("\n");
+    const open = openFenceAt(left.map((l) => l.replace(/\r$/, "")));
+    if (open) out.push([left.slice(0, open.at).reduce((n, l) => n + l.length + 1, 0), md.length]);
     const inFence = (i: number) => out.some(([a, b]) => i >= a && i < b);
     const tick = /`+/g;
     while ((m = tick.exec(md))) {
@@ -68,22 +84,12 @@ export const MATH_SPANS: readonly { re: RegExp; display: boolean }[] = [
     { re: /(?<![\\$])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)/g, display: false },
 ];
 
-/** What stands in for a set-aside character: no bracket, no delimiter and no space, as the renderer's own placeholders. */
-const FILL = "\uE000";
-const blank = (s: string): string => FILL.repeat(s.length);
-type Range = [number, number];
-/** `md` with each range (in order, none overlapping) set aside, every offset kept. */
-const fill = (md: string, ranges: readonly Range[]): string => {
-    let out = "", at = 0;
-    for (const [a, b] of ranges) { out += md.slice(at, a) + FILL.repeat(b - a); at = b; }
-    return out + md.slice(at);
-};
 /** `md` with what `markdown()` takes out before it looks for a link set aside, in its order: fences, math, inline code. The
  *  code spans are read within a table cell, within a line and over the lines of a quote (which the renderer joins): a bracket
  *  pair of any reading counts. */
 function withoutCodeAndMath(md: string): string[] {
     // A fence opened within a line ends up on a line of its own, as the renderer puts it.
-    let s = fill(md, fencesOf(md).map((f): Range => [f.from, f.to])).replace(/```[\s\S]*?```/g, (f) => `\n${blank(f.slice(2))}\n`);
+    let s = withoutFences(md).rest.replace(MIDLINE_FENCE, (f) => `\n${blank(f.slice(2))}\n`);
     for (const { re } of MATH_SPANS) s = s.replace(re, blank);
     return [/`[^`\n|]+`/g, /`[^`\n]+`/g, /`(?:[^`\n]|\n(?=[ \t]*>))+`/g].map((code) => s.replace(code, blank));
 }

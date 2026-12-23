@@ -68,7 +68,7 @@ deterministic output instead of hallucinated re-typing.
   its token minted).
 - **A citation that is mentioned stays prose.** One rule for every token form (`@tool:` embeds and links, `| view:`,
   `@view:`). A form is mentioned, and stays the text it was written as, when it stands:
-  - inside code, a fence or an inline span; or
+  - inside code, a fence (one that nothing closes runs to the end) or an inline span; or
   - inside an outer link or image: an outer `[…]` or `![…]`, in the same paragraph, whose closing `]` is followed
     directly by `(`, whatever the target.
 

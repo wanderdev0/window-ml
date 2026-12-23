@@ -2865,7 +2865,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 // turn's adopt goes out behind it on the same channel, so the page still ends the old registration first.
                 if (workerNow && !arrivalHold(runId)) void delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }).catch(() => null);
                 const own = workerNow ? await answerFor(runId) : undefined;
-                const answer = own ? (finalizeAnswer(own, res.summary) || undefined) : undefined;
+                const answer = own ? (finalizeAnswer(own, res.summary, res.tokenRenders) || undefined) : undefined;
                 if (own) { const m = own.media(); answerMedia = m.length ? m : undefined; }
                 // No liveness probe: a reload between the crash and here reads as a live tab whose caller is gone. Every latched
                 // crash fans, and a live caller's own copy is the same result by its key, admitted once by each surface.

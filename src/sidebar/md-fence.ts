@@ -34,6 +34,10 @@ export function replaceFences(src: string, fn: (lang: string, code: string) => s
     return out + src.slice(at);
 }
 
+/** A triple-backtick run opened in the MIDDLE of a line, which no CommonMark reader treats as a fence and `markdown()` does: its
+ *  language word and its code. Looked for once the whole-line fences are out of the text ({@link fencesOf}). */
+export const MIDLINE_FENCE = /```(\w*)\n?([\s\S]*?)```/g;
+
 /**
  * Each fenced block {@link replaceFences} replaces, in order: its offsets (whole lines, without the last line's break), its
  * language and its code. For a reader that must agree with the renderer about what a fence is, and keep the text's offsets.

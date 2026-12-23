@@ -3,7 +3,7 @@
 // the code-gutter line splitter. Extracted from app.tsx; highlight.js language
 // registration lives here so highlighting is self-contained.
 
-import { replaceFences } from "./md-fence";
+import { MIDLINE_FENCE, replaceFences } from "./md-fence";
 import hljs from "highlight.js/lib/core";
 import json from "highlight.js/lib/languages/json";
 import javascript from "highlight.js/lib/languages/javascript";
@@ -174,7 +174,7 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
             : `<pre class="code"><code class="hljs">${highlight(code.replace(/\n$/, ""), lang || undefined)}</code></pre>`);
         return `\n@@CODE${codeBlocks.length - 1}@@\n`;
     };
-    const stashed = replaceFences(src, (lang, code) => fence("", lang, code)).replace(/```(\w*)\n?([\s\S]*?)```/g, fence);
+    const stashed = replaceFences(src, (lang, code) => fence("", lang, code)).replace(MIDLINE_FENCE, fence);
     // Stash rendered math behind placeholders BEFORE escaping — KaTeX output is trusted HTML that must
     // NOT be re-escaped or mangled by the inline formatter. Display ($$…$$ / \[…\]) before inline
     // ($…$ / \(…\)). The inline-`$` guards (no space just inside, no trailing digit) skip currency.
