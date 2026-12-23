@@ -4966,6 +4966,16 @@ test("files panel selection, by touch: a long press selects, and a tap opens a f
     await expect(page.locator(".fp-selcount")).toHaveCount(0);
     await row.locator(".fp-name").tap();
     await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
+    // With several selected, a selected row's ⋮ is how a finger reaches the selection's menu.
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, [{ name: "agent", children: ["a.txt", "b.txt"].map((name) => ({ name, size: 10, mtimeMs: 1795100000000 })) }]]);
+    for (const [i, name] of ["a.txt", "b.txt"].entries()) {
+        const b = await page.locator(".fp-lrow", { hasText: name }).locator(".fp-name").boundingBox();
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: b.x + b.width / 2, y: b.y + b.height / 2 }] });
+        await expect(page.locator(".fp-selcount")).toHaveText(`${i + 1} selected`);
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+    await page.locator(".fp-lrow", { hasText: "b.txt" }).locator(".fp-more-btn").tap();
+    await expect(page.locator(".fp-menu")).toHaveText("Hide 2 items from the model");
     expect(errors).toEqual([]);
     await page.close();
 });

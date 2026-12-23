@@ -1107,6 +1107,26 @@ test("a right click on one of several selected keeps them, and its hide is for e
     assert.equal(menuText(), null);
 });
 
+test("the ⋮ of one of several selected rows is the selection's menu; another row's, or a lone selected row's, is its own", async () => {
+    await listing("list");
+    const more = (name) => lrow(name).querySelector(".fp-more-btn");
+    await click(lrow("a.txt"));
+    await click(more("a.txt"));
+    assert.equal(menuText(), "Hide from the model");
+    await click(more("a.txt"));
+    await mouse(lrow("b.txt"), "click", MOD);
+    await click(more("c.txt"));
+    assert.equal(menuText(), "Hide from the model");
+    await click(more("c.txt"));
+    assert.equal(menuText(), null);
+    await click(more("b.txt"));
+    assert.equal(menuText(), "Hide 2 items from the model");
+    assert.deepEqual(selectedNames(), ["a.txt", "b.txt"]);
+    await click(root.querySelector(".fp-menu [role=menuitem]"));
+    await flush(10);
+    assert.deepEqual(hides().sort(), ["/files/agent/a.txt", "/files/agent/b.txt"]);
+});
+
 test("when one of the selected rows offers no hide, the menu says nothing applies to all and sends nothing", async () => {
     await setup([file("shown.txt"), file("kept.env", { hidden: true })]);
     loadFilesOpen(prefs());

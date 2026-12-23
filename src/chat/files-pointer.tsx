@@ -35,7 +35,7 @@ export interface FilesSelection {
     selected: ReadonlySet<string>;
     clear(): void;
     onKeyDown(e: KeyboardEvent): void;
-    bodyProps: Pick<JSX.HTMLAttributes<HTMLDivElement>, "onClick" | "onDblClick" | "onContextMenu" | "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel">;
+    bodyProps: Pick<JSX.HTMLAttributes<HTMLDivElement>, "onClick" | "onClickCapture" | "onDblClick" | "onContextMenu" | "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel">;
     menu: ComponentChildren;
 }
 
@@ -89,6 +89,15 @@ export function useFilesSelection(body: { current: HTMLDivElement | null }, scop
         onPointerMove: (e) => { const p = press.current; if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > PRESS_SLOP_PX) endPress(); },
         onPointerUp: endPress,
         onPointerCancel: endPress,
+        // ⋮ on one of several selected rows is the selection's menu, as a right click there is: on touch, the only way to it.
+        onClickCapture: (e) => {
+            const row = rowAt(e.target), button = row && menuButtonOf(row), now = latest.current.sel.keys;
+            if (!button?.contains(e.target as Node) || now.size < 2 || !now.has(row!.dataset.sel!)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const r = button.getBoundingClientRect();
+            setMenuPos({ x: r.left, y: r.bottom + 4 });
+        },
         onClick: (e) => {
             const row = rowAt(e.target);
             if (!row || own(e.target)) return;

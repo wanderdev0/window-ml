@@ -57,7 +57,8 @@ on a phone too.
   rows below it.
 - **Right-click opens the row menu**, the same menu as ⋮, for the selection when the row is in it, else for that row
   alone after selecting it. For several rows it offers Hide when every one of them offers Hide, one `policy.files` a
-  row; otherwise it says that no option applies to all of them. A long press does not open it: ⋮ is always drawn on touch.
+  row; otherwise it says that no option applies to all of them. ⋮ on a row of a selection of several opens this menu too,
+  and on any other row that row's own. A long press does not open it: ⋮ is always drawn on touch.
 - **Keys, only while focus is in the panel:** arrows move, Shift+arrow extends, Enter opens, F2 renames, Delete (and
   Backspace on a Mac keyboard) asks to delete. Escape clears the selection, and that press does nothing else. In the
   grid the four arrows go by where the tiles are; in the tree and the list Up and Down step. No one-letter shortcuts:
