@@ -212,6 +212,7 @@ test("an untouched field sends nothing, a masked file's included, which starts w
     }
     assert.deepEqual(sent(), []);
     assert.deepEqual(A.renameTarget({ path: "agent/fake-key.txt", entry: { name: "fake-key.txt", realName: "real key.txt" } }, "fake-key.txt"), "same", "typing the shown name is the same path");
+    assert.deepEqual(A.renameTarget({ path: "agent/fake-key.txt", entry: { name: "fake-key.txt", realName: "real key.txt" } }, "real key.txt"), "same", "the stored name, untouched, is no rename");
 });
 
 test("a typed name with a slash, or . or .., is sent nowhere", async () => {
