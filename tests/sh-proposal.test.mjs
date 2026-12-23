@@ -499,8 +499,9 @@ test("a rule that does not pin the subcommand has a probe credited to its own le
     const G = 'c.argv[0] === "git"';
     for (const [when, admitted] of [
         [GIT, () => true],
-        [`(c) => ${G} && c.argv[1] !== "push"`, (u) => u !== "push"],
-        [`(c) => ${G} && !c.argv[1].startsWith("pu")`, (u) => !u.startsWith("pu")],
+        // `git --no-pager push` passes both: the word they rule out is the first one, not the subcommand.
+        [`(c) => ${G} && c.argv[1] !== "push"`, () => true],
+        [`(c) => ${G} && !c.argv[1].startsWith("pu")`, () => true],
         ['(c) => c.program.path === "/usr/bin/git"', () => true],
     ]) {
         const r = ruleOf(when), got = {}, want = {};
