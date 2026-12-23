@@ -107,9 +107,12 @@ test("covered after typing saves nothing: no new draft value and no ml-drafts re
     assert.deepEqual([...store.keys()], [`wml-draft:${NEW(K)}`], "typing wrote a key beside the draft's (the fixture starts with an empty store)");
     const keys = hudKeys(), raw = store.get(`wml-draft:${NEW(K)}`);
     answer = null;
+    let before = asked;
     await type("typed while covered");
+    await waitFor(() => asked >= before + 1, "the first covered save attempted and refused");
+    before = asked;
     await type("and more, after the cover");
-    await waitFor(() => asked >= 5, "both covered saves attempted and refused");
+    await waitFor(() => asked >= before + 1, "the second covered save attempted and refused");
     assert.deepEqual(hudKeys(), keys, "a key was added");
     assert.equal(store.get(`wml-draft:${NEW(K)}`), raw, "the draft was overwritten while covered");
     assert.ok(![...store.values()].some((v) => v.includes("covered")), "the covered text reached the store");
@@ -140,8 +143,9 @@ test("a navigation between typing and saving: the later typing is written under 
     await waitFor(() => draftOf(NEW(K)) != null, "positive control: saved on page one");
     assert.equal(draftOf(NEW(K)), "on page one");
     answer = K2;
+    const before = asked;
     await type("typed after the page changed");
-    await waitFor(() => asked >= 4, "the save under the new page's key attempted and refused");
+    await waitFor(() => asked >= before + 1, "the save under the new page's key attempted and refused");
     assert.equal(draftOf(NEW(K)), "on page one", "the old key's draft took text typed on another page");
     assert.equal(draftOf(NEW(K2)), null, "the new key took text from a box that was loaded under the old one");
     assert.deepEqual(hudKeys(), [`wml-draft:${NEW(K)}`]);
@@ -265,8 +269,10 @@ test("a refused start puts the text back once, in the box and in the store, with
     await send();
     assert.ok(store.has(`wml-sending:${NEW(K)}`), "positive control: held while in flight");
     assert.equal(S.composerOpen.value, false);
+    const before = asked;
     S.startRefused("the page cannot host a run");
     await waitFor(() => box() && box().value !== "", "a refusal did not reopen the composer with the text");
+    await waitFor(() => asked >= before + 2, "the reopened box asked for its key and saved the restored text");
     assert.equal(S.composerOpen.value, true, "a refusal did not reopen the composer");
     assert.equal(box().value, "task refused", "the text did not come back exactly once");
     assert.ok(root().textContent.includes("the page cannot host a run"), "the reason is not shown");
@@ -300,7 +306,6 @@ test("UPGRADE: the transcript composer's drafts and a held send are left byte-id
     await close();
     await open();
     await waitFor(() => box().value !== "", "the restored HUD text never appeared");
-    await waitFor(() => asked >= 5, "the restored HUD text saved");
     assert.equal(box().value, "hud text");
     for (const [k, v] of Object.entries(fixture)) assert.equal(store.get(k), v, `${k} changed`);
     assert.deepEqual([...store.keys()].filter((k) => !(k in fixture)), [`wml-draft:${NEW(K)}`], "the HUD wrote more than its own draft");
