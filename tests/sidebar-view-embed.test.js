@@ -57,6 +57,18 @@ test("a recorded view draws in the answer: copied values marked, the template's 
     assert.ok(!caption.closest(".view-drawn") && !caption.classList.contains("view-v"));
 });
 
+test("a table is drawn as one: a cell that is only a number is set right, and its header with it where every row's is", async () => {
+    const template = "({ data }) => <Table><Th>Hotel</Th><Th>Price</Th><Th>Mixed</Th><Th>Said</Th>{data.hotels.map(h => <Tr key={h.name}><Td>{h.name}</Td><Td>{h.price}</Td><Td>{h.stars}</Td><Td>EUR {h.price}</Td></Tr>)}</Table>";
+    const r = await record(2, template);
+    const value = JSON.stringify({ hotels: [{ name: "Ambra", price: 89, stars: 4 }, { name: "7", price: 120, stars: "n/a" }] });
+    const w = await viewRun(`![t](@tool:${OUT} | view:${r.view.slice(6)})`, { views: [r], value });
+    const table = answerEl(w).querySelector(".view-drawn table.view-table");
+    assert.ok(table, answerEl(w).innerHTML.slice(0, 400));
+    const right = (sel) => [...table.querySelectorAll(sel)].map((e) => [e.textContent, e.classList.contains("view-num")]);
+    assert.deepEqual(right("thead th"), [["Hotel", false], ["Price", true], ["Mixed", false], ["Said", false]]);
+    assert.deepEqual(right("tbody td"), [["Ambra", false], ["89", true], ["4", true], ["EUR 89", false], ["7", false], ["120", true], ["n/a", false], ["EUR 120", false]]);
+});
+
 test("A HUB RUNTIME'S SESSION, keyed `runtime:hash`, draws its embed: the view is found under the run's own hash", async () => {
     // A client reducing several runtimes (the chat page) keys a session `runtime:hash` and the session's `hash` is that
     // key (debug-reducer.ts, "WHICH SESSION"). The worker minted the view from the bare hash, so the drawn answer must
