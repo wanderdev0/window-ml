@@ -744,8 +744,10 @@ is kept. Stop needs no extra warning.
 
 A Stop leaves a detached task's waiting ask in place, since it ends only the turn: the ask stays pending and
 answerable until the task's own end, the person's answer or its wait settles it (`cancelBackgroundRun`,
-`background.ts`). A site that loses the agent level during a turn is not a Stop, and that run's waiting task asks
-still settle (`dropRevoked` passes `{ tasks: true }`).
+`background.ts`). A site that loses the agent level is not a Stop, during a turn or between turns: a revoke withdraws
+the site's authority to have agent work done, which a Stop does not, so a Stop leaves background work and a level drop
+ends it. That run's waiting task asks settle and its detached tasks are cancelled ("A site that loses the agent level",
+below; `dropRevoked` passes `{ levelLost: true }`).
 
 One exception (the coordinator's ruling of 2026-12-14, on ruling (b)): a task the PERSON stopped from the task list
 starts no turn, even when the task's own end won the race against the cancel. The model reads it as a fact at its
@@ -1569,6 +1571,45 @@ switched off, and the host gone, between turns; after an eviction and for an end
 and with no stored origin. e4's rows (a new execution surface: a shell call with no turn live): a page cannot mark a
 client; a marked client of another run cannot reach this run's shell; the task's end ends the shell; an undetached
 second cell has none; the origin and the task id are never taken from the cell's message.
+
+#### A site that loses the agent level
+
+A site's run can hold detached tasks and their waiting asks when the person changes the site's levels. What happens
+depends on what the site keeps, and is the same during a turn and between turns. A run the person started is touched by
+neither.
+
+| The site | The turn | Its waiting task asks | Its detached tasks |
+| --- | --- | --- | --- |
+| keeps `use`, loses `agents` | ended with `CANCELLED_NO_LEVEL` when one is running | settle `cancelled`, with `CANCELLED_NO_LEVEL` as the note; a later Approve runs nothing | cancelled |
+| loses `use` | handed to the worker (`nav-handover.ts`) | stay pending and answerable by the person | keep running, the person's |
+
+1. **Keeps `use`, loses `agents`.** The tasks act for a site that may no longer have agent work done, and the site's
+   next turn is refused (`gatePageTurn`, "noLevel"), so nothing they do can reach a turn the site holds. Each ends as a
+   Stop from the task list ends one: claimed, `cancelled` (`orphaned` when its executor does not confirm the cancel),
+   one record with the reason `level-lost`, and one line parked in the inbox, `[task <id> cancelled after
+   <n> s: this site may no longer start agents.]`. No turn starts for it. A task whose end was already decided keeps
+   that end. The asks settle before the tasks are cancelled, so each settles once, with the no-level note, never with
+   the task's end.
+2. **Loses `use`.** The handover makes the run the person's, and a person's run works on any page, so its tasks and
+   their asks stay as a Stop leaves them. A call they make from then on is routed for an unapproved page as any is.
+3. **A call still attached when the level goes.** It is no task yet. A call that started while the site held the level
+   loses its detach when the level goes; a call started after belongs to a turn that was allowed to start. The worker
+   stamps each call as it hands it to its tool, reading the turn's abort in the same step, and the loss is stamped in
+   the step that aborts the turn. A call that detaches with a stamp at or before the loss, or with none, ends at once as
+   in 1: `cancelled`, one record, one line, no call served. An `ml.sh` call made inside a cell or a script has the stamp
+   of the call it was made from. A second loss moves the time forward; the run's end drops it. The stamps are in the
+   worker's memory only: an eviction loses them, together with every attached call they were for.
+4. **A worker that starts later.** The run's start approval names its site. A worker reads the approvals back as it
+   starts, and a run whose site no longer holds the level has its stored running tasks cancelled then, as in 1. An
+   approval dropped for a lost level stays stored until the run's tasks have ended, so a worker that dies during the
+   cancel leaves the next one what it needs. That stored copy is kept at the scope `always`, so if the site holds the
+   level again by then, a site at "ask" is asked for again.
+5. Nothing stored changes shape: a task row, an ask and an approval written before this read back as before.
+6. **A call does not start once its turn is stopped**, whatever stopped it. Each tool that can detach (`python_exec`,
+   `exec`, `fetch_url`, `ml.sh`) reads the turn's abort right before the cell, script, request or program is started. A
+   stopped turn's call never becomes a task.
+   The code of a stopped turn that is still being interrupted has its own `ml` calls refused as they arrive, a policy's
+   allow included, and `ml.fetch` reads it again right before the request, as for a task that is not running.
 
 ### After a worker eviction
 

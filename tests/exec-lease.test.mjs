@@ -65,9 +65,10 @@ globalThis.chrome = {
 
 const X = await import("../src/sw/sw-exec-task.ts");
 const { leaseExec, execDetachedText, execCancelText, execCapText, withExecLease, EXEC_EXPECT_IGNORED_NOTE, EXEC_DETACH_DESC, EXEC_EXPECT_PARAM, EXEC_LEASE_MS, EXEC_LEASE_MAX_MS, EXEC_DETACHED_MAX_MS, ExecTail } = X;
-const { taskAction, endTurnTasks, turnTasksRunning, cancelPageTasks, openTasks, closeTurnTasks, dropAllTaskMemory, detachTask, setTaskTurnHost } = await import("../src/sw/sw-tasks.ts");
+const { taskAction, endTurnTasks, turnTasksRunning, cancelPageTasks, openTasks, closeTurnTasks, dropAllTaskMemory, detachTask, setTaskTurnHost, cancelLevelLostTasks } = await import("../src/sw/sw-tasks.ts");
 const { runInboxes, runControllers, bgRuns } = await import("../src/sw/sw-runs.ts");
 const { runLog } = await import("../src/sw/sw-run-log.ts");
+const { TURN_STOPPED, dispatchClock, dispatchedAfter, noteDispatch } = await import("../src/sw/sw-call-dispatch.ts");
 const { withoutWorld } = await import("../src/sw/exec-routing.ts");
 const { offersTask } = await import("../src/tools/task-tool.ts");
 const { lifetimesClause } = await import("../src/agent/prompts.ts");
@@ -592,6 +593,127 @@ async function storedField(runId, field) {
     }
     return session[`ml_tasks:${runId}`]?.[0]?.[field];
 }
+
+// --- a stopped turn's exec, and the time of a lost level (sw-call-dispatch.ts) ---
+
+test("a stopped turn's attached exec passes its lease while the turn's loop still waits on it: no task, no detached answer", T, async () => {
+    const { runId, tabId } = fresh();
+    const ctl = new AbortController();
+    runControllers.set(runId, ctl);
+    const x = leased({ runId, tabId, expectMs: 40 });
+    let answer;
+    void x.p.then((r) => { answer = r; });
+    ctl.abort();
+    await wait(120);
+    assert.ok(runInboxes.has(runId), "control: the turn has not settled");
+    assert.equal(answer, undefined, `past its lease it still waits for the script: ${JSON.stringify(answer)}`);
+    assert.equal(turnTasksRunning(runId), false, "no task");
+    assert.equal((session[`ml_tasks:${runId}`] ?? []).length, 0, "no stored row");
+    x.settle({ result: "late" });
+    assert.deepEqual(await x.p, { result: "late" });
+    runControllers.delete(runId);
+});
+
+/**
+ * Run a script in a user-script world played here, the turn stopping at a chosen step.
+ * @param stopAt the step during which the Stop lands: "configure", "expression" or "probe"
+ * @returns what the browser was asked to run, in order, and the call's answer
+ */
+async function inUserScripts(stopAt) {
+    const { runInUserScriptWorld } = await import("../src/sw/sw-isolated-exec.ts");
+    let stopped = false;
+    const ran = [];
+    const step = (name) => { ran.push(name); if (name === stopAt) stopped = true; };
+    chrome.webNavigation = { getFrame: async () => ({ documentId: "doc-7", frameId: 0 }) };
+    chrome.userScripts = {
+        configureWorld: async () => step("configure"),
+        // The expression form does not parse, so nothing of it runs: no result, and no started marker for the probe.
+        execute: async ({ js }) => {
+            const first = !ran.includes("expression");
+            step(js[0].code === "globalThis.__mlIsoStarted" ? "probe" : first ? "expression" : "body");
+            return [{ result: ran.at(-1) === "body" ? { __mlWrapped: true, v: "2", logs: [] } : undefined }];
+        },
+    };
+    try { return { ran, answer: await runInUserScriptWorld(7, "doc-7", "r1", "const a = 1; return a + 1;", { reads: [] }, undefined, undefined, { stopped: () => stopped }) }; }
+    finally { delete chrome.userScripts; delete chrome.webNavigation; }
+}
+
+test("control: in a user-script world a script that is no expression is tried as one, probed, then run as a body", T, async () => {
+    const { ran, answer } = await inUserScripts(null);
+    assert.deepEqual(ran, ["configure", "expression", "probe", "body"]);
+    assert.equal(answer.value, "2");
+});
+
+for (const [when, at, forms] of [
+    ["before the expression form", "configure", ["configure"]],
+    ["during the expression form", "expression", ["configure", "expression"]],
+    ["during the probe before the body form", "probe", ["configure", "expression", "probe"]],
+]) {
+    test(`Stop in a user-script world ${when}: no later form is sent`, T, async () => {
+        const { ran, answer } = await inUserScripts(at);
+        assert.deepEqual(ran, forms);
+        assert.ok(answer.error, JSON.stringify(answer));
+        if (at !== "probe") assert.equal(answer.error, TURN_STOPPED);
+    });
+}
+
+for (const stop of [false, true]) {
+    test(stop ? "Stop through the debugger while the expression form answers a SyntaxError: the body form is not sent" : "control: through the debugger a SyntaxError of the expression form sends the body form", T, async () => {
+        const { runInCdpWorld } = await import("../src/sw/sw-isolated-exec.ts");
+        let stopped = false;
+        const evals = [];
+        const real = chrome.debugger.sendCommand;
+        chrome.webNavigation = { getFrame: async () => ({ documentId: "doc-7", frameId: 0 }) };
+        chrome.debugger.sendCommand = async (_t, method, params) => {
+            if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "F1" } } };
+            if (method === "Page.createIsolatedWorld") return { executionContextId: 11 };
+            if (method !== "Runtime.evaluate") return {};
+            evals.push(params.expression);
+            if (evals.length > 1) return { result: { value: { __mlWrapped: true, v: "2", logs: [] } } };
+            stopped = stop;
+            return { exceptionDetails: { text: "Uncaught", exception: { description: "SyntaxError: Unexpected token 'const'" } } };
+        };
+        try {
+            const answer = await runInCdpWorld(870 + Number(stop), "doc-7", "r1", "const a = 1; return a + 1;", { reads: [] }, undefined, undefined, { stopped: () => stopped });
+            assert.equal(evals.length, stop ? 1 : 2, "the forms sent");
+            if (stop) assert.equal(answer.error, TURN_STOPPED); else assert.equal(answer.value, "2");
+        } finally { chrome.debugger.sendCommand = real; delete chrome.webNavigation; }
+    });
+}
+
+test("a call that detaches while the lost level's read of the stored tasks is still out ends at once, for the lost level", T, async () => {
+    const { runId } = fresh();
+    assert.ok(noteDispatch(runId, 3, new AbortController().signal));
+    const real = chrome.storage.session.get;
+    let free, held = false;
+    const gate = new Promise((r) => { free = r; });
+    chrome.storage.session.get = async (k) => { if (!held && [k].flat().includes(`ml_tasks:${runId}`)) { held = true; await gate; } return real(k); };
+    let cancels = 0;
+    try {
+        const loss = cancelLevelLostTasks(runId);
+        assert.ok(held, "control: the read is out");
+        const id = detachTask(runId, { tool: "exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 3,
+            exec: { pageBound: true, turnBound: true, tail: () => "", tailAbsent: "", settled: new Promise(() => {}), cancel: async () => { cancels++; return { confirmed: true, text: "stopped." }; } } });
+        const ends = async () => (await runLog.forRun(runId)).filter((e) => e.subsystem === "task" && e.kind === "cancelled" && e.detail?.id === id).map((e) => e.reason);
+        for (let i = 0; i < 100 && !(await ends()).length; i++) await wait(5);
+        assert.deepEqual(await ends(), ["level-lost"], "ended before the read answered");
+        free();
+        await loss;
+        assert.deepEqual(await ends(), ["level-lost"], "and once");
+        assert.equal(cancels, 1);
+    } finally { free(); chrome.storage.session.get = real; }
+});
+
+test("a clock set back between a dispatch and the loss: the loss is not stamped earlier than the dispatch", (t) => {
+    let now = Date.now() + 1e7;
+    t.mock.method(Date, "now", () => now);
+    const { runId } = fresh();
+    assert.ok(noteDispatch(runId, 3, new AbortController().signal));
+    now -= 5000;
+    const loss = dispatchClock();
+    assert.equal(loss, now + 5000, "the loss has the dispatch's time");
+    assert.equal(dispatchedAfter(runId, 3, loss), false, "so the call does not count as a later one");
+});
 
 // --- what Stop costs, by how the exec runs (the list's stopCost) ---
 
