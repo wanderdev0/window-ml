@@ -189,7 +189,7 @@ const CANNOT_READ = [
     { name: "no value key", rowCount: 450, key: null, idb: true, why: /the whole table is not stored/ },
     { name: "no value store", rowCount: 450, idb: false, why: /this view cannot read the value store/ },
     { name: "the value is gone", rowCount: 450, key: "v00000000000000ff", idb: true, why: /is not in the store/ },
-    { name: "past the cell bound", rowCount: 2_500_001, idb: true, why: /5,000,002 cells, past the 5,000,000/ },
+    { name: "past the cell bound", rowCount: 2_500_001, idb: true, why: /it has 5,000,002 cells, and one read returns at most 5,000,000/ },
     { name: "two columns of one name", rowCount: 450, idb: true, columns: ["id", "id"], why: /two columns are named "id"/ },
 ];
 
