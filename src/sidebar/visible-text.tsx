@@ -28,13 +28,25 @@ export function VisibleText({ text, form = "prose", line = false }: { text: stri
 }
 
 /**
- * The same for highlighted code: the text between the tags of an HTML string, never the tags. The marker is ASCII, `⟨`, `⟩`
- * and hex digits, so it needs no escaping. Applied LAST, after anything that counts columns of the source.
- * @param html highlighter output: tags and escaped text
- * @param form the written form
+ * An HTML string's pieces: a character KaTeX writes for itself, a tag, a run of text. KaTeX's own are a span's whole
+ * content: the zero-width space of its `vlist-s`, and the private-use glyph of its font in a relation (`\neq`, `\nleqq`),
+ * which its lexer refuses from the formula. Typed markup is escaped before it gets here, so only KaTeX makes these spans.
+ */
+const HTML_PIECE = /<span class="vlist-s">\u200b<\/span>|<span class="mrel(?: [\w -]+)?"(?: style="[^"]*")?>[\ue000-\uf8ff]<\/span>|<[^>]*>|[^<]+/g;
+/** A tag's attributes that are drawn as text: the panel's tip and the browser's own. */
+const TIP_ATTR = /( (?:data-tip|title)=")([^"]*)/g;
+
+/**
+ * The same for rendered HTML (highlighted code, Markdown): the text between the tags, and the tips a tag carries. Every
+ * other attribute, an address included, keeps its exact text. The marker is ASCII, `⟨`, `⟩` and hex digits, so it needs no
+ * escaping. Applied LAST, after anything that counts columns of the source.
+ * @param html a renderer's output: its own tags and escaped text
+ * @param form the written form of the text; a tip is always prose
  */
 export const visibleHtml = (html: string, form: MarkForm = "prose"): string =>
-    html.replace(/<[^>]*>|[^<]+/g, (tok) => (tok[0] === "<" ? tok : markedParts(tok, form).map((p) => (p.mark ? `<span class="ctl-mark">${p.text}</span>` : p.text)).join("")));
+    html.replace(HTML_PIECE, (tok) => (tok[0] === "<"
+        ? tok.replace(TIP_ATTR, (_, name: string, tip: string) => name + visibleControls(tip))
+        : markedParts(tok, form).map((p) => (p.mark ? `<span class="ctl-mark">${p.text}</span>` : p.text)).join("")));
 
 /**
  * Text of a shared renderer: marked inside an {@link ApprovalSurface}, as it is elsewhere.
