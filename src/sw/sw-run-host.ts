@@ -2172,7 +2172,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         const ownIndex = Number(own.index ?? 0);
                         if (sealedAsk && !byWorker()) {
                             const sel = typeof (args as { selector?: unknown }).selector === "string" ? (args as { selector: string }).selector : "";
-                            return { result: sealedRefused(sel, (n) => p.tools.some((t) => t.name === n)), renderIn: env!.renderIn, renderOut: env!.renderOut };
+                            return { result: sealedRefused(sel, !!(await getConfig()).cdp && p.tools.some((t) => t.name === "locate")), renderIn: env!.renderIn, renderOut: env!.renderOut };
                         }
                         if (asksSealed(env, "cdpShadowResolve")) {
                             const sel = typeof (args as { selector?: unknown }).selector === "string" ? (args as { selector: string }).selector : "";

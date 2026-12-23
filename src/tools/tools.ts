@@ -6,7 +6,7 @@
 
 import type { MlTool, ToolResult, ToolContext } from "../contract/contract-agent";
 import type { AnswerMedia } from "../contract/contract-render";
-import { sealedRefused, verifiesInWorker, type VerifyArea } from "./builtin-tools";
+import { pointsReachSealed, sealedRefused, verifiesInWorker, type VerifyArea } from "./builtin-tools";
 /** Serialize a screenshot-crop of each designated `answer` element for the HUD completion card. ml-backed
  *  (built in injected.ts), so the pure domTools stay pure — the answer tool just calls it when present. */
 export type CaptureAnswer = (els: Element[], note?: string, show?: "inline" | "highlight") => Promise<AnswerMedia[]>;
@@ -329,7 +329,7 @@ export const makeDomTools = (defineTool: (tool?: Partial<MlTool>) => MlTool, ver
                     // A `>>>` path into a SEALED (closed/declarative) shadow root finds nothing HERE. For a run the worker
                     // drives, the WORKER resolves the model's selector through the debugger and LISTS what is inside, and
                     // click({ selector, index }) reaches it the same way. Any other caller is told it cannot be entered.
-                    if (firstHopSealed(selector)) return verifiesInWorker(ctx) ? { content: "", cdpShadowResolve: { selector } } : sealedRefused(selector, ctx?.hasTool);
+                    if (firstHopSealed(selector)) return verifiesInWorker(ctx) ? { content: "", cdpShadowResolve: { selector } } : sealedRefused(selector, pointsReachSealed(ctx));
                     return `No element matches "${selector}".`;
                 }
                 // If the matched element is ITSELF a sealed host, describeSkeleton stops at its boundary — point the
