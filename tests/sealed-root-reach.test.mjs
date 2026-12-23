@@ -115,7 +115,8 @@ for (const [name, call, reply] of [
     assert.match(r.result, /sealed \(closed or declarative\) shadow root that this run's tools cannot enter/);
 });
 
-for (const selector of [[SEL], { a: 1 }, 1, true]) test(`a run a page built: a type the page answers with the selector ${JSON.stringify(selector)} resolves nothing`, T, async () => {
+// The worker asks one question of the reply, whether it carries a selector at all: what is in it decides nothing.
+for (const selector of [[SEL], { a: 1 }, 1, true, "", 0, null]) test(`a run a page built: a type the page answers with the selector ${JSON.stringify(selector)} resolves nothing and types nothing`, T, async () => {
     const r = await run("page", type(), { result: "sealed", cdpType: { selector, index: 0, text: "hi" } });
     assert.deepEqual({ asked: r.asked, clicks: r.clicks, keys: r.keys.length }, { asked: [], clicks: [], keys: 0 });
 });
