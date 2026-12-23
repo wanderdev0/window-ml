@@ -47,7 +47,7 @@ export function codeRanges(md: string): Range[] {
     let m: RegExpExecArray | null;
     for (const f of rest.matchAll(MIDLINE_FENCE)) out.push([f.index, f.index + f[0].length]);
     const left = rest.replace(MIDLINE_FENCE, blank).split("\n");
-    const open = openFenceAt(left.map((l) => l.replace(/\r$/, "")));
+    const open = openFenceAt(left);
     if (open) out.push([left.slice(0, open.at).reduce((n, l) => n + l.length + 1, 0), md.length]);
     const inFence = (i: number) => out.some(([a, b]) => i >= a && i < b);
     const tick = /`+/g;

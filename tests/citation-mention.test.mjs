@@ -147,6 +147,28 @@ test("a citation in a long fence stays prose past a shorter run, another charact
     }
 });
 
+test("a fence with CRLF line endings is the fence it is with LF: on the page, for a citation, and while it streams", () => {
+    const code = (md) => /<(pre|code)\b[^>]*>(?:(?!<\/\1>)[\s\S])*WORD/.test(markdown(md, OPTS));
+    const streamed = (md) => /@@TOK/.test(setAsideTokens(closeStreaming(md)).md);
+    let shapes = 0, shown = 0, hidden = 0;
+    for (const tok of Object.values(TOKENS)) for (const f of ["```", "~~~", "````", "~~~~"]) for (const lang of ["", "js"]) for (const indent of ["", "   ", "    ", "\t"]) {
+        for (const at of [(t) => `${indent}${f}${lang}\n${t}`, (t) => `${indent}${f}${lang}\n${t}\n${f}`, (t) => `${indent}${f}${lang}\na\n${f.slice(1)}\n${t}\n${f}`, (t) => `${indent}${f}${lang}\na\n${f}\n\n${t}`]) {
+            const lf = at(tok), crlf = lf.replace(/\n/g, "\r\n"), word = at("WORD");
+            assert.equal(code(word.replace(/\n/g, "\r\n")), code(word), JSON.stringify(crlf));
+            assert.equal(tokens(crlf).length, tokens(lf).length, JSON.stringify(crlf));
+            for (let n = 1; n <= crlf.length; n++) {
+                const cut = crlf.slice(0, n), on = streamed(cut);
+                assert.equal(on, streamed(cut.replace(/\r\n?/g, "\n").slice(0, cut.endsWith("\r") ? -1 : undefined)), `streaming: ${JSON.stringify(cut)}`);
+                if (on) shown++; else hidden++;
+            }
+            shapes++;
+        }
+        if (indent.length < 4 && indent !== "\t") prose(`${indent}${f}${lang}\r\n${tok}\r\n${f}`);
+    }
+    assert.ok(shapes >= 500 && shown > 400 && hidden > 15_000, `every shape, and both sides of the stream: ${shapes} shapes, ${shown} prefixes drawn, ${hidden} not`);
+    for (const f of ["```", "~~~"]) assert.ok(markdown(`${f}\r\n1\r\n2\r\n${f}`, OPTS).replace(/<[^>]+>/g, "").includes("1\r\n2"), "the code's own lines are the text as it was written");
+});
+
 test("a citation after a bare fence nothing closes stays prose, and one before it, or after a block opened mid-line, is drawn", () => {
     for (const tok of Object.values(TOKENS)) for (const nl of ["\n", "\r\n"]) for (const f of ["```", "~~~", "````"]) {
         prose(`${f}${nl}${tok}`);
@@ -221,6 +243,7 @@ test("a tool that never ran does not change which outputs count as shown", () =>
     set.add(answerItemFromString(`@tool:${A}:out`));
     assert.equal(finalizeAnswer(set, md, renders).includes(A), !drawn.includes(A), "the designated output is dropped only when the prose shows it");
     assert.equal(resolveOutputs("", md, renders).length, drawn.length);
+    assert.equal(resolveOutputs(md, "", renders).length, drawn.length, "the same when the answer block holds it");
 });
 
 test("an output cited by the name of a tool that ran counts as shown, and is handed back", () => {
@@ -229,6 +252,7 @@ test("an output cited by the name of a tool that ran counts as shown, and is han
     assert.equal(finalizeAnswer(set, "the total is ![x](@tool:exec)", renders), "", "not repeated under the reply");
     assert.notEqual(finalizeAnswer(set, "the total is ![x](@tool:look)", renders), "");
     assert.deepEqual(resolveOutputs("", "the total is ![x](@tool:exec)", renders).map((o) => o.id), [A]);
+    assert.deepEqual(resolveOutputs("", "the total is ![x](@tool:abc123)", [{ id: "abc123", tool: "exec", result: "42" }]).map((o) => o.id), ["abc123"], "an id not of the minted shape");
 });
 
 test("the name of a tool that ran only in another turn shows nothing of this one: no output is dropped or handed back for it", () => {

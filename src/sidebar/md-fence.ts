@@ -1,17 +1,19 @@
 // md-fence.ts — fenced code blocks the way CommonMark reads them: opened by three or more backticks or tildes, closed by a line of the same character at least as long.
 
+/** A line without the carriage return a CRLF text leaves at its end, which is no part of a fence line. The lines of the code keep theirs: they are the text as it was written. */
+const bare = (line: string): string => line.replace(/\r$/, "");
 /** An opening fence line: up to three spaces of indent, then 3+ backticks (no backtick in the info string) or 3+ tildes. */
 const OPEN = /^( {0,3})(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
 
 /** The fence a line opens, or null: its character, its length and the language word of its info string. */
 export function openingFence(line: string): { ch: "`" | "~"; n: number; lang: string } | null {
-    const m = OPEN.exec(line);
+    const m = OPEN.exec(bare(line));
     return m ? { ch: m[2][0] as "`" | "~", n: m[2].length, lang: m[3].trim().split(/\s+/)[0] ?? "" } : null;
 }
 
 /** Does `line` close a fence of `ch` × `n`: the same character, at least as many, and nothing else on the line. */
 export function closesFence(line: string, ch: string, n: number): boolean {
-    const m = /^ {0,3}(`+|~+)[ \t]*$/.exec(line);
+    const m = /^ {0,3}(`+|~+)[ \t]*$/.exec(bare(line));
     return !!m && m[1][0] === ch && m[1].length >= n;
 }
 
