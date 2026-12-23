@@ -1626,7 +1626,16 @@ neither.
    approval dropped for a lost level stays stored until the run's tasks have ended, so a worker that dies during the
    cancel leaves the next one what it needs. That stored copy is kept at the scope `always`, so if the site holds the
    level again by then, a site at "ask" is asked for again.
-5. Nothing stored changes shape: a task row, an ask and an approval written before this read back as before.
+   A task cancelled for a lost level is stored with `levelLost` until it has ended, so a later worker sends the cancel
+   again, as it does for the person's Stop, whether or not the site holds the level again.
+5. **The tab the run was allowed on closes.** The approval goes with its tab. The run's site stays named (`ml_run_sites`,
+   run to origin) while the run has a turn, a running task or a result no turn has read, and rules 1 and 2 hold for it: a
+   lost level ends the turn, the asks and the tasks; a lost `use` drops the entry and leaves them the person's. The entry
+   approves nothing. It names the site that started the run; a hand-over to the worker or a move to another tab changes
+   neither. A new approval of the run takes its place. A tab's close waits for the stored approvals to be read, since the
+   close may be what started the worker.
+   The entry and `levelLost` are in session storage: neither outlives the browser session, and neither does a task.
+   What was stored before them reads back as before (no entries, a task not lost).
 6. **A call does not start once its turn is stopped**, whatever stopped it. Each tool that can detach (`python_exec`,
    `exec`, `fetch_url`, `ml.sh`) reads the turn's abort right before the cell, script, request or program is started. A
    stopped turn's call never becomes a task.

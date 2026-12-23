@@ -28,7 +28,7 @@ The body (and every comment or review you post) ENDS with the agent-post lines, 
 which session made them"). `--fill` writes a body without them: use `--body-file`.
 
 `gh pr checks --watch` is the one to use: it exits non-zero when anything failed, so it doubles as the
-gate. For a long e2e run, `--interval 30` keeps the polling quiet.
+gate. For a long e2e run, `--interval 180` keeps the polling quiet, at the 180 s floor every watcher uses.
 
 **Label the PR by topic** (AGENTS.md's rule): every `@` label in `gh label list` that applies, and
 `@hub-compat` / `@model-backend-compat` whenever the change needs a matching one in window-ml-hub or the forked
@@ -41,8 +41,8 @@ looks exactly like success. Sleep ~20s first, or poll until a check exists:
 ```bash
 # Poll for a real STATE, not for output: "no checks reported" is itself a line, so `grep -q .` matches it
 # and the watch exits immediately — the same trap one level down.
-until gh pr checks "$PR" 2>/dev/null | grep -qE "pass|fail|pending"; do sleep 10; done
-gh pr checks "$PR" --watch --interval 30
+until gh pr checks "$PR" 2>/dev/null | grep -qE "pass|fail|pending"; do sleep 180; done
+gh pr checks "$PR" --watch --interval 180
 ```
 
 A push while a run is in flight starts a NEW run and the concurrency group cancels the old one, so the PR
@@ -68,8 +68,8 @@ new run's registration all over again), poll for a TERMINAL state and print it:
 
 ```bash
 # 1. wait for the new run to register, then 2. wait until nothing is pending.
-until gh pr checks "$PR" 2>/dev/null | grep -qE "pass|fail|pending"; do sleep 10; done
-until out=$(gh pr checks "$PR" 2>&1); ! grep -qE "pending" <<<"$out"; do sleep 25; done
+until gh pr checks "$PR" 2>/dev/null | grep -qE "pass|fail|pending"; do sleep 180; done
+until out=$(gh pr checks "$PR" 2>&1); ! grep -qE "pending" <<<"$out"; do sleep 180; done
 echo "$out"    # every line must say pass (or skipping) before merging
 ```
 
