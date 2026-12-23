@@ -591,6 +591,31 @@ for (const [name, rest, under, flag, call] of [...LONGER, ...ELSEWHERE]) test(`$
     assert.equal(deepJudge(r), undefined, "control: the true derivation agrees");
     assert.deepEqual(deepJudge(r, own), { disagree: "flag" });
 });
+test("a flag a rule admits only in another spelling, among others in one word or with a value the rule names: a card without its warning does not pass", () => {
+    const seen = { cluster: 0, value: 0 };
+    const check = (kind, program, under, flag, every) => {
+        const when = `(c) => c.argv[0] === "${program}" && ${under.map((w, i) => `c.argv[${i + 1}] === "${w}" && `).join("")}${every}`;
+        const r = ruleOf(when), own = (w) => w.flag === flag && w.under.join(" ") === under.join(" ");
+        if (r.breadth.overCap || !r.breadth.warnings.some(own)) return;
+        seen[kind]++;
+        assert.equal(PROBES.judgeProbes(r.tree, r.source, "allow", r.breadth), undefined, `control: the true derivation agrees: ${when}`);
+        assert.deepEqual(PROBES.judgeProbes(r.tree, r.source, "allow", { ...r.breadth, warnings: r.breadth.warnings.filter((w) => !own(w)) }), { disagree: "flag" }, when);
+    };
+    const walk = (program, cmd, under) => {
+        for (const [flag, spec] of Object.entries(cmd.flags ?? {})) {
+            // `-rf` carries `-f` and does not begin with it.
+            if (cmd.clusters && /^-[^-]$/.test(flag)) check("cluster", program, under, flag, `c.argv.every((v) => !v.startsWith("${flag}"))`);
+            // Only one value, attached; and only the flag bare, with the value the next word.
+            if (spec.value && flag.startsWith("--")) {
+                check("value", program, under, flag, `c.argv.every((v) => !v.startsWith("${flag}") || v.startsWith("${flag}=q"))`);
+                check("value", program, under, flag, `c.argv.every((v) => !v.startsWith("${flag}=")) && c.argv[${under.length + 2}] === "q" && c.argv.length === ${under.length + 3}`);
+            }
+        }
+        for (const [name, sub] of Object.entries(cmd.subcommands ?? {})) walk(program, sub, [...under, name]);
+    };
+    for (const [program, m] of Object.entries(SHIPPED_MANIFESTS)) walk(program, m.command, []);
+    assert.ok(seen.cluster >= 10 && seen.value >= 6, `control: rules of both kinds were judged: ${JSON.stringify(seen)}`);
+});
 /** `n` alternatives, each a word at its own place from `from` on. */
 const oneOfPlaces = (from, n) => `(${Array.from({ length: n }, (_, k) => `c.argv[${from + k}] === "w"`).join(" || ")})`;
 test("a rule that lists several options for one word, or a call length, is searched to the end and passes with its own card", () => {
