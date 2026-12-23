@@ -278,6 +278,13 @@ def _ml_names_check(restricted, _admitted, _refused):
             if isinstance(_n, ast.Name) and isinstance(_n.ctx, ast.Del):
                 _gone.add(_n.id)
         return _at, _gone
+    def _reads(_src, _co):
+        # Every read of a name in the cell's namespace: (name, position, whether the cell has bound it by then, whether
+        # the cell deletes it anywhere). Which reads those are is the compiler's answer, not this code's. Only what
+        # _bound_at can place counts as bound, so a name bound any other way asks.
+        _at, _gone = _bound_at(_src)
+        for _n, _pos in _loads(_co):
+            yield _n, _pos, _n in _at and _at[_n] <= _pos and _n not in _gone, _n in _gone
     def _check(_src, _ns, _nodes):
         # Why the cell must ask before it starts, or None: the first name it reads that is a refused builtin (and not a
         # value of its own), or that holds a C callable (_held); and .sort read as a value. A cell that does not compile
@@ -289,11 +296,9 @@ def _ml_names_check(restricted, _admitted, _refused):
         _ln = _sort_value(_co)
         if _ln:
             return "not in dialect: .sort read other than to call it, or called with * or ** (line " + str(_ln) + ")"
-        _at, _gone = _bound_at(_src)
         _known = {}
-        for _n, _pos in _loads(_co):
-            _mine = _n in _at and _at[_n] <= _pos and _n not in _gone
-            if _n in _refused and not _n.startswith("__") and not _mine and (_n not in _ns or _n in _gone):
+        for _n, _pos, _mine, _deleted in _reads(_src, _co):
+            if _n in _refused and not _n.startswith("__") and not _mine and (_n not in _ns or _deleted):
                 return "not in dialect: the name " + _n + " (line " + str(_pos[0]) + ")"
             if _n in _ns and not _mine:
                 if _n not in _known:

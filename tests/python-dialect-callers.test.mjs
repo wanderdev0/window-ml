@@ -233,6 +233,18 @@ test("pandas callers run the cell's own functions and the fixed list", { timeout
     await runs(t, "df['c'].astype(int).tolist()", [1, 2]);
 });
 
+test("a callable is found wherever a pandas argument holds it, and judged by identity", { timeout: 60000 }, async (t) => {
+    const why = /is handed a callable that is not the program's own/;
+    for (const code of [
+        "df['c'].map({np.abs: 1})", "df['c'].agg({'a': np.abs}.values())", "df['c'].agg({np.abs: 1}.keys())", "df['c'].agg({'a': np.abs}.items())",
+        "df['c'].agg(np.array([np.abs, np.abs]))", "df['c'].agg(df['c'].map(lambda x: np.abs))", "df['c'].agg(df['c'].map(lambda x: np.abs).values)",
+        "df.head(np.abs)", "df['c'].fillna(np.abs)", "df.head(n=np.abs)",
+    ]) await t.test(code, (t) => asks(t, `import numpy as np, pandas as pd\n${code}`, why));
+    // An approved cell's object that equals everything is still not one of the fixed builtins.
+    const equal = "class E:\n    def __eq__(self, o): return True\n    def __hash__(self): return 1\n    def __call__(self, x): return x\ne = E()";
+    for (const code of ["list(map(e, [1]))", "sorted([1], key=e)", "df['c'].map(e)"]) await t.test(code, (t) => asks(t, code, why, equal));
+});
+
 // --- a name an approved cell left that holds a callable the gate would not judge ---
 
 const LEFT = [
@@ -333,6 +345,155 @@ json.dumps({k: [f for f in getattr(ast, k)._fields if f in ("args", "defaults", 
     assert.deepStrictEqual(JSON.parse(py.runPython(`json.dumps(ast.FunctionDef._fields)`)), ["name", "args", "body", "decorator_list", "returns", "type_comment", "type_params"]);
     for (const code of ["class m(m):\n    x = 1", "class m(k=m):\n    x = 1", "class K:\n    m = m", "async def m(x=m):\n    return x", "def m[T: m]():\n    return 1", "def m[T = m]():\n    return 1",
         "def m(x=(m := m)):\n    return x", "def g():\n    global m\n    return m", "def g():\n    m = 1\n    def h():\n        nonlocal m\n        return m\n    return h()"]) await asks(t, code, /not in dialect/, LEFT_MAP);
+});
+
+/** Small cells built at random over the ways a name is bound or read, each run by the interpreter with a namespace that
+ *  notes every read of a leftover `m` or of the builtin `open`, by position. A read of either that the check calls the
+ *  cell's own is a disagreement. `bound(src)` stands in for `_bound_at`, so a wrong rule can be shown to fail. */
+const GENERATOR = String.raw`
+import ast, json, random, sys, types, warnings
+def _callers_generate(seed, count, wrong=None):
+    import restricted
+    R = random.Random(seed)
+    check = restricted._ml_names
+    cells = dict(zip(check.__code__.co_freevars, check.__closure__))
+    reads_cell = cells["_reads"]
+    reads = reads_cell.cell_contents
+    if wrong is not None:
+        reads = types.FunctionType(reads.__code__, reads.__globals__, closure=tuple(
+            types.CellType(wrong) if n == "_bound_at" else c for n, c in zip(reads.__code__.co_freevars, reads.__closure__)))
+    class Val:                      # takes part in anything the grammar writes, and iterates to two of itself
+        def _v(self, *a, **k): return V
+        __call__ = __getitem__ = __add__ = __radd__ = __iadd__ = __neg__ = _v
+        def __setitem__(self, k, v): pass
+        def __delitem__(self, k): pass
+        def __iter__(self): return iter((V, V))
+        def __getattr__(self, n):
+            if n.startswith("__"): raise AttributeError(n)
+            return V
+    V = Val(); LEFT = Val()
+    class Stop(BaseException): pass
+    class NS(dict):
+        def __getitem__(self, k):
+            self.n += 1
+            if self.n > 400: raise Stop
+            v = dict.get(self, k, None)
+            if k == "m" and v is LEFT or k == "open" and v is None:
+                f = sys._getframe(1)
+                if f.f_code.co_filename == "<cell>":
+                    line, _, col, _ = list(f.f_code.co_positions())[f.f_lasti // 2]
+                    self.seen.add((k, line or 0, col or 0))
+                if k == "m": return V       # so a name the cell binds to what it read is not the leftover itself
+            return dict.__getitem__(self, k)
+    N = lambda: R.choice(("m", "m", "m", "open", "a", "V"))
+    def comp(d):
+        n, k = N(), R.randrange(4)
+        tail = "for " + R.choice((n, n + ", " + N())) .replace("V", "a") + " in V" + (" if " + expr(d - 1) if R.random() < .2 else "")
+        return ("[" + expr(d - 1) + " " + tail + "]", "{0: " + expr(d - 1) + " " + tail + "}", "list(" + expr(d - 1) + " " + tail + ")",
+                "[V for a in " + expr(d - 1) + "]")[k]
+    def params(d):
+        ps, dflt = [], False
+        for n in R.sample(("m", "open", "a"), R.randrange(3)):
+            dflt = dflt or R.random() < .6
+            ps.append(n + (": " + expr(d - 1) if R.random() < .15 else "") + ("=" + expr(d - 1) if dflt else ""))
+        if R.random() < .3: ps += ["*", "k=" + expr(d - 1)]
+        return ps
+    def expr(d):
+        if d <= 0 or R.random() < .4: return N()
+        e = lambda: expr(d - 1)
+        k = R.randrange(9)
+        if k == 0: return e() + "(" + e() + ")"
+        if k == 1: return "[" + e() + ", " + e() + "]"
+        if k == 2: return "(lambda " + ", ".join(p for p in params(d) if ":" not in p.split("=")[0]) + ": " + e() + ")"
+        if k in (3, 4): return comp(d)
+        if k == 5: return "(" + e() + " if " + e() + " else " + e() + ")"
+        if k == 6: return "V[" + e() + "]"
+        if k == 7: return "(" + e() + " and " + e() + ")"
+        return "f'{V and 1}{" + N() + " and 1}'"
+    def target(d):
+        n = R.choice(("m", "m", "open", "a"))
+        return R.choice((n, n, n, n + ", " + R.choice(("m", "a", "open")), "[" + n + ", *a]", "(" + n + ", V[" + expr(d - 1) + "])", "V[" + expr(d) + "]", "V[" + comp(d) + "]", "V.x"))
+    def block(depth, ind, d):
+        return "\n".join(stmt(depth, ind, d) for _ in range(R.randrange(1, 3)))
+    def stmt(depth, ind, d=2):
+        k, n = R.randrange(20), R.choice(("m", "m", "open", "a"))
+        if k < 5: return ind + target(d) + " = " + expr(d)
+        if k < 6: return ind + n + " += " + expr(d)
+        if k < 7: return ind + n + ": " + expr(1) + " = " + expr(d)
+        if k < 11:
+            deco = ind + "@" + "V(" + expr(1) + ")\n" if R.random() < .15 else ""
+            head = deco + ind + "def " + n + "(" + ", ".join(params(d)) + ")" + (" -> " + expr(1) if R.random() < .15 else "") + ":"
+            if depth <= 0 or R.random() < .3: return head + " return " + expr(d)
+            return head + "\n" + block(depth - 1, ind + "    ", d) + "\n" + ind + "    return " + expr(d)
+        if k < 12: return ind + R.choice(("import math as " + n, "from math import pi as " + n))
+        if k < 13: return ind + "del " + R.choice((n, "V[" + expr(1) + "]"))
+        if k < 15 and depth > 0: return ind + "if " + expr(1) + ":\n" + block(depth - 1, ind + "    ", d)
+        if k < 17 and depth > 0: return ind + "for " + R.choice((n, n + ", a", "V[" + expr(1) + "]")) + " in V:\n" + block(depth - 1, ind + "    ", d)
+        if k == 17 and R.random() < .3:      # what the dialect has no form of: it must not compile
+            return ind + R.choice(("(" + n + " := V)", "with V as " + n + ": pass", "try: V\n" + ind + "except Exception as " + n + ": pass", "match V:\n" + ind + "    case " + n + ": pass", "class " + n + ": x = " + n, "global " + n))
+        return ind + expr(d)
+    def plain(c):
+        return c.replace(co_flags=c.co_flags & ~restricted.CO_RESTRICTED, co_consts=tuple(plain(k) if isinstance(k, types.CodeType) else k for k in c.co_consts))
+    out = dict(cells=count, ran=0, refused=0, forbidden_ran=0, leftover=0, own=0, cells_leftover=0, wrong=[], missed=[])
+    for _ in range(count):
+        src = "\n".join(stmt(1, "") for _ in range(R.randrange(1, 5)))
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")     # calling a literal, which the compiler remarks on
+                co = restricted.compile_cell(src, nodes=${JSON.stringify(NODES)})
+        except (SyntaxError, restricted.NotInDialect):
+            out["refused"] += 1
+            continue
+        if any(isinstance(x, (ast.NamedExpr, ast.With, ast.Try, ast.Match, ast.ClassDef, ast.Global)) for x in ast.walk(ast.parse(src))): out["forbidden_ran"] += 1
+        said = {}
+        for n, pos, mine, _gone in reads(src, co):
+            key = (n, *pos)
+            said[key] = said.get(key, False) or mine
+        ns = NS(m=LEFT, a=V, V=V); ns.n, ns.seen = 0, set()
+        depth = sys.getrecursionlimit()
+        sys.setrecursionlimit(len(__import__("inspect").stack(0)) + 120)
+        try: exec(plain(co), ns)
+        except (Exception, Stop): pass
+        finally: sys.setrecursionlimit(depth)
+        out["ran"] += 1
+        out["leftover"] += len(ns.seen); out["cells_leftover"] += bool(ns.seen)
+        out["own"] += sum(1 for k, v in said.items() if v and k[0] in ("m", "open"))
+        for key in ns.seen:
+            if key not in said: out["missed"].append([src, key])
+            elif said[key]: out["wrong"].append([src, key])
+    out["wrong_count"] = len(out["wrong"]); out["wrong"] = sorted(out["wrong"], key=lambda w: len(w[0]))[:5]; out["missed"] = out["missed"][:5]
+    return json.dumps(out)
+def _bound_first_line(src):         # a def's name from its first line, and every Store in a target
+    at, gone = {}, set()
+    for s in ast.parse(src).body:
+        if isinstance(s, ast.FunctionDef): at.setdefault(s.name, (s.lineno, s.col_offset))
+    return at, gone
+def _bound_any_store(src):
+    at, gone = {}, set()
+    for s in ast.parse(src).body:
+        if isinstance(s, ast.Assign):
+            for t in s.targets:
+                for n in ast.walk(t):
+                    if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store): at.setdefault(n.id, (s.end_lineno, s.end_col_offset))
+    return at, gone
+`;
+
+test("over random cells, no read the interpreter gives a leftover is one the check calls the cell's own", { timeout: 180000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const g = py.globals.get("dict")();
+    py.runPython(GENERATOR, { globals: g });
+    const run = (args) => JSON.parse(py.runPython(`_callers_generate(${args})`, { globals: g }));
+    const got = run("20261223, 6000");
+    t.diagnostic(JSON.stringify(got));
+    assert.deepStrictEqual([got.wrong, got.missed, got.forbidden_ran], [[], [], 0]);
+    // Not vacuous: the cells ran, many read a leftover, and the check did call many reads the cell's own.
+    assert.ok(got.ran > 3000 && got.cells_leftover > 1500 && got.own > 500, JSON.stringify(got));
+    // The two rules this one replaced are each found out by the first 1,500 of the same cells.
+    for (const rule of ["_bound_first_line", "_bound_any_store"]) {
+        const bad = run(`20261223, 1500, ${rule}`);
+        t.diagnostic(`${rule}: ${bad.wrong_count} disagreements, e.g. ${JSON.stringify(bad.wrong[0])}`);
+        assert.ok(bad.wrong_count > 0, `${rule} passes: the cells do not reach it`);
+    }
 });
 
 // --- a decimal context an approved cell left ---
