@@ -6,7 +6,9 @@ import { JSDOM } from "jsdom";
 const { markdown } = await import("../src/sidebar/format.ts");
 const { parseFileLink } = await import("../src/sidebar/transcript/file-links.ts");
 
-const { document } = new JSDOM("<body></body>").window;
+const { installTooltipLayer } = await import("../src/sidebar/tooltip-layer.ts");
+
+const { document } = new JSDOM("<body></body>", { pretendToBeVisual: true }).window;
 /** The element a reply draws, read back as a browser parsed it, never as markup. */
 const draw = (md) => { const d = document.createElement("div"); d.innerHTML = markdown(md, { math: true, file: parseFileLink }); return d; };
 const PLAIN = ["class", "data-file", "data-tip", "type"];
@@ -26,6 +28,22 @@ test("a name with quotes, angle brackets or an ampersand reads back whole, from 
             assert.equal(btn.children.length, 0);
         }
     }
+});
+
+test("the tip a pointer draws shows such a name as text, markdown and HTML included", () => {
+    const stop = installTooltipLayer(document, document);
+    try {
+        for (const name of [`a"b.txt`, `"><img src=x>.txt`, "<b>x<b>", "**x**", "`x`", "&lt;", "[x](msg:-1)"]) {
+            const d = draw(`[it](/files/agent/${encodeURIComponent(name).replace(/\(/g, "%28").replace(/\)/g, "%29")})`);
+            document.body.appendChild(d);
+            d.querySelector("button.md-file").dispatchEvent(new document.defaultView.Event("pointerover", { bubbles: true }));
+            const tip = document.querySelector(".tt-layer");
+            assert.equal(tip.hidden, false, name);
+            assert.equal(tip.textContent, `/files/agent/${name}`);
+            assert.equal(tip.children.length, 0, `${name}: no element from the name`);
+            d.remove();
+        }
+    } finally { stop(); }
 });
 
 test("a name that spells one of the renderer's placeholders is that name, never what the placeholder holds", () => {

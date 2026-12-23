@@ -203,6 +203,20 @@ export class FilesTree {
     }
 
     /**
+     * An open folder's listing, paged until it shows `name`, has no page left, or a page fails (its `error`).
+     * @param path the open folder, as a shown path
+     * @param name the shown name looked for
+     * @returns the settled listing, or undefined when the folder is not open
+     */
+    async find(path: string, name: string): Promise<DirState | undefined> {
+        for (;;) {
+            const d = await this.settled(path);
+            if (!d || d.error || !d.next || d.entries.some((e) => e.name === name)) return d;
+            this.more(path);
+        }
+    }
+
+    /**
      * Open every folder down to `path` (shown names, one `files.list` per folder, paging to find a name), so the tree shows
      * it expanded and a view can list it. It only lists: a path that is not a folder of the session's files (see
      * `parsePath`), one that does not exist, a file, or a name two entries share, answers with the sentence for why not
@@ -215,14 +229,9 @@ export class FilesTree {
         this.open("");
         let cur = "";
         for (const seg of p === "" ? [] : p.split("/")) {
-            let d = await this.settled(cur);
-            for (;;) {
-                if (!d) return fail(noSuchFolder(p));
-                if (d.error) return fail(d.error);
-                if (!d.next || d.entries.some((e) => e.name === seg)) break;
-                this.more(cur);
-                d = await this.settled(cur);
-            }
+            const d = await this.find(cur, seg);
+            if (!d) return fail(noSuchFolder(p));
+            if (d.error) return fail(d.error);
             const hits = d.entries.filter((e) => e.name === seg);
             if (hits.length === 0) return fail(noSuchFolder(p));
             if (hits.length > 1) return fail(`Two entries are named “${seg}”, so it cannot be opened`);
@@ -448,12 +457,13 @@ const parentOf = (p: string): string => p.slice(0, Math.max(0, p.lastIndexOf("/"
  * that could not be listed for another reason is not climbed past: whether it exists is not known.
  * @param go the panel's own navigation: null when it worked, else the sentence for why not
  * @param folder the folder asked for, as a shown path
+ * @param live whether this is still the request to answer: once it is not, nothing more is listed or moved
  * @returns the folder listed, or `msg`, why none was
  */
-async function goToNearest(go: (path: string) => Promise<string | null>, folder: string): Promise<{ at: string; msg?: string }> {
+async function goToNearest(go: (path: string, live: () => boolean) => Promise<string | null>, folder: string, live: () => boolean): Promise<{ at: string; msg?: string }> {
     for (let at = folder; ; at = parentOf(at)) {
-        const msg = await go(at);
-        if (!msg) return { at };
+        const msg = await go(at, live);
+        if (!msg || !live()) return { at };
         if (at === "" || msg !== noSuchFolder(at)) return { at, msg };
     }
 }
@@ -491,8 +501,9 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
         return action ? <FileRowMenu store={store} sessionKey={sessionKey} entry={e} label={rowLabel(e)} action={action} /> : null;
     };
     /** Go to a folder: open the way to it, make it the view's folder, and in the tree scroll it into view. */
-    const go = async (path: string): Promise<string | null> => {
+    const go = async (path: string, live?: () => boolean): Promise<string | null> => {
         const r = await tree.reveal(path);
+        if (live && !live()) return null;   // a later "go to" is being answered: this one moves nothing
         if (!r.ok) return r.message;
         const p = parsePath(path) ?? "";
         setCwd(p);
@@ -517,23 +528,32 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
     const [target, setTarget] = useState<string | undefined>(undefined);   // state: ui (the shown path a "go to" marks; none until one is asked for)
     const [note, setNote] = useState<string | null>(null);   // state: ui (why a "go to" marked nothing, under the path bar)
     const hash = parseSessionKey(sessionKey)?.hash ?? sessionKey;
-    useEffect(() => fileGoTo.subscribe(() => {   // runs now (a request made before this panel mounted) and on each request
-        const req = takeFileGoTo(hash);
-        if (!req) return;
-        setTarget(undefined);
-        setNote(null);
-        const parent = parentOf(req.path), name = req.path.slice(parent.length + (parent ? 1 : 0));
-        void goToNearest(go, parent).then(({ at, msg }) => {
+    useEffect(() => {
+        let asked = 0;   // the newest request; an answer to an older one, or one after the panel left, is dropped
+        const answer = async (path: string): Promise<void> => {
+            const mine = ++asked, live = () => mine === asked;
+            setTarget(undefined);
+            setNote(null);
+            const parent = parentOf(path), name = path.slice(parent.length + (parent ? 1 : 0));
+            const { at, msg } = await goToNearest(go, parent, live);
+            if (!live()) return;
             if (msg) { setNote(msg); return; }
             if (at !== parent) { setNote(GO_TO_SENTENCE.missing(name)); return; }
-            const same = (tree.dirs.value.get(parent)?.entries ?? []).filter((e) => e.name === name);
+            const d = await tree.find(parent, name);   // the file may be past the folder's first page
+            if (!live()) return;
+            const same = (d?.entries ?? []).filter((e) => e.name === name);
             if (same.length === 1) {
-                setTarget(req.path);
-                if (previewOn() && canPreview(same[0]!, false)) openFilePreview(sessionKey, req.path, rowLabel(same[0]!));
+                setTarget(path);
+                if (previewOn() && canPreview(same[0]!, false)) openFilePreview(sessionKey, path, rowLabel(same[0]!));
             }
-            else setNote(same.length ? GO_TO_SENTENCE.shared(name) : GO_TO_SENTENCE.missing(name));
+            else setNote(same.length ? GO_TO_SENTENCE.shared(name) : d?.error ?? GO_TO_SENTENCE.missing(name));
+        };
+        const off = fileGoTo.subscribe(() => {   // runs now (a request made before this panel mounted) and on each request
+            const req = takeFileGoTo(hash);
+            if (req) void answer(req.path);
         });
-    }), [hash, tree]);
+        return () => { asked++; off(); };
+    }, [hash, tree]);
     const nav: FilesNav = {
         canBack: hist.back.length > 0, canForward: hist.forward.length > 0,
         onBack: () => step(hist.back[hist.back.length - 1], goBack), onForward: () => step(hist.forward[0], goForward),

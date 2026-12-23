@@ -913,6 +913,53 @@ test("a file whose folder is gone lists the nearest folder that exists, and name
     assert.equal(marked().length, 0);
 });
 
+test("a file past its folder's first page is marked, and a name on no page says so once every page is read", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    await setup([dir("agent", ["a", "b", "c", "d", "e"].map((n) => file(`${n}.txt`)))], 2);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/e.txt");
+    await until(() => marked().length > 0);
+    assert.equal(marked()[0]?.querySelector(".fp-name").textContent, "e.txt");
+    assert.equal(sayings(), undefined);
+    requestFileGoTo("aaaa0001", "agent/z.txt");
+    await until(() => sayings());
+    assert.equal(sayings(), GO_TO_SENTENCE.missing("z.txt"));
+    assert.equal(marked().length, 0);
+});
+
+test("a page that fails while the file is looked for shows the failure, never that the file is not listed", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    await setup([dir("agent", ["a", "b", "c"].map((n) => file(`${n}.txt`)))], 2);
+    const list = store.listFiles.bind(store);
+    store.listFiles = (k, p, cursor, m) => p === "agent" && cursor ? Promise.resolve({ ok: false, error: { code: "internal", message: "the page failed" } }) : list(k, p, cursor, m);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/c.txt");
+    await until(() => sayings());
+    assert.match(sayings(), /the page failed/);
+    assert.equal(marked().length, 0);
+});
+
+test("a late answer to an earlier request moves, marks and says nothing over the later one's", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    for (const first of ["agent/slow/x.txt", "agent/slow/gone.txt", "agent/slow/no/deep/y.txt"]) {
+        await setup([dir("agent", [dir("slow", [file("x.txt"), file("w.txt")]), file("top.txt")])]);
+        let release; const gate = new Promise((r) => { release = r; });
+        const list = store.listFiles.bind(store);
+        store.listFiles = async (k, p, cursor, m) => { if (p === "agent/slow") await gate; return list(k, p, cursor, m); };
+        filesMode.value = "list";
+        await mountPanel();
+        requestFileGoTo("aaaa0001", first);
+        await flush();
+        requestFileGoTo("aaaa0001", "agent/top.txt");
+        await until(() => marked().length > 0);
+        release();
+        await flush(20); await frame();
+        assert.equal(marked()[0]?.querySelector(".fp-name").textContent, "top.txt", first);
+        assert.equal(sayings(), undefined, first);
+        assert.equal(root.querySelector(".fp-crumb[aria-current=location]")?.textContent, "agent", first);
+    }
+});
+
 test("a folder that cannot be opened shows go's own message and marks nothing", async () => {
     const { requestFileGoTo } = await goToSignal();
     await setup(GOTO_TREE);
