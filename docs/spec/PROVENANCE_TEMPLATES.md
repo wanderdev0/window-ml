@@ -987,7 +987,9 @@ each further one draws as plain output with a line saying so (`tests/sidebar-vie
 2026-12-19 (arm64, node 26, jsdom, a 200-item list of links, medians of 7): one embed is about 805 elements and 50 KB
 of HTML, 0.5 ms to check and render and about 4.5 ms to draw, all linear in the count; a 1,000-item value costs the
 same, since `VIEW_MAX_ITEMS` holds. Ten embeds are about 8,000 elements, 0.5 MB and 40 ms; a hundred would be about
-80,000 elements, 5 MB and 0.45 s. The figure is PROVISIONAL like the rest: no answer seen so far embeds more than a
+80,000 elements, 5 MB and 0.45 s. A `Table` costs its cells: measured the same way on 2026-12-23, 200 rows of 8 columns
+are about 3,400 elements, 93 KB of HTML, 1 ms to check and render and 11 ms to draw, and ten of them 34,000 elements,
+0.9 MB and 126 ms. The figure is PROVISIONAL like the rest: no answer seen so far embeds more than a
 few views.
 
 ### Applying a compiled view
