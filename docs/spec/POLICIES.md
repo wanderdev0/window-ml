@@ -550,6 +550,12 @@ tree's evaluator and by the policy realm on the predicate. A probe the realm can
 `sed` have no shipped manifest, so they get no flag probes and the card says no manifest describes them. The calls the
 run made are then asked the derivation's half of the same question.
 
+A flag with an effect that the card does not list is searched for in every base call the rule's constants give: after
+each way its subcommand can stand there (the plain one, and at most two behind the rule's own options), at every place.
+The search has bounds: 64 ways of satisfying the rule, 128 words read per base call for where a subcommand can stand, and
+20,000 calls built for one rule. Past any of them, with no admitted call found, the rule is REFUSED as too large to
+describe; it never passes with that flag unprobed.
+
 The card leads with what the rule does and its DERIVED breadth, one line per dimension, always the same lines in the same
 order; then how many of the run's judged calls it matches (a count, never a call), what else it covers, the model's name
 for the rule, the sentence, and the predicate as code. The model's `when` text is not on the card; the
@@ -557,7 +563,8 @@ step's raw view shows it, under a line saying it is what the model sent and not 
 from the rule is drawn as plain text, and no warning is dropped for length. The breadth may overstate what the rule
 admits and never understates it. Where every value the rule admits as the first word a program or subcommand reads is one
 of its own subcommands, the lines leave out that level's own options and its other subcommands, which no admitted call can
-use: this never drops an effect of an admitted call. For an `allow` that errs toward caution; for a `deny` or an `ask` it means the rule may
+use: this never drops an effect of an admitted call. A rule that pins options before its subcommand may list flags no
+admitted call can carry; it never lists fewer. For an `allow` that errs toward caution; for a `deny` or an `ask` it means the rule may
 stop fewer calls than the lines read, and the sentence and the predicate are exact.
 
 **How a measured breadth is probed** (lane 2's red team, 2026-10-15, and the ruling on it). The worker runs the proposal
