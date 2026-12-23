@@ -2,6 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import net from "node:net";
 import vm from "node:vm";
 import { startPageServer } from "../examples/cross-page/serve.mjs";
 import { fixNewDate, replayFromEnv, replayTime, REPLAY_NOW } from "./e2e/replay.mjs";
@@ -40,11 +41,20 @@ test("only a bare new Date() and Date() are fixed: Date.now() runs on, and dates
 
 // --- the page server on a taken port ---
 
+/** Listen on `port` (0: any free one), and close again; resolves the port, rejects when it is taken. */
+const listenOnce = (/** @type {number} */ port) => new Promise((resolve, reject) => {
+    const srv = net.createServer().once("error", reject);
+    srv.listen(port, "127.0.0.1", () => { const at = /** @type {net.AddressInfo} */ (srv.address()).port; srv.close(() => resolve(at)); });
+});
+
 test("startPageServer rejects on a taken port, either one, and leaves nothing listening", async () => {
     const held = await startPageServer({});
     const outer = Number(new URL(held.url).port), cross = Number(new URL(held.crossOrigin).port);
     try {
-        await assert.rejects(startPageServer({ port: outer }), { code: "EADDRINUSE" });
+        // The cross-domain server is up by the time the taken `port` is found, so its port is the one that could stay held.
+        const crossPort = await listenOnce(0);
+        await assert.rejects(startPageServer({ port: outer, crossPort }), { code: "EADDRINUSE" });
+        assert.equal(await listenOnce(crossPort), crossPort);
         await assert.rejects(startPageServer({ crossPort: cross }), { code: "EADDRINUSE" });
     } finally { await held.stop(); }
 });

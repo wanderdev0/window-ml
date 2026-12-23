@@ -713,7 +713,7 @@ export async function runOnce(cfg = {}) {
             ...(shell ? { shellEnabled: true, shellRoots: [workspace], shellSandbox: true, autoApproveReadonly: false } : {}),
         });
         // After the policies, whose seeding restarts the worker, and before any page opens.
-        if (replayAt != null) await fixClock(ext, replayAt);
+        const fixWorkerClock = replayAt == null ? null : await fixClock(ext, replayAt);
         // For a test of the seeding itself: look at the extension once every seed is written, before the run.
         if (cfg.afterSeed) await cfg.afterSeed(ext);
         if (shell) {
@@ -896,6 +896,7 @@ export async function runOnce(cfg = {}) {
         };
         const launchArgs = { task, needsHandle, toolNames: tools, toolTokens, python, extra: { ...agentOptions, ...(sampling ? { sampling } : {}) }, stream, factoryTools: FACTORY_TOOLS };
         if (!surface) try {
+            await fixWorkerClock?.();
             await page.evaluate(launchInPage, launchArgs);
         } catch (e) { error = String(e); }
         if (error) log(`  [launch error] ${error.slice(0, 400)}`);
@@ -905,6 +906,7 @@ export async function runOnce(cfg = {}) {
         /** Fire one turn without awaiting it: on the stashed handle (a console run), or as a person's Send (a UI run). */
         const startTurn = surface ? async (t) => {
             try {
+                await fixWorkerClock?.();
                 if (uiHash == null) {
                     const tabId = noTab ? NO_TAB : await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((x) => x.url?.startsWith(u))?.id, site.url);
                     // approvalRouting "both": the gates stay in the UI and are ALSO ruled on through __mlApprovals, as a
@@ -925,6 +927,7 @@ export async function runOnce(cfg = {}) {
                 return null;
             }, t);
             try {
+                await fixWorkerClock?.();
                 if (await run(t) !== "lost") return;
                 // The worker still holds the session: rebuild the handle on this document, continuing it by its hash.
                 const hash = [...events].reverse().find((e) => e.session?.hash)?.session.hash;
