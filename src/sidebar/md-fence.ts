@@ -29,18 +29,28 @@ export function openFenceAt(lines: string[]): { at: number; ch: "`" | "~"; n: nu
 /** `src` with each fenced block replaced by `fn(lang, code)`. A fence with a language word that is never closed runs to the end, as CommonMark reads it; a bare one that is never closed is left as text;
  *  text outside the fences is returned unchanged for the caller's own passes. */
 export function replaceFences(src: string, fn: (lang: string, code: string) => string): string {
-    const lines = src.split("\n");
-    const out: string[] = [];
+    let out = "", at = 0;
+    for (const f of fencesOf(src)) { out += src.slice(at, f.from) + fn(f.lang, f.code); at = f.to; }
+    return out + src.slice(at);
+}
+
+/**
+ * Each fenced block {@link replaceFences} replaces, in order: its offsets (whole lines, without the last line's break), its
+ * language and its code. For a reader that must agree with the renderer about what a fence is, and keep the text's offsets.
+ */
+export function fencesOf(src: string): { from: number; to: number; lang: string; code: string }[] {
+    const lines = src.split("\n"), starts: number[] = [], out: { from: number; to: number; lang: string; code: string }[] = [];
+    for (let i = 0, at = 0; i < lines.length; at += lines[i++].length + 1) starts.push(at);
     for (let i = 0; i < lines.length; i++) {
         const o = openingFence(lines[i]);
-        if (!o) { out.push(lines[i]); continue; }
+        if (!o) continue;
         let j = i + 1;
         while (j < lines.length && !closesFence(lines[j], o.ch, o.n)) j++;
         // A bare fence line with nothing after it to close it is most likely the CLOSER of a block opened mid-line
         // (`here: ```js`), not an opener: left as text for the caller's mid-line pass.
-        if (!o.lang && j >= lines.length) { out.push(lines[i]); continue; }
-        out.push(fn(o.lang, lines.slice(i + 1, j).join("\n")));
+        if (!o.lang && j >= lines.length) continue;
+        out.push({ from: starts[i], to: j < lines.length ? starts[j] + lines[j].length : src.length, lang: o.lang, code: lines.slice(i + 1, j).join("\n") });
         i = j;
     }
-    return out.join("\n");
+    return out;
 }

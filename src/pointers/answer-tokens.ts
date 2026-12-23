@@ -15,6 +15,7 @@
 /** One piece of a split answer: literal markdown, or a resolved-later token reference. `embed` = image form
  *  (`![…]`, expand in place); else the link form (`[…]`, a clickable jump to the output). */
 import { TOKEN_HEX_SRC, TOOL_NAME_SRC, isTokenShape } from "./token-id";
+import { drawnCitations } from "./citation-mention";
 import { isViewRef, VIEW_REF_SRC } from "../view/view-name";
 
 export type AnswerSegment =
@@ -35,65 +36,26 @@ export type AnswerSegment =
 // The BARE view form `![caption](@view:<id>)` (group 7) names a compiled view alone: the surface finds the view's record
 // in this run and draws it over the output the record names (a segment with `bare`, and no `id` of its own). Only as
 // an embed, with a well-formed id and nothing after it; the link form, a pipe or a slot stays prose.
+// A label starts at its own bracket: it holds none, so an unclosed one before it (`on [0, 1) see [9](…)`) stays text.
 // In both forms the view may be written by its NAME instead (view-name.ts); what has an id's form is an id.
-const tokenLinkRe = (): RegExp => new RegExp(`(!?)\\[([^\\]]*)\\]\\((?:@tool:(${TOKEN_HEX_SRC}|${TOOL_NAME_SRC})(?::(in|out))?(?:\\s*\\|\\s*(?:view:(?:@view:)?(${VIEW_REF_SRC})|([a-z][a-z0-9]*)))?|@view:(${VIEW_REF_SRC}))\\)`, "g");
+const tokenLinkRe = (): RegExp => new RegExp(`(!?)\\[([^\\[\\]]*)\\]\\((?:@tool:(${TOKEN_HEX_SRC}|${TOOL_NAME_SRC})(?::(in|out))?(?:\\s*\\|\\s*(?:view:(?:@view:)?(${VIEW_REF_SRC})|([a-z][a-z0-9]*)))?|@view:(${VIEW_REF_SRC}))\\)`, "g");
 const isHex6 = (s: string): boolean => isTokenShape(s);
 /** Whether a match wrote `| view:` in a form that is not a view embed, and so is no token at all. */
 const badViewForm = (m: RegExpMatchArray): boolean =>
     m[5] !== undefined && (m[1] !== "!" || m[4] === "in" || !isHex6(m[3]) || !isViewRef(m[5]));
 /** Whether a match is the bare view form written as one: an embed with a well-formed view id. */
-const bareView = (m: RegExpMatchArray): boolean => m[7] !== undefined && m[1] === "!" && isViewRef(m[7]) && !nestedLabel(m);
-/** Whether a match began at an OUTER bracket, so its "label" holds another embed's opening (`![see ![x](@view:<id>)](a.png)`):
- *  a view embed inside an image's alt text or a link's text is mentioned there, not placed, and stays prose. */
-const nestedLabel = (m: RegExpMatchArray): boolean => m[2].includes("[");
+const bareView = (m: RegExpMatchArray): boolean => m[7] !== undefined && m[1] === "!" && isViewRef(m[7]);
 
-/** The character ranges of markdown CODE — fenced blocks and inline `` ` `` spans.
- *
- *  A citation inside code is being MENTIONED, not used: the model writes ``` `![example](@tool:abc1234)` ```
- *  to EXPLAIN the syntax, and rendering it swallows the explanation and shows the thing being described in
- *  place of the description. It is the rule the `@tool:` macro already follows in `exec` — a C macro does
- *  not expand inside a string or a comment — arrived at here from the other direction.
- *
- *  Fences are matched FIRST and their interior is skipped wholesale, because a fenced block may contain an
- *  odd number of backticks and pairing them across it would mark half the document as code. Inline spans
- *  honour the CommonMark run rule: a span opened with N backticks closes on the next run of exactly N.
- *
- *  A 4-SPACE INDENTED BLOCK IS DELIBERATELY NOT CODE HERE, because it is not code in the renderer either —
- *  `markdown()` emits an ordinary paragraph for it. This function exists to keep the citation parser and the
- *  text renderer agreeing about what code is, so calling an indented block code would leave an unexpanded
- *  `![x](@tool:…)` sitting in plain prose, which reads as a BROKEN citation rather than as an explanation.
- *  If the renderer ever grows indented-code support, this has to grow with it — `tests/answer-tokens` pins
- *  both halves of that coupling so the decision surfaces instead of drifting. */
-export function codeRanges(md: string): [number, number][] {
-    const out: [number, number][] = [];
-    const fence = /^[ \t]*(`{3,}|~{3,})[^\n]*$/gm;
-    let m: RegExpExecArray | null;
-    let openAt = -1, marker = "";
-    while ((m = fence.exec(md))) {
-        if (openAt < 0) { openAt = m.index; marker = m[1][0].repeat(3); }
-        else if (m[1][0].repeat(3) === marker) { out.push([openAt, m.index + m[0].length]); openAt = -1; }
-    }
-    if (openAt >= 0) out.push([openAt, md.length]);   // an UNCLOSED fence runs to the end — as markdown renders it
-    const inFence = (i: number) => out.some(([a, b]) => i >= a && i < b);
-    const tick = /`+/g;
-    while ((m = tick.exec(md))) {
-        if (inFence(m.index)) continue;
-        const run = m[0].length, from = m.index;
-        const close = new RegExp("(?<!`)`{" + run + "}(?!`)", "g");
-        close.lastIndex = from + run;
-        const c = close.exec(md);
-        if (!c || inFence(c.index)) continue;         // unterminated → not a span; leave the rest alone
-        out.push([from, c.index + run]);
-        tick.lastIndex = c.index + run;
-    }
-    return out;
+/** The citations of `md` that are DRAWN, in order: each written as a token (`isAlias` confirms a tool name; without it every
+ *  name counts) and used, not mentioned (citation-mention.ts). What every reader below starts from, so none disagrees. */
+function citations(md: string, isAlias: (name: string) => boolean): RegExpMatchArray[] {
+    // A view embed names the output by its minted id, as an embed of its result, and the view by a well-formed id:
+    // anything else written with `| view:` is not a token (an alias, `:in`, the link form, a bad check character).
+    const found = [...md.matchAll(tokenLinkRe())].filter((m) => m[7] !== undefined ? bareView(m) : !badViewForm(m) && (isHex6(m[3]) || isAlias(m[3])));
+    const spans = found.map((m): [number, number] => [m.index ?? 0, (m.index ?? 0) + m[0].length]);
+    const drawn = drawnCitations(md, spans);
+    return found.filter((_, i) => drawn.has(spans[i]));
 }
-
-/** Is this offset inside markdown code? Shared by every pointer parser, so a citation the ANSWER renderer
- *  refuses to expand is one the PROSE renderer refuses to link — the two disagreeing would be worse than
- *  either behaviour on its own. */
-export const inCode = (ranges: [number, number][], at: number): boolean =>
-    ranges.some(([a, b]) => at >= a && at < b);
 
 /**
  * Split answer markdown into prose + token segments. A 6-hex token always splits; a non-hex TOOL-NAME alias splits
@@ -102,30 +64,14 @@ export const inCode = (ranges: [number, number][], at: number): boolean =>
  */
 export function splitAnswer(md: string, isAlias?: (name: string) => boolean): AnswerSegment[] {
     const out: AnswerSegment[] = [];
-    const code = codeRanges(md);
     let last = 0;
-    for (const m of md.matchAll(tokenLinkRe())) {
+    for (const m of citations(md, (name) => !!isAlias?.(name))) {
         const [full, bang, label, id, slot, view, fmt, bare] = m;
         const at = m.index ?? 0;
-        if (bare !== undefined) {
-            // The bare form: an embed of a well-formed view id, outside code, or prose.
-            if (!bareView(m) || inCode(code, at)) continue;
-            if (at > last) out.push({ kind: "prose", text: md.slice(last, at) });
-            out.push({ kind: "token", embed: true, label: label || "", id: "", slot: "out", view: bare, bare: true });
-            last = at + full.length;
-            continue;
-        }
-        // A view embed names the output by its minted id, as an embed of its result, and the view by a well-formed id:
-        // anything else written with `| view:` is not a token (an alias, `:in`, the link form, a bad check character).
-        if (badViewForm(m) || (m[5] !== undefined && nestedLabel(m))) continue;
-        // A non-hex id is only a token when the caller confirms it's a real tool that ran — otherwise leave the
-        // whole span as ordinary markdown (don't advance `last`, so it flows into the surrounding prose verbatim).
-        if (!isHex6(id) && !(isAlias?.(id))) continue;
-        // Inside code it is being explained, not cited. Same non-advance of `last`, so it stays verbatim.
-        if (inCode(code, at)) continue;
         if (at > last) out.push({ kind: "prose", text: md.slice(last, at) });
-        out.push({ kind: "token", embed: bang === "!", label: label || "", id, slot: (slot as "in" | "out") || "out", ...(fmt ? { fmt } : {}), ...(view ? { view } : {}) });
         last = at + full.length;
+        if (bare !== undefined) out.push({ kind: "token", embed: true, label: label || "", id: "", slot: "out", view: bare, bare: true });
+        else out.push({ kind: "token", embed: bang === "!", label: label || "", id, slot: (slot as "in" | "out") || "out", ...(fmt ? { fmt } : {}), ...(view ? { view } : {}) });
     }
     if (last < md.length) out.push({ kind: "prose", text: md.slice(last) });
     return out.length ? out : [{ kind: "prose", text: md }];
@@ -141,12 +87,10 @@ export const hasTokens = (md: string, isAlias?: (name: string) => boolean): bool
  *  appended) and to drive `res.outputs`; an alias that resolves to no render is harmlessly skipped downstream. */
 export function tokenIdsIn(md: string): Set<string> {
     const ids = new Set<string>();
-    const code = codeRanges(md || "");
-    // Same code exclusion as `splitAnswer`, or a citation that is only MENTIONED would still dedup the
+    // The same rule as `splitAnswer`, or a citation that is only MENTIONED would still dedup the
     // bottom-of-answer render — removing an output on the strength of a mention that never showed it.
     // The bare view form names no output id of its own: its record does, and only the surface reads records.
-    // A view embed in an image's alt text stays prose in `splitAnswer`, so it names no output here either.
-    for (const m of (md || "").matchAll(tokenLinkRe())) if (m[3] !== undefined && !inCode(code, m.index ?? 0) && !badViewForm(m) && !(m[5] !== undefined && nestedLabel(m))) ids.add(m[3]);
+    for (const m of citations(md || "", () => true)) if (m[3] !== undefined) ids.add(m[3]);
     return ids;
 }
 
