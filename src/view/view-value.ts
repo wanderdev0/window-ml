@@ -7,10 +7,10 @@
 // names, counts, item positions), never a value. Pure: the worker hands in the value it resolved from a handle.
 
 import {
-    VIEW_MAX_ITEMS, type Chain, type ChainNeed, type ChainUse, type Level1, type MapCount, type ViewError, type ViewNode,
+    VIEW_MAX_ITEMS, VIEW_MAX_KEY_CHARS, type Chain, type ChainNeed, type ChainUse, type Level1, type MapCount, type ViewError, type ViewNode,
 } from "./view-node";
 import { formatKeyList, outlineOf, requiresOf, stepsKey } from "./view-outline";
-import { isHttpUrl } from "./view-compile";
+import { chainText, isHttpUrl } from "./view-compile";
 import type { Totals } from "./view-table";
 
 /** One place a chain's root stands: the value there, and where it came from (`item 3 of data.items`), for an error. */
@@ -67,12 +67,21 @@ export function isImageRef(v: unknown): boolean {
     return typeof v === "string" && (isHttpUrl(v) || /^data:image\/[a-z0-9.+-]+[;,]/i.test(v));
 }
 
+/** For a table's row read by position (`r[1]`, as a cell array is read in code): the same cell by its column's name, or
+ *  "" where there is no such column, its name is too long to print whole, or what is read is the table itself. */
+function byName(cur: object, chain: Chain, k: number, columns?: readonly unknown[]): string {
+    if (chain.root === "data" && !k) return "";
+    const at = chain.parts[k].key, name = typeof at === "number" ? columns?.[at] : undefined;
+    if (typeof name !== "string" || name.length > VIEW_MAX_KEY_CHARS || !Object.hasOwn(cur, name)) return "";
+    return `; a row is read by column name: ${chainText(chain.root, [...chain.parts.slice(0, k), { key: name, optional: false }])}`;
+}
+
 /**
  * Resolve one chain from one binding of its root, over own keys only. An object's key must be its own (`__proto__`
  * and `constructor` are keys only where the JSON wrote them); an array takes an index below its length and nothing
  * else (`.length` is computation, slice 6).
  */
-function resolveFrom(b: Binding, chain: Chain, totals?: Totals): Resolved {
+function resolveFrom(b: Binding, chain: Chain, totals?: Totals, columns?: readonly unknown[]): Resolved {
     let cur: unknown = b.v;
     let path = chain.root;
     for (let k = 0; k < chain.parts.length; k++) {
@@ -93,7 +102,8 @@ function resolveFrom(b: Binding, chain: Chain, totals?: Totals): Resolved {
             } else return { ok: false, why: `${path} is an array; it has no key ${JSON.stringify(p.key)}` };
         } else if (isPlainObject(cur)) {
             const key = String(p.key);
-            if (!Object.hasOwn(cur, key)) return mayLack ? { ok: true, absent: true } : { ok: false, why: `${path} has no key ${JSON.stringify(key)}; ${formatKeyList(Object.keys(cur))}` };
+            if (!Object.hasOwn(cur, key)) return mayLack ? { ok: true, absent: true }
+                : { ok: false, why: `${path} has no key ${JSON.stringify(key)}; ${formatKeyList(Object.keys(cur))}${byName(cur, chain, k, columns)}` };
             cur = cur[key];
         } else {
             return { ok: false, why: `${path} is ${kindOf(cur)}; it has no ${typeof p.key === "number" ? `item [${p.key}]` : `key ${JSON.stringify(p.key)}`}` };
@@ -145,6 +155,8 @@ function misfit(text: string, need: ChainNeed, v: unknown): string | null {
 export function checkAgainst(l1: Level1, value: unknown, totals?: Totals): Level2 {
     const errors: ViewError[] = [];
     const memo = new Map<string, Walked>();
+    // only a table has totals; its columns, in order, name the cell a positional read meant
+    const columns = totals && isPlainObject(value) && Array.isArray(value.columns) ? value.columns as unknown[] : undefined;
     /** Every binding of a chain's root: `data` once, a `.map` parameter once per item of every place it iterates, up to
      *  VIEW_MAX_ITEMS in all, in document order (the order renderView draws them in). */
     const walk = (use: { chain: Chain; scope: ChainUse["scope"] }): Walked => {
@@ -173,7 +185,7 @@ export function checkAgainst(l1: Level1, value: unknown, totals?: Totals): Level
     for (const use of l1.chains) {
         let failed: string | null = null;
         for (const b of rootBindings(use)) {
-            const r = resolveFrom(b, use.chain, totals);
+            const r = resolveFrom(b, use.chain, totals, columns);
             const why = !r.ok ? r.why : "absent" in r ? null : misfit(use.chain.text, use.need, r.v);
             if (why) { failed = b.where ? `${why} (in ${b.where})` : why; break; }
             if (r.ok && !("absent" in r) && use.need !== "any" && use.need !== "array") {

@@ -264,6 +264,13 @@ A pointer's kind is one of `text`, `json`, `table`, `image`, `code` (`TokenKind`
   (`VIEW_MAX_COLUMNS`) is refused, naming the figure; it is never cut to fit. As with JSON, the compile reads
   registered secrets as their fakes and the person is shown the real cell, so a column whose name is itself a
   registered secret compiles under its fake and draws as plain output.
+
+  Over a table, `data.map(...)` is read as `data.rows.map(...)` (`readAsTable`, applied by the compile and the draw before
+  the level-2 check, so both spellings are one checked tree and one `requires`). Models iterate a table as the array of
+  rows most libraries make it, and it has no other meaning here. Only a bare `data` that is iterated is read so:
+  `data[0]` stays an error, and a JSON object with the keys `columns` and `rows` is not a table. A cell read by
+  position (`r[1]`, as rows are arrays in code) stays an error too, since a column may itself be named `1`; the error
+  names the column at that position and the chain to write (`a row is read by column name: r.units`).
 - Plain text, code and images are never bound as `data`. Text has no paths, and the existing embed draws it.
 
 ### How the model learns the shape

@@ -17,7 +17,7 @@ import { checkAgainst } from "./view-value";
 import { errorLine } from "./view-outline";
 import { renderView, UNKNOWN_ORIGIN, viewOriginOf, type Drawn, type ViewOrigin } from "./view-render";
 import { VIEW_EMBEDS_PER_ANSWER } from "./view-node";
-import { bindTable, tableTotals, VIEW_MAX_COLUMNS, type TableSource, type Totals } from "./view-table";
+import { bindTable, readAsTable, tableTotals, VIEW_MAX_COLUMNS, type TableSource, type Totals } from "./view-table";
 
 /** The most views one answer draws, re-exported where the embed code and its tests have always read it. */
 export { VIEW_EMBEDS_PER_ANSWER };
@@ -113,7 +113,8 @@ export function drawViewEmbed(rec: ViewRecord, id: string, saved: string | undef
         } catch { return { why: `this output's table could not be read, so view @view:${id} is shown as plain output` }; }
     } else try { value = JSON.parse(saved ?? ""); }
     catch { return { why: `this output's saved copy is not one whole JSON value, so view @view:${id} is shown as plain output` }; }
-    const l1 = checkTemplate(rec.template);
+    const written = checkTemplate(rec.template);
+    const l1 = totals ? readAsTable(written) : written; // only a table has totals
     if (l1.errors.length || !l1.tree) return { why: `view @view:${id} does not compile in this version, shown as plain output` };
     const l2 = checkAgainst(l1, value, totals);
     if (l2.errors.length) return { why: `view @view:${id} does not fit this output (${capWhy(errorLine(l2.errors[0]))}), shown as plain output` };

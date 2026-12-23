@@ -117,6 +117,46 @@ test("a DataFrame draws as made by code, a fetched table as copied", () => {
     assert.ok(cells(renderView(tree, data, viewOriginOf("fetch_url"))).every((c) => c.cls === "verbatim"));
 });
 
+// --- what models write for a table's rows ---
+
+test("data.map over a table is data.rows.map: the same answer at the compile and the same drawing", async () => {
+    const p = pointer({ columns: COLS, rows: many(3), shape: [5000, 3] });
+    const nested = "({ data }) => <Stack>{data.rows.map(r => <Stack>{data.rows.map(q => <Text>{q.sku}{r.units}</Text>)}</Stack>)}</Stack>";
+    for (const rows of [TPL, nested]) {
+        const bare = rows.replaceAll("data.rows.map", "data.map");
+        const [a, b] = [await compile(rows, p), await compile(bare, p)];
+        assert.ok(compiled(a) && compiled(b), JSON.stringify(b));
+        assert.deepEqual([b.requires, b.draws], [a.requires, a.draws]);
+        const saved = { columns: COLS, rows: many(3), rowCount: 5000 };
+        const [x, y] = [rows, bare].map((template) => drawViewEmbed({ template }, "abc1234", saved));
+        assert.ok("drawn" in x, JSON.stringify(x));
+        assert.deepEqual(y, x);
+    }
+});
+
+test("only an iterated bare data over a table is read as its rows", async () => {
+    const p = pointer({ columns: COLS, rows: ROWS, shape: [2, 3] });
+    const first = await compile("({ data }) => <Text>{data[0].sku}</Text>", p);
+    assert.match(first.errors[0].text, /^data has no key "0"; keys: columns, rows$/);
+    const map = "({ data }) => <Stack>{data.map(r => <Text>{r.sku}</Text>)}</Stack>";
+    const json = drawViewEmbed({ template: map }, "abc1234", JSON.stringify({ columns: COLS, rows: [{ sku: "A1" }] }));
+    assert.match(json.why, /data is an object; \.map needs an array/);
+    assert.ok("drawn" in drawViewEmbed({ template: map }, "abc1234", JSON.stringify([{ sku: "A1" }])), "a JSON array is iterated as written");
+});
+
+test("a cell read by position is an error naming its column, in the table's order; a column named by a number is itself", async () => {
+    const at = (cell) => `({ data }) => <Stack>{data.rows.map(r => <Text>{${cell}}</Text>)}</Stack>`;
+    const why = async (cell, columns = COLS) => (await compile(at(cell), pointer({ columns, rows: [["A1", 3, 1.5]], shape: [1, 3] }))).errors?.[0].text;
+    assert.match(await why("r[1]"), /^r has no key "1"; keys: sku, units, "unit price"; a row is read by column name: r\.units \(in item 0 of data\.rows\)$/);
+    assert.match(await why("r[2]"), /a row is read by column name: r\["unit price"\]/);
+    assert.doesNotMatch(await why("r[7]"), /read by column name/, "no such column");
+    assert.doesNotMatch(await why("r[1]", ["a", "x".repeat(65), "b"]), /read by column name/, "a name too long to print whole");
+    assert.match(await why("r[0]", ["z", "7", "3"]), /read by column name: r\.z/, "the table's order, not the object's, which lists 3 and 7 first");
+    assert.equal(await why("r[1]", ["a", "1", "b"]), undefined, "the column named 1");
+    const json = drawViewEmbed({ template: at("r[1]") }, "abc1234", JSON.stringify({ columns: ["a", "b"], rows: [{ a: 1, b: 2 }] }));
+    assert.doesNotMatch(json.why, /read by column name/, "JSON rows have no column order");
+});
+
 // --- the outputs the model is told bind as a table ---
 
 /** The pointer one loop step mints from what its tool answered. */

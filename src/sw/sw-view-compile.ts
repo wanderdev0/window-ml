@@ -16,7 +16,7 @@ import { UI_OUT_CAP } from "../contract/contract-chat";
 import { checkTemplate } from "../view/view-compile";
 import { checkAgainst } from "../view/view-value";
 import { errorLine } from "../view/view-outline";
-import { bindTable, tableTotals, viewTooWide, VIEW_MAX_COLUMNS, type Totals } from "../view/view-table";
+import { bindTable, readAsTable, tableTotals, viewTooWide, VIEW_MAX_COLUMNS, type Totals } from "../view/view-table";
 import { VIEW_MAX_CHARS, VIEW_MAX_ERRORS, type ViewError } from "../view/view-node";
 import type { ViewCompileResult, ViewCompiled, ViewNotCompiled, ViewRecord } from "../contract/contract-view";
 import { fakeValue, FakedKeysClash, type FakedForm } from "../secret-fake";
@@ -151,7 +151,7 @@ export async function compileView(template: string, written: string, mint: ViewM
     const handle = b.handle;
     const r = await resolveHandle(handle, held);
     if ("error" in r) return notCompiled([{ line: 0, col: 0, endLine: 0, endCol: 0, text: r.error }, ...l1.errors]);
-    const l2 = checkAgainst(l1, r.value, r.totals);
+    const l2 = checkAgainst(r.totals ? readAsTable(l1) : l1, r.value, r.totals); // only a table has totals
     if (l2.errors.length || l2.requires === undefined || l2.draws === undefined) return notCompiled(l2.errors);
     const name = await keptName(named, nm.name, held);
     return { view: viewId(mint, template, handle), handle, ...(name ? { name } : nm.name ? { note: VIEW_NAME_NOT_KEPT } : {}), requires: l2.requires, draws: l2.draws };
