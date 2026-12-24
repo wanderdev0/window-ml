@@ -13,7 +13,9 @@ const FOLLOWS = new Set(["submit", "change", "input", "blur", "focusout"]);
 /** An event as {@link Made}, or null when no person's input made it. */
 function of(e: Event): Made | null {
     const by = madeByEvent(e as Event & { detail?: unknown });
-    return by ? { by, at: Math.round(performance.timeOrigin + e.timeStamp) } : null;
+    // By the clock the worker reads, counted back from now: `performance.timeOrigin` is the clock at load, and falls behind
+    // it when the computer sleeps or its time is set.
+    return by ? { by, at: Math.round(Date.now() - (performance.now() - e.timeStamp)) } : null;
 }
 
 if (typeof window !== "undefined")
@@ -39,8 +41,11 @@ export function sendDecision<T = any>(message: Record<string, unknown>, by: Made
  * no while the worker is sending the tab the kind of input that made it. With no worker to answer none is being sent.
  * @param by what made it, when a handler took it before an await
  */
-export async function mayDecide(by: Made | null = made()): Promise<boolean> {
-    try { return !(await sendDecision<{ refused?: string } | undefined>({ type: "MAY_DECIDE" }, by))?.refused; } catch { return true; }
+export async function mayDecide(by: Made | null = made()): Promise<boolean> { return !(await whyNotDecide(by)); }
+
+/** As {@link mayDecide}, with the worker's words: why the decision is not taken, or undefined when it may be. */
+export async function whyNotDecide(by: Made | null = made()): Promise<string | undefined> {
+    try { return (await sendDecision<{ refused?: string } | undefined>({ type: "MAY_DECIDE" }, by))?.refused || undefined; } catch { return undefined; }
 }
 
 /** Give the host a message that decides something, with what made it: the host puts the same `made` on what it sends the worker. */

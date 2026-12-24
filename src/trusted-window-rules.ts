@@ -29,7 +29,27 @@ export function readMade(v: unknown): Made | null {
 }
 
 /** What a card says when its answer was dropped because the agent's own keys or click may have made it. */
-export const INPUT_MADE = "Not taken: the agent was typing or clicking in this tab. Answer again.";
+export const INPUT_MADE = "Not taken: the agent was typing or clicking in this tab. Try again.";
+
+/**
+ * What is said when a decision was dropped because its message did not say what made it. The worker keeps the input of a
+ * tab in mind until the tab is closed, the browser gives it a new id, or the worker stops, so neither a second try nor a
+ * reload helps there; a place outside the tab does. The chat page answers a run's card, takes a message and draws the same
+ * settings. It has no start card, which belongs to the page's own tab.
+ * @param type the message's type
+ */
+export const inputUnknown = (type?: unknown): string => type === "SET_START_APPROVAL"
+    ? "Not taken: the extension cannot tell whether this came from you or the agent. Open this page in a new tab and start the run there."
+    : "Not taken: the extension cannot tell whether this came from you or the agent. Use the chat page instead.";
+
+/**
+ * What a card says when the agent has stopped sending, and its answer was dropped because a part of the tab has not said
+ * yet that it is through with that input. A second try the same way may be refused again, so it names what is not.
+ * @param kind what the agent had sent
+ */
+export const inputUnconfirmed = (kind: InputKind): string => kind === "key"
+    ? "Not taken: this tab has not confirmed that the agent has finished typing. Use the mouse, or reload the tab."
+    : "Not taken: this tab has not confirmed that the agent has finished clicking. Use the keyboard, or reload the tab.";
 
 type Payload = Record<string, unknown>;
 const always = (): boolean => true;
@@ -48,8 +68,9 @@ export const READS: Readonly<Record<string, (payload: Payload) => boolean>> = Ob
     SITE_ACCESS: without("edit", "dismissUpgradeNotice"), ACCESS_REQUESTS: without("decision"),
     POLICIES: without("op"), MANIFESTS: without("op"), LIBRARIES: without("op"), SECRET_REGISTRY: without("op"),
     SHELL_STATUS: without("refresh", "probe"), ARCHIVE_FOLDER: (p) => p.action === "state",
-    // A text to the configured model and its answer: titles and glosses are asked for by no event. It costs tokens.
-    FETCH_LLM: always, EMBED: always,
+    // A text to the configured model and its answer: titles and glosses are asked for by no event. It costs tokens. With
+    // `toolIds` the server runs a tool.
+    FETCH_LLM: without("toolIds"), EMBED: always,
     ML_HL_REMOTE: always, GET_PRINT_DOC: always, CLOSE_PRINT_TAB: always,
     USER_PYTHON_PREWARM: always,   // starts the sandbox, runs nothing
 });

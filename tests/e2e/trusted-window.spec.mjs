@@ -1,7 +1,7 @@
 // trusted-window.spec.mjs — a run's trusted keys and clicks never answer a card, change a setting or send a message in the extension's own UI in that tab, and the person's own keys and clicks still do.
 import { test, expect } from "./fake-log-fixture.mjs";
 import http from "node:http";
-import { launchExtension, configureExtension, approveOrigin, waitForMl, openRunInSidebar } from "./harness.mjs";
+import { launchExtension, configureExtension, approveOrigin, waitForMl, openRunInSidebar, warUrl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 
 /** A field that takes its time over each key, so another run's card can come up while a run types into it. */
@@ -168,4 +168,20 @@ test("the message box focused while a run types sends nothing, and the person's 
     expect(said()).toBeGreaterThan(0);
     expect(await box.inputValue()).toBe("");
     await finish();
+});
+
+test("a page that frames the extension's sidebar.html gets an empty document, whose keys and clicks send the worker nothing", async () => {
+    const { page } = await open();
+    await ext.sw.evaluate(() => { globalThis.heard = []; chrome.runtime.onMessage.addListener((m, s) => { if (s.url?.includes("sidebar.html")) globalThis.heard.push(m?.type); }); });
+    const heard = () => ext.sw.evaluate(() => globalThis.heard);
+    await page.evaluate((url) => { const f = document.createElement("iframe"); f.id = "own"; f.src = url; f.style.cssText = "position:fixed;left:0;top:0;width:400px;height:400px;border:0"; document.body.append(f); }, await warUrl(ext.sw, "sidebar.html"));
+    const frame = await (await page.waitForSelector("#own")).contentFrame();
+    await frame.waitForLoadState("load");
+    await expect.poll(() => frame.evaluate(() => "unhosted" in document.documentElement.dataset)).toBe(true);
+    for (const [x, y] of [[20, 20], [200, 200], [380, 380]]) { await page.mouse.click(x, y); for (const key of ["Enter", "Space", "Tab", "Escape"]) await page.keyboard.press(key); }
+    expect(await frame.evaluate(() => ({ text: document.body.innerText.trim(), controls: document.querySelectorAll("button,input,textarea,a,[role=button]").length, unhosted: "unhosted" in document.documentElement.dataset }))).toEqual({ text: "", controls: 0, unhosted: true });
+    // Sent last by the same document: whatever its keys and clicks sent before it is heard before it.
+    await frame.evaluate(() => { void chrome.runtime.sendMessage({ type: "GET_CONFIG" }); });
+    await expect.poll(heard).toContain("GET_CONFIG");
+    expect(await heard()).toEqual(["GET_CONFIG"]);
 });

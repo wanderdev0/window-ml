@@ -613,8 +613,9 @@ the place from the call's own selector and index (`clickOwnTarget`, `src/sw/trus
 
 **What the extension's own UI in the tab may decide while trusted input is sent.** Trusted input answers nothing in the
 extension's own UI. While the worker sends keys to a tab, a decision made there by a key is refused, and while it sends a
-click, one made by the pointer; a decision that does not say how it was made is refused in both. The other kind stays the
-person's, so a Stop by the mouse ends a run that is typing. `src/sw/trusted-window.ts`:
+click, one made by the pointer. A decision that does not say how it was made is refused for as long as the worker
+remembers any trusted input in that tab, not only while it is sent. The other kind stays the person's, so a Stop by the
+mouse ends a run that is typing. `src/sw/trusted-window.ts`:
 
 - The worker decides at its door, before any handler, and per command on the sessions port. It refuses by default: a type
   or a command passes only when `READS` or `COMMAND_READS` (`src/trusted-window-rules.ts`) names it as deciding nothing.
@@ -623,12 +624,30 @@ person's, so a Stop by the mouse ends a run that is typing. `src/sw/trusted-wind
 - The window opens before the first event. After the last one the worker sends a mark to each of our documents in the tab,
   and the window closes when the mark is back on every route a decision takes (the document's own message, the shell, the
   sessions port) or the document is gone, by the browser's list and the worker's own ports, never by what a frame says.
-  There is no time limit: a route that does not answer keeps the window open, and each refusal sends the mark again.
-- A decision that arrives later is judged by the time of its event: inside a stretch of that kind of input it is refused.
-- What our UI writes itself (a setting, a permission) it writes only after the worker has said yes (`MAY_DECIDE`), and the
+  There is no time limit: a route that does not answer keeps the window open, and each refusal sends the mark again. The
+  person is then told that the tab has not confirmed, and to use the other kind of input or reload the tab; the run's log
+  names the route (`input` `mark-unanswered`).
+- The time of its event is read for a decision that arrives later, only to refuse it: inside a stretch of that kind of
+  input it is not taken. While input is sent or a mark is out the time is not read, so no time lets a decision through.
+- The worker forgets a tab's input when the tab is closed, when the browser gives it a new id (`chrome.tabs.onReplaced`), or
+  when the worker itself stops, which after about 30 idle seconds is the usual end. A reload of the tab does not make it
+  forget. Until then a decision with no known origin is taken from outside the tab: the chat page answers the run's card,
+  takes a message, and draws the same `Settings` component, so every setting is there. A start card is answered in a new tab.
+- A completion in the bench's editor is refused like a decision, since one asked of a kept namespace runs what its objects
+  define (a property, `__getattr__`), which can change them. In the sidebar inside a tab with remembered input it is
+  refused with no message, and the editor falls back to its static list. The way out is the bench on the chat page; what is
+  lost is suggestions only.
+- A page that frames `sidebar.html` itself decides nothing: the app mounts only once the shell has handed it a port, and
+  the shell hands one only to the frame it made (`awaitHost`, `src/sidebar/parent-channel.ts`; row 16d of
+  `tests/e2e/site-access.spec.mjs`, and `tests/e2e/trusted-window.spec.mjs`).
+- What our UI writes itself (a setting, a permission, the backup's key, the archive folder) it writes only after the worker has said yes (`MAY_DECIDE`), and the
   shell takes the page's route only after the worker took the message. With no worker to answer, no input is being sent,
   and both go ahead.
 - A refused answer leaves its card open and says so, and a refused message goes back into its box.
+- Two limits. Whether a key of a read's payload acts is judged by the person who names it: the tests
+  (`tests/trusted-window-reads.test.mjs`) see that every key a handler reads is named, and not that it was named rightly.
+  And if the computer's clock is set between an event and an answer that is sent late, the check of the time can miss it.
+  The rule of the marks does not depend on the clock.
 
 Limits: a page can change its layout between the hit test and the press, and move the focus between the read and the key,
 since each is a separate debugger command. In that gap a frame of the page's own can get at most one key, and a card of
