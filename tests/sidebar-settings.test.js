@@ -1037,7 +1037,7 @@ test("policy page: Remove sends op remove with the id", async () => {
     const { w, calls } = await settingsWithPolicies(policyView());
     section(w, "Policies").querySelector('.pol-row[data-policy-id="a"] button.perm-x').click();
     await w.flush();
-    assert.deepEqual(calls.at(-1), { type: "POLICIES", payload: { op: "remove", id: "a" } });
+    assert.deepEqual(calls.at(-1), { type: "POLICIES", payload: { op: "remove", id: "a" }, made: null });
 });
 
 test("policy page: Edit then Save sends op edit with only the changed fields", async () => {
@@ -1050,7 +1050,7 @@ test("policy page: Edit then Save sends op edit with only the changed fields", a
     await w.flush();
     [...row().querySelectorAll("button.test-btn")].find((b) => b.textContent === "Save").click();
     await w.flush();
-    assert.deepEqual(calls.at(-1), { type: "POLICIES", payload: { op: "edit", id: "a", effect: "deny", source: '(c) => c.host === "z.test"' } });
+    assert.deepEqual(calls.at(-1), { type: "POLICIES", payload: { op: "edit", id: "a", effect: "deny", source: '(c) => c.host === "z.test"' }, made: null });
 });
 
 test("policy page: an ask policy reads \"asks\", both effect selectors offer it, and Add and Edit send it", async () => {
@@ -1075,7 +1075,7 @@ test("policy page: an ask policy reads \"asks\", both effect selectors offer it,
     await w.flush();
     [...row().querySelectorAll("button.test-btn")].find((b) => b.textContent === "Save").click();
     await w.flush();
-    assert.deepEqual(calls.at(-1), { type: "POLICIES", payload: { op: "edit", id: "a", effect: "allow" } });
+    assert.deepEqual(calls.at(-1), { type: "POLICIES", payload: { op: "edit", id: "a", effect: "allow" }, made: null });
 });
 
 test("policy page: Add sends op add with the effect, label and source typed", async () => {
@@ -1088,7 +1088,7 @@ test("policy page: Add sends op add with the effect, label and source typed", as
     await w.flush();
     [...sec().querySelectorAll(".pol-add button.test-btn")].find((b) => b.textContent === "Add").click();
     await w.flush();
-    assert.deepEqual(calls.at(-1), { type: "POLICIES", payload: { op: "add", consumer: "fetch", effect: "deny", label: "no tracker", source: '(c) => c.kind === "fetch" && c.host === "example.com"' } });
+    assert.deepEqual(calls.at(-1), { type: "POLICIES", payload: { op: "add", consumer: "fetch", effect: "deny", label: "no tracker", source: '(c) => c.kind === "fetch" && c.host === "example.com"' }, made: null });
 });
 
 // --- the approval card of a broken policy (ruling 108): which policy, why in plain words, and an edit that opens it ---

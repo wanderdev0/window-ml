@@ -1158,6 +1158,7 @@ async function loadSidebarWorld({ sync = {}, local = {}, models = [], ollamaMode
         runtime: {
             getURL: (f) => f,
             lastError: undefined,
+            onMessage: { addListener: () => {} },   // the worker's messages to this frame (input-mark.ts); no row here sends one
             sendMessage: (msg, cb) => {
                 if (msg && msg.type === "PRINT_SESSION") { printCalls.push(msg.payload); return; }   // fire-and-forget → the background opens a print tab
                 if (msg && msg.type === "OPEN_CHAT_PAGE") { openChatCalls.push(msg.payload); if (cb) cb({ data: true }); return; }

@@ -46,7 +46,7 @@ test("python bench: clicking Stop sends exactly one PYTHON_INTERRUPT, with no re
     btn().click(); btn().click(); await w.tick();
     assert.equal(count("PYTHON_INTERRUPT"), 1);
     const m = seen.find((x) => x.type === "PYTHON_INTERRUPT");
-    assert.deepEqual(Object.keys(m), ["type"], "no requestId, no payload");
+    assert.deepEqual(Object.keys(m), ["type", "made"], "no requestId, no payload");
 });
 
 test("python bench: Ctrl/Cmd+Enter while a script runs neither stops it nor starts a second one", async () => {

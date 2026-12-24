@@ -1,0 +1,301 @@
+// trusted-window.test.mjs — while the worker sends trusted keys or a click to a tab, a decision our own UI there made by that kind of input is not taken for the person's (src/sw/trusted-window.ts, src/trusted-window-rules.ts).
+//
+// The first sections drive the worker's record over a fake tab whose routes answer when a row says so; the last ones drive the built
+// worker while a run types. What the real UI sends in a browser is tests/e2e/trusted-window.spec.mjs.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { openInput, inputMadeDecision, inputMadeCommand, inputMarkBack, inputMarkBackOn, holdSessionsPort, dropTabInput } from "../src/sw/trusted-window.ts";
+import { INPUT_MADE, READS, COMMAND_READS, isRead, madeByEvent, readMade } from "../src/trusted-window-rules.ts";
+import { wireRun, SITE } from "./ml-wire-harness.mjs";
+
+createRequire(import.meta.url)("./helpers");
+const T = { timeout: 30000 };
+const plain = (v) => JSON.parse(JSON.stringify(v));
+
+// --- the fake tab: its routes, and a decision sent on each ---
+
+const ID = "abcdefghijklmnopabcdefghijklmnop";
+const DAY = 86_400_000;
+let tabs = 0;
+
+/** A tab with our card (a document), its shell (the content script) and a sessions port; each route returns a mark only when told to. */
+function tab({ documents = ["doc-1"], shell = true, port = true } = {}) {
+    const tabId = 1000 + ++tabs, out = { documents: [], shell: [], port: [] };
+    const state = { documents: [...documents], shell, list: true };
+    globalThis.chrome = {
+        runtime: { id: ID, getURL: (p) => `chrome-extension://${ID}/${p}`, getContexts: async () => { if (!state.list) throw new Error("unread"); return state.documents.map((documentId) => ({ documentId, tabId })); } },
+        tabs: { sendMessage: async (_t, m, o) => {
+            if (o.documentId) { if (!state.documents.includes(o.documentId)) throw new Error("no document"); out.documents.push([o.documentId, m.id]); return undefined; }
+            if (!state.shell) throw new Error("no receiver");
+            out.shell.push(m.id);
+            return { port: true };
+        } },
+    };
+    const card = { id: ID, tab: { id: tabId }, frameId: 7, documentId: documents[0], url: `chrome-extension://${ID}/sidebar.html`, origin: `chrome-extension://${ID}` };
+    const content = { id: ID, tab: { id: tabId }, frameId: 0, url: "https://page.test/", origin: "https://page.test" };
+    const closers = [];
+    const p = { sender: card, postMessage: (m) => out.port.push(m.id), onDisconnect: { addListener: (f) => closers.push(f) } };
+    if (port) holdSessionsPort(p);
+    return { tabId, out, state, card, content, port: p, closePort: () => closers.forEach((f) => f()),
+        backDocument: (doc = documents[0]) => { for (const [d, id] of out.documents) if (d === doc) inputMarkBack({ id }, { ...card, documentId: doc }); },
+        backShell: () => { for (const id of out.shell) inputMarkBack({ id }, content); },
+        backPort: () => { for (const id of out.port) inputMarkBackOn(p, id); },
+        settled: async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); } };
+}
+const now = () => Date.now();
+const approve = (made) => ({ type: "SET_APPROVAL", payload: { runId: "r", seq: 1, decision: true }, made });
+/** The three ways a decision of ours reaches the worker: from the card's document, through the shell, and as a command on its port. */
+const ROUTES = [
+    ["the card's own message", (t, made) => inputMadeDecision(approve(made), t.card)],
+    ["the shell's message", (t, made) => inputMadeDecision(approve(made), t.content)],
+    ["a command on the sessions port", (t, made) => inputMadeCommand({ cmd: "approval.decide", made }, t.card)],
+];
+
+// --- which kind of input a decision answers ---
+
+test("an event names the kind of input that made it, and a click with no press count is a key's", () => {
+    for (const [e, by] of [
+        [{ type: "keydown" }, "key"], [{ type: "keyup" }, "key"],
+        [{ type: "click", detail: 1 }, "pointer"], [{ type: "click", detail: 2 }, "pointer"], [{ type: "click", detail: 0 }, "key"], [{ type: "click" }, "key"],
+        [{ type: "pointerdown" }, "pointer"], [{ type: "mousedown" }, "pointer"], [{ type: "contextmenu" }, "pointer"], [{ type: "drop" }, "pointer"],
+        [{ type: "message" }, null], [{ type: "focus" }, null], [{ type: "click", detail: 1, isTrusted: false }, null],
+    ]) assert.equal(madeByEvent(e), by, JSON.stringify(e));
+});
+
+test("a `made` of any other shape is none", () => {
+    for (const v of [undefined, null, 1, "key", [], {}, { by: "key" }, { at: 1 }, { by: "mouse", at: 1 }, { by: "key", at: "1" }, { by: "key", at: NaN }, { by: "key", at: Infinity }]) assert.equal(readMade(v), null, JSON.stringify(v));
+    assert.deepEqual(readMade({ by: "key", at: 5, more: 1 }), { by: "key", at: 5 });
+});
+
+// --- the window ---
+
+for (const [route, decided] of ROUTES) {
+    test(`${route}: while keys are sent a decision made by a key is refused and one made by the pointer is taken`, async () => {
+        const t = tab();
+        assert.equal(decided(t, { by: "key", at: now() }), false, "control: before any trusted input a key decides");
+        const close = openInput(t.tabId, "key");
+        assert.equal(decided(t, { by: "key", at: now() }), true);
+        assert.equal(decided(t, { by: "pointer", at: now() }), false, "a Stop by the mouse is the person's");
+        close();
+    });
+    test(`${route}: while a click is sent a decision made by the pointer is refused and one made by a key is taken`, async () => {
+        const t = tab(), close = openInput(t.tabId, "pointer");
+        assert.equal(decided(t, { by: "pointer", at: now() }), true);
+        assert.equal(decided(t, { by: "key", at: now() }), false);
+        close();
+    });
+    test(`${route}: a decision that does not say what made it is refused in either window`, async () => {
+        for (const kind of ["key", "pointer"]) for (const made of [undefined, null, {}, { by: "key" }, { by: "other", at: now() }]) {
+            const t = tab(), close = openInput(t.tabId, kind);
+            assert.equal(decided(t, made), true, `${kind} ${JSON.stringify(made)}`);
+            close();
+        }
+    });
+}
+
+test("another tab's decisions are taken while one is typed into", () => {
+    const a = tab(), b = tab(), close = openInput(a.tabId, "key");
+    assert.equal(inputMadeDecision(approve({ by: "key", at: now() }), b.card), false);
+    assert.equal(inputMadeDecision(approve({ by: "key", at: now() }), a.card), true, "control");
+    close();
+});
+
+test("two stretches at once: the window is open until both have ended", async () => {
+    const t = tab({ documents: [], shell: false, port: false }), first = openInput(t.tabId, "key"), second = openInput(t.tabId, "key");
+    first(); await t.settled();
+    assert.equal(inputMadeDecision(approve({ by: "key", at: now() + DAY }), t.card), true);
+    second(); await t.settled();
+    assert.equal(inputMadeDecision(approve({ by: "key", at: now() + DAY }), t.card), false);
+});
+
+// --- when it closes ---
+
+/** The routes, each with how its mark comes back and how the worker sees it gone. */
+const BACK = [["the document", (t) => t.backDocument(), (t) => { t.state.documents = []; }], ["the shell", (t) => t.backShell(), (t) => { t.state.shell = false; }], ["the port", (t) => t.backPort(), (t) => t.closePort()]];
+/** A key decided long after the keys ended: only a mark still out can refuse it. */
+const later = (t) => inputMadeDecision(approve({ by: "key", at: now() + DAY }), t.card);
+
+test("after the last key the window stays open until the mark is back on every route, in any order", async () => {
+    for (const order of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+        const t = tab(); openInput(t.tabId, "key")(); await t.settled();
+        for (const i of order) { assert.equal(later(t), true, `open before ${BACK[i][0]} answered, order ${order}`); await t.settled(); BACK[i][1](t); }
+        assert.equal(later(t), false, `closed after all three, order ${order}`);
+    }
+});
+
+test("one route that never answers keeps the window open, however many decisions are tried, and its closing ends it", async () => {
+    for (let down = 0; down < 3; down++) {
+        const t = tab(); openInput(t.tabId, "key")(); await t.settled();
+        BACK.forEach(([, back], i) => { if (i !== down) back(t); });
+        for (let i = 0; i < 50; i++) { assert.equal(later(t), true, `${BACK[down][0]} still out, try ${i}`); await t.settled(); BACK.forEach(([, back], j) => { if (j !== down) back(t); }); }
+        BACK[down][2](t); later(t); await t.settled(); BACK.forEach(([, back], j) => { if (j !== down) back(t); });
+        assert.equal(later(t), false, `${BACK[down][0]} gone by the worker's own record`);
+    }
+});
+
+test("the shell counts as back only by the answer of the tab's top document", async () => {
+    const t = tab({ documents: ["doc-1", "doc-2"], port: false }); openInput(t.tabId, "key")(); await t.settled();
+    t.backDocument("doc-1"); t.backDocument("doc-2");
+    const id = t.out.shell[0];
+    inputMarkBack({ id }, { ...t.content, frameId: 3 });
+    assert.equal(later(t), true, "a frame of the page does not answer for the shell");
+    t.backShell();
+    assert.equal(later(t), false, "control");
+});
+
+test("a document's answer counts for that document only, and in its own tab", async () => {
+    const t = tab({ documents: ["doc-1", "doc-2"], port: false }); openInput(t.tabId, "key")(); await t.settled();
+    t.backShell(); t.backDocument("doc-1");
+    const id = t.out.shell[0];
+    inputMarkBack({ id }, { ...t.card, documentId: undefined }); inputMarkBack({ id }, { ...t.card, tab: { id: t.tabId + 5000 } }); inputMarkBack({ id: "other" }, { ...t.card, documentId: "doc-2" });
+    assert.equal(later(t), true, "doc-2 has not answered");
+    t.backDocument("doc-2");
+    assert.equal(later(t), false);
+});
+
+test("a click that ends does not close the window of the keys before it", async () => {
+    const t = tab(); openInput(t.tabId, "key")(); await t.settled();
+    t.backDocument(); t.backShell();   // the port's answer is still out
+    openInput(t.tabId, "pointer")(); await t.settled();
+    assert.equal(later(t), true);
+});
+
+test("a port that closed is not waited for by the next stretch either", async () => {
+    const t = tab({ documents: [], shell: false }); t.closePort(); openInput(t.tabId, "key")(); await t.settled();
+    assert.equal(later(t), false);
+});
+
+test("a list of documents that cannot be read keeps the window open until it can", async () => {
+    const t = tab({ shell: false, port: false }); t.state.list = false; openInput(t.tabId, "key")(); await t.settled();
+    assert.equal(later(t), true); await t.settled();
+    assert.equal(later(t), true);
+    t.state.list = true; t.state.documents = []; later(t); await t.settled();
+    assert.equal(later(t), false);
+});
+
+test("a document first listed after an unread list is waited for as the others are", async () => {
+    const t = tab({ shell: false, port: false }); t.state.list = false; openInput(t.tabId, "key")(); await t.settled();
+    t.state.list = true; later(t); await t.settled();
+    assert.equal(later(t), true, "the mark is out to it, and not back"); await t.settled();
+    t.backDocument();
+    assert.equal(later(t), false);
+});
+
+test("once closed, a decision is judged by the time of its event: inside a stretch it is refused, after it taken", async () => {
+    const t = tab({ documents: [], shell: false, port: false }), from = now(); openInput(t.tabId, "key")(); await t.settled();
+    const at = (ms, by = "key") => inputMadeDecision(approve({ by, at: ms }), t.card);
+    assert.equal(at(from), true, "an answer sent late, after its handler awaited something");
+    assert.equal(at(from, "pointer"), false, "the other kind is the person's");
+    assert.equal(at(from + DAY), false);
+    assert.equal(at(from - DAY), false);
+    assert.equal(inputMadeDecision(approve(undefined), t.card), true, "no time to read counts as inside");
+});
+
+test("an event older than the stretches still remembered is not known to be outside one", async () => {
+    const t = tab({ documents: [], shell: false, port: false }), from = now();
+    const before = from - DAY;
+    openInput(t.tabId, "key")(); await t.settled();
+    assert.equal(inputMadeDecision(approve({ by: "key", at: before }), t.card), false, "control: all of them are remembered");
+    for (let i = 0; i < 70; i++) openInput(t.tabId, "key")();
+    await t.settled();
+    assert.equal(inputMadeDecision(approve({ by: "key", at: before }), t.card), true);
+});
+
+test("many stretches of keys, each ending in Enter at a focused card: none of its decisions is taken on any route", async () => {
+    for (const down of [null, 0, 1, 2]) {
+        const t = tab(); let taken = 0;
+        for (let i = 0; i < 300; i++) {
+            const close = openInput(t.tabId, "key"), made = { by: "key", at: now() };
+            close();
+            // The card handles the Enter after the worker's command was answered, so its answer leaves before the mark comes back.
+            if (i % 3) await t.settled();
+            for (const [, decided] of ROUTES) if (!decided(t, made)) taken++;
+            BACK.forEach(([, back], j) => { if (j !== down) back(t); });
+        }
+        assert.equal(taken, 0, down === null ? "every route up" : `${BACK[down][0]} never answers`);
+        dropTabInput(t.tabId);
+        assert.equal(inputMadeDecision(approve({ by: "key", at: now() }), t.card), false, "control: the same answer is taken with no input sent");
+    }
+});
+
+// --- what is a decision ---
+
+test("a type or a command nobody named is a decision, and a read is one only with the fields that act", () => {
+    const t = tab(), close = openInput(t.tabId, "key");
+    const refused = (type, payload) => inputMadeDecision({ type, payload }, t.card);
+    for (const type of ["A_NEW_TYPE", "toString", "__proto__", "constructor", undefined]) assert.equal(refused(type), true, String(type));
+    for (const [type, plainPayload, acting] of [
+        ["DUMP_RUN_LOG", {}, { clear: true }], ["DUMP_HOUSEKEEPING", {}, { clear: true }], ["SITE_ACCESS", {}, { edit: {} }], ["SITE_ACCESS", {}, { dismissUpgradeNotice: true }],
+        ["ACCESS_REQUESTS", {}, { decision: {} }], ["POLICIES", {}, { op: "add" }], ["MANIFESTS", {}, { op: "add" }], ["LIBRARIES", {}, { op: "add" }], ["SECRET_REGISTRY", {}, { op: "add" }],
+        ["SHELL_STATUS", {}, { refresh: true }], ["SHELL_STATUS", {}, { probe: true }], ["ARCHIVE_FOLDER", { action: "state" }, { action: "sync" }],
+    ]) { assert.equal(refused(type, plainPayload), false, `${type} read`); assert.equal(refused(type, acting), true, `${type} ${JSON.stringify(acting)}`); }
+    for (const cmd of COMMAND_READS) assert.equal(inputMadeCommand({ cmd }, t.card), false, cmd);
+    for (const cmd of ["session.send", "approval.decide", "run.cancel", undefined, "a.new.one"]) assert.equal(inputMadeCommand({ cmd }, t.card), true, String(cmd));
+    close();
+});
+
+test("the list of reads holds nothing that answers, starts, stops, stores or sends", () => {
+    for (const type of ["SET_APPROVAL", "SET_START_APPROVAL", "USER_START_RUN", "USER_RUN_ACTION", "CANCEL_RUN", "CANCEL_ALL_RUNS", "TASK_CANCEL", "MAY_DECIDE", "RELOAD_CRASHED", "PRINT_SESSION"])
+        assert.equal(isRead({ type }), false, type);
+    assert.ok(Object.isFrozen(READS));
+});
+
+test("what a page sends on its own is not judged as our UI's", () => {
+    const t = tab(), close = openInput(t.tabId, "key");
+    assert.equal(inputMadeDecision({ type: "START_RUN" }, t.content), false);
+    assert.equal(inputMadeDecision({ type: "START_RUN" }, t.card), true, "control: the same type from our own document is");
+    close();
+});
+
+// --- the worker's door, while a run types ---
+
+const DOC = "chrome-extension://test/sidebar.html";
+/** A person's run that types; `during(bg)` runs at its second key. Focus is always in the page, so only the window is asked. */
+async function typing(during, call = { name: "type", args: { selector: "@focus", text: "abcdef" } }) {
+    let keys = 0, ran = false; const answers = [];
+    const box = {};
+    const r = await wireRun(async () => {}, {
+        calls: [call], configExtra: { autoApproveReadonly: false }, holdGates: () => false,
+        onDebuggerCommand: async (method, params) => {
+            if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "F1" } } };
+            if (method === "Page.createIsolatedWorld") return { executionContextId: 77 };
+            if (method === "Runtime.evaluate") return { result: { objectId: "document" } };
+            if (method === "Runtime.callFunctionOn") return { result: params.functionDeclaration.startsWith("function (hops") ? { value: { x: 50, y: 60, hit: true } } : { objectId: "el" } };
+            if (method === "DOM.describeNode") return { node: { nodeName: "TEXTAREA", backendNodeId: 1 } };
+            if (method === "Input.dispatchKeyEvent" && params.type === "keyDown") keys++;
+            const here = call.name === "type" ? method === "Input.dispatchKeyEvent" && keys === 2 : method === "Input.dispatchMouseEvent" && params.type === "mousePressed";
+            if (here && !ran) { ran = true; answers.push(...await during(box.bg, box.hash)); }
+            return {};
+        },
+        beforeModel: async (_n, bg) => { box.bg = bg; },
+        onEvent: (e) => { box.hash ??= e?.id; },
+        pageAnswer: async (m) => (m.payload.finish || m.payload.precheck || m.payload.readonlyTry || m.payload.renderOnly ? { result: "" } : call.name === "type" ? { result: "", cdpType: { text: "abcdef" } } : { result: "", cdpClick: { x: 9, y: 9 } }),
+    });
+    assert.ok(ran, "control: input was being sent when the row acted");
+    return { keys, answers: plain(answers), last: r.toolResults.at(-1) };
+}
+const card = { tab: { id: SITE.id, url: SITE.url }, frameId: 7, url: DOC };
+
+test("while a run types, no decision our UI's messages carry is taken by a key, and the same by the pointer passes the door", T, async () => {
+    const TYPES = ["SET_APPROVAL", "SET_START_APPROVAL", "USER_START_RUN", "USER_RUN_ACTION", "TASK_CANCEL", "RELOAD_CRASHED", "MAY_DECIDE", "CANCEL_RUN", "SET_CONFIG", "A_NEW_TYPE"];
+    const { answers } = await typing(async (bg) => { const out = []; for (const type of TYPES) out.push(await bg.send({ type, payload: { runId: "none" }, made: { by: "key", at: Date.now() } }, card)); return out; });
+    assert.deepEqual(answers, TYPES.map(() => ({ error: INPUT_MADE, refused: INPUT_MADE })));
+    const mouse = await typing(async (bg) => [await bg.send({ type: "MAY_DECIDE", made: { by: "pointer", at: Date.now() } }, card)]);
+    assert.deepEqual(mouse.answers, [{ data: true }]);
+});
+
+test("a Stop by the mouse ends the run that is typing, and one by a key does not", T, async () => {
+    const stop = (by) => typing(async (bg, hash) => [await bg.send({ type: "CANCEL_RUN", payload: { runId: hash }, made: { by, at: Date.now() } }, card)]);
+    const key = await stop("key");
+    assert.deepEqual(key.answers, [{ error: INPUT_MADE, refused: INPUT_MADE }]);
+    assert.equal(key.keys, 6, "every character was typed");
+    const mouse = await stop("pointer");
+    assert.deepEqual(mouse.answers, [{ ok: true }]);
+    assert.ok(mouse.keys < 6, `typing went on: ${mouse.keys} keys`);
+});
+
+test("while a run clicks, an answer made by the pointer is refused at the door, and one by a key passes it", T, async () => {
+    const { answers } = await typing(async (bg) => { const out = []; for (const by of ["pointer", "key"]) out.push(await bg.send({ type: "MAY_DECIDE", made: { by, at: Date.now() } }, card)); return out; }, { name: "click", args: { selector: "#cv" } });
+    assert.deepEqual(answers, [{ error: INPUT_MADE, refused: INPUT_MADE }, { data: true }]);
+});
