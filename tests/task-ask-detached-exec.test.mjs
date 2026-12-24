@@ -30,12 +30,15 @@ const call = (name, args) => ({ content: null, tool_calls: [{ id: `c-${name}-${M
 
 // --- an isolated exec that detached: its ml.sh calls ask as its task ---
 
+/** A lease no row outlives, so a slow machine cannot detach the exec before the row's call reaches it. */
+const ATTACHED = 60_000;
+
 /**
  * A run on tab 7 whose model calls `exec` once (a script naming ml.sh, so it runs in an isolated world), the debugger
- * holding the script's evaluate so the exec detaches after 30 ms. `post(req)` posts one request as the script would, over
+ * holding the script's evaluate so the exec detaches after `expectMs` (30 ms). A row that calls BEFORE the detach passes ATTACHED. `post(req)` posts one request as the script would, over
  * the world's binding; every `Runtime.evaluate` that is not the script itself (the worker's answers to the world) is answered.
  */
-async function isolatedRun({ host = fakeNativeHost() } = {}) {
+async function isolatedRun({ host = fakeNativeHost(), expectMs = 30 } = {}) {
     let turns = 0, bg, nonce;
     let openTurn; const turnHeld = new Promise((res) => { openTurn = res; });
     const releases = [], taskEvents = [], stepAsks = [], answers = [];
@@ -56,7 +59,7 @@ async function isolatedRun({ host = fakeNativeHost() } = {}) {
         onFetch: async (c) => {
             if (c.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
             if (!c.url.includes("/chat/completions")) return jsonResponse({});
-            if (turns++ === 0) return jsonResponse({ choices: [{ message: call("exec", { js: `return await ml.sh.run(["ls"])`, expect_ms: 30 }) }] });
+            if (turns++ === 0) return jsonResponse({ choices: [{ message: call("exec", { js: `return await ml.sh.run(["ls"])`, expect_ms: expectMs }) }] });
             // The model's answer after the exec is held: an exec's task ends when the model answers, so the turn stays open.
             await turnHeld;
             return jsonResponse({ choices: [{ message: { content: "done" } }] });
@@ -115,7 +118,7 @@ test("a detached isolated exec's ml.sh call asks as its task: an agent-task-ask 
 });
 
 test("the same ml.sh call made BEFORE the exec detaches asks on the step, and raises no task ask", T, async () => {
-    const r = await isolatedRun();
+    const r = await isolatedRun({ expectMs: ATTACHED });
     try {
         assert.ok(await until(() => r.held()), "the script was handed to its world");
         assert.equal((await r.rows()).some((x) => x.kind === "exec"), false, "control: not detached yet");
@@ -151,7 +154,7 @@ function holdingHost() {
 
 test("a detached ml.sh lease lists as a task of its own and raises no task ask: the call asked on the step, then its process ran on with no cell code to mark", T, async () => {
     const host = holdingHost();
-    const r = await isolatedRun({ host });
+    const r = await isolatedRun({ host, expectMs: ATTACHED });
     try {
         assert.ok(await until(() => r.held()), "the script was handed to its world");
         r.post({ op: "sh", call: "run", args: [["ls"], { expectMs: 20 }] });
