@@ -227,7 +227,8 @@ inbox at the next turn boundary, as a steer does, labelled with the id.
      archive, and a page-bound one on a page change (rule 4a, unchanged). `settle` no longer calls `endTasks`, and it
      keeps the run's inbox while a task of the run is pending. An `ml.sh` call's owner is the run, so its lease
      outlives the turn and ends with the run. A detached cell keeps the kernel locked until it ends, so the next
-     turn's `python_exec` is refused with `pyKernelBusy` while it runs, as within a turn.
+     turn's `python_exec` waits behind it while it runs, and one after that is refused (`pyQueueFull`), as within a
+     turn ("The cell queue").
    - **The cap.** BUILT (slice B). `PY_DETACHED_MAX_MS` was 5 min, set by the service worker's eviction
      (`docs/dev/async-calls.md`: a pending reply keeps the worker alive only to about 345 s), not by the work. With the
      durable path below, a detached task is bounded by its own deadline under one cap, the `detachedTaskMaxMin` setting
@@ -1267,11 +1268,19 @@ other way. What follows is the analysis the decision was made on.
 
 
 Shane's reading of the plan: a cell may leave asyncio work running in the background, and the model may queue a new
-cell meanwhile. Today neither happens:
+cell meanwhile. When this was written neither happened (the cell queue has since changed the second):
 - The sandbox cancels every task a cell left pending, inside the cell's own time and under a 1 s budget, and a task
   that will not stop refuses the cell's result. This is guarantee (5) of `docs/dev/python-sandbox.md`: nothing a cell
   scheduled runs after its result is returned.
-- A `python_exec` sent while a cell is detached is refused with `pyKernelBusy`, not queued.
+- A `python_exec` sent while a cell is detached was refused with `pyKernelBusy`, not queued. Since the cell queue, one
+  waits.
+
+**How long work can last** (Shane, 2026-12-24). A cell, a subscription or an `ml.sh` call lives in window.ml, with or
+without a time limit: a cell ends with its sandbox or its page, and the host kills its processes when the browser exits.
+`nohup`, `setsid` and `&` do not change that, since the host also kills what left the call's process group
+([`SHELL.md`](SHELL.md), "Every process has an owner, and a memory bound"). A job that must outlast window.ml is handed
+to the machine's own service manager and is not tracked by window.ml
+(`LONG-RUNNING-JOBS.md`).
 
 Interleaving at each `await` on one loop and one namespace is not counted against any form below. It is the ordinary
 cooperative model, and JavaScript has it too.
@@ -1285,7 +1294,7 @@ was not read.
   - A `python_exec` sent while a cell runs or is detached waits for the kernel. Its start bound and its lease start
     when the kernel frees.
   - While it waits, the model is told "queued behind task <id>". A Stop or a `task cancel` takes it out of the queue.
-  - `pyKernelBusy` remains only for a full queue (placeholder: one waiting cell).
+  - A full queue refuses (`pyQueueFull`; one waiting cell).
   - This is the resource rule of "Concurrent rounds" applied across turns.
 - **C: the CALL outlives the cell, the coroutine does not** (the coordinator's form).
   - A cell starts an `ml` wire call without awaiting it and gets a handle: a task-table row the worker holds. The cell
