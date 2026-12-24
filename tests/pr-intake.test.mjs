@@ -1,8 +1,13 @@
 // pr-intake.test.mjs — the decisions of scripts/pr-intake.mjs over plain data: file class, closing keywords, the verdict
-// among posts, CI state, the arm line, the exit code and the board row; and the git arguments as plain lists. No gh, no git.
+// among posts, CI state, the arm line, the exit code and the board row; and the git arguments as plain lists. No gh; git
+// only in the one row that needs a real merge, in a temporary repository.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const m = await import("../scripts/pr-intake.mjs");
 
@@ -915,4 +920,206 @@ test("a PR with both docs and code files gets a reviewer, not the coordinator", 
 test("the folder flags are parsed", () => {
     const o = m.parseArgs(["12", "--transcripts", "t", "--sessions", "s"]);
     assert.deepEqual([o.pr, o.transcripts, o.sessions], [12, "t", "s"]);
+});
+
+// --- a merge's hand edits nobody has read withhold the arm line ---
+
+const OLD = "1".repeat(40), EDIT = "5f295602".padEnd(40, "0"), EDIT2 = "abcdef12".padEnd(40, "0"), TIP = "2".repeat(40);
+const FILES = ["src/a.ts", "tests/b.test.mjs"];
+/** The report on a PR of an ordinary commit, then each of `merges` (hand-edited unless `clean`), then TIP when `tip`. */
+function mergeReport(comments, { clean = false, tip = false, merges = [EDIT] } = {}) {
+    const commits = [{ sha: OLD, parents: 1, message: "feat: x" }, ...merges.map((sha) => ({ sha, parents: 2, message: "Merge main" })), ...(tip ? [{ sha: TIP, parents: 1, message: "docs: y" }] : [])];
+    const head = commits.at(-1).sha;
+    const pr = { number: 9, state: "OPEN", headRefOid: head, headRefName: "x", title: "feat: x", labels: [{ name: "@core" }], mergeStateStatus: "CLEAN", body: "text\n<!-- agent-post: harness=h work=lane session=lane-1 -->" };
+    const files = [{ filename: "src/a.ts", status: "modified", additions: 1, deletions: 0 }];
+    const ci = m.judgeCi([run(1, "tests", "completed", "success")], {}, []);
+    const gitInfo = {
+        commitChecks: [{ name: "commits", level: clean ? "ok" : "flag", detail: "d", items: [] }],
+        clean: Object.fromEntries(merges.map((sha) => [sha, clean])), ofMain: Object.fromEntries(merges.map((sha) => [sha, true])),
+        edits: clean ? {} : Object.fromEntries(merges.map((sha) => [sha, FILES])),
+    };
+    return m.finishReport(pr, files, m.buildChecks(pr, commits, files, comments, ci, gitInfo), ci, { repo: R, session: "s", gh: fakeGh({}) });
+}
+const from = (work, session, body, id = 2, at = "2026-01-02") => ({ id, created_at: at, body: `${body}\n<!-- agent-post: harness=h work=${work} session=${session} -->`, kind: "issue" });
+const verdictAt = (sha, extra = "", id = 1, at = "2026-01-01") => from("reviews-2", "rev-1", `Named ${sha}, no change asked.${extra}`, id, at);
+const reading = (sha = EDIT) => from("reviews-2", "rev-1", `Merge edits read: ${sha}`);
+const editsOf = (r) => r.checks.find((c) => c.name === "merge edits unread");
+const ARM_PREFIX = "node scripts/merge-when-green.mjs 9 --wait --merge --session s --read ";
+const NOT_ARMED = /^not armable: (?:.*, )?merge edits unread$/;
+
+test("a verdict at or after the merge with no reading line: the flag names it, no arm line, exit 1", () => {
+    for (const r of [mergeReport([verdictAt(EDIT)]), mergeReport([verdictAt(TIP)], { tip: true })]) {
+        assert.match(r.armLine, NOT_ARMED);
+        const line = m.renderReport(r.checks, r.armLine).split("\n").find((l) => l.includes("  merge edits unread: "));
+        assert.equal(line, `flag  merge edits unread: 5f295602 (src/a.ts, tests/b.test.mjs); a reviewer reads them and writes on its own line \`Merge edits read: ${EDIT}\` -> reviewer`);
+        assert.deepEqual(r.mergeEdits, [{ sha: EDIT, files: FILES, read: false, by: null }]);
+        assert.equal(m.exitCode(r.checks), 1);
+    }
+});
+
+test("the reading line in the verdict comment or in a separate post arms the head and exits 0", () => {
+    const cases = [
+        [[verdictAt(EDIT, `\n\nMerge edits read: ${EDIT}`)], "1", 1],
+        [[verdictAt(EDIT), reading("`5f295602`")], "1,2", 2],
+        [[verdictAt(EDIT), reading("5f295602\r")], "1,2", 2],
+    ];
+    for (const [posts, ids, by] of cases) {
+        const r = mergeReport(posts);
+        assert.equal(r.armLine, ARM_PREFIX + ids);
+        assert.equal(editsOf(r).level, "ok");
+        assert.equal(r.checks.find((c) => c.name === "commits").level, "info");
+        assert.deepEqual(r.mergeEdits, [{ sha: EDIT, files: FILES, read: true, by }]);
+        assert.equal(m.exitCode(r.checks), 0);
+    }
+});
+
+test("an older verdict and a later reading post: the arm line, with that post read", () => {
+    const r = mergeReport([verdictAt(OLD), reading("5f295602")]);
+    assert.equal(r.armLine, ARM_PREFIX + "1,2");
+    assert.equal(m.exitCode(r.checks), 0);
+});
+
+test("prose naming the sha, a short, quoted or indented line, and a change-asked post holding the line read nothing", () => {
+    const bodies = [`I read the edit in ${EDIT}.`, `Read it. Merge edits read: ${EDIT}`, `> Merge edits read: ${EDIT}`, `    Merge edits read: ${EDIT}`,
+        `Merge edits read: ${EDIT} not yet`, "Merge edits read: 5f29560", "Merge edits read: 5f295602zz", `Reviewed at ${OLD}, change asked.\nMerge edits read: ${EDIT}`];
+    for (const body of bodies) {
+        const r = mergeReport([from("reviews-2", "rev-1", body, 0, "2025-12-31"), verdictAt(EDIT)]);
+        assert.equal(editsOf(r).level, "flag", body);
+        assert.match(r.armLine, NOT_ARMED, body);
+    }
+});
+
+test("the reading line from the PR's own session, a non-reviewer or no agent-post line reads nothing", () => {
+    const line = `Merge edits read: ${EDIT}`;
+    const posts = [from("reviews-2", "lane-1", line), from("coordinator", "other", line), from("repl-specs", "other", line), from("lane", "other", line),
+        { id: 2, created_at: "2026-01-02", body: line, kind: "issue" }];
+    for (const p of posts) {
+        const r = mergeReport([verdictAt(EDIT), p]);
+        assert.equal(editsOf(r).level, "flag", p.body);
+        assert.match(r.armLine, /^not armable: .*merge edits unread/, p.body);
+    }
+});
+
+test("one post reads two merges; a post reading one leaves the other flagged", () => {
+    const merges = [EDIT, EDIT2];
+    const both = mergeReport([verdictAt(EDIT2), from("reviews-3", "rev-2", `Merge edits read: ${EDIT}\nMerge edits read: abcdef12`)], { merges });
+    assert.equal(both.armLine, ARM_PREFIX + "1,2");
+    assert.deepEqual(both.mergeEdits.map((e) => e.by), [2, 2]);
+    const one = mergeReport([verdictAt(EDIT2), reading()], { merges });
+    assert.match(one.armLine, NOT_ARMED);
+    assert.match(editsOf(one).detail, /^abcdef12 \(/);
+});
+
+test("a clean merge of main behind an older verdict is as before: armed, and no merge-edits line", () => {
+    const r = mergeReport([verdictAt(OLD)], { clean: true });
+    assert.equal(editsOf(r), undefined);
+    assert.deepEqual(r.mergeEdits, []);
+    assert.equal(r.armLine, ARM_PREFIX + "1");
+});
+
+test("no verdict yet: the reviewer is still named, and the message lists the merges and the line to write", () => {
+    const r = mergeReport([]);
+    assert.match(r.armLine, /^not armable: .*merge edits unread/);
+    const review = m.firstReview(r, { repo: "wanderdev0/window-ml", files: ["src/a.ts"], load: () => ({ pick: "reviews-2", stale: false, ask: null }) });
+    assert.equal(review.pick, "reviews-2");
+    assert.ok(review.message.split("\n").includes(`- ${EDIT} (src/a.ts, tests/b.test.mjs): \`Merge edits read: ${EDIT}\``), review.message);
+});
+
+test("a merge's edit in a file with no conflict is listed with the conflicted one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pr-intake-"));
+    // a hook's GIT_DIR would point these commands at the real repository
+    for (const k of Object.keys(process.env)) if (k.startsWith("GIT_")) delete process.env[k];
+    Object.assign(process.env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" });
+    const git = (...a) => execFileSync("git", a, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const commit = (files) => { for (const [f, t] of Object.entries(files)) writeFileSync(join(dir, f), t); git("add", ...Object.keys(files)); git("commit", "-qm", "c"); };
+    try {
+        git("init", "-q", "-b", "main");
+        commit({ "clash.txt": "base\n", "quiet.txt": "base\n" });
+        git("checkout", "-qb", "side");
+        commit({ "clash.txt": "side\n" });
+        git("checkout", "-q", "main");
+        commit({ "clash.txt": "main\n" });
+        git("checkout", "-q", "side");
+        assert.throws(() => git("merge", "main"));
+        commit({ "clash.txt": "both\n", "quiet.txt": "edited by hand\n" });
+        assert.deepEqual(m.mergeEdit(git("rev-parse", "HEAD"), dir), { clean: false, files: ["clash.txt", "quiet.txt"] });
+        // with no conflict at all, a hand edit still makes the merge unclean and is named
+        git("checkout", "-qb", "other", "main");
+        commit({ "new.txt": "n\n" });
+        git("merge", "-q", "--no-ff", "--no-commit", "side");
+        commit({ "quiet.txt": "edited again\n" });
+        assert.deepEqual(m.mergeEdit(git("rev-parse", "HEAD"), dir), { clean: false, files: ["quiet.txt"] });
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+// --- what counts as reading a merge's hand edits, and what a reading post leaves to read ---
+
+test("P1 a reading line inside a code fence reads nothing", () => {
+    for (const f of ["```", "~~~", "````md"]) {
+        const r = mergeReport([verdictAt(EDIT), from("reviews-2", "rev-1", `Write this line:\n\n${f}\nMerge edits read: ${EDIT}\n${f.replace("md", "")}`)]);
+        assert.equal(editsOf(r).level, "flag", f);
+        assert.match(r.armLine, /^not armable: .*merge edits unread/, f);
+    }
+});
+
+test("P2 a conflict settled as the side git left in the tree is a hand edit too", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pr-intake-"));
+    for (const k of Object.keys(process.env)) if (k.startsWith("GIT_")) delete process.env[k];
+    Object.assign(process.env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" });
+    const git = (...a) => execFileSync("git", a, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const write = (t) => { writeFileSync(join(dir, "gone.txt"), t); git("add", "gone.txt"); git("commit", "-qm", "c"); };
+    try {
+        git("init", "-q", "-b", "main");
+        write("base\n");
+        git("checkout", "-qb", "side");
+        write("side\n");
+        git("checkout", "-q", "main");
+        git("rm", "-q", "gone.txt");
+        git("commit", "-qm", "d");
+        git("checkout", "-q", "side");
+        assert.throws(() => git("merge", "main"));
+        git("add", "gone.txt");
+        git("commit", "-qm", "m");
+        assert.deepEqual(m.mergeEdit(git("rev-parse", "HEAD"), dir), { clean: false, files: ["gone.txt"] });
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("P3 a reviewer's post after the naming that says more than the reading line is still one to read", () => {
+    const r = mergeReport([verdictAt(EDIT), from("reviews-3", "rev-2", `1. src/a.ts:4 drops the null check.\n\nMerge edits read: ${EDIT}`)]);
+    assert.equal(editsOf(r).level, "ok");
+    assert.match(r.armLine, /^not armable: posts after the naming$/);
+});
+
+test("P4 a read merge of a branch other than main is named as that", () => {
+    const v = m.resolveVerdict([verdictAt(OLD)], [{ sha: OLD, parents: 1 }, { sha: EDIT, parents: 2, clean: false, ofMain: false, read: true }], EDIT);
+    assert.equal(v.level, "flag");
+    assert.match(v.detail, /a merge of a branch other than main$/);
+});
+
+test("P5 a later reviewer's post with no reading line is still one to read", () => {
+    const r = mergeReport([verdictAt(EDIT), reading(), from("reviews-3", "rev-2", "1. src/a.ts:4 drops the null check.", 3, "2026-01-03")]);
+    assert.equal(editsOf(r).level, "ok");
+    assert.match(r.armLine, /^not armable: posts after the naming$/);
+});
+
+test("P6 a work that only contains reviews-<n>, a line with no session, and a quoted reviewer line above the lane's own read nothing", () => {
+    const line = `Merge edits read: ${EDIT}`;
+    const quoted = `<!-- agent-post: harness=h work=reviews-2 session=rev-1 -->\n${line}`;
+    const posts = [from("old-reviews-2", "other", line), from("reviews-2x", "other", line), from("lane", "lane-1", quoted),
+        { id: 2, created_at: "2026-01-02", body: `${line}\n<!-- agent-post: harness=h work=reviews-2 -->`, kind: "issue" }];
+    for (const p of posts) assert.equal(editsOf(mergeReport([verdictAt(EDIT), p])).level, "flag", p.body);
+});
+
+test("a reading line inside an HTML comment, or in a fence a shorter one does not close, reads nothing; the visible footer line is not more to read", () => {
+    const line = `Merge edits read: ${EDIT}`;
+    for (const body of [`<!--\n${line}\n-->`, `text <!-- a\n${line}\n-->`, `\`\`\`\`md\n\`\`\`\n${line}\n\`\`\`\``])
+        assert.equal(editsOf(mergeReport([verdictAt(EDIT), from("reviews-3", "rev-2", body)])).level, "flag", body);
+    const after = mergeReport([verdictAt(EDIT), from("reviews-3", "rev-2", `\`\`\`js\nx\n\`\`\`\nWrite \`<!--\` first.\n${line}`)]);
+    assert.equal(editsOf(after).level, "ok");
+    const footed = mergeReport([verdictAt(EDIT), from("reviews-3", "rev-2", `${line}\n\n> *Drafted by Claude Code · work: reviews-3 · session 206e0d4a · m*`)]);
+    assert.equal(footed.armLine, ARM_PREFIX + "1,2");
 });
