@@ -124,7 +124,7 @@ test("the panel draws one disclosure naming the count and origin, its body an in
 test("a closed entry of the offered list shows the tool's name as marked plain text, an open one and anything below it does not", async () => {
     const pageTools = offer();
     pageTools.tools = [
-        { ...pageTools.tools[0], name: "fares", parameters: { type: "object", properties: { name: { name: "inner" } } } },
+        { ...pageTools.tools[0], name: "fares", parameters: { name: "inner", type: "object", properties: {} } },
         { ...pageTools.tools[0], name: "a\u202e\nb <b>x</b> **c**" },
         { ...pageTools.tools[0], name: 7 },
     ];
