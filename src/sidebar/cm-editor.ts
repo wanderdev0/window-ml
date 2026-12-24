@@ -14,6 +14,7 @@ import { globalCompletion, localCompletionSource, python } from "@codemirror/lan
 import { HighlightStyle, bracketMatching, indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { Compartment, EditorState, RangeSet, StateEffect, type StateEffectType, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, GutterMarker, drawSelection, gutterLineClass, highlightActiveLine, keymap, lineNumbers, placeholder, rectangularSelection } from "@codemirror/view";
+import { markedParts } from "../agent/security";
 import { HLJS_TAGS } from "./code/hljs-tags";
 import { declaredNames, highlightJs } from "./code/js-syntax";
 import type { CodeEditorFactory, CodeEditorHandle, CodeEditorOptions, EditorSuggestion } from "./code/code-editor-api";
@@ -145,6 +146,23 @@ function suggestSource(suggest: NonNullable<CodeEditorOptions["suggest"]>) {
     };
 }
 
+/**
+ * Draws the completion list's labels and details with control, direction and invisible characters shown, each marker in a
+ * `.ctl-mark` element. CodeMirror writes these rows itself, so their text nodes are rewritten once it has drawn them; the
+ * row's `label`, which filtering reads, and what it inserts stay exact.
+ */
+function markCompletionRows(view: EditorView): void {
+    const doc = view.dom.ownerDocument;
+    for (const el of view.dom.querySelectorAll(".cm-completionLabel, .cm-completionDetail")) {
+        for (const node of [el, ...el.querySelectorAll("*:not(.ctl-mark)")].flatMap(e => [...e.childNodes])) {
+            if (node.nodeType !== 3) continue;
+            const parts = markedParts(node.textContent ?? "", "prose", true);
+            if (!parts.some(p => p.mark)) continue;
+            node.replaceWith(...parts.map(p => (p.mark ? Object.assign(doc.createElement("span"), { className: "ctl-mark", textContent: p.text }) : p.text)));
+        }
+    }
+}
+
 // LINE NUMBERS, in a compartment so the preference can flip without rebuilding the editor (and losing the
 // cursor and history with it).
 const numbering = new Compartment();
@@ -271,6 +289,7 @@ function extensions(options: CodeEditorOptions, onChange: (view: EditorView) => 
         // two lists merged would show every name twice. They remain the fallback inside `withRemote`.
         options.suggest ? autocompletion({ override: [suggestSource(options.suggest)], selectOnOpen: false })
             : options.complete ? autocompletion({ override: [withRemote(options.complete)] }) : autocompletion(),
+        options.suggest ? EditorView.updateListener.of(update => markCompletionRows(update.view)) : [],
         indentUnit.of("    "),
         language,
         syntaxHighlighting(HLJS_STYLE),
