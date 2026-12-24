@@ -102,7 +102,7 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
     const dropButton = (label: string) => confirming ? null : <button class="test-btn" onClick={() => setAsking(bad ?? null)}>{label}</button>;
     const question = confirming ? (
         <div class="pol-confirm">
-            <div class="set-warn">Remove for good? They cannot be brought back.</div>
+            <div class="set-warn">Remove for good? {bad?.unnamed === 1 && !bad.whole ? "It" : "They"} cannot be brought back.</div>
             <div class="pol-actions">
                 <button class="test-btn" onClick={() => { setAsking(null); void send({ op: "drop-unreadable" }); }}>Remove</button>
                 <button class="test-btn" onClick={() => setAsking(null)}>Cancel</button>
@@ -111,7 +111,7 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
     ) : null;
     return (
         <>
-            {bad ? <div class="set-warn secrets-unreadable" role="alert">Some stored secrets cannot be read. Until this is settled, runs stop: nothing is sent that could not be checked for them.</div> : null}
+            {bad ? <div class="set-warn secrets-unreadable" role="alert">{bad.whole ? "The" : "Some"} stored secrets cannot be read. Until you fix this, messages checked for secrets are refused and tool results are withheld.</div> : null}
             <div class="set-note">The secret registry: values registered here are replaced by <code>[REDACTED:NAME]</code> wherever they would reach a script or the model, so a password or token you register is not shown to either. Only the names are shown on this page. The values are stored on this computer only (<code>chrome.storage.local</code>), never synced or backed up.</div>
             {err ? <div class="set-err secrets-err">{err}</div> : null}
             {gone ? <div class="set-hint secrets-gone">No secret is named <code>{gone}</code> now; it was removed after this run.</div> : null}

@@ -138,7 +138,8 @@ test("remove sends the name", async () => {
 
 // --- a stored list the worker cannot read: what is said, and the repairs ---
 
-const WARNING = "Some stored secrets cannot be read. Until this is settled, runs stop: nothing is sent that could not be checked for them.";
+const HELD = "stored secrets cannot be read. Until you fix this, messages checked for secrets are refused and tool results are withheld.";
+const WARNING = `Some ${HELD}`;
 const WHOLE = "The stored list of secrets is in a form this version does not know. A newer version may have written it: update the extension to keep them, or remove them all and enter them again.";
 const ASK = "Remove for good? They cannot be brought back.";
 const mixed = (unnamed = 2) => ({ names: ["GITHUB_TOKEN", "DB_PASSWORD"], count: 3 + unnamed, unreadable: { names: ["STRIPE_KEY"], unnamed, whole: false } });
@@ -188,7 +189,7 @@ test("one nameless entry and nothing else: the singular, and no claim that nothi
 
 test("the whole list unreadable: its text and Remove all, no form, no count, no 'No secret registered.'", async (t) => {
     const host = await showView(t, wholeList());
-    assert.equal(host.querySelector(".secrets-unreadable").textContent, WARNING);
+    assert.equal(host.querySelector(".secrets-unreadable").textContent, `The ${HELD}`);
     assert.equal(host.querySelector(".secrets-whole .set-warn").textContent, WHOLE);
     assert.ok(button(host, "Remove all"));
     assert.equal(host.querySelector(".secrets-add"), null);
@@ -215,11 +216,15 @@ test("Remove on an unreadable row sends that name at once", async (t) => {
     assert.deepEqual(ops(), [{ op: "remove", name: "STRIPE_KEY" }]);
 });
 
-for (const [label, view] of [["Remove them", mixed()], ["Remove it", mixed(1)], ["Remove all", wholeList()]]) {
+for (const [label, view, ask] of [
+    ["Remove them", mixed(), ASK],
+    ["Remove it", mixed(1), "Remove for good? It cannot be brought back."],
+    ["Remove all", wholeList(), ASK],
+]) {
     test(`${label} asks first: nothing is sent before the second click, and none after Cancel`, async (t) => {
         const host = await showView(t, view);
         await click(host, label);
-        assert.equal(host.querySelector(".pol-confirm .set-warn").textContent, ASK);
+        assert.equal(host.querySelector(".pol-confirm .set-warn").textContent, ask);
         assert.equal(button(host, label), undefined);
         assert.deepEqual(ops(), []);
         await click(host, "Cancel");
