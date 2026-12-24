@@ -3,7 +3,7 @@
 // the code-gutter line splitter. Extracted from app.tsx; highlight.js language
 // registration lives here so highlighting is self-contained.
 
-import { replaceFences } from "./md-fence";
+import { MIDLINE_FENCE, replaceFences } from "./md-fence";
 import hljs from "highlight.js/lib/core";
 import json from "highlight.js/lib/languages/json";
 import javascript from "highlight.js/lib/languages/javascript";
@@ -19,6 +19,7 @@ import katex from "katex";
 import type { NeutralMessage } from "../contract/contract-chat";
 import type { Session, Status } from "./store";
 import { PAGE_WORLD_HEAD } from "../agent/output-clip";
+import { MATH_SPANS } from "../pointers/citation-mention";
 
 for (const [name, lang] of [
     ["json", json], ["javascript", javascript], ["typescript", typescript], ["python", python],
@@ -149,10 +150,14 @@ const unescapeHtml = (s: string): string =>
 /** What may stand between a link's brackets, for every form {@link markdown} draws: no bracket, or a closed pair one level
  *  deep. So a label starts at its own `[`, and an unclosed one before it (`on [0, 1) see [docs](…)`) stays text. */
 const LINK_LABEL = String.raw`((?:[^\[\]]|\[[^\[\]]*\])+)`;
-const MSG_LINK = new RegExp(String.raw`(?<!!)\[${LINK_LABEL}\]\(msg:-([1-9][0-9]{0,2})\)`, "g");
-const ADDRESS_LINK = new RegExp(String.raw`(?<!!)\[${LINK_LABEL}\]\(window-ml:([A-Za-z0-9_/-]+)\)`, "g");
-const FILE_LINK = new RegExp(String.raw`(?<!!)\[${LINK_LABEL}\]\((/files/(?:agent|attached)/[^\s()]+)\)`, "g");
-const WEB_LINK = new RegExp(String.raw`\[${LINK_LABEL}\]\((https?:\/\/[^)\s]+)\)`, "g");
+/** Every form {@link markdown} draws as a link or a button, by name, in the order it looks for them. A new form goes HERE:
+ *  tests/citation-mention.test.mjs reads this list, and holds that no citation is ever drawn inside one. */
+export const DRAWN_LINKS = {
+    msg: new RegExp(String.raw`(?<!!)\[${LINK_LABEL}\]\(msg:-([1-9][0-9]{0,2})\)`, "g"),
+    address: new RegExp(String.raw`(?<!!)\[${LINK_LABEL}\]\(window-ml:([A-Za-z0-9_/-]+)\)`, "g"),
+    file: new RegExp(String.raw`(?<!!)\[${LINK_LABEL}\]\((/files/(?:agent|attached)/[^\s()]+)\)`, "g"),
+    web: new RegExp(String.raw`\[${LINK_LABEL}\]\((https?:\/\/[^)\s]+)\)`, "g"),
+} as const;
 
 /**
  * Model-written Markdown as escaped HTML: fenced code highlighted, tables, links with their destination as the tip.
@@ -174,7 +179,7 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
             : `<pre class="code"><code class="hljs">${highlight(code.replace(/\n$/, ""), lang || undefined)}</code></pre>`);
         return `\n@@CODE${codeBlocks.length - 1}@@\n`;
     };
-    const stashed = replaceFences(src, (lang, code) => fence("", lang, code)).replace(/```(\w*)\n?([\s\S]*?)```/g, fence);
+    const stashed = replaceFences(src, (lang, code) => fence("", lang, code)).replace(MIDLINE_FENCE, fence);
     // Stash rendered math behind placeholders BEFORE escaping — KaTeX output is trusted HTML that must
     // NOT be re-escaped or mangled by the inline formatter. Display ($$…$$ / \[…\]) before inline
     // ($…$ / \(…\)). The inline-`$` guards (no space just inside, no trailing digit) skip currency.
@@ -184,17 +189,8 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
         catch { return escapeHtml(tex); }
     };
     const stashMath = (tex: string, display: boolean): string => { mathBlocks.push(renderMath(tex, display)); return `@@MATH${mathBlocks.length - 1}@@`; };
-    const mathed = !opts.math ? stashed : stashed
-        .replace(/\$\$([\s\S]+?)\$\$/g, (_, t: string) => stashMath(t, true))
-        .replace(/\\\[([\s\S]+?)\\\]/g, (_, t: string) => stashMath(t, true))
-        .replace(/\\\(([\s\S]+?)\\\)/g, (_, t: string) => stashMath(t, false))
-        // Single-$ inline math — the canonical Pandoc/KaTeX-auto-render DELIMITER rule, NOT a content sniff:
-        // a `$` opens math when it's not escaped (`\$`), not part of `$$`, and NOT followed by a space; it
-        // closes at the next `$` that is NOT preceded by a space and NOT followed by a digit (which rules out
-        // "$5 or $10" currency and "$ x $"). Real renderers don't inspect the CONTENT (no "needs a `\`/`^`")
-        // — so `$r = 2$`, `$y(x) = u(t)$`, `$y(x) =$` all typeset. The only cost is a rare prose span that
-        // pairs two `$` around spaced text (e.g. `…($k)". …($k)`) rendering as math — an accepted edge case.
-        .replace(/(?<![\\$])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)/g, (_m: string, t: string) => stashMath(t, false));
+    const mathed = !opts.math ? stashed
+        : MATH_SPANS.reduce((s, { re, display }) => s.replace(re, (_, t: string) => stashMath(t, display)), stashed);
     const text = escapeHtml(mathed);
     // Recursively resolve emphasis so it NESTS: `**a _b_ c**` → <strong>a <em>b</em> c</strong>. Each match
     // re-runs emph on its own inner content, so an italic inside a bold (or vice-versa) still resolves — the old
@@ -228,13 +224,13 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
             // handling can reach it; `msg` says whether N resolves, and false leaves the label. It runs BEFORE the link
             // passes and its label may hold one level of brackets (`LINK_LABEL`), so a link, a `window-ml:` link or an image written
             // inside the label is part of the label's TEXT, never an element inside the button.
-            .replace(MSG_LINK, (m: string, txt: string, n: string) => {
+            .replace(DRAWN_LINKS.msg, (m: string, txt: string, n: string) => {
                 if (!opts.msg || quoted) return m;
                 const label = emph(txt.replace(/@@IS(\d+)@@/g, span).replace(/<[^>]*>/g, ""));
                 if (!opts.msg(+n)) return stash(label);
                 return stash(`<span role="button" tabindex="0" class="md-link md-msg" data-msg="${n}">${label}</span>`);
             })
-            .replace(ADDRESS_LINK, (m: string, txt: string, address: string) => {
+            .replace(DRAWN_LINKS.address, (m: string, txt: string, address: string) => {
                 const tip = opts.addr && !quoted ? opts.addr(address) : null;
                 if (tip === null) return opts.addr && !quoted ? emph(txt) : m;
                 return stash(`<span role="button" tabindex="0" class="md-link md-addr tt" data-addr="${address}" data-tip="${escapeHtml(tip)}">${putBack(emph(txt))}</span>`);
@@ -242,7 +238,7 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
             // `opts.file` is given where `opts.msg` is (LINKS.md, "Slice 4a"): a `/files/` target file-links.ts accepts is a button
             // that opens the files panel at it. A target holding one of our own placeholders (code or math was drawn inside
             // it) stays text; a decoded name that spells one is written with its `@` escaped, so no later pass fills it in.
-            .replace(FILE_LINK, (m: string, txt: string, target: string) => {
+            .replace(DRAWN_LINKS.file, (m: string, txt: string, target: string) => {
                 const f = opts.file && !quoted && !/@@[A-Z]+\d+@@/.test(target) ? opts.file(unescapeHtml(target)) : null;
                 if (!f) return m;
                 const label = putBack(emph(txt));
@@ -250,7 +246,7 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
                 const attr = (s: string): string => escapeHtml(s).replace(/@/g, "&#64;");
                 return stash(`<span role="button" tabindex="0" class="md-link md-file tt" data-file="${attr(f.path)}" data-tip="${attr(f.tip)}">${label}</span>`);
             })
-            .replace(WEB_LINK, (m: string, txt: string, url: string) => opts.links === false ? stash(putBack(m))
+            .replace(DRAWN_LINKS.web, (m: string, txt: string, url: string) => opts.links === false ? stash(putBack(m))
                 : stash(`<a class="md-link tt" href="${url}" target="_blank" rel="noopener" data-tip="${linkTip(url)}">${putBack(emph(txt))}</a>`));
         return emph(staged).replace(/@@IS(\d+)@@/g, span);
     };
