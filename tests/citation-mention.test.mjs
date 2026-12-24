@@ -6,7 +6,7 @@ const F = await import("../src/sidebar/format.ts");
 const { splitAnswer, hasTokens, tokenIdsIn } = await import("../src/pointers/answer-tokens.ts");
 const { splitProse } = await import("../src/sidebar/transcript/prose.tsx");
 const { setAsideTokens } = await import("../src/sidebar/transcript/streaming-md.tsx");
-const { closeStreaming } = await import("../src/sidebar/transcript/stream-close.ts");
+const { blocksSoFar } = await import("../src/sidebar/md-fence.ts");
 const { toolToken } = await import("../src/util.ts");
 const { answerWithoutShown } = await import("../src/pointers/answer-tokens.ts");
 const { AnswerSet, answerItemFromString, finalizeAnswer, resolveOutputs } = await import("../src/pointers/answer-set.ts");
@@ -149,7 +149,7 @@ test("a citation in a long fence stays prose past a shorter run, another charact
 
 test("a fence with CRLF line endings is the fence it is with LF: on the page, for a citation, and while it streams", () => {
     const code = (md) => /<(pre|code)\b[^>]*>(?:(?!<\/\1>)[\s\S])*WORD/.test(markdown(md, OPTS));
-    const streamed = (md) => /@@TOK/.test(setAsideTokens(closeStreaming(md)).md);
+    const streamed = (md) => /@@TOK/.test(setAsideTokens(md, undefined, true).md);
     let shapes = 0, shown = 0, hidden = 0;
     for (const tok of Object.values(TOKENS)) for (const f of ["```", "~~~", "````", "~~~~"]) for (const lang of ["", "js"]) for (const indent of ["", "   ", "    ", "\t"]) {
         for (const at of [(t) => `${indent}${f}${lang}\n${t}`, (t) => `${indent}${f}${lang}\n${t}\n${f}`, (t) => `${indent}${f}${lang}\na\n${f.slice(1)}\n${t}\n${f}`, (t) => `${indent}${f}${lang}\na\n${f}\n\n${t}`]) {
@@ -218,12 +218,81 @@ test("as a reply streams, a citation in a fence still open is text and stays so 
     for (const tok of Object.values(TOKENS)) for (const f of ["```", "~~~", "````"]) {
         const open = `see:\n\n${f}\ncode\n${tok}\n`, whole = `${open}${f}\n\nand ${tok} here`, after = whole.lastIndexOf(tok) + tok.length;
         for (let n = 1; n <= whole.length; n++) {
-            const { md } = setAsideTokens(closeStreaming(whole.slice(0, n)));
+            const { md } = setAsideTokens(whole.slice(0, n), undefined, true);
             assert.equal((md.match(/@@TOK/g) ?? []).length, n >= after ? 1 : 0, JSON.stringify(whole.slice(0, n)));
         }
         prose(open);
         assert.deepEqual(splitAnswer(whole).map((s) => s.kind), ["prose", "token", "prose"]);
         assert.ok(splitAnswer(whole)[0].text.includes(tok), "the one in the block is still its text");
+    }
+});
+
+test("as a reply streams, a block opened mid-line or by an indented run is the block the settled page draws", () => {
+    const streamed = (md) => (setAsideTokens(md, undefined, true).md.match(/@@TOK/g) ?? []).length;
+    let inside = 0, after = 0;
+    for (const tok of Object.values(TOKENS)) for (const nl of ["\n", "\r\n"]) for (const lead of ["    ", "\t", "here: ", "- a "]) for (const lang of ["", "js"]) {
+        const f = "```", block = `${lead}${f}${lang}${nl}${tok}${nl}${f}`;
+        for (const whole of [block, `${lead}${f}${lang}${nl}a${nl}${nl}${tok}${nl}${f}`, `${lead}${f}${lang}${nl}x${nl}${f}${nl}${nl}${tok}${nl}${f}`]) {
+            assert.equal(streamed(whole), tokens(whole).length, JSON.stringify(whole)); inside++;
+        }
+        const whole = `${block}${nl}${nl}and ${tok}`, end = whole.length;
+        for (let n = block.length; n <= end; n++) { assert.equal(streamed(whole.slice(0, n)), n === end ? 1 : 0, JSON.stringify(whole.slice(0, n))); after++; }
+    }
+    assert.ok(inside >= 190 && after > 1000, `${inside} whole replies, ${after} prefixes`);
+});
+
+test("over any mixture of fences whose last block is closed, the streaming reply draws the citations the settled one does", () => {
+    let seed = 2695, same = 0, drawn = 0;
+    const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 8) % n; };
+    const bits = ["\n```\n", "\n````\n", "\n~~~\n", "\n```js\n", "\n   ```\n", "\n    ```\n", "\n\t```js\n", "```", "\n", "\n\n", " a ", TOKENS.embed, TOKENS.embed, TOKENS.view];
+    for (let i = 0; i < 20_000; i++) {
+        const lf = Array.from({ length: 2 + rnd(9) }, () => bits[rnd(bits.length)]).join("") + "\n\nend", md = i % 4 ? lf : lf.replace(/\n/g, "\r\n");
+        if (blocksSoFar(md).open) continue;
+        const want = tokens(md).length;
+        assert.equal((setAsideTokens(md, undefined, true).md.match(/@@TOK/g) ?? []).length, want, JSON.stringify(md));
+        same++; drawn += want;
+    }
+    assert.ok(same > 5000 && drawn > 3000, `${same} mixtures with nothing open, ${drawn} citations drawn`);
+});
+
+test("while a reply streams, a citation is never drawn that the same text settled shows as text", () => {
+    const streamed = (md) => (setAsideTokens(md, undefined, true).md.match(/@@TOK/g) ?? []).length, T = TOKENS.embed;
+    for (const md of [`\n\t\`\`\`js\n${T}\n\`\`\`\n\`\`\`js`, `[${T}\`](https`, `\`\n\n${T}\``, `[*${T}$$](`]) { assert.equal(tokens(md).length, 0, md); assert.equal(streamed(md), 0, JSON.stringify(md)); }
+    let seed = 7, n = 0, drawn = 0, waits = 0;
+    const rnd = (k) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 8) % k; };
+    const bits = ["\n```\n", "\n``````\n", "\n~~~\n", "\n~~~~ x\n", "\n    ```js\n", "```", "`", "$$", "$", "\\[", "\\]", "[", "](", "](https://e.x/a)", ")", "\n", "\n\n", "\n> ", "|", "**", "*", " a ", ...Object.values(TOKENS)];
+    for (let i = 0; i < 4000; i++) {
+        const lf = Array.from({ length: 2 + rnd(8) }, () => bits[rnd(bits.length)]).join(""), md = i % 4 ? lf : lf.replace(/\n/g, "\r\n");
+        for (let at = 1; at <= md.length; at++) {
+            const text = md.slice(0, at);
+            if (!text.includes("](@")) continue;
+            const on = streamed(text), settled = tokens(text).length;
+            assert.ok(on <= settled, JSON.stringify(text));
+            n++; drawn += on; if (on < settled) waits++;
+        }
+    }
+    assert.ok(n > 50_000 && drawn > 20_000 && waits > 500, `${n} prefixes, ${drawn} citations drawn, ${waits} prefixes where one waits`);
+});
+
+test("settled, a backtick run indented past a fence opens a block at the next run, and an indented tilde run opens nothing", () => {
+    const place = (md) => /<(pre|code)\b[^>]*>(?:(?!<\/\1>)[\s\S])*WORD/.test(markdown(md, OPTS));
+    for (const tok of Object.values(TOKENS)) for (const nl of ["\n", "\r\n"]) for (const lead of ["    ", "\t"]) for (const lang of ["", "js"]) {
+        const at = (f, t) => `${lead}${f}${lang}${nl}${t}${nl}${f}`;
+        assert.equal(place(at("```", "WORD")), true);
+        prose(at("```", tok));
+        assert.deepEqual(splitAnswer(`${at("```", tok)}${nl}after ${tok}`).map((s) => s.kind), ["prose", "token"], "only the one after the block");
+        assert.equal(place(at("~~~", "WORD")), false);
+        assert.deepEqual(splitAnswer(`${at("~~~", tok)}${nl}after ${tok}`).map((s) => s.kind), ["prose", "token", "prose"], "the one before the fence nothing closes");
+    }
+});
+
+test("a bare line of six backticks: the settled reply draws the citation after it, and the stream shows it as text until then", () => {
+    for (const tok of Object.values(TOKENS)) for (const nl of ["\n", "\r\n"]) for (const f of ["``````", "```````"]) {
+        const md = `a${nl}${f}${nl}${tok}`, closed = `${md}${nl}${f}`;
+        assert.equal(tokens(md).length, 1, JSON.stringify(md));
+        assert.ok(!/<(pre|code)\b[^>]*>(?:(?!<\/\1>)[\s\S])*WORD/.test(markdown(md.replace(tok, "WORD"), OPTS)), "the page has its place outside code");
+        assert.equal((setAsideTokens(md, undefined, true).md.match(/@@TOK/g) ?? []).length, 0);
+        prose(closed);
     }
 });
 

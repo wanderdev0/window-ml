@@ -63,3 +63,12 @@ test("a four-backtick fence still open is closed with four backticks, and an inn
     assert.equal(closeStreaming("````\n```\nx"), "````\n```\nx\n````");
     assert.equal(closeStreaming("~~~\nx"), "~~~\nx\n~~~");
 });
+
+// --- a block closed already is left as it is ---
+
+test("a bare fence line that closes a block opened mid-line opens nothing, and the text of a closed block is never changed", () => check([
+    ["    ```\na\n```", "    ```\na\n```"], ["here: ```js\na\n```", "here: ```js\na\n```"], ["here: ```js\na\n```\n\nthen **b", "here: ```js\na\n```\n\nthen **b**"],
+    // The page pairs the two whole-line fences with each other, so nothing is open.
+    ["here: ```js\na\n```\n\nthen\n```\nb", "here: ```js\na\n```\n\nthen\n```\nb"], ["a **b\r\n\r\nc *d", "a **b\r\n\r\nc *d*"],
+    ["```js\na[0\n```", "```js\na[0\n```"], ["```\na **b `c\n```\nx **y", "```\na **b `c\n```\nx **y**"],
+]));

@@ -42,10 +42,10 @@ export const MIDLINE_FENCE = /```(\w*)\n?([\s\S]*?)```/g;
 
 /**
  * Each fenced block {@link replaceFences} replaces, in order: its offsets (whole lines, without the last line's break), its
- * language and its code. For a reader that must agree with the renderer about what a fence is, and keep the text's offsets.
+ * language, its code and whether a line closes it. For a reader that must agree with the renderer about what a fence is, and keep the text's offsets.
  */
-export function fencesOf(src: string): { from: number; to: number; lang: string; code: string }[] {
-    const lines = src.split("\n"), starts: number[] = [], out: { from: number; to: number; lang: string; code: string }[] = [];
+export function fencesOf(src: string): { from: number; to: number; lang: string; code: string; closed: boolean }[] {
+    const lines = src.split("\n"), starts: number[] = [], out: { from: number; to: number; lang: string; code: string; closed: boolean }[] = [];
     for (let i = 0, at = 0; i < lines.length; at += lines[i++].length + 1) starts.push(at);
     for (let i = 0; i < lines.length; i++) {
         const o = openingFence(lines[i]);
@@ -55,8 +55,33 @@ export function fencesOf(src: string): { from: number; to: number; lang: string;
         // A bare fence line with nothing after it to close it is most likely the CLOSER of a block opened mid-line
         // (`here: ```js`), not an opener: left as text for the caller's mid-line pass.
         if (!o.lang && j >= lines.length) continue;
-        out.push({ from: starts[i], to: j < lines.length ? starts[j] + lines[j].length : src.length, lang: o.lang, code: lines.slice(i + 1, j).join("\n") });
+        out.push({ from: starts[i], to: j < lines.length ? starts[j] + lines[j].length : src.length, lang: o.lang, code: lines.slice(i + 1, j).join("\n"), closed: j < lines.length });
         i = j;
     }
     return out;
+}
+
+/** What stands for a character of a fence set aside: no backtick, tilde or line break, so nothing pairs through it. */
+const FILL = "\uE000";
+
+/**
+ * The blocks of a reply SO FAR, for drawing it while it streams: the ranges already closed, and the fence still open, found by
+ * the same two passes `markdown()` makes. A bare fence line inside or at the end of a block opened mid-line opens nothing.
+ */
+export function blocksSoFar(src: string): { closed: [number, number][]; open: { at: number; ch: "`" | "~"; n: number } | null } {
+    const whole = fencesOf(src), last = whole.at(-1), end = last && !last.closed ? last.from : src.length;   // only the last can be unclosed
+    const closed = whole.filter((f) => f.closed).map((f): [number, number] => [f.from, f.to]);
+    let rest = "", from = 0;
+    for (const [a, b] of closed) { rest += src.slice(from, a) + FILL.repeat(b - a); from = b; }
+    rest += src.slice(from, end);
+    const mid = [...rest.matchAll(MIDLINE_FENCE)].map((m): [number, number] => [m.index, m.index + m[0].length]);
+    const openAt = (at: number, o: { ch: "`" | "~"; n: number }) => ({ closed: [...closed, ...mid].filter(([, b]) => b <= at), open: { at, ch: o.ch, n: o.n } });
+    let at = 0;
+    for (const line of rest.split("\n")) {
+        const o = openingFence(line), run = at + line.search(/[`~]/);
+        if (o && !mid.some(([a, b]) => a < run && b > run)) return openAt(at, o);
+        at += line.length + 1;
+    }
+    const tail = end < src.length ? openingFence(src.slice(end).split("\n", 1)[0]) : null;
+    return tail ? openAt(end, tail) : { closed: [...closed, ...mid], open: null };
 }

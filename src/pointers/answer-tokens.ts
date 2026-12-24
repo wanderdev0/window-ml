@@ -46,13 +46,24 @@ const badViewForm = (m: RegExpMatchArray): boolean =>
 /** Whether a match is the bare view form written as one: an embed with a well-formed view id. */
 const bareView = (m: RegExpMatchArray): boolean => m[7] !== undefined && m[1] === "!" && isViewRef(m[7]);
 
-/** The citations of `md` that are DRAWN, in order: each written as a token (`isAlias` confirms a tool name) and used, not mentioned (citation-mention.ts). What every reader below starts from, so none disagrees. */
-function citations(md: string, isAlias: (name: string) => boolean): RegExpMatchArray[] {
+/** Every citation written in `md`, drawn or only mentioned, in order. */
+function candidates(md: string, isAlias: (name: string) => boolean): RegExpMatchArray[] {
     // A view embed names the output by its minted id, as an embed of its result, and the view by a well-formed id:
     // anything else written with `| view:` is not a token (an alias, `:in`, the link form, a bad check character).
-    const found = [...md.matchAll(tokenLinkRe())].filter((m) => m[7] !== undefined ? bareView(m) : !badViewForm(m) && (isHex6(m[3]) || isAlias(m[3])));
-    const spans = found.map((m): [number, number] => [m.index ?? 0, (m.index ?? 0) + m[0].length]);
+    return [...md.matchAll(tokenLinkRe())].filter((m) => m[7] !== undefined ? bareView(m) : !badViewForm(m) && (isHex6(m[3]) || isAlias(m[3])));
+}
+/** Which of the citations written in `md` are drawn, by their place in that order. */
+function drawnPlaces(md: string, isAlias: (name: string) => boolean): Set<number> {
+    const spans = candidates(md, isAlias).map((m): [number, number] => [m.index ?? 0, (m.index ?? 0) + m[0].length]);
     const drawn = drawnCitations(md, spans);
+    return new Set(spans.flatMap((s, i) => drawn.has(s) ? [i] : []));
+}
+/** The citations of `md` that are DRAWN, in order: each written as a token (`isAlias` confirms a tool name) and used, not mentioned (citation-mention.ts). What every reader below starts from, so none disagrees. */
+function citations(md: string, isAlias: (name: string) => boolean, among?: string): RegExpMatchArray[] {
+    const found = candidates(md, isAlias);
+    const spans = found.map((m): [number, number] => [m.index ?? 0, (m.index ?? 0) + m[0].length]);
+    const also = among === undefined ? null : drawnPlaces(among, isAlias);
+    const drawn = drawnCitations(md, also ? spans.filter((_, i) => also.has(i)) : spans);
     return found.filter((_, i) => drawn.has(spans[i]));
 }
 
@@ -60,11 +71,12 @@ function citations(md: string, isAlias: (name: string) => boolean): RegExpMatchA
  * Split answer markdown into prose + token segments. A 6-hex token always splits; a non-hex TOOL-NAME alias splits
  * only when `isAlias(name)` confirms that tool ran (accommodating `@tool:python_exec`). Everything else — a
  * malformed id with no such tool, a bare `@tool:`, a normal link — stays `prose`. No tokens → one prose segment.
+ * `among` is the reply as written, when `md` is it with its open Markdown closed (streaming-md.tsx): only a citation drawn there is drawn here.
  */
-export function splitAnswer(md: string, isAlias?: (name: string) => boolean): AnswerSegment[] {
+export function splitAnswer(md: string, isAlias?: (name: string) => boolean, among?: string): AnswerSegment[] {
     const out: AnswerSegment[] = [];
     let last = 0;
-    for (const m of citations(md, (name) => !!isAlias?.(name))) {
+    for (const m of citations(md, (name) => !!isAlias?.(name), among)) {
         const [full, bang, label, id, slot, view, fmt, bare] = m;
         const at = m.index ?? 0;
         if (at > last) out.push({ kind: "prose", text: md.slice(last, at) });

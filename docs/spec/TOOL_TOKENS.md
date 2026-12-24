@@ -76,8 +76,11 @@ deterministic output instead of hallucinated re-typing.
   the stream later closes the fence, that citation is inside the block and stays text; one written after the closing
   line is drawn. A block opened mid-line is closed by the next run of the same kind. A fence line that arrives later can
   pair those runs differently, and a citation between them then follows the page as it is redrawn: one that was drawn can
-  become text. While a reply streams, a block opened mid-line is not recognised until the reply settles, so a citation
-  after one can be shown one way while streaming and the other once settled.
+  become text. While a reply streams, a bare fence line that closes nothing counts as open until its closing line
+  arrives, so a citation after it is text. If that line never comes and the settled page pairs its run within a line (six
+  or more backticks do so alone), the citation is drawn once the reply settles.
+  Streaming and settled differ in one direction only: while a reply streams, a citation can be text where the same text
+  settled draws it, and one that the settled text shows as text is never drawn.
 
   Brackets are paired as the reply renderer pairs them. A bracket inside a code span or inside math does not count,
   and an escaped one (`\[`, `\]`) does. An outer `[` that closes nothing, as in
