@@ -5301,7 +5301,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .rulec-switch:hover { color: var(--fg); background: var(--panel-2); }
 .rulec-switch[aria-pressed="true"] { color: var(--fg); background: var(--panel-2); border-color: var(--fg-dim); }
 /* The two buttons over the rule's code where the model wrote it differently: which of the two texts the block draws. */
-.rulec-which { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 5px; }
+.rulec-which { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; margin-bottom: 5px; }
 .rulec-which button { background: none; border: 1px solid transparent; border-radius: 6px; padding: 1px 8px; min-height: 24px; color: var(--fg-dim); font: inherit; font-size: .88em; cursor: pointer; }
 .rulec-which button:hover { color: var(--fg); background: var(--panel-2); }
 .rulec-which button[aria-pressed="true"] { color: var(--fg); background: var(--panel-2); border-color: var(--border); }
