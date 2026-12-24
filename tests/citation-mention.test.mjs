@@ -256,22 +256,45 @@ test("over any mixture of fences whose last block is closed, the streaming reply
 });
 
 test("while a reply streams, a citation is never drawn that the same text settled shows as text", () => {
-    const streamed = (md) => (setAsideTokens(md, undefined, true).md.match(/@@TOK/g) ?? []).length, T = TOKENS.embed;
-    for (const md of [`\n\t\`\`\`js\n${T}\n\`\`\`\n\`\`\`js`, `[${T}\`](https`, `\`\n\n${T}\``, `[*${T}$$](`]) { assert.equal(tokens(md).length, 0, md); assert.equal(streamed(md), 0, JSON.stringify(md)); }
-    let seed = 7, n = 0, drawn = 0, waits = 0;
+    const T = TOKENS.embed;
+    for (const md of [`\n\t\`\`\`js\n${T}\n\`\`\`\n\`\`\`js`, `[${T}\`](https`, `\`\n\n${T}\``, `[*${T}$$](`]) {
+        assert.equal(tokens(md).length, 0, md);
+        assert.equal((setAsideTokens(md, undefined, true).md.match(/@@TOK/g) ?? []).length, 0, JSON.stringify(md));
+    }
+});
+
+test("over every prefix of 4,000 random replies, the stream draws no citation the settled text does not", () => {
+    let seed = 7;
     const rnd = (k) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 8) % k; };
-    const bits = ["\n```\n", "\n``````\n", "\n~~~\n", "\n~~~~ x\n", "\n    ```js\n", "```", "`", "$$", "$", "\\[", "\\]", "[", "](", "](https://e.x/a)", ")", "\n", "\n\n", "\n> ", "|", "**", "*", " a ", ...Object.values(TOKENS)];
+    const marks = ["\n```\n", "\n``````\n", "\n~~~\n", "\n~~~~ x\n", "\n    ```js\n", "```", "`", "$$", "$", "\\[", "\\]", "[", "](", "](https://e.x/a)", ")", "\n", "\n\n", "\n> ", "|", "**", "*"];
+    const cites = Object.values(TOKENS), bits = [...marks, " a ", ...cites];
+    /** The citations the stream sets aside, by label. Each one written has a label of its own, so the two readers are compared by WHICH they draw. */
+    const streamed = (text) => { const { md, restore } = setAsideTokens(text, undefined, true); return [...restore((md.match(/@@TOK\d+@@/g) ?? []).join("")).matchAll(/>(c\d+)</g)].map((m) => m[1]); };
+    const seen = Object.fromEntries(marks.map((m) => [m, 0])), broken = [];
+    let n = 0, drawn = 0, waits = 0, halfLink = 0, halfCite = 0, openFence = 0;
     for (let i = 0; i < 4000; i++) {
-        const lf = Array.from({ length: 2 + rnd(8) }, () => bits[rnd(bits.length)]).join(""), md = i % 4 ? lf : lf.replace(/\n/g, "\r\n");
+        let k = 0, end = 0;
+        const parts = Array.from({ length: 2 + rnd(8) }, () => bits[rnd(bits.length)]).map((bit) => {
+            const text = (cites.includes(bit) ? bit.replace("[x]", () => `[c${k++}]`) : bit).replace(/\n/g, i % 4 ? "\n" : "\r\n");
+            return { bit, text, end: end += text.length };
+        });
+        const md = parts.map((p) => p.text).join("");
         for (let at = 1; at <= md.length; at++) {
             const text = md.slice(0, at);
             if (!text.includes("](@")) continue;
-            const on = streamed(text), settled = tokens(text).length;
-            assert.ok(on <= settled, JSON.stringify(text));
-            n++; drawn += on; if (on < settled) waits++;
+            const on = streamed(text), settled = new Set(tokens(text).map((t) => t.label));
+            if (!on.every((c) => settled.has(c))) broken.push(text);
+            n++; drawn += on.length; if (on.length < settled.size) waits++;
+            if (/\]\((?:h[^)]*)?$/.test(text)) halfLink++;
+            if (/\]\(@[^)]*$/.test(text)) halfCite++;
+            if (blocksSoFar(text).open) openFence++;
+            for (const m of new Set(parts.filter((p) => p.end <= at).map((p) => p.bit))) if (m in seen) seen[m]++;
         }
     }
-    assert.ok(n > 50_000 && drawn > 20_000 && waits > 500, `${n} prefixes, ${drawn} citations drawn, ${waits} prefixes where one waits`);
+    assert.deepEqual(broken.sort((x, y) => x.length - y.length).slice(0, 5), [], `${broken.length} of ${n} prefixes draw one the settled text does not; the shortest`);
+    const got = { n, drawn, waits, halfLink, halfCite, openFence };
+    for (const [what, least] of Object.entries({ n: 80_000, drawn: 30_000, waits: 5000, halfLink: 4000, halfCite: 40_000, openFence: 20_000 })) assert.ok(got[what] >= least, `${what}: ${JSON.stringify(got)}`);
+    for (const m of marks) assert.ok(seen[m] >= 5000, `prefixes holding ${JSON.stringify(m)}: ${seen[m]}`);
 });
 
 test("settled, a backtick run indented past a fence opens a block at the next run, and an indented tilde run opens nothing", () => {
