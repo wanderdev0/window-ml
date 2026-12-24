@@ -432,6 +432,20 @@ test("the grid steps in listing order; the list steps in its sort, and follows a
     await at("2 of 3", "a.txt");
 });
 
+test("the grid keeps listing order after the list was sorted", async () => {
+    await setup(STEPS());
+    filesMode.value = "list";
+    await frame();
+    await click(root.querySelector(".fp-th-size .fp-sort"));   // by size: z.csv, a.txt, m.txt
+    await openRow([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "z.csv"));
+    await at("1 of 3", "z.csv");
+    closeFilePreview();
+    filesMode.value = "grid";
+    await frame();
+    await openRow([...root.querySelectorAll(".fp-tile")].find((r) => r.querySelector(".fp-name").textContent === "z.csv"));
+    await at("2 of 3", "z.csv");
+});
+
 test("Left and Right step; a held modifier, a handled event, a field and the rendered/raw switch keep the arrows", async () => {
     await setup(STEPS());
     await openStepping("z.csv");
@@ -572,6 +586,38 @@ test("a one-file handle folder's file steps among the files the folder around it
     await at("2 of 2", "second.txt");
     await until(() => read().length === 2);
     assert.deepEqual(read(), ["attached/h1/first.txt", "attached/h2/second.txt"]);
+});
+
+test("a one-file handle folder that is itself on show steps its own files, not its neighbours'", async () => {
+    const one = (handle, name) => ({ name: handle, only: file(name), children: [file(name, { preview: { text: name } })] });
+    await setup([{ name: "attached", children: [one("h1", "first.txt"), one("h2", "second.txt")] }]);
+    filesMode.value = "list";
+    await frame();
+    await click(root.querySelector(".fp-path-edit"));
+    const field = root.querySelector(".fp-path-input");
+    field.value = "attached/h1";
+    field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    await flush();
+    await key("Enter", {}, field);
+    const crumb = () => root.querySelector(".fp-crumb[aria-current=location]")?.textContent;
+    await until(() => crumb() === "h1");
+    assert.equal(crumb(), "h1", "the handle folder is on show");
+    await openRow([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "first.txt"));
+    await until(() => read().length === 1 && !/Loading/.test(dialog().textContent));
+    await key("ArrowRight");
+    assert.equal(position(), null, "one file, so no steps");
+    assert.deepEqual(read(), ["attached/h1/first.txt"]);
+});
+
+test("the panel closing drops the steps of a file still open", async () => {
+    await setup(STEPS());
+    await openStepping("m.txt");
+    render(null, root);
+    await until(() => position() === null);
+    assert.equal(position(), null);
+    await key("ArrowRight");
+    assert.equal(shownName(), "m.txt", "still open, and the arrow does nothing");
+    assert.deepEqual(read(), ["m.txt"]);
 });
 
 test("a \"go to\" that opens a file offers its steps", async () => {
