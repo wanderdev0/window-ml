@@ -2133,13 +2133,12 @@ The rule: mask the source whole before any transform.
 
 ### A secret field in a view instance (PROPOSED, 2026-12-24; nothing built)
 
-**Status.** Shane's direction, given in the templates session and relayed: not confirmed in the coordinator's session.
-Password fields wait until masked `input`/`getpass` in Python is in (coordinator, 2026-12-24). They reuse its masked
-box, its session registration and its scrub ([`SHELL_INTERACTIVE.md`](SHELL_INTERACTIVE.md), "A masked answer"; "A
-session secret", above). The view instance spec, not written yet, links here. Until this is built, a template with a
-password input does not compile.
+**Status.** The direction is accepted; where the value is held is open (below). Password fields wait until masked
+`input`/`getpass` in Python is in (coordinator, 2026-12-24). They reuse its masked box, its session registration and its
+scrub ([`SHELL_INTERACTIVE.md`](SHELL_INTERACTIVE.md), "A masked answer"; "A session secret", above). The view instance
+spec, not written yet, links here. Until this is built, a template with a password input does not compile.
 
-**The rule** (Shane): the value never resolves to a string unless the person approves it. Holding and passing the handle
+**The rule:** the value never resolves to a string unless the person approves it. Holding and passing the handle
 is free. Sending it is a use, and a use asks.
 
 #### What a handle is to code
@@ -2246,17 +2245,14 @@ The model may propose a permission with the use: "fill <name> on <origin>, this 
   or quotes.
 - A permission removes the question, not the checks: "Between the card and the fill" runs at every fill.
 
-**Keeping it for good.** The model may also propose adding the value to the person's secrets store, so nobody has to
-open Settings (Shane: "permission to add this to your secrets store", "permanently"). It is the `getpass` card's "Also
-keep in the store as <name>", raised on a card of its own.
+**Keeping it for good.** The model may also propose adding the value to the person's secrets store, and only the person's
+card carries it out. The card follows [`POLICIES.md`](POLICIES.md), "A setting offered on a card, at the moment it is
+needed". What is particular to a secret field:
 
 - Keeping gives no permission to use. Each new destination still asks.
 - The person can edit the name and choose the kind. The value is never shown.
-- A name already in the store is never replaced silently. The card says it replaces, to the person only: the model
-  learns accepted or declined.
-- The card says the value is then written to this computer's disk.
-- **Open, Shane's to rule:** ruling 33 says filling the store is the person's alone and no model tool can create or fill
-  the item. Recommended amendment: the model may propose, and only the person's card fills.
+- A name already in the store is never replaced silently. The card says it replaces, to the person only: the model learns
+  accepted or declined.
 
 #### Registration, scrub, end of life
 
@@ -2271,7 +2267,7 @@ keep in the store as <name>", raised on a card of its own.
   short value would tell the model it is short.
 - **Screenshots.** A filled field is blanked by ruling 30's channel mask. The value printed elsewhere on a page is
   painted over by ruling 134's mask, which covers a `use` entry as it covers a `detail` entry (the coordinator's ruling,
-  2026-12-24, which Shane may override).
+  2026-12-24).
 - **Dropped, but still recognised.** Submitting the field again, deleting the instance or deleting the session drops the
   value: it is removed from `chrome.storage.session`, which a test shows by reading the store itself, not the registry.
   What stays is a hash-only entry (ruling 32) in the same store until the browser closes. It holds the form's length,
@@ -2287,7 +2283,7 @@ keep in the store as <name>", raised on a card of its own.
 - Never: the value, its length, whether it was under the floor, whether it equals another value, whether a store name
   was taken, or how the scrub matches.
 
-#### Where the value is held (open, Shane's to rule)
+#### Where the value is held (open)
 
 Ruling 97 makes a session secret kind `mask`, which can end up stored without its value. A `getpass` answer can live
 with that, since the cell already has the plaintext. A view field's value has to be there at the later use. So it needs
@@ -2317,7 +2313,7 @@ page field with a card each time. Not in it: proposed permissions, keeping in th
 Python object, a phone.
 
 **It needs, in order:** view instances with plain fields; masked `getpass`; ruling 30's value scrub and channel mask;
-the rulings on the two open points above.
+the ruling on the open point above.
 
 **Red team (e4), with the first code PR, its list to the coordinator first.** At least: every row of the operations
 table in both languages and through the dialects, error text included; a handle posted to the page; a forged name,
