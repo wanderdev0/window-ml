@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 const SYNC = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test" };
 /** A value the person registered as a secret (sw-secret-registry.ts). */
 const SECRET = "hunter2-correct-horse";
-const LOCAL = { ml_secret_registry: [{ name: "DB_PASS", value: SECRET }], ml_site_schema: 2, ml_site_always: ["https://site.example"] };
+const LOCAL = { ml_secret_registry: [{ name: "DB_PASS", value: SECRET }] };
 /** Set by a row to make the stored settings, where the config's secrets are read from, fail. */
 let settingsUnreadable = false;
 /** What listens for stored changes: a row that covers a tab tells them. */
@@ -477,11 +477,12 @@ test("an answer holding a registered value reaches code as the session's fake th
 // --- a page tool's answer, to the caller of pageToolCall: what a covered tab gets, what is charged, what is told when it cannot be checked ---
 
 /**
- * A run holding one page tool `buy` on tab 7, its sends answered by `answer`: the caller's recorded charges and cuts,
+ * A run holding one page tool `buy` on tab 7, whose site is approved until `close`, its sends answered by `answer`: the caller's recorded charges and cuts,
  * and `call`, which allows the card and gives the code's outcome.
  */
 function pageRun(answer) {
     const r = run();
+    Object.assign(LOCAL, { ml_site_schema: 2, ml_site_always: ["https://site.example"] });
     turnByRun.set(r.runId, () => ({ origin: {}, payload: { runId: r.runId, tools: [], builtBy: "worker", pageTools: { origin: "https://site.example", offerId: "offer-1", tools: [{ name: "buy", description: "d", parameters: { type: "object", properties: {} }, capabilities: [] }] } } }));
     const unhost = hostPageTools(r.runId, { tabId: () => 7, storeDrop() {}, send: async () => answer() });
     const cuts = answerCuts();
@@ -490,7 +491,7 @@ function pageRun(answer) {
         await answerCard(r.runId, true);
         return p;
     };
-    return { runId: r.runId, call, charged: r.charged, cuts, close: () => { unhost(); r.close(); } };
+    return { runId: r.runId, call, charged: r.charged, cuts, close: () => { unhost(); r.close(); delete LOCAL.ml_site_schema; delete LOCAL.ml_site_always; } };
 }
 
 test("a page tool's answer is charged once to the code's budget, at the length of the text the code gets", async () => {
