@@ -45,6 +45,9 @@ import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission,
 import { grantsFor, dropCallGrants, serverToolKey, pendingApprovals, grantCredFetch, grantOnceFetch, consentFetch, fetchConsent, resolveApproval } from "./sw-consent";
 import { settingBeforeCard, settingCard, settingMeasureDeps, holdSettingChange, releaseSettingChange, noteSettingDeclined, watchSetting, settingEntries, settingChangedElsewhere, type SettingChange } from "./sw-change-setting";
 import { settingFacts, ASK_POLICY_CAUSE, BROKEN_POLICY_CAUSE, navOnlyWhy, startLeftWhy, judgeCall, fetchFacts, navigateFacts, actFacts, noteAct, dropActs, actsOf, rememberFetchUrls, withPolicies, addRunPolicy, askWhyOf, askedByPolicy, withoutAsked, takeArchiveNotice } from "./sw-policies";
+import { shCallsOf } from "./sh-calls";
+import { proposalRender, shCardNote } from "./sh-card";
+import { probeRecordedCalls } from "./sh-proposal";
 import { checkProposals, recordedFetches, measureBreadth, breadthNote, measureActBreadth, actBreadthNote, measureSettingBreadth, measureSettingRows, settingBreadthNote, recordedSettingKeys, type PolicyProposal, type SettingBreadth } from "./policy-proposal";
 import { approveManifest, checkManifestProposal, draftCardNote, type CheckedManifest } from "./sw-manifest-proposal";
 import { approveFilesRule, checkFilesRuleProposal, filesRuleCardFor } from "./sw-files-proposal";
@@ -2373,8 +2376,18 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // told to the model and never shown to the person as a card.
                     if (name === "propose_policy") {
                         if (!offersProposals()) return `Error: propose_policy is not offered in this run.`;
-                        const c = checkProposals(args);
-                        if ("error" in c) return c.error;
+                        // "sh" only in a run the worker started with the shell (`shell` is stripped from a page's payload).
+                        const c = checkProposals(args, { shell: p.shell === true });
+                        if ("error" in c) {
+                            // Only the cause and the atom count: never a token of the rule (sh-proposal.ts).
+                            if (c.log) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: c.log.kind, reason: c.log.kind, detail: c.log.detail });
+                            return c.error;
+                        }
+                        // An sh rule's derivation is tested on the calls this run made too, before its card counts them.
+                        for (const q of c.proposals) {
+                            const d = q.sh && probeRecordedCalls(q.sh, shCallsOf(runId).calls);
+                            if (d) { recordRunLog(runId, { level: "warn", subsystem: "policy", kind: d.log.kind, reason: d.log.kind, detail: d.log.detail }); return d.error; }
+                        }
                         // A `setting` row is measured here, once: an allow that frees nothing, or a rule too costly to measure,
                         // is refused before any card, and the measure that passed is the one the card shows (`settingMeasures`).
                         if (c.proposals.some((q) => q.consumer === "setting")) {
@@ -2447,7 +2460,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // the person approves is `proposal`, and only that is added (the resolve below).
                     let proposal: PolicyProposal[] | undefined;
                     if (tool === "propose_policy") {
-                        const c = offersProposals() ? checkProposals(args) : undefined;
+                        const c = offersProposals() ? checkProposals(args, { shell: p.shell === true }) : undefined;
                         if (c && "proposals" in c) {
                             proposal = c.proposals;
                             const messages = runMessages();
@@ -2457,15 +2470,12 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const measured = settingMeasures.get(args);
                             settingMeasures.delete(args);
                             const settings = !measured && proposal.some((q) => q.consumer === "setting") ? await settingMeasureDeps() : undefined;
-                            const notes = proposal.map((q, i) => q.consumer === "act" ? actBreadthNote(q, measureActBreadth(q, actsOf(runId)))
-                                : q.consumer === "setting" ? settingBreadthNote(q, measured?.[i] ?? measureSettingBreadth(q, settings!, recordedSettingKeys(messages)))
-                                : breadthNote(q, measureBreadth(q, calls)));
+                            const shCalls = shCallsOf(runId);
                             // One card, each rule its own section with its own measured note; one answer adds them all.
-                            renderIn = proposal.length === 1
-                                ? { type: "code", text: proposal[0].source, lang: "javascript", format: true, note: notes[0] }
-                                : { type: "code", text: proposal.map((q, i) => `// Rule ${i + 1} of ${proposal!.length}: ${q.effect}\n${q.source}`).join("\n\n"), lang: "javascript",
-                                    note: proposal.map((_, i) => `Rule ${i + 1} of ${proposal!.length}. ${notes[i]}`).join("\n\n"),
-                                    rules: proposal.map((q, i) => ({ effect: q.effect, source: q.source, note: notes[i] })) };
+                            renderIn = proposalRender(proposal, (q, i) => q.consumer === "act" ? actBreadthNote(q, measureActBreadth(q, actsOf(runId)))
+                                : q.consumer === "setting" ? settingBreadthNote(q, measured?.[i] ?? measureSettingBreadth(q, settings!, recordedSettingKeys(messages)))
+                                : q.consumer === "sh" ? shCardNote(q, shCalls)
+                                : breadthNote(q, measureBreadth(q, calls)));
                         } else renderIn = { type: "code", text: "", lang: "javascript", note: "This proposal cannot be added: the run does not offer propose_policy, or it does not run." };
                     }
                     // propose_manifest's card is the worker's too: the draft pinned to what the host resolved, led by how it
@@ -2640,7 +2650,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                     if (ok && tool === "propose_policy" && proposal && offersProposals()) {
                                         const group = proposal.length > 1 ? `prop-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` : undefined;
                                         for (const q of proposal) {
-                                            const added = addRunPolicy(runId, { ...q, origin: "proposed", proposal: group });
+                                            // The store keeps main's fields: an sh rule's tree and breadth are the card's, never stored.
+                                            const { sh: _card, ...stored } = q;
+                                            const added = addRunPolicy(runId, { ...stored, origin: "proposed", proposal: group });
                                             recordRunLog(runId, { subsystem: "policy", kind: "added", reason: added.label, detail: { policy: added.id, effect: added.effect, tool, ...(group ? { proposal: group } : {}) } });
                                         }
                                     }

@@ -114,7 +114,8 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
                                carries the DEFAULT anchor for the slot. A rendered view may declare a finer
                                one (python-in's code, python-out's value) and wins by being the visible
                                match; when it declares none, this is still the right half of the step. */
-                            : <div class="io-raw" data-cite={slotOf(label)}>{cell(raw)}</div>}
+                            : <>{render?.type === "code" && render.rawNote ? <div class="io-sent">{render.rawNote}</div> : null}
+                                <div class="io-raw" data-cite={slotOf(label)}>{cell(raw)}</div></>}
                     </>
                     /* THE SAME CONTAINER either way. A block with no rendered view to toggle to drew its raw
                        content in a bare div, so the one case where raw is ALL there is — most tools — was the

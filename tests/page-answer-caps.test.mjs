@@ -116,6 +116,14 @@ test("a python frame, and the frames a python cell loaded, are held to the same 
     assert.equal(out.renderIn.tables[0].rowCount, C.rows + 1);
 });
 
+test("cutting a table that is only the first rows, its count unknown, claims no count", () => {
+    const rows = new Array(C.rows + 1).fill([1]);
+    const out = capPageAnswer({ result: "ok", renderIn: { type: "python-in", mode: "script", code: "df", tables: [{ name: "df", columns: ["a"], rows, truncated: true }] } }, "python_exec", {});
+    assert.equal(out.renderIn.tables[0].rows.length, C.rows);
+    assert.equal(out.renderIn.tables[0].truncated, true);
+    assert.equal("rowCount" in out.renderIn.tables[0], false);
+});
+
 test("capPageTable leaves a table with no rows array, and anything that is not an object, as it came", () => {
     const note = () => assert.fail("nothing to cut");
     for (const t of [{ columns: ["a"] }, { rows: "x" }]) assert.equal(capPageTable(t, note), t);

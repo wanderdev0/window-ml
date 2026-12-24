@@ -17,7 +17,7 @@ import type { FramedFile } from "../attached-files";
 import type { StartRunPayload, RebuildConfig } from "../contract/contract-messages";
 import { promptSurfaceClause, promptSurfaceOf } from "./prompt-surface";
 import { stepBudget } from "./step-budget";
-import { UNATTENDED_EXEC_NOTE, UNATTENDED_PY_NOTE, AGENT_SYSTEM, CALL_TITLE_CLAUSE, VISION_CLAUSE, tooltokensClause, shadowClause, SHADOW_TRIGGER_TOOLS, IFRAME_CLAUSE, SHADOW_EXEC_NOTE, SELF_CLAUSE, LINKS_CLAUSE, MSG_LINKS_CLAUSE, FILE_LINKS_CLAUSE, PIPE_CLAUSE, PYTHON_CLAUSE, lifetimesClause, EXEC_COMPUTE_CLAUSE, shellClause, UNATTENDED_CLAUSE, NAV_OFF_CLAUSE, currentClause, STEP2_TOOLS, STEP2_CODE, HUD_PROSE_QUIET, HUD_PROSE_PROGRESS, framePrompt } from "./prompts";
+import { UNATTENDED_EXEC_NOTE, UNATTENDED_PY_NOTE, AGENT_SYSTEM, CALL_TITLE_CLAUSE, VISION_CLAUSE, tooltokensClause, shadowClause, SHADOW_TRIGGER_TOOLS, IFRAME_CLAUSE, SHADOW_EXEC_NOTE, SELF_CLAUSE, LINKS_CLAUSE, MSG_LINKS_CLAUSE, FILE_LINKS_CLAUSE, PIPE_CLAUSE, PYTHON_CLAUSE, lifetimesClause, EXEC_COMPUTE_CLAUSE, shellClause, HEAVY_COMPUTE_CLAUSE, UNATTENDED_CLAUSE, NAV_OFF_CLAUSE, currentClause, STEP2_TOOLS, STEP2_CODE, HUD_PROSE_QUIET, HUD_PROSE_PROGRESS, framePrompt } from "./prompts";
 import { buildDereferenceTool, withCodeSurvey, withComposeNote } from "../tools/tools";
 import { dropsFromOffer } from "../tools/tool-registry";
 import { PAGE_CONTEXT_HEAD } from "./output-clip";
@@ -448,7 +448,10 @@ export function composeSystemPrompt(f: PromptFacts): string {
         if (f.current && has("exec")) systemPrompt += currentClause(has("agent_api_docs"));
         // Terminal access, only where the person turned it on and an `exec` script can reach it. The check on `ml.current` is named
         // only when the run has one: with self-introspection off there is no `ml.current` to read.
-        if (f.shell && has("exec")) systemPrompt += shellClause(has("agent_api_docs"), !!f.current);
+        if (f.shell && has("exec")) {
+            systemPrompt += shellClause(has("agent_api_docs"), !!f.current);
+            if (has("python_exec")) systemPrompt += HEAVY_COMPUTE_CLAUSE;
+        }
         // Headless run: tell the model upfront it's unattended (read-only only), so it doesn't
         // waste steps attempting clicks/typing/mutations that the gate below will just refuse.
         if (f.unattended) systemPrompt += UNATTENDED_CLAUSE;

@@ -415,7 +415,7 @@ export interface PageToolEnvelope {
     /** the page's answer to a worker tool's question about its own content (`pageRead`): a page table, the live
      *  document's HTML, or an error sentence. The page's word about the page, which the worker checks
      *  (worker-page-read.ts). */
-    pageRead?: { table?: { label: string; data: unknown }; html?: string; error?: string };
+    pageRead?: { table?: { label: string; data: unknown; truncated?: true }; html?: string; error?: string };
     /** a selector the worker's `answer` tool asked the page to resolve (`answerSelect`), without its nodes */
     answerSelection?: { count: number; preview?: string; media?: AnswerMedia[] };
     /** screenshot data-URL (inline vision — reserved for the parity work) */

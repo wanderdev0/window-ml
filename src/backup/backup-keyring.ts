@@ -3,9 +3,10 @@
 /**
  * The format module (`backup-format.ts`) makes a data key and wraps it; this keeps the result between sessions. The
  * record is one IndexedDB entry in the extension's origin: the data key as the NON-EXTRACTABLE `CryptoKey` it was imported
- * as (IndexedDB stores a `CryptoKey` structurally, so no byte of the key is ever in the profile), and the two wrapped
+ * as (script cannot export it; its bytes are in the profile, in the files IndexedDB writes, so the encryption protects a
+ * copy of the backup files that leaves the machine, not a read of the profile folder), and the two wrapped
  * copies a file header needs, plus (after `adoptKeyring`, part 3c) the data keys it used before, as decrypt-only `retired` keys. Anything running in the extension's origin can USE the key (the service worker, the
- * offscreen archive worker, a page); nothing can read it back out, and a new passphrase needs the old passphrase or the
+ * offscreen archive worker, a page); no script can read it back out, and a new passphrase needs the old passphrase or the
  * recovery key to unwrap it (`changePassphrase`).
  *
  * State: one persistent store, `ml-backup-keyring` (docs/dev/state.md, "Where a value can live"). Not a run's state, so
@@ -104,7 +105,7 @@ export async function setupKeyring(store: KeyringStore, passphrase: string, o: K
 }
 
 /**
- * The stored keyring, to encrypt with. Asks for no secret: the data key is usable (not readable) by design, which is what
+ * The stored keyring, to encrypt with. Asks for no secret: the data key is usable, and not exportable by script, by design, which is what
  * lets the folder write without prompting. Null before set-up.
  * @param store the keyring store
  */

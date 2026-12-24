@@ -114,7 +114,7 @@ async function labeledExpand(
     return expand(prk, labeled, length);
 }
 
-/** A fresh X25519 key pair, its private half non-extractable: it can agree, and nothing can read it. */
+/** A fresh X25519 key pair, its private half non-extractable: it can agree, and no script can export it. */
 export async function generateAgreementKey(): Promise<AgreementKey> {
     const pair = (await crypto.subtle.generateKey({ name: "X25519" }, false, ["deriveBits"])) as CryptoKeyPair;
     const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
