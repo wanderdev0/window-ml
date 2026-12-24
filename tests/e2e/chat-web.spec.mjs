@@ -6092,6 +6092,8 @@ test("a detached task's deck arrows are at least 28px targets with a 16px chevro
         await raiseDeckAsk(page, 1);
         await raiseDeckAsk(page, 2);
         await expect(page.locator(".task-ask-deck-count")).toHaveText("1 of 2");
+        // The card's entry animation translates it: measure the arrows once it has settled.
+        await page.waitForFunction(() => document.querySelector(".task-ask-deck .task-ask-card")?.getAnimations({ subtree: true }).every((a) => a.playState !== "running"));
         for (const sel of [".task-ask-deck-prev", ".task-ask-deck-next"]) {
             const btn = await page.locator(sel).boundingBox();
             const svg = await page.locator(`${sel} svg`).boundingBox();
