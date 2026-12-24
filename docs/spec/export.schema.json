@@ -3838,6 +3838,10 @@
         "sentenceOpen": {
           "description": "whether the sentence is drawn open: false only when the rows already say every fact in it",
           "type": "boolean"
+        },
+        "written": {
+          "description": "the model's own text of the rule, sent only where it is not character for character the rule that is stored and run",
+          "type": "string"
         }
       },
       "required": [

@@ -138,3 +138,16 @@ test("a proposal of one rule carries its card, and of several each on its own en
     const two = CARD.proposalRender([p, fetch], (q) => q === p ? note(q) : "n", card);
     assert.deepEqual([two.card, two.rules[0].card, "card" in two.rules[1]], [undefined, card(p), false]);
 });
+
+test("the model's own text is on the card only where it differs from the rule that is stored, whole, with its unseen characters marked", async () => {
+    const { checkProposals } = await import("../src/sw/policy-proposal.ts");
+    const cardFor = (when) => { const r = checkProposals({ rules: [{ consumer: "sh", effect: "allow", when, label: "x" }] }, { shell: true }); assert.equal(r.error, undefined, r.error); return { p: r.proposals[0], card: CARD.shRuleCard(r.proposals[0], RECORD) }; };
+    const typed = "(c) => c.argv[0] == \"git\"\n  // reads \u202Eonly";
+    const one = cardFor(typed.replace("==", "==="));
+    assert.notEqual(one.p.source, typed);
+    assert.match(one.card.written, /^\(c\) => c\.argv\[0\] === "git"\n {2}\/\/ reads .*U\+202E.*only$/);
+    const again = cardFor(one.p.source);
+    assert.equal(again.p.source, one.p.source, "the stored form is its own stored form");
+    assert.equal("written" in again.card, false);
+    assert.ok(!CARD.shCardNote(one.p, RECORD).includes("reads"), "the prose does not carry it");
+});
