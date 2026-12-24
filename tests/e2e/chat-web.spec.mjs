@@ -6947,14 +6947,17 @@ test("file link: Space opens it when the key comes up, and does not scroll the p
     await page.mouse.wheel(0, -10_000);
     await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
     await link.scrollIntoViewIfNeeded();
-    /** Where the link is once it has not moved for 15 frames running. A scroll a key starts is under way by the next frame. */
-    const settled = () => link.evaluate((el) => new Promise((done) => {
-        let last = NaN, still = 0;
+    /** Where the link is once it has not moved for 15 frames running; rejects if it is still moving after 600. A scroll a
+     *  key starts is under way by the next frame. */
+    const settled = () => link.evaluate((el) => new Promise((done, fail) => {
+        let last = NaN, still = 0, frames = 0;
         const look = () => {
             const y = el.getBoundingClientRect().top;
             still = y === last ? still + 1 : 0;
             last = y;
-            if (still >= 15) done(y); else requestAnimationFrame(look);
+            if (still >= 15) done(y);
+            else if (++frames >= 600) fail(new Error(`the link never came to rest: still moving after ${frames} frames, last at ${y}px`));
+            else requestAnimationFrame(look);
         };
         look();
     }));

@@ -58,8 +58,9 @@ changes to them proposed here are the chat-page lane's to make (`src/chat/route.
    service, so no destination a model or a page wrote reaches the browser as a navigation. It carries no `href`, no
    `target` and no attribute a browser navigates by, and it sits inside no `<a>`. The built form is
    `<span role="button" tabindex="0">`: not a `<button>`, because a browser lays one out as a single box and a long label
-   would not wrap with its sentence. Enter and Space do what a click does, and Space does not scroll the page. A key held
-   down acts once.
+   would not wrap with its sentence. Enter and Space do what a click does, at the moments a native button acts: Enter as
+   the key goes down, Space as it comes up, and only if it went down on the same link and the focus stayed there. Space
+   does not scroll the page. A key held down acts once.
 
 ## The form the model writes
 
