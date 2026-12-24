@@ -3516,13 +3516,16 @@ test("hoist: a Sheets URL literal derives the CSV export URL, fetches it, and pa
 
 test("hoist: a Sheet past the row cap is refused with its own count, and nothing is logged of it; a short one is read", async () => {
     const run = async (csv) => {
-        const { world } = hoistWorld(csv);
+        const { world, seen } = hoistWorld(csv);
         const r = await world.ml.pythonExec(`return len(ml.table("https://docs.google.com/spreadsheets/d/CUT1/edit"))`);
-        return r.inputTables[0];
+        return { hoisted: seen.py.hoisted[0], logged: r.inputTables ?? [] };
     };
-    await assert.rejects(run("a\n" + "1\n".repeat(200001)), /was not read whole, so nothing from it was used: the sheet has 200,001 rows, and ml\.table reads a sheet of at most 200,000\./);
+    // The page reads the Sheet before the cell runs, so the refusal is what the cell's own call raises.
+    const long = await run("a\n" + "1\n".repeat(200001));
+    assert.match(long.hoisted.error, /was not read whole, so nothing from it was used: the sheet has 200,001 rows, and ml\.table reads a sheet of at most 200,000\./);
+    assert.deepEqual(["answer" in long.hoisted, long.logged.length], [false, 0], "no part of it is handed over or logged");
     const short = await run("a\n1\n");
-    assert.deepEqual([short.rows.length, "truncated" in short], [1, false]);
+    assert.deepEqual([short.hoisted.error, short.logged.length, short.logged[0].rows.length, "truncated" in short.logged[0]], [undefined, 1, 1, false]);
 });
 
 test("hoist: two literals are two reads, in source order, each fetched once", async () => {
