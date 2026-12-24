@@ -153,6 +153,42 @@ test("an answer of PAGE_TABLE_CAPS.html characters costs about half of that in s
     assert.match(String(two.refused), /^not in dialect: the step budget \(15000000\) ran out/, `the cell was stopped by the budget (steps ${two.steps}, error ${two.error})`);
 });
 
+// --- the longest page table: many small cells, where the decode's own counted steps matter most ---
+
+/** The refusal that sends a cell to the person because its step budget ran out. */
+const ASKED = /^not in dialect: the step budget \(15000000\) ran out/;
+/** A page's rows answer of small whole numbers, `n` rows of 4 columns. */
+const smallCells = (n) => rowsAns(["c0", "c1", "c2", "c3"], Array.from({ length: n }, (_, i) => [0, 1, 2, 3].map((c) => (i + c) % 10000)));
+/** The cell asks, for its budget, and nothing of a table came out of it. */
+const asks = (r, why) => { assert.match(String(r.refused), ASKED, why); assert.deepStrictEqual([r.error, r.value], [undefined, null], `${why}: no part of a table reached the cell`); };
+
+test("a 300,000 x 4 answer reads whole inside the dialect; a second read in the same cell asks, for the step budget", { timeout: 600000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const ans = smallCells(300_000);
+    const one = await run(CELL, { t: ans });
+    t.diagnostic(`S=${one.sent[0]} steps=${one.steps}`);
+    assert.deepStrictEqual([one.refused, one.error, one.value], [undefined, undefined, 300_000]);
+    asks(await run("a = ml.table('t')\nb = ml.table('t')\nreturn int(len(b))", { t: ans }), "the second read");
+});
+
+test("one 1,000,000 x 4 answer asks, for the step budget; approved, the whole table is read", { timeout: 600000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const ans = smallCells(1_000_000);
+    asks(await run(CELL, { t: ans }), "the one read");
+    const approved = await run(CELL, { t: ans }, false);
+    assert.deepStrictEqual([approved.refused, approved.error, approved.value], [undefined, undefined, 1_000_000]);
+});
+
+test("few cells of many characters: the bytes alone decide, 160 cells read inside and 320 of the same size ask", { timeout: 600000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const cell = "w".repeat(PAGE_TABLE_CAPS.cell);
+    const wide = (n) => rowsAns(Array.from({ length: 8 }, (_, i) => "c" + i), Array.from({ length: n }, () => Array(8).fill(cell)));
+    const fits = await run(CELL, { t: wide(20) });
+    t.diagnostic(`S=${fits.sent[0]} steps=${fits.steps}`);
+    assert.deepStrictEqual([fits.refused, fits.error, fits.value], [undefined, undefined, 20]);
+    asks(await run(CELL, { t: wide(40) }), "twice the cells");
+});
+
 // --- the same answer outside the dialect is not charged ---
 
 test("read outside the dialect, the same big answer is not stopped and nothing is charged", { timeout: 600000 }, async (t) => {

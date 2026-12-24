@@ -9,6 +9,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
+import { misplacedRefusal } from "../src/sw/reply-asks.ts";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
@@ -206,15 +207,16 @@ test("whether a debugger click or type is verified is the model's word: a page's
     assert.equal(w.subs.length, 0);
 });
 
-test("a debugger click's or type's point is the page's word: a non-finite one skips the verify with the fixed note", T, async () => {
+test("a debugger click's or type's point is the page's word: a non-finite one is refused, with no action and no verify", T, async () => {
     const w = await run({ cfg: { cdp: true }, calls: [
         { name: "click", args: { selector: "@pt:0000abcd", verify: true } },
         { name: "type", args: { selector: "@pt:0000abcd", text: "hi", verify: true } },
     ], page: (p) => p.name === "click" ? { result: "The target is a canvas.", cdpClick: { x: 100, y: "25", verify: true } } : { result: "Typing.", cdpType: { x: 110, y: NaN, text: "hi", verify: true } } });
     const [click, type] = w.toolMessages();
-    assert.ok(click.endsWith(VERIFY_REFUSED), click);
-    assert.ok(type.endsWith(VERIFY_REFUSED), type);
+    assert.equal(click, misplacedRefusal("click"));
+    assert.equal(type, misplacedRefusal("type"));
     assert.ok(!w.runCalls().some((p) => p.geometry));
+    assert.deepEqual(w.bg.debuggerCalls.filter((c) => /^Input\./.test(String(c[2]))), [], "no debugger input was sent");
 });
 
 // --- document pinning ---
