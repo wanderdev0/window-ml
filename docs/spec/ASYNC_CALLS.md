@@ -1275,12 +1275,12 @@ cell meanwhile. When this was written neither happened (the cell queue has since
 - A `python_exec` sent while a cell is detached was refused with `pyKernelBusy`, not queued. Since the cell queue, one
   waits.
 
-**How long work can last** (Shane, 2026-12-24). A cell, a subscription or an `ml.sh` call lives in window.ml, with or
+**How long work can last.** A cell, a subscription or an `ml.sh` call lives in window.ml, with or
 without a time limit: a cell ends with its sandbox or its page, and the host kills its processes when the browser exits.
 `nohup`, `setsid` and `&` do not change that, since the host also kills what left the call's process group
 ([`SHELL.md`](SHELL.md), "Every process has an owner, and a memory bound"). A job that must outlast window.ml is handed
 to the machine's own service manager and is not tracked by window.ml
-(`LONG-RUNNING-JOBS.md`).
+([`LONG-RUNNING-JOBS.md`](../LONG-RUNNING-JOBS.md)).
 
 Interleaving at each `await` on one loop and one namespace is not counted against any form below. It is the ordinary
 cooperative model, and JavaScript has it too.
