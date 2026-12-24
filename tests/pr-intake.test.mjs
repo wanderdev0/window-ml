@@ -702,6 +702,7 @@ test("each destination: the human line ends in it and the flag carries `to`", ()
         ["test hooks", "coordinator", " -> coordinator"],
         ["hand-merge files", "coordinator", " -> coordinator"],
         ["posts after the naming", "coordinator", " -> coordinator"],
+        ["post from another account", "desk", " -> desk"],
         ["closing keywords", "lane", " -> lane"],
         ["footer", "lane", " -> lane"],
     ];
@@ -1189,6 +1190,9 @@ const footed = (work, session, body) => `${body}\n<!-- agent-post: harness=h wor
 const posts = (...issue) => m.postsOf({ issue }, R);
 const NAMING = `Named ${H}, no change asked.`, ASKING = `Reviewed at ${H}, change asked.`;
 const checkOf = (checks, name) => checks.find((c) => c.name === name);
+/** The report's lines that flag a post from another account. */
+const othersOf = (checks) => m.renderReport(checks, "ARM").split("\n").filter((l) => l.includes("  post from another account: "));
+const otherLine = (id, by) => `flag  post from another account: ${id} by ${by}, not the repository owner; someone must read it, then add ${id} to \`--read\` by hand -> desk`;
 /** The accounts that are not the owner's: another login, one that only contains the owner's, and none at all. */
 const NOT_OWNER = [OTHER, `${OWNER}-2`, `x${OWNER}`, null];
 
@@ -1206,7 +1210,7 @@ test("a naming from another account is no verdict, whatever its footer says", ()
 test("a change asked from another account is no verdict, and the owner's naming stands beside it", () => {
     const checks = reportChecks(posts(raw(1, OWNER, NAMING), raw(2, OTHER, ASKING)));
     assert.equal(checkOf(checks, "verdict").state, "named");
-    assert.equal(m.armLine(checks, { pr: 9 }), "not armable: posts after the naming");
+    assert.equal(m.armLine(checks, { pr: 9, session: "s" }), ARM_PREFIX + "1");
 });
 
 test("the owner's change asked stays the latest verdict when a later post from another account names the same head", () => {
@@ -1231,9 +1235,12 @@ test("another account's verdict is no base for the removed test lines", () => {
     assert.deepEqual(m.deltaBase(marks, () => true), { sha: A });
 });
 
-test("a coordinator clearance from another account does not count and is still one to read", () => {
+test("a coordinator clearance from another account does not count and is left out of --read", () => {
     const later = (login) => reportChecks(posts(raw(3, OWNER, NAMING), raw(4, login, footed("repl-specs", "coord-1", CLEAR))));
-    for (const login of NOT_OWNER) stillToRead(later(login), String(login));
+    for (const login of NOT_OWNER) {
+        assert.equal(m.armLine(later(login), { pr: 9, session: "s" }), ARM_PREFIX + "3", String(login));
+        assert.equal(othersOf(later(login)).length, 1, String(login));
+    }
     assert.equal(m.armLine(later(OWNER), { pr: 9, session: "s" }), ARM_PREFIX + "3,4");
 });
 
@@ -1246,15 +1253,35 @@ test("a merge-edits-read line from another account reads nothing", () => {
     assert.equal(report(OWNER).armLine, ARM_PREFIX + "1,2");
 });
 
-test("another account's post is in the list to read, and the report prints its login", () => {
-    const before = reportChecks(posts(raw(1, OTHER, NAMING), raw(2, null, "hello"), raw(3, OWNER, NAMING)));
-    assert.equal(m.armLine(before, { pr: 9, session: "s" }), ARM_PREFIX + "1,2,3");
-    const lines = m.renderReport(before, "ARM").split("\n");
+test("another account's post before the naming is left out of --read and flagged with its login", () => {
+    const checks = reportChecks(posts(raw(1, OTHER, NAMING), raw(2, null, "hello"), raw(3, OWNER, NAMING)));
+    assert.equal(m.armLine(checks, { pr: 9, session: "s" }), ARM_PREFIX + "3");
+    assert.deepEqual(othersOf(checks), [otherLine(1, OTHER), otherLine(2, "an unknown account")]);
+    assert.equal(m.exitCode(checks), 1);
+    const lines = m.renderReport(checks, "ARM").split("\n");
     assert.ok(lines.includes(`        1  2026-01-01T00:00:00Z  issue  by ${OTHER}, not the repository owner  ${NAMING}`), lines.join("\n"));
-    assert.ok(lines.includes("        2  2026-01-02T00:00:00Z  issue  by an unknown account, not the repository owner  hello"), lines.join("\n"));
     assert.ok(lines.includes(`        3  2026-01-03T00:00:00Z  issue  ${NAMING}`), lines.join("\n"));
-    const after = reportChecks(posts(raw(3, OWNER, NAMING), raw(4, OTHER, NAMING)));
-    assert.deepEqual(checkOf(after, "posts after the naming").items, [`post after the naming: 4 by ${OTHER}, not the repository owner`]);
+});
+
+test("another account's post after the naming is left out of --read and flagged with its login; the arm line is still printed", () => {
+    const checks = reportChecks(posts(raw(3, OWNER, NAMING), raw(4, OTHER, "one question")));
+    assert.equal(m.armLine(checks, { pr: 9, session: "s" }), ARM_PREFIX + "3");
+    assert.deepEqual(othersOf(checks), [otherLine(4, OTHER)]);
+    assert.equal(checkOf(checks, "posts after the naming").level, "ok");
+});
+
+test("with no naming, another account's post is flagged too", () => {
+    assert.deepEqual(othersOf(reportChecks(posts(raw(1, OTHER, "hello")))), [otherLine(1, OTHER)]);
+});
+
+test("with only the owner's posts the arm line lists them as before and nothing is flagged for its account", () => {
+    const checks = reportChecks(posts(raw(1, OWNER, ASKING), raw(2, OWNER, "fixed"), raw(3, OWNER, NAMING)));
+    assert.equal(m.armLine(checks, { pr: 9, session: "s" }), ARM_PREFIX + "1,2,3");
+    assert.deepEqual(othersOf(checks), []);
+    assert.equal(m.exitCode(checks), 0);
+    const after = reportChecks(posts(raw(3, OWNER, NAMING), raw(4, OWNER, "one question")));
+    assert.equal(m.armLine(after, { pr: 9 }), "not armable: posts after the naming");
+    assert.deepEqual(checkOf(after, "posts after the naming").items, ["post after the naming: 4"]);
 });
 
 test("the owner's login is compared without regard to case, against the owner of the repository asked about", () => {

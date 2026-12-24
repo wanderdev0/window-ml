@@ -582,7 +582,8 @@ export function mainBoard(repo, gh, now = Date.now()) {
 
 /**
  * The line a merge is armed with, or why it cannot be. Its `--read` is the `read` list of the `posts after the naming`
- * check: the posts up to and including the naming, and of those after it only reading posts and clearances of the head.
+ * check: the owner's posts up to and including the naming, and of those after it only reading posts and clearances of the
+ * head. A post from another account is never in it and does not withhold the line: a person adds its id by hand.
  * @param {{name: string, level: string, read?: (string|number)[]}[]} checks every check
  * @param {{pr: number, session?: string}} o
  */
@@ -652,6 +653,7 @@ export const FLAG_DESTINATIONS = {
     "test hooks": { to: "coordinator" },
     "hand-merge files": { to: "coordinator" },
     "posts after the naming": { to: "coordinator" },
+    "post from another account": { to: "desk" },
     "closing keywords": { to: "lane" },
     "footer": { to: "lane" },
     // not OPEN is the coordinator's, DIRTY the desk's, a missing topic label the lane's; with several the first wins.
@@ -822,6 +824,7 @@ export function buildChecks(pr, commits, files, comments, ci, gitInfo) {
     checks.push(...gitInfo.commitChecks.map((c) => (c.name === "commits" && c.level === "flag" && merges.length && !unread.length ? { ...c, level: "info" } : c)));
 
     checks.push(check("comments", "info", `${comments.length} post(s)`, comments.map((c) => `${c.id}  ${c.created_at}  ${c.kind}  ${mayCount(c) ? "" : `${otherAccount(c)}  `}${firstLine(c.body)}`)));
+    for (const c of comments.filter((x) => !mayCount(x))) checks.push(check("post from another account", "flag", `${c.id} ${otherAccount(c)}; someone must read it, then add ${c.id} to \`--read\` by hand`));
     if (merges.length) {
         checks.push({ ...check("merge edits unread", unread.length ? "flag" : "ok",
             unread.length ? `${unread.map((u) => `${u.sha.slice(0, 8)} (${u.files.join(", ")})`).join("; ")}; a reviewer reads them and writes on its own line ${unread.map((u) => `\`Merge edits read: ${u.sha}\``).join(" and ")}`
@@ -830,14 +833,15 @@ export function buildChecks(pr, commits, files, comments, ci, gitInfo) {
     const v = resolveVerdict(comments, list.map((c) => ({ ...c, read: merges.some((m) => m.sha === c.sha && m.read) })), pr.headRefOid);
     checks.push({ ...check("verdict", v.level, v.detail), state: v.state, atHead: v.atHead });
     if (v.state === "named") {
-        const around = postsAroundNaming(comments, v.id);
+        // the owner's posts only: one from another account has its own flag above and is never in `read`
+        const around = postsAroundNaming(comments.filter(mayCount), v.id);
         // a post of reading lines alone is what clears a hand-edited merge, and the coordinator's clearance of this head
         // asks nothing of the code: neither is one to name again over
         const cleared = clearancePosts(comments, pr.headRefOid);
         const settled = (id) => edits.readers.has(id) || cleared.has(id);
         const after = around.after.filter((id) => !settled(id));
         const read = [...around.read, ...around.after.filter(settled)];
-        checks.push({ ...check("posts after the naming", after.length ? "flag" : "ok", after.length ? "the naming did not see these: read them, then name again" : "none", after.map((id) => `post after the naming: ${id} ${otherAccount(comments.find((c) => c.id === id))}`.trimEnd())), read });
+        checks.push({ ...check("posts after the naming", after.length ? "flag" : "ok", after.length ? "the naming did not see these: read them, then name again" : "none", after.map((id) => `post after the naming: ${id}`)), read });
     } else checks.push({ ...check("posts after the naming", "info", "no naming"), read: [] });
     checks.push(ci);
     return checks;
