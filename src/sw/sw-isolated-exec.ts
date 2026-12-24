@@ -345,8 +345,8 @@ const ISO_BINDING = "__mlIsoStream";
  * @param serve the call's pointer-read server (iso-channel.ts), or undefined when it has nothing to ask for
  */
 export async function runInCdpWorld(tabId: number, documentId: string, runId: string, code: string, b: IsolatedBindings, onStream?: (text: string, ts?: number) => void, serve?: (req: unknown) => Promise<IsoAnswer>, hooks: IsoLeaseHooks = {}): Promise<IsolatedResult> {
-    const at = await ensureDebuggerAttached(tabId);
-    if ("error" in at) return { error: at.error === PRIVACY_REFUSAL ? at.error : `Couldn't attach the debugger to run exec in an isolated world (${at.error}).` };
+    const at = await ensureDebuggerAttached(tabId, hooks.stopped ?? null);
+    if ("error" in at) return { error: at.error === PRIVACY_REFUSAL || at.error === TURN_STOPPED ? at.error : `Couldn't attach the debugger to run exec in an isolated world (${at.error}).` };
     const target: chrome.debugger.Debuggee = { tabId };
     const worldName = `wml-${runId}`;
     const n = nonce();

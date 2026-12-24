@@ -14,6 +14,7 @@ import { pageToolDescriptor } from "./page-descriptor";
 import { pageToolFacts, pageToolPolicy } from "./sw-policies";
 import { dropPageTools, pageToolsDropOf, pageToolsOf } from "./sw-runs";
 import { raiseAsk, noteAskOutcome } from "./sw-asks";
+import type { StopCheck } from "./sw-call-dispatch";
 import { recordRunLog } from "./sw-run-log";
 import { runCovered } from "./run-covered";
 import { privacyRefusal } from "./sw-privacy";
@@ -33,8 +34,8 @@ export interface OfferedCall { runId: string; name: string; args: unknown; offer
 export interface PageToolHost {
     /** The run's tab now. */
     tabId: () => number;
-    /** Send an offered call the way every delegated call is sent, pinned to one document. Rejects when it could not be delivered. */
-    send: (call: OfferedCall, documentId: string) => Promise<unknown>;
+    /** Send an offered call the way every delegated call is sent, pinned to one document, unless `stopped` (the calling turn's) says so in the send's own step. Rejects when it could not be delivered. */
+    send: (call: OfferedCall, documentId: string, stopped: StopCheck) => Promise<unknown>;
     /** Store a drop of the run's page tools at once, on the snapshot a restarted worker would resume from. */
     storeDrop: () => void;
 }
@@ -175,7 +176,7 @@ export async function pageToolCall(ctx: DynamicCallCtx, name: string, args: Reco
     try {
         // The person may have taken minutes: where the tab is, once more, and the document that check read is the one sent to.
         const documentId = await samePlace(runId, host, name, held.origin);
-        try { answer = await host.send({ runId, name, args: facts.args, offered: true, offerId: held.offerId }, documentId) as typeof answer; }
+        try { answer = await host.send({ runId, name, args: facts.args, offered: true, offerId: held.offerId }, documentId, ctx.stopped) as typeof answer; }
         catch (e) { undelivered = (e as Error)?.message || String(e); }
         if (undelivered !== undefined || !answer || answer.offerStale === true) {
             // The document moved under the send: say what became of the place first, then that its offer is gone.

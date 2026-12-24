@@ -6,60 +6,9 @@
 // load (storage, SITE_ACCESS for the current tab's origin) and nothing else.
 const { test } = require("node:test");
 const assert = require("node:assert");
-const fs = require("node:fs");
-const path = require("node:path");
-const { JSDOM } = require("jsdom");
 
-const DIST = path.join(__dirname, "../dist");
-
-/**
- * The popup in jsdom, its active tab at `tabUrl`.
- * @param {{ tabUrl?: string, site?: object, startAsks?: (payload: object) => object }} opts the current tab's URL, the
- *   worker's SITE_ACCESS answer for its origin, and its START_ASKS answer (`data`) for a payload (default: nothing waits)
- * @returns the window, the document, the sync store, what the popup sent, whether it closed, a flush, and a way to report a
- *   sync-storage change made elsewhere
- */
-async function loadPopup({ tabUrl = "https://site.example/page", site = { decision: "unknown" }, startAsks = () => ({ asks: [] }), accessRequests = () => ({ requests: [] }) } = {}) {
-    const html = fs.readFileSync(path.join(DIST, "popup.html"), "utf8").replace(/<script[^>]*src=[^>]*><\/script>/g, "");
-    const dom = new JSDOM(html, { runScripts: "outside-only", url: "chrome-extension://test/popup.html" });
-    const win = dom.window;
-    const syncStore = {};
-    const sent = [];
-    const changeListeners = [];
-    win.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-    win.chrome = {
-        runtime: {
-            id: "test", lastError: undefined, getURL: (f) => `chrome-extension://test/${f}`, ContextType: { TAB: "TAB" },
-            getContexts: async () => [],
-            sendMessage: (msg, cb) => {
-                sent.push(msg);
-                const reply = msg?.type === "SITE_ACCESS" ? { data: { lists: { always: [], session: [], denied: [], agents: {}, selfApprove: [] }, origin: msg.payload?.origin, ...site } }
-                    : msg?.type === "START_ASKS" ? { data: startAsks(msg.payload) }
-                    : msg?.type === "ACCESS_REQUESTS" ? { data: accessRequests(msg.payload) }
-                    : { error: "not in this test" };
-                if (typeof cb === "function") { setTimeout(() => cb(reply), 0); return undefined; }
-                return Promise.resolve(reply);
-            },
-        },
-        storage: {
-            sync: { get: async (d) => ({ ...(typeof d === "object" && d ? d : {}), ...syncStore }), set: async (o) => { Object.assign(syncStore, structuredClone(o)); } },
-            local: { get: async (d) => ({ ...(d || {}) }), set: async () => {} },
-            onChanged: { addListener(fn) { changeListeners.push(fn); }, removeListener() {} },
-        },
-        permissions: { contains: (_o, cb) => cb?.(false), getAll: async () => ({ origins: [] }), request: async () => false, remove: async () => true },
-        tabs: { query: async () => [{ id: 1, url: tabUrl }], create: async () => ({}), update: async () => ({}) },
-        windows: { update: async () => ({}) },
-        extension: { isAllowedIncognitoAccess: (cb) => cb(false) },
-    };
-    const closed = { value: false };
-    win.close = () => { closed.value = true; };
-    win.eval(fs.readFileSync(path.join(DIST, "popup.js"), "utf8"));
-    const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 10)); };
-    await flush();
-    /** A change to sync storage made elsewhere (another panel saving), as the browser reports it. */
-    const changed = (changes) => { for (const fn of changeListeners) fn(changes, "sync"); };
-    return { win, doc: win.document, syncStore, sent, closed, flush, changed };
-}
+/** The popup in jsdom (tests/helpers-popup-fixture.mjs): its active tab at `tabUrl`, the worker's answers by message type. */
+const loadPopup = async (opts) => (await import("./helpers-popup-fixture.mjs")).loadPopup(opts);
 
 // --- the self-approval list is edited in DevTools Settings only ---
 
@@ -292,6 +241,35 @@ test("popup: an ask that comes from Let sites ask for access (not marked) shows 
     assert.equal(p.doc.getElementById("siteState").textContent, ASK_LINE);
     assert.equal(visibleButton(p, "siteHide"), null);
     assert.equal(visibleButton(p, "siteLetAsk"), null, "it already asks");
+});
+
+// --- a site's reason: control, direction and invisible characters are shown, each marker an element of its own ---
+
+/** The markers of `el`, as text. */
+const ctlMarks = (el) => [...el.querySelectorAll(".ctl-mark")].map((m) => m.textContent);
+/** A reason with an override, a zero-width space, a lone surrogate and a tag character (above U+FFFF, so two units long), and beside them the marker typed as plain words. */
+const HIDDEN_REASON = "a\u202eb\u200bc\ud800d\u{E0068}e \u27e8U+202E\u27e9";
+const HIDDEN_SHOWN = "The site says: \u201ca\u27e8U+202E\u27e9b\u27e8U+200B\u27e9c\u27e8U+D800\u27e9d\u27e8U+E0068\u27e9e \u27e8U+202E\u27e9\u201d";
+const HIDDEN_MARKS = ["\u27e8U+202E\u27e9", "\u27e8U+200B\u27e9", "\u27e8U+D800\u27e9", "\u27e8U+E0068\u27e9"];
+
+test("popup: a request row marks the hidden characters of the site's reason, and a marker the site typed is not one", async () => {
+    const p = await loadPopup({ accessRequests: () => ({ requests: [req({ origin: "https://asker.example", kind: "access", reason: HIDDEN_REASON })] }) });
+    const says = p.doc.querySelector("#waitingList .site-says");
+    assert.equal(says.textContent, HIDDEN_SHOWN);
+    assert.deepEqual(ctlMarks(says), HIDDEN_MARKS);
+});
+
+test("popup: the self-approval confirmation marks the site's reason, and the next one opened shows only its own", async () => {
+    const asks = [req({ origin: "https://a.example", kind: "selfApprove", allowed: true, reason: HIDDEN_REASON }), req({ origin: "https://b.example", kind: "selfApprove", allowed: true, reason: "plain" })];
+    const p = await loadPopup({ accessRequests: () => ({ requests: asks }) });
+    const review = [...p.doc.querySelectorAll("#waitingList .req-buttons button")].filter((b) => b.textContent === "Review\u2026");
+    const says = p.doc.getElementById("selfApproveSays");
+    review[0].click();
+    assert.equal(says.textContent, HIDDEN_SHOWN);
+    assert.deepEqual(ctlMarks(says), HIDDEN_MARKS);
+    review[1].click();
+    assert.equal(says.textContent, "The site says: \u201cplain\u201d");
+    assert.deepEqual(ctlMarks(says), []);
 });
 
 // --- the header's way to the browser's page for this extension ---

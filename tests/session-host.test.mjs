@@ -39,7 +39,9 @@ test("administering devices is its own scope, never approve or drive — and ren
     // A phone that may approve a click must not thereby be able to pair another phone, so acting ON the account's
     // devices takes `admin` and nothing else does.
     const admin = Object.entries(SCOPES).filter(([, s]) => s === "admin").map(([t]) => t).sort();
-    assert.deepEqual(admin, ["device.list", "device.revoke", "device.scopes"]);
+    // The person's own delete and rename of files carry it too, though every hub sender is refused them at any scope
+    // (docs/spec/FILE_MANAGE.md, "Who may send them").
+    assert.deepEqual(admin, ["device.list", "device.revoke", "device.scopes", "files.delete", "files.rename"]);
     for (const t of admin) assert.notEqual(SCOPES[t], "drive", t);
     // `device.renew` is DELIBERATELY not among them. A device renews ITSELF — the answer carries the new chain, so
     // the asker has to be the recipient — and gating that on an administrative scope would lock a phone or a

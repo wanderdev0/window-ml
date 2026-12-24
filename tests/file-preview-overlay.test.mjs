@@ -68,7 +68,9 @@ const rowOf = (label) => [...root.querySelectorAll(".fp-row")].find((r) => r.que
 const dialog = () => document.querySelector('[role="dialog"]');
 const click = async (el) => { assert.ok(el, "no such element"); el.dispatchEvent(new dom.window.Event("click", { bubbles: true })); await flush(); };
 const esc = async () => { dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await flush(); };
-const openFile = async (name) => { await click(rowOf(name)); await until(() => dialog() && !/Loading/.test(dialog().textContent)); };
+/** Open a row or tile the way a person does: a click (which selects), then the double click. */
+const openRow = async (el) => { await click(el); el.dispatchEvent(new dom.window.Event("dblclick", { bubbles: true })); await flush(); };
+const openFile = async (name) => { await openRow(rowOf(name)); await until(() => dialog() && !/Loading/.test(dialog().textContent)); };
 
 beforeEach(() => { filesOpen.value = false; filesMode.value = "tree"; filePreviewOpen.value = null; lightboxSrc.value = null; });
 afterEach(() => { filePreviewOpen.value = null; });
@@ -178,7 +180,7 @@ test("a read that stopped says the first <read> of <size> in one line, and nothi
 test("a refusal draws the runtime's sentence as text, and Loading shows while it is asked", async () => {
     await setup(TREE());
     const release = host.holdPreviews();
-    await click(rowOf("locked.txt"));
+    await openRow(rowOf("locked.txt"));
     assert.match(dialog().textContent, /Loading/);
     release();
     await until(() => !/Loading/.test(dialog().textContent));
@@ -189,7 +191,7 @@ test("a refusal draws the runtime's sentence as text, and Loading shows while it
 
 // --- what opens it ---
 
-test("a click or Enter on a file row opens it, in the tree, the list and the grid", async () => {
+test("a double click or Enter on a file row opens it, in the tree, the list and the grid", async () => {
     await setup(TREE());
     rowOf("notes.txt").dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await until(() => dialog());
@@ -198,25 +200,25 @@ test("a click or Enter on a file row opens it, in the tree, the list and the gri
     await flush();
     filesMode.value = "list";
     await frame();
-    await click([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "notes.txt"));
+    await openRow([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "notes.txt"));
     await until(() => dialog());
     assert.equal(dialog().getAttribute("aria-label"), "File notes.txt", "a list row");
     closeFilePreview();
     await flush();
     filesMode.value = "grid";
     await frame();
-    await click([...root.querySelectorAll(".fp-tile")].find((r) => r.querySelector(".fp-name").textContent === "data.csv"));
+    await openRow([...root.querySelectorAll(".fp-tile")].find((r) => r.querySelector(".fp-name").textContent === "data.csv"));
     await until(() => dialog());
     assert.equal(dialog().getAttribute("aria-label"), "File data.csv", "a grid tile");
 });
 
 test("a hidden file and a name two files share never call filePreview", async () => {
     await setup(TREE());
-    await click(rowOf("keys.env"));
-    for (const t of [...root.querySelectorAll(".fp-row")].filter((r) => r.querySelector(".fp-name")?.textContent === "twin.txt")) await click(t);
+    await openRow(rowOf("keys.env"));
+    for (const t of [...root.querySelectorAll(".fp-row")].filter((r) => r.querySelector(".fp-name")?.textContent === "twin.txt")) await openRow(t);
     filesMode.value = "grid";
     await frame();
-    for (const t of [...root.querySelectorAll(".fp-tile")].filter((r) => ["keys.env", "twin.txt"].includes(r.querySelector(".fp-name").textContent))) await click(t);
+    for (const t of [...root.querySelectorAll(".fp-tile")].filter((r) => ["keys.env", "twin.txt"].includes(r.querySelector(".fp-name").textContent))) await openRow(t);
     await flush();
     assert.equal(dialog(), null);
     assert.equal(previews().length, 0);
@@ -224,8 +226,8 @@ test("a hidden file and a name two files share never call filePreview", async ()
 
 test("a runtime that lists no filePreview has no opener; the runtime refuses a mount path", async () => {
     await setup(TREE(), { runtime: { ...runtime, capabilities: { chat: true, agent: true } } });
-    await click(rowOf("notes.txt"));
-    assert.equal(rowOf("notes.txt").getAttribute("tabindex"), null);
+    await openRow(rowOf("notes.txt"));
+    assert.equal(rowOf("notes.txt").hasAttribute("data-opens"), false);
     assert.equal(dialog(), null);
     assert.equal(previews().length, 0);
     // The panel only ever draws the shelf; a mount path is what the runtime refuses.
@@ -316,7 +318,7 @@ test("a re-listing that still shows the file leaves its text", async () => {
 test("an answer that arrives after the overlay closed is discarded", async () => {
     await setup(TREE());
     const release = host.holdPreviews();
-    await click(rowOf("notes.txt"));
+    await openRow(rowOf("notes.txt"));
     closeFilePreview();
     await flush();
     release();
@@ -331,7 +333,7 @@ test("an answer that arrives after the overlay closed is discarded", async () =>
 test("an answer for a file replaced by another open is discarded", async () => {
     await setup(TREE());
     const release = host.holdPreviews();
-    await click(rowOf("notes.txt"));
+    await openRow(rowOf("notes.txt"));
     openFilePreview(KEY, "blob.bin", "blob.bin");
     await flush();
     release();
@@ -339,4 +341,304 @@ test("an answer for a file replaced by another open is discarded", async () => {
     await flush(10);
     assert.equal(dialog().getAttribute("aria-label"), "File blob.bin");
     assert.equal(document.body.innerHTML.includes(MARK), false, "the first file's text never replaced the second's answer");
+});
+
+test("a tap opens the preview; a mouse click only selects the row", async () => {
+    await setup(TREE());
+    await click(rowOf("notes.txt"));
+    assert.equal(dialog(), null, "a mouse click selects");
+    assert.equal(rowOf("notes.txt").closest("li").getAttribute("aria-selected"), "true");
+    // jsdom has no `onpointerdown`, so Preact listens under the cased name
+    for (const t of ["pointerdown", "PointerDown"]) rowOf("notes.txt").dispatchEvent(Object.assign(new dom.window.Event(t, { bubbles: true }), { pointerType: "touch" }));
+    rowOf("notes.txt").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, detail: 1 }));
+    await until(() => dialog());
+    assert.equal(dialog().getAttribute("aria-label"), "File notes.txt");
+});
+
+// --- previous and next: the other previewable files of the same folder, in the order the panel draws them ---
+
+/** Listing order differs from name and from size order, with a folder, a hidden file and a shared name in the way. */
+const STEPS = () => [
+    file("m.txt", { size: 30, preview: { text: `m ${MARK}\n` } }),
+    { name: "sub", children: [file("inner.txt", { preview: { text: "inner" } })] },
+    file("z.csv", { size: 10, preview: { text: "a,b\n1,2\n" } }),
+    file("keys.env", { hidden: true, preview: { text: "SECRET" } }),
+    file("twin.txt", { preview: { text: "one" } }), file("twin.txt", { preview: { text: "two" } }),
+    file("a.txt", { size: 20, preview: { text: "a text\n" } }),
+];
+const shownName = () => dialog()?.querySelector(".chat-overlay-name")?.textContent;
+const position = () => dialog()?.querySelector(".chat-preview-pos")?.textContent ?? null;
+const stepButton = (label) => dialog()?.querySelector(`.chat-overlay-bar [aria-label="${label} file"]`);
+const prevBtn = () => stepButton("Previous");
+const nextBtn = () => stepButton("Next");
+const at = async (pos, name) => { await until(() => position() === pos && shownName() === name); assert.equal(`${position()} ${shownName()}`, `${pos} ${name}`); };
+const key = async (k, over = {}, target = dom.window) => {
+    const e = new dom.window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...over });
+    target.dispatchEvent(e);
+    await flush();
+    return e;
+};
+/** Open a file and wait for its steps to be offered. */
+const openStepping = async (name) => { await openFile(name); await until(() => position()); };
+const read = () => previews().map((c) => c.path);
+
+test("previous and next walk the tree's listing order, skipping folders, hidden files and shared names, and stop at the ends", async () => {
+    await setup(STEPS());
+    await openStepping("m.txt");
+    await at("1 of 3", "m.txt");
+    assert.equal(prevBtn().disabled, true, "nothing before the first");
+    assert.equal(nextBtn().disabled, false);
+    await click(nextBtn());
+    await at("2 of 3", "z.csv");
+    assert.equal(prevBtn().disabled, false);
+    await click(nextBtn());
+    await at("3 of 3", "a.txt");
+    assert.equal(nextBtn().disabled, true, "no wrap-around");
+    await click(prevBtn());
+    await at("2 of 3", "z.csv");
+    const bar = dialog().querySelector(".chat-overlay-bar");
+    assert.deepEqual([...bar.children].map((c) => c.className), ["chat-overlay-name", "chat-preview-steps", "chat-overlay-ctl"], "between the name and the switch");
+});
+
+test("the room of the rendered/raw switch is held on a file that has none, so previous and next do not move", async () => {
+    await setup(STEPS());
+    await openStepping("m.txt");
+    const ctl = () => dialog().querySelector(".chat-overlay-ctl");
+    assert.equal(ctl().firstElementChild.getAttribute("aria-hidden"), "true");
+    assert.equal(ctl().children.length, 2);
+    await click(nextBtn());
+    await until(() => ctl().querySelector(".chat-preview-seg"));
+    assert.equal(ctl().children.length, 2, "the switch takes the same place");
+    assert.equal(ctl().querySelector(".chat-preview-segroom"), null);
+});
+
+test("the grid steps in listing order; the list steps in its sort, and follows a sort changed while open", async () => {
+    await setup(STEPS());
+    filesMode.value = "grid";
+    await frame();
+    await openRow([...root.querySelectorAll(".fp-tile")].find((r) => r.querySelector(".fp-name").textContent === "z.csv"));
+    await at("2 of 3", "z.csv");
+    closeFilePreview();
+    filesMode.value = "list";
+    await frame();
+    await openRow([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "m.txt"));
+    await at("2 of 3", "m.txt");   // by name: a.txt, m.txt, z.csv
+    const sizeHead = () => root.querySelector(".fp-th-size .fp-sort");
+    await click(sizeHead());
+    await at("3 of 3", "m.txt");   // by size: z.csv, a.txt, m.txt
+    await click(sizeHead());
+    await at("1 of 3", "m.txt");
+    await click(nextBtn());
+    await at("2 of 3", "a.txt");
+});
+
+test("Left and Right step; a held modifier, a handled event, a field and the rendered/raw switch keep the arrows", async () => {
+    await setup(STEPS());
+    await openStepping("z.csv");
+    const stays = async (what, over, target) => {
+        await key("ArrowRight", over, target);
+        await flush(10);
+        assert.equal(shownName(), "z.csv", what);
+        assert.deepEqual(read(), ["z.csv"], what);
+    };
+    for (const m of ["altKey", "ctrlKey", "metaKey", "shiftKey"]) await stays(m, { [m]: true });
+    const handled = (e) => e.preventDefault();
+    dom.window.document.addEventListener("keydown", handled, true);
+    await stays("defaultPrevented", {}, document.body);
+    dom.window.document.removeEventListener("keydown", handled, true);
+    for (const tag of ["input", "textarea", "select", "div"]) {
+        const el = document.createElement(tag);
+        if (tag === "div") el.setAttribute("contenteditable", "true");
+        document.body.append(el);
+        await stays(tag, {}, el);
+        el.remove();
+    }
+    await stays("the radio group", {}, dialog().querySelector('.chat-seg-opt[role="radio"]'));
+    const e = await key("ArrowRight");
+    assert.equal(e.defaultPrevented, true);
+    await at("3 of 3", "a.txt");
+    await key("ArrowRight");
+    await flush(10);
+    assert.equal(shownName(), "a.txt", "the end does not wrap");
+    await key("ArrowLeft");
+    await at("2 of 3", "z.csv");
+});
+
+test("with a row behind focused, the arrows are the overlay's and the selection stays", async () => {
+    await setup(STEPS());
+    filesMode.value = "grid";
+    await frame();
+    const tile = [...root.querySelectorAll(".fp-tile")].find((r) => r.querySelector(".fp-name").textContent === "m.txt");
+    await openRow(tile);
+    await at("1 of 3", "m.txt");
+    const selected = () => [...root.querySelectorAll('.fp-tilewrap[aria-selected="true"] .fp-name')].map((n) => n.textContent);
+    await key("ArrowRight", {}, tile);
+    await at("2 of 3", "z.csv");
+    assert.deepEqual(selected(), ["m.txt"]);
+    closeFilePreview();
+});
+
+test("one request per file opened, none for a neighbour", async () => {
+    await setup(STEPS());
+    await openStepping("m.txt");
+    await flush(10);
+    assert.deepEqual(read(), ["m.txt"]);
+    await click(nextBtn());
+    await at("2 of 3", "z.csv");
+    await key("ArrowRight");
+    await at("3 of 3", "a.txt");
+    await until(() => read().length === 3 && !/Loading/.test(dialog().textContent));
+    await flush(10);
+    assert.deepEqual(read(), ["m.txt", "z.csv", "a.txt"]);
+});
+
+test("a late answer for the file stepped away from is not drawn", async () => {
+    await setup(STEPS());
+    // m.txt's answer is held back until after z.csv's has been drawn
+    const real = store.filePreview.bind(store);
+    let release;
+    store.filePreview = (k, p) => (p === "m.txt" ? new Promise((done) => { const r = real(k, p); release = () => r.then(done); }) : real(k, p));
+    await openRow(rowOf("m.txt"));
+    await at("1 of 3", "m.txt");
+    await click(nextBtn());
+    await until(() => dialog().querySelector("table.csvr"));
+    await release();
+    await flush(10);
+    assert.equal(shownName(), "z.csv");
+    assert.ok(dialog().querySelector("table.csvr"), "z.csv is still drawn");
+    assert.equal(document.body.innerHTML.includes(MARK), false);
+});
+
+test("a neighbour the next listing drops or hides is no longer a step", async () => {
+    await setup(STEPS());
+    await openStepping("m.txt");
+    await at("1 of 3", "m.txt");
+    host.setFiles(KEY, STEPS().filter((f) => f.name !== "z.csv"));
+    store.filesChanged(KEY);
+    await at("1 of 2", "m.txt");
+    host.setFiles(KEY, STEPS().map((f) => (f.name === "a.txt" ? { ...f, hidden: true } : f)));
+    store.filesChanged(KEY);
+    await at("1 of 2", "m.txt");
+    await until(() => !rowOf("a.txt")?.hasAttribute("data-opens"));
+    await click(nextBtn());
+    await at("2 of 2", "z.csv");
+    assert.equal(read().includes("a.txt"), false);
+});
+
+test("the open file gone: the sentence, no steps, and the arrows do nothing", async () => {
+    await setup(STEPS());
+    await openStepping("m.txt");
+    host.setFiles(KEY, STEPS().filter((f) => f.name !== "m.txt"));
+    store.filesChanged(KEY);
+    await until(() => /no longer listed/.test(dialog()?.textContent ?? ""));
+    assert.equal(nextBtn(), null);
+    assert.equal(position(), null);
+    await key("ArrowRight");
+    assert.deepEqual(read(), ["m.txt"]);
+});
+
+test("a folder with one previewable file, or an open with no listing of its folder, draws no steps", async () => {
+    await setup([file("only.txt", { preview: { text: "x" } }), { name: "sub", children: [file("inner.txt", { preview: { text: "i" } }), file("other.txt", { preview: { text: "o" } })] }]);
+    await openFile("only.txt");
+    await flush(60);
+    assert.equal(position(), null);
+    assert.equal(nextBtn(), null);
+    assert.equal(dialog().querySelector(".chat-preview-segroom"), null);
+    openFilePreview(KEY, "sub/inner.txt", "inner.txt");
+    await flush(60);
+    assert.equal(position(), null, "sub/ was never listed");
+});
+
+test("the steps stay in the file's own folder, and another folder's list does not come along", async () => {
+    await setup(STEPS().concat({ name: "two", children: [file("p.txt", { preview: { text: "p" } }), file("q.txt", { preview: { text: "q" } })] }));
+    await openStepping("m.txt");
+    closeFilePreview();
+    await click(rowOf("two").querySelector(".tri"));
+    await until(() => rowOf("q.txt"));
+    await openStepping("q.txt");
+    await at("2 of 2", "q.txt");
+    openFilePreview(KEY, "a.txt", "a.txt");
+    await at("3 of 3", "a.txt");
+});
+
+test("a one-file handle folder's file steps among the files the folder around it draws", async () => {
+    const one = (handle, name) => ({ name: handle, only: file(name), children: [file(name, { preview: { text: name } })] });
+    await setup([{ name: "attached", children: [one("h1", "first.txt"), one("h2", "second.txt")] }]);
+    await click(rowOf("attached").querySelector(".tri"));
+    await until(() => rowOf("first.txt"));
+    await openStepping("first.txt");
+    await at("1 of 2", "first.txt");
+    await click(nextBtn());
+    await at("2 of 2", "second.txt");
+    await until(() => read().length === 2);
+    assert.deepEqual(read(), ["attached/h1/first.txt", "attached/h2/second.txt"]);
+});
+
+test("a \"go to\" that opens a file offers its steps", async () => {
+    await setup(STEPS());
+    requestFileGoTo("aaaa0001", "z.csv");
+    await at("2 of 3", "z.csv");
+});
+
+test("another session's panel carries no steps over", async () => {
+    await setup(STEPS());
+    await openStepping("m.txt");
+    render(h(FilesPanel, { store, sessionKey: "r:bbbb0002", narrow: false }), root);
+    await until(() => position() === null);
+    assert.equal(position(), null);
+    await key("ArrowRight");
+    assert.deepEqual(read(), ["m.txt"]);
+    openFilePreview("r:bbbb0002", "m.txt", "m.txt");
+    await flush(60);
+    assert.equal(position(), null, "nothing of the first session's list");
+});
+
+test("a held arrow key is consumed and takes no step", async () => {
+    await setup(STEPS());
+    await openStepping("m.txt");
+    const e = await key("ArrowRight", { repeat: true });
+    await flush(20);
+    assert.equal(e.defaultPrevented, true, "still the overlay's key");
+    assert.equal(shownName(), "m.txt");
+    assert.deepEqual(read(), ["m.txt"]);
+});
+
+test("focus in something in the body that scrolls sideways keeps the arrows; elsewhere in the body they step", async () => {
+    await setup(STEPS());
+    await openStepping("m.txt");
+    const body = () => dialog().querySelector(".chat-overlay-body");
+    const inner = () => body().querySelector(".cline");
+    const box = body().querySelector("pre");
+    const size = (el, scroll, client) => Object.defineProperties(el, { scrollWidth: { configurable: true, value: scroll }, clientWidth: { configurable: true, value: client } });
+    box.style.overflowX = "auto";
+    size(box, 900, 300);
+    for (const target of [box, inner()]) {
+        const e = await key("ArrowRight", {}, target);
+        await flush(20);
+        assert.equal(e.defaultPrevented, false);
+        assert.equal(shownName(), "m.txt");
+    }
+    size(box, 300, 300);   // it fits: nothing to scroll
+    await key("ArrowRight", {}, inner());
+    await at("2 of 3", "z.csv");
+});
+
+test("a folder with pages not read says so after the total, stops at the last listed file and reads no page", async () => {
+    await setup([]);
+    host.filesPageSize = 2;
+    host.setFiles(KEY, ["a.txt", "b.txt", "c.txt"].map((n) => file(n, { preview: { text: n } })));
+    store.filesChanged(KEY);
+    await until(() => rowOf("b.txt"));
+    await openStepping("a.txt");
+    await at("1 of 2+", "a.txt");
+    await click(nextBtn());
+    await at("2 of 2+", "b.txt");
+    assert.equal(nextBtn().disabled, true);
+    await key("ArrowRight");
+    await flush(20);
+    assert.equal(shownName(), "b.txt");
+    const pages = () => host.commands.filter((c) => c.type === "files.list" && c.cursor);
+    assert.equal(pages().length, 0, "the folder is not paged for the person");
+    await click(root.querySelector(".fp-more"));
+    await at("2 of 3", "b.txt");
 });

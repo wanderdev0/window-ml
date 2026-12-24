@@ -40,10 +40,11 @@ export const DATA_URL = "https://data.example/report.csv";
  *   `approveRun` a start approval record (sw-start-approval.ts `StartApproval`) for the run, whose id the worker then mints
  *   as `"5a" x 16` (`APPROVED_RUN_ID`), so the run is one a site started and `dropRevoked` can reach it;
  *   `stopped()` true once the row has stopped the run: its model is never called again, so there is no last call to wait for
+ *   `answer` gives the run the answer tool, which no surface does by itself
  * @returns the worker, the PY_RUN messages, the tool results the model was last handed, every model call's messages in
  *   order (`asked`), and the run's hash
  */
-export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n", bodies = {}, mode = "readonly", url = DATA_URL, siteGate = true, calls: script, local, store = false, budgetMB, idb, pageAnswer, configExtra = {}, onNative, onStep, dialectInside, onPyDelete, files, onEvent, beforeModel, respond, stopped, openTabs = [SITE], keep = false, pyAnswer, onDebuggerCommand, holdGates, approveRun } = {}) {
+export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n", bodies = {}, mode = "readonly", url = DATA_URL, siteGate = true, calls: script, local, store = false, budgetMB, idb, pageAnswer, configExtra = {}, onNative, onStep, dialectInside, onPyDelete, files, onEvent, beforeModel, respond, stopped, openTabs = [SITE], keep = false, pyAnswer, onDebuggerCommand, holdGates, approveRun, answer } = {}) {
     let turns = 0;
     const pyRuns = [];
     const calls = script ?? [
@@ -96,7 +97,7 @@ export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n
         const real = bg.context.crypto;
         bg.context.crypto = { getRandomValues: (b) => { if (b.length === 16) { b.fill(0x5a); return b; } return real.getRandomValues(b); }, randomUUID: () => real.randomUUID(), subtle: real.subtle };
     }
-    const { hash } = await bg.context.__mlStartUserRunForTest(SITE.id, { task: "read the report", surface: "hud", ...(files ? { files } : {}) }, keep ? { keep: true } : undefined);
+    const { hash } = await bg.context.__mlStartUserRunForTest(SITE.id, { task: "read the report", surface: "hud", ...(files ? { files } : {}) }, keep || answer ? { ...(keep ? { keep: true } : {}), ...(answer ? { answer: true } : {}) } : undefined);
     for (let i = 0; i < 3000 && turns <= calls.length && !stopped?.(); i++) await tick();
     await new Promise((r) => setTimeout(r, 20));
     return { bg, pyRuns, toolResults, asked, hash };

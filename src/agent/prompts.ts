@@ -94,6 +94,15 @@ export const MSG_LINKS_CLAUSE =
         ? ""
         : " To point back at an earlier answer of yours in this session, link it as `[label](msg:-N)`: `msg:-1` is " +
           "your answer before this one.";
+declare const __ML_FILE_LINKS_SENTENCE__: string | undefined;
+/** How the model learns it may link a file of its own session (LINKS.md, "Slice 4a"). Its own constant, after
+ *  MSG_LINKS_CLAUSE, so each is measurable alone. Added only where the run's code can name a `/files/` path
+ *  (`composeSystemPrompt`), and stripped from a page-hosted run's prompt (`withoutCurrentClause`), which has none. On
+ *  unless a bench build says `--define __ML_FILE_LINKS_SENTENCE__='"off"'`. */
+export const FILE_LINKS_CLAUSE =
+    typeof __ML_FILE_LINKS_SENTENCE__ === "string" && __ML_FILE_LINKS_SENTENCE__ === "off"
+        ? ""
+        : " To point the person at a file under `/files/`, link its path, as `[label](/files/agent/<name>)`.";
 /** SELF-INTROSPECTION (`selfIntrospection`, default on): the model may read its own run as `ml.current`. Added only
  *  where a survey can actually reach it (read-only exec auto-approved, a run the extension hosts), and stripped from a
  *  page-hosted run's prompt (`withoutCurrentClause`). `docs` is whether `agent_api_docs` is in the toolset.

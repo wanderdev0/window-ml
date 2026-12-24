@@ -13,6 +13,7 @@ import { IconQuiet } from "../icons";
 import { markdown } from "../format";
 import { closeStreaming } from "./stream-close";
 import { JsonNode } from "./json-tree";
+import { ApprovalSurface, VisibleText, visibleHtml } from "../visible-text";
 import { liveCallView } from "./live-call-view";
 import { stallNote } from "./orb-status";
 import { advance, nextGap, revealJumps, revealRate, tickDelay } from "./reveal";
@@ -121,10 +122,11 @@ export function LiveCall({ call, leaving, queued }: { call: LiveToolCall; /** fo
     const stall = written ? null : stallNote(now - seen.current.at);
     const tip = queued ? "Written, and waiting its turn: it runs after the calls before it." : written ? "Written. The model is finishing the rest of its answer." : "The model is still writing this call.";
     return (
+        <ApprovalSurface.Provider value={true}>
         <div class={`astep tool pending open live-call${stall ? " stalled" : ""}${leaving ? " live-leaving" : ""}`} data-live-call={call.index} data-tool={call.name}>
             <div class="astep-head">
                 <Dot status="pending" tip={tip} />
-                <span class="tool-name">{call.name ?? "tool call"}</span>
+                <span class="tool-name"><VisibleText text={call.name ?? "tool call"} line /></span>
                 <span class={`astep-preview dim${written ? " written" : ""}`}>writing… {chars(call.chars)}{stall ? <span class="live-call-stall"> · {stall}</span> : null}</span>
                 {/* The calm view's form of the same readout: a slowly pulsing clock, its words in the tip. A spinner
                     would say "working", which is the one thing a stall cannot claim. */}
@@ -137,7 +139,7 @@ export function LiveCall({ call, leaving, queued }: { call: LiveToolCall; /** fo
                 {v.kind === "text" && v.as !== "markdown"
                     ? <div class={`live-call-code${v.writing || typed.length < v.text.length ? " writing" : ""}`}><Code text={typed} lang={v.as} /></div>
                     : v.kind === "text"
-                        ? <div class={`md live-call-md${v.writing ? " writing" : ""}`} dangerouslySetInnerHTML={{ __html: markdown(closeStreaming(v.text) || "\u200b", { math: true }) }} />
+                        ? <div class={`md live-call-md${v.writing ? " writing" : ""}`} dangerouslySetInnerHTML={{ __html: closeStreaming(v.text) ? visibleHtml(markdown(closeStreaming(v.text), { math: true })) : markdown("\u200b", { math: true }) }} />
                         : v.kind === "tree"
                             ? <div class="jt-args" ref={args}>
                                 <JsonNode v={v.value} allOpen defaultOpen />
@@ -148,5 +150,6 @@ export function LiveCall({ call, leaving, queued }: { call: LiveToolCall; /** fo
                                 : <span class="dim">The arguments appear here once the call is complete.</span>}
             </div>
         </div>
+        </ApprovalSurface.Provider>
     );
 }

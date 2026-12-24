@@ -36,6 +36,7 @@
 // on Shane's list). The store itself is tailnet-only, one key, and refuses anonymous reads.
 
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { readFile, writeFile, readdir, mkdir, stat } from "node:fs/promises";
 import { existsSync, readdirSync } from "node:fs";
 import os from "node:os";
@@ -76,8 +77,21 @@ export function storeFromEnv(env = process.env, dotenv = null) {
     return { endpoint, keyId, secret, bucket: get("BENCH_STORE_BUCKET") || "wml-bench", region: get("BENCH_STORE_REGION") || "garage" };
 }
 
-/** This clone's name in the store's object names: BENCH_CLONE, else `<host>-<checkout dir>`. Stable per checkout. */
-export const cloneName = (env = process.env) => env.BENCH_CLONE || `${os.hostname().split(".")[0]}-${path.basename(ROOT)}`.replace(/[^\w.-]+/g, "-");
+/**
+ * This machine's own name. On a Mac, its LocalHostName: with no HostName set, `os.hostname()` there is whatever the
+ * network calls the machine, so it changes with Tailscale up or down. Elsewhere, or if that fails, `os.hostname()`.
+ * `platform`, `read` and `hostname` are injected by the tests.
+ */
+export function machineName({ platform = process.platform, read = readLocalHostName, hostname = os.hostname } = {}) {
+    if (platform === "darwin") try { return read().trim() || hostname(); } catch { /* no such name: the network's */ }
+    return hostname();
+}
+
+/** macOS's LocalHostName, as `scutil` prints it. Throws when it is not set. */
+const readLocalHostName = () => execFileSync("/usr/sbin/scutil", ["--get", "LocalHostName"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+
+/** This clone's name in the store's object names: BENCH_CLONE, else `<host, lowercase>-<checkout dir>`. Stable per checkout. */
+export const cloneName = (env = process.env, host = machineName()) => env.BENCH_CLONE || `${host.split(".")[0].toLowerCase()}-${path.basename(ROOT)}`.replace(/[^\w.-]+/g, "-");
 
 // --- the two logs, as Parquet ---
 
@@ -113,12 +127,14 @@ const toParquet = (rows, types) => Buffer.from(parquetWriteBuffer({
     columnData: Object.entries(types).map(([name, type]) => ({ name, type, data: rows.map((r) => (r[name] == null ? null : type === "STRING" ? String(r[name]) : Number(r[name]))) })),
 }));
 
-/** The last local row id this clone has pushed to `table`, from the store's own names (`<table>/<clone>-<from>-<to>.parquet`). */
+/** The last local row id this clone has pushed to `table`, from the store's own names (`<table>/<clone>-<from>-<to>.parquet`).
+ *  The WHOLE clone name must match, since `x-window-ml` also begins `x-window-ml-bench`; its case need not, since rows were
+ *  pushed under a capitalised machine name before `cloneName` lowercased it. */
 async function pushedThrough(store, table, clone) {
     let last = 0;
-    for (const o of await store.list(`${table}/${clone}-`)) {
-        const m = /-(\d+)-(\d+)\.parquet$/.exec(o.key);
-        if (m) last = Math.max(last, Number(m[2]));
+    for (const o of await store.list(`${table}/`)) {
+        const m = /^(.*)-\d+-(\d+)\.parquet$/.exec(o.key.slice(table.length + 1));
+        if (m && m[1].toLowerCase() === clone.toLowerCase()) last = Math.max(last, Number(m[2]));
     }
     return last;
 }

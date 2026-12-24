@@ -4663,7 +4663,7 @@ test("files panel, desktop: closed until opened, a folder lists on opening, and 
     await expect(page.locator(".fp")).toHaveCount(0);
     await page.getByRole("menuitem", { name: /^Files/ }).click();
     await expect(page.locator(".fp")).toBeVisible();
-    await page.locator(".fp-row", { hasText: "attached" }).first().click();
+    await page.locator(".fp-row", { hasText: "attached" }).first().dblclick();
     // Each handle folder holds one file, so it is drawn as that file with its handle after the name (`only`), and opening attached/ lists nothing more.
     await expect(page.locator(".fp-row", { hasText: "report.pdf" }).first().locator(".fp-handle")).toHaveText("3fa91c2");
     await expect(page.locator(".fp-row", { hasText: "keys.env" }).locator(".fp-hidden")).toBeVisible();
@@ -4789,7 +4789,7 @@ test("files panel, grid: every tile's icon box is the same height and every name
     await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, [{ name: "agent", children }]]);
     await openFilesPanel(page);
     await page.getByRole("radio", { name: "Grid view" }).click();
-    await page.locator(".fp-tile", { hasText: "agent" }).first().click();
+    await page.locator(".fp-tile", { hasText: "agent" }).first().dblclick();
     await expect(page.locator('.fp-tile[data-thumb="drawn"]')).toHaveCount(3);
     const asked = async () => (await page.evaluate(() => globalThis.__chatFake.commands)).filter((c) => c.type === "files.thumbnail").length;
     await expect.poll(asked).toBe(5);
@@ -4813,7 +4813,7 @@ test("files panel views: the list sorts with folders first and says so in aria-s
     await expect(page.locator(".fp-list")).toBeVisible();
     const name = page.locator(".fp-th-name");
     await expect(name).toHaveAttribute("aria-sort", "ascending");
-    await page.locator(".fp-lrow", { hasText: "agent" }).first().click();
+    await page.locator(".fp-lrow", { hasText: "agent" }).first().dblclick();
     await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
     await page.locator(".fp-sort", { hasText: "Size" }).click();
     await expect(page.locator(".fp-th-size")).toHaveAttribute("aria-sort", "ascending");
@@ -4859,6 +4859,127 @@ test("files panel path bar: completes by prefix from the keyboard, says in words
     await page.close();
 });
 
+// --- the files panel's selection: one click selects, a double click opens, and the bar moves no row ---
+
+test("files panel selection: click, double click, Cmd and Shift click and the keys, and the rows stay put when the bar appears", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    const children = [{ name: "plots", children: [] }, ...["a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt", "g.txt"].map((name) => ({ name, size: 10, mtimeMs: 1795100000000 }))];
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, [{ name: "agent", children }]]);
+    await openFilesPanel(page);
+    const mod = await page.evaluate(() => /Mac/i.test(navigator.userAgentData?.platform || navigator.platform)) ? "Meta" : "Control";
+    const bar = page.locator(".fp-selcount");
+    const crumb = page.locator(".fp-crumb[aria-current=location]");
+    const places = () => page.locator(".fp-body [data-sel]").evaluateAll((rs) => rs.map((r) => { const b = r.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; }));
+    const selected = () => page.locator(".fp-body [data-sel]").evaluateAll((rs) => rs.filter((r) => (r.closest(".fp-lrow, .fp-tilewrap") ?? r.closest("li")).getAttribute("aria-selected") === "true").map((r) => r.querySelector(".fp-name").textContent));
+
+    for (const [view, row] of [["Tree view", ".fp-row"], ["List view", ".fp-lrow"], ["Grid view", ".fp-tile"]]) {
+        await page.getByRole("radio", { name: view }).click();
+        const at = (name) => page.locator(row, { hasText: name }).first();
+        // The list and the grid are then already in agent/: the tree's arrow moved the path bar there.
+        if (view === "Tree view") await at("agent").locator(".tri").click();
+        await at("a.txt").waitFor();
+        await expect(bar, `${view}: nothing selected to start`).toHaveCount(0);
+        const before = await places();
+        await at("b.txt").click();
+        await expect(bar).toHaveText("1 selected");
+        expect(await places(), `${view}: no row moved or resized when the bar appeared`).toEqual(before);
+        if (view === "List view") {
+            const off = await at("b.txt").evaluate((r) => { const mid = (s) => { const b = r.querySelector(s).getBoundingClientRect(); return (b.top + b.bottom) / 2; }; return Math.abs(mid(".fp-name") - mid(".fp-size")); });
+            expect(off, "the name is level with the other columns").toBeLessThanOrEqual(1);
+        }
+        await at("e.txt").click({ modifiers: [mod] });
+        await expect.poll(selected).toEqual(["b.txt", "e.txt"]);
+        await at("c.txt").click();
+        await at("f.txt").click({ modifiers: ["Shift"] });
+        await expect.poll(selected, view).toEqual(["c.txt", "d.txt", "e.txt", "f.txt"]);
+        expect(await page.evaluate(() => String(getSelection())), `${view}: Shift-click selected no text`).toBe("");
+
+        await at("c.txt").click();
+        await page.keyboard.press(view === "Grid view" ? "ArrowRight" : "ArrowDown");
+        await expect.poll(selected, view).toEqual(["d.txt"]);
+        await page.keyboard.press(view === "Grid view" ? "Shift+ArrowRight" : "Shift+ArrowDown");
+        await expect.poll(selected, view).toEqual(["d.txt", "e.txt"]);
+        // The keyboard's focus is drawn, on the row it is on.
+        const ring = await page.evaluate(() => { const s = getComputedStyle(document.activeElement); return { name: document.activeElement.querySelector(".fp-name")?.textContent, style: s.outlineStyle, width: parseFloat(s.outlineWidth) }; });
+        expect(ring, view).toMatchObject({ name: "e.txt", style: "solid", width: 2 });
+        await page.keyboard.press("Escape");
+        await expect(bar).toHaveCount(0);
+        await expect(page.locator(".fp"), `${view}: the panel stays`).toBeVisible();
+        expect(await places(), `${view}: nor when it went`).toEqual(before);
+        if (view === "List view") {
+            // The menu of several rows, opened at the panel's right edge, stays inside the window.
+            await at("b.txt").click();
+            await at("c.txt").click({ modifiers: [mod] });
+            await at("c.txt").locator(".fp-lkind").click({ button: "right" });
+            const menu = page.locator(".fp-menu");
+            await expect(menu).toContainText("Hide 2 items from the model");
+            await expect.poll(async () => { const b = await menu.boundingBox(); return b.x + b.width <= page.viewportSize().width; }).toBe(true);
+            await page.keyboard.press("Escape");
+            await expect(menu).toHaveCount(0);
+            await expect(bar, "the press that closed the menu kept the selection").toHaveText("2 selected");
+            await page.keyboard.press("Escape");
+            await expect(bar).toHaveCount(0);
+        }
+        if (view === "Grid view") {
+            // Down goes to the tile under, not the next one along.
+            const tops = await page.locator(".fp-tile").evaluateAll((ts) => ts.map((t) => t.getBoundingClientRect().top));
+            const perLine = tops.filter((t) => t === tops[0]).length;
+            expect(perLine, "positive control: more than one line").toBeLessThan(tops.length);
+            const names = await page.locator(".fp-tile .fp-name").allTextContents();
+            await page.locator(".fp-tile").nth(1).click();
+            await page.keyboard.press("ArrowDown");
+            await expect.poll(selected).toEqual([names[1 + perLine]]);
+            await page.keyboard.press("Escape");
+        }
+    }
+
+    // A double click opens: a folder in the grid, the preview of a file, and Escape over the preview closes only that.
+    await page.locator(".fp-tile", { hasText: "a.txt" }).dblclick();
+    await expect(page.getByRole("dialog", { name: "File a.txt" })).toBeVisible();
+    // The overlay listens for Escape from an effect, which runs after the paint that showed it.
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))));
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "File a.txt" })).toHaveCount(0);
+    await expect(bar, "the same press did not clear the selection").toHaveText("1 selected");
+    await page.locator(".fp-tile", { hasText: "plots" }).click();
+    await expect(crumb, "one click opens no folder").toHaveText("agent");
+    await page.locator(".fp-tile", { hasText: "plots" }).dblclick();
+    await expect(crumb).toHaveText("plots");
+    await expect(bar, "another folder: nothing selected").toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel selection, by touch: a long press selects, and a tap opens a folder", async () => {
+    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, { "view.files": true, "view.filesMode": "list" }, true);
+    await page.locator(".fp-lrow", { hasText: "agent" }).first().waitFor();
+    const row = page.locator(".fp-lrow", { hasText: "agent" }).first();
+    const box = await row.locator(".fp-name").boundingBox();
+    const cdp = await page.context().newCDPSession(page);
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await expect(page.locator(".fp-selcount"), "held, it selects").toHaveText("1 selected");
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect(row).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".fp-crumb[aria-current=location]"), "and opens nothing").toHaveText("Files");
+    await page.getByRole("button", { name: "Clear selection" }).tap();
+    await expect(page.locator(".fp-selcount")).toHaveCount(0);
+    await row.locator(".fp-name").tap();
+    await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
+    // With several selected, a selected row's ⋮ is how a finger reaches the selection's menu.
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, [{ name: "agent", children: ["a.txt", "b.txt"].map((name) => ({ name, size: 10, mtimeMs: 1795100000000 })) }]]);
+    for (const [i, name] of ["a.txt", "b.txt"].entries()) {
+        const b = await page.locator(".fp-lrow", { hasText: name }).locator(".fp-name").boundingBox();
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: b.x + b.width / 2, y: b.y + b.height / 2 }] });
+        await expect(page.locator(".fp-selcount")).toHaveText(`${i + 1} selected`);
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+    await page.locator(".fp-lrow", { hasText: "b.txt" }).locator(".fp-more-btn").tap();
+    await expect(page.locator(".fp-menu .chat-menu-item")).toHaveText(["Hide 2 items from the model", "Move to…", "Delete…"]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- the dock remembers where each panel was put, and its size ---
 
 test("files panel is a dock panel: moved to the left edge and resized, it is there at that width after a reload and after closing and reopening it", async () => {
@@ -4894,7 +5015,7 @@ test("files panel is a dock panel: moved to the left edge and resized, it is the
 test("files panel menu: Hide marks the row at once, Show asks first and then clears it, and a default-hidden file is shown by a show rule", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
     await openFilesPanel(page);
-    await page.locator(".fp-row", { hasText: "agent" }).first().click();
+    await page.locator(".fp-row", { hasText: "agent" }).first().dblclick();
     const out = page.locator(".fp-row-wrap", { hasText: "out.json" });
     await out.hover();
     await out.locator(".fp-more-btn").click();
@@ -4909,7 +5030,7 @@ test("files panel menu: Hide marks the row at once, Show asks first and then cle
     await page.locator(".chat-dialog .btn.primary").click();
     await expect(page.locator(".chat-dialog")).toHaveCount(0);
     await expect(out.locator(".fp-hidden")).toHaveCount(0);
-    await page.locator(".fp-row", { hasText: "attached" }).first().click();
+    await page.locator(".fp-row", { hasText: "attached" }).first().dblclick();
     const keys = page.locator(".fp-row-wrap", { hasText: "keys.env" });
     await keys.hover();
     await keys.locator(".fp-more-btn").click();
@@ -4923,6 +5044,152 @@ test("files panel menu: Hide marks the row at once, Show asks first and then cle
         { op: "remove", effect: undefined, source: undefined, confirm: true },
         { op: "add", effect: "show", source: "/files/attached/c41d7a0/keys.env", confirm: undefined },
     ]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the files panel's actions: rename, move and delete, through the fake host's real tree ---
+
+const ACTION_FILES = [{ name: "agent", children: [{ name: "plots", children: [] }, ...["a.txt", "b.txt", "c.txt", "d.txt"].map((name) => ({ name, size: 10, mtimeMs: 1795100000000 }))] }];
+const managed = (page) => page.evaluate(() => globalThis.__chatFake.commands.filter((c) => c.type === "files.delete" || c.type === "files.rename").map((c) => (c.type === "files.delete" ? `delete ${c.path}` : `rename ${c.from} > ${c.to}`)));
+/** The files panel on `agent/` of a session holding `ACTION_FILES`, in one of the three views. */
+async function actionPanel(viewport, mode, touch = false) {
+    const opened = await open(viewport, `#/s/${encodeURIComponent(CHAT)}`, { "view.filesMode": mode }, touch);
+    const { page } = opened;
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, ACTION_FILES]);
+    await openFilesPanel(page);
+    const agent = page.locator(".fp-body [data-sel='agent']");
+    if (mode === "tree") await agent.locator(".tri").click();
+    else await (touch ? agent.locator(".fp-name").tap() : agent.dblclick());
+    await page.locator(".fp-body [data-sel='agent/a.txt']").waitFor();
+    return { ...opened, at: (path) => page.locator(`.fp-body [data-sel="${path}"]`) };
+}
+
+test("files panel actions: F2 renames in every view, and Delete asks before it sends", async () => {
+    for (const mode of ["tree", "list", "grid"]) {
+        const { page, errors, at } = await actionPanel(DESKTOP, mode);
+        await at("agent/a.txt").click();
+        await page.keyboard.press("F2");
+        const field = page.getByRole("textbox", { name: "Rename" });
+        await expect(field, mode).toBeFocused();
+        const box = await field.boundingBox(), panel = await page.locator(".fp").boundingBox();
+        expect(box.width, `${mode}: the field is drawn`).toBeGreaterThan(40);
+        expect(box.x + box.width, `${mode}: inside the panel`).toBeLessThanOrEqual(panel.x + panel.width);
+        await page.keyboard.type("z");
+        await page.keyboard.press("Enter");
+        await expect(at("agent/z.txt"), mode).toBeVisible();
+        await expect(field).toHaveCount(0);
+        await at("agent/b.txt").click();
+        await page.keyboard.press("Delete");
+        const dialog = page.getByRole("alertdialog", { name: "Delete b.txt?" });
+        await expect(dialog).toBeVisible();
+        expect(await managed(page), `${mode}: nothing sent yet`).toEqual(["rename agent/a.txt > agent/z.txt"]);
+        await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+        await expect(at("agent/b.txt"), mode).toHaveCount(0);
+        expect(await managed(page)).toEqual(["rename agent/a.txt > agent/z.txt", "delete agent/b.txt"]);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("files panel actions: Move to by its dialog from the row menu, and by dragging rows onto a folder and a crumb", async () => {
+    const { page, errors, at } = await actionPanel(DESKTOP, "list");
+    await at("agent/a.txt").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Move to…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Move a.txt" });
+    await dialog.getByRole("combobox").fill("agent/plots");
+    await dialog.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(at("agent/a.txt")).toHaveCount(0);
+    await expect(dialog).toHaveCount(0);
+
+    const mod = await page.evaluate(() => /Mac/i.test(navigator.userAgentData?.platform || navigator.platform)) ? "Meta" : "Control";
+    await at("agent/b.txt").click();
+    await at("agent/c.txt").click({ modifiers: [mod] });
+    // The drop target is drawn while the drag is over it.
+    const from = await at("agent/c.txt").locator(".fp-name").boundingBox(), to = await at("agent/plots").locator(".fp-name").boundingBox();
+    await page.mouse.move(from.x + 5, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 5, to.y + to.height / 2, { steps: 8 });
+    await page.mouse.move(to.x + 8, to.y + to.height / 2);
+    await expect.poll(() => at("agent/plots").evaluate((r) => getComputedStyle(r).outlineStyle)).toBe("solid");
+    await page.mouse.up();
+    await expect(at("agent/b.txt")).toHaveCount(0);
+    await expect(at("agent/c.txt")).toHaveCount(0);
+    await expect(page.locator(".fp-drop")).toHaveCount(0);
+
+    await at("agent/plots").dblclick();
+    await at("agent/plots/b.txt").dragTo(page.locator(".fp-crumb", { hasText: "agent" }));
+    await expect(at("agent/plots/b.txt")).toHaveCount(0);
+    expect(await managed(page)).toEqual([
+        "rename agent/a.txt > agent/plots/a.txt",
+        "rename agent/b.txt > agent/plots/b.txt",
+        "rename agent/c.txt > agent/plots/c.txt",
+        "rename agent/plots/b.txt > agent/b.txt",
+    ]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel actions: the selection bar's buttons move no row, at desktop and at phone width, and the row menu stays in the window", async () => {
+    for (const [viewport, touch] of [[DESKTOP, false], [PHONE, true]]) {
+        const { page, errors, at } = await actionPanel(viewport, "list", touch);
+        const places = () => page.locator(".fp-body [data-sel]").evaluateAll((rs) => rs.map((r) => { const b = r.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; }));
+        const before = await places();
+        // The menu is as wide as its font makes it: a wide one must stay in the window too. Measured once it has opened.
+        await page.addStyleTag({ content: ".fp-menu .chat-menu-label { letter-spacing: 3px; }" });
+        const inWindow = async (menu) => {
+            await menu.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+            const m = await menu.boundingBox();
+            expect(m.width, "the wide font made the menu wide").toBeGreaterThan(205);
+            expect(m.x).toBeGreaterThanOrEqual(0);
+            expect(m.x + m.width).toBeLessThanOrEqual(viewport.width);
+            expect(m.y + m.height).toBeLessThanOrEqual(viewport.height);
+        };
+        if (!touch) {
+            const r = await at("agent/a.txt").boundingBox();
+            await page.mouse.click(r.x + r.width - 4, r.y + r.height / 2, { button: "right" });
+            await expect(page.locator(".fp-menu").getByRole("menuitem", { name: "Delete…" })).toBeVisible();
+            await inWindow(page.locator(".fp-menu"));
+            await page.keyboard.press("Escape");
+        }
+        if (touch) {
+            await at("agent/a.txt").locator(".fp-more-btn").tap();
+            const menu = page.locator(".fp-menu");
+            await expect(menu.getByRole("menuitem", { name: "Delete…" })).toBeVisible();
+            await inWindow(menu);
+            await page.keyboard.press("Escape");
+            const cdp = await page.context().newCDPSession(page);
+            const b = await at("agent/a.txt").locator(".fp-name").boundingBox();
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: b.x + b.width / 2, y: b.y + b.height / 2 }] });
+            await expect(page.locator(".fp-selcount")).toHaveText("1 selected");
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+            expect(await at("agent/a.txt").getAttribute("draggable"), "a finger's long press selects; it drags nothing").toBeNull();
+        } else await at("agent/a.txt").click();
+        for (const name of ["Move to…", "Delete…", "Clear selection"]) {
+            const button = page.locator(".fp-selbar").getByRole("button", { name });
+            await expect(button).toBeVisible();
+            const b = await button.boundingBox();
+            expect(b.x + b.width, `${name} is on screen`).toBeLessThanOrEqual(viewport.width);
+            expect(Math.min(b.width, b.height), name).toBeGreaterThanOrEqual(touch ? 30 : 26);
+        }
+        expect(await places(), `no row moved at ${viewport.width}px`).toEqual(before);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("files panel actions: a row's menu opened near the window's bottom is lifted into the window", async () => {
+    const { page, errors, at } = await actionPanel(DESKTOP, "list");
+    const r = await at("agent/d.txt").boundingBox();
+    await page.setViewportSize({ width: DESKTOP.width, height: Math.ceil(r.y + r.height + 12) });
+    await at("agent/d.txt").click({ button: "right" });
+    const menu = page.locator(".fp-menu");
+    await expect(menu.getByRole("menuitem", { name: "Delete…" })).toBeVisible();
+    await menu.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    const m = await menu.boundingBox(), height = page.viewportSize().height;
+    expect(m.height, "the menu is taller than the room under the pointer").toBeGreaterThan(height - r.y);
+    expect(m.y).toBeGreaterThanOrEqual(0);
+    expect(m.y + m.height).toBeLessThanOrEqual(height);
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -4941,6 +5208,69 @@ test("files panel, phone width: the header holds no Files button, does not overf
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.close();
+});
+
+test("files panel preview: previous and next step through the folder by button and by key, the selection stays, and a phone keeps Close and Next on screen", async ({}, testInfo) => {
+    const names = ["a.txt", "b.txt", "quarterly sales by region and product line, second draft with corrected totals (final).txt"];
+    const tree = [{ name: "agent", children: names.map((name, i) => ({ name, size: 10, mtimeMs: 1795100000000, preview: { text: `body number ${i + 1}\n` } })) }];
+    const seed = (page) => page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, tree]);
+    const asked = (page) => page.evaluate(() => globalThis.__chatFake.commands.filter((c) => c.type === "files.preview").map((c) => c.path.slice(c.path.lastIndexOf("/") + 1)));
+    const parts = (page) => {
+        const dialog = page.locator(".chat-overlay-named");
+        return { dialog, name: dialog.locator(".chat-overlay-name"), pos: dialog.locator(".chat-preview-pos"), body: dialog.locator(".chat-overlay-body"), next: dialog.getByRole("button", { name: "Next file" }), close: dialog.getByRole("button", { name: "Close" }) };
+    };
+    /** The overlay's key listeners come from an effect, which runs after the paint that showed it. */
+    const painted = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))));
+
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    await seed(page);
+    await openFilesPanel(page);
+    await page.locator(".fp-row", { hasText: "agent" }).locator(".tri").click();
+    await page.locator(".fp-row", { hasText: "a.txt" }).dblclick();
+    const wide = parts(page);
+    const selected = () => page.locator(".fp-body li[aria-selected=true] > .fp-row .fp-name, .fp-body li[aria-selected=true] > .fp-row-wrap .fp-name").allTextContents();
+    await expect(wide.name).toHaveText("a.txt");
+    await expect(wide.pos).toHaveText("1 of 3");
+    await expect(wide.body).toContainText("body number 1");
+    await painted(page);
+    await wide.next.click();
+    await expect(wide.name).toHaveText("b.txt");
+    await expect(wide.pos).toHaveText("2 of 3");
+    await expect(wide.body).toContainText("body number 2");
+    await page.screenshot({ path: testInfo.outputPath("preview-wide.png") });
+    await page.keyboard.press("ArrowRight");
+    await expect(wide.name).toHaveText(names[2]);
+    await expect(wide.pos).toHaveText("3 of 3");
+    await expect(wide.body).toContainText("body number 3");
+    await page.keyboard.press("ArrowLeft");
+    await expect(wide.name).toHaveText("b.txt");
+    expect(await selected(), "the panel's selected row did not move").toEqual(["a.txt"]);
+    await page.keyboard.press("Escape");
+    await expect(wide.dialog).toHaveCount(0);
+    expect(await selected()).toEqual(["a.txt"]);
+    expect(await asked(page)).toEqual(["a.txt", "b.txt", names[2], "b.txt"]);
+    expect(errors).toEqual([]);
+    await page.close();
+
+    const phone = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, { "view.files": true }, true);
+    await seed(phone.page);
+    await phone.page.locator(".fp-row", { hasText: "agent" }).locator(".tri").tap();
+    await phone.page.locator(".fp-row", { hasText: "b.txt" }).tap();
+    const small = parts(phone.page);
+    await expect(small.pos).toHaveText("2 of 3");
+    await small.next.tap();
+    await expect(small.name).toHaveText(names[2]);
+    await expect(small.body).toContainText("body number 3");
+    for (const button of [small.close, small.next]) {
+        const b = await button.boundingBox();
+        expect(b.x).toBeGreaterThanOrEqual(0);
+        expect(b.x + b.width).toBeLessThanOrEqual(PHONE.width);
+    }
+    await phone.page.screenshot({ path: testInfo.outputPath("preview-phone.png") });
+    await small.close.tap();
+    await expect(small.dialog).toHaveCount(0);
+    expect(phone.errors).toEqual([]);
+    await phone.page.context().close();
 });
 
 // --- narrow width (a desktop browser's split view, ~460px): header buttons are round, a full-screen panel closes with a button, a submenu does not move the page ---
@@ -6667,6 +6997,124 @@ test("edits row: Cmd or Ctrl-click on a file name opens the files panel at the f
     await expect(page.locator(".fp-row.fp-target .fp-name")).toHaveText("out.json");
     await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
     await expect(page.locator(".fp-row", { hasText: "out.json" })).toBeFocused();
+    await page.close();
+    expect(errors).toEqual([]);
+});
+
+// --- a file link in a model reply opens the files panel at that file (LINKS.md, "Slice 4a") ---
+// The reply is the model's own result on the pointers session; the files are the fake host's `/files/` tree.
+
+/** The model's reply on the pointers session, as a finished turn: `summary` is its Markdown. */
+async function emitFileReply(page, summary) {
+    await page.evaluate(([k, summary]) => {
+        const hash = k.split(":")[1];
+        globalThis.__chatFake.emit(k, { kind: "agent-result", id: `${hash}-filelinks`, ts: Date.now(), save: true, session: { hash, turn: 9 }, steps: 9, hitCap: false, summary });
+    }, [POINTERS, summary]);
+    return page.locator(".msg.asst").last();
+}
+/** A label long enough to wrap at every width this is run at. */
+const LONG_LABEL = "the fares table for every airline and every route of the whole quarter, with the fees and the taxes kept apart from the base price so that the totals can be checked by hand against the statements";
+const FILE_LINK_WIDTHS = [
+    { name: "390px phone", viewport: PHONE, touch: true },
+    { name: "460px phone", viewport: { width: 460, height: 844 }, touch: true },
+    { name: "desktop", viewport: DESKTOP, touch: false },
+];
+
+for (const { name, viewport, touch } of FILE_LINK_WIDTHS) {
+    const openPointers = () => open(viewport, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD, touch);
+    const press = (locator) => touch ? locator.tap() : locator.click();
+
+    test(`file link, ${name}: it is a button, and pressing it opens the files panel at the file, its row marked and its preview open`, async () => {
+        const { page, errors } = await openPointers();
+        await page.evaluate((k) => globalThis.__chatFake.setFiles(k, [{ name: "agent", children: [
+            { name: "other.csv", size: 10, mtimeMs: 1 },
+            { name: "report.csv", size: 24, mtimeMs: 1, preview: { text: "airline,price\nTP,112\n" } },
+        ] }]), POINTERS);
+        const reply = await emitFileReply(page, "Saved [the report](/files/agent/report.csv) for you.");
+        const link = reply.locator("button.md-link.md-file");
+        await expect(link).toHaveText("the report");
+        await expect(page.locator(".fp")).toHaveCount(0);
+        await press(link);
+        await expect(page.locator(".fp-row.fp-target .fp-name")).toHaveText("report.csv");
+        await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
+        const preview = page.getByRole("dialog", { name: "File report.csv" });
+        await expect(preview).toContainText("TP");
+        await expect(preview).toContainText("112");
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+
+    test(`file link, ${name}: a label too long for the line wraps from its start edge and widens nothing`, async () => {
+        const { page, errors } = await openPointers();
+        const reply = await emitFileReply(page, `Saved [out](/files/agent/out.json), and here is [${LONG_LABEL}](/files/agent/data.csv) too.`);
+        const link = reply.locator("button.md-file").nth(1);
+        await expect(link).toHaveText(LONG_LABEL);
+        const drawn = await link.evaluate((el) => {
+            // every box from the link up to the root that scrolls or spills sideways
+            const spills = [];
+            for (let n = el.parentElement; n; n = n.parentElement) if (n.clientWidth && n.scrollWidth > n.clientWidth) spills.push(`${n.tagName}.${n.className} ${n.scrollWidth}>${n.clientWidth}`);
+            const text = document.createRange();
+            text.selectNodeContents(el);
+            const rects = [...text.getClientRects()];   // one box per drawn line of the label
+            return { lefts: [...new Set(rects.map((r) => Math.round(r.left)))], lines: rects.length, right: Math.max(...rects.map((r) => r.right)), width: document.documentElement.clientWidth, spills };
+        });
+        expect(drawn.lines, "the label wraps: one box per line").toBeGreaterThan(1);
+        expect(drawn.lefts, "every line starts at the same edge: none is centred").toHaveLength(1);
+        expect(drawn.right).toBeLessThanOrEqual(drawn.width);
+        expect(drawn.spills).toEqual([]);
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+
+    test(`file link, ${name}: a folder that does not exist lists the nearest one and says the file is not there`, async () => {
+        const { page, errors } = await openPointers();
+        const reply = await emitFileReply(page, "Saved [the report](/files/agent/nope/deeper/missing.csv).");
+        await press(reply.locator("button.md-file"));
+        await expect(page.locator(".fp").getByText("No file named missing.csv is listed here.")).toBeVisible();
+        await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
+        await expect(page.locator(".fp-row", { hasText: "out.json" })).toBeVisible();
+        await expect(page.locator(".fp-row.fp-target")).toHaveCount(0);
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+}
+
+test("file link: hovering shows the decoded path in the panel's tooltip, Markdown and HTML in a name as literal text", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD);
+    const reply = await emitFileReply(page, "See [spaced](/files/agent/a%20b.txt) and [marked](/files/agent/**x**%20%3Cb%3Ex%3Cb%3E.txt).");
+    const links = reply.locator("button.md-file");
+    await expect(links).toHaveText(["spaced", "marked"]);
+    const tip = page.locator(".tt-layer");
+    // A hovered tip is dropped when the page scrolls, as a new reply's arrival does: move off and hover again until it holds.
+    const hoverShows = (link, path) => expect(async () => {
+        await page.mouse.move(0, 0);
+        await link.hover();
+        await expect(tip).toBeVisible({ timeout: 500 });
+        await expect(tip).toHaveText(path, { timeout: 500 });
+    }).toPass({ timeout: 10_000 });
+    await hoverShows(links.nth(0), "/files/agent/a b.txt");
+    await hoverShows(links.nth(1), "/files/agent/**x** <b>x<b>.txt");
+    await expect(tip.locator("*"), "set as text: no element is made of it").toHaveCount(0);
+    await expect(links.nth(1)).not.toHaveAttribute("title");
+    await page.close();
+    expect(errors).toEqual([]);
+});
+
+test("file link: Tab reaches the button and Enter opens the files panel at the file", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD);
+    const reply = await emitFileReply(page, "Saved [the output](/files/agent/out.json).");
+    const link = reply.locator("button.md-file");
+    await expect(link).toBeVisible();
+    // Tab from the top of the page until the link has the focus; the bound is well past what the page holds.
+    let reached = false;
+    for (let i = 0; i < 200 && !reached; i++) {
+        await page.keyboard.press("Tab");
+        reached = await link.evaluate((el) => el === document.activeElement);
+    }
+    expect(reached, "Tab reaches the file link").toBe(true);
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".fp-row.fp-target .fp-name")).toHaveText("out.json");
+    await expect(page.getByRole("dialog", { name: "File out.json" })).toBeVisible();
     await page.close();
     expect(errors).toEqual([]);
 });

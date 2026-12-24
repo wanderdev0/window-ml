@@ -67,14 +67,14 @@ import { __resetBrowserSessionForTest } from "./sw/browser-session";
 import { __resetRowTabsForTest } from "./sw/row-tabs";
 import { isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, senderHostsRunBetweenTurns, reconcileTabPins, startingControllers, abortStart, startingOwnedBy } from "./sw/sw-runs";
 import { personCancel, personTail, taskFeed } from "./sw/sw-task-feed";
-import { cancelLevelLostTasks, cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome } from "./sw/sw-tasks";
+import { cancelLevelLostTasks, cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, hasOpenTasks, onTaskCounts, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome } from "./sw/sw-tasks";
 import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from "./sw/sw-task-rows";
 import { onTabClosed, releaseAtOf, restoreReleases } from "./sw/sw-release";
 import { moveTabKey } from "./sw/tab-replaced";
 import { relayDebugEvent, resetDebug, debugBuffer, serveDevtoolsPort, pageWriter, pageMayRead, type WorkerEntryFacts } from "./sw/sw-debug";   // the DevTools panel's copy of the page debug stream
 import { startBackgroundRun, delegateStreams, hostRun } from "./sw/sw-run-host";
 import { pageInject } from "./sw/sw-page-turn";
-import { approvalFor, approvalsReady, navigationSettled, configureStartApproval, dropRevoked, openedByRun, claimPersonTurn, personClaimed, recordNotStarted, resolveStart, cancelStarts, cancelAllStarts, waitingStarts } from "./sw/sw-start-approval";
+import { approvalFor, approvalsReady, navigationSettled, configureStartApproval, dropRevoked, releaseRunSite, openedByRun, claimPersonTurn, personClaimed, recordNotStarted, resolveStart, cancelStarts, cancelAllStarts, waitingStarts } from "./sw/sw-start-approval";
 import { panelWaits } from "./sw/sw-badge";   // the toolbar badge: what is waiting for the person, per tab
 import { AGENT_LEVEL_TYPES, PAGE_STARTED_TYPES, PAGE_UNGATED_TYPES, RUN_CONTROL_TYPES } from "./page-relay";
 import type { SiteRunEvent } from "./contract/contract-debug";
@@ -871,7 +871,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const p = (message.payload || {}) as { x?: number; y?: number; tabId?: number };
             const tabId = sender.tab?.id ?? p.tabId;   // a page → its own tab; a trusted surface → the payload's
             if (typeof tabId !== "number" || typeof p.x !== "number" || typeof p.y !== "number") { sendResponse({ error: "CDP_CLICK needs a tab and numeric x/y." }); return; }
-            sendResponse(await cdpClick(tabId, p.x, p.y));
+            sendResponse(await cdpClick(tabId, p.x, p.y, null));
         })();
         return true;   // async
     }
@@ -889,7 +889,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const p = (message.payload || {}) as { selector?: string; tabId?: number };
             const tabId = sender.tab?.id ?? p.tabId;
             if (typeof tabId !== "number" || typeof p.selector !== "string") { sendResponse({ error: "CDP_SHADOW_RESOLVE needs a tab and a selector." }); return; }
-            const r = await cdpShadowResolve(tabId, p.selector);
+            const r = await cdpShadowResolve(tabId, p.selector, null);
             sendResponse("error" in r ? { error: r.error } : { data: r.matches });
         })();
         return true;   // async
@@ -1690,7 +1690,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             // once per run (reused), so a multi-look run shows the infobar steadily rather than per-shot.
             let cdpErr = "";
             if (cfg.cdp && tabId != null) {
-                const shot = await cdpScreenshot(tabId);
+                const shot = await cdpScreenshot(tabId, null);
                 if ("ok" in shot) { sendResponse({ data: shot.dataUrl }); return; }
                 cdpErr = shot.error;   // attach conflict (real DevTools open) / no debugger permission → fall back below
             }
@@ -1836,7 +1836,12 @@ function cancelBackgroundRun(runId: string, o?: { levelLost?: boolean }): boolea
 }
 
 // A site's agent cancelled because the site lost the agent level while it ran (Q9) is stopped like the Stop button.
-configureStartApproval({ cancelRun: (runId, o) => { cancelBackgroundRun(runId, o); }, cancelTasks: cancelLevelLostTasks });
+configureStartApproval({ cancelRun: (runId, o) => { cancelBackgroundRun(runId, o); }, cancelTasks: cancelLevelLostTasks, runOpen: async (runId) => {
+    await hydrationDone;
+    // `hydratedRuns`: a turn an evicted worker left, waiting for its tab to resume it.
+    return runInboxes.has(runId) || runControllers.has(runId) || startingControllers.has(runId) || hydratedRuns.has(runId) || hasOpenTasks(runId);
+} });
+onTaskCounts((runId, c) => { if (!c.running && !c.waiting) void releaseRunSite(runId); });
 
 // The chat page's commands reach the runs through these; everything else they need is the browser's (sw-sessions.ts).
 configureSessionCommands({

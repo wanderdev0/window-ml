@@ -425,7 +425,7 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
     if (snap) snap.leftTabs = leftTabs;
     else firstTurnLeftTabs.set(runId, leftTabs);
     // The old page's registration of the run ends, as a turn's end ends it; nothing it answers is read.
-    void delegateSend(from, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }).catch(() => null);
+    void delegateSend(from, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }, undefined, undefined, null).catch(() => null);
     const leftNote = { kind: "agent-note", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text: MOVED_AWAY };
     toPageUi(from, { type: "ML_DEBUG_TO_PAGE", event: leftNote });
     relayDebugEvent(from, BY_WORKER, leftNote);
@@ -454,7 +454,7 @@ async function detachLive(runId: string, from: number, turn: LiveTurn): Promise<
     const leftTabs = [...((snap?.leftTabs ?? firstTurnLeftTabs.get(runId)) ?? []).filter((t) => t !== from), from];
     if (snap) { snap.tabId = NO_TAB; snap.leftTabs = leftTabs; }
     else firstTurnLeftTabs.set(runId, leftTabs);
-    void delegateSend(from, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }).catch(() => null);
+    void delegateSend(from, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }, undefined, undefined, null).catch(() => null);
     await tellLeftTab(from, runId);
     void cancelPageTasks(runId);
     recordRunLog(runId, { subsystem: "tab", kind: "no-tab", reason: "detached", detail: { wasTab: from, live: true } });

@@ -40,8 +40,11 @@
 // end on a small box, and granting fewer breaks all-or-nothing. It counts toward
 // the run and worker caps like any run, at most ONE runs at a time, and every queued test job is judged before any
 // batch job, whatever the submit order. Its footprints are its own (`priceFor` with kind batch, the unit price until it
-// has any), so it never sizes a test run. Submitters chunk it to about five minutes or less (guidance, not enforced); a
-// run past BATCH_OVERRUN_MS is marked `overran` in its footprint so the chunk can be tuned.
+// has any), so it never sizes a test run. Submitters chunk it to about five minutes or less (guidance). A batch job
+// submitted under BATCH_CAP_VERSION is capped at BATCH_TIME_CAP_MS (20 minutes) by default, and a submit asking for
+// more is refused (exit 2): split longer work into chunks, each its own batch job, so other batch tickets interleave.
+// Tickets queued before that version keep the cap they were queued under, so nothing waiting is shortened. A batch run
+// past BATCH_OVERRUN_MS (15 minutes) is marked `overran` in its footprint so the chunk can be tuned.
 //
 // A wall-clock cap (the rule of 2026-11-12): every job is stopped once it has run longer than its cap, the longer of
 // TIME_CAP_MIN_MS and TIME_CAP_FACTOR × its kind's p90 duration, or what `--max-time <minutes>` (`TEST_SLOT_MAX_TIME`)
@@ -117,6 +120,9 @@ export const minWorkersFor = (kind) => (kind === "e2e" || kind === "batch" ? 1 :
 export const BATCH_MAX_WORKERS = 6;
 /** A batch run longer than this is marked `overran` in its footprint, so the chunk size can be tuned. */
 export const BATCH_OVERRUN_MS = 15 * 60_000;
+/** The most a batch job may be asked for, and the default cap for a batch job submitted under BATCH_CAP_VERSION:
+ *  longer work is split into chunks, each its own batch job, so other batch tickets interleave. */
+export const BATCH_TIME_CAP_MS = 20 * 60_000;
 /** The shortest cap any job gets: a run past its cap is stopped (the rule of 2026-11-12). Five minutes past
  *  test.mjs's own watchdog (`watch-runner.mjs`), so a stuck suite fails there first, with that diagnostic. */
 export const TIME_CAP_MIN_MS = RUNNER_CAP_MS + 5 * 60_000;
@@ -159,7 +165,10 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 2;
+export const SCRIPT_VERSION = 3;
+/** The script version that introduced BATCH_TIME_CAP_MS: a batch ticket submitted under it or later is capped,
+ *  while one queued before it keeps the cap it was queued under. */
+export const BATCH_CAP_VERSION = 3;
 
 /** The queue's folder: `TEST_SLOT_DIR`, else `~/.cache/window-ml/test-queue`. */
 export const slotDir = (env = process.env) => env.TEST_SLOT_DIR || path.join(os.homedir(), ".cache", "window-ml", "test-queue");
@@ -897,7 +906,8 @@ export function enforceCap(j, { now = Date.now(), graceMs = KILL_GRACE_MS, kill 
     const ran = now - new Date(j.grantedAt).getTime();
     if (!j.termAt && ran >= j.capMs) {
         if (stopGroup(j, { now, graceMs, kill }) === "SIGTERM" && j.log) {
-            try { fs.appendFileSync(j.log, `\ntest-slot: stopped after ${mins(ran)}, past its cap of ${mins(j.capMs)}; submit with --max-time <minutes> if it needs longer\n`); } catch { /* no log */ }
+            const why = j.kind === "batch" ? "split the work into chunk jobs" : "submit with --max-time <minutes> if it needs longer";
+            try { fs.appendFileSync(j.log, `\ntest-slot: stopped after ${mins(ran)}, past its cap of ${mins(j.capMs)}; ${why}\n`); } catch { /* no log */ }
         }
     } else if (j.termAt && !j.killAt && now - new Date(j.termAt).getTime() >= graceMs) {
         stopGroup(j, { now, graceMs, kill });
@@ -1018,7 +1028,7 @@ export function startNext(state, dir, deps = {}) {
         const floor = job.kind === "batch" ? job.want ?? 1 : floorOf(job.kind, k.cap);
         const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, floor, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches });
         if (!a.jobs) { state.waiting ??= { ticket: job.ticket, why: a.why }; if (running.length >= maxRuns) break; continue; }
-        Object.assign(job, { state: "running", grantedAt: new Date().toISOString(), jobs: a.jobs, capMs: job.maxTimeMs ?? (deps.timeCap ?? timeCapFor)(job.kind, dir),
+        Object.assign(job, { state: "running", grantedAt: new Date().toISOString(), jobs: a.jobs, capMs: capForGrant(job, dir, deps),
             sizing: { available: m.available, coming: (m.coming ?? 0) + promised, total: m.total, base: k.base, slope: k.slope, from: k.from ?? null, measured: k.measured ?? 0, runs: running.length + 1, workers: workers + a.jobs,
                 ...(running.length === 0 && a.jobs < floor ? { alone: true, floor, room: Math.max(0, room) } : {}) } });
         if (job.mode === "attached") Object.assign(job, { pid: job.by.pid, started: job.by.started, startedKey: job.by.startedKey, ...(job.by.startedUtcKey ? { startedUtcKey: job.by.startedUtcKey } : {}), ...(job.by.pgid != null ? { pgid: job.by.pgid } : {}) });
@@ -1062,11 +1072,24 @@ export function batchRefusal(state, want, dir, deps = {}, shape = null, cls = un
     return `${want === 1 ? "1 worker takes" : `${want} workers take`} ${fmtBytes(priceAt(price, want))} and, with nothing else running, the memory room is ${fmtBytes(Math.max(0, room))} above the reserve; ${most ? `ask for at most ${most}` : "not even one fits now: try later"}`;
 }
 
+/** Why a batch job asking for `maxTimeMs` is refused at submit, or null: longer than BATCH_TIME_CAP_MS, whose work
+ *  must be split into separate chunk jobs. */
+export const batchTimeRefusal = (maxTimeMs) => maxTimeMs != null && maxTimeMs > BATCH_TIME_CAP_MS
+    ? `a batch job may run at most ${BATCH_TIME_CAP_MS / 60_000} minutes; split the work into chunks and submit each chunk as its own batch job`
+    : null;
+
+/** The cap a job gets at grant: what it asked for, else its kind's usual; a batch ticket submitted under
+ *  BATCH_CAP_VERSION is at most BATCH_TIME_CAP_MS (older queued tickets keep theirs, so nothing waiting is shortened). */
+const capForGrant = (job, dir, deps) => {
+    const asked = job.maxTimeMs ?? (deps.timeCap ?? timeCapFor)(job.kind, dir);
+    return job.kind === "batch" && (job.sv ?? 0) >= BATCH_CAP_VERSION ? Math.min(asked, BATCH_TIME_CAP_MS) : asked;
+};
+
 /**
  * Put a job in the queue. A detached job with the same clone, command, head, working-tree hash and recorded environment
  * (`jobEnv`; and, for batch, the same declared workers) as one still QUEUED gets that one's ticket (`shared: true`): two
  * sessions asking for the same check get one run, with the longest `maxTimeMs` either asked for. A batch job
- * `batchRefusal` refuses is not queued: `{ refused }`, no ticket. A copy whose SCRIPT_VERSION is below the queue
+ * `batchTimeRefusal` or `batchRefusal` refuses is not queued: `{ refused }`, no ticket. A copy whose SCRIPT_VERSION is below the queue
  * folder's `script-version` floor is refused the same way before the queue is read or written. `maxTimeMs` replaces the
  * job's default cap (`timeCapFor`).
  * @param {{ cmd: string[], cwd?: string, kind?: "unit" | "e2e" | "batch", workers?: number, maxTimeMs?: number, mode?: "attached" | "detached", env?: object, dir?: string, deps?: object, tree?: object, runner?: object }} o
@@ -1075,6 +1098,8 @@ export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, m
     // A copy below the queue's floor refuses before reading or writing the queue: nothing queued, nothing reaped.
     const floor = readFloor(dir, deps.warn);
     if (floor > SCRIPT_VERSION) return { refused: versionRefusal(floor), reaped: [] };
+    const timeRefused = kind === "batch" ? batchTimeRefusal(maxTimeMs) : null;
+    if (timeRefused) return { refused: timeRefused, reaped: [] };
     // The environment a job will RUN with is part of what it is: two submits that differ only in E2E_MODEL run different
     // things, and sharing answered the second with the first's result (the join line only said "the same tree and
     // command"). `jobEnv` is the subset a detached job is actually given, secrets excluded; sorted, so the hash does not
@@ -1282,7 +1307,7 @@ async function runSupervise() {
         const p = peak ? peak() : null;
         const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: p?.peakRss ?? null, peakAtMs: p?.peakAtMs ?? null, state }) : null;
         if (rec?.state === "cancelled") console.error(`test-slot: cancelled: this run was cancelled`);
-        else if (rec?.termAt) console.error(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; TEST_SLOT_MAX_TIME=<minutes> gives it longer`);
+        else if (rec?.termAt) console.error(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; ${rec.kind === "batch" ? "split the work into chunk jobs" : "TEST_SLOT_MAX_TIME=<minutes> gives it longer"}`);
         let out = code;
         if (rec?.termAt || rec?.state === "cancelled") out = seenSignal === "SIGINT" ? 130 : seenSignal === "SIGHUP" ? 129 : 143;
         else if (out == null && signal) out = 128;
@@ -1415,7 +1440,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
         if (op === "submit") {
             const { ticket, shared, refused } = submit({ cmd, kind, workers, maxTimeMs: maxTime });
             if (refused) { console.error(`test-slot.mjs: refused: ${refused}`); process.exit(2); }
-            console.log(`${ticket}${shared ? "  (the same tree and command was already queued: sharing its run)" : ""}\nwait: node scripts/test-slot.mjs wait ${ticket}\nlog:  ${path.join(slotDir(), `${ticket}.log`)}`);
+            console.log(`${ticket}${shared ? "  (the same tree and command was already queued: sharing its run)" : ""}\nwait: node scripts/test-slot.mjs wait ${ticket}\nlog:  ${path.join(slotDir(), `${ticket}.log`)}${kind === "batch" ? `\ncap:  ${Math.round((maxTime ?? BATCH_TIME_CAP_MS) / 60_000)} min (a batch job is stopped at its cap; split longer work into chunk jobs)` : ""}`);
         } else {
             const r = await acquire({ cmd, kind, workers, maxTimeMs: maxTime }).catch((e) => { if (e.code !== "TEST_SLOT_REFUSED") throw e; console.error(e.message.replace("test-slot:", "test-slot.mjs:")); process.exit(2); });
             if (r.supervised) process.exit(r.code);

@@ -28,7 +28,7 @@ before(async () => {
     ({ PageAskFacts } = await import("../src/sidebar/transcript/page-ask-card.tsx"));
     ({ SiteQuote, SiteWaitPrompt } = await import("../src/sidebar/card/card-start.tsx"));
 });
-after(() => { render(null, doc.getElementById("root")); });
+after(() => { render(null, doc.getElementById("root")); doc.defaultView.close(); });
 
 /** Draws one node and gives the root to `body`. */
 function drawn(node, body) {
@@ -157,10 +157,13 @@ test("a collapsed object's preview shows the class in the keys it names", () => 
     });
 });
 
-test("a tree that is not a call's arguments keeps its text as it was", () => {
-    drawn(h(JsonNode, { v: { k: "a\u200bb" }, defaultOpen: true }), (root) => {
-        assert.ok(root.textContent.includes("a\u200bb"));
-        assert.equal(root.querySelector(".ctl-mark"), null);
+test("a tree marks the class with no prop asking for it", () => {
+    drawn(h(JsonNode, { v: { k: "a\u200bb", plain: "a b" }, defaultOpen: true }), (root) => {
+        assert.deepEqual([...root.querySelectorAll(".ctl-mark")].map((m) => m.textContent), ["\\u200b"]);
+        assert.ok(!root.textContent.includes("\u200b"));
+        const plain = [...root.querySelectorAll(".jt-row")].find((r) => r.textContent.startsWith('"plain"'));
+        assert.equal(plain.textContent, '"plain":"a b"', "an ordinary value beside it is drawn as it is");
+        assert.equal(plain.querySelector(".ctl-mark"), null);
     });
 });
 
@@ -301,10 +304,10 @@ test("a site's quote and its waiting prompt show the class and keep their lines"
     }
 });
 
-test("a site's reason for asking is stored with the class written out as text, so there a marker is not an element of its own", () => {
+test("a site's reason for asking is stored exactly as sent: the marker is made where it is drawn", () => {
     const reasonOf = (reason) => site.askAccess({ v: site.REQUESTS_SCHEMA, entries: [] }, { always: [], session: [], denied: [], agents: {}, selfApprove: [] }, { reason },
         { origin: "https://a.example", domain: "a.example", gesture: true, sitesMayAsk: true, openedByAgent: false, now: 1_000_000 }).created.reason;
-    for (const c of CLASS) assert.equal(reasonOf(`a${c}b`), `a${mark(c)}b`, hex(c));
+    for (const c of CLASS) assert.equal(reasonOf(`a${c}b`), `a${c}b`, hex(c));
 });
 
 // --- the warning reads keys and nested values ---

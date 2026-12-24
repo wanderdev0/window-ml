@@ -17,6 +17,7 @@
 import { WireError, type CallTask, type WireClient, type WireMember } from "./ml-wire-serve";
 import { isWorkerRun } from "./sw-runs";
 import { raiseAsk, noteAskOutcome } from "./sw-asks";
+import { clientTurnStopped, type StopCheck } from "./sw-call-dispatch";
 import type { ServerOutcome } from "../tools/server-ask";
 import { localRemoteTool } from "./sw-local-tools";
 import { recordRunLog } from "./sw-run-log";
@@ -43,6 +44,8 @@ export interface DynamicCallCtx {
     site?: import("../ask-site").SiteOfCall;
     /** The detached task the call is from, when its code is marked as one: its ask is that task's. */
     task?: CallTask;
+    /** Whether the turn that made the call has been stopped, read as a call is sent to the page. */
+    stopped: StopCheck;
     /** Charge the answer's size to the code's one budget. */
     charge(chars: number): void;
     /** The cell's record of page tool answers cut before its code received them (page-tool-text.ts). Absent: none is kept. */
@@ -68,7 +71,7 @@ export interface ServerAskFacts {
 export function dynamicMemberFor(client: WireClient, charge: (chars: number) => void, task?: CallTask): WireMember | undefined {
     const run = client.run;
     if (!run || !isWorkerRun(run) || client.realm !== "full") return undefined;
-    const ctx = (): DynamicCallCtx => ({ runId: run, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}), ...(client.cuts ? { cuts: client.cuts } : {}), charge });
+    const ctx = (): DynamicCallCtx => ({ runId: run, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}), ...(client.cuts ? { cuts: client.cuts } : {}), stopped: () => clientTurnStopped(client), charge });
     return {
         run: (...a: unknown[]) => dynamicToolCall(ctx(), a),
         at: (site, ...a) => dynamicToolCall({ ...ctx(), site: { ...site, call: `ml.${DYNAMIC_MEMBER}` } }, a),

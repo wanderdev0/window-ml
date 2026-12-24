@@ -60,7 +60,7 @@ import { runVision, workerWroteVision, type RunVision } from "./run-vision";
 import { withUserWatches } from "./sw-shared-watches";
 import { closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
 import { filesLostDrained, filesLostHeld, filesLostKept, openFilesLost } from "./sw-files-lost";
-import { noteDispatch, TURN_STOPPED } from "./sw-call-dispatch";
+import { noteDispatch, TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execExpectMs, leaseExec, withExecLease } from "./sw-exec-task";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
 import { routeExec, execNames, namesDynamicTools, surveyMayEnterPage, withoutWorld, worldCardNote, type ExecRoute } from "./exec-routing";
@@ -846,7 +846,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
     /** Whether this run offers a tool: the hints in its results name only what it has (survey-hints.ts). */
     const offered = (name: string): boolean => p.tools.some((t) => t?.name === name);
     const verifyHere = async (doc: string | null | undefined, req: WorkerVerify, verb: string): Promise<VerifyOutcome> =>
-        workerVerify(runId, tabId, doc, req, verb, { ...await visionFacts(), hasTool: offered }, tabUrlNow);
+        workerVerify(runId, tabId, doc, req, verb, { ...await visionFacts(), hasTool: offered }, tabUrlNow, { stopped: turnStopped });
     /** Where an approved exec of this run would go now (exec-routing.ts): the tab's site as the browser reports it, the
      *  isolation it offers, the call's `world`, and the default world (the stored setting, else the build's). */
     const execRoute = async (js: string, world: unknown): Promise<ExecRoute> => {
@@ -865,6 +865,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         const j = judgeCall(runId, "fetch", navigateFacts(dest.href));
         return j.decision === "allow" && !!j.by && j.by !== "builtin" && (j.by.origin === "proposed" || j.by.origin === "person");
     };
+    /** Whether THIS turn is stopped, for its sends: never a later turn's, whose own host has its own. */
+    const turnStopped: StopCheck = () => abortCtl.signal.aborted;
     const sendTool = async (payload: { runId: string; name: string; args: Record<string, unknown>; stream?: boolean; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; reads?: PreRead[]; answerShape?: AnswerShapeItem[]; crossOriginWord?: true }, onStream?: (chunk: string, ts?: number) => void, documentId?: string, pageRouted = false): Promise<unknown> => {
         // A worker-built run's REMOTE tool never goes to the page, which has no such tool. If this worker does not hold
         // it (rehydrated after an eviction, or a resumed session), it is rebuilt first.
@@ -886,7 +888,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         if (isNoTab(tabId) && payload.name === "navigate") {
             if (payload.renderOnly) return { renderIn: await noTabNavRender(String(payload.args?.url ?? "")) };
             if (payload.precheck || payload.readonlyTry) throw new Error("the run has no page");
-            return navigateFromNoTab(runId, String(payload.args?.url ?? ""));
+            return navigateFromNoTab(runId, String(payload.args?.url ?? ""), turnStopped);
         }
         // Nor anything at all for a run with NO tab (no-tab.ts): a page tool is answered with how the run gets a page, and
         // stays in the tool list so the model learns there is one (TABLESS_RUN.md). The worker's own tools run as ever.
@@ -932,8 +934,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 const doc = pages ? null : await topDocument(tabId);
                 const vision = await visionFacts();
                 return payload.name === "look"
-                    ? workerLook(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl)
-                    : workerLocate(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl);
+                    ? workerLook(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl, { stopped: turnStopped })
+                    : workerLocate(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl, { stopped: turnStopped });
             }
         }
         // An attached document's drawn pages never go to the page: its run's `look` is the worker's (files are on worker-built runs only).
@@ -945,7 +947,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             const vis = workerVision();
             const call = vis && !payload.renderOnly && !payload.precheck && !payload.readonlyTry;
             // Asked again at the send itself, after any navigation's wait: a revoke decided meanwhile keeps the call here.
-            const env = await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: call ? { ...payload, verifyInWorker: true } : payload }, pin, decidedAtSend);
+            const env = await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: call ? { ...payload, verifyInWorker: true } : payload }, pin, decidedAtSend, turnStopped);
             // Asked again on the answer: a run the person took over while the call was in flight is the worker's now.
             const seen = vis || workerVision() ? withoutPageVision(env) : env;
             // Nor a stored-value key this run may not claim: the render it rides is read by key in the sidebar.
@@ -1239,7 +1241,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         // at the send. Only its text is read (page-tool-route.ts), so nothing else of the envelope needs holding back.
         const unhostPageTools = hostPageTools(runId, {
             tabId: () => tabId, storeDrop,
-            send: async (call, documentId) => {
+            send: async (call, documentId, stopped) => {
                 const settled = async (): Promise<void> => {
                     await handOverSettled(tabId);
                     await arrivalSettled(tabId);
@@ -1247,7 +1249,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     if (held) throw new Error(held.kind === "deny" ? arrivalDeniedText(held) : arrivalWaitingText(held));
                 };
                 await settled();
-                return delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: call }, documentId, settled);
+                return delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: call }, documentId, settled, stopped);
             },
         });
         unhostAsks = () => { unhostPageTools(); unhostTurnAsks(); if (stepsByRun.get(runId) === stepsOf) stepsByRun.delete(runId); };
@@ -1519,11 +1521,11 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // capture of the document the page answered in (worker-media.ts), pinned to it.
             setAnswerSelector(runId, async (a) => {
                 const doc = await topDocument(tabId);
-                const env = await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, name: "answer", args: {}, answerSelect: { ...a, mediaInWorker: true } } }, doc ?? undefined)
+                const env = await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, name: "answer", args: {}, answerSelect: { ...a, mediaInWorker: true } } }, doc ?? undefined, undefined, turnStopped)
                     .catch((e) => ({ result: `Error: ${(e as Error)?.message || e}` })) as Partial<import("../contract").PageToolEnvelope> | null;
                 const got = env?.answerSelection ?? { count: 0, error: String(env?.result || "the page did not answer").replace(/^Error: /, "") };
                 return { ...got, documentId: doc };
-            }, (doc, selector, index, media) => workerAnswerMedia(runId, tabId, doc, selector, index, media));
+            }, (doc, selector, index, media) => workerAnswerMedia(runId, tabId, doc, selector, index, media, { stopped: turnStopped }));
         }
         let historyScrubbed = false;   // the resumed history has crossed `forModel` (callModel's first call)
         /**
@@ -1545,7 +1547,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // A sandbox that cannot judge membership (the stock core) refuses every cell, so none of the call's inputs is read.
             const unready = await pythonDialectReady(runId);
             if (unready) return declined(unready);
-            grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: null, inside: true });
+            grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: null, turn: abortCtl.signal, inside: true });
             let env: Partial<import("../contract").PageToolEnvelope> | null;
             let refused: string | undefined;
             let facts: CellNote | undefined;
@@ -1961,7 +1963,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                     // A run resumed after a worker restart holds its server tools' descriptors only: rebuilt here,
                                     // as a top-level call rebuilds them (python_exec, a worker tool, has them rebuilt before its cell).
                                     await ensureLocalTools(runId, p, tabId, tabUrlNow, pyMedia).catch(() => { /* the call answers that the tool is not the run's */ });
-                                    const text = await ctl.inner(() => dynamicToolCall({ runId, step: { seq: seqBase + call.seq }, ...at, ...(cuts ? { cuts } : {}), charge: () => {} }, a));
+                                    const text = await ctl.inner(() => dynamicToolCall({ runId, step: { seq: seqBase + call.seq }, ...at, ...(cuts ? { cuts } : {}), stopped: turnStopped, charge: () => {} }, a));
                                     if (!forms) return { error: FORMS_UNREADABLE };
                                     return { ok: fakeValue(text, forms, true) };
                                 } catch (e) { return { error: (await forPage({ error: (e as Error)?.message || String(e) })).error, ...(typeof (e as { code?: unknown })?.code === "string" ? { code: (e as { code: string }).code } : {}) }; }
@@ -2027,7 +2029,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         // The JavaScript bridges only for a cell a PERSON approved with the card's line showing (bridge-names.ts).
                         const bridges = outsideCode !== null && call?.person === true && namesJsBridge(outsideCode);
                         if (bridges) await markPythonBridged(runId);
-                        grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: outsideCode, ...(call ? { step: { seq: seqBase + call.seq, local: { seq: call.seq, step: call.step } } } : {}), ...(bridges ? { bridges: true } : {}) });
+                        grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: outsideCode, turn: abortCtl.signal, ...(call ? { step: { seq: seqBase + call.seq, local: { seq: call.seq, step: call.step } } } : {}), ...(bridges ? { bridges: true } : {}) });
                     }
                     // What this call puts on the TAB for its own sub-ops (tabGrantsForCall, grant-extract.ts): an exec's literal
                     // fetch URLs, a server tool's exact call, and a page-built run's python_exec's outside-the-dialect code and sheets.
@@ -2079,6 +2081,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // "could not reach the page" it would read as a passing fault and invite the retry it forbids.
                             // `delegateSend` already logged the refusal.
                             if (e instanceof PrivacyRefused) { env = { result: emsg }; workerMade = true; }
+                            else if (emsg === TURN_STOPPED) { env = { result: `Error: ${TURN_STOPPED}.` }; workerMade = true; }
                             else if (!CHANNEL_GONE.test(emsg)) {
                                 env = { result: `Error: could not reach the page to run "${name}" (${emsg}).` }; workerMade = true;
                             } else {
@@ -2108,7 +2111,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                 addSub(v.subUsage);
                                 return { vres: v.content, vimg: v.image, vimgLabel: v.imageLabel, vfeedback: v.feedback };
                             }
-                            const venv = await fromPage(await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, ...payload } }).catch(() => null), name, args) as Partial<import("../contract").PageToolEnvelope> | null;
+                            const venv = await fromPage(await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, ...payload } }, undefined, undefined, turnStopped).catch(() => null), name, args) as Partial<import("../contract").PageToolEnvelope> | null;
                             if (!venv) return { vres: "" };
                             addSub(venv.subUsage);
                             return { vres: venv.result || "", vimg: venv.image, vimgLabel: venv.imageLabel, vfeedback: venv.feedback };
@@ -2158,7 +2161,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                     // The Markdown is still the page's, and is all a page answer may carry into this run.
                                     const v = !text && workerVision()
                                         ? await verifyHere(await topDocument(tabId), { kind: "viewport" }, "navigated").then((o) => ({ result: o.content, image: o.image, imageLabel: o.imageLabel, feedback: o.feedback, subUsage: o.subUsage }), () => null)
-                                        : await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload }).then((e) => fromPage(workerVision() ? withoutPageVision(e) : e, name, args), () => null) as Partial<import("../contract").PageToolEnvelope> | null;
+                                        : await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload }, undefined, undefined, turnStopped).then((e) => fromPage(workerVision() ? withoutPageVision(e) : e, name, args), () => null) as Partial<import("../contract").PageToolEnvelope> | null;
                                     if (v && (v.image || v.feedback || v.result)) {
                                         if (v.result) env.result = `${env.result || ""}\n\n${v.result}`;
                                         env.image = v.image; env.imageLabel = v.imageLabel; env.feedback = v.feedback;
@@ -2184,14 +2187,14 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const sel = typeof (args as { selector?: unknown }).selector === "string" ? (args as { selector: string }).selector : "";
                             // A `>>>` path is all the worker can check: whether its first hop is sealed is the page's DOM's to say.
                             const hops = sel.split(">>>").map((h) => h.trim()).filter(Boolean).length;
-                            const r = hops >= 2 && (await getConfig()).cdp ? await cdpShadowResolve(tabId, sel) : null;
+                            const r = hops >= 2 && (await getConfig()).cdp ? await cdpShadowResolve(tabId, sel, turnStopped) : null;
                             env = { ...env, result: sealedDescribe(sel, r && "matches" in r ? r.matches : null) };
                             delete env.cdpShadowResolve;
                         }
                         if (env?.cdpClick) {
                             const cfg = await getConfig();
                             if (!cfg.cdp) return { result: `${env.result || ""}\n\nThis needs a debugger (CDP) click, which is OFF — enable "Debugger-based actions (CDP)" in window.ml Settings → Advanced (cross-origin iframes / sealed shadow roots).`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const r = await cdpClick(tabId, env.cdpClick.x, env.cdpClick.y);
+                            const r = await cdpClick(tabId, env.cdpClick.x, env.cdpClick.y, turnStopped);
                             const ok = "ok" in r;
                             if (!ok) return { result: (r as { error: string }).error, renderIn: env.renderIn, renderOut: env.renderOut };
                             // The click succeeded. If `verify` was asked, ring the PAGE back to capture the area at
@@ -2215,11 +2218,11 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         if (env?.cdpShadowClick) {
                             const cfg = await getConfig();
                             if (!cfg.cdp) return { result: `${env.result || ""}\n\nReaching a sealed shadow root needs a debugger (CDP) click, which is OFF — enable "Debugger-based actions (CDP)" in window.ml Settings → Advanced.`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const resolved = await cdpShadowResolve(tabId, env.cdpShadowClick.selector);
+                            const resolved = await cdpShadowResolve(tabId, env.cdpShadowClick.selector, turnStopped);
                             if ("error" in resolved) return { result: `${env.result || ""}\n\n${resolved.error}`, renderIn: env.renderIn, renderOut: env.renderOut };
                             const m = resolved.matches[env.cdpShadowClick.index || 0];
                             if (!m) return { result: `${env.result || ""}\n\nThe debugger couldn't reach "${env.cdpShadowClick.selector}" inside the sealed shadow root (no match). Check the selector, or fall back to locate/@pt.`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const r = await cdpClick(tabId, m.cx, m.cy);
+                            const r = await cdpClick(tabId, m.cx, m.cy, turnStopped);
                             if (!("ok" in r)) return { result: (r as { error: string }).error, renderIn: env.renderIn, renderOut: env.renderOut };
                             const wantVerify = workerVision() ? verifyAsked(name, args as Record<string, unknown>) : !!env.cdpShadowClick.verify;
                             const { vres = "", vimg, vimgLabel, vfeedback } = wantVerify
@@ -2245,7 +2248,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const text = own.text, submit = own.submit === true;
                             let fx = t.x, fy = t.y, where = "the page's current focus";
                             if (t.selector) {
-                                const resolved = await cdpShadowResolve(tabId, t.selector);
+                                const resolved = await cdpShadowResolve(tabId, t.selector, turnStopped);
                                 if ("error" in resolved) return { result: `${env.result || ""}\n\n${resolved.error}`, renderIn: env.renderIn, renderOut: env.renderOut };
                                 const m = resolved.matches[t.index || 0];
                                 if (!m) return { result: `${env.result || ""}\n\nThe debugger couldn't reach "${t.selector}" inside the sealed shadow root (no match).`, renderIn: env.renderIn, renderOut: env.renderOut };
@@ -2253,10 +2256,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             } else if (typeof fx === "number" && typeof fy === "number") { where = `the target at (${fx}, ${fy})`; }
                             // Establish focus with a TRUSTED click when we have a coordinate (@pt or a resolved sealed field).
                             if (typeof fx === "number" && typeof fy === "number") {
-                                const c = await cdpClick(tabId, fx, fy);
+                                const c = await cdpClick(tabId, fx, fy, turnStopped);
                                 if (!("ok" in c)) return { result: (c as { error: string }).error, renderIn: env.renderIn, renderOut: env.renderOut };
                             }
-                            const typed = await cdpKeyType(tabId, text, submit);
+                            const typed = await cdpKeyType(tabId, text, submit, turnStopped);
                             if (!("ok" in typed)) return { result: (typed as { error: string }).error, renderIn: env.renderIn, renderOut: env.renderOut };
                             const wantVerify = workerVision() ? verifyAsked(name, args as Record<string, unknown>) : !!t.verify;
                             let verified: { vres: string; vimg?: string; vimgLabel?: string; vfeedback?: import("../contract").ToolFeedback } = { vres: "" };
@@ -2296,7 +2299,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // navigate, and the approved code must not run, with a user gesture, on whatever document is next.
                             const cdpDoc = execDoc ?? sentTo;
                             if (!cdpDoc) return { result: `${env.result || ""}\n\nThe exec was not run through the debugger: could not tell which page the tab holds now. Run it again.`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const r = await cdpEval(tabId, cdpDoc, approvedSource, onStream, (args as { maxChars?: unknown }).maxChars);
+                            const r = await cdpEval(tabId, cdpDoc, approvedSource, onStream, (args as { maxChars?: unknown }).maxChars, turnStopped);
                             if ("ok" in r) {
                                 // Rebuild the Out cell from the CDP run's own console/value. `env.renderOut` is
                                 // the page's CSP-BLOCKED render (an exec-out carrying that error), so forwarding
@@ -2893,7 +2896,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 // is the worker's set (worker-answer.ts). Sent and not awaited: nothing the page answers is read, and a page
                 // that never answers (content.ts waits two minutes) would hold the run's result and its next turn. A next
                 // turn's adopt goes out behind it on the same channel, so the page still ends the old registration first.
-                if (workerNow && !arrivalHold(runId)) void delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }).catch(() => null);
+                if (workerNow && !arrivalHold(runId)) void delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }, undefined, undefined, null).catch(() => null);
                 const own = workerNow ? await answerFor(runId) : undefined;
                 const answer = own ? (finalizeAnswer(own, res.summary) || undefined) : undefined;
                 if (own) { const m = own.media(); answerMedia = m.length ? m : undefined; }
