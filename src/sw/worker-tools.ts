@@ -44,6 +44,7 @@ import { markWireTask } from "./ml-wire-serve";
 import { workerVisionChat } from "./worker-vision";
 import { fetchSheetCsv } from "./sw-fetch";
 import { tableFromDelimited } from "../table/table-data";
+import { previewRows } from "../table/table-preview";
 import { derivedFetchFields, cacheCopy, fetchIsCacheable } from "../ml/fetch-result";
 import { hintSession } from "../contract/contract-run";
 import { fetchTarget, fetchUrlFor } from "./sw-fetch-url";
@@ -77,7 +78,7 @@ export interface WorkerPyMedia {
     image(image: string, margin: number, stopped: StopCheck): Promise<{ image: string; imageBox: ShotBox | null; documentId: string }>;
     mint(q: Parameters<MintToken>[0], documentId: string | null, stopped: StopCheck): Promise<string>;
     /** a page table (a CSS selector, or `"current"`), as the page reads it, checked */
-    table?(src: string, raw: boolean, stopped: StopCheck): Promise<{ label: string; data: PageTableData }>;
+    table?(src: string, raw: boolean, stopped: StopCheck): Promise<{ label: string; data: PageTableData; truncated?: true }>;
     /** the HTML of the document the tab holds now, checked, refused unless the tab is on `url` */
     document?(url: string, stopped: StopCheck): Promise<string>;
 }
@@ -560,23 +561,23 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
         }
         const { csv, name: sheetName } = await fetchSheetCsv(csvUrl);
         const sheet = tableFromDelimited(csv, { delimiter: opts.delimiter ?? ",", raw, ...(opts.header !== undefined ? { header: opts.header } : {}) });
-        return { source: sheetPage ? { kind: "sheet-current", label: "current sheet" } : { kind: "sheet-external", label: id || url, name: sheetName }, data: { kind: "rows", columns: sheet.columns, rows: sheet.rows } };
+        return { source: sheetPage ? { kind: "sheet-current", label: "current sheet" } : { kind: "sheet-external", label: id || url, name: sheetName }, data: { kind: "rows", columns: sheet.columns, rows: sheet.rows }, ...(sheet.truncated ? { truncated: true as const } : {}) };
     }
     // A page table: read by the page from its own DOM, the one thing about this call it is asked.
     if (!/^https?:\/\//i.test(url)) {
         notDelimited("a page table");
         if (!ctx.media?.table) throw new Error(`ml.table(${JSON.stringify(url)}) is a page table, and this run cannot read the page here.`);
         const t = await ctx.media.table(url, raw, deps.stopped);
-        return { source: { kind: "dom", label: t.label }, data: t.data };
+        return { source: { kind: "dom", label: t.label }, data: t.data, ...(t.truncated ? { truncated: true as const } : {}) };
     }
     const cached = ctx.cache.get(fetchKey(url));
     if (cached?.table) {
         // The cache's parse is the table; a caller's own delimiter, header or raw parses its text again for this call.
         if ((opts.delimiter !== undefined || opts.header !== undefined || raw) && typeof cached.text === "string" && !cached.truncated) {
             const t = tableFromDelimited(cached.text, { raw, ...delimited });
-            return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: t.columns, rows: t.rows } };
+            return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: t.columns, rows: t.rows }, ...(t.truncated ? { truncated: true as const } : {}) };
         }
-        return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: cached.table.columns, rows: cached.table.rows } };
+        return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: cached.table.columns, rows: cached.table.rows }, ...(cached.table.truncated ? { truncated: true as const } : {}) };
     }
     throw new Error(cached
         ? `ml.table(${JSON.stringify(url)}): it was fetched but is not a table (type: ${cached.type}). Only a CSV/TSV reads as a table.`
@@ -681,7 +682,7 @@ function pythonShape(r: { data?: unknown; error?: string }, pyCall: RunCtx["pyCa
     if (res?.table) extra.resultTable = { ...res.table, ...(res.valueKey ? { value: res.valueKey } : {}) };
     if (loaded.length) extra.inputTables = loaded.map(({ src, answer: l }) => ({
         name: src, source: l.source,
-        ...(l.data.kind === "rows" ? { columns: l.data.columns, rows: l.data.rows } : l.data.kind === "value" ? { columns: l.data.columns, rows: l.preview ?? [], ...(l.rowCount != null ? { rowCount: l.rowCount } : {}) } : l.data.kind === "file" ? { path: l.data.path } : { html: true }),
+        ...previewRows(l),
     }));
     return { ...res, ...extra };
 }
