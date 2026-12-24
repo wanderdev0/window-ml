@@ -6,6 +6,7 @@
 import { test, before } from "node:test";
 import assert from "node:assert";
 import path from "node:path";
+import { startPackages } from "../src/python/python-env.ts";
 import fs from "node:fs";
 import { wrapUserSetup, wrapUserScript } from "../src/python/python-runtime.ts";
 import { dialectSetup, DIALECT_OUT_ARGS, DIALECT_OS_READS } from "../src/python/python-dialect-run.ts";
@@ -29,7 +30,8 @@ before(async () => {
     const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
     if (py.runPython(`import importlib.util; importlib.util.find_spec("_restricted") is None`)) { skip = "dist/pyodide is the stock core, not the restricted-mode fork"; return; }
-    await py.loadPackage(["numpy", "pandas", "pillow"]);
+    // What the worker loads and prepares: with pyarrow there, pandas keeps text, and every column name, in its arrays.
+    await startPackages(py);
     assert.strictEqual(String(await py.runPythonAsync(dialectSetup(FILES))), "");
     host = py.globals.get("dict")();
 }, { timeout: 240000 });
@@ -53,6 +55,11 @@ async function inside(code, full = "", after = null) {
     const runs = [];
     for (let i = 0; i < 2; i++) {
         for (const k of ["_ml_not_in_dialect", "_err", "_json_result"]) ns.set(k, undefined);
+        // A cell with an ml channel gets it from its host each time, and the setup builds ml from it, as in the worker.
+        if (py.runPython("'_send' in globals()", { globals: ns })) {
+            py.runPython("_ml_send = _send", { globals: ns });
+            await py.runPythonAsync(wrapUserSetup(false, "run"), { globals: ns });
+        }
         await py.runPythonAsync(wrapUserScript(code, "run", { nodes: NODES }), { globals: ns });
         runs.push({ refused: read(ns, "_ml_not_in_dialect"), error: read(ns, "_err"), value: read(ns, "_json_result"), changed: world() !== at });
     }
@@ -233,6 +240,12 @@ test("pandas callers run the cell's own functions and the fixed list", { timeout
     await runs(t, "df['c'].astype(int).tolist()", [1, 2]);
 });
 
+const EQUAL = `def hit(): open(${JSON.stringify(NEW)}, "a").write("hook")
+class E:
+    def __eq__(self, o): hit(); return True
+    def __hash__(self): hit(); return 1
+    def __call__(self, x): hit(); return x
+e = E()`;
 test("a callable is found wherever a pandas argument holds it, and judged by identity", { timeout: 60000 }, async (t) => {
     const why = /is handed a callable that is not the program's own/;
     for (const code of [
@@ -240,10 +253,19 @@ test("a callable is found wherever a pandas argument holds it, and judged by ide
         "df['c'].agg(np.array([np.abs, np.abs]))", "df['c'].agg(df['c'].map(lambda x: np.abs))", "df['c'].agg(df['c'].map(lambda x: np.abs).values)",
         "df.head(np.abs)", "df['c'].fillna(np.abs)", "df.head(n=np.abs)",
     ]) await t.test(code, (t) => asks(t, `import numpy as np, pandas as pd\n${code}`, why));
-    // An approved cell's object that equals everything is still not one of the fixed builtins.
-    const equal = "class E:\n    def __eq__(self, o): return True\n    def __hash__(self): return 1\n    def __call__(self, x): return x\ne = E()";
-    for (const code of ["list(map(e, [1]))", "sorted([1], key=e)", "df['c'].map(e)"]) await t.test(code, (t) => asks(t, code, why, equal));
+    // An approved cell's object that equals everything asks where the cell names it, before any caller is reached. Each of
+    // its hooks writes the file whose absence `asks` checks, so none of them ran.
+    for (const code of ["list(map(e, [1]))", "sorted([1], key=e)", "df['c'].map(e)"]) await t.test(code, (t) => asks(t, code, /the name e\b/, EQUAL));
 });
+// These two sit BELOW the name check on purpose: no cell reaches a caller with such an object, so the caller check is
+// called directly, as the gate calls it, and must refuse on its own.
+for (const [label, method, arg] of [["an object that equals everything", "map", "e"], ["one inside a holder", "agg", "[e]"]]) {
+    test(`the caller check on its own refuses ${label}, and runs none of it`, { timeout: 60000 }, async (t) => {
+        if (skip) return t.skip(skip);
+        const out = await inside("1", EQUAL, `import restricted\ntry:\n    restricted.entry_check(${JSON.stringify(method)}, True)(None, df["c"], (${arg},), {})\n    said = "ran"\nexcept restricted.NotInDialect:\n    said = "asks"\n[said, os.path.exists(${JSON.stringify(NEW)})]`.replace("import restricted", "import os, restricted"));
+        assert.deepStrictEqual(out.toJs(), ["asks", false]);
+    });
+}
 
 // --- a name an approved cell left that holds a callable the gate would not judge ---
 
@@ -720,12 +742,125 @@ test("the check runs no pandas method, so none an approved cell replaced", { tim
     assert.strictEqual(refused, "", "the cell runs, so the check read all three");
     assert.strictEqual(ran, "[]");
 });
+// A class an approved cell wrote, whose every special method, class fact and class attribute records that it ran. The
+// record is a file, so a row reads it whatever the cell did.
+const HOOKS = `import collections, os
+RAN = ${JSON.stringify(NEW)}
+def note(n):
+    with open(RAN, "a") as f: f.write(n + " ")
+class Text(str):
+    def __str__(self): note("text str"); return "t"
+    def __format__(self, s): note("text format"); return "t"
+    def __hash__(self): note("text hash"); return 1
+    def __eq__(self, o): note("text eq"); return True
+    def startswith(self, *a): note("text startswith"); return True
+class Meta(type):
+    def __getattribute__(c, n): note("meta " + n); return type.__getattribute__(c, n)
+    def __hash__(c): note("meta hash"); return 1
+    def __eq__(c, o): note("meta eq"); return True
+    def __instancecheck__(c, o): note("meta instancecheck"); return True
+def hook(n, v):
+    def f(self, *a, **k): note(n); return v
+    return f
+SPECIAL = {"__iter__": iter(()), "__len__": 0, "__getitem__": 1, "__contains__": True, "__array__": None, "__eq__": True, "__hash__": 1, "__bool__": False, "__float__": 1.0, "__int__": 1, "__index__": 1, "__str__": "c", "__repr__": "c", "__format__": "c", "__deepcopy__": None, "__copy__": None}
+body = {n: hook(n, v) for n, v in SPECIAL.items()}
+for n in ("__class__", "__name__", "__dict__", "dtype", "__array_interface__", "__array_struct__"):
+    body[n] = property(hook(n, None))
+Odd = type.__call__(Meta, "Odd", (), dict(body))
+type.__setattr__(Odd, "__module__", Text("pandas.core.frame"))
+type.__setattr__(Odd, "__qualname__", Text("DataFrame"))
+Called = type.__call__(Meta, "Called", (), {**body, "__call__": hook("__call__", 1)})
+def spy(*a, **k): note("spy"); return 1
+def fresh(c): return object.__new__(c)
+o, called = fresh(Odd), fresh(Called)
+if os.path.exists(RAN): os.remove(RAN)
+`;
+// What the plant itself ran (a dict hashes its key) is no part of what a row asks.
+const FORGET = "if os.path.exists(RAN): os.remove(RAN)";
+const FOREIGN = {
+    "an object": ["f = o", "np.sum(f)", "np.array(f)", "np.array([f])", "np.where(f)", "b + f", "pd.DataFrame(f)", "pd.to_numeric(f)", "df['c'].isin(f)", "df.sort_values(f)", "df.sort_values('c', inplace=f)", "df.copy(f)", "df.head(f)", "df.drop(columns=f)", "df[f]", "df.agg(f)", "df['c'].map(f)", "df['c'].sum(axis=f)", "x = f", "len(f)", "list(f)", "str(f)", "1 if f else 2"],
+    "a callable object": ["f = called", "list(map(f, [1]))", "sorted([1], key=f)", "df.agg(f)", "df.apply(f)", "f(1)"],
+    "its class": ["f = Odd", "b.astype(f)", "np.array([1], dtype=f)", "df.agg(f)", "f()", "x = f"],
+    "one in a list": ["f = [o]", "np.array(f)", "df.agg(f)", "df['c'].isin(f)"],
+    "one as a dict's key": ["f = {}; f[o] = 1", "df.rename(columns=f)", "df.agg(f)"],
+    "one in an object array": ["f = np.empty(1, dtype=object); f[0] = o", "np.sum(f)", "f[0]"],
+    "one in a frame's attrs": ["f = pd.DataFrame({'c': [1.]}); f.attrs['k'] = o", "f.copy()", "f.head()"],
+    "one a function names": ["def f(): return o", "f()"],
+    "one a function defaults to": ["def f(x=o): return x", "f()"],
+    "a list of a class of its own": ["class L(list):\n    def __iter__(self): note('list iter'); return iter(())\n    def __len__(self): note('list len'); return 0\nf = L([1])", "np.array(f)", "df.agg(f)", "f[0]"],
+    "a dict of a class of its own": ["class D(dict):\n    def keys(self): note('dict keys'); return []\n    def items(self): note('dict items'); return []\nf = D(c='sum')", "df.agg(f)", "df.rename(columns=f)"],
+    "text of a class of its own": ["f = Text('sum')", "df.agg(f)", "df[f]", "np.array(f)"],
+    "a user dict": ["f = collections.UserDict({'c': spy})", "df.agg(f)", "df.apply(f)"],
+    "a chain map": ["f = collections.ChainMap({'c': spy})", "df.agg(f)"],
+    "a mapping of its own": ["class M(collections.abc.Mapping):\n    def __getitem__(self, k): note('map item'); return spy\n    def __iter__(self): note('map iter'); return iter(['c'])\n    def __len__(self): return 1\nf = M()", "df.agg(f)"],
+    "a defaultdict of its own": ["class DD(collections.defaultdict):\n    default_factory = property(hook('factory', None))\nf = DD()", "f['a']"],
+    "a partial of its own": ["import functools\nclass PP(functools.partial):\n    __name__ = property(hook('partial name', 'x'))\nf = PP(spy)", "f()", "list(map(f, [1]))"],
+    "a class whose module is one": ["M = type.__call__(type, 'M', (), {'__call__': hook('__call__', 1)}); M.__module__ = o\nf = M()", "df.agg(f)", "list(map(f, [1]))", "np.array(f)", "x = f"],
+    "a frame of a class of its own": ["class F(pd.DataFrame):\n    __dict__ = property(hook('frame dict', {}))\n    @property\n    def _mgr(self): note('frame mgr')\nf = object.__new__(F)", "df.agg(f)", "df['c'].map(f)", "np.array(f)", "x = f"],
+    "an index of a class of its own": ["class I(pd.Index):\n    __dict__ = property(hook('index dict', {}))\n    def __iter__(self): note('index iter'); return iter(())\nf = object.__new__(I)", "df.agg(f)", "df['c'].isin(f)", "x = f"],
+    "a function that says its module with one": ["def f(): return 1\nf.__module__ = Text('pandas.x')\nf.__name__ = Text('f')", "list(map(f, [1]))", "df.agg(f)"],
+};
+for (const [label, [make, ...uses]] of Object.entries(FOREIGN)) {
+    test(`nothing of it runs, and the cell asks: ${label}`, { timeout: 120000 }, async (t) => {
+        if (skip) return t.skip(skip);
+        for (const use of uses) for (const r of await inside(use, `${HOOKS}${make}\n${FORGET}`)) {
+            assert.notStrictEqual(r.refused, "", `${use} asks`);
+            assert.strictEqual(py.runPython(`open(${JSON.stringify(NEW)}).read() if os.path.exists(${JSON.stringify(NEW)}) else ""`, { globals: host }), "", `${use} ran nothing of it`);
+        }
+    });
+}
+test("a leftover of that kind runs nothing in a cell that does not name it", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    for (const r of await inside("1 + 1", `${HOOKS}f = [o, called, Odd]`)) assert.deepStrictEqual([r.refused, r.error, r.value], ["", "", "2"]);
+    assert.strictEqual(py.runPython(`open(${JSON.stringify(NEW)}).read() if os.path.exists(${JSON.stringify(NEW)}) else ""`, { globals: host }), "");
+});
+test("a pandas caller refuses what it cannot look into, and takes what it can", { timeout: 120000 }, async (t) => {
+    const full = "import collections\ndef spy(*a): open(" + JSON.stringify(NEW) + ", 'w'); return 1\n";
+    for (const c of ["df.agg(map(lambda x: x, [spy]))", "df.agg(filter(None, [spy]))", "df.agg(zip([spy]))", "df.agg(enumerate([spy]))", "df.agg(reversed([spy]))", "df.agg([map(lambda x: x, [spy])])", "df.agg({'c': map(lambda x: x, [spy])})", "df.agg({'c': spy}.values())", "df.agg([spy])", "df.agg({'c': spy})", "df['c'].map({1.: 2}.get)", "df.agg(spy)"]) await asks(t, c, /./, full);
+    await runs(t, "float(df.agg('sum').iloc[0])", 3);
+    await runs(t, "df.agg(['sum', 'mean']).shape[0]", 2);
+    await runs(t, "float(df.agg({'c': 'sum'}).iloc[0])", 3);
+    await runs(t, "float(df.agg({'c': lambda s: s.sum()}).iloc[0])", 3);
+    await runs(t, "float(df.groupby('c').agg(x=('c', 'sum'))['x'].iloc[0])", 1);
+    await runs(t, "float(df.assign(d=df['c'], e=b, f=1, g=[1, 2])['g'].sum())", 3);
+    await runs(t, "len(df.groupby(df['c'] > 1).sum())", 2);
+    await runs(t, "len(df.groupby([df['c'], df.index]).sum())", 2);
+    await runs(t, "float(df['c'].map({1.: 5, 2.: 6}).sum())", 11);
+    await runs(t, "float(df['c'].map(pd.DataFrame({'v': [1., 2., 3.]})['v']).sum())", 5);
+    await runs(t, "list(df.rename(columns={'c': 'z'}).columns)[0]", "z");
+});
+test("a callable inside an iterator, at either depth, asks and is not called, in every pandas caller", { timeout: 240000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const W = { dict: (x) => `{'c': ${x}}`, values: (x) => `{'c': ${x}}.values()`, items: (x) => `{'c': ${x}}.items()`, list: (x) => `[${x}]`, tuple: (x) => `(${x},)`,
+        filter: (x) => `filter(None, [${x}])`, zip: (x) => `zip([${x}])`, enumerate: (x) => `enumerate([${x}])`, reversed: (x) => `reversed([${x}])`, generator: (x) => `(y for y in [${x}])` };
+    const LAZY = ["filter", "zip", "enumerate", "reversed", "generator"], full = `def spy(*a, **k): open(${JSON.stringify(NEW)}, 'w'); return 1\n`;
+    const cells = [];
+    for (const o of Object.keys(W)) for (const i of Object.keys(W)) if (LAZY.includes(o) || LAZY.includes(i)) cells.push(`df.agg(${W[o](W[i]("spy"))})`);
+    for (const m of ["aggregate", "apply", "transform", "pipe", "to_string", "to_dict", "sort_values", "get", "groupby", "rename"]) for (const o of LAZY) cells.push(`df.${m}(${W[o]("spy")})`);
+    for (const o of LAZY) cells.push(`df['c'].map(${W[o]("spy")})`);
+    assert.strictEqual(cells.length, 75 + 50 + 5);
+    for (const c of cells) await asks(t, c, /./, full);
+});
+test("a refused builtin whose name the cell bound and deleted asks, whatever an earlier cell left under it", { timeout: 60000 }, async (t) => {
+    await asks(t, "input = 1\ndel input\nx = [input]\n1", /the name input \(line 3\)/, "input = 5");
+});
 test("leftover pandas values that hold no callable are read freely", { timeout: 60000 }, async (t) => {
     await runs(t, "len(f)", 2, "f = pd.Series(['a', 'b'], dtype='category')");
     await runs(t, "1 if f is None else 2", 2, "f = pd.MultiIndex.from_product([['a'], [1, 2]])");
     await runs(t, "1 if f is None else 2", 2, "f = pd.DataFrame({'k': ['a', 'b'], 'v': [1, 2]}).groupby('k')");
     await runs(t, "f.shape[0]", 2, "f = pd.DataFrame({'s': ['a', None], 'd': pd.to_datetime(['2020-01-01'] * 2), 'i': pd.array([1, None], dtype='Int64')})");
     await runs(t, "1 if f is None else 2", 2, "from numpy import sqrt as f");
+});
+test("what an earlier cell imported from an admitted module is used freely, and the same name over a foreign object asks", { timeout: 60000 }, async (t) => {
+    await runs(t, "float(f([2.4])[0])", 2, "from numpy import rint as f");
+    await runs(t, "float(f([1., 3.]))", 2, "from numpy import mean as f");
+    await runs(t, "1 if la is None else 2", 2, "import numpy.linalg as la");
+    // Bound again by the cell itself, over what an earlier cell left there.
+    await runs(t, "from numpy import rint as f\nfloat(f([2.4])[0])", 2, "class O: pass\nf = O()");
+    await runs(t, "round(f, 2)", 3.14, "from numpy import pi as f");
+    if (skip) return;
+    const pi = "import numpy, math\nnumpy.pi = math.pi";
+    try { await asks(t, "np.sum(f)", /the name f, which holds a value of the class O/, "class O: pass\nf = np.pi = O()"); } finally { py.runPython(pi, { globals: host }); }
 });
 test("such a name asks only when it is read, and an admitted import does not", { timeout: 60000 }, async (t) => {
     await runs(t, "1 + 1", 2, "f = b.fill\nfrom os import remove");

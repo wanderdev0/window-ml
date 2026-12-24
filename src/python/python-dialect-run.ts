@@ -45,39 +45,32 @@ def _ml_not_inert(_roots, _cap=2000000):
     # arrays and pandas frames, series and indexes (their object values walked). Nothing passes by identity: a value the
     # namespace already held, under a NEW name, would hide what it is from the card (a = ml), so it is walked like any
     # other (PYTHON_DIALECT.md #896).
-    import sys as _sys, types as _t, datetime as _dt, decimal as _dc, fractions as _fr, collections as _co
-    _scalar = {type(None), bool, int, float, complex, str, bytes, range, _dt.date, _dt.datetime, _dt.time, _dt.timedelta,
-               _dt.timezone, _dc.Decimal, _fr.Fraction}
-    _seq = {list, tuple, set, frozenset, _co.deque}
-    _map = {dict, _co.OrderedDict, _co.Counter}
-    _np, _pd = _sys.modules.get("numpy"), _sys.modules.get("pandas")
-    # A path of exactly pathlib's own type holds only strings (its arguments went through os.fspath).
-    _pl = _sys.modules.get("pathlib")
-    if _pl is not None:
-        _scalar |= {_pl.PurePosixPath, _pl.PosixPath}
-    _pdscalar = {_pd.Timestamp, _pd.Timedelta, type(_pd.NaT), type(_pd.NA), _pd.Period} if _pd else set()
-    _pdobj = (_pd.DataFrame, _pd.Series) if _pd else ()
-    # Exact types, from the modules' own attributes: numpy's scalar types but object_ and void (either can hold an object),
-    # and pandas' public index classes.
-    _npscalar = {_k for _k in set(_np.sctypeDict.values()) if _k not in (_np.object_, _np.void)} if _np else set()
-    _pdindex = {_k for _k in (getattr(_pd, _n, None) for _n in ("Index", "RangeIndex", "MultiIndex", "DatetimeIndex",
-                "TimedeltaIndex", "PeriodIndex", "CategoricalIndex", "IntervalIndex")) if isinstance(_k, type)} if _pd else set()
+    # A value is asked for type(x) only, and its class is found by id(): a leftover's class can answer hash(), == and
+    # isinstance with code of its own, and this runs outside the gate.
+    import restricted as _rs
+    _t, _co = _rs._ml_std["types"], _rs._ml_std["collections"]
+    # Every class as it was when the dialect was set up, never as a module names it now. numpy's object_ and void are not
+    # scalars here (either can hold an object), and pandas' indexes are its public ones.
+    _lib = _rs._ml_lib
+    _scalar, _seq, _map = _lib["scalars"], _lib["seqs"], _lib["maps"]
+    _frame, _series, _indexes = _lib.get("DataFrame"), _lib.get("Series"), _lib["indexes"]
     for _name, _root in _roots:
-        _stack, _seen, _n = [_root], set(), 0
+        # _seen keeps what it saw: the id of a freed list would let a later one through unread.
+        _stack, _seen, _n = [_root], {}, 0
         while _stack:
             _x = _stack.pop()
             if id(_x) in _seen:
                 continue
-            _seen.add(id(_x))
+            _seen[id(_x)] = _x
             _n += 1
             if _n > _cap:
                 return "it leaves " + _ml_what(_name) + " too large to check for anything but data"
             _ty = type(_x)
-            if _ty in _scalar or _ty in _pdscalar or _ty in _npscalar:
+            if id(_ty) in _scalar:
                 continue
-            if _ty in _seq:
+            if id(_ty) in _seq:
                 _stack.extend(_x)
-            elif _ty in _map:
+            elif id(_ty) in _map:
                 _stack.extend(_x.keys()); _stack.extend(_x.values())
             elif _ty is _co.defaultdict:
                 _stack.append(_x.default_factory); _stack.extend(_x.keys()); _stack.extend(_x.values())
@@ -86,29 +79,32 @@ def _ml_not_inert(_roots, _cap=2000000):
                 # carries is walked like any other value: a default, a keyword default, a closed-over cell.
                 _stack.extend(_x.__defaults__ or ()); _stack.extend((_x.__kwdefaults__ or {}).values())
                 _stack.extend(_c.cell_contents for _c in (_x.__closure__ or ()) if _ml_cell_full(_c))
-            elif _np is not None and _ty is _np.ndarray:
+            elif _ty is _lib["ndarray"]:
                 if _x.dtype.hasobject:
                     _stack.extend(_x.ravel().tolist())
-            elif _ty in _pdobj or _ty in _pdindex:
-                if _ty in _pdobj:
+            elif _ty is _frame or _ty is _series or id(_ty) in _indexes:
+                _odd = _rs._ml_foreign(_x)
+                if _odd is not None:
+                    return "it leaves " + _ml_what(_name) + " holding a " + _odd + ", which the dialect cannot vouch for"
+                if id(_ty) not in _indexes:
                     _stack.append(dict(_x.attrs))
-                if _ty is _pd.DataFrame:
+                if _ty is _frame:
                     _stack.extend([_x.index, _x.columns]); _stack.extend(_x.iloc[:, _i] for _i in range(_x.shape[1]))
                     continue
-                _stack.extend([_x.index, _x.name] if _ty is _pd.Series else list(_x.names))
+                _stack.extend([_x.index, _x.name] if _ty is _series else list(_x.names))
                 _a = _x.to_numpy()
                 if _a.dtype.hasobject:
                     _stack.extend(_a.tolist())
             else:
-                _kind = ("a function or class" if isinstance(_x, (_t.FunctionType, type, _t.MethodType))
-                         else "a builtin it captured (" + str(getattr(_x, "__name__", "?")) + ")" if isinstance(_x, _t.BuiltinFunctionType)
-                         else "a " + _ty.__name__)
+                _kind = ("a function or class" if issubclass(_ty, (_t.FunctionType, type, _t.MethodType))
+                         else "a builtin it captured (" + _x.__name__ + ")" if _ty is _t.BuiltinFunctionType
+                         else "a " + _rs._ml_fact(_ty, "__name__"))
                 return "it leaves " + _ml_what(_name) + " holding " + _kind + ", which the dialect cannot vouch for"
     return None
 def _ml_restricted_code(_co):
     # Is this code, and every code object among its constants, the cell's own (CO_RESTRICTED)?
-    import types as _t, restricted as _rs
-    _todo = [_co]
+    import restricted as _rs
+    _t, _todo = _rs._ml_std["types"], [_co]
     while _todo:
         _c = _todo.pop()
         if not _c.co_flags & _rs.CO_RESTRICTED:
@@ -124,7 +120,12 @@ def _ml_cell_full(_c):
 def _ml_imported(_src):
     # What the cell's own import statements bind, by name: the binding the gate admitted when it let the import run, so it
     # crosses back as itself (import numpy as np; from math import sqrt). Read from sys.modules after the run.
-    import ast as _a, sys as _sys
+    # A module's own dict is read, never the module: one an approved cell put there answers a name with its own code.
+    import ast as _a, sys as _sys, restricted as _rs
+    _ty = _rs._ml_std["types"]
+    def _own(_m):
+        _m = _sys.modules.get(_m)
+        return _ty.ModuleType.__dict__["__dict__"].__get__(_m) if issubclass(type(_m), _ty.ModuleType) else {}
     try:
         _tree = _a.parse("def _f():\\n" + _ml_indent(_src, "    "))
     except SyntaxError:
@@ -137,9 +138,10 @@ def _ml_imported(_src):
                 if _mod in _sys.modules:
                     _out[_al.asname or _mod] = _sys.modules[_mod]
         elif isinstance(_n, _a.ImportFrom) and not _n.level and _n.module in _sys.modules:
+            _d = _own(_n.module)
             for _al in _n.names:
-                if _al.name != "*" and hasattr(_sys.modules[_n.module], _al.name):
-                    _out[_al.asname or _al.name] = getattr(_sys.modules[_n.module], _al.name)
+                if _al.name in _d:
+                    _out[_al.asname or _al.name] = _d[_al.name]
     return _out
 def _ml_what(_name):
     return _name if _name.startswith("the ") else "'" + _name + "'"
@@ -148,8 +150,17 @@ def _ml_inside_run(_src, _g):
     import builtins as _bi, _restricted as _r, restricted as _rs
     _keep = lambda _k: not _k.startswith("_") and not hasattr(_bi, _k)
     _ns = {_k: _v for _k, _v in _g.items() if not _k.startswith("_")}
+    # The person's values under a builtin's name, which the host took out of the namespace for this cell's length
+    # (python-cell-names.ts): the cell sees them, and the name check judges them.
+    _ns.update(_g.get("_ml_aside") or {})
+    # The cell's own builtins, a copy for this cell alone: without the key its frame would take the interpreter's module,
+    # where an approved cell may have replaced __import__, which an import statement calls outside the gate.
+    _ns["__builtins__"] = dict(_g["__builtins__"] if type(_g.get("__builtins__")) is dict else vars(_bi))
     # A name that is a refused builtin, or holds a callable the gate would not judge, asks before anything runs.
-    _why = _rs._ml_names(_ml_trailing_return(_src), _ns, frozenset(${JSON.stringify(nodes)}))
+    # The wrapper built \`ml\` for this cell, so its classes are newer than those the check knows. Without a channel there is
+    # none, and a value under that name is a leftover like any other.
+    _mine = {id(_ns[_k]) for _k in ("ml", "MlError") if _k in _ns} if _g.get("_ml_send_fn") is not None else ()
+    _why = _rs._ml_names(_ml_trailing_return(_src), _ns, frozenset(${JSON.stringify(nodes)}), _mine)
     if _why:
         _ml_not_in_dialect = _why
         return None
@@ -158,9 +169,12 @@ def _ml_inside_run(_src, _g):
     # as they were, whatever the run did; its other fields an inside cell cannot set (the context is never owned).
     # The two are recorded in the slot first (CTX_HEAL) and cleared only once both are back, so a put-back cut short is
     # finished by the next cell's wrapper before anything of that cell runs.
-    import decimal as _dc, os as _os, sys as _sys, types as _ty
+    import os as _os, sys as _sys
+    _dc, _ty = _rs._ml_std["decimal"], _rs._ml_std["types"]
     _ctx = _dc.getcontext()
-    _flags, _traps = dict(_ctx.flags), dict(_ctx.traps)
+    # Through the class's own reader: a context of a subclass can answer these names with its own code.
+    _ctx_flags, _ctx_traps = (_dc.Context.__getattribute__(_ctx, _k) for _k in ("flags", "traps"))
+    _flags, _traps = dict(_ctx_flags), dict(_ctx_traps)
     _slot = _sys.modules.get("_ml_ctx_slot")
     if type(_slot) is not _ty.ModuleType:
         _slot = _sys.modules["_ml_ctx_slot"] = _ty.ModuleType("_ml_ctx_slot")
@@ -185,9 +199,9 @@ def _ml_inside_run(_src, _g):
             _v = _rs.run_cell(_ml_trailing_return(_src), _ns, frozenset(${JSON.stringify(nodes)}))
         finally:
             for _s, _on in _flags.items():
-                _ctx.flags[_s] = _on
+                _ctx_flags[_s] = _on
             for _s, _on in _traps.items():
-                _ctx.traps[_s] = _on
+                _ctx_traps[_s] = _on
             _slot.saved = None
     except (_r.NotInDialect, SystemError) as _e:
         # SystemError: the undo log did not replay cleanly, so nothing about the run is trusted.
@@ -247,11 +261,13 @@ def _ml_inside_run(_src, _g):
  */
 export const CTX_HEAL = /* python */ `
 def _ml_ctx_heal():
-    import sys as _sys, types as _ty
+    import sys as _sys
+    # A module's class, from a module: a name in \`types\` is what an earlier full cell last put there.
+    _module = type(_sys)
     _slot = _sys.modules.get("_ml_ctx_slot")
     if _slot is None:
         return
-    _pb = vars(_slot).get("put_back") if type(_slot) is _ty.ModuleType else None
+    _pb = vars(_slot).get("put_back") if type(_slot) is _module else None
     if _pb is not None:
         # Exactly (str, {str: str}), so nothing a full cell leaves there runs; any other record is dropped unread.
         if (type(_pb) is tuple and len(_pb) == 2 and type(_pb[0]) is str and type(_pb[1]) is dict
@@ -270,13 +286,20 @@ def _ml_ctx_heal():
             except Exception:
                 pass
         _slot.put_back = None
-    _saved = vars(_slot).get("saved") if type(_slot) is _ty.ModuleType else False
+    _saved = vars(_slot).get("saved") if type(_slot) is _module else False
     if _saved is None:
         return
-    import decimal as _dc
+    # decimal's names as they were when the dialect was set up (CALLERS_SETUP), where it was.
+    _rs = _sys.modules.get("restricted")
+    if type(_rs) is _module and "_ml_std" in vars(_rs):
+        _dc = vars(_rs)["_ml_std"]["decimal"]
+    else:
+        import decimal as _dc
     _ctx = _dc.getcontext()
     _stock = (_dc.InvalidOperation, _dc.DivisionByZero, _dc.Overflow)
-    _sigs = list(_ctx.flags)
+    # Through the class's own reader: a context of a subclass can answer these names with its own code.
+    _flags, _traps = (_dc.Context.__getattribute__(_ctx, _k) for _k in ("flags", "traps"))
+    _sigs = list(_flags)
     try:
         # Keys by identity, never by == or hash: a full cell's key can compare equal to any signal.
         _ok = (type(_saved) is tuple and len(_saved) == 2
@@ -288,17 +311,17 @@ def _ml_ctx_heal():
         if not _ok:
             raise ValueError
         for _s, _on in _saved[0].items():
-            _ctx.flags[_s] = _on
+            _flags[_s] = _on
         for _s, _on in _saved[1].items():
-            _ctx.traps[_s] = _on
+            _traps[_s] = _on
     except Exception:
         for _s in _sigs:
-            _ctx.flags[_s] = False
-            _ctx.traps[_s] = _s in _stock
-    if type(_slot) is _ty.ModuleType:
+            _flags[_s] = False
+            _traps[_s] = _s in _stock
+    if type(_slot) is _module:
         _slot.saved = None
     else:
-        _sys.modules["_ml_ctx_slot"] = _ty.ModuleType("_ml_ctx_slot")
+        _sys.modules["_ml_ctx_slot"] = _module("_ml_ctx_slot")
         _sys.modules["_ml_ctx_slot"].saved = None
 `;
 
@@ -377,13 +400,27 @@ export const FILE_BYTES_PER_STEP = 2;
 export const FILE_READ_STEPS = 512;
 
 /**
+ * Run Python of ours where no cell's names can stand in for a builtin: in a dict of its own, whose `__builtins__` is a
+ * copy made then. A function defined there keeps both, so what a later approved cell assigns in `__main__`, in its own
+ * namespace or in the builtins module does not change what the function calls. The host runs the script in a new dict
+ * too (`py.toPy({})`), for the few names this frame reads itself.
+ * @param defs the definitions
+ * @param value the expression, over those definitions, that is the script's value
+ */
+const inOwnDict = (defs: string, value: string): string => /* python */ `import builtins as _ml_bi
+_ml_own = {"__name__": "_ml_dialect", "__builtins__": dict(vars(_ml_bi))}
+exec(compile(${JSON.stringify(defs)}, "<dialect>", "exec"), _ml_own)
+eval(compile(${JSON.stringify(value)}, "<dialect>", "eval"), _ml_own)
+`;
+
+/**
  * Make the interpreter ready to run cells inside the dialect, once per worker: the fork's modules present, its build
  * gate off (no specialization, tier 2 or JIT), the whitelist and manifests written where `load_manifests` reads them,
  * and the allow tables loaded. The script's value is "" when ready, else the reason it is not, so a stock or old core
  * leaves every cell outside (it asks).
  * @param files the dialect's data files by name (whitelist.json, manifest-*.json)
  */
-export const dialectSetup = (files: Record<string, string>): string => /* python */ `${CALLERS_SETUP}
+export const dialectSetup = (files: Record<string, string>): string => inOwnDict(/* python */ `${CALLERS_SETUP}
 def _ml_dialect_setup(_files):
     import importlib.util, json, os
     if importlib.util.find_spec("_restricted") is None or importlib.util.find_spec("restricted") is None:
@@ -621,6 +658,7 @@ def _ml_read_csv_inside(_restricted, restricted, _done):
             _no("of a " + type(_src).__name__ + ": it takes a /files/ path or a StringIO/BytesIO the cell made")
     _restricted.allow_call(_f, True, _check)
     _restricted.allow_fresh(_f)
+    restricted._ml_read_csv_check = _check      # for the rows that call it on its own
     return ""
 
 def _ml_out_args(_restricted, restricted):
@@ -714,8 +752,7 @@ def _ml_os_reads(_restricted, restricted, _admitted):
             if callable(_f):
                 _restricted.allow_call(_f, True, _read_check if _n in ("read_text", "read_bytes") else None)
     return ""
-_ml_dialect_setup(${JSON.stringify(files)})
-`;
+`, `_ml_dialect_setup(${JSON.stringify(files)})`);
 
 /** Why a library may not take `_name` as its import name, or None: one plain identifier, never one that already imports
  *  (a module loaded or findable, the standard library's, or one reserved). */
@@ -755,7 +792,7 @@ export interface DialectLibrary {
  * @param reserved import names a library may never take, though nothing has imported them yet: the dialect's modules and
  *   every package in the Pyodide lock, so a later `import scipy` on the full path is never handed a library instead
  */
-export const libraryLoad = (libs: DialectLibrary[], nodes: string[], reserved: string[]): string => /* python */ `${LIBRARY_NAME}
+export const libraryLoad = (libs: DialectLibrary[], nodes: string[], reserved: string[]): string => inOwnDict(/* python */ `${LIBRARY_NAME}
 def _ml_library_load(_libs, _nodes, _reserved):
     import hashlib, json, sys, types, _restricted, restricted
     _state = sys.modules.setdefault("_ml_libraries", types.SimpleNamespace(pins={}))
@@ -829,8 +866,7 @@ def _ml_library_load(_libs, _nodes, _reserved):
         _loaded[_name] = _lib["sha256"]
         return ""
     return json.dumps([{"name": _l["name"], "why": _one(_l)} for _l in _libs])
-_ml_library_load(${JSON.stringify(libs)}, frozenset(${JSON.stringify(nodes)}), frozenset(${JSON.stringify(reserved)}))
-`;
+`, `_ml_library_load(${JSON.stringify(libs)}, frozenset(${JSON.stringify(nodes)}), frozenset(${JSON.stringify(reserved)}))`);
 
 /**
  * The card's verdict on a library's source, DERIVED, nothing run (the coordinator's ruling B, 2026-10-24): the whitelist
@@ -845,7 +881,7 @@ _ml_library_load(${JSON.stringify(libs)}, frozenset(${JSON.stringify(nodes)}), f
  * @param nodes the whitelist's AST node names
  * @param reserved import names no library may take (as `libraryLoad`'s)
  */
-export const libraryShape = (name: string, source: string, nodes: string[], reserved: string[]): string => /* python */ `${LIBRARY_NAME}
+export const libraryShape = (name: string, source: string, nodes: string[], reserved: string[]): string => inOwnDict(/* python */ `${LIBRARY_NAME}
 def _ml_library_shape(_name, _src, _nodes, _reserved):
     import ast, json, sys, _restricted, restricted
     # The gate's own import tables, as dialectSetup's load_manifests registered them: module -> the names it admits.
@@ -902,5 +938,4 @@ def _ml_library_shape(_name, _src, _nodes, _reserved):
         else:
             return _out(_at + "a " + type(_st).__name__ + " at the top level, which would run code at load")
     return _out("", _defs, _consts)
-_ml_library_shape(${JSON.stringify(name)}, ${JSON.stringify(source)}, frozenset(${JSON.stringify(nodes)}), frozenset(${JSON.stringify(reserved)}))
-`;
+`, `_ml_library_shape(${JSON.stringify(name)}, ${JSON.stringify(source)}, frozenset(${JSON.stringify(nodes)}), frozenset(${JSON.stringify(reserved)}))`);

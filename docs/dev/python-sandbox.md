@@ -790,6 +790,29 @@ that the gate's lifted calls run ungated, and `tests/python-outside-plant.test.m
 | `run` | a cell outside the dialect: approved, the bench's, a page's, an install candidate's | yes (marks) |
 | anything else | a kind or field the table does not know | yes (marks) |
 
+**The mark is the rule; the checks inside the worker are a second layer** for a worker that would run an inside cell
+after an approved one. The product never posts one: the wrapped `postMessage` marks, and `runInWorker` answers.
+
+- **Our own names** (`python-cell-names.ts`). The per-cell setup and wrapper run in the run's namespace, so for the
+  length of an inside cell every name that starts with `_` or is a builtin's is taken out and put back after.
+  `tests/python-cell-names.test.mjs` enumerates what both read from their compiled code. A namespace key that is not
+  plain text asks.
+- **The builtins module and the import steps.** The cell's own frame gets a copy of the builtins made at worker start. Library Python and C
+  read the interpreter's own, so an inside cell asks when that module differs from what it held at worker start: once
+  before the setup, once after it. The same check compares, by identity, the `sys.meta_path` and `sys.path_hooks` lists,
+  the members of `sys.path_hooks`, and `importlib._bootstrap`'s `_find_and_load` and `_handle_fromlist`.
+- **What a leftover name holds** (`_ml_names`) is read from what a value stores, without calling anything of it: exact
+  known types, containers and object arrays to any depth, a function through its defaults, closure, globals and builtins.
+  What it cannot read asks.
+- **The library and standard library classes** those checks compare with are held from the dialect's setup, never looked
+  up again, so a class replaced in its module since is not used.
+- **What these do not cover.** An approved cell is full Python in the same interpreter. Code it arranged to run later by
+  itself is not held by these checks, nor is a change to a part of the interpreter or of a library that they do not
+  compare, the checks' own code included. Such code can run outside the gate and read what later cells set. The mark is
+  what covers it: after an approved cell every later cell asks until the worker is replaced, and the mark belongs to the
+  worker, as everything a cell leaves in memory does. An approved cell can also break its own sandbox, so that every later
+  cell fails with an error; a new worker is whole again. `tests/e2e/python-outside-leftover.spec.mjs` holds both.
+
 ## Installing a package (`python_install`, slices 2 to 4b of docs/plan/repl/PACKAGES_INSTALL.md)
 
 Offered to a run the worker builds (`OFFER_PYTHON_INSTALL`, `sw-run-start.ts`). An install belongs to that run: its

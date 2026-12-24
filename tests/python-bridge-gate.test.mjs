@@ -15,7 +15,7 @@ import { wrapUserCode, injectInputs } from "../src/python/python-runtime.ts";
 import { lockdownReadonly } from "../src/python/lockdown.ts";
 import { REFUSED_BRIDGES, JS_BRIDGE_LINE, JS_BRIDGE_KEPT_LINE, jsBridgeLine, namesJsBridge } from "../src/python/bridge-names.js";
 import { pythonOutsideWhy } from "../src/agent/python-dialect.ts";
-import { PY_PACKAGE_LOADS, PY_STARTUP_PREPARE } from "../src/python/python-env.ts";
+import { startPackages } from "../src/python/python-env.ts";
 
 const PYODIDE_DIR = path.resolve(import.meta.dirname, "../dist/pyodide");
 const hasPyodide = fs.existsSync(path.join(PYODIDE_DIR, "pyodide.mjs"));
@@ -33,8 +33,7 @@ before(async () => {
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
     py.setStdout({ batched: () => {} });
     py.setStderr({ batched: () => {} });
-    await py.loadPackage(PY_PACKAGE_LOADS);
-    if (PY_STARTUP_PREPARE) py.runPython(PY_STARTUP_PREPARE);
+    await startPackages(py);
     // A module that imported the bridges before the boot and kept them as globals, as `unix_timezones` does with `js` (its
     // `prepare` pops that one by name, python-env.ts); the gate must sweep any such module, not only the one it knows.
     py.runPython(`import sys, types, js, pyodide.ffi
