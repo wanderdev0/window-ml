@@ -190,7 +190,7 @@ and counts only. A `BackupError`'s `reason` travels with the error (`archiveCall
 **The keyring.** `setupKeyring(store, passphrase)` makes the data key, stores it as a non-extractable `CryptoKey` with
 its two wrapped copies in IndexedDB `ml-backup-keyring` (created with `add`, so two contexts racing a set-up cannot both
 win), and returns the recovery key once as 7 groups of 4 for the recovery screen. `loadKeyring` needs no secret: the
-data key is usable but not readable. `changePassphrase` unwraps with the old passphrase or the recovery key and
+data key is usable, and not exportable by script. `changePassphrase` unwraps with the old passphrase or the recovery key and
 replaces only the passphrase wrap; files already written keep their old wraps, so they open with the old passphrase and
 with the recovery key.
 

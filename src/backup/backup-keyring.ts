@@ -105,7 +105,7 @@ export async function setupKeyring(store: KeyringStore, passphrase: string, o: K
 }
 
 /**
- * The stored keyring, to encrypt with. Asks for no secret: the data key is usable (not readable) by design, which is what
+ * The stored keyring, to encrypt with. Asks for no secret: the data key is usable, and not exportable by script, by design, which is what
  * lets the folder write without prompting. Null before set-up.
  * @param store the keyring store
  */
