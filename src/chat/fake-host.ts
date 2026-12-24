@@ -9,7 +9,7 @@ import type { MlDebugEvent } from "../contract/contract-debug";
 import {
     COMMAND_SCOPE, SESSION_CONTRACT_VERSION, parseSessionKey, sessionKey,
     type Command, type CommandResult, type HostStatus, type ModelChoice, type Principal, type RuntimeId, type RuntimeInfo, type SessionHost,
-    type FileListEntry, type SessionId, type SessionIndexUpdate, type SessionKey, type SessionStreamMessage, type SessionSummary, type StreamPosition, type TabGroupInfo, type TabInfo, type Unsubscribe, type ListedSession,
+    type FileListEntry, type SessionId, type SessionIndexUpdate, type SessionKey, type SessionStreamMessage, type SessionSummary, type StreamPosition, type TabGroupInfo, type TabInfo, type Unsubscribe, type ListedSession, type SheetPreview,
 } from "../session/session-host";
 import { capTitle } from "../session/session-title";
 import { b64Bytes, checkFilesField, frameFiles, isPdfFile, type FramedFile } from "../attached-files";
@@ -83,8 +83,8 @@ export interface FakeFsNode extends Omit<FileListEntry, "kind" | "size" | "mtime
     children?: FakeFsNode[];
     /** how `files.thumbnail` answers for this file: `refuse` is `forbidden`, `error` a failure; absent, an image by its extension is drawn */
     thumb?: "refuse" | "error";
-    /** how `files.preview` answers for this file: `text` (absent: a binary file), `size` and `read` (default: the text's length in UTF-8 bytes), `stopped`; or `{ refuse }`, the runtime's fixed sentence as a `forbidden` refusal. Absent: the empty text. */
-    preview?: { text?: string; size?: number; read?: number; stopped?: boolean } | { refuse: string };
+    /** how `files.preview` answers for this file: `text` (absent: a binary file), `size` and `read` (default: the text's length in UTF-8 bytes), `stopped`; or `{ refuse }`, the runtime's fixed sentence as a `forbidden` refusal. `table`: a workbook, one answer per sheet in the workbook's order. Absent: the empty text. */
+    preview?: { text?: string; size?: number; read?: number; stopped?: boolean; table?: SheetPreview[] } | { refuse: string };
     size?: number;
     mtimeMs?: number;
     hidden?: boolean;
@@ -335,6 +335,11 @@ export class FakeHost implements SessionHost {
         if (!node || node.children) return bad("invalid", "not a file");
         const p = node.preview;
         if (p && "refuse" in p) return bad("forbidden", p.refuse);
+        const sheets = p?.table;
+        // absent: the first sheet that is not hidden
+        const sheet = c.sheet ?? Math.max(0, sheets?.[0]?.sheets.findIndex((s) => !s.hidden) ?? 0);
+        if (c.sheet !== undefined && !sheets?.[c.sheet]) return bad("invalid", "there is no such sheet in this file");
+        if (sheets) { const size = p.size ?? node.size ?? 0; return { ok: true, data: { size, read: p.read ?? size, stopped: false, table: sheets[sheet]! } }; }
         const text = p?.text ?? (p ? undefined : "");
         const bytes = text === undefined ? 0 : new TextEncoder().encode(text).length;
         return { ok: true, data: { size: p?.size ?? (text === undefined ? node.size ?? 0 : bytes), read: p?.read ?? bytes, stopped: p?.stopped ?? false, ...(text !== undefined ? { text } : {}) } };

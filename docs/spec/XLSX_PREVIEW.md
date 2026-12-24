@@ -1,6 +1,6 @@
 # Spec: an `.xlsx` file in the file overlay, as a table of its cell values
 
-**Status: design ACCEPTED by the coordinator (2026-12-24). Nothing built.** Slices 2 and 3 each have a condition,
+**Status: design ACCEPTED by the coordinator (2026-12-24). Slices 1 and 2 built; slice 3 is not,** and its condition is
 under "Slices". Written from the code at main b5133dac. It extends the file preview
 ([FILE_ATTACHMENTS.md](FILE_ATTACHMENTS.md), "The preview, as built" and "The overlay"); every rule there holds unless
 this file says otherwise.
@@ -103,8 +103,11 @@ type Cell = string
 - A workbook is tried when the extension is `.xlsx` and the bytes start as a zip. Any refusal by the reader (not a
   workbook, encrypted, malformed, over a bound that cannot be cut) gives today's answer for a binary file: size, no
   `text`, no `table`. The person sees "Not a text file", never a parser's message.
-- `sheet` past the last sheet, or sent for a file that is not a workbook, is `invalid` with a fixed
-  sentence that repeats nothing from the file or the request.
+- `sheet` past the last sheet listed, of another type, or sent for a file that is not a workbook or is on a mount, is
+  `invalid` with a fixed sentence that repeats nothing from the file or the request.
+- A chart sheet is listed. Choosing it answers no rows, and its part is not read. With no `sheet`, the first worksheet
+  not hidden is answered, or the first sheet when there is none.
+- `max` bounds the text of a text file only.
 - `read` is the bytes read and `stopped` is false: the whole file was read. `cut` says what was not drawn.
 - The worker's relay rebuilds `table` field by field, as it does the rest of the answer
   (`src/sw/sw-files-preview.ts`).
@@ -121,6 +124,7 @@ type Cell = string
 | Unpacked, `sharedStrings.xml` | 64 MiB, streamed | binary answer |
 | Unpacked, the sheet | 64 MiB, streamed | binary answer |
 | Sheets listed | 100 | `cut: sheets` |
+| Characters in a sheet's name | 255 | binary answer |
 | Rows drawn | 500 | `cut: rows` |
 | Columns drawn | 50 | `cut: columns` |
 | Characters in a cell | 1,000 | `cut: cells` |
@@ -137,7 +141,7 @@ strings part therefore costs time and not memory.
 Meeting a cap stops what is kept, not the read: the rest of the sheet still goes through the CRC and the reference
 checks below, and nothing is built from it. "The first 500 rows" is only true if no earlier row comes later.
 
-The values are subject to the measurement in slice 2. The deadline is tested with an injected clock: no test ends by
+The measurement in slice 2 left the values as they are. The deadline is tested with an injected clock: no test ends by
 real time.
 
 ## The zip
@@ -159,8 +163,16 @@ does not change.
   numeric references. No `DOMParser` (a worker has none).
 - A part holding a `<!DOCTYPE` or any other entity is refused, so there is no entity expansion and no external
   reference.
-- Part paths come from the workbook's rels and must name an entry of the same zip. An external target is refused.
-  Nothing is ever fetched.
+- Part paths come from the package's and the workbook's rels and must name an entry of the same zip. A target is
+  relative to the part's folder; one leading `/` means from the zip's root, which is how openpyxl writes a sheet's. The
+  name must be the entry's own bytes: nothing is decoded, case-folded or normalised. For a part that is needed, a
+  scheme, `//`, a backslash, a `.`, `..` or empty segment, or `TargetMode="External"` gives the binary answer. Nothing
+  is ever fetched.
+- A part that is not UTF-8, is not whole and well formed, nests past 256 elements or holds a tag past 64 KiB is refused.
+- An element the reader does not know among the rows, a row's cells, a cell's parts or a shared string refuses the
+  workbook: leaving it out could leave out values without saying so. `extLst`, which holds no value, is passed over.
+  This one refusal has its own fixed sentence, "this sheet holds something the preview does not read", as
+  `unsupported`.
 - A malformed reference refuses the workbook (the binary answer) and is never drawn as an absent cell: a row number
   that repeats or descends, a cell reference that is outside its row, repeats or descends in it, or is past
   `XFD1048576`, and a drawn cell whose shared-string index is out of range. A row or cell with no reference, which the
@@ -183,16 +195,18 @@ A figure a person reads is true or absent.
 - **Dates.** A workbook stores a date as a day count, and only its style says it is a date; without `styles.xml` every
   date would read as a number such as 46380. Drawn as a date: the built-in formats 14 to 17 and 22, and a custom
   format with a `y` or `d` outside quotes, brackets and escapes. The workbook's 1904 flag is honoured. A count below
-  61 in the 1900 system (where Excel has a day that did not exist), a negative one, and every time-only or elapsed
-  format are drawn as the stored number.
+  61 in the 1900 system (where Excel has a day that did not exist), a negative one, one past the year 9999, and every
+  time-only or elapsed format are drawn as the stored number. Only a format's first section is read, and a format that
+  picks its section by a condition (`[>100]`) is not a date.
 - **A date's tip is the number as stored.** The date is our reading of a style, so the number behind it can be seen.
   The tip is plain text (`cursorTipPlain`). When the mask changes the stored number, the cell shows that masked number
-  and no date: the date would give the value back.
-- **"Not calculated".** A formula has no stored result when its `<v>` is absent, or is empty in a cell not typed as text.
-  An empty `<v>` in a cell typed `t="str"` is a result: the empty text. openpyxl 3.1.5 writes every formula with an
-  empty, untyped `<v>` and never a result (read in its source, `openpyxl/cell/_writer.py`; no saved file inspected). So
-  a workbook Excel had calculated, loaded with its formulas and saved by openpyxl, loses all its results, and the words
-  will also show on files a person made and an agent edited. A blank cell or a 0 there would be false.
+  and no date: the date would give the value back. When it changes the date's text, the cell shows the masked text and
+  no stored number, for the same reason.
+- **"Not calculated".** A formula has no stored result when its `<v>` is absent, or is empty in a cell not typed as
+  text. An empty `<v>` in a cell typed `t="str"` is a result: the empty text. openpyxl 3.1.5 writes every formula with
+  an empty, untyped `<v>` and never a result (read in its source, `openpyxl/cell/_writer.py`; no saved file inspected).
+  So a workbook Excel had calculated, loaded with its formulas and saved by openpyxl, loses all its results, and the
+  words will also show on files a person made and an agent edited. A blank cell or a 0 there would be false.
 - **Merged cells** show their value in the first cell, the rest empty. **Hidden rows and columns are drawn**, and
   hidden sheets are listed and marked: this is the person's own file, and leaving them out silently would be false.
 
@@ -201,8 +215,11 @@ A figure a person reads is true or absent.
 - The table is the grid the CSV view uses (`r-df-table`), with column letters as the header and the sheet's own row
   numbers at the left. Row 1 is a row like any other: a workbook does not say whether it is a header.
 - More than one sheet: a row of sheet names under the bar. Choosing one sends `files.preview` again with `sheet`.
-- One line is always there: "Cell values only. Formatting, formulas and charts are not shown." When `cut` is not
-  empty, it adds what was cut from the answer's own fields, for example "Showing the first 500 rows."
+- One line is always there, without a click and also when nothing was cut: "Cell values only. Formatting, formulas and
+  charts are not shown." When `cut` is not empty the same place adds one fixed sentence for each kind in it (rows,
+  columns, sheets, long cells), its figure from the answer or the bound. No text from the workbook goes into this line.
+- A sheet with no rows, a chart sheet included, says "No cell values in this sheet." One whose only values are past the
+  last column drawn says "No cell values up to column AX."
 - No rendered/raw switch: there is no raw text to switch to.
 - Every string from the file is drawn as a text node. None goes into a tooltip that renders markdown, a link or HTML;
   a hyperlink cell shows its text and is not clickable.
@@ -226,18 +243,21 @@ Written by a red-team session and not by the builder, before the build lands:
   date's tip; a registered value in a hidden sheet's name is masked;
 - the `table` reaches no model, no log, no export and no run record;
 - the `invalid` sentence echoes nothing from the file or the request;
-- a rels target that is external, absolute or climbs with `..` is not followed;
+- a rels target with one leading `/` is followed and reads the same sheet as the relative form (the control); a scheme,
+  `//`, a backslash, a `..` segment, External on a part that is needed, a percent-encoded form and a second entry of the
+  name each give the binary answer, and nothing is fetched in any of them;
 - a hidden file is refused with no byte read, a hub client is refused, and a page cannot send `sheet`;
 - a cell holding markup, a `javascript:` link or direction-changing characters is inert text.
 
 ## Slices
 
 1. BUILT: the zip half of `pkg-archive.ts` moved to a shared module, `src/zip-reader.ts`. No behaviour change.
-2. The reader, its worker, the command's two fields and the overlay's table, for a file in `/files/`. One change: any
-   part alone would be code only tests reach. It does not start until the owner confirms the preview is wanted now.
-   The fields are new wire members, so the red-team rows are on the branch before it merges. Also before it merges,
-   20,000 rows by 10 columns is measured against the 10 s bound twice: with shared strings, as Excel writes text, and
-   with inline strings, as openpyxl does.
+2. BUILT: the reader, its worker, the command's two fields and the overlay's table, for a file in `/files/`. One change:
+   any part alone would be code only tests reach. The owner confirmed on 2026-12-24 that the preview is wanted now.
+   The fields are new wire members, so the red-team rows are on the branch before it merges. Measured in the built
+   extension on a laptop, from opening the file to the grid drawn, five opens each, 20,000 rows by 10 columns:
+   314 to 336 ms with inline strings (openpyxl, 0.9 MB) and 317 to 330 ms with shared strings (xlsxwriter, 1.2 MB),
+   against the 10 s bound. `XLSX_MEASURE=<file>` on `tests/e2e/xlsx-preview.spec.mjs` repeats it.
 3. The same for a file in a folder on disk, whose bytes come through the host (`src/session/files-mounts.ts`). Its own
    plan goes to the coordinator before any code. Until then it keeps "Not a text file".
 

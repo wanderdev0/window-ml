@@ -58,6 +58,7 @@ import { fsServer } from "./session/fs-serve";
 import { filesListServer, notifyingCommits } from "./session/files-list-serve";
 import { THUMB_SIDE, THUMB_SOURCE_MAX, filesThumbServer, type ThumbDrawn } from "./session/files-thumb-serve";
 import { filesPreviewServer } from "./session/files-preview-serve";
+import { createXlsxHost } from "./session/xlsx-host";
 import { filesManageServer } from "./session/files-manage-serve";
 import { filesReadServer } from "./session/files-read-serve";
 import { maskName } from "./secret-mask";
@@ -154,7 +155,13 @@ async function drawSent(msg: { bytes?: unknown; width?: unknown; height?: unknow
 
 // files.preview (files-preview-serve.ts): the start of one file a request, through the model's reader (hide rule and mask),
 // a fresh channel each time, the session the worker's word; nothing is kept once the answer is sent.
-const filesPreview = filesPreviewServer({ open: () => filesReader.openChannel("files", { formsOnce: true }) });
+// An `.xlsx` is read whole and parsed in its own worker, which holds no registered value; its cells are masked here.
+const xlsxHost = createXlsxHost(() => new Worker(chrome.runtime.getURL("xlsx-worker.js")) as unknown as SlotWorker);   // state: plumbing
+const filesPreview = filesPreviewServer({
+    open: () => filesReader.openChannel("files", { formsOnce: true }),
+    parse: xlsxHost.parse,
+    forms: (session) => filesSource.secretForms(session),
+});
 // files.delete and files.rename (files-manage-serve.ts): the person's own change, one transaction on a fresh channel, the
 // session the worker's word; the names it is told by are masked as a listing masks them.
 const filesManage = filesManageServer({
@@ -174,7 +181,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (msg?.type === "FILES_DELETE") { void filesManage.remove(msg.session, msg.path).then(sendResponse); return true; }
     if (msg?.type === "FILES_RENAME") { void filesManage.rename(msg.session, msg.from, msg.to).then(sendResponse); return true; }
     if (msg?.type === "FILES_READ") { void filesRead.read(msg.session, msg.path, msg.offset, msg.length, msg.version).then(sendResponse); return true; }
-    if (msg?.type === "FILES_PREVIEW") { void filesPreview.preview(msg.session, msg.path, msg.max).then(sendResponse); return true; }
+    if (msg?.type === "FILES_PREVIEW") { void filesPreview.preview(msg.session, msg.path, msg.max, msg.sheet).then(sendResponse); return true; }
     return undefined;
 });
 

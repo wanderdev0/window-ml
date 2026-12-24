@@ -3,10 +3,7 @@
 // No compression library and no downloaded picture: the pixels go in as stored (uncompressed) deflate blocks, which every
 // decoder reads. Only for a picture of a few thousand pixels at most.
 
-const CRC_TABLE: number[] = [];
-for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; CRC_TABLE[n] = c >>> 0; }
-
-const crc32 = (b: Uint8Array): number => { let x = 0xffffffff; for (const v of b) x = CRC_TABLE[(x ^ v) & 255] ^ (x >>> 8); return (x ^ 0xffffffff) >>> 0; };
+import { crc32 } from "../crc32";
 
 /** The Adler-32 checksum a zlib stream ends with. */
 function adler32(b: Uint8Array): number {

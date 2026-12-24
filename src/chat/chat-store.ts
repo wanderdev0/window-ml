@@ -518,10 +518,10 @@ export class ChatStore {
     /** The start of one text or binary file under a session's `/files/` (`files.preview`), no `max`: the runtime's own bound
      *  applies. Quiet: the overlay says what went wrong in the runtime's fixed sentence. The answer is the caller's to hold
      *  in memory and drop; this store keeps none of it. */
-    async filePreview(key: SessionKey, path: string): Promise<CommandResult<"files.preview">> {
+    async filePreview(key: SessionKey, path: string, sheet?: number): Promise<CommandResult<"files.preview">> {
         const id = parseSessionKey(key);
         if (!id) return { ok: false, error: { code: "not-found", message: "no such session" } };
-        return this.send({ type: "files.preview", session: id, path }, { quiet: true });
+        return this.send({ type: "files.preview", session: id, path, ...(sheet === undefined ? {} : { sheet }) }, { quiet: true });
     }
 
     /** One file under a session's `/files/`, read whole for the person's Download (`files.read`, file-download.ts). Quiet:
