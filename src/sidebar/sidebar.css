@@ -3423,7 +3423,7 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pol-row > .set-hint, .pol-row > details > summary.set-hint { margin-left: 0; margin-right: 0; }
 /* An unreadable secret's two buttons stack on a narrow panel, so its name keeps room. */
 .secrets-bad { container-type: inline-size; }
-@container (max-width: 340px) { .secrets-bad .row-actions { flex-direction: column; align-items: stretch; } }
+@container (max-width: 340px) { .secrets-bad .row-actions { flex-direction: column; } .secrets-bad .row-actions .test-btn { align-self: stretch; } }
 /* A stored entry's chips, together under its name. */
 .row-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
 /* The buttons of an unreadable secret's row and of a warning card sit on --panel-2 or a tint, so they take the page's fill. */
