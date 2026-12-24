@@ -477,6 +477,9 @@ export interface SubcallUsage { prompt: number; completion: number; calls: numbe
 /** An agent run ENDED, and how: an answer, the step cap, a cancel, or an error. Every run emits exactly one,
  *  which is what lets a reader tell a finished run from one whose page went away. */
 export interface DebugAgentResult extends DebugBase { kind: "agent-result"; summary: string; steps: number; hitCap: boolean; cancelled?: boolean; error?: string | null; answerMedia?: AnswerMedia[];
+    /** The refusal the page that started this turn was given in place of its answer, when it might no longer have it as the
+     *  turn ended (sw-answer-gate.ts). The worker writes it, and that page may write no end of its own for the turn. */
+    withheld?: string;
     /** the curated answer SET resolved to markdown (AgentResult.answer) — the card renders it when it carries a
      *  `@tool:` citation (a designated tool output, e.g. a table/image), which the plain summary can't show. */
     answer?: string; }

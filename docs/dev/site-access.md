@@ -197,6 +197,48 @@ awaits `hydrationDone` and asks `isWorkerRun` again before it takes a page's `ST
 that wakes the worker is judged against the restored runs, not the empty maps the router saw. The wait is bounded
 (`RESTORE_WAIT_MS`) and closed: past it the page is refused (`RESTORE_PENDING`), never judged against empty maps.
 
+### Asked again at the answer
+
+The gates a page-started message's type passed on arrival are asked again, from the same `sender`, when its answer
+leaves and at each stream frame (`sw-answer-gate.ts`). A page that now fails gets that gate's fixed refusal and
+nothing of the answer.
+
+- **Every type.** The router wraps every answer to a page, so a type added to `HANDLE_MAP` is covered without more
+  work. It asks `pageRefusal`: the site's approval, and privacy mode's cover of the tab.
+- **A turn of a run** (`START_RUN`, `RESUME_RUN`). It also asks the agent level (`agentRefusal`), whether the run is
+  still this site's (`pageMayClaim`), and whether the tab still holds the same document, not only the same tab. The
+  last two answer `WORKER_RUN_REFUSED`. A tab the browser reports no document for is gone, and is not judged by its
+  document: Chrome answers only the document that asked. A run handed to the worker answers its own fixed text (`HANDED_ANSWER`), which
+  carries nothing of the run.
+- **A steer of a running run** (`INJECT_MESSAGE`). It also asks the agent level and the document, as a turn does, and
+  not `pageMayClaim`: a steer naming another site's run is answered `{ data: false }`, as one naming no run is, and a
+  refusal would tell the two apart. A steer the run took before the change stays in the run.
+- **Streams.** `PYTHON_STREAM`, `SERVER_TOOL_STREAM` and the `LLM_STREAM` port ask at every frame. Frames go in order,
+  and the answer waits for them. A question costs one read of `storage.local` and one of `storage.session`; privacy
+  mode is read from memory.
+
+What it does not do: work already done is not undone, only its answer is withheld. What becomes of work still going on:
+
+| Work | When its page is refused |
+| --- | --- |
+| A model stream (the `LLM_STREAM` port) | stopped, and the port is told the refusal once |
+| A Python cell, a server's tool, any other one-shot request | runs to its end, unheard |
+| A run's turn, the agent level lost | cancelled |
+| A run's turn, the tab covered by privacy mode | goes on under privacy mode's own gates, and its end is kept for the person |
+
+The turn itself stays the person's: its history is stored, the run's next turn continues it, and our surfaces show how
+it really ended. The page normally announces that end, so the worker does it when the page is refused. The event
+carries `withheld`, the text the page got. From then on the worker tells every end of that run and a page's is refused
+(`pageMayAdd` in the worker, `workerSessions.withheld` in the page's shell), in its later turns too: an end names no
+turn, so one for a later turn could pass for the refused one's. The record outlives an eviction (`run.endWithheld`), and
+while it cannot be read every page's end is refused. What else the page may write is judged as before. The limit: when a
+later start of that run is refused before the worker hosts it, no turn opens on our surfaces and they show no error; the
+page's script gets it.
+
+Two rules go with it. A page's next turn starts its step and seq numbers after every step the run has taken, whatever
+bases the page sends, since a page answered an error never advanced its own. And a tool call sent to the page of a
+site's run reads the agent level at the send, not only when the lists' storage event is heard.
+
 ## The lists
 
 `site-access.ts` is pure: `originOf`, `grantableOrigin`, `levelsFor`, `applyEdit`, `migrateSiteLists`, `originFromInput`,

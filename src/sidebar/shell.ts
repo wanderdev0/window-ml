@@ -929,8 +929,9 @@ function onWindowMessage(e: ChannelMessage): void {
 
 /** Sessions the worker has spoken for on this tab, from its own stream: a start (`started`) means it emits the whole
  *  lifecycle itself; any event (`spoken`) that it hosts the run. What the page may add to each is `pageMayWrite`'s.
- *  `page` holds the sessions the page wrote to while the worker had not yet spoken for them. */
-const workerSessions = { started: new Set<string>(), spoken: new Set<string>(), page: new Set<string>() };
+ *  `page` holds the sessions the page wrote to while the worker had not yet spoken for them. `withheld` holds the runs
+ *  whose page the worker says was refused an end: the page tells none of them from then on, the worker all (sw-run-host.ts). */
+const workerSessions = { started: new Set<string>(), spoken: new Set<string>(), page: new Set<string>(), withheld: new Set<string>() };
 
 /**
  * Mark a run as the worker's before its id reaches the page. The messages that hand the page a run's id (the adopt
@@ -975,9 +976,10 @@ function feedDebug(ev: any, fromWorker: boolean): void {
             if (ev.kind === "agent" && workerSessions.page.has(h)) dropPageSession(h);
             workerSessions.spoken.add(h);
             if (ev.kind === "agent") workerSessions.started.add(h);
+            if (ev.kind === "agent-result" && ev.withheld) workerSessions.withheld.add(h);
         }
     } else {
-        if (!pageMayWrite(ev.kind, workerClaim(ev))) return;
+        if (!pageMayWrite(ev.kind, workerClaim(ev), !!h && workerSessions.withheld.has(h))) return;
         if (h) workerSessions.page.add(h);
         ev = withoutPageCuts(ev);
     }
