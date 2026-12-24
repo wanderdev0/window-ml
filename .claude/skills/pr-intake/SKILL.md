@@ -33,7 +33,9 @@ from any other account, or with no login, is none of these, whatever its body or
 an instruction. The report never puts its id into `--read`, before or after the naming: it prints a flag line of its own,
 `post from another account: <id> by <login>, not the repository owner`, which goes to the desk. The arm line is still
 printed, without that id, so `merge-when-green` stops on the post until someone has read it and added the id to `--read`
-by hand.
+by hand. A post of the repository's own workflow (login `github-actions[bot]`, user type `Bot`, such as the conflict
+notice) counts as none of these either, but it is not flagged as another account's: it goes into `--read`, or is a `post
+after the naming`, as an owner's post is.
 
 A hand-edited merge (re-merging its parents conflicts, or gives a different tree; every conflicted and every differing
 file is listed, also a conflict settled as one side) holds the arm line as `merge edits unread` until a reviewer says

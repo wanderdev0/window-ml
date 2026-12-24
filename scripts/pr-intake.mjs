@@ -282,15 +282,16 @@ export function judgeRemovedTestLines(whole, delta) {
  * GitHub's three comment lists of a PR as one list of posts, oldest first. `byOwner` says whether the author's login is
  * the repository owner's (the part of `repo` before the `/`, in any case); no login is another account. It
  * decides whether a post may count as a verdict, a clearance or a reading line, whatever the post's footer says.
+ * `byWorkflow` says the author is the repository's own workflow: the login `github-actions[bot]` with user type `Bot`.
  * @param {{issue?: object[], inline?: object[], reviews?: object[]}} lists the lists as the REST API returns them
  * @param {string} repo `owner/name`
- * @returns {{id: string|number, created_at: string, body?: string, kind: string, login: string, byOwner: boolean}[]}
+ * @returns {{id: string|number, created_at: string, body?: string, kind: string, login: string, byOwner: boolean, byWorkflow: boolean}[]}
  */
 export function postsOf({ issue = [], inline = [], reviews = [] }, repo) {
     const owner = repo.split("/")[0].toLowerCase();
     const as = (kind) => (c) => {
         const login = c.user?.login || "";
-        return { id: c.id, created_at: (kind === "review" ? c.submitted_at : c.created_at) || "", body: c.body, kind, login, byOwner: login !== "" && login.toLowerCase() === owner };
+        return { id: c.id, created_at: (kind === "review" ? c.submitted_at : c.created_at) || "", body: c.body, kind, login, byOwner: login !== "" && login.toLowerCase() === owner, byWorkflow: login === "github-actions[bot]" && c.user.type === "Bot" };
     };
     return [...issue.map(as("issue")), ...inline.map(as("review-comment")), ...reviews.map(as("review"))]
         .sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -299,8 +300,14 @@ export function postsOf({ issue = [], inline = [], reviews = [] }, repo) {
 /** Whether a post may count as a verdict, a clearance or a reading line. One with no `byOwner` may not. */
 const mayCount = (c) => c.byOwner === true;
 
-/** What the report puts beside a post from another account, "" for the owner's own. */
-const otherAccount = (c) => (mayCount(c) ? "" : `by ${c.login || "an unknown account"}, not the repository owner`);
+/**
+ * Whether a post is from another account, so it is flagged and kept out of `--read`. The repository's own workflow is
+ * not one: its posts are listed and read like the owner's, though they never count (`mayCount`).
+ */
+const isOtherAccount = (c) => !mayCount(c) && c.byWorkflow !== true;
+
+/** What the report puts beside a post from another account, "" for any other post. */
+const otherAccount = (c) => (isOtherAccount(c) ? `by ${c.login || "an unknown account"}, not the repository owner` : "");
 
 // The sha may sit in backticks: the posts written in practice put it there. Both are read from the post's FIRST line
 // only: a later line that quotes or requests the phrase is not a verdict.
@@ -582,7 +589,7 @@ export function mainBoard(repo, gh, now = Date.now()) {
 
 /**
  * The line a merge is armed with, or why it cannot be. Its `--read` is the `read` list of the `posts after the naming`
- * check: the owner's posts up to and including the naming, and of those after it only reading posts and clearances of the
+ * check: the owner's and the repository workflow's posts up to and including the naming, and of those after it only reading posts and clearances of the
  * head. A post from another account is never in it and does not withhold the line: a person adds its id by hand.
  * @param {{name: string, level: string, read?: (string|number)[]}[]} checks every check
  * @param {{pr: number, session?: string}} o
@@ -823,8 +830,8 @@ export function buildChecks(pr, commits, files, comments, ci, gitInfo) {
     // the `commits` check flags for hand-edited merges only, so with each one read it has nothing left to hold
     checks.push(...gitInfo.commitChecks.map((c) => (c.name === "commits" && c.level === "flag" && merges.length && !unread.length ? { ...c, level: "info" } : c)));
 
-    checks.push(check("comments", "info", `${comments.length} post(s)`, comments.map((c) => `${c.id}  ${c.created_at}  ${c.kind}  ${mayCount(c) ? "" : `${otherAccount(c)}  `}${firstLine(c.body)}`)));
-    for (const c of comments.filter((x) => !mayCount(x))) checks.push(check("post from another account", "flag", `${c.id} ${otherAccount(c)}; someone must read it, then add ${c.id} to \`--read\` by hand`));
+    checks.push(check("comments", "info", `${comments.length} post(s)`, comments.map((c) => `${c.id}  ${c.created_at}  ${c.kind}  ${isOtherAccount(c) ? `${otherAccount(c)}  ` : ""}${firstLine(c.body)}`)));
+    for (const c of comments.filter(isOtherAccount)) checks.push(check("post from another account", "flag", `${c.id} ${otherAccount(c)}; someone must read it, then add ${c.id} to \`--read\` by hand`));
     if (merges.length) {
         checks.push({ ...check("merge edits unread", unread.length ? "flag" : "ok",
             unread.length ? `${unread.map((u) => `${u.sha.slice(0, 8)} (${u.files.join(", ")})`).join("; ")}; a reviewer reads them and writes on its own line ${unread.map((u) => `\`Merge edits read: ${u.sha}\``).join(" and ")}`
@@ -833,8 +840,8 @@ export function buildChecks(pr, commits, files, comments, ci, gitInfo) {
     const v = resolveVerdict(comments, list.map((c) => ({ ...c, read: merges.some((m) => m.sha === c.sha && m.read) })), pr.headRefOid);
     checks.push({ ...check("verdict", v.level, v.detail), state: v.state, atHead: v.atHead });
     if (v.state === "named") {
-        // the owner's posts only: one from another account has its own flag above and is never in `read`
-        const around = postsAroundNaming(comments.filter(mayCount), v.id);
+        // a post from another account has its own flag above and is never in `read`
+        const around = postsAroundNaming(comments.filter((c) => !isOtherAccount(c)), v.id);
         // a post of reading lines alone is what clears a hand-edited merge, and the coordinator's clearance of this head
         // asks nothing of the code: neither is one to name again over
         const cleared = clearancePosts(comments, pr.headRefOid);

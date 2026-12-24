@@ -1291,3 +1291,43 @@ test("the owner's login is compared without regard to case, against the owner of
     assert.equal(state("o", "o/other"), "named");
     assert.equal(state(OWNER, "o/other"), "none or stale");
 });
+
+/** A post as the repository's own workflow writes it; `user` may override the account. */
+const botPost = (id, body, user = {}) => ({ ...raw(id, "x", body), user: { login: "github-actions[bot]", type: "Bot", ...user } });
+const NOTICE = "<!-- pr-conflicts -->\nThis branch conflicts with main.";
+/** The report's text and exit code over these issue comments. */
+const reportOf = (...issue) => {
+    const checks = reportChecks(posts(...issue));
+    return { text: m.renderReport(checks, m.armLine(checks, { pr: 9, session: "s" })), exit: m.exitCode(checks) };
+};
+
+test("the repository workflow's conflict notice is not flagged: the report is the one an owner's post gives", () => {
+    const before = reportOf(botPost(1, NOTICE), raw(3, OWNER, NAMING));
+    assert.deepEqual(before, reportOf(raw(1, OWNER, NOTICE), raw(3, OWNER, NAMING)));
+    assert.equal(before.exit, 0);
+    assert.equal(before.text.split("\n").at(-1), ARM_PREFIX + "1,3");
+    assert.ok(before.text.includes("        1  2026-01-01T00:00:00Z  issue  <!-- pr-conflicts -->\n"), before.text);
+    const after = reportOf(raw(3, OWNER, NAMING), botPost(4, NOTICE));
+    assert.deepEqual(after, reportOf(raw(3, OWNER, NAMING), raw(4, OWNER, NOTICE)));
+    assert.equal(after.text.split("\n").at(-1), "not armable: posts after the naming");
+    assert.ok(after.text.includes("        post after the naming: 4\n"), after.text);
+    assert.deepEqual(reportOf(botPost(1, NOTICE)), reportOf(raw(1, OWNER, NOTICE)));
+});
+
+test("the repository workflow's post is no verdict, no clearance and no reading line", () => {
+    assert.equal(checkOf(reportChecks(posts(botPost(1, footed("reviews-2", "rev-1", NAMING)))), "verdict").state, "none or stale");
+    const asked = checkOf(reportChecks(posts(raw(1, OWNER, ASKING), botPost(2, NAMING))), "verdict");
+    assert.equal(asked.state, "change asked");
+    stillToRead(reportChecks(posts(raw(3, OWNER, NAMING), botPost(4, footed("repl-specs", "coord-1", CLEAR)))));
+    const read = mergeReport(posts(botPost(1, footed("reviews-2", "rev-1", `Merge edits read: ${EDIT}`)), raw(2, OWNER, `Named ${EDIT}, no change asked.`)));
+    assert.equal(editsOf(read).level, "flag");
+});
+
+test("another bot's login, or the workflow's login on an account that is not a Bot, is another account", () => {
+    const users = [{ login: "dependabot[bot]" }, { login: "some-app[bot]" }, { login: "GitHub-Actions[bot]" }, { login: "github-actions" }, { type: "User" }, { type: undefined }];
+    for (const user of users) {
+        const checks = reportChecks(posts(botPost(1, NOTICE, user), raw(3, OWNER, NAMING)));
+        assert.deepEqual(othersOf(checks), [otherLine(1, user.login || "github-actions[bot]")], JSON.stringify(user));
+        assert.equal(m.armLine(checks, { pr: 9, session: "s" }), ARM_PREFIX + "3", JSON.stringify(user));
+    }
+});
