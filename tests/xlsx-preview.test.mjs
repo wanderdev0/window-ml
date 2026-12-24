@@ -154,7 +154,8 @@ test("one workbook at a time; one that never ends is killed at its deadline and 
     assert.equal(made[1].got.length, 1, "the one whose time ran out while it waited was never sent");
 });
 
-test("a worker that crashes fails its own preview only", async () => {
+test("a worker that crashes fails its own preview only", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });   // the idle clock after the last answer would hold this file open
     const { made, start } = fakeWorkers(), host = createXlsxHost(start), a = host.parse({ bytes: new ArrayBuffer(1), over: 0 }, 5000), b = host.parse({ bytes: new ArrayBuffer(1), over: 0 }, 5000);
     await settle();
     made[0].onerror({ message: "boom" });

@@ -263,9 +263,14 @@ test("an element named as a property every object has is one the reader does not
 test("a part that is not plain, whole XML refuses the workbook", async () => {
     const row = `<row r="1">${c("A1", 1)}</row>`, ok = sheetXml(row), at = (xml) => read(xlsx("", { "xl/worksheets/sheet1.xml": xml }));
     assert.ok((await at(ok)).table);
+    // One bad byte in a cell's text, in a sheet that is whole without it: only the decoder can refuse it.
+    const inText = sheetXml('<row r="1"><c r="A1" t="inlineStr"><is><t>a~b</t></is></c></row>');
+    const notUtf8 = new TextEncoder().encode(inText).map((b) => (b === 0x7e ? 0xff : b));
+    assert.deepEqual(rowsOf(await at(inText)), { 1: ["a~b"] });
+    assert.equal(notUtf8.filter((b) => b === 0xff).length, 1);
     for (const [why, xml] of Object.entries({
         doctype: ok.replace("<worksheet", "<!DOCTYPE worksheet><worksheet"), "a custom entity": ok.replace("<v>1", "<v>&x;"), "a bare ampersand": ok.replace("<v>1", "<v>& 1"), "a NUL reference": ok.replace("<v>1", "<v>&#0;"), "a surrogate reference": ok.replace("<v>1", "<v>&#xD800;"),
-        "another encoding": ok.replace("UTF-8", "ISO-8859-1"), "bytes that are not UTF-8": Uint8Array.from([...new TextEncoder().encode(ok.slice(0, -13)), 0xff]), "cut short": ok.slice(0, -3), "crossed tags": ok.replace("</v></c>", "</c></v>"), "two roots": `${ok}<a/>`, "text after the root": `${ok}x`,
+        "another encoding": ok.replace("UTF-8", "ISO-8859-1"), "bytes that are not UTF-8": notUtf8, "cut short": ok.slice(0, -3), "crossed tags": ok.replace("</v></c>", "</c></v>"), "two roots": `${ok}<a/>`, "text after the root": `${ok}x`,
         "too deep": ok.replace("</worksheet>", `${"<a>".repeat(300)}${"</a>".repeat(300)}</worksheet>`), "an attribute twice": ok.replace('<c r="A1"', '<c r="A1" r="A1"'), "no quotes": ok.replace('<c r="A1"', "<c r=A1"), "a tag that does not end": `${ok.slice(0, -12)}<a ${"b".repeat(200_000)}`,
         "another root": ok.replaceAll("worksheet", "chartsheet"), "no rows element": "<worksheet/>", "two rows elements": ok.replace("</worksheet>", "<sheetData/></worksheet>"), empty: "",
     })) assert.deepEqual(await at(xml), REFUSED, why);
