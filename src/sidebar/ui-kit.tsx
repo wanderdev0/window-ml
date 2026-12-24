@@ -77,8 +77,9 @@ export const panelCodeLinks = (hash?: string): CodeLinks => ({
 });
 
 /** A code block as the panel draws one, with the panel's line-number setting and its cursor tooltip on a marked line, and
- *  an address or `@tool:` pointer in it clickable (`hash` is the run a pointer is resolved in). */
-export const Code = ({ hash, ...props }: CodeProps & { hash?: string }) => <CodeBlock {...props} lineNumbers={codeLineNumbers.value} markTip={cursorTipPlain} links={panelCodeLinks(hash)} />;
+ *  an address or `@tool:` pointer in it clickable (`hash` is the run a pointer is resolved in). `noLinks` leaves them text, for
+ *  outside text a person is reading rather than following. */
+export const Code = ({ hash, noLinks, ...props }: CodeProps & { hash?: string; noLinks?: boolean }) => <CodeBlock {...props} lineNumbers={codeLineNumbers.value} markTip={cursorTipPlain} links={noLinks ? undefined : panelCodeLinks(hash)} />;
 
 /** THE POINTER CHIP — the one shell every `@tool:` reference is drawn in: the copy chip under a step, the
  *  "revises" pill on a retry's diff, and whatever names a pointer next. It was a CSS copy for a while and
