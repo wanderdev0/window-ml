@@ -672,6 +672,57 @@ test("server tools: an unreachable backend says so, and does not look empty", as
     assert.match(w.shadow.body.innerHTML, /could not reach the backend/i);
 });
 
+// The rows a person ticks: names and descriptions are the server's text.
+/** Open Settings' server tools over these bundles; `words` writes each outside text. */
+async function curating(words) {
+    const fn = { name: words("fn"), description: words("desc"), parameters: { type: "object", properties: {} } };
+    const bundles = [
+        { id: words("first"), name: words("bundle"), description: "d", kind: "local", functions: [fn] },
+        { id: words("noname"), description: "d", kind: "local", functions: [{ ...fn, name: "g" }] },
+    ];
+    const w = await loadSidebarWorld({ serverTools: bundles });
+    await openSettings(w, "Advanced");
+    [...w.shadow.querySelectorAll(".disc-head")].find(b => /server tools/i.test(b.textContent)).click();
+    await w.flush();
+    const [first, second] = w.shadow.querySelectorAll(".srv-bundle");
+    return { w, bundles, first, second };
+}
+const rowTexts = ({ first, second }) => [
+    ["bundle", first.querySelector(".srv-bundle-name")],
+    ["noname", second.querySelector(".srv-bundle-name")],
+    ["fn", first.querySelector(".srv-fn code")],
+    ["desc", first.querySelector(".srv-fn .hint")],
+];
+const badText = (tag) => `${tag}\u202ex\u200bz`;
+
+for (const [tag, what] of [["bundle", "a bundle's name"], ["noname", "the id of a bundle with no name"], ["fn", "a function's name"], ["desc", "a function's description"]]) {
+    test(`server tools: ${what} beside its checkbox shows control and direction characters visibly`, async () => {
+        const el = rowTexts(await curating(badText)).find(([t]) => t === tag)[1];
+        assert.ok(!/[\u202e\u200b]/.test(el.textContent), `no raw character: ${JSON.stringify(el.textContent)}`);
+        assert.strictEqual(el.textContent, `${tag}⟨U+202E⟩x⟨U+200B⟩z`);
+        assert.strictEqual([...el.querySelectorAll(".ctl-mark")].map((m) => m.textContent).join(), "⟨U+202E⟩,⟨U+200B⟩");
+    });
+}
+
+test("server tools: ticking a box beside such a name stores the exact id and name", async () => {
+    const { w, bundles, first } = await curating(badText);
+    first.querySelector(".srv-bundle-head input").click();
+    await w.flush();
+    first.querySelector(".srv-fn input").click();
+    await w.flush();
+    const safe = (x) => x.replace(/[^A-Za-z0-9_]/g, "_");   // the name a run sees, as the settings build it
+    assert.strictEqual(JSON.stringify(w.syncStore.commanderServerTools), JSON.stringify([bundles[0].id]));
+    assert.strictEqual(JSON.stringify(w.syncStore.serverToolsOff), JSON.stringify([`${safe(bundles[0].id)}__${safe(bundles[0].functions[0].name)}`]));
+});
+
+test("server tools: names and descriptions draw ordinary words as they are", async () => {
+    const words = (tag) => `${tag} ⟨U+202E⟩ ⟨U+200B⟩ end`;
+    for (const [tag, el] of rowTexts(await curating(words))) {
+        assert.strictEqual(el.textContent, words(tag));
+        assert.strictEqual(el.querySelector(".ctl-mark"), null, tag);
+    }
+});
+
 // --- the housekeeping log: what the system decided on its own --------------------------------------------
 
 test("housekeeping log: read on open, drawn in the output cell with a timestamp gutter, page reports marked", async () => {

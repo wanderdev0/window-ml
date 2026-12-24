@@ -288,7 +288,7 @@ export function tableShape(t: TableLike): string {
  *
  *  Deliberately NOT pandas' aligned repr: alignment is padding, and padding is pure context cost on a
  *  model-facing string (AGENTS.md). The rows are CSV-dense and quoted where a cell needs it. Pure. */
-export function tablePreview(t: TableLike, opts: { rows?: number; source?: string } = {}): string {
+export function tablePreview(t: TableLike, opts: { rows?: number; source?: string; stored?: boolean } = {}): string {
     const n = Math.max(0, opts.rows ?? PREVIEW_ROWS);
     const shown = t.rows.slice(0, n);
     const [nrows, ncols] = t.shape;
@@ -305,10 +305,9 @@ export function tablePreview(t: TableLike, opts: { rows?: number; source?: strin
         `dtypes: ${dtypes}`,
         ...(t.headerless ? ["NOTE: no header row was detected, so the columns are numbered by position (as read_csv(header=None)). Nothing was dropped. If the first row IS a header, re-fetch with \"header\": true."] : []),
         ...(t.truncated ? [`NOTE: only the first ${t.rows.length.toLocaleString("en-US")} rows were parsed; the source has more.`] : []),
-        // What python_exec gets from the cache is what was KEPT. Past the cap that is a prefix, and the hint must say
-        // so rather than promise every row the shape counts.
-        ...(opts.source ? [t.truncated
-            ? `Cached: in python_exec, \`df = ml.table(${opts.source})\` reads the first ${t.rows.length.toLocaleString("en-US")} rows as a DataFrame (a prefix of the ${nrows.toLocaleString("en-US")}; no refetch, no read_csv).`
+        // Past the parse cap the whole table is read only from its stored copy (`stored`); without one, ml.table refuses.
+        ...(opts.source ? [t.truncated && !opts.stored
+            ? `The whole table is not held, so \`ml.table(${opts.source})\` refuses it: only these first rows can be read.`
             : `Whole table cached: in python_exec, \`df = ml.table(${opts.source})\` reads all ${nrows.toLocaleString("en-US")} rows as a DataFrame (no refetch, no read_csv).`] : []),
     ].join("\n");
 }

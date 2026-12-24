@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { JSDOM } from "jsdom";
-import { buildTypeTool, buildClickTool, setCdpEnabled } from "../src/tools/builtin-tools.ts";
+import { buildTypeTool, buildClickTool, setCdpEnabled, verifyInWorker } from "../src/tools/builtin-tools.ts";
 import { mintPoint } from "../src/util.ts";
 
 function mount(html = "") {
@@ -63,13 +63,36 @@ test("type @pt → a cdpType signal carrying the coordinate (click-to-focus then
     assert.equal(res.cdpType.text, "abc");
 });
 
-test("type into a sealed `>>>` field → a cdpType signal with the selector (CDP resolves + focuses it)", async () => {
+test("click and type into a sealed `>>>` target, in a run the worker drives → a signal with the selector (CDP resolves it)", async () => {
     const doc = mount(`<sealed-box id="s"></sealed-box>`);
     paint(doc.getElementById("s"));
-    const res = await typeTool().run({ selector: "sealed-box >>> input", text: "q", index: 0 });
+    const ctx = { hasTool: () => true };
+    verifyInWorker(ctx);
+    const res = await typeTool().run({ selector: "sealed-box >>> input", text: "q", index: 0 }, ctx);
     assert.ok(res.cdpType, "emits cdpType");
     assert.equal(res.cdpType.selector, "sealed-box >>> input");
     assert.equal(res.cdpType.text, "q");
+    const clicked = await clickTool().run({ selector: "sealed-box >>> .go", verify: true }, ctx);
+    assert.equal(clicked.cdpShadowClick.selector, "sealed-box >>> .go");
+    assert.equal(clicked.cdpShadowClick.verify, true, "verify rides along so the background captures the result after the CDP click");
+});
+
+test("click and type into a sealed `>>>` target, for any other caller → told it cannot be entered, no signal", async () => {
+    const doc = mount(`<sealed-box id="s"></sealed-box>`);
+    paint(doc.getElementById("s"));
+    const refused = /^"sealed-box >>> \.in" points inside a sealed \(closed or declarative\) shadow root that this run's tools cannot enter\.$/;
+    for (const ctx of [undefined, { hasTool: (n) => n !== "locate" }]) {
+        assert.match(await typeTool().run({ selector: "sealed-box >>> .in", text: "q" }, ctx), refused);
+        assert.match(await clickTool().run({ selector: "sealed-box >>> .in" }, ctx), refused);
+    }
+    // With locate offered: named where a point can be acted on, which a run the page itself hosts cannot do.
+    const ctx = { hasTool: () => true };
+    const calls = () => Promise.all([typeTool().run({ selector: "sealed-box >>> .in", text: "q" }, ctx), clickTool().run({ selector: "sealed-box >>> .in" }, ctx)]);
+    for (const said of await calls()) assert.match(said, refused);
+    setCdpEnabled(true);
+    try {
+        for (const said of await calls()) assert.match(said, /cannot enter\. Find it with locate, then act on the @pt it returns\.$/);
+    } finally { setCdpEnabled(false); }
 });
 
 test("type @box → refused (a region, not a field)", async () => {
