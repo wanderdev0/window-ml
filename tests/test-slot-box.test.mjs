@@ -272,7 +272,8 @@ test("a returned run id that is not the client's own safe id is bad reply and is
             assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), [
                 "POST /dags/unit/enqueue",
                 `GET /dag-runs/unit/${own}`,
-            ], `${id} queried only the client's own id`);
+                `POST /dag-runs/unit/${own}/stop`,
+            ], `${id} queried and stopped only the client's own id`);
             assert.ok(box.requests.every((x) => !x.path.includes(id)), `${id} was never addressed`);
             assertNoLeak(JSON.stringify(r), box.base, KEY);
         } finally { await box.close(); }
@@ -1003,4 +1004,92 @@ test("SIGINT and SIGTERM while polling stop the run this process enqueued and ex
             } finally { await box.close(); }
         }
     } finally { repo.cleanup(); }
+});
+
+test("a signal while the enqueue reply is lost or failed, or during the own-id state query, stops the client's own id once and returns cancelled", async () => {
+    for (const mode of ["lost", "500", "malformed", "no id", "other id", "query"]) {
+        const ac = new AbortController();
+        const box = await fakeBox((r, res) => {
+            if (r.path.endsWith("/stop")) return res.end("{}");
+            if (r.path.endsWith("/enqueue")) {
+                if (mode !== "query") ac.abort();
+                if (mode === "lost") return;
+                if (mode === "500" || mode === "query") { res.statusCode = 500; return res.end(); }
+                return res.end(mode === "malformed" ? "not json" : JSON.stringify(mode === "no id" ? { ok: true } : { dagRunId: "otherrun123" }));
+            }
+            ac.abort();
+        });
+        try {
+            const r = await attempt(box, { signal: ac.signal, requestTimeoutMs: 2000 });
+            const own = sentRunId(box.requests[0]);
+            assert.deepEqual(r, { cancelled: true }, mode);
+            assert.deepEqual(box.requests.filter((x) => x.method === "POST").map((x) => x.path), ["/dags/unit/enqueue", `/dag-runs/unit/${own}/stop`], mode);
+        } finally { await box.close(); }
+    }
+});
+
+test("after a failed enqueue reply, an own-id query that answers 200 in any shape stops that id once", async () => {
+    for (const [status, body] of [[200, JSON.stringify({ dagRunDetails: { statusLabel: "not_started" } })], [200, "not json"]]) {
+        const box = await fakeBox((r, res) => {
+            if (r.path.endsWith("/stop")) return res.end("{}");
+            if (r.path.endsWith("/enqueue")) { res.statusCode = 500; return res.end(); }
+            res.statusCode = status; res.end(body);
+        });
+        try {
+            const r = await attempt(box, { requestTimeoutMs: 2000 });
+            const own = sentRunId(box.requests[0]);
+            assert.deepEqual(r, { ok: false, fallback: true, reason: "bad reply" });
+            assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), ["POST /dags/unit/enqueue", `GET /dag-runs/unit/${own}`, `POST /dag-runs/unit/${own}/stop`], `${status} ${body}`);
+        } finally { await box.close(); }
+    }
+});
+
+test("one cap marker alone, or both in a run that did not fail, leaves the box result as it is", async () => {
+    const counts = "\nℹ tests 7\nℹ pass 6\nℹ fail 1\nℹ skipped 0\n";
+    for (const [state, text, exit] of [["failed", "exit status 124", 1], ["failed", "out of time", 1], ["succeeded", "exit status 124\nout of time", 0]]) {
+        const box = await fakeBox((r, res) => {
+            if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+            else if (r.path.endsWith("/log/download")) res.end(text + counts);
+            else res.end(JSON.stringify({ dagRunDetails: { statusLabel: state } }));
+        });
+        try {
+            const r = await attempt(box, { requestTimeoutMs: 2000 });
+            assert.equal(r.summary, `${boxLabel("unit", SHA)}: ${state}; tests 7, pass 6, fail 1, skipped 0`, text);
+            assert.equal(r.exit, exit, text);
+        } finally { await box.close(); }
+    }
+});
+
+test("a failed unit run with only some counts is bad reply; an aborted one with none stays a box result", async () => {
+    for (const [state, log, want] of [["failed", "ℹ tests 7\nℹ pass 7\n", "bad reply"], ["aborted", "nothing", undefined]]) {
+        const box = await fakeBox((r, res) => {
+            if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+            else if (r.path.endsWith("/log/download")) res.end(log);
+            else res.end(JSON.stringify({ dagRunDetails: { statusLabel: state } }));
+        });
+        try {
+            const r = await attempt(box, { requestTimeoutMs: 2000 });
+            assert.equal(r.reason, want, state);
+            assert.equal(r.ok, want === undefined, state);
+        } finally { await box.close(); }
+    }
+});
+
+test("a dropped poll waits and polls again; a 502 poll ends the wait at once", async () => {
+    for (const mode of ["dropped", "502"]) {
+        let polls = 0;
+        const sleeps = [];
+        const box = await fakeBox((r, res) => {
+            if (r.path.endsWith("/enqueue")) return replyRunId(r, res);
+            if (r.path.endsWith("/stop")) return res.end("{}");
+            if (r.path.endsWith("/log/download")) return res.end("ℹ tests 1\nℹ pass 1\nℹ fail 0\nℹ skipped 0\n");
+            if (++polls === 1) { if (mode === "dropped") return res.destroy(); res.statusCode = 502; return res.end(); }
+            res.end(JSON.stringify({ dagRunDetails: { statusLabel: "succeeded" } }));
+        });
+        try {
+            const r = await attempt(box, { requestTimeoutMs: 2000, pollMs: 7, sleep: async (ms) => { sleeps.push(ms); } });
+            assert.equal(r.ok, mode === "dropped", mode);
+            assert.deepEqual([polls, sleeps], mode === "dropped" ? [2, [7]] : [1, []], mode);
+        } finally { await box.close(); }
+    }
 });

@@ -291,33 +291,32 @@ export async function attemptBoxJob({
     const ownPath = `/dag-runs/${encJob}/${encOwn}`;
     const enq = await req("POST", `/dags/${encJob}/enqueue`, { dagRunId: ownId, params: JSON.stringify({ commit: full }) });
     const stopOwn = async () => { await req("POST", `${ownPath}/stop`); };
+    const cancelled = async () => {
+        try { await stopOwn(); } catch { /* best effort; the caller only needs a nonzero exit */ }
+        return { cancelled: true };
+    };
     const resolvedFailedReply = async (reason) => {
-        if (signal?.aborted) return { cancelled: true };
+        if (signal?.aborted) return cancelled();
         const st = await req("GET", ownPath, null, { signal });
-        if (st.cancelled || signal?.aborted) return { cancelled: true };
+        if (st.cancelled || signal?.aborted) return cancelled();
         if (st.ok) {
-            const json = parseJsonObject(st.text);
-            if (json && boxStatus(json).state !== "unknown") {
-                try { await stopOwn(); } catch { /* best effort; the fixed reason is what the caller sees */ }
-            }
-            return { ok: false, fallback: true, reason };
+            try { await stopOwn(); } catch { /* best effort; the fixed reason is what the caller sees */ }
         }
-        if (st.status === 404) return { ok: false, fallback: true, reason };
         return { ok: false, fallback: true, reason };
     };
     if (!enq.ok) {
-        if (signal?.aborted) return { cancelled: true };
+        if (signal?.aborted) return cancelled();
         return resolvedFailedReply(enq.reason);
     }
     const enqJson = parseJsonObject(enq.text);
     if (!enqJson) {
-        if (signal?.aborted) return { cancelled: true };
+        if (signal?.aborted) return cancelled();
         return resolvedFailedReply("bad reply");
     }
     const rawId = [enqJson.dagRunId, enqJson.run_id, enqJson.dag_run_id, enqJson.id]
         .find((v) => (typeof v === "string" && v.trim()) || (typeof v === "number" && Number.isFinite(v)));
     if (rawId === undefined) {
-        if (signal?.aborted) return { cancelled: true };
+        if (signal?.aborted) return cancelled();
         return resolvedFailedReply("bad reply");
     }
     const returnedId = String(rawId).trim();
@@ -328,10 +327,6 @@ export async function attemptBoxJob({
     const abandon = async (reason) => {
         try { await stopOwn(); } catch { /* best effort; the fixed reason is what the caller sees */ }
         return { ok: false, fallback: true, reason };
-    };
-    const cancelled = async () => {
-        try { await stopOwn(); } catch { /* best effort; the caller only needs a nonzero exit */ }
-        return { cancelled: true };
     };
     if (signal?.aborted) return cancelled();
     let state = "unknown";
