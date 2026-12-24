@@ -6,7 +6,7 @@ import { readWorkbook } from "../src/session/xlsx-read.ts";
 import { XLSX_BOUNDS } from "../src/session/xlsx-wire.ts";
 import { FILE_PREVIEW_MAX } from "../src/session/session-host.ts";
 import { dateOf, isDateFormat } from "../src/session/xlsx-dates.ts";
-import { xmlScanner } from "../src/session/xlsx-xml.ts";
+import { XmlRefusal, xmlScanner } from "../src/session/xlsx-xml.ts";
 import { bookXml, parts, relsXml, sheetXml, stringsXml, stylesXml, xlsx, zipOf } from "./fixtures/xlsx-file.mjs";
 
 const read = (b, sheet, over = 0) => readWorkbook(b, sheet, over);
@@ -82,6 +82,8 @@ test("a part whose elements carry a prefix reads the same, and another vocabular
     const x = `<x:worksheet xmlns:x="m" xmlns:y="n"><x:sheetData><x:row r="1"><x:c r="A1"><x:v>7</x:v></x:c></x:row></x:sheetData></x:worksheet>`;
     assert.deepEqual(rowsOf(await read(xlsx("", { "xl/worksheets/sheet1.xml": x }))), { 1: ["7"] });
     assert.deepEqual(await read(xlsx("", { "xl/worksheets/sheet1.xml": x.replaceAll("x:c", "y:c") })), UNREAD);
+    // with no prefix an element is not the part's either, once the root carries one
+    for (const tag of ["c", "row"]) assert.deepEqual(await read(xlsx("", { "xl/worksheets/sheet1.xml": x.replaceAll(`x:${tag}`, tag) })), UNREAD, tag);
 });
 
 // --- dates ---
@@ -145,6 +147,11 @@ test("a sheet's name reads up to its bound and refuses the workbook one characte
     assert.deepEqual(await at(XLSX_BOUNDS.name + 1), REFUSED);
 });
 
+test("a sheet's name shows the character an escape in it stands for", async () => {
+    const r = await read(xlsx("", { "xl/workbook.xml": bookXml([["A_x0042_C", "rId1"]]) }));
+    assert.deepEqual(r.table.sheets, [{ name: "ABC" }]);
+});
+
 // --- the caps ---
 
 test("rows, columns and sheets past their caps are cut and said, and only when they hold something", async () => {
@@ -187,6 +194,17 @@ test("a value behind more white space than is kept refuses the workbook, and is 
     }
     assert.deepEqual(await read(xlsx(`<row r="1">${c("A1", `${" ".repeat(7003)}12345`)}</row>`)), REFUSED);
     assert.deepEqual(await read(xlsx(`<row r="1">${c("A1", " ".repeat(20_000))}</row>`)), REFUSED);
+    // what was kept ends exactly at the cell's bound, and more digits followed it
+    const kept = 7 * (XLSX_BOUNDS.cell + 1);
+    assert.deepEqual(await read(xlsx(`<row r="1">${c("A1", " ".repeat(kept - XLSX_BOUNDS.cell) + "1".repeat(5000))}</row>`)), REFUSED);
+});
+
+test("a value that is no text and fills the cell exactly is whole, and one character more is cut", async () => {
+    for (const type of ["n", "b", "e", "d"]) {
+        const at = async (n) => (await read(xlsx(`<row r="1">${c("A1", "7".repeat(n), `t="${type}"`)}</row>`))).table.rows[0].cells[0];
+        assert.deepEqual(await at(XLSX_BOUNDS.cell), { text: "7".repeat(XLSX_BOUNDS.cell) }, type);
+        assert.deepEqual(await at(XLSX_BOUNDS.cell + 1), { text: "7".repeat(XLSX_BOUNDS.cell), cut: true }, type);
+    }
 });
 
 test("a long cell is sent cut at the bound and the overlap, marked", async () => {
@@ -246,6 +264,7 @@ test("an element among the rows that the reader does not know answers unread, an
     const x = "<foo>9</foo>";
     for (const rows of [x, `<row r="1">${x}</row>`, `<row r="1"><c r="A1">${x}</c></row>`, `<row r="1"><c r="A1" t="inlineStr"><is>${x}</is></c></row>`, `<row r="1"><c r="A1"><v>1${x}</v></c></row>`, `<row r="1"><c r="A1" t="inlineStr"><is><t>a${x}</t></is></c></row>`, `<mc:AlternateContent>${x}</mc:AlternateContent>`]) assert.deepEqual(await read(xlsx(rows)), UNREAD, rows);
     assert.deepEqual(await read(xlsx(`<row r="1">${c("A1", 0, 't="s"')}</row>`, { "xl/sharedStrings.xml": stringsXml(`<t>a</t>${x}`) })), UNREAD);
+    for (const parent of ["t", "phoneticPr"]) assert.deepEqual(await read(xlsx(`<row r="1">${c("A1", 0, 't="s"')}</row>`, { "xl/sharedStrings.xml": stringsXml(`<${parent}>${x}</${parent}>`) })), UNREAD, `in a shared string's ${parent}`);
     assert.deepEqual(rowsOf(await read(xlsx(`<row r="1"><c r="A1"><v>1</v><extLst><ext>${x}</ext></extLst></c><extLst/></row>`))), { 1: ["1"] });
     assert.deepEqual(rowsOf(await read(xlsx("", { "xl/worksheets/sheet1.xml": sheetXml(`<row r="1">${c("A1", 1)}</row>`, x) }))), { 1: ["1"] }, "outside the rows it holds no cell");
 });
@@ -270,7 +289,7 @@ test("a part that is not plain, whole XML refuses the workbook", async () => {
     assert.equal(notUtf8.filter((b) => b === 0xff).length, 1);
     for (const [why, xml] of Object.entries({
         doctype: ok.replace("<worksheet", "<!DOCTYPE worksheet><worksheet"), "a custom entity": ok.replace("<v>1", "<v>&x;"), "a bare ampersand": ok.replace("<v>1", "<v>& 1"), "a NUL reference": ok.replace("<v>1", "<v>&#0;"), "a surrogate reference": ok.replace("<v>1", "<v>&#xD800;"),
-        "another encoding": ok.replace("UTF-8", "ISO-8859-1"), "bytes that are not UTF-8": notUtf8, "cut short": ok.slice(0, -3), "crossed tags": ok.replace("</v></c>", "</c></v>"), "two roots": `${ok}<a/>`, "text after the root": `${ok}x`,
+        "another encoding": ok.replace("UTF-8", "ISO-8859-1"), "bytes that are not UTF-8": notUtf8, "cut short": ok.slice(0, -3), "only its last closing tag missing": ok.slice(0, -"</worksheet>".length), "crossed tags": ok.replace("</v></c>", "</c></v>"), "two roots": `${ok}<a/>`, "a second root of the same name": `${ok}<worksheet/>`, "a CDATA of white space after the root": `${ok}<![CDATA[ ]]>`, "text after the root": `${ok}x`,
         "too deep": ok.replace("</worksheet>", `${"<a>".repeat(300)}${"</a>".repeat(300)}</worksheet>`), "an attribute twice": ok.replace('<c r="A1"', '<c r="A1" r="A1"'), "no quotes": ok.replace('<c r="A1"', "<c r=A1"), "a tag that does not end": `${ok.slice(0, -12)}<a ${"b".repeat(200_000)}`,
         "another root": ok.replaceAll("worksheet", "chartsheet"), "no rows element": "<worksheet/>", "two rows elements": ok.replace("</worksheet>", "<sheetData/></worksheet>"), empty: "",
     })) assert.deepEqual(await at(xml), REFUSED, why);
@@ -288,6 +307,40 @@ test("the scanner reads the same events however the bytes are cut into pieces", 
     const whole = run(xml.length);
     assert.deepEqual(whole, [["<", "a", "x", "1 > 2", "y", '<"'], ["t", "é😀 & "], ["<", "a/b"], [">", "a/b"], ["t", "<raw> ]] &amp;😀"], [">", "a"]]);
     for (let size = 1; size < 20; size++) assert.deepEqual(run(size), whole, `pieces of ${size}`);
+});
+
+/** The text a scanner hands over for these pieces, the last one ending the part. */
+const textOf = (...pieces) => {
+    let got = "";
+    const enc = new TextEncoder(), s = xmlScanner({ text: (_, t) => { got += t; } });
+    for (const p of pieces) s.write(enc.encode(p));
+    s.end();
+    return got;
+};
+/** The most characters of one tag (`TAG_MAX` in xlsx-xml.ts). */
+const TAG_MAX = 64 * 1024;
+
+test("a tag past its bound is refused, whole in one piece or while its end has not come", () => {
+    const write = (xml) => () => xmlScanner({}).write(new TextEncoder().encode(xml));
+    const tag = (n) => `<a x="${"b".repeat(n - '<a x=""'.length)}"`;
+    assert.equal(tag(TAG_MAX).length, TAG_MAX);
+    assert.doesNotThrow(write(`${tag(TAG_MAX)}>`), "whole, at the bound");
+    assert.throws(write(`${tag(TAG_MAX + 1)}>`), XmlRefusal, "whole, one character past it");
+    assert.doesNotThrow(write(tag(TAG_MAX)), "unfinished, at the bound");
+    assert.throws(write(tag(TAG_MAX + 1)), XmlRefusal, "unfinished, refused before the part ends");
+});
+
+test("a tab or a newline in an attribute's value reads as a space", () => {
+    let got;
+    xmlScanner({ open: (_, attrs) => { got = attrs().get("x"); } }).write(new TextEncoder().encode('<a x="1\t2\n3">'));
+    assert.equal(got, "1 2 3");
+});
+
+test("a CDATA section longer than a tag may be arrives whole, also when its end mark is cut by a piece's end", () => {
+    const long = "x".repeat(TAG_MAX + 100);
+    assert.equal(textOf("<a><![CDATA[", long, long, "]]></a>"), long + long);
+    assert.equal(textOf(`<a><![CDATA[${long}]]`, `y${long}]`, "]></a>"), `${long}]]y${long}`, "a `]]` that ends nothing is text");
+    assert.equal(textOf(`<a><![CDATA[${long}]]`, "></a>"), long);
 });
 
 // --- the zip ---

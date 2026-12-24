@@ -7,6 +7,7 @@ import { PREVIEW_SENTENCE } from "../src/session/files-preview.ts";
 import { FILE_PREVIEW_MAX } from "../src/session/session-host.ts";
 import { XLSX_BOUNDS } from "../src/session/xlsx-wire.ts";
 import { readWorkbook } from "../src/session/xlsx-read.ts";
+import { maskedSheet } from "../src/session/xlsx-mask.ts";
 import { createXlsxHost } from "../src/session/xlsx-host.ts";
 import { previewSessionFile } from "../src/sw/sw-files-preview.ts";
 import { createCommandHandler } from "../src/session/session-commands.ts";
@@ -87,6 +88,18 @@ test("a value that crosses the cell's cut is masked whole before the cut", async
         assert.deepEqual(cellsOf(r), [("x".repeat(before) + FAKE + "y".repeat(20)).slice(0, XLSX_BOUNDS.cell)], `after ${before}`);
         assert.deepEqual(r.ok.table.cut, ["cells"]);
     }
+});
+
+test("a cell is said to be cut when the reader cut it, and when only the masked text is too long", () => {
+    const cutOf = (cell, forms = []) => maskedSheet({ sheets: [{ name: "S" }], sheet: 0, rows: [{ n: 1, cells: [cell] }], cut: [] }, forms);
+    const full = "x".repeat(XLSX_BOUNDS.cell);
+    assert.deepEqual(cutOf({ text: full }).cut, []);
+    assert.deepEqual(cutOf({ text: full, cut: true }).cut, ["cells"], "cut by the reader, and the text it sent fits");
+    // a stand-in has the value's bytes, so for a value of two-byte characters it is twice as many characters
+    const value = "é".repeat(8), text = "x".repeat(XLSX_BOUNDS.cell - 8) + value, fake = "RDCTabcdefghijkl";
+    assert.deepEqual(cutOf({ text }).cut, []);
+    const r = cutOf({ text }, [form(value, fake)]);
+    assert.deepEqual([r.rows[0].cells[0], r.cut], [("x".repeat(XLSX_BOUNDS.cell - 8) + fake).slice(0, XLSX_BOUNDS.cell), ["cells"]]);
 });
 
 test("a mask that changes a date's number, or its text, shows that masked text alone", async () => {
