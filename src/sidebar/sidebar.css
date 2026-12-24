@@ -3608,6 +3608,18 @@ html[data-focus] .action-verb { font-weight: 500; }
 .site-box-first.site-box-last { box-shadow: inset 0 0 0 1px var(--warn); border-radius: 3px; }
 /* A paused call's own box, lit while the pointer or focus is on its card. */
 .site-box.is-hot { background: color-mix(in srgb, var(--warn) 55%, transparent); }
+/* The string that stands for an unquoted JSX template the model wrote, boxed as a paused call is but in the accent, so it
+   does not read as something waiting to be answered. */
+.tpl-box { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 0 1px var(--accent), inset 0 -1px var(--accent); }
+/* The box's left edge, on its first piece. */
+.tpl-box-first { box-shadow: inset 0 1px var(--accent), inset 0 -1px var(--accent), inset 1px 0 var(--accent); border-radius: 3px 0 0 3px; }
+/* The box's right edge, on its last piece. */
+.tpl-box-last { box-shadow: inset 0 1px var(--accent), inset 0 -1px var(--accent), inset -1px 0 var(--accent); border-radius: 0 3px 3px 0; }
+.tpl-box-first.tpl-box-last { box-shadow: inset 0 0 0 1px var(--accent); border-radius: 3px; }
+/* The template's source as the model wrote it, under the code that runs. */
+.tpl-source { margin-top: 8px; }
+/* What the source under it is, and its number among several. */
+.tpl-label { font-size: .85em; color: var(--fg-dim); margin: 0 0 4px; }
 /* The small number that ties a paused call in the code to its card, drawn on both only when 2+ asks of a cell wait. */
 .pause-badge { display: inline-block; min-width: 1.4em; margin-left: .3em; padding: 0 .35em; border-radius: 999px; background: var(--warn); color: var(--bg, #000); font: 600 .72em/1.5 var(--font-ui, system-ui); text-align: center; vertical-align: baseline; user-select: none; }
 .astep-approve.ask { position: relative; }
