@@ -88,6 +88,8 @@ const URL_ = "https://api.example/data";
 const ENDED = "was not approved (the run is not running here)";
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, ms = 5000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error("timed out waiting"); await tick(5); } return true; };
+/** A wait of at most `n` turns of the event loop, which throws with `why`. */
+const bounded = (p, why, n = 2000) => Promise.race([p, (async () => { for (let i = 0; i < n; i++) await tick(1); throw new Error(why); })()]);
 
 /** Whether the fake host's put reports a file already there (which always asks, whatever a policy says). */
 let putExists = false;
@@ -607,7 +609,7 @@ async function isolatedRun({ allKinds = false } = {}) {
             AbortController.prototype.abort = function (...a) { AbortController.prototype.abort = abort; abort.apply(this, a); landed(then()); };
             try {
                 void bg.send({ type: "CANCEL_RUN", payload: { runId: hash } }, EXT);
-                return await Promise.race([did, (async () => { for (let i = 0; i < 500; i++) await tick(1); throw new Error("the Stop's abort never landed"); })()]);
+                return await bounded(did, "the Stop's abort never landed");
             } finally { AbortController.prototype.abort = abort; }
         },
         release: async () => { openTurn(); for (const res of releases) res(undefined); await bg.context.__mlCancelAllRunsForTest(); },
@@ -653,6 +655,9 @@ test("a policy-allowed ml.sh call served to a detached isolated exec whose turn 
 
 // --- a turn's Stop and what its detached exec asks for ---
 
+/** What the lease's guard answers for every kind (sw-exec-task.ts `REFUSED`), so another error, a closed channel's say, is no pass. */
+const EXEC_REFUSED = "This exec's task was cancelled, so its ml.* calls now fail.";
+
 /** Each kind of call an approved script can make over its world's channel, and what serving one reaches. */
 const KINDS = [
     { kind: "ml.sh", req: SH_RUN, reached: (r) => r.host.count("start") + r.host.count("spawn") },
@@ -675,8 +680,8 @@ for (const { kind, req, reached } of KINDS) {
         try {
             const before = r.answers.length;
             await r.stopTurn(async () => { for (let i = 0; i < k; i++) await Promise.resolve(); r.post(req); });
-            await until(() => r.answers.length > before);
-            assert.match(r.answers.at(-1), /"error":/, r.answers.at(-1));
+            await bounded(until(() => r.answers.length > before), "the call was never answered");
+            assert.ok(r.answers.at(-1).includes(EXEC_REFUSED), r.answers.at(-1));
             assert.equal(reached(r), 0, "it reached nothing");
         } finally { await r.release(); }
     });

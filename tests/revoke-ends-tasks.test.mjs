@@ -640,6 +640,8 @@ async function heldExec(order, stop = null, act, answer) {
     const arm = new Promise((r) => { armed = r; });
     let ended;
     const holdEnds = new Promise((r) => { ended = r; });
+    // The exec takes its binding away as the last thing it does, whether or not it sent a script: from then on it sends none.
+    let left; const over = new Promise((r) => { left = r; });
     // The model's next answer, which would end the turn, waits until the Stop has landed or the script was sent.
     const placed = new Promise((r) => { go = r; });
     const send = () => {
@@ -665,6 +667,7 @@ async function heldExec(order, stop = null, act, answer) {
                 if (method === "Runtime.evaluate" && String(params?.expression ?? "").includes("__mlIsoStarted")) { seen.scripts.push(params); if (stop === "sent") send(); else if (stop === null) go(); return answer; }
                 if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1" } } };
                 if (method === "Debugger.setBreakpointsActive") armed();
+                if (method === "Runtime.removeBinding" && seen.held && String(params?.name).startsWith("__mlIso")) left();
                 if (method !== "Page.createIsolatedWorld") return undefined;
                 return (async () => {
                     seen.held = true;
@@ -682,7 +685,8 @@ async function heldExec(order, stop = null, act, answer) {
         if (stop !== null) await bounded(abortLands, "the Stop's abort never landed");
         else await bounded(act ? holdEnds : placed, act ? "the hold never ended" : "the script was never sent");
         go();
-        await sleep(100);
+        await bounded(over, "the exec call never ended");
+        await sleep(100);   // what its end sets off: the task's row, and a send to the page if there were one
         return Object.assign(run, { seen });
     } finally { AbortController.prototype.abort = abort; if (bg) { clock.now = realNow; bg.context.setTimeout = realTimeout; } }
 }
@@ -720,7 +724,7 @@ for (const order of ["attached", "task"]) {
 test("a script that returned in the step the Stop of its turn landed is recorded done, not cancelled", T, async () => {
     const run = await heldExec("task", "sent", undefined, { result: { value: { __mlWrapped: true, v: "the answer", logs: [] } } });
     try {
-        await until(async () => (await execRow(run)).status !== "running");
+        await bounded(until(async () => (await execRow(run)).status !== "running"), "the task never ended");
         assert.equal(run.seen.atAbort, 1);
         assert.equal((await execRow(run)).status, "done");
     } finally { await run.bg.context.__mlCancelAllRunsForTest(); }
@@ -739,9 +743,9 @@ test("control: with no Stop, that lease running out makes it a task and its scri
 test("an exec task the person cancels before its script is sent sends none, with no Stop of its turn", T, async () => {
     const run = await heldExec("task", null, async ({ bg, hash }) => {
         const row = async () => (await bg.send({ type: "TASK_LIST" }, { ...EXT })).data.rows.find((x) => x.owner.run === hash && x.kind === "exec");
-        await until(async () => !!(await row()));
+        await bounded(until(async () => !!(await row())), "the call never became a task");
         await bg.send({ type: "TASK_CANCEL", payload: { session: `local:${hash}`, run: hash, id: (await row()).id } }, { ...EXT });
-        await until(async () => (await row()).status !== "running");
+        await bounded(until(async () => (await row()).status !== "running"), "the cancelled task never ended");
     });
     try { assert.equal(run.seen.atAbort, null, "control: no Stop"); assert.equal(run.seen.scripts.length, 0); assert.equal(execToPage(run), 0); } finally { await run.bg.context.__mlCancelAllRunsForTest(); }
 });
