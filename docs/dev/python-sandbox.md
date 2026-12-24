@@ -804,8 +804,8 @@ readonly cells can import it, and nothing else can.
   any other lock row refuses the card as `not-shipped`. A shipped lock file is already in every locked-down worker (the
   start-up set and its lazy tooling load at boot), so approving one installs nothing.
 - **An approval installs into the run** (`installApproved`): each new wheel's archive is checked before anything
-  unpacks it (`pkg-archive.ts`: paths, symlinks, `.pth`, site hooks, RECORD, an inflation bound, import names the lock,
-  the dialect or an earlier install already takes); then a CANDIDATE readonly worker (`offscreen.ts` `installTest`) is
+  unpacks it (`pkg-archive.ts` over `src/zip-reader.ts`: paths, symlinks, `.pth`, site hooks, RECORD, an inflation
+  bound, import names the lock, the dialect or an earlier install already takes); then a CANDIDATE readonly worker (`offscreen.ts` `installTest`) is
   handed the run's installs and the new wheels after its lockdown and imports each new top-level module in a hardened
   cell (`pkg-install-test.ts`), with a 60 s deadline from spawn and the run's Stop. Only when it passes are the wheels
   added to the run's record (`sw-pkg-installs.ts`, `chrome.storage.session`), and only when that record is still the
