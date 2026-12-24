@@ -32,14 +32,45 @@ function callsOf(name) {
 
 // --- the senders: each call names its turn's check, or is listed as one a Stop does not hold back ---
 
-/** The functions that reach a page for a call, which take the check last. */
-const SENDERS = ["delegateSend", "cdpClick", "cdpKeyType", "cdpEval", "cdpShadowResolve", "cdpScreenshot", "ensureDebuggerAttached", "navigateFromNoTab", "workerLook", "workerLocate",
-    "workerVerify", "workerAnswerMedia", "workerPythonImage", "workerMint", "workerPageTable", "workerPageDocument"];
+/** The functions that reach a page for a call, which take the check last, each with the title (as its test writes it) of a row
+ *  that lands a Stop right before its send. */
+const SENDERS = {
+    delegateSend: "Stop between a ${name} call's dispatch and its send: nothing is sent to the page",
+    cdpClick: "Stop ${when}, before a debugger ${what}: no input is dispatched",
+    cdpKeyType: "Stop between a debugger type's focusing click and its keys: no key is dispatched",
+    cdpEval: "Stop ${when}, before a debugger exec: the script is not evaluated",
+    cdpShadowResolve: "Stop while the page answers, before a describe inside a sealed shadow root: the selector is not resolved",
+    cdpScreenshot: "Stop ${when}: a look takes no picture",
+    captureOwnTab: "Stop while the browser says whether the tab is showing, with the debugger off: a look takes no picture",
+    ensureDebuggerAttached: "Stop right before the debugger attaches for ${what}: it is not attached",
+    navigateFromNoTab: "Stop between an approved navigate from no tab and its open: no tab is opened",
+    workerLook: "Stop between two of a look's questions: the page is asked no more",
+    workerLocate: "Stop before a locate's first question: the page is asked nothing",
+    workerVerify: "Stop between a verify's questions: the page is asked no more",
+    workerAnswerMedia: "Stop while the page answers an answer's selector: no picture of the element is asked for",
+    workerPythonImage: "Stop between a python_exec's image and its first question: the page is not asked",
+    workerMint: "Stop between a python_exec's cast and its mint: the page mints no token",
+    workerPageTable: "Stop between a cell's ml.table and its send: the page is not asked for the table",
+    workerPageDocument: "Stop between a fetch of the page the run is on and its send: the page is not asked for its document",
+};
+/** The files those rows are in. */
+const ROW_FILES = ["tests/stopped-turn-routes.test.mjs", "tests/redteam-stopped-turn-routes.test.mjs", "tests/no-tab-run.test.mjs"];
+
+test("each sender names a row that exists", () => {
+    // A title is a whole string literal that starts a row: `test("…"`, or the first item of a table's line.
+    const rows = ROW_FILES.map((f) => fs.readFileSync(path.join(ROOT, f), "utf8")).join("\n");
+    const isRow = (title) => ["test(", "["].some((open) => ['"', "`"].some((q) => new RegExp(`^\\s*(for .*|\\]\\) )?${RegExp.escape(open + q + title + q)}`, "m").test(rows)));
+    assert.equal(isRow("Stop at a moment no row has"), false, "control");
+    for (const [sender, title] of Object.entries(SENDERS)) assert.ok(isRow(title), `${sender} names no row: "${title}"`);
+});
+
 /** The sends that pass no check, by file and sender: how many, and why a Stop does not hold them back. */
 const UNHELD = {
     "src/background.ts cdpClick": [1, "no page can send it (it is never relayed: tests/redteam.test.js, a forged CDP click); only an extension page could"],
     "src/background.ts cdpShadowResolve": [1, "a page's own read, which names no run and is not a run's to stop: it answers the same with no run, a live one and a stopped one (stopped-turn-routes.test.mjs)"],
-    "src/background.ts cdpScreenshot": [1, "a page's own capture request, which names no run"],
+    "src/background.ts cdpScreenshot": [1, "a page's own capture request: it names no run, so no turn's Stop is read, also when a page-built run's look or an approved script makes it; the origin and privacy gates apply"],
+    "src/background.ts captureOwnTab": [1, "a page's own capture request: it names no run, so no turn's Stop is read, also when a page-built run's look or an approved script makes it; the origin and privacy gates apply"],
+    "src/sw/sw-sessions.ts captureOwnTab": [1, "the person's own look at the tab"],
     "src/sw/adopt-run.ts delegateSend": [1, "an adopt: the run is placed, no call is made"],
     "src/sw/move-run.ts delegateSend": [2, "a turn's finish on the page it leaves"],
     "src/sw/sw-run-host.ts delegateSend": [1, "a turn's finish"],
@@ -47,7 +78,7 @@ const UNHELD = {
 
 test("each send of a run's call to a page is given its turn's stop, and the ones that are not are the listed ones", () => {
     const unheld = {};
-    for (const s of SENDERS) {
+    for (const s of Object.keys(SENDERS)) {
         const sites = callsOf(s);
         assert.ok(sites.length, `${s} is called somewhere: a renamed sender is renamed here`);
         for (const c of sites) {
@@ -61,7 +92,7 @@ test("each send of a run's call to a page is given its turn's stop, and the ones
 
 // --- the browser's own APIs: a new direct use is a new route ---
 
-const RAW = /\b(tabs\??\.(sendMessage|create|update|reload)|scripting\??\.executeScript|debugger\??\.sendCommand|userScripts\??\.execute)\b/g;
+const RAW = /\b(tabs\??\.(sendMessage|create|update|reload|captureVisibleTab)|scripting\??\.executeScript|debugger\??\.sendCommand|userScripts\??\.execute)\b/g;
 /** How many direct uses each worker file has. A changed count is a route to look at: one a run's call takes reads its
  *  turn's stop in the synchronous step of the send, and has a row in stopped-turn-routes.test.mjs. */
 const DIRECT = {
@@ -69,6 +100,7 @@ const DIRECT = {
     "src/sw/delegate-send.ts": 4,      // the call's send (checked), the ping, the rebuild of a discarded tab (checked)
     "src/sw/no-tab-nav.ts": 1,         // the open (checked)
     "src/sw/page-tools-read.ts": 1,    // the list of the page's own tools
+    "src/sw/sw-capture.ts": 2,         // a tab's own capture (checked), and an extension page's of the tab showing
     "src/sw/sw-cdp.ts": 11,            // the debugger's input, evaluate and resolve (checked), its lookups and its cleanup
     "src/sw/sw-crash-reload.ts": 1,
     "src/sw/sw-exec-task.ts": 1,       // halting an exec

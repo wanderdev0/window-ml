@@ -30,6 +30,10 @@ const T = { timeout: 60000 };
 const ON = { shellEnabled: true, shellRoots: ["/w/proj"] };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, ms = 5000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error("timed out waiting"); await sleep(10); } return true; };
+/** How many timer rounds a counted absence waits; its control shows the unwanted thing comes in far fewer. */
+const ROUNDS = 100;
+/** Let timer rounds pass until `f` holds, `max` at most: how many passed. */
+const rounds = async (f = () => false, max = ROUNDS) => { let n = 0; while (!f() && n < max) { await sleep(0); n++; } return n; };
 const OTHER = "https://other.example/data.json";
 const OTHER2 = "https://other.example/two.json";
 const ORIGIN = new URL(SITE.url).origin;
@@ -1011,6 +1015,13 @@ test("control: a site that still holds the level keeps its task running in the n
 // The approval goes with its tab. The run's site stays named (`ml_run_sites`) while the run has a turn, a task or an
 // unread result, so the loss reaches the run as it would with the tab open.
 
+/** Control for a kept site: a run with nothing left, its tab closed, has its site dropped within the rounds. */
+async function assertSiteDropped(bg) {
+    bg.closeTab(SITE.id);
+    const n = await rounds(() => !storedApproval(bg) && !storedSite(bg));
+    assert.ok(n < ROUNDS / 4, `control: with nothing left the site is dropped soon after the close (${n})`);
+}
+
 /** The person closes the tab the run was allowed on, and the worker has written what it keeps. */
 async function closeSiteTab(run) {
     run.bg.closeTab(SITE.id);
@@ -1064,6 +1075,11 @@ test("tab closed during a turn, then the agent level lost: the turn ends with th
 });
 
 test("tab closed during a turn of a run with no task, then the agent level lost: the site is kept while the turn runs, and the turn ends with the no-level text", T, async () => {
+    const idle = await levelRun({ script: [] });
+    try {
+        await until(() => !idle.turnLive());
+        await assertSiteDropped(idle.bg);
+    } finally { await end(idle); }
     let asked = false, answer;
     const held = new Promise((r) => { answer = r; });
     const run = await levelRun({ script: [], beforeModel: async () => { asked = true; await held; }, stopped: () => asked });
@@ -1075,7 +1091,7 @@ test("tab closed during a turn of a run with no task, then the agent level lost:
         port.send({ type: "events", sub: 1, hash: run.hash });
         const result = () => port.messages.map((m) => (m.type === "stream" && m.message?.type === "event" ? m.message.event : null)).filter((e) => e?.kind === "agent-result").at(-1);
         await closeSiteTab(run);
-        await sleep(100);   // a release after the close would have been written by now
+        await rounds();   // a release after the close would have been written by now
         assert.ok(run.turnLive(), "control: closing the tab leaves the turn running");
         assert.equal(storedSite(run.bg), ORIGIN);
         await dropLevel(run.bg);
@@ -1115,6 +1131,14 @@ test("a tab close that starts the worker: the stored approval's site is kept, an
 });
 
 test("tab closed while the run's stored tasks cannot be read: the site is kept, and once they can a lost level ends the task", T, async () => {
+    const idle = await keptRun();
+    let other;
+    try {
+        const session = structuredClone(idle.run.bg.sessionStore);
+        delete session[`ml_tasks:${idle.run.hash}`];
+        other = nextWorker(idle.run, idle.idb, {}, session);
+        await assertSiteDropped(other.bg);
+    } finally { await end(idle.run); await other?.bg.context.__mlCancelAllRunsForTest(); }
     const { run, idb } = await keptRun();
     const key = `ml_tasks:${run.hash}`;
     let next, failed = 0;
@@ -1124,7 +1148,7 @@ test("tab closed while the run's stored tasks cannot be read: the site is kept, 
         next.bg.closeTab(SITE.id);
         await until(() => !storedApproval(next.bg));
         await until(() => failed > 0);
-        await sleep(200);   // a release after the close would have been written by now
+        await rounds();   // a release after the close would have been written by now
         assert.equal(storedSite(next.bg), ORIGIN);
         sessionFails.get = undefined;
         await dropLevel(next.bg);
@@ -1223,11 +1247,15 @@ for (const marked of [true, false]) {
             // Neither an approval nor a site is left to say it, and the site holds the level again: only the row can.
             delete session.ml_start_approved; delete session.ml_run_sites;
             next = nextWorker(run, idb, { ml_site_agents: { [ORIGIN]: "always" } }, session, { ended: true, midTurn: true });
-            await next.bg.send({ type: "TASK_LIST" }, { ...EXT });
-            await until(() => next.rowOf()?.status === "failed");
+            const listed = next.bg.send({ type: "TASK_LIST" }, { ...EXT });
+            await rounds(() => next.rowOf()?.status === "failed", 5000);
+            assert.equal(next.rowOf()?.status, "failed");
+            // Counted from the row's end: the unmarked row's turn comes well inside what the marked row waits out.
+            const n = await rounds(() => next.turns() > 0);
+            await listed;
             const parked = await runLog({ bg: next.bg, hash: run.hash }, (e) => e.subsystem === "task" && e.kind === "parked");
             assert.equal(parked.length, 1, "control: it ended with no turn live");
-            if (marked) await sleep(400); else await until(() => next.turns() > 0);
+            if (!marked) assert.ok(n < ROUNDS / 4, `control: the turn starts soon after the row ends (${n})`);
             assert.equal(next.turns(), marked ? 0 : 1);
             assert.equal(cancelsOf(next.bg), 0, "control: nothing cancelled it");
         } finally { free?.(); await end(run); await next?.bg.context.__mlCancelAllRunsForTest(); }

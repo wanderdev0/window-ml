@@ -1648,6 +1648,8 @@ neither.
    The turn's abort is read in the synchronous step of the send, and it is the abort of the turn that made the call,
    never a later turn's. A click or a type stopped part way sends the release of each key or button it pressed and
    nothing more (`tests/stop-send-sites.test.mjs` walks the send sites).
+   A screenshot a page asks for itself (`ml.screenshot`, a look of a run the page still hosts) is outside a turn's Stop:
+   the request names no run, and an approved page may make it at any time.
    The code of a stopped turn that is still being interrupted has its own `ml` calls refused as they arrive, a policy's
    allow included, and `ml.fetch` reads it again right before the request, as for a task that is not running.
 

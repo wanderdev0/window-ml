@@ -396,6 +396,15 @@ test("with CDP off, the worker's capture is a captureVisibleTab of the run tab's
     } finally { w.page.close(); }
 });
 
+test("control: a CAPTURE_TAB the page does send is recorded, so the rows that find none mean none was sent", T, async () => {
+    const w = await startVisionRun({ model: "vlm-driver", approved: true, capture: () => PNG_VIEWPORT, turns: [{ name: "look", args: {} }] });
+    try {
+        assert.ok(!pageSent(w.page).includes("CAPTURE_TAB"), "the run's own look sends none");
+        void Promise.resolve(w.page.win.ml.screenshot()).catch(() => {});
+        await settle(() => pageSent(w.page).includes("CAPTURE_TAB"));
+    } finally { w.page.close(); }
+});
+
 test("native look of an element: the worker crops its capture to the element's box times the pixel ratio", T, async () => {
     const w = await startVisionRun({ model: "vlm-driver", dpr: 2, capture: () => PNG_VIEWPORT_2X, html: BTNS, before: verifyPage, turns: [{ name: "look", args: { selector: "#bar" } }] });
     try {
