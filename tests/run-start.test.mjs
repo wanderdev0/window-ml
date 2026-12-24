@@ -2126,14 +2126,16 @@ async function pythonRun(args, attack, pageTable) {
     await flush(30);
     const toPage = bg.tabMessages.filter(([, m]) => m.type === "RUN_TOOL_IN_PAGE" && m.payload.name === "python_exec" && !m.payload.renderOnly).map(([, m]) => m.payload);
     const pageReads = bg.tabMessages.filter(([, m]) => m.type === "RUN_TOOL_IN_PAGE" && m.payload.pageRead).map(([, m]) => JSON.parse(JSON.stringify(m.payload.pageRead)));
-    const shown = bg.tabMessages.filter(([, m]) => m.type === "ML_DEBUG_TO_PAGE" && !m.event?.pending && m.event?.renderIn?.tables).flatMap(([, m]) => JSON.parse(JSON.stringify(m.event.renderIn.tables)));
+    const shown = bg.tabMessages.filter(([, m]) => m.type === "ML_DEBUG_TO_PAGE" && !m.event?.pending && m.event?.renderIn?.tables).flatMap(([, m]) => [...m.event.renderIn.tables]);
     return { runs, stolen, toPage, pageReads, shown };
 }
-test("a worker-run cell's page table that the page cut is drawn as only the first rows", T, async () => {
-    for (const [truncated, want] of [[true, true], [undefined, undefined]]) {
+test("a worker-run cell's page table is drawn as only the first rows when the page answers exactly true, and never for another value", T, async () => {
+    for (const truncated of [true, undefined, "yes", 1, {}, false]) {
         const { shown } = await pythonRun({ code: `t = ml.table("table#sales")\nreturn 1` }, undefined, { ...PAGE_TABLE, truncated });
-        assert.equal(shown.length, 1, "positive control: the step drew the table it read");
-        assert.equal(shown[0].truncated, want);
+        const said = `the page answered ${JSON.stringify(truncated)}`;
+        assert.equal(shown.length, 1, `positive control: the step drew the table it read (${said})`);
+        assert.equal("truncated" in shown[0], truncated === true, `${said}: only exactly true gives the drawn table the key at all`);
+        assert.equal(shown[0].truncated, truncated === true ? true : undefined, said);
         assert.equal("rowCount" in shown[0], false);
     }
 });
