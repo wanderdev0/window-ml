@@ -13,6 +13,9 @@ const m = await import("../scripts/pr-intake.mjs");
 
 const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40), D = "d".repeat(40);
 
+/** What `postsOf` puts on a post of the repository owner's account: spread into the fixtures that skip it. */
+const BY_OWNER = { login: "wanderdev0", byOwner: true };
+
 // --- the file class ---
 
 test("a PR is exactly one class", () => {
@@ -78,7 +81,7 @@ test("a line with two closing hits is listed once", () => {
 
 // --- the verdict ---
 
-const post = (id, created_at, body) => ({ id, created_at, body });
+const post = (id, created_at, body) => ({ ...BY_OWNER, id, created_at, body });
 const plain = (sha) => ({ sha, parents: 1 });
 const merge = (sha, clean, ofMain = true) => ({ sha, parents: 2, clean, ofMain });
 
@@ -335,12 +338,12 @@ function reportChecks(comments, prOver = {}) {
     const ci = m.judgeCi([run(1, "tests", "completed", "success")], {}, []);
     return m.buildChecks(pr, [{ sha: H, parents: 1, message: "feat: x" }], [{ filename: "src/a.ts", status: "modified", additions: 1, deletions: 0 }], comments, ci, { commitChecks: [], clean: {}, ofMain: {} });
 }
-const named = (id, at) => ({ id, created_at: at, body: `Named ${H}, no change asked.`, kind: "issue" });
+const named = (id, at) => ({ ...BY_OWNER, id, created_at: at, body: `Named ${H}, no change asked.`, kind: "issue" });
 
 test("an earlier change-asked post is in --read: the naming supersedes it", () => {
     const checks = reportChecks([
-        { id: 1, created_at: "2026-01-01", body: `Reviewed at ${A}, change asked.`, kind: "issue" },
-        { id: 2, created_at: "2026-01-02", body: "fixed", kind: "issue" },
+        { ...BY_OWNER, id: 1, created_at: "2026-01-01", body: `Reviewed at ${A}, change asked.`, kind: "issue" },
+        { ...BY_OWNER, id: 2, created_at: "2026-01-02", body: "fixed", kind: "issue" },
         named(3, "2026-01-03"),
     ]);
     assert.equal(m.armLine(checks, { pr: 9, session: "s" }), "node scripts/merge-when-green.mjs 9 --wait --merge --session s --read 1,2,3");
@@ -348,10 +351,10 @@ test("an earlier change-asked post is in --read: the naming supersedes it", () =
 
 test("a post or inline comment after the naming is flagged, kept out of --read, and blocks the arm line", () => {
     const checks = reportChecks([
-        { id: 1, created_at: "2026-01-01", body: `Reviewed at ${A}, change asked.`, kind: "issue" },
+        { ...BY_OWNER, id: 1, created_at: "2026-01-01", body: `Reviewed at ${A}, change asked.`, kind: "issue" },
         named(3, "2026-01-03"),
-        { id: 4, created_at: "2026-01-04", body: "one question", kind: "issue" },
-        { id: 5, created_at: "2026-01-05", body: "inline", kind: "review-comment" },
+        { ...BY_OWNER, id: 4, created_at: "2026-01-04", body: "one question", kind: "issue" },
+        { ...BY_OWNER, id: 5, created_at: "2026-01-05", body: "inline", kind: "review-comment" },
     ]);
     const c = checks.find((x) => x.name === "posts after the naming");
     assert.equal(c.level, "flag");
@@ -363,7 +366,7 @@ test("a post or inline comment after the naming is flagged, kept out of --read, 
 test("a post created in the naming's own second counts as after the naming", () => {
     const checks = reportChecks([
         named(3, "2026-01-03T10:00:00Z"),
-        { id: 4, created_at: "2026-01-03T10:00:00Z", body: "same second", kind: "review-comment" },
+        { ...BY_OWNER, id: 4, created_at: "2026-01-03T10:00:00Z", body: "same second", kind: "review-comment" },
     ]);
     const c = checks.find((x) => x.name === "posts after the naming");
     assert.equal(c.level, "flag");
@@ -699,6 +702,7 @@ test("each destination: the human line ends in it and the flag carries `to`", ()
         ["test hooks", "coordinator", " -> coordinator"],
         ["hand-merge files", "coordinator", " -> coordinator"],
         ["posts after the naming", "coordinator", " -> coordinator"],
+        ["post from another account", "desk", " -> desk"],
         ["closing keywords", "lane", " -> lane"],
         ["footer", "lane", " -> lane"],
     ];
@@ -763,13 +767,13 @@ test("the verdict flag goes by its state: none to a first review, a change asked
     const FIRST = " -> reviewer (first review: see the `review` line below)", REREVIEW = " -> reviewer (re-review by the reviewer who asked; a clean merge of main needs none)";
     const none = v([]);
     assert.equal(lineOf([none], "verdict"), `flag  verdict: ${none.detail}${FIRST}`);
-    const asked = v([{ id: 1, created_at: "2026-01-01", body: `Reviewed at ${H}, change asked.` }]);
+    const asked = v([{ ...BY_OWNER, id: 1, created_at: "2026-01-01", body: `Reviewed at ${H}, change asked.` }]);
     assert.equal(asked.state, "change asked");
     assert.equal(lineOf([asked], "verdict"), `flag  verdict: ${asked.detail} -> lane (repair, then back to the reviewer who asked)`);
     assert.equal(m.withDestinations([asked])[0].to, "lane");
-    const askedOld = v([{ id: 1, created_at: "2026-01-01", body: `Reviewed at ${A}, change asked.` }]);
+    const askedOld = v([{ ...BY_OWNER, id: 1, created_at: "2026-01-01", body: `Reviewed at ${A}, change asked.` }]);
     assert.equal(lineOf([askedOld], "verdict"), `flag  verdict: ${askedOld.detail}${REREVIEW}`);
-    const namedOld = v([{ id: 1, created_at: "2026-01-01", body: `Named ${A}, no change asked.` }], H, [{ sha: A, parents: 1 }, { sha: H, parents: 1 }]);
+    const namedOld = v([{ ...BY_OWNER, id: 1, created_at: "2026-01-01", body: `Named ${A}, no change asked.` }], H, [{ sha: A, parents: 1 }, { sha: H, parents: 1 }]);
     assert.equal(namedOld.level, "flag");
     assert.equal(lineOf([namedOld], "verdict"), `flag  verdict: ${namedOld.detail}${REREVIEW}`);
     assert.equal(m.withDestinations([namedOld])[0].to, "reviewer");
@@ -784,7 +788,7 @@ test("through the real report: a change asked at the head goes to the lane, at a
         return m.finishReport(pr, files, checks, ci, { repo: R, session: "s", gh: fakeGh({}) });
     };
     const verdictOf = (r) => r.checks.find((c) => c.name === "verdict");
-    const post = (sha) => [{ id: 1, created_at: "2026-01-01", body: `Reviewed at ${sha}, change asked.`, kind: "issue" }];
+    const post = (sha) => [{ ...BY_OWNER, id: 1, created_at: "2026-01-01", body: `Reviewed at ${sha}, change asked.`, kind: "issue" }];
     const text = (r) => m.renderReport(r.checks, r.armLine).split("\n").find((l) => l.includes("  verdict: "));
     const atHead = verdictOf(report(post(H)));
     assert.equal(atHead.state, "change asked");
@@ -940,7 +944,7 @@ function mergeReport(comments, { clean = false, tip = false, merges = [EDIT] } =
     };
     return m.finishReport(pr, files, m.buildChecks(pr, commits, files, comments, ci, gitInfo), ci, { repo: R, session: "s", gh: fakeGh({}) });
 }
-const from = (work, session, body, id = 2, at = "2026-01-02") => ({ id, created_at: at, body: `${body}\n<!-- agent-post: harness=h work=${work} session=${session} -->`, kind: "issue" });
+const from = (work, session, body, id = 2, at = "2026-01-02") => ({ ...BY_OWNER, id, created_at: at, body: `${body}\n<!-- agent-post: harness=h work=${work} session=${session} -->`, kind: "issue" });
 const verdictAt = (sha, extra = "", id = 1, at = "2026-01-01") => from("reviews-2", "rev-1", `Named ${sha}, no change asked.${extra}`, id, at);
 const reading = (sha = EDIT) => from("reviews-2", "rev-1", `Merge edits read: ${sha}`);
 const editsOf = (r) => r.checks.find((c) => c.name === "merge edits unread");
@@ -992,7 +996,7 @@ test("prose naming the sha, a short, quoted or indented line, and a change-asked
 test("the reading line from the PR's own session, a non-reviewer or no agent-post line reads nothing", () => {
     const line = `Merge edits read: ${EDIT}`;
     const posts = [from("reviews-2", "lane-1", line), from("coordinator", "other", line), from("repl-specs", "other", line), from("lane", "other", line),
-        { id: 2, created_at: "2026-01-02", body: line, kind: "issue" }];
+        { ...BY_OWNER, id: 2, created_at: "2026-01-02", body: line, kind: "issue" }];
     for (const p of posts) {
         const r = mergeReport([verdictAt(EDIT), p]);
         assert.equal(editsOf(r).level, "flag", p.body);
@@ -1110,7 +1114,7 @@ test("P6 a work that only contains reviews-<n>, a line with no session, and a qu
     const line = `Merge edits read: ${EDIT}`;
     const quoted = `<!-- agent-post: harness=h work=reviews-2 session=rev-1 -->\n${line}`;
     const posts = [from("old-reviews-2", "other", line), from("reviews-2x", "other", line), from("lane", "lane-1", quoted),
-        { id: 2, created_at: "2026-01-02", body: `${line}\n<!-- agent-post: harness=h work=reviews-2 -->`, kind: "issue" }];
+        { ...BY_OWNER, id: 2, created_at: "2026-01-02", body: `${line}\n<!-- agent-post: harness=h work=reviews-2 -->`, kind: "issue" }];
     for (const p of posts) assert.equal(editsOf(mergeReport([verdictAt(EDIT), p])).level, "flag", p.body);
 });
 
@@ -1161,7 +1165,7 @@ test("a clearance that is not on a line of its own is still one to read", () => 
 
 test("a clearance under another work slug, or with no agent-post line, is still one to read", () => {
     for (const work of ["reviews-2", "lane", "repl-specs-2", "old-repl-specs"]) stillToRead(clearedChecks(CLEAR, work), work);
-    stillToRead(reportChecks([named(3, "2026-01-03"), { id: 4, created_at: "2026-01-04", body: CLEAR, kind: "issue" }]));
+    stillToRead(reportChecks([named(3, "2026-01-03"), { ...BY_OWNER, id: 4, created_at: "2026-01-04", body: CLEAR, kind: "issue" }]));
 });
 
 test("a clearance that also says change asked is still one to read", () => {
@@ -1175,4 +1179,155 @@ test("a clearance clears its own post only, and an ordinary post after the namin
     const checks = reportChecks([named(3, "2026-01-03"), from("repl-specs", "coord-1", CLEAR, 4, "2026-01-04"), from("lane", "lane-1", "one question", 5, "2026-01-05")]);
     assert.equal(m.armLine(checks, { pr: 9 }), "not armable: posts after the naming");
     assert.deepEqual(checks.find((c) => c.name === "posts after the naming").items, ["post after the naming: 5"]);
+});
+
+// --- a post counts only from the repository owner's account ---
+
+const OWNER = "wanderdev0", OTHER = "someone-else";
+/** A comment as GitHub's REST lists give it; no `login` leaves `user` null, as for a deleted account. */
+const raw = (id, login, body, day = id) => ({ id, created_at: `2026-01-0${day}T00:00:00Z`, body, user: login ? { login } : null });
+const footed = (work, session, body) => `${body}\n<!-- agent-post: harness=h work=${work} session=${session} -->`;
+const posts = (...issue) => m.postsOf({ issue }, R);
+const NAMING = `Named ${H}, no change asked.`, ASKING = `Reviewed at ${H}, change asked.`;
+const checkOf = (checks, name) => checks.find((c) => c.name === name);
+/** The report's lines that flag a post from another account. */
+const othersOf = (checks) => m.renderReport(checks, "ARM").split("\n").filter((l) => l.includes("  post from another account: "));
+const otherLine = (id, by) => `flag  post from another account: ${id} by ${by}, not the repository owner; someone must read it, then add ${id} to \`--read\` by hand -> desk`;
+/** The accounts that are not the owner's: another login, one that only contains the owner's, and none at all. */
+const NOT_OWNER = [OTHER, `${OWNER}-2`, `x${OWNER}`, null];
+
+test("a naming from another account is no verdict, whatever its footer says", () => {
+    for (const login of NOT_OWNER) {
+        for (const body of [NAMING, footed("reviews-2", "rev-1", NAMING)]) {
+            const checks = reportChecks(posts(raw(1, login, body)));
+            assert.equal(checkOf(checks, "verdict").state, "none or stale", String(login));
+            assert.match(m.armLine(checks, { pr: 9 }), /^not armable: verdict/, String(login));
+        }
+    }
+    assert.equal(checkOf(reportChecks(posts(raw(1, OWNER, NAMING))), "verdict").state, "named");
+});
+
+test("a change asked from another account is no verdict, and the owner's naming stands beside it", () => {
+    const checks = reportChecks(posts(raw(1, OWNER, NAMING), raw(2, OTHER, ASKING)));
+    assert.equal(checkOf(checks, "verdict").state, "named");
+    assert.equal(m.armLine(checks, { pr: 9, session: "s" }), ARM_PREFIX + "1");
+});
+
+test("the owner's change asked stays the latest verdict when a later post from another account names the same head", () => {
+    const checks = reportChecks(posts(raw(1, OWNER, ASKING), raw(2, OTHER, footed("reviews-2", "rev-1", NAMING))));
+    const v = checkOf(checks, "verdict");
+    assert.equal(v.state, "change asked");
+    assert.match(v.detail, /\(post 1\) is the latest verdict/);
+    assert.match(m.armLine(checks, { pr: 9 }), /^not armable: verdict/);
+});
+
+test("an inline comment or a review from another account is no verdict either; the owner's review is", () => {
+    const review = (login) => ({ id: 1, submitted_at: "2026-01-01T00:00:00Z", body: NAMING, user: { login } });
+    const state = (lists) => checkOf(reportChecks(m.postsOf(lists, R)), "verdict").state;
+    assert.equal(state({ inline: [raw(1, OTHER, NAMING)] }), "none or stale");
+    assert.equal(state({ inline: [raw(1, OWNER, NAMING)] }), "named");
+    assert.equal(state({ reviews: [review(OTHER)] }), "none or stale");
+    assert.equal(state({ reviews: [review(OWNER)] }), "named");
+});
+
+test("another account's verdict is no base for the removed test lines", () => {
+    const marks = m.verdictMarks(posts(raw(1, OWNER, `Reviewed at ${A}, change asked.`), raw(2, OTHER, `Named ${B}, no change asked.`)));
+    assert.deepEqual(m.deltaBase(marks, () => true), { sha: A });
+});
+
+test("a coordinator clearance from another account does not count and is left out of --read", () => {
+    const later = (login) => reportChecks(posts(raw(3, OWNER, NAMING), raw(4, login, footed("repl-specs", "coord-1", CLEAR))));
+    for (const login of NOT_OWNER) {
+        assert.equal(m.armLine(later(login), { pr: 9, session: "s" }), ARM_PREFIX + "3", String(login));
+        assert.equal(othersOf(later(login)).length, 1, String(login));
+    }
+    assert.equal(m.armLine(later(OWNER), { pr: 9, session: "s" }), ARM_PREFIX + "3,4");
+});
+
+test("a merge-edits-read line from another account reads nothing", () => {
+    const report = (login) => mergeReport(posts(raw(1, login, footed("reviews-2", "rev-1", `Merge edits read: ${EDIT}`)), raw(2, OWNER, `Named ${EDIT}, no change asked.`)));
+    for (const login of NOT_OWNER) {
+        assert.equal(editsOf(report(login)).level, "flag", String(login));
+        assert.match(report(login).armLine, NOT_ARMED, String(login));
+    }
+    assert.equal(report(OWNER).armLine, ARM_PREFIX + "1,2");
+});
+
+test("another account's post before the naming is left out of --read and flagged with its login", () => {
+    const checks = reportChecks(posts(raw(1, OTHER, NAMING), raw(2, null, "hello"), raw(3, OWNER, NAMING)));
+    assert.equal(m.armLine(checks, { pr: 9, session: "s" }), ARM_PREFIX + "3");
+    assert.deepEqual(othersOf(checks), [otherLine(1, OTHER), otherLine(2, "an unknown account")]);
+    assert.equal(m.exitCode(checks), 1);
+    const lines = m.renderReport(checks, "ARM").split("\n");
+    assert.ok(lines.includes(`        1  2026-01-01T00:00:00Z  issue  by ${OTHER}, not the repository owner  ${NAMING}`), lines.join("\n"));
+    assert.ok(lines.includes(`        3  2026-01-03T00:00:00Z  issue  ${NAMING}`), lines.join("\n"));
+});
+
+test("another account's post after the naming is left out of --read and flagged with its login; the arm line is still printed", () => {
+    const checks = reportChecks(posts(raw(3, OWNER, NAMING), raw(4, OTHER, "one question")));
+    assert.equal(m.armLine(checks, { pr: 9, session: "s" }), ARM_PREFIX + "3");
+    assert.deepEqual(othersOf(checks), [otherLine(4, OTHER)]);
+    assert.equal(checkOf(checks, "posts after the naming").level, "ok");
+});
+
+test("with no naming, another account's post is flagged too", () => {
+    assert.deepEqual(othersOf(reportChecks(posts(raw(1, OTHER, "hello")))), [otherLine(1, OTHER)]);
+});
+
+test("with only the owner's posts the arm line lists them as before and nothing is flagged for its account", () => {
+    const checks = reportChecks(posts(raw(1, OWNER, ASKING), raw(2, OWNER, "fixed"), raw(3, OWNER, NAMING)));
+    assert.equal(m.armLine(checks, { pr: 9, session: "s" }), ARM_PREFIX + "1,2,3");
+    assert.deepEqual(othersOf(checks), []);
+    assert.equal(m.exitCode(checks), 0);
+    const after = reportChecks(posts(raw(3, OWNER, NAMING), raw(4, OWNER, "one question")));
+    assert.equal(m.armLine(after, { pr: 9 }), "not armable: posts after the naming");
+    assert.deepEqual(checkOf(after, "posts after the naming").items, ["post after the naming: 4"]);
+});
+
+test("the owner's login is compared without regard to case, against the owner of the repository asked about", () => {
+    const state = (login, repo) => checkOf(reportChecks(m.postsOf({ issue: [raw(1, login, NAMING)] }, repo)), "verdict").state;
+    assert.equal(state("WanderDev0", R), "named");
+    assert.equal(state(OWNER, "WANDERDEV0/window-ml"), "named");
+    assert.equal(state("o", "o/other"), "named");
+    assert.equal(state(OWNER, "o/other"), "none or stale");
+});
+
+/** A post as the repository's own workflow writes it; `user` may override the account. */
+const botPost = (id, body, user = {}) => ({ ...raw(id, "x", body), user: { login: "github-actions[bot]", type: "Bot", ...user } });
+const NOTICE = "<!-- pr-conflicts -->\nThis branch conflicts with main.";
+/** The report's text and exit code over these issue comments. */
+const reportOf = (...issue) => {
+    const checks = reportChecks(posts(...issue));
+    return { text: m.renderReport(checks, m.armLine(checks, { pr: 9, session: "s" })), exit: m.exitCode(checks) };
+};
+
+test("the repository workflow's conflict notice is not flagged: the report is the one an owner's post gives", () => {
+    const before = reportOf(botPost(1, NOTICE), raw(3, OWNER, NAMING));
+    assert.deepEqual(before, reportOf(raw(1, OWNER, NOTICE), raw(3, OWNER, NAMING)));
+    assert.equal(before.exit, 0);
+    assert.equal(before.text.split("\n").at(-1), ARM_PREFIX + "1,3");
+    assert.ok(before.text.includes("        1  2026-01-01T00:00:00Z  issue  <!-- pr-conflicts -->\n"), before.text);
+    const after = reportOf(raw(3, OWNER, NAMING), botPost(4, NOTICE));
+    assert.deepEqual(after, reportOf(raw(3, OWNER, NAMING), raw(4, OWNER, NOTICE)));
+    assert.equal(after.text.split("\n").at(-1), "not armable: posts after the naming");
+    assert.ok(after.text.includes("        post after the naming: 4\n"), after.text);
+    assert.deepEqual(reportOf(botPost(1, NOTICE)), reportOf(raw(1, OWNER, NOTICE)));
+});
+
+test("the repository workflow's post is no verdict, no clearance and no reading line", () => {
+    assert.equal(checkOf(reportChecks(posts(botPost(1, footed("reviews-2", "rev-1", NAMING)))), "verdict").state, "none or stale");
+    const asked = checkOf(reportChecks(posts(raw(1, OWNER, ASKING), botPost(2, NAMING))), "verdict");
+    assert.equal(asked.state, "change asked");
+    stillToRead(reportChecks(posts(raw(3, OWNER, NAMING), botPost(4, footed("repl-specs", "coord-1", CLEAR)))));
+    const read = mergeReport(posts(botPost(1, footed("reviews-2", "rev-1", `Merge edits read: ${EDIT}`)), raw(2, OWNER, `Named ${EDIT}, no change asked.`)));
+    assert.equal(editsOf(read).level, "flag");
+});
+
+test("another bot's login, or the workflow's login on an account that is not a Bot, is another account", () => {
+    const users = [{ login: "dependabot[bot]" }, { login: "some-app[bot]" }, { login: "GitHub-Actions[bot]" }, { login: "github-actions" }, { type: "User" }, { type: undefined }];
+    for (const user of users) {
+        const checks = reportChecks(posts(botPost(1, NOTICE, user), raw(3, OWNER, NAMING)));
+        assert.deepEqual(othersOf(checks), [otherLine(1, user.login || "github-actions[bot]")], JSON.stringify(user));
+        assert.equal(m.armLine(checks, { pr: 9, session: "s" }), ARM_PREFIX + "3", JSON.stringify(user));
+    }
 });

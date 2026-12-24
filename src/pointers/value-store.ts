@@ -153,6 +153,10 @@ function heldBytes(rows: readonly ValueRow[]): number {
     return heldAfter(rows.filter((r) => r.held && r.sessions.length), []);
 }
 
+/** What a page is answered for a stored table's key it may not read. One text for every case (held by another run, held by
+ *  nobody, never stored, evicted, the store could not be listed), so the answer says nothing about any key. */
+export const TABLE_NOT_HELD = "Refused: no run on this page holds that stored table. Re-run the step that made it.";
+
 /** A read of a key the store does not hold. The message is what a model or a person reads, so it says why when it knows. */
 export class ValueMissing extends Error {
     readonly key: string;
