@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FETCH_TABLE_MAX, fetchedTable, wholeSheet } from "../src/table/fetched-table.ts";
 import { asTable, storedColumns, tableFromDelimited, tableOf, tablePreview, MAX_TABLE_ROWS } from "../src/table/table-data.ts";
+import { LOG_TABLE_ROWS } from "../src/table/table-preview.ts";
 import { derivedFetchFields } from "../src/ml/fetch-result.ts";
 
 const CALL = 'ml.table("https://a.example/t.csv")';
@@ -64,6 +65,34 @@ test("a stored body past the row cap: the log's columns, first row and count are
         assert.deepEqual(t.columns.map((c) => read.columns[c][0]), t.preview[0], name);
         if (rowCount !== undefined) assert.equal(read.rowCount, rowCount, name);
     }
+});
+
+test("a clipped text's last record is a fragment: the log leaves it out when its parse got that far, and loses nothing when it did not", () => {
+    const stored = (n) => csv(`${lines(n)}\n${n},f`, { truncated: true, bodyLines: 9001, valueKey: "k6" });
+    // n whole records and the fragment; the log keeps at most LOG_TABLE_ROWS of them.
+    for (const [n, kept] of [[50, 50], [LOG_TABLE_ROWS - 1, LOG_TABLE_ROWS - 1], [LOG_TABLE_ROWS, LOG_TABLE_ROWS], [LOG_TABLE_ROWS + 1, LOG_TABLE_ROWS]]) {
+        const r = stored(n);
+        for (const opts of [{ raw: true }, { header: true }, { delimiter: "," }]) {
+            const { preview } = fetchedTable(r, CALL, opts);
+            assert.deepEqual([preview.length, String(preview.at(-1)[0])], [kept, String(kept - 1)], `${n} ${JSON.stringify(opts)}`);
+        }
+        // With no option the preview is the cache's own parse, which the log cuts.
+        assert.equal(fetchedTable(r, CALL, {}).preview.length, n);
+    }
+    // The header line read as a record takes one of the places.
+    assert.equal(fetchedTable(stored(50), CALL, { header: false }).preview.length, 51);
+});
+
+test("a text held to its end loses no record from the log, even when another delimiter joins its lines into one", () => {
+    // Under "," a quote inside a field is a character; under ";" it opens a field that runs to the last line.
+    const text = 'id;w,v\nx;"1,2\n' + "3,4\n".repeat(MAX_TABLE_ROWS) + '5,6"';
+    const r = csv(text, { valueKey: "k7" });
+    assert.equal(r.table.delimiter, ",");
+    assert.equal(fetchedTable(r, CALL, { raw: true }).preview.length, LOG_TABLE_ROWS);
+    const joined = fetchedTable(r, CALL, { delimiter: ";" });
+    assert.deepEqual([joined.kind, joined.preview.length, joined.preview[0][0]], ["stored", 1, "x"]);
+    // Control: the same text clipped at the cap has only the fragment there.
+    assert.deepEqual(fetchedTable({ ...r, truncated: true }, CALL, { delimiter: ";" }).preview, []);
 });
 
 test("the head of a stored body keeps the whole parse's header: numbers in its first rows do not turn the header line into a record", () => {

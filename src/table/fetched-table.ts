@@ -57,10 +57,13 @@ export function fetchedTable(cached: FetchResult & { table: TableLike }, call: s
     const head = overridden
         ? tableFromDelimited(cached.text, { raw: true, maxRows: HEAD_ROWS, delimiter: own.delimiter, ...(opts.delimiter === undefined ? { header: !own.headerless } : {}), ...given })
         : own;
-    // The log's rows are the ones this call reads: the same text under the same delimiter, header and raw.
-    const preview = overridden
-        ? tableFromDelimited(cached.text, { raw: !!opts.raw, maxRows: LOG_TABLE_ROWS, delimiter: head.delimiter, header: !head.headerless }).rows
-        : own.rows;
+    // The log's rows are the ones this call reads: the same text under the same delimiter, header and raw. A text clipped
+    // at the cap ends inside a record, so a parse that got to its end drops the last one, as the cache's own parse did.
+    let preview = own.rows;
+    if (overridden) {
+        const t = tableFromDelimited(cached.text, { raw: !!opts.raw, maxRows: LOG_TABLE_ROWS, delimiter: head.delimiter, header: !head.headerless });
+        preview = cached.truncated && !isPrefix(t) ? t.rows.slice(0, -1) : t.rows;
+    }
     // The source's records are counted once, by the cache's parse: a header line is one of them, or it is not. Another
     // delimiter can join or split lines at its quotes, so there the count is left out and the log says "first rows".
     const total = own.shape?.[0], recount = head.delimiter !== own.delimiter;
