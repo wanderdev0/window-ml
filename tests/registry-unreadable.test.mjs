@@ -165,6 +165,30 @@ test("the housekeeping record: once per stored content however many crossings me
     } finally { housekeeping.record = record; }
 });
 
+test("the same content met again after a repair is recorded again", async () => {
+    const seen = [];
+    const record = housekeeping.record;
+    housekeeping.record = (r) => seen.push(r);
+    try {
+        cold("secrets");
+        await S.forModel(TEXT);
+        assert.equal(seen.length, 1, "control: recorded the first time");
+        change(GOOD);
+        assert.equal((await S.forModel(TEXT)).text, `before ${MARK} after`, "control: repaired");
+        change("secrets");
+        await S.forModel(TEXT);
+        const bare = { level: "warn", subsystem: "secrets", kind: "registry-unreadable" };
+        assert.deepEqual(seen, [bare, bare]);
+    } finally { housekeeping.record = record; }
+});
+
+test("a draft's scan over a list that needs repair tells the person where to look", async () => {
+    cold(GOOD);
+    assert.equal((await S.scanTurn([TEXT])).spans[0].length, 1, "control: a good list is scanned");
+    cold("secrets");
+    await assert.rejects(S.scanTurn([TEXT]), (e) => e instanceof P.TurnUnreadable && /Settings, Secrets shows which ones\./.test(e.message));
+});
+
 test("the person is told where to look, and a page is told nothing new", async () => {
     cold("secrets");
     await assert.rejects(S.forTurn(), /Settings, Secrets shows which ones\./);
@@ -228,6 +252,16 @@ test("repair, one entry at a time: the rest stay as stored, and the scrub opens 
     const r = await R.secretRegistryOp({ op: "remove", name: "LATER" });
     assert.deepEqual(r.data, { names: [NAME, "OTHER", "NEW"], count: 3 });
     assert.equal((await S.forModel(`${TEXT} typed-again-1`)).text, `before ${MARK} after [REDACTED:OTHER]`);
+});
+
+test("a remove takes its one entry and leaves every other as stored, the unreadable ones included", async () => {
+    const later = { name: "LATER", value: "later-form-value", v: 2 };
+    const rest = [7, { name: "odd name" }];
+    cold([...GOOD, { name: "OTHER" }, later, ...rest]);
+    await R.secretRegistryOp({ op: "remove", name: "OTHER" });
+    assert.deepEqual(store.data[KEY], [...GOOD, later, ...rest], "an unreadable one removed");
+    await R.secretRegistryOp({ op: "remove", name: NAME });
+    assert.deepEqual(store.data[KEY], [later, ...rest], "a readable one removed");
 });
 
 test("a list that is not one: an add and a remove are refused and change nothing; only drop-unreadable empties it", async () => {

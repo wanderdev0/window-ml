@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
 
-let h, render, M, doc;
+let h, render, M, doc, asked;
 const sent = [];
 let names = ["GITHUB_TOKEN", "DB_PASSWORD"];
 let answer = (p) => {
@@ -27,6 +27,7 @@ before(async () => {
     doc = dom.window.document;
     ({ h, render } = require_("preact"));
     M = await import("../src/sidebar/settings/secrets-section.tsx");
+    ({ secretAsked: asked } = await import("../src/sidebar/settings/secret-asked.ts"));
 });
 
 const tick = () => new Promise((r) => setTimeout(r, 40));
@@ -264,6 +265,47 @@ test("the form's own check takes an unreadable name as a replacement when the st
     assert.deepEqual(ops(), []);
     await fill("STRIPE_KEY");
     assert.deepEqual(ops(), [{ op: "add", name: "STRIPE_KEY", value: VALUE }]);
+});
+
+test("Enter again clears a standing error", async (t) => {
+    const host = await showAnswering(t, (p) => (p.op ? { error: "no room" } : { data: mixed() }));
+    await click(host.querySelector('[data-secret-name="STRIPE_KEY"]'), "Remove");
+    assert.match(host.querySelector(".secrets-err").textContent, /no room/, "control: an error stands");
+    await click(host, "Enter again");
+    assert.equal(host.querySelector(".secrets-err"), null);
+});
+
+test("the warning about an unreadable store is an alert", async (t) => {
+    for (const view of [mixed(), wholeList()]) {
+        const host = await showView(t, view);
+        assert.equal(host.querySelector(".secrets-unreadable").getAttribute("role"), "alert");
+    }
+});
+
+// --- a redaction pill's click, over a list that cannot all be read ---
+
+/** A pill's click for `name`, landing on the section already drawn. */
+const ask = (name) => settled(() => { asked.value = name; });
+
+for (const [what, view, name] of [
+    ["a name among the unreadable ones", mixed(0), "STRIPE_KEY"],
+    ["a name when the whole list cannot be read", wholeList(), "OLD_TOKEN"],
+    ["a name when some entries have no readable name", { names: ["GITHUB_TOKEN"], count: 2, unreadable: { names: [], unnamed: 1, whole: false } }, "OLD_TOKEN"],
+]) {
+    test(`no "gone" note for ${what}`, async (t) => {
+        const host = await showView(t, view);
+        await ask(name);
+        assert.equal(asked.value, null, "control: the ask was read");
+        assert.equal(host.querySelector(".secrets-gone"), null);
+    });
+}
+
+test("a later click on a present name clears an earlier \"gone\" note", async (t) => {
+    const host = await showView(t, { names: ["GITHUB_TOKEN"], count: 1 });
+    await ask("OLD_TOKEN");
+    assert.ok(host.querySelector(".secrets-gone"), "control: the note stands");
+    await ask("GITHUB_TOKEN");
+    assert.equal(host.querySelector(".secrets-gone"), null);
 });
 
 for (const [how, reply] of [["an error", () => ({ error: "boom" })], ["no answer", () => undefined]]) {

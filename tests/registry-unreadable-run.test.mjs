@@ -79,6 +79,38 @@ test("a tool's own refusal never reaches the model while the list cannot be read
     assert.ok(!bad.read[0].includes("abcdef1") && !/withheld|no such|dereference/i.test(bad.read[0]), `the refusal's own text reached the model: ${bad.read[0]}`);
 });
 
+// --- when the repair sentence is left out ---
+
+test("a result withheld for a reason other than the list's form carries no repair sentence", T, async () => {
+    let failed = 0;
+    // The settings read the result's last scrub makes fails; every other read of them answers.
+    const bad = await heldRun("worker", (w) => {
+        const sync = w.bg.context.chrome.storage.sync;
+        const get = sync.get;
+        sync.get = async (d) => {
+            const at = new Error().stack;
+            if (/\bconfigSecrets\b/.test(at) && /\bforModel\b/.test(at)) { failed++; throw new Error("the settings cannot be read"); }
+            return get(d);
+        };
+    });
+    assert.ok(failed >= 1, "control: the scrub's read failed");
+    assert.equal(bad.read.length, 1);
+    assert.ok(bad.read[0].startsWith(PLAIN), `control: the result was withheld: ${bad.read[0]}`);
+    assert.ok(!bad.read[0].includes(REPAIR), bad.read[0]);
+    const unknown = await heldRun("worker", (w) => w.bg.setLocal({ [KEY]: BAD }));
+    assert.ok(unknown.read[0].startsWith(`${PLAIN} ${REPAIR}`), `control: the same run over an unknown form is told: ${unknown.read[0]}`);
+});
+
+test("a page-built run handed to the worker reads no repair sentence", T, async () => {
+    const bad = await heldRun("page", (w) => w.bg.setLocal({ [KEY]: BAD, ml_site_always: [], ml_site_agents: {} }));
+    assert.ok((await bad.w.log()).some((r) => r.kind === "handed-to-worker"), "control: the run was handed over");
+    assert.equal(bad.read.length, 1);
+    assert.ok(bad.read[0].startsWith(PLAIN), `control: the result was withheld: ${bad.read[0]}`);
+    assert.ok(!bad.read[0].includes(REPAIR), bad.read[0]);
+    const built = await heldRun("worker", (w) => w.bg.setLocal({ [KEY]: BAD }));
+    assert.ok(built.read[0].startsWith(`${PLAIN} ${REPAIR}`), `control: a worker-built run is told: ${built.read[0]}`);
+});
+
 // --- who may read or repair the list ---
 
 test("no page, content script or HUD frame reads or changes the list; an extension page does", T, async () => {
