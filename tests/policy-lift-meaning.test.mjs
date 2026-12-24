@@ -12,12 +12,15 @@ const OLD_RULES = [
     ["deny", "the element by the call's name", '(c) => c.argv.some((x) => c.startsWith("g"))'],
     ["deny", "prefix of the list", '(c) => c.argv.startsWith("g")'],
     ["ask", "element index", '(c) => c.argv.some((x) => x[0] === "g")'],
+    ["deny", "a list that is not empty", '(c) => (c.argv[0] === "git" && c.paths.some((x) => true))'],
     ["allow", "a rule that still lifts", '(c) => (c.argv[0] === "git" && c.argv.length === 2)'],
 ].map(([effect, label, source], i) => ({ id: `old-${i}`, scope: "run", consumer: "sh", effect, label, source, origin: "proposed", created: 1 }));
+/** Every write the store made, so the last row can read what became of the rules above. */
+const WRITES = [];
 globalThis.chrome = {
     runtime: { id: "test", onMessage: { addListener() {} }, getURL: (p) => p },
     storage: {
-        local: { get: async (keys) => (Array.isArray(keys) && keys.includes("ml_policies_run") ? structuredClone({ ml_policies_run: { [OLD_RUN]: OLD_RULES } }) : {}), set: async () => {}, remove: async () => {} },
+        local: { get: async (keys) => (Array.isArray(keys) && keys.includes("ml_policies_run") ? structuredClone({ ml_policies_run: { [OLD_RUN]: OLD_RULES } }) : {}), set: async (o) => { WRITES.push(structuredClone(o)); }, remove: async () => {} },
         sync: { get: async (d) => ({ ...(d ?? {}) }), set: async () => {} },
         session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
         onChanged: { addListener() {} },
@@ -29,7 +32,7 @@ await P.policiesReady;
 const { decide } = await import("../src/sw/sw-shell-call.ts");
 const { hostAsks, stepAsks } = await import("../src/sw/sw-asks.ts");
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
-const { checkShRule } = await import("../src/sw/sh-proposal.ts");
+const { checkShRule, liftWhy } = await import("../src/sw/sh-proposal.ts");
 const { effectSet } = await import("../src/effects.ts");
 const { liftPolicy, CONSUMER_FIELDS, PAIR } = await import("../src/readonly-exec/policy-lift.ts");
 const { evalTree, renderPredicate, typeAt } = await import("../src/readonly-exec/policy-tree.ts");
@@ -48,7 +51,8 @@ const POOL = {
 
 /** Every shape the writer notes; the reach row holds each one to a floor, and noting one that is not here throws. */
 const SHAPES = ["string length", "string index", "element length", "element index", "list length", "list as text", "prefix by place", "list index",
-    "shadowed name", "negation", "nested quantifier or list", "guarded argument", "guarded resource", "effect query"];
+    "shadowed name", "negation", "nested quantifier or list", "guarded argument", "guarded resource", "effect query",
+    "constant first", "const helper"];
 
 /** Writes sources over one consumer's facts, noting in `shapes` which shapes each one has. */
 function writer(rand, root) {
@@ -61,18 +65,22 @@ function writer(rand, root) {
         return t.t === "absent" || t.t === "opaque" ? [] : [[e, t]];
     });
     const isList = ([, t]) => t.t === "list" || t.t === "argv";
-    let shapes;
+    let shapes, helper;
     const note = (s) => { if (!SHAPES.includes(s)) throw new Error(`the shape ${s} is not listed`); shapes.add(s); };
     const eq = () => pick(["===", "!=="]);
+    /** A constant as it is written: itself, or the name of the source's one const helper, which then holds it. */
+    const constant = (text) => { if (helper || rand() > 0.08) return text; note("const helper"); helper = text; return "K"; };
+    /** A comparison of `e` with a constant, the constant now and then on the left. */
+    const cmp = (e, op, text) => { const k = constant(text); if (rand() < 0.67) return `${e} ${op} ${k}`; note("constant first"); return `${k} ${op} ${e}`; };
     /** A test of one value `e` of type `t`; `inElem` when it is a quantifier's element or a part of it. */
     function scalar(e, t, inElem) {
         const text = ["str", "host", "url", "path"].includes((t.t === "nullable" ? t.of : t).t), k = Math.floor(rand() * 3);
-        const forms = [() => `${e} ${eq()} ${q(pick(pool(t)))}`, () => `${q([pick(pool(t)), pick(pool(t))])}.includes(${e})`];
+        const forms = [() => cmp(e, eq(), q(pick(pool(t)))), () => `${constant(q([pick(pool(t)), pick(pool(t))]))}.includes(${e})`];
         if ((t.t === "nullable" ? t.of : t).t === "bool") forms.push(() => e, () => `!${e}`);
         if (text) forms.push(
-            () => `${e}.startsWith(${q(pick(pool(t)) + pick(["", "/"]))})`, () => `/^${pick(["g", "gi", "lo", "un", "\\/w\\/"])}/.test(${e})`, () => `${e}.endsWith(".a.example")`,
-            () => { note(inElem ? "element length" : "string length"); return `${e}.length ${pick(["===", "!==", ">"])} ${k}`; },
-            () => { note(inElem ? "element index" : "string index"); return `${e}[${k}] ${eq()} ${pick(["undefined", q("g")])}`; },
+            () => `${e}.startsWith(${constant(q(pick(pool(t)) + pick(["", "/"])))})`, () => `/^${pick(["g", "gi", "lo", "un", "\\/w\\/"])}/.test(${e})`, () => `${e}.endsWith(".a.example")`,
+            () => { note(inElem ? "element length" : "string length"); return cmp(`${e}.length`, pick(["===", "!==", ">"]), k); },
+            () => { note(inElem ? "element index" : "string index"); return cmp(`${e}[${k}]`, eq(), pick(["undefined", q("g")])); },
             () => `${e}.includes(${q(pick(POOL.str))})`);
         return pick(forms)();
     }
@@ -84,10 +92,10 @@ function writer(rand, root) {
     /** A test of a list `e`: its length, an element by place, or a quantifier. */
     function list(e, t, c, depth) {
         const roll = rand();
-        if (roll < 0.15) { note("list length"); return `${e}.length ${pick(["===", "!==", ">"])} ${pick([0, 0, 1, 2, 3])}`; }
+        if (roll < 0.15) { note("list length"); return cmp(`${e}.length`, pick(["===", "!==", ">", "<"]), pick([0, 0, 1, 2, 3])); }
         if (roll < 0.2) { note("list as text"); return pick([`${e}.startsWith(${q(pick(POOL.str))})`, `/^${pick(["g", "un"])}/.test(${e})`, `${e} ${eq()} ${q(pick(POOL.str))}`]); }
         if (roll < 0.27) { note("prefix by place"); const at = `${e}[${Math.floor(rand() * 4)}]`; return pick([`${at}.startsWith(${q(pick(POOL.str))})`, `/^${pick(["g", "un", "(?:gi|lo)", "(?:g|un)"])}/.test(${at})`, `${q([pick(POOL.str), pick(POOL.str)])}.includes(${at})`]); }
-        if (roll < 0.35) { note("list index"); return `${e}[${Math.floor(rand() * 3)}] ${eq()} ${pick(["undefined", q(pick(POOL.str))])}`; }
+        if (roll < 0.35) { note("list index"); return cmp(`${e}[${Math.floor(rand() * 3)}]`, eq(), pick(["undefined", q(pick(POOL.str))])); }
         const m = pick(["some", "every"]), x = pick(["x", "x", c]), elem = t.t === "argv" ? { t: "str" } : t.elem;
         if (x === c) note("shadowed name");
         const parts = [element(x, elem)];
@@ -123,7 +131,7 @@ function writer(rand, root) {
         if (isList(f) && nested) note("nested quantifier or list");
         return isList(f) ? list(...f, c, depth) : scalar(...f, false);
     }
-    const source = (body) => { shapes = new Set(); return { src: `(c) => ${body()}`, shapes }; };
+    const source = (body) => { shapes = new Set(); helper = undefined; const b = body(); return { src: `${helper === undefined ? "" : `const K = ${helper}; `}(c) => ${b}`, shapes }; };
     return { next: () => source(() => cond("c", 2)), nextGuarded: () => source(() => guarded("c")) };
 }
 
@@ -148,11 +156,11 @@ function facts(rand, root) {
 /** The outcome of a source run as plain JavaScript over a call: its value, `"throws"`, or `"throws elsewhere"` for a throw
  *  that is not a prefix or suffix test of a missing value. */
 const run = (fn, view) => { try { return !!fn(view); } catch (e) { return /^Cannot read properties of undefined \(reading '(?:startsWith|endsWith)'\)$/.test(e.message) ? "throws" : "throws elsewhere"; } };
-/** A source as a function. */
-const compile = (src) => (0, eval)(src);
+/** A source as a function, its const helpers in a scope of their own. */
+const compile = (src) => { const i = src.indexOf("(c) =>"); return (0, eval)(`(() => { ${src.slice(0, i)}return ${src.slice(i)}; })()`); };
 /** A source where a text test of a missing value is false: what a tree says, written without the tree. */
 const lenient = (src) => { const f = compile(src
-    .replace(/([\w$.]+(?:\[\d+\])?)\.(startsWith|endsWith)\(("[^"]*")\)/g, "($1 !== undefined && $1.$2($3))")
+    .replace(/([\w$.]+(?:\[\d+\])?)\.(startsWith|endsWith)\(("[^"]*"|K)\)/g, "($1 !== undefined && $1.$2($3))")
     .replace(/(\/\^(?:\\.|[^/\\])*\/)\.test\(([\w$.]+(?:\[\d+\])?)\)/g, "($2 !== undefined && $1.test($2))")); return (c) => run(f, c); };
 
 const TABLES = ["sh", "fetch"];
@@ -176,25 +184,33 @@ const made = Object.fromEntries(TABLES.map((name) => {
 
 // --- a source, the source rendered from its tree, and the tree, on every call ---
 
+/** What the comparison counts: the calls compared, and each of the three exceptions. */
+const counts = () => ({ compared: 0, "both throw": 0, "only the stored source throws": 0, "a missing value read as text": 0 });
+/** Whether a regex of the source matches the text "undefined". */
+const matchesUndefined = (src) => [...src.matchAll(/(\/\^(?:\\.|[^/\\])*\/)\.test\(/g)].some((m) => compile(`(c) => ${m[1]}`)().test("undefined"));
+
+/** Hold a source, the source stored for it and its tree to one answer on every call, counting the exceptions. */
+function agree({ src, tree, rendered }, root, over, count) {
+    const a = compile(src), b = compile(rendered), la = lenient(src), lb = lenient(rendered);
+    for (const c of over) {
+        const x = run(a, c), y = run(b, c), t = evalTree(tree, c, root), at = () => `${src}\nstored as ${rendered}\non ${JSON.stringify({ ...c, effects: c.effects.unknown ? "unknown" : c.effects.pairs })}\nwritten ${x}, stored ${y}, tree ${t}`;
+        count.compared++;
+        // With a missing value read as no match, all three are one answer on every call, no exception.
+        assert.equal(la(c), t, at());
+        assert.equal(lb(c), t, at());
+        if (x === t && y === t) continue;
+        // The exceptions: a prefix or suffix test of a missing value, which throws, or, in a regex, reads "undefined".
+        if (x === "throws" && y === "throws") count["both throw"]++;
+        else if (y === "throws" && typeof x === "boolean" && /\/\^/.test(src)) count["only the stored source throws"]++;
+        else if (x === y && x === !t && matchesUndefined(src)) count["a missing value read as text"]++;
+        else assert.fail(at());
+    }
+}
+
 test("a source that lifts, the source stored for it and its tree say the same, except where a prefix or suffix test reads a missing value: both throw, only the stored source throws, or a regex reads the text undefined (the three exceptions end with the next change)", () => {
     for (const name of TABLES) {
-        const { rand, root, lifted } = made[name], over = calls(rand, root, 40), count = { compared: 0, "both throw": 0, "only the stored source throws": 0, "a missing value read as text": 0 };
-        for (const { src, tree, rendered } of lifted) {
-            const a = compile(src), b = compile(rendered), la = lenient(src), lb = lenient(rendered);
-            for (const c of over) {
-                const x = run(a, c), y = run(b, c), t = evalTree(tree, c, root), at = () => `${src}\nstored as ${rendered}\non ${JSON.stringify({ ...c, effects: c.effects.unknown ? "unknown" : c.effects.pairs })}\nwritten ${x}, stored ${y}, tree ${t}`;
-                count.compared++;
-                // With a missing value read as no match, all three are one answer on every call, no exception.
-                assert.equal(la(c), t, at());
-                assert.equal(lb(c), t, at());
-                if (x === t && y === t) continue;
-                // The exceptions: a prefix or suffix test of a missing value, which throws, or, in a regex, reads "undefined".
-                if (x === "throws" && y === "throws") count["both throw"]++;
-                else if (y === "throws" && typeof x === "boolean" && /\/\^/.test(src)) count["only the stored source throws"]++;
-                else if (x === y && x === !t && /\/\^(?:\(\?:)?(?:\w+\|)?un/.test(src)) count["a missing value read as text"]++;
-                else assert.fail(at());
-            }
-        }
+        const { rand, root, lifted } = made[name], over = calls(rand, root, 40), count = counts();
+        for (const l of lifted) agree(l, root, over, count);
         console.log(`  ${name}: ${lifted.length} sources that lift, ${JSON.stringify(count)}`);
         assert.ok(lifted.length > 2_000, `${name}: ${lifted.length}`);
         const floors = name === "sh" ? { "both throw": 500, "only the stored source throws": 50, "a missing value read as text": 5 } : { "both throw": 500, "only the stored source throws": 50 };
@@ -203,6 +219,43 @@ test("a source that lifts, the source stored for it and its tree say the same, e
         if (name === "fetch") assert.equal(count["a missing value read as text"], 0);
         for (const [k, n] of Object.entries(floors)) assert.ok(count[k] >= n, `${name}: ${k}, ${count[k]} of at least ${n}`);
     }
+});
+
+/** Written forms of an ml.sh rule, as a fixed list: every comparison operator with its constant on either side, const helpers,
+ *  lists holding null or undefined, regex groups and escapes, and forms near the edge of what the lifter reads. */
+const FORMS = (() => {
+    const out = [], both = (e, ops, ks) => { for (const op of ops) for (const k of ks) out.push(`(c) => ${e} ${op} ${k}`, `(c) => ${k} ${op} ${e}`); };
+    for (const l of ["c.argv", "c.paths", "c.env.set"]) both(`${l}.length`, ["===", "!==", ">", "<", ">=", "<=", "==", "!="], ["0", "1", "2", "0.0", "00", "-1", "null", "undefined"]);
+    for (const f of ["c.program.version", "c.repoConfigRunsCode", "c.cwd.inRoot", "c.argv[0]", "c.argv[1]", "c.mode", "c.paths", "c.argv"]) both(f, ["===", "!==", "==", "!=", "<", ">"], ['"g"', "null", "true", "undefined", "0", '""']);
+    for (const k of ["0", '"g"', '["g", "un"]', "null", "undefined", "[undefined]", '[null, "2"]']) for (const b of ["c.argv.length === K", "K === c.argv.length", "K < c.argv.length", "c.argv[1] === K", "K !== c.argv[1]", "K.includes(c.argv[1])", "K.includes(c.program.version)",
+        "c.argv[1].startsWith(K)", 'c.argv.some((K) => K.startsWith("g"))', "c.argv.some((x) => x.startsWith(K))", "K", "K.length === 2", 'c.env.set.some((K) => K === "g")', "c.program.version === K"]) out.push(`const K = ${k}; (c) => ${b}`);
+    for (const b of ["[undefined].includes(c.argv[1])", '["g", undefined].includes(c.argv[1])', "[null].includes(c.program.version)", "[].includes(c.argv[0])", '["g"].includes(c.argv[0], 1)', 'c.argv[0].startsWith("")',
+        "/^/.test(c.argv[0])", "/^(g|)/.test(c.argv[0])", "/^g|h/.test(c.argv[0])", "/^(?:g|u)n/.test(c.argv[1])", "/^\\-x/.test(c.argv[0])", "/^g\\/|/.test(c.argv[0])", "/^(?=g)/.test(c.argv[0])", "/^(?!g)/.test(c.argv[0])", "/^(?<a>g)/.test(c.argv[0])",
+        'c["argv"].length === 1', 'c.argv[0.0] === "git"', "c.argv[1.5] === undefined", "!!c.cwd.inRoot", "!c.repoConfigRunsCode", 'c.effects.has("read","net")', 'c.effects.uses("g")', "c.argv.every((x) => c.cwd.inRoot)", "c.paths.every((x) => x.inRoot) && c.argv.length > 0",
+        '(c.cwd.inRoot ? c.argv.length === 1 : c.argv[0] === "git")', "(c.repoConfigRunsCode ? true : false)", 'c.program.path.startsWith("/")', 'c.program.path.startsWith("/w//")', "/^\\/w\\/(a|b)\\//.test(c.program.path)", "/^\\/w\\/|x/.test(c.program.path)",
+        'c.argv.some(x => x.startsWith("g"), 1)', "c.argv?.length === 1", 'c.argv[0]?.startsWith("g")', "c.argv.some((x, i) => true)", 'c.program.path === "/w/a" === true', "c.cwd.inRoot === c.env.free", '"g" + "" === c.argv[0]', "`g` === c.argv[0]", "(c.cwd.inRoot, true)", "c.cwd.inRoot ?? true", 'typeof c.argv === "object"']) out.push(`(c) => ${b}`);
+    return out;
+})();
+
+test("every form of a fixed list that lifts says the same as written, as stored and as a tree", () => {
+    const { rand, root } = made.sh, over = calls(rand, root, 200), count = counts();
+    let lifted = 0;
+    for (const src of FORMS) { const { tree } = liftPolicy(src, "sh"); if (!tree) continue; lifted++; agree({ src, tree, rendered: renderPredicate(tree, "sh") }, root, over, count); }
+    assert.deepEqual([FORMS.length, new Set(FORMS).size], [1099, 1099]);
+    assert.ok(lifted >= 150, String(lifted));
+    console.log(`  fixed list: ${FORMS.length} forms, ${lifted} lift, ${JSON.stringify(count)}`);
+});
+
+test("a comparison of a list's length means the same with its constant on either side: one tree, or one reason", () => {
+    const MIRROR = { "<": ">", "<=": ">=", ">": "<", ">=": "<=", "===": "===", "!==": "!==" };
+    const { rand, root } = made.sh, over = calls(rand, root, 60), lifts = [];
+    for (const list of ["c.argv", "c.paths"]) for (const [op, mirror] of Object.entries(MIRROR)) for (const k of [0, 1, 2]) {
+        const right = `(c) => ${list}.length ${op} ${k}`, left = `(c) => ${k} ${mirror} ${list}.length`, a = liftPolicy(right, "sh"), b = liftPolicy(left, "sh");
+        assert.deepEqual(b, a, `${left} beside ${right}`);
+        for (const [src, l] of [[right, a], [left, b]]) if (l.tree) { const f = compile(src); lifts.push(src); for (const c of over) assert.equal(evalTree(l.tree, c, root), f(c), src); }
+    }
+    for (const src of ["(c) => 0 < c.paths.length", "(c) => 0 < c.argv.length", "(c) => 0 === c.paths.length", "(c) => 2 === c.argv.length"]) assert.ok(lifts.includes(src), `control: ${src} lifts`);
+    assert.equal(liftPolicy("(c) => 0 > c.paths.length", "sh").why, "a length compared with a number (arithmetic over lengths)");
 });
 
 test("a text test behind the test that its value is there says the same in all three forms on every call, and never throws", () => {
@@ -279,6 +332,7 @@ test("the generator makes every op the lifter makes at every place of both table
         for (const op of OPS_OF_TREE) if (name === "sh" || (op !== "argCount" && op !== "startsWith")) assert.ok([...want].some((c) => c.split(" ")[0] === op), `${name}: no source makes ${op}`);
         const none = SHAPES.filter((s) => (seen[s] ?? 0) < 20 && !(name === "fetch" && /argument|by place|as text|list index/.test(s)));
         assert.deepEqual(none, [], name);
+        for (const shape of ["constant first", "const helper"]) { const n = lifted.filter((l) => l.shapes.has(shape)).length; assert.ok(n >= 500, `${name}: ${shape}, ${n} that lift`); }
         console.log(`  ${name}: ${want.size} places, the rarest made ${Math.min(...[...want].map((c) => got.get(c)))} times`);
     }
 });
@@ -297,7 +351,7 @@ test("the length, an index and a whole-list reading of an argument stay code, ne
         }
     }
     for (const m of ["some", "every"]) for (const inner of ["some", "every"]) {
-        assert.ok(why(`(c) => c.argv.${m}((x) => x.${inner}((y) => y.startsWith("g")))`).op === undefined, "a quantifier over an argument");
+        assert.equal(liftWhy(why(`(c) => c.argv.${m}((x) => x.${inner}((y) => y.startsWith("g")))`)), "a method call the rule language does not have");
         for (const [list, body] of [["argv", 'y.startsWith("g")'], ["paths", "y.inRoot"], ["effects.reads", 'y.kind === "fs"']]) assert.equal(why(`(c) => c.argv.${m}((x) => c.${list}.${inner}((y) => ${body}))`), "a quantifier inside a quantifier");
     }
     for (const not of ["", "!"]) for (const t of ['c.argv.startsWith("g")', "/^g/.test(c.argv)", "/^(?:g|l)/.test(c.argv)"]) assert.match(why(`(c) => ${not}${t}`), LIST);
@@ -405,5 +459,8 @@ test("rules stored earlier load as they were written, are judged by their source
         assert.equal(j.decision, breaks ? (p.effect === "allow" ? undefined : "ask") : said ? p.effect : undefined, `${p.effect} ${p.source} on ${argv}`);
         assert.equal(j.broken.length, breaks ? 1 : 0);
     }
-    assert.deepEqual(P.runPolicies(OLD_RUN), OLD_RULES, "judging rewrote nothing");
+    assert.deepEqual(P.runPolicies(OLD_RUN), OLD_RULES, "judging rewrote nothing in memory");
+    const runs = WRITES.map((w) => w[P.RUN_POLICIES_KEY]).filter(Boolean);
+    assert.ok(runs.length >= OLD_RULES.length, `control: adding a rule writes the sessions' rules (${runs.length} writes)`);
+    for (const w of runs) assert.deepEqual(w[OLD_RUN], OLD_RULES, "no write replaced or dropped a stored rule");
 });
