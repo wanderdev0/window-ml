@@ -1782,8 +1782,8 @@ details.io[open] > summary .io-preview { display: none; }
   padding: 1px 8px; font-size: 0.78em; cursor: pointer; }
 .r-df-btn:hover { background: var(--panel-2-hover); color: var(--fg); }
 .r-df-scroll { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
-/* The page control under a grid longer than one page (PageControl): previous, next, and which rows are on screen. */
-.r-df-pages { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
+/* The page control under a grid longer than one page (PageControl), at its right: which rows are on screen, previous, next. */
+.r-df-pages { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 3px; }
 .r-df-pages .r-df-btn { display: inline-flex; padding: 1px 5px; }
 .r-df-pages .r-df-btn svg { width: 12px; height: 12px; }
 .r-df-pages .r-df-btn:disabled { opacity: 0.4; cursor: default; background: var(--panel-2); color: var(--fg-dim); }
