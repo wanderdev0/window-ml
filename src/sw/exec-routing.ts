@@ -167,14 +167,14 @@ export function pageGlobalHint(route: { where: string; reason: ExecReason }, err
 }
 
 /**
- * A call's arguments without `world` and `expect_ms`, for what goes to the page: the worker routes the call, so the page is
- * not told which world was asked for, nor the estimate only an isolated exec's lease reads.
+ * A call's arguments without `world`, `expect_ms` and `on_ask`, for what goes to the page: the worker routes the call, so the page is
+ * not told which world was asked for, nor the estimate and the option only an isolated exec's lease reads.
  * @param args the call's arguments
  */
 export function withoutWorld(args: Record<string, unknown>): Record<string, unknown> {
-    if (!("world" in args) && !("expect_ms" in args)) return args;   // null too: it is removed, as omitted
-    // `expect_ms` is the worker's (sw-exec-task.ts): the page's exec never detaches, and is not told of it either.
-    const { world: _world, expect_ms: _expect, ...rest } = args;
+    if (!("world" in args) && !("expect_ms" in args) && !("on_ask" in args)) return args;   // null too: it is removed, as omitted
+    // `expect_ms` and `on_ask` are the worker's (sw-exec-task.ts): the page's exec never detaches, and is told of neither.
+    const { world: _world, expect_ms: _expect, on_ask: _onAsk, ...rest } = args;
     return rest;
 }
 
