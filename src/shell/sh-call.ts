@@ -157,10 +157,6 @@ declare const __SH_LEASE_MS__: number | undefined;
  *  bench varies it per cell through `__SH_LEASE_MS__`; what ships is 15 s. */
 export const SH_LEASE_MS = typeof __SH_LEASE_MS__ === "number" ? __SH_LEASE_MS__ : 15_000;   // state: fixed
 
-/** The host's own time limit for a call that names no `timeoutMs` (window-ml-host `DEFAULT_TIMEOUT_MS`): what a detached
- *  call is told it still runs under. */
-export const SH_HOST_TIMEOUT_MS = 120_000;   // state: fixed
-
 /** The prefixes of a pointer token: a value window.ml holds, never a name on the host's disk. */
 const POINTER_PREFIXES = [TOOL_TOKEN_PREFIX, FILE_PREFIX, POINT_PREFIX, BOX_PREFIX] as const;
 

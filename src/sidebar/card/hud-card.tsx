@@ -102,7 +102,7 @@ export const orbLeave = (e: any) => {
 /** Begin dragging the HUD card — it snaps to whichever corner you let go nearest. */
 export const startCardDrag = (e: any) => {
     if (e.button != null && e.button !== 0) return;                                          // left / touch only
-    if ((e.target as HTMLElement).closest("button, input, textarea, a, .seg")) return;       // not on a control
+    if ((e.target as HTMLElement).closest("button, input, textarea, a, .md-link, .seg")) return;       // not on a control
     // Clean up any PRIOR drag whose pointerup never reached us (a fast flick escapes the tiny iframe before
     // it catches up → capture is lost → `up` never fires). Without this, its `move` listener stays attached
     // and the NEXT drag posts DOUBLE moves → the orb "runs away". The shell's window-level safety net (below)
