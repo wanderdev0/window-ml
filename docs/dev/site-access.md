@@ -607,9 +607,32 @@ the place from the call's own selector and index (`clickOwnTarget`, `src/sw/trus
   exception is the frame under the `@pt` the call clicked. A frame of the page's own origin reads as the page.
 - **The extension's own UI** is never the target: a click at a point of it, and a character while it holds the focus, are
   not sent. It is told by the id of its host or, since the page can rename that, by the stylesheet inside its closed root.
+- **A canvas in a closed shadow root** is not clicked or typed into by selector: the call says so, and names `locate` and
+  the `@pt` it returns when the run has it. A run saved before this rule reads the same line when it resumes.
+- **A `type` at an `@pt`** clicks the point first, which gives the field there the focus.
+
+**What the extension's own UI in the tab may decide while trusted input is sent.** Trusted input answers nothing in the
+extension's own UI. While the worker sends keys to a tab, a decision made there by a key is refused, and while it sends a
+click, one made by the pointer; a decision that does not say how it was made is refused in both. The other kind stays the
+person's, so a Stop by the mouse ends a run that is typing. `src/sw/trusted-window.ts`:
+
+- The worker decides at its door, before any handler, and per command on the sessions port. It refuses by default: a type
+  or a command passes only when `READS` or `COMMAND_READS` (`src/trusted-window-rules.ts`) names it as deciding nothing.
+  A new message of our UI therefore says how it was made (`sendDecision`, `withMade`, `src/sidebar/made.ts`) or is added
+  there. What a page sends on its own is judged by the origin gate and not here.
+- The window opens before the first event. After the last one the worker sends a mark to each of our documents in the tab,
+  and the window closes when the mark is back on every route a decision takes (the document's own message, the shell, the
+  sessions port) or the document is gone, by the browser's list and the worker's own ports, never by what a frame says.
+  There is no time limit: a route that does not answer keeps the window open, and each refusal sends the mark again.
+- A decision that arrives later is judged by the time of its event: inside a stretch of that kind of input it is refused.
+- What our UI writes itself (a setting, a permission) it writes only after the worker has said yes (`MAY_DECIDE`), and the
+  shell takes the page's route only after the worker took the message. With no worker to answer, no input is being sent,
+  and both go ahead.
+- A refused answer leaves its card open and says so, and a refused message goes back into its box.
 
 Limits: a page can change its layout between the hit test and the press, and move the focus between the read and the key,
-since each is a separate debugger command. An `@pt` over a frame of another origin is clicked as before, and the approval
+since each is a separate debugger command. In that gap a frame of the page's own can get at most one key, and a card of
+the extension's is covered by the window above. An `@pt` over a frame of another origin is clicked as before, and the approval
 card shows the token without naming that frame's origin. `tests/trusted-target.test.mjs`, `tests/e2e/trusted-aim.spec.mjs`.
 
 `agent_api_docs` runs there too (`apiDocsTool` in `src/tools/api-docs-tool.ts`, given a `DocsSource`): the worker reads

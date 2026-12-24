@@ -10,6 +10,7 @@ import { cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { SecretInput } from "../secret-input";
 import { VisibleText } from "../visible-text";
 import { visibleControlsLine } from "../../agent/security";
+import { made } from "../made";
 
 /** What the worker's `SECRET_REGISTRY` answers (`RegistryView`, src/sw/sw-secret-registry.ts): names and a count, never a value, and what cannot be read. */
 export interface SecretsView { names: string[]; count: number; unreadable?: UnreadableRegistry }
@@ -24,7 +25,7 @@ const SECRETS_STORAGE_KEY = "ml_secret_registry";
 function askSecrets(payload: Record<string, unknown>): Promise<{ view?: SecretsView; error?: string } | null> {
     return new Promise((resolve) => {
         try {
-            chrome.runtime.sendMessage({ type: "SECRET_REGISTRY", payload }, (res: { data?: SecretsView; error?: string } | undefined) => {
+            chrome.runtime.sendMessage({ type: "SECRET_REGISTRY", payload, made: made() }, (res: { data?: SecretsView; error?: string } | undefined) => {
                 void chrome.runtime.lastError;
                 if (res?.data) resolve({ view: { names: res.data.names ?? [], count: res.data.count ?? 0, unreadable: res.data.unreadable } });
                 else resolve(res?.error ? { error: res.error } : null);

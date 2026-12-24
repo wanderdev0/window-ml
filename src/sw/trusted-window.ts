@@ -1,0 +1,185 @@
+// trusted-window.ts — while the worker sends trusted keys or clicks to a tab, what our own UI there may not decide.
+
+// Trusted input goes to whatever holds the focus or lies under the point, our own UI in the tab included. So a decision
+// made in that UI by the KIND of input the worker is sending is not taken for the person's: while keys are sent, one made
+// by a key; while a click is sent, one made by the pointer. The other kind stays the person's, so a Stop by the mouse ends
+// a run that is typing. The worker decides this from its own record, at its door, before any handler.
+//
+// Order first: after the last event the worker sends a mark to each of our documents in the tab, and the window stays open
+// until the mark is back on every route a decision travels (what was sent before it arrives before it), or the document is
+// gone. Nothing here waits on a clock. A decision sent late, after its handler awaited something, is told by the time of
+// its event instead.
+
+import { isExtensionSender } from "./sw-site-access";
+import { PAGE_STARTED_TYPES, PAGE_UNGATED_TYPES } from "../page-relay";
+import { COMMAND_READS, isRead, readMade, type InputKind } from "../trusted-window-rules";
+
+/** A stretch of trusted input that ended: its kind, and when it began and ended (ms since the epoch). */
+interface Past { kind: InputKind; from: number; to: number }
+
+/** A mark that is not back everywhere yet: the kind it closes, and the routes it is still out on. */
+interface Mark { kind: InputKind; shell: boolean; documents: Set<string>; ports: Set<chrome.runtime.Port> }
+
+/** What the worker holds about one tab. */
+interface TabInput {
+    /** How many stretches of each kind are being sent now. */
+    live: Record<InputKind, number>;
+    marks: Map<string, Mark>;
+    past: Past[];
+    /** The end of the newest stretch dropped from `past`: an event before it is not known to be outside one. */
+    floor: number;
+}
+
+/** The most ended stretches kept per tab. */
+const PAST_MAX = 64;
+/** How far an event's own clock may be from the worker's. */
+const CLOCK_SLACK_MS = 250;
+
+/** Stands in a mark for the tab's documents until the browser has listed them. */
+const UNREAD = "?";
+
+/** Per tab, the trusted input being sent, the marks still out, and what ended. Gone with the worker, as the sending is. */
+const tabs = new Map<number, TabInput>();   // state: plumbing — the worker's own sending of input, per tab
+/** The sessions ports our documents in a tab hold open, by tab. */
+const ports = new Map<number, Set<chrome.runtime.Port>>();   // state: plumbing — open ports
+
+/** The tab's record, made on first use. */
+function tabInput(tabId: number): TabInput {
+    let t = tabs.get(tabId);
+    if (!t) tabs.set(tabId, (t = { live: { key: 0, pointer: 0 }, marks: new Map(), past: [], floor: 0 }));
+    return t;
+}
+
+/** Our own documents in a tab, by the browser's record. Null when it could not be read. */
+async function ownDocuments(tabId: number): Promise<Set<string> | null> {
+    try {
+        const all = await chrome.runtime.getContexts({ tabIds: [tabId] });
+        return new Set(all.flatMap((c) => (c.documentId ? [c.documentId] : [])));
+    } catch { return null; }
+}
+
+/** Drop a mark that is back on every route. */
+function settle(t: TabInput, id: string): void {
+    const m = t.marks.get(id);
+    if (m && !m.shell && !m.documents.size && !m.ports.size) t.marks.delete(id);
+}
+
+/**
+ * Send a mark out again on the routes it is not back on, and take off those that are closed: a document the browser no
+ * longer lists, and the shell's when the shell itself says it holds no port, or there is no shell.
+ */
+async function chase(tabId: number, id: string): Promise<void> {
+    const t = tabs.get(tabId), m = t?.marks.get(id);
+    if (!t || !m) return;
+    const here = await ownDocuments(tabId);
+    if (here && m.documents.delete(UNREAD)) m.documents = new Set(here);
+    if (here) for (const d of [...m.documents]) if (!here.has(d)) m.documents.delete(d);
+    if (here && !here.size) m.shell = false;
+    for (const p of [...m.ports]) if (!ports.get(tabId)?.has(p)) m.ports.delete(p);
+    for (const documentId of m.documents) void chrome.tabs.sendMessage(tabId, { type: "INPUT_MARK", id }, { documentId }).catch(() => { /* gone: the next chase sees it */ });
+    for (const p of m.ports) { try { p.postMessage({ type: "mark", id }); } catch { m.ports.delete(p); } }
+    settle(t, id);
+    if (!m.shell) return;
+    const said = await chrome.tabs.sendMessage(tabId, { type: "INPUT_MARK", id }, { frameId: 0 }).then((r: { port?: unknown } | undefined) => r?.port, () => false);
+    if (said === false) { m.shell = false; settle(t, id); }
+}
+
+/**
+ * Open the window for one stretch of trusted input, before its first event is sent.
+ * @param tabId the tab it goes to
+ * @param kind what is sent
+ * @returns called once after the last event was answered
+ */
+export function openInput(tabId: number, kind: InputKind): () => void {
+    const t = tabInput(tabId), from = Date.now();
+    t.live[kind]++;
+    return () => {
+        t.past.push({ kind, from, to: Date.now() });
+        if (t.past.length > PAST_MAX) t.floor = Math.max(t.floor, t.past.shift()!.to);
+        // The mark is held before the stretch stops counting, so there is no moment between the two.
+        const id = crypto.randomUUID(), mark: Mark = { kind, shell: true, documents: new Set([UNREAD]), ports: new Set(ports.get(tabId)) };
+        // One mark per kind is enough: what came before the older one came before this one too, on every route.
+        for (const [old, m] of t.marks) if (m.kind === kind) t.marks.delete(old);
+        t.marks.set(id, mark);
+        t.live[kind]--;
+        void ownDocuments(tabId).then((docs) => {
+            if (!docs) return;   // unread: the mark stays out, and a refusal chases it again
+            mark.documents = docs;
+            return chase(tabId, id);
+        });
+    };
+}
+
+/** Is a decision made this way, at that time, one the trusted input of the tab may have made? */
+function mayBeOurs(t: TabInput, made: ReturnType<typeof readMade>): boolean {
+    const open = (k: InputKind): boolean => t.live[k] > 0 || [...t.marks.values()].some((m) => m.kind === k);
+    if (!made) return open("key") || open("pointer") || t.past.length > 0;
+    if (open(made.by) || made.at <= t.floor) return true;
+    return t.past.some((p) => p.kind === made.by && made.at >= p.from - CLOCK_SLACK_MS && made.at <= p.to + CLOCK_SLACK_MS);
+}
+
+/** Refuse, and ask again after the marks still out, so a route that answers late opens on its own. */
+function refused(tabId: number, t: TabInput): true {
+    for (const id of t.marks.keys()) void chase(tabId, id);
+    return true;
+}
+
+/**
+ * Is this message a decision of our UI in a tab that the trusted input being sent there may have made? Asked at the
+ * worker's door, before any handler. What a page sends on its own is not our UI's and is not judged here.
+ * @param message the message
+ * @param sender the browser's facts about who sent it
+ */
+export function inputMadeDecision(message: { type?: unknown; payload?: unknown; made?: unknown }, sender: chrome.runtime.MessageSender): boolean {
+    const tabId = sender.tab?.id, t = tabId == null ? undefined : tabs.get(tabId);
+    if (tabId == null || !t) return false;
+    const type = String(message?.type);
+    if (!isExtensionSender(sender) && (PAGE_STARTED_TYPES.has(type) || PAGE_UNGATED_TYPES.has(type))) return false;
+    if (isRead(message)) return false;
+    return mayBeOurs(t, readMade(message.made)) && refused(tabId, t);
+}
+
+/** The same of a command on the sessions port, which our UI in a tab holds too. */
+export function inputMadeCommand(command: { cmd?: unknown; made?: unknown }, sender: chrome.runtime.MessageSender | undefined): boolean {
+    const tabId = sender?.tab?.id, t = tabId == null ? undefined : tabs.get(tabId);
+    if (tabId == null || !t || COMMAND_READS.has(String(command?.cmd))) return false;
+    return mayBeOurs(t, readMade(command.made)) && refused(tabId, t);
+}
+
+/**
+ * A mark came back by message.
+ * @param message its id and the route it names
+ * @param sender who sent it: the document's own answer counts for that document, the shell's for the port it holds
+ */
+export function inputMarkBack(message: { id?: unknown }, sender: chrome.runtime.MessageSender): void {
+    const t = sender.tab?.id == null ? undefined : tabs.get(sender.tab.id), m = t?.marks.get(String(message.id));
+    if (!t || !m) return;
+    if (isExtensionSender(sender)) { if (sender.documentId) m.documents.delete(sender.documentId); }
+    else if (sender.frameId === 0) m.shell = false;
+    settle(t, String(message.id));
+}
+
+/** Hold a sessions port one of our documents in a tab opened: a mark is out on it until it answers there, or closes. */
+export function holdSessionsPort(port: chrome.runtime.Port): void {
+    const tabId = port.sender?.tab?.id;
+    if (tabId == null) return;
+    let held = ports.get(tabId);
+    if (!held) ports.set(tabId, (held = new Set()));
+    held.add(port);
+    port.onDisconnect.addListener(() => {
+        held.delete(port);
+        if (!held.size && ports.get(tabId) === held) ports.delete(tabId);
+        for (const [id, m] of tabs.get(tabId)?.marks ?? []) { m.ports.delete(port); settle(tabs.get(tabId)!, id); }
+    });
+}
+
+/** A mark came back on a sessions port. */
+export function inputMarkBackOn(port: chrome.runtime.Port, id: unknown): void {
+    const t = port.sender?.tab?.id == null ? undefined : tabs.get(port.sender.tab.id), m = t?.marks.get(String(id));
+    if (!t || !m) return;
+    m.ports.delete(port);
+    settle(t, String(id));
+}
+
+/** Forget a closed tab. */
+export function dropTabInput(tabId: number): void { tabs.delete(tabId); ports.delete(tabId); }

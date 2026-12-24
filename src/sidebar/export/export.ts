@@ -931,6 +931,7 @@ function zipStore(files: Sidecar[]): Blob {
 // see download.ts for why a four-line helper could not stay next to the highlighter stylesheet.
 import { downloadBlob } from "./download";
 import { services } from "../services";
+import { made } from "../made";
 export { downloadBlob };
 
 const baseName = (s: Session): string => `ml-${s.kind === "agent" ? "agent" : "chat"}-${s.hash}`;
@@ -971,10 +972,11 @@ export const canPrintSession = (): boolean => services().printDoc !== null;
 /** Print a session to PDF, where {@link canPrintSession}. How the document reaches a print dialog is the host's
  *  business — an extension frame hands it to a real tab, a plain page prints it in an offscreen iframe. */
 export async function printSession(hash: string): Promise<void> {
+    const by = made();   // before the await: the person's click
     const s = sessionMap.get(hash);
     if (!s) return;
     await drawDiagrams(s);
-    services().printDoc?.(sessionToHtml(s, baseName(s)));
+    services().printDoc?.(sessionToHtml(s, baseName(s)), by);
 }
 
 /** Draw every ```mermaid fence in `s` in the light theme the PDF is printed in, so `sessionToHtml` finds each in the

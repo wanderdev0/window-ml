@@ -4,20 +4,22 @@
 // the background (works from BOTH the overlay and the DevTools panel), which opens THIS page in a tab keyed
 // by `?k=`. We fetch the doc from the background, drop it into an iframe, print THAT iframe (its <title>
 // seeds the "Save as PDF" filename, matching the .md base name), and close the tab afterwards.
+import { made } from "./made";
+
 const k = new URLSearchParams(location.search).get("k") || "";
 const frame = document.getElementById("doc") as HTMLIFrameElement | null;
 
 // Close our own tab once printing is done. The background removes it by sender.tab.id (reliable);
 // window.close() is a belt-and-suspenders that also works for an extension-origin tab.
 function closeSelf(): void {
-    try { chrome.runtime.sendMessage({ type: "CLOSE_PRINT_TAB" }); } catch { /* SW asleep — the tab just lingers, harmless */ }
+    try { chrome.runtime.sendMessage({ type: "CLOSE_PRINT_TAB", made: made() }); } catch { /* SW asleep — the tab just lingers, harmless */ }
     try { window.close(); } catch { /* blocked in some contexts — the CLOSE_PRINT_TAB above covers it */ }
 }
 
 if (!frame || !k) {
     document.title = "Nothing to print";
 } else {
-    chrome.runtime.sendMessage({ type: "GET_PRINT_DOC", k }, (resp: { html?: string | null } | undefined) => {
+    chrome.runtime.sendMessage({ type: "GET_PRINT_DOC", k, made: made() }, (resp: { html?: string | null } | undefined) => {
         const html = resp && resp.html;
         if (!html) { document.title = "Nothing to print"; return; }
         frame.onload = () => {

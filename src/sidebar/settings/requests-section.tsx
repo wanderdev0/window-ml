@@ -8,6 +8,7 @@ import { useEffect, useState } from "preact/hooks";
 import { cursorTipOn } from "../ui-kit";
 import { VisibleText } from "../visible-text";
 import { requestAge, type RequestDecision, type WaitingRequest } from "../../site-requests";
+import { made } from "../made";
 
 /** The storage key the request store lives under, re-read on change. */
 const REQUESTS_STORAGE_KEY = "ml_site_requests";
@@ -20,7 +21,7 @@ const REQUESTS_STORAGE_KEY = "ml_site_requests";
 function askRequests(payload: { origin?: string; decision?: RequestDecision } = {}): Promise<WaitingRequest[] | null> {
     return new Promise((resolve) => {
         try {
-            chrome.runtime.sendMessage({ type: "ACCESS_REQUESTS", payload }, (res: { data?: { requests?: WaitingRequest[] } } | undefined) => {
+            chrome.runtime.sendMessage({ type: "ACCESS_REQUESTS", payload, made: made() }, (res: { data?: { requests?: WaitingRequest[] } } | undefined) => {
                 void chrome.runtime.lastError;
                 resolve(res?.data?.requests ?? null);
             });

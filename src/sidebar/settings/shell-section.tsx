@@ -9,6 +9,8 @@ import type { ShellStatus } from "../../sw/sw-shell";
 import { SettingLbl } from "./settings-label";
 import { formatHostVersion, hostInstall, parseHostVersion, type HostInstall, type HostPlatform } from "../../shell/host-install";
 import { HostInstallGuide } from "./host-install-guide";
+import { made } from "../made";
+import type { Made } from "../../trusted-window-rules";
 
 /** One path a line, blank lines and surrounding space dropped. */
 export function linesOf(text: string): string[] {
@@ -50,15 +52,16 @@ export function ShellSectionBody({ c, setField, initial, platform: givenPlatform
     // "Check again" in the installer guide: a hello to the host, whether or not ml.sh is on (the person pressed it).
     const probe = () => {
         if (initial || typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
+        const by = made();   // the host is measured again from the reply
         setChecking(true);
-        chrome.runtime.sendMessage({ type: "SHELL_STATUS", payload: { probe: true } }, (r?: { data?: ShellStatus }) => {
+        chrome.runtime.sendMessage({ type: "SHELL_STATUS", payload: { probe: true }, made: by }, (r?: { data?: ShellStatus }) => {
             setChecking(false);
-            if (r?.data) { setStatus(r.data); if (r.data.hostAnswers) measure(true); }
+            if (r?.data) { setStatus(r.data); if (r.data.hostAnswers) measure(true, by); }
         });
     };
-    const measure = (refresh: boolean) => {
+    const measure = (refresh: boolean, by: Made | null = made()) => {
         if (initial || typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
-        chrome.runtime.sendMessage({ type: "SHELL_STATUS", payload: { refresh } }, (r?: { data?: ShellStatus; error?: string }) => {
+        chrome.runtime.sendMessage({ type: "SHELL_STATUS", payload: { refresh }, made: by }, (r?: { data?: ShellStatus; error?: string }) => {
             if (r?.data) setStatus(r.data);
             else setStatus({ enabled: !!c.shellEnabled, ready: false, sandboxed: false, error: r?.error || "No answer from the extension." });
         });
@@ -85,24 +88,24 @@ export function ShellSectionBody({ c, setField, initial, platform: givenPlatform
             <div class="set-note">Let an approved script start <b>programs on this machine</b> with <code>ml.sh.run(["git", "status"])</code>: an argument list, never a shell command. It is there only inside an agent run (the HUD, the sidebar, the chat page), never in a page's own console. <b>Every call asks you</b>, showing exactly what will run, in which folder, under which sandbox. Programs run through the <b>process host</b>, a separate program you install once. <b>Off by default.</b></div>
             {install ? <HostInstallGuide install={install} answered={status?.hostAnswers} update={update} busy={checking} onCheck={probe} /> : null}
             <label data-setting="shellEnabled" class="set-check">
-                <input type="checkbox" checked={!!c.shellEnabled} onChange={(e: any) => { setField("shellEnabled", e.target.checked); setTimeout(() => measure(true), 50); }} />
+                <input type="checkbox" checked={!!c.shellEnabled} onChange={(e: any) => { const by = made(); setField("shellEnabled", e.target.checked); setTimeout(() => measure(true, by), 50); }} />
                 <SettingLbl k="shellEnabled" />
             </label>
             <label data-setting="shellRoots" class="set-field">
                 <SettingLbl k="shellRoots" />
                 <textarea class="set-input shell-roots" rows={3} spellcheck={false} placeholder="/Users/you/src/project" value={roots}
                     onInput={(e: any) => setRoots(e.target.value)}
-                    onBlur={() => { setField("shellRoots", linesOf(roots)); setTimeout(() => measure(true), 50); }} />
+                    onBlur={() => { const by = made(); setField("shellRoots", linesOf(roots)); setTimeout(() => measure(true, by), 50); }} />
             </label>
             <label data-setting="shellSandbox" class="set-check">
-                <input type="checkbox" checked={c.shellSandbox !== false} onChange={(e: any) => { setField("shellSandbox", e.target.checked); setTimeout(() => measure(true), 50); }} />
+                <input type="checkbox" checked={c.shellSandbox !== false} onChange={(e: any) => { const by = made(); setField("shellSandbox", e.target.checked); setTimeout(() => measure(true, by), 50); }} />
                 <SettingLbl k="shellSandbox" />
             </label>
             <label data-setting="shellPath" class="set-field">
                 <SettingLbl k="shellPath" />
                 <textarea class="set-input shell-path" rows={2} spellcheck={false} placeholder="/opt/homebrew/bin" value={path}
                     onInput={(e: any) => setPath(e.target.value)}
-                    onBlur={() => { setField("shellPath", linesOf(path)); setTimeout(() => measure(true), 50); }} />
+                    onBlur={() => { const by = made(); setField("shellPath", linesOf(path)); setTimeout(() => measure(true, by), 50); }} />
             </label>
             <label data-setting="shellRevealsAllow" class="set-field">
                 <SettingLbl k="shellRevealsAllow" />

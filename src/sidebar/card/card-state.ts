@@ -15,6 +15,8 @@ import { taskAskWaiting } from "../transcript/task-ask-card";
 import { utilitySummariesOn } from "../transcript/summaries";
 import { genTitle } from "../debug-reducer";
 import type { SendOutcome } from "../drafts";
+import { made, mayDecide } from "../made";
+import { messageSent } from "../sent-messages";
 
 // Multi-run HUD state. The card shows ONE run (the SELECTED one); a tab strip switches between concurrent
 // runs. These are keyed by run hash so one run's collapse/dismiss never touches another's ("" selection =
@@ -140,6 +142,21 @@ export function startRefused(reason: string): void {
     composerTarget.value = { mode: "new" };
     composerOpen.value = true;
 }
+/**
+ * How a message from the corner card comes back when the worker did not take it: the composer opens on that session with
+ * all of it and the reason.
+ * @param hash the session it was for
+ * @param d what the box held
+ * @returns the number to send with the message (sent-messages.ts)
+ */
+export function cardMessageSent(hash: string, d: Omit<ComposerDraft, "refusal" | "held">): number {
+    return messageSent((reason) => {
+        composerDraft.value = { ...d, refusal: reason };
+        composerElement.value = d.element;
+        composerTarget.value = { mode: "append", hash };
+        composerOpen.value = true;
+    });
+}
 // Per-call model pick for a UI-started run. "" = follow the configured default (so switching the default
 // from the dropdown just keeps this on it). A non-"" value overrides the model FOR THIS RUN ONLY — the
 // startRun payload carries it to createAgent({ model }); it never touches config. Persists across opens.
@@ -152,6 +169,10 @@ export const composerModelOpen = signal(false);     // the model-picker dropdown
 export const COMMANDER_SCOPE = "commander";
 /** Remember the person's word on whether `model` sees images, for the Commander, and keep it across opens. */
 export function setComposerVision(model: string, on: boolean): void {
+    void mayDecide().then((ok) => { if (ok) keepVision(model, on); });
+}
+/** Store a vision choice the worker let through. */
+function keepVision(model: string, on: boolean): void {
     visionChoices.value = withVisionChoice(visionChoices.value, COMMANDER_SCOPE, model, on);
     try { void chrome.storage.local.set({ [VISION_KEY]: visionChoices.value }); } catch { /* no storage: the choice lasts this page */ }
 }
@@ -163,7 +184,7 @@ export const composerResolvedModel = (): string => composerModel.value || config
 // SET_MODEL validates against the server list + persists to sync storage; the app's storage.onChanged
 // listener folds it back into config.value. Reset the per-call override so the composer follows the new default.
 export function setDefaultModel(id: string): void {
-    chrome.runtime.sendMessage({ type: "SET_MODEL", payload: { model: id } }, () => { void chrome.runtime.lastError; });
+    chrome.runtime.sendMessage({ type: "SET_MODEL", payload: { model: id }, made: made() }, () => { void chrome.runtime.lastError; });
     composerModel.value = "";
     composerModelOpen.value = false;
 }

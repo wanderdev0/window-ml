@@ -13,6 +13,7 @@ import { topFrame } from "./top-frame";
 import { refuseIfStopped, TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
 import { cutSnapshot, forModel, forPerson, redactedNote } from "./sw-scrub";
 import type { RedactionCut } from "../secret-registry";
+import { openInput } from "./trusted-window";
 import { aimWorld, focusAt, ownUiHost, ownUiRoot, type AimSend, type FocusAt } from "./trusted-aim";
 
 /** Is the `debugger` permission held? It's declared at INSTALL time (in `permissions`, not optional) —
@@ -175,7 +176,10 @@ const INPUT_CUT = "stopped part way: its turn was stopped";
 async function dispatchInput(target: chrome.debugger.Debuggee, method: string, plan: readonly Record<string, unknown>[], stopped: StopCheck | null, mayPress?: () => Promise<string | undefined>): Promise<string | undefined> {
     const held = new Set<string>();
     let sent = 0, cut = false;
-    for (const params of plan) {
+    // From before the first event until our own UI in the tab has handled the last, a decision made there by this kind of
+    // input is not the person's (trusted-window.ts).
+    const close = openInput(target.tabId!, method === "Input.dispatchKeyEvent" ? "key" : "pointer");
+    try { for (const params of plan) {
         const what = `${params.code ?? ""} ${params.key ?? params.button ?? ""}`;
         if (params.type === "keyUp" || params.type === "mouseReleased") { if (!held.delete(what)) continue; }
         else {
@@ -185,7 +189,7 @@ async function dispatchInput(target: chrome.debugger.Debuggee, method: string, p
         }
         sent++;
         await chrome.debugger.sendCommand(target, method, params);
-    }
+    } } finally { close(); }
     return cut ? (sent ? INPUT_CUT : TURN_STOPPED) : undefined;
 }
 

@@ -4,6 +4,7 @@
 // It is a snapshot of something mutable, not a replay of events, so it says when it was taken and re-reads on a
 // short interval while open. Every declared member is listed, including one holding nothing for this run: an absent
 // row would read as "this kind of state does not exist", which is the question the panel is for.
+import { mayDecide } from "./made";
 import { signal } from "@preact/signals";
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -171,10 +172,13 @@ export const notes = signal<Readonly<Record<string, string>>>({});
 /** Set or clear (an empty text) one watch's note, and remember it. */
 export function setNote(expr: string, text: string): void {
     const t = text.trim().slice(0, MAX_NOTE_CHARS);
-    const next = { ...notes.value };
-    if (t) next[expr] = t; else delete next[expr];
-    notes.value = next;
-    try { chrome.storage.local.set({ [WATCH_NOTES_KEY]: next }); } catch { /* no storage: the note lasts until the page closes */ }
+    void mayDecide().then((ok) => {
+        if (!ok) return;
+        const next = { ...notes.value };
+        if (t) next[expr] = t; else delete next[expr];
+        notes.value = next;
+        try { chrome.storage.local.set({ [WATCH_NOTES_KEY]: next }); } catch { /* no storage: the note lasts until the page closes */ }
+    });
 }
 
 /** The line under a SHARED watch where the person says why they shared it. Saved on Enter or when it loses focus. */
@@ -205,8 +209,12 @@ export function toggleShared(expr: string): void {
 }
 
 function setShared(next: readonly string[]): void {
-    shared.value = next;
-    try { chrome.storage.local.set({ [SHARED_WATCHES_KEY]: [...next] }); } catch { /* no storage: the worker sees no shares */ }
+    // What the model may read: written only when the worker says the change may be the person's.
+    void mayDecide().then((ok) => {
+        if (!ok) return;
+        shared.value = next;
+        try { chrome.storage.local.set({ [SHARED_WATCHES_KEY]: [...next] }); } catch { /* no storage: the worker sees no shares */ }
+    });
 }
 
 /** The share toggle's tooltip: what sharing does, or why this watch cannot be shared. */

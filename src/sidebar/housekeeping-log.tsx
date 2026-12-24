@@ -15,6 +15,7 @@ import { LOG_CAP, LOG_KEY, type HousekeepingEvent } from "../log/housekeeping";
 import type { JobStatus } from "../job-registry";
 import type { RunLogDetail } from "../log/run-log";
 import { cellFactsLine } from "../agent/cell-facts";
+import { made } from "./made";
 
 /** A log rendered as text: the lines, the produced-at marks the timestamp gutter is drawn from, and — for a
  *  surface that wants it — which GROUP each line belongs to and how wide that column is. The last two are extra,
@@ -106,7 +107,7 @@ export function HousekeepingView() {
     const cleared = all.length === 1 && all[0].subsystem === "log" && all[0].kind === "clear";
     const toggle = (s: string) => setHidden((h) => { const n = new Set(h); if (n.has(s)) n.delete(s); else n.add(s); return n; });
     // The worker owns the ring; the cleared ring (one `log/clear` marker) arrives through storage.onChanged.
-    const clear = () => chrome.runtime.sendMessage({ type: "DUMP_HOUSEKEEPING", payload: { clear: true } }, () => { void chrome.runtime.lastError; });
+    const clear = () => chrome.runtime.sendMessage({ type: "DUMP_HOUSEKEEPING", payload: { clear: true }, made: made() }, () => { void chrome.runtime.lastError; });
     const download = () => downloadBlob(`ml-housekeeping-${new Date().toISOString().replace(/[:.]/g, "-")}.json`,
         new Blob([JSON.stringify(all, null, 1)], { type: "application/json" }));
 

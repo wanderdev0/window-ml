@@ -9,6 +9,7 @@ import type { StoredLibrary } from "../../shell/stored-libraries";
 import { Code, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { VisibleText } from "../visible-text";
 import { visibleControlsLine } from "../../agent/security";
+import { made } from "../made";
 
 /** What the worker's `LIBRARIES` answers: the stored libraries, and after a remove how many sandboxes it restarted. */
 export interface LibrariesView { libraries: StoredLibrary[]; restarted?: number }
@@ -23,7 +24,7 @@ const LIBRARIES_STORAGE_KEY = "ml_libraries_global";
 function askLibraries(payload: Record<string, unknown>): Promise<{ view?: LibrariesView; error?: string } | null> {
     return new Promise((resolve) => {
         try {
-            chrome.runtime.sendMessage({ type: "LIBRARIES", payload }, (res: { data?: LibrariesView; error?: string } | undefined) => {
+            chrome.runtime.sendMessage({ type: "LIBRARIES", payload, made: made() }, (res: { data?: LibrariesView; error?: string } | undefined) => {
                 void chrome.runtime.lastError;
                 if (res?.data) resolve({ view: { libraries: res.data.libraries ?? [], restarted: res.data.restarted } });
                 else resolve(res?.error ? { error: res.error } : null);

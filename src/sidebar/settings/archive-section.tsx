@@ -12,6 +12,8 @@ import { canPickFolder, loadFolder, loadFolderPin, monthKeyCounts, pickFolder, r
 import type { BackupForm } from "../../backup/backup-file";
 import { adoptKeyring, forgetRetiredKey, idbKeyringStore, keyringState, loadKeyring, type KeyringStore, type RetiredInfo } from "../../backup/backup-keyring";
 import { adoptNotice, KeyringSetup, SecretField, secretFromText } from "./backup-section";
+import { made } from "../made";
+import type { Made } from "../../trusted-window-rules";
 
 /** The browser-specific way to turn folder access on, when there is one. */
 export const BRAVE_FLAG = "brave://flags/#file-system-access-api";
@@ -73,7 +75,7 @@ export function ArchiveFormChoice(p: {
     first?: boolean;
     /** the keyring set-up writes here; this browser's IndexedDB by default */
     keyringStore?: KeyringStore;
-    onApply(form: BackupForm): void;
+    onApply(form: BackupForm, by?: Made | null): void;
 }) {
     const [pick, setPick] = useState<BackupForm | null>(null);
     const [setting, setSetting] = useState(false);
@@ -83,7 +85,7 @@ export function ArchiveFormChoice(p: {
     if (setting) return (
         <KeyringSetup keyring={p.keyringStore ?? idbKeyringStore()}
             onCancel={() => { setSetting(false); setPick(null); }}
-            onDone={() => { setSetting(false); setPick(null); p.onApply("encrypted"); }} />
+            onDone={(by) => { setSetting(false); setPick(null); p.onApply("encrypted", by); }} />
     );
     const go = () => {
         if (sel === "encrypted" && p.keyringSet === false) { setSetting(true); return; }
@@ -253,14 +255,14 @@ export function SkippedMonths(p: {
     /** `month` is the skipped month whose file the key is opened from */
     onAdopt?(text: string, month: string): void;
     /** a new key was just set up (so the section can read the keyring again) */
-    onKeySet?(): void;
+    onKeySet?(by?: Made | null): void;
 }) {
     const [setting, setSetting] = useState(false);
     const by = (reason: string) => p.skipped.filter((s) => s.reason === reason);
     const need = by("needs-key"), other = by("other-key"), bad = p.skipped.filter((s) => s.reason !== "needs-key" && s.reason !== "other-key");
     if (!p.skipped.length) return null;
     if (setting) return (
-        <KeyringSetup keyring={p.keyringStore ?? idbKeyringStore()} onCancel={() => setSetting(false)} onDone={() => { setSetting(false); p.onKeySet?.(); }} />
+        <KeyringSetup keyring={p.keyringStore ?? idbKeyringStore()} onCancel={() => setSetting(false)} onDone={(by) => { setSetting(false); p.onKeySet?.(by); }} />
     );
     const pick = keyToAdopt(need.length ? need : other);
     // A key other than the one pinned: the folder's key changed, or someone who can write to it put these files there.
@@ -322,7 +324,7 @@ export function ArchiveFolderBody(p: {
     /** what to do with the files a just-picked folder holds: take them in (the default), or move them aside */
     onAdopt?(): void; onFresh?(): void;
     /** send the chosen form (the worker sets it and the next sync rewrites the folder) */
-    onForm?(form: BackupForm): void;
+    onForm?(form: BackupForm, by?: Made | null): void;
     /** where the recovery-key set-up writes the keyring; this browser's by default (tests pass a memory store) */
     keyringStore?: KeyringStore;
     /** open the folder's key from the skipped `month`'s file with the typed passphrase or recovery key, then rewrite the months under it */
@@ -330,7 +332,7 @@ export function ArchiveFolderBody(p: {
     /** the last try at the folder's key did not open the file */
     adoptWrong?: boolean;
     /** a new key was set up from the skipped months' choice */
-    onKeySet?(): void;
+    onKeySet?(by?: Made | null): void;
     /** month files per key id in the connected folder, for the retired keys' list; absent or null when not read */
     keyCounts?: KeyCounts | null;
     /** the key id this install expects the folder's months under; absent before one is pinned */
@@ -358,7 +360,7 @@ export function ArchiveFolderBody(p: {
         <div class="arch">
             <div class="set-hint">Using <b>{r.name}</b>. Nothing is written to it until you choose how the archive writes its month files there.</div>
             {r.skipped?.length ? <SkippedMonths skipped={r.skipped} hasOwnKey={!!r.keyring?.set} pin={p.pin} canSetup={false} busy={p.busy === "adopt-key"} wrong={p.adoptWrong} onAdopt={p.onAdoptKey} /> : null}
-            <ArchiveFormChoice first current="plain" keyringSet={r.keyring ? r.keyring.set : null} keyId={r.keyring?.set ? r.keyring.keyId : null} busy={!!p.busy} keyringStore={p.keyringStore} onApply={(f) => p.onForm?.(f)} />
+            <ArchiveFormChoice first current="plain" keyringSet={r.keyring ? r.keyring.set : null} keyId={r.keyring?.set ? r.keyring.keyId : null} busy={!!p.busy} keyringStore={p.keyringStore} onApply={(f, by) => p.onForm?.(f, by)} />
             {p.message ? <div class="set-hint arch-msg">{p.message}</div> : null}
         </div>
     );
@@ -426,7 +428,7 @@ export function ArchiveFolderBody(p: {
                 the lasting choice is offered on the NEXT ask. Said once, here, so that ask is not a surprise. */}
             {tried ? null : <div class="set-hint">After a browser restart it may ask for this folder again. Choose <b>Always allow</b> then, if it is offered, and it stays connected.</div>}
             {pending}
-            <ArchiveFormChoice current={r.form ?? "plain"} keyringSet={r.keyring ? r.keyring.set : null} keyId={r.keyring?.set ? r.keyring.keyId : null} busy={!!p.busy} keyringStore={p.keyringStore} onApply={(f) => p.onForm?.(f)} />
+            <ArchiveFormChoice current={r.form ?? "plain"} keyringSet={r.keyring ? r.keyring.set : null} keyId={r.keyring?.set ? r.keyring.keyId : null} busy={!!p.busy} keyringStore={p.keyringStore} onApply={(f, by) => p.onForm?.(f, by)} />
             {r.keyring?.set && r.keyring.retired?.length ? <RetiredKeys retired={r.keyring.retired} counts={p.keyCounts ?? null} busy={!!p.busy} onForget={p.onForgetKey} /> : null}
             {r.skipped?.length ? <SkippedMonths skipped={r.skipped} hasOwnKey={!!r.keyring?.set} pin={p.pin} busy={p.busy === "adopt-key"} wrong={p.adoptWrong} keyringStore={p.keyringStore} onAdopt={p.onAdoptKey} onKeySet={p.onKeySet} /> : null}
             <div class="arch-actions">
@@ -461,8 +463,8 @@ function isTopLevel(): boolean {
 }
 
 /** Ask the worker about the folder, or tell it what a click just did. */
-function folderMessage(action: "state" | "picked" | "fresh" | "survey" | "sync" | "import" | "form" | "rekey", form?: BackupForm): Promise<FolderReport> {
-    return new Promise((resolve, reject) => chrome.runtime.sendMessage({ type: "ARCHIVE_FOLDER", payload: { action, ...(form ? { form } : {}) } }, (r?: { data?: FolderReport; error?: string }) => {
+function folderMessage(action: "state" | "picked" | "fresh" | "survey" | "sync" | "import" | "form" | "rekey", by: Made | null, form?: BackupForm): Promise<FolderReport> {
+    return new Promise((resolve, reject) => chrome.runtime.sendMessage({ type: "ARCHIVE_FOLDER", payload: { action, ...(form ? { form } : {}) }, made: by }, (r?: { data?: FolderReport; error?: string }) => {
         if (r?.data) resolve(r.data);
         else reject(new Error(r?.error || "the archive did not answer"));
     }));
@@ -499,12 +501,12 @@ export function LocalArchiveFolder({ archiveOn }: { archiveOn: boolean }) {
     const [keyCounts, setKeyCounts] = useState<KeyCounts | null>(null);
     // The key id this install expects the folder's months under (archive-folder.ts `loadFolderPin`); null until one is pinned.
     const [pin, setPin] = useState<string | null>(null);
-    const call = async (action: Parameters<typeof folderMessage>[0], form?: BackupForm) => {
-        const r = await folderMessage(action, form);
+    const call = async (action: Parameters<typeof folderMessage>[0], by: Made | null, form?: BackupForm) => {
+        const r = await folderMessage(action, by, form);
         if (r.written || r.imported || r.skipped) { skippedNow.current = r.skipped ?? []; setSkipped(skippedNow.current); }
         return r;
     };
-    const refresh = () => folderMessage("state").then(async (r) => {
+    const refresh = (by: Made | null = made()) => folderMessage("state", by).then(async (r) => {
         // Only a page can tell that picking is impossible here; the worker reports "none" for a folder never picked.
         setReport(r.state === "none" && !canPickFolder() ? { ...r, state: "unsupported" } : r);
         let held = await loadFolderPin().catch(() => null);
@@ -521,11 +523,13 @@ export function LocalArchiveFolder({ archiveOn }: { archiveOn: boolean }) {
         void refresh();
         void (navigator as { brave?: { isBrave(): Promise<boolean> } }).brave?.isBrave().then(setIsBrave).catch(() => {});
     }, []);
-    const act = (key: string, run: () => Promise<string | void>) => async () => {
+    // `by` is read as the answer's handler runs, or handed on by a set-up that finished after an await.
+    const act = (key: string, run: (by: Made | null) => Promise<string | void>, given?: Made | null) => async () => {
+        const by = given === undefined ? made() : given;
         setBusy(key); setMessage("");
-        try { const said = await run(); if (said) setMessage(said); }
+        try { const said = await run(by); if (said) setMessage(said); }
         catch (e) { setMessage(`That did not work: ${(e as Error)?.message || e}`); }
-        finally { setBusy(null); void refresh(); }
+        finally { setBusy(null); void refresh(by); }
     };
     const shown = report && skipped.length ? { ...report, skipped } : report;
     return (
@@ -539,8 +543,8 @@ export function LocalArchiveFolder({ archiveOn }: { archiveOn: boolean }) {
                 await forgetRetiredKey(idbKeyringStore(), keyId);
                 return "Forgot that key. Files under it ask for its passphrase or recovery key here.";
             })()}
-            onKeySet={() => void refresh()}
-            onAdoptKey={(text, month) => void act("adopt-key", async () => {
+            onKeySet={(by) => void refresh(by)}
+            onAdoptKey={(text, month) => void act("adopt-key", async (by) => {
                 // The key is opened from the header of `month`'s file, read through the folder handle this page already holds
                 // (the same one `pickFolder` saved): no privilege the section did not have, and no new worker op to read a file.
                 setAdoptWrong(false);
@@ -558,53 +562,53 @@ export function LocalArchiveFolder({ archiveOn }: { archiveOn: boolean }) {
                 await saveFolderPin(adoptedId).catch(() => {});
                 // With a form chosen the months are all rewritten under the key; without one nothing is written yet, so only read them.
                 if (report?.form) {
-                    const r = await call("rekey");
+                    const r = await call("rekey", by);
                     return `This install now uses the folder's key. Wrote ${r.written?.length ?? 0} month file${r.written?.length === 1 ? "" : "s"}${r.merged ? `, took in ${r.merged} session${r.merged === 1 ? "" : "s"} from the others` : ""}.`;
                 }
-                const r = await call("import");
+                const r = await call("import", by);
                 return `This install now uses the folder's key. Took in ${r.imported?.sessions ?? 0} session${r.imported?.sessions === 1 ? "" : "s"}; choose below how month files are written.`;
             })()}
-            onForm={(form) => void act("form", async () => {
-                const r = await call("form", form);
+            onForm={(form, given) => void act("form", async (by) => {
+                const r = await call("form", by, form);
                 // Encrypted is now the folder's form: the key it is written under is the one expected there.
                 if (r.form === "encrypted") { const k = await keyringState(idbKeyringStore()); if (k.set) await saveFolderPin(k.keyId).catch(() => {}); }
                 return `Now written as ${formName(r.form!)}. Wrote ${r.written?.length ?? 0}, removed ${r.removed?.length ?? 0}.`;
-            })()}
-            onPick={act("pick", async () => {
+            }, given)()}
+            onPick={act("pick", async (by) => {
                 const name = await pickFolder();
                 if (!name) return;
                 // Asked before anything is written: a folder with an earlier archive's files is a choice to make.
-                const survey = await folderMessage("survey");
+                const survey = await folderMessage("survey", by);
                 if (survey.found?.files) { setFound({ name, ...survey.found }); return; }
                 // A new folder (form unchosen) is not synced until chosen: `picked` imports and writes nothing, and the
                 // section then asks for the form.
-                return adopted(name, await call("picked"));
+                return adopted(name, await call("picked", by));
             })}
-            onAdopt={act("adopt", async () => {
+            onAdopt={act("adopt", async (by) => {
                 const name = found?.name ?? "the folder";
-                const r = await call("picked");
+                const r = await call("picked", by);
                 setFound(null);
                 return adopted(name, r);
             })}
-            onFresh={act("fresh", async () => {
+            onFresh={act("fresh", async (by) => {
                 const name = found?.name ?? "the folder";
-                const r = await call("fresh");
+                const r = await call("fresh", by);
                 setFound(null);
                 const moved = r.movedAside ? ` Moved ${r.movedAside.files} earlier file${r.movedAside.files === 1 ? "" : "s"} into ${r.movedAside.folder}.` : "";
                 return `Using ${name}.${moved} ${written(r)}`;
             })}
-            onRegrant={act("regrant", async () => {
+            onRegrant={act("regrant", async (by) => {
                 if (!(await regrantFolder())) return "Not allowed, so the folder stays paused.";
-                const r = await call("sync");
+                const r = await call("sync", by);
                 return `Connected. ${r.written?.length ? `Wrote ${r.written.length} waiting month file${r.written.length === 1 ? "" : "s"}.` : ""}`;
             })}
-            onSync={act("sync", async () => {
-                const r = await call("sync");
+            onSync={act("sync", async (by) => {
+                const r = await call("sync", by);
                 const gone = r.deleted ? ` ${r.deleted} session${r.deleted === 1 ? "" : "s"} removed on another machine.` : "";
                 return r.written?.length || r.removed?.length ? `Wrote ${r.written?.length ?? 0}, removed ${r.removed?.length ?? 0}.${gone}` : gone ? gone.trim() : "Already up to date.";
             })}
-            onImport={act("import", async () => {
-                const r = await call("import");
+            onImport={act("import", async (by) => {
+                const r = await call("import", by);
                 return r.imported ? `Imported ${r.imported.sessions} session${r.imported.sessions === 1 ? "" : "s"} from ${r.imported.files} file${r.imported.files === 1 ? "" : "s"}.${r.deleted ? ` ${r.deleted} session${r.deleted === 1 ? "" : "s"} removed on another machine.` : ""}` : "The folder is not connected.";
             })}
             onForget={act("forget", async () => { await saveFolder(null); return "Stopped. The folder's files are still there."; })} />

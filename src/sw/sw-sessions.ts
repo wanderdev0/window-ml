@@ -2,6 +2,8 @@
 // served over the `ml-sessions` port to extension pages (session-server.ts). background.ts feeds it from the same
 // places that feed the DevTools panel, so the index holds what a panel would show for every tab at once
 // (docs/dev/chat-page.md §The local index).
+import { holdSessionsPort, inputMadeCommand, inputMarkBackOn } from "./trusted-window";
+import { INPUT_MADE } from "../trusted-window-rules";
 import { forgetFilesLost } from "./sw-files-lost";
 import { addFilesRule, removeFilesRule } from "./sw-files-hide";
 import { listSessionFiles } from "./sw-files-list";
@@ -1633,7 +1635,19 @@ export function serveSessionsPort(port: chrome.runtime.Port): void {
         try { port.disconnect(); } catch { /* already gone */ }
         return;
     }
-    sessionServer.attach(port);
+    holdSessionsPort(port);
+    sessionServer.attach({
+        postMessage: (m) => port.postMessage(m), disconnect: () => port.disconnect(), onDisconnect: port.onDisconnect,
+        // A mark coming back, and a command our own UI in a tab sent by the input the worker is sending there, end here.
+        onMessage: { addListener: (fn) => port.onMessage.addListener((m: { type?: unknown; id?: unknown; command?: { type?: unknown }; made?: unknown }) => {
+            if (m?.type === "mark") { inputMarkBackOn(port, m.id); return; }
+            if (m?.type === "cmd" && inputMadeCommand({ cmd: m.command?.type, made: m.made }, port.sender)) {
+                port.postMessage({ type: "result", id: m.id, result: { ok: false, error: { code: "conflict", message: INPUT_MADE } } });
+                return;
+            }
+            fn(m);
+        }) },
+    });
     attachChatPort(port);   // the file a chat page was opened at, if one is held for its tab
     refreshBackendAttention();
 }
