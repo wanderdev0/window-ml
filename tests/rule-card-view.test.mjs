@@ -51,6 +51,15 @@ test("every row, chip and line of a rule card is drawn, in place of the note, an
     assert.ok(el.querySelector(".rulec-warn") && el.querySelector(".rulec-also.warn"));
 });
 
+test("the card is drawn in the spec's order: what the rule does, its rows, what else it covers, the count, the model's name, the code, the sentence", async () => {
+    const w = await shown("rc2", step("rc2", {}, card({ sentenceOpen: true })));
+    const el = w.shadow.querySelector(".rulec");
+    const parts = [".rulec-title", ".rulec-under", ".rulec-rows", ".rulec-also", ".rulec-matches", ".rulec-name", ".rulec-code", ".rulec-sentence"].map((s) => [s, el.querySelector(s)]);
+    assert.deepEqual(parts.filter(([, n]) => !n).map(([s]) => s), []);
+    const { DOCUMENT_POSITION_FOLLOWING: AFTER } = w.shadow.ownerDocument.defaultView.Node;
+    for (let i = 1; i < parts.length; i++) assert.ok(parts[i - 1][1].compareDocumentPosition(parts[i][1]) & AFTER, `${parts[i][0]} after ${parts[i - 1][0]}`);
+});
+
 test("the rule in words is open when `sentenceOpen` is true or missing, closed when false", async () => {
     for (const [hash, sentenceOpen, want] of [["so1", true, "true"], ["so2", false, "false"], ["so3", undefined, "true"]]) {
         const w = await shown(hash, step(hash, {}, card({ sentenceOpen })));

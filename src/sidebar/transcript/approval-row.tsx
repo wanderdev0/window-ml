@@ -21,7 +21,7 @@ export function approvalWords(tool: string | undefined, render?: RenderDescripto
     // Only the rules one Accept adds are counted; "new" where the card also draws one the session holds already.
     const code = render?.type === "code" ? render : undefined, n = code?.adds ?? 1, more = (code?.rules?.length ?? 1) > n && code?.adds !== undefined ? "new " : "";
     if (!n) return { ask: "Nothing new to accept. Continue?", yes: "Continue", does: "Continue adds nothing: this session already has what is proposed here. Deny does not remove it." };
-    const until = "or the session is archived.";
+    const until = "or the session is archived or deleted.";
     return n > 1
         ? { ask: more ? `Accept the ${n} new policies?` : `Accept these ${n} policies?`, yes: "Accept", does: `One Accept adds ${more ? "the" : "these"} ${n} ${more}policies to this session. They stay, a resume included, until you remove them ${until}` }
         : { ask: more ? "Accept the new policy?" : "Accept this policy?", yes: "Accept", does: `Accept adds ${more ? "the new policy" : "what is proposed here"} to this session. It stays, a resume included, until you remove it ${until}` };
