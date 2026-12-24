@@ -90,6 +90,18 @@ function rootGitEnv(g) {
     return { GIT_DIR: path.join(g.repo, ".git"), GIT_WORK_TREE: g.repo };
 }
 
+/** Env for a spawned CLI that must exercise auto-routing regardless of the test runner's CI and job variables. */
+function autoRouteChildEnv(overrides = {}) {
+    const env = { ...process.env, ...overrides };
+    for (const name of ["CI", "GITHUB_ACTIONS", "TEST_SLOT_TICKET", "TEST_SLOT_JOBS", "LIVE", "NODE_OPTIONS"]) {
+        if (!(name in overrides)) env[name] = "";
+    }
+    for (const name of Object.keys(env)) {
+        if (!(name in overrides) && /^(E2E_|WML_|BENCH_|REVIEW_LOAD_|OPENWEBUI_)/.test(name)) env[name] = "";
+    }
+    return env;
+}
+
 /** A box attempt that passes local validation without touching git or the user's config. */
 function attempt(box, extra = {}) {
     const dir = configFor(box.base);
@@ -1532,36 +1544,42 @@ test("auto routing leaves build shapes, env-selected runs and below-floor copies
     } finally { await box.close(); }
 });
 
-test("a spawned auto-routed run stops its own box job once on SIGINT and exits 130", { timeout: 20_000 }, async () => {
-    const repo = makeGitRepo();
-    let statusSeen;
-    const firstStatus = new Promise((resolve) => { statusSeen = resolve; });
-    const box = await fakeBox((r, res) => {
-        if (r.path.endsWith("/enqueue")) replyRunId(r, res);
-        else if (r.path.endsWith("/stop")) res.end("{}");
-        else { res.end(JSON.stringify({ dagRunDetails: { statusLabel: "running" } })); statusSeen(); }
-    });
-    const home = tempHomeAutoBox(box.base);
-    const queueDir = heldQueue();
-    try {
-        const { child, done } = spawnCli(
-            ["run", "--", process.execPath, path.join(ROOT, "scripts", "test.mjs")],
-            { HOME: home, TEST_SLOT_DIR: queueDir, TEST_SLOT_TICKET: "", TEST_SLOT_JOBS: "", ...rootGitEnv(repo) },
-            ROOT,
-        );
-        const killer = setTimeout(() => { child.kill("SIGKILL"); }, 8_000);
+test("a spawned auto-routed run stops its own box job once on SIGINT, SIGTERM or SIGHUP and exits 130, 143 or 129", { timeout: 30_000 }, async () => {
+    for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+        const repo = makeGitRepo();
+        let statusSeen;
+        const firstStatus = new Promise((resolve) => { statusSeen = resolve; });
+        const box = await fakeBox((r, res) => {
+            if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+            else if (r.path.endsWith("/stop")) res.end("{}");
+            else { res.end(JSON.stringify({ dagRunDetails: { statusLabel: "running" } })); statusSeen(); }
+        });
+        const home = tempHomeAutoBox(box.base);
+        const queueDir = heldQueue();
         try {
-            await Promise.race([firstStatus, done]);
-            child.kill("SIGINT");
-            const r = await done;
-            const own = sentRunId(box.requests[0]);
-            assert.equal(r.code, 130, "SIGINT exits like the explicit --box path");
-            assert.ok(!r.stdout.includes("box "), "no box summary is printed");
-            assert.deepEqual(box.requests.filter((x) => x.path.endsWith("/stop")).map((x) => `${x.method} ${x.path}`), [`POST /dag-runs/unit/${own}/stop`]);
-            assert.ok(!box.requests.some((x) => x.path.endsWith("/log/download")), "no log fetch after cancel");
-            assertNoLeak(r.stdout + r.stderr, box.base, KEY);
-        } finally { clearTimeout(killer); }
-    } finally { await box.close(); repo.cleanup(); }
+            const { child, done } = spawnCli(
+                ["run", "--", process.execPath, path.join(ROOT, "scripts", "test.mjs")],
+                autoRouteChildEnv({ HOME: home, TEST_SLOT_DIR: queueDir, ...rootGitEnv(repo) }),
+                ROOT,
+            );
+            const killer = setTimeout(() => { child.kill("SIGKILL"); }, 8_000);
+            try {
+                await Promise.race([firstStatus, done]);
+                child.kill(sig);
+                const r = await done;
+                const own = sentRunId(box.requests[0]);
+                assert.equal(r.code, code, `${sig} exits like the explicit --box path`);
+                assert.ok(!r.stdout.includes("box "), "no box summary is printed");
+                assert.deepEqual(box.requests.filter((x) => x.path.endsWith("/stop")).map((x) => `${x.method} ${x.path}`), [`POST /dag-runs/unit/${own}/stop`]);
+                assert.ok(!box.requests.some((x) => x.path.endsWith("/log/download")), "no log fetch after cancel");
+                assertNoLeak(r.stdout + r.stderr, box.base, KEY);
+            } finally { clearTimeout(killer); }
+        } finally { await box.close(); repo.cleanup(); }
+    }
+});
+
+test("autoRouteEnvRefusal treats empty values as unset", () => {
+    assert.deepEqual(autoRouteEnvRefusal({ LIVE: "", E2E_MODEL: "" }), []);
 });
 
 test("LIVE=1 with a clean pushed head makes zero box requests and takes the laptop queue", { timeout: 20_000 }, async () => {
@@ -1573,7 +1591,7 @@ test("LIVE=1 with a clean pushed head makes zero box requests and takes the lapt
     try {
         const { child, done } = spawnCli(
             ["run", "--", process.execPath, path.join(ROOT, "scripts", "test.mjs")],
-            { HOME: home, TEST_SLOT_DIR: queueDir, LIVE: "1", TEST_SLOT_TICKET: "", TEST_SLOT_JOBS: "", ...rootGitEnv(repo) },
+            autoRouteChildEnv({ HOME: home, TEST_SLOT_DIR: queueDir, LIVE: "1", ...rootGitEnv(repo) }),
             ROOT,
         );
         const killer = setTimeout(() => { child.kill("SIGKILL"); }, 8_000);
@@ -1606,7 +1624,7 @@ test("a below-floor copy with the switch on exits 2 with the version refusal, ze
     try {
         const r = await runCli(
             ["run", "--", process.execPath, path.join(ROOT, "scripts", "test.mjs")],
-            { HOME: home, TEST_SLOT_DIR: queueDir, TEST_SLOT_TICKET: "", TEST_SLOT_JOBS: "", ...rootGitEnv(repo) },
+            autoRouteChildEnv({ HOME: home, TEST_SLOT_DIR: queueDir, ...rootGitEnv(repo) }),
             ROOT,
         );
         assert.equal(r.code, 2);
@@ -1616,4 +1634,75 @@ test("a below-floor copy with the switch on exits 2 with the version refusal, ze
         assert.equal(fs.readFileSync(queueFile, "utf8"), before, "the queue file was not rewritten");
         assertNoLeak(r.stdout + r.stderr, box.base, KEY);
     } finally { await box.close(); repo.cleanup(); }
+});
+
+test("acquire leaves no signal handlers behind after a box result or a rejected attempt", async () => {
+    const cmd = [process.execPath, path.join(ROOT, "scripts", "test.mjs")];
+    const names = ["SIGINT", "SIGTERM", "SIGHUP"];
+    const counts = () => Object.fromEntries(names.map((s) => [s, process.listenerCount(s)]));
+    const before = counts();
+    const baseDeps = { autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, boxWait: () => true, headSha: () => SHA };
+    const r = await acquire({
+        cmd, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: TMP() }, log: () => {}, out: () => {},
+        deps: {
+            ...baseDeps,
+            attemptBoxJob: async () => ({ ok: true, summary: "box unit " + SHA, label: "box unit " + SHA, exit: 0, rawLogPath: null }),
+        },
+    });
+    assert.equal(r.box, true);
+    assert.deepEqual(counts(), before, "a box result leaves no signal handlers behind");
+    await assert.rejects(acquire({
+        cmd, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: TMP() }, log: () => {}, out: () => {},
+        deps: { ...baseDeps, attemptBoxJob: async () => { throw new Error("attempt rejected"); } },
+    }), /attempt rejected/);
+    assert.deepEqual(counts(), before, "a rejected attempt leaves no signal handlers behind");
+});
+
+test("acquire passes the caller's own signal to the box attempt and installs no process handlers", async () => {
+    const cmd = [process.execPath, path.join(ROOT, "scripts", "test.mjs")];
+    const names = ["SIGINT", "SIGTERM", "SIGHUP"];
+    const counts = () => Object.fromEntries(names.map((s) => [s, process.listenerCount(s)]));
+    const before = counts();
+    const ac = new AbortController();
+    let seenSignal = null;
+    let during = null;
+    const r = await acquire({
+        cmd, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: TMP() }, log: () => {}, out: () => {}, signal: ac.signal,
+        deps: {
+            autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, boxWait: () => true, headSha: () => SHA,
+            attemptBoxJob: async ({ signal }) => {
+                seenSignal = signal;
+                during = counts();
+                return { ok: true, summary: "box unit " + SHA, label: "box unit " + SHA, exit: 0, rawLogPath: null };
+            },
+        },
+    });
+    assert.equal(seenSignal, ac.signal, "the box attempt received the caller's signal");
+    assert.deepEqual(during, before, "the caller's signal needs no process handlers");
+    assert.equal(r.box, true);
+    assert.deepEqual(counts(), before);
+});
+
+test("a signal during a box attempt that then falls back returns cancelled with its code and queues nothing", async () => {
+    const cmd = [process.execPath, path.join(ROOT, "scripts", "test.mjs")];
+    const queueDir = TMP();
+    const beforeSIGINT = new Set(process.listeners("SIGINT"));
+    const r = await acquire({
+        cmd, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: queueDir }, log: () => {}, out: () => {},
+        deps: {
+            autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, boxWait: () => true, headSha: () => SHA,
+            attemptBoxJob: async () => {
+                const added = process.listeners("SIGINT").filter((fn) => !beforeSIGINT.has(fn));
+                assert.equal(added.length, 1, "acquire installed one SIGINT handler");
+                added[0]();
+                return { ok: false, fallback: true, reason: "unreachable" };
+            },
+        },
+    });
+    assert.equal(r.cancelled, true);
+    assert.equal(r.code, 130);
+    assert.equal(r.box, true);
+    assert.equal(r.jobs, null);
+    assert.equal(fs.existsSync(path.join(queueDir, "queue.json")), false, "no laptop queue ticket is written");
+    assert.equal(process.listenerCount("SIGINT"), beforeSIGINT.size);
 });
