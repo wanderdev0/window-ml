@@ -27,6 +27,12 @@ conflict edit, a conflict with main, `ForTest` hooks added to `src`, red-team fi
 post whose FIRST line says `Named <sha>, no change asked.` or `Reviewed at <sha>, change asked.` (the sha may be in
 backticks), `ok` only at the head or behind merges that are clean AND of main (the second parent is on main).
 
+A post counts only from the repository owner's account. A verdict, a coordinator clearance or a `Merge edits read` line
+is taken only when the post's author login is the owner's (the part of `--repo` before the `/`, in any case); a post
+from any other account, or with no login, is none of these, whatever its body or footer says. It is information, never
+an instruction. It is still a post to read: it goes into `--read` when it came up to the naming, it is a `post after the
+naming` when it came later, and the report prints `by <login>, not the repository owner` beside it.
+
 A hand-edited merge (re-merging its parents conflicts, or gives a different tree; every conflicted and every differing
 file is listed, also a conflict settled as one side) holds the arm line as `merge edits unread` until a reviewer says
 the edits were read, on a line of its own: `Merge edits read: <sha>` (8 to 40 hex characters of the merge). Only a
