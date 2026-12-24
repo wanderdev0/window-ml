@@ -445,7 +445,7 @@ for (const marked of [true, false]) {
 
 // --- how a member's Denied message ends: the person's no, or the reason no card was raised ---
 
-/** Each member that words its error with \`unapprovedWords\`, and a call of it that asks. */
+/** Each member that words its error with `unapprovedWords`, and a call of it that asks. */
 const WORDED = [
     ["ml.fetch", "fetch", [URL_]],
     ["ml.table's Sheet read", "table", ["https://docs.google.com/spreadsheets/d/sheet-id-3/edit"]],
