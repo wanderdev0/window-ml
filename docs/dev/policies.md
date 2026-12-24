@@ -360,6 +360,8 @@ The model never adds a policy; it asks for one, and the person answers a card (`
   line the panel draws above the raw view, before the answer and after it. The card goes out twice in one descriptor: as
   prose (`shCardNote`, its `note`) and as fields (`shRuleCard`, its `card`, `RuleCard`), both from the same `block`, so an
   older client and the exports lose nothing; `tests/sh-rule-card.test.mjs` holds every field line to a line of the prose.
+  The panel draws `card` with `sidebar/card/rule-card-view.tsx` in place of `note`, and asks `propose_policy`'s approval as
+  "Accept this policy?" with Accept, keyed on the step's tool name (`approvalWords`, `sidebar/transcript/approval-row.tsx`).
   `rowsSayAll` decides whether the sentence may be closed, and answers no for any condition it does not know. The sentence is
   never cut when the rule names `program.path`, which has no line of its own on the card. A refusal for the caps or a
   disagreement leaves a `policy` run-log record, `over-cap` or `derive-disagree`, with the atom count and the probe's

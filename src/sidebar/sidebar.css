@@ -10,6 +10,7 @@
     --border: #3f3f46; --fg: #e4e4e7; --fg-dim: #a1a1aa; --fg-faint: #71717a;
     --accent: #6366f1; --accent-strong: #4f46e5; --accent-fg: #ffffff;
     --ok: #4ade80; --err: #f87171; --warn: #eab308; --err-border: #7f1d1d; --kind: #c7d2fe;
+    --warn-text: var(--warn);   /* the warning colour as running TEXT: `--warn` itself is too pale on white */
     /* HOW HARD A GROUP COLOUR LANDS IN A LOG. The palettes (`VRAM_PALETTES`) are drawn for CHART LINES, which are
        thin and want to carry across a plot; the same hue as a word in a wall of monospace is shouting. So the
        colour is blended toward the ground before it is used — toward the dark background here, toward black on a
@@ -36,6 +37,7 @@
     --border: #d4d4d8; --fg: #18181b; --fg-dim: #52525b; --fg-faint: #a1a1aa;
     --accent: #6366f1; --accent-strong: #4f46e5; --accent-fg: #ffffff;
     --ok: #16a34a; --err: #dc2626; --warn: #ca8a04; --err-border: #fecaca; --kind: #4338ca;
+    --warn-text: #8a5a00;
     --log-g-into: #000; --log-g-strength: 70%;
     --j-key: #986801; --j-str: #50a14f; --j-lit: #0184bb; --j-base: #383a42;   /* atom-one-light, matches the code block */
 }
@@ -5249,3 +5251,42 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .page-ask-tree .jt-row { font: inherit; }
 /* What a collapsed node of the inert tree hides: the count of its entries, after its preview. */
 .jt-hidden { color: var(--fg-faint); font-size: 0.9em; }
+
+/* A proposed policy rule drawn as fields (rule-card-view.tsx): title, a label/value table, the "also" box, the rule's
+   code and the rule in words. Nothing scrolls sideways: every long value, path and flag breaks. */
+.rulec { display: flex; flex-direction: column; gap: 6px; line-height: 1.45; overflow-wrap: anywhere; min-width: 0; }
+/* The card's first line: what the rule does. */
+.rulec-title { font-weight: 600; font-size: 1.08em; }
+/* A line under the title (how far the rule reaches), and the count of matched calls. */
+.rulec-under, .rulec-matches, .rulec-name { color: var(--fg-dim); }
+/* The model's own name for the rule, told from the words that say it is the model's. */
+.rulec-name q { color: var(--fg); }
+/* The table of what the rule admits, one row per dimension. */
+.rulec-rows { margin: 2px 0 0; border-top: 1px solid var(--border); }
+/* One dimension: a narrow label column beside its value. */
+.rulec-row { display: grid; grid-template-columns: minmax(0, 8.5em) minmax(0, 1fr); gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--border); }
+.rulec-row dt { color: var(--fg-dim); }
+.rulec-row dd { margin: 0; }
+/* A value that leaves an allow open. */
+.rulec-warn { color: var(--warn-text); }
+/* What else the rule covers, in its own box; `.warn` (an allow) is amber, an ask or a deny neutral. */
+.rulec-also { display: flex; flex-direction: column; gap: 5px; border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; }
+.rulec-also.warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+/* The box's heading. */
+.rulec-also-title { font-weight: 600; }
+.rulec-also.warn .rulec-also-title { color: var(--warn-text); }
+/* One effect and the options that have it. */
+.rulec-effect { display: grid; grid-template-columns: minmax(0, 8.5em) minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.rulec-effect-label { color: var(--fg-dim); }
+/* An effect's option chips, wrapping. */
+.rulec-flags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+/* One option as a chip; a long one breaks inside it. */
+.rulec-flag { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; max-width: 100%; }
+/* The rule's code. */
+.rulec-code { min-width: 0; }
+.rulec-code .code { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-block.finding .rulec-code .code-tools { display: none; }
+/* The rule in words, inside its disclosure. */
+.rulec-sentence { color: var(--fg-dim); padding: 2px 0 2px 18px; }
+/* The corner card's question above its answers, for a tool whose approval has its own words. */
+.card-foot-appr .appr-ask { align-self: flex-start; }

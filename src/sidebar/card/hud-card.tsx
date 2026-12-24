@@ -16,6 +16,7 @@ import { orbStatus } from "../transcript/orb-status";   // the orb's live status
 import { exportSession, printSession } from "../export/export";
 import { IconChevron, IconWarn, IconSend, IconPlay } from "../icons";
 import { cursorTipOn, AnswerMediaGallery, ContextMenu, clearHighlight, decideGate, decidedSteps, stepKey, askKey, sendApproval } from "../ui-kit";
+import { approvalWords } from "../transcript/approval-row";
 import { AskList } from "../transcript/ask-card";
 import { ContinueRun, ReplyBubble } from "../transcript/reply";
 import { AgentTurn, ToolStep, GrantCard, AskWhyLine, hasPersistGrants, KEEP_HINT } from "../transcript/agent-detail";
@@ -620,7 +621,9 @@ export function CardApp() {
                     const showGrants = hasPersistGrants(pendingStep.grants);
                     // A hiding rule's card: Approve is "This session"; "Always" only where the card offers it, never on a key.
                     const filesRule = filesRuleAnswers(pendingStep.renderIn);
+                    const words = approvalWords(pendingStep.tool);
                     return <div class="card-foot card-foot-appr">
+                        {words ? <span class="appr-ask">{words.ask}</span> : null}
                         {pendingStep.askWhy ? <AskWhyLine why={pendingStep.askWhy} /> : null}
                         {showGrants ? <GrantCard grants={pendingStep.grants!} /> : null}
                         {isRefusedPkgCard(pendingStep.renderIn)
@@ -635,7 +638,7 @@ export function CardApp() {
                                     <button class="appr-btn no appr-deny-more" aria-label="Deny with a message"
                                         {...cursorTipOn("Deny with a message")} onClick={() => { draft.current = ""; setSayingFor(gateKey); }}><IconChevron /></button>
                                 </span>
-                                <button class="appr-btn yes" onClick={() => decide(true)}>{filesRule ? "This session" : "Approve"} <kbd class="kb">⏎</kbd></button>
+                                <button class="appr-btn yes" onClick={() => decide(true)}>{filesRule ? "This session" : words?.yes ?? "Approve"} <kbd class="kb">⏎</kbd></button>
                                 {filesRule?.always ? <button class="appr-btn yes remember appr-always" onClick={() => decide(true, true)}>Always</button> : null}
                                 {showGrants ? <button class="appr-btn yes remember" title="Approve — and let the agent fetch these URLs WITHOUT approval for the rest of this session (results are cached)" onClick={() => decide(true, true)}>Keep <kbd class="kb">{KEEP_HINT}</kbd></button> : null}
                             </div>}

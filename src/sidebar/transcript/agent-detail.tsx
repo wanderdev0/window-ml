@@ -66,7 +66,7 @@ import { CodeExplain, IntentSentence, codeOf, intentFor } from "./summaries";
 import { groupTurns } from "../debug-reducer";
 import { EarlierInThread, tail } from "./transcript-window";
 import type { AgentTurnGroup } from "../debug-reducer";
-import { ApprovalRow } from "./approval-row";
+import { ApprovalRow, approvalWords } from "./approval-row";
 import { gateOnComputer, ownGateWaiting } from "../step-needs-person";
 import { GATE_ON_COMPUTER, OMITTED_NOTE } from "../../session/fit-event";
 import { useRawView } from "../raw-view";
@@ -703,7 +703,9 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         `fetch_url`?" named the least interesting part of the call: a person says yes to a HOST or
                         an element, not to a tool. Where a tool has no deterministic intent the old wording stands
                         in — the rendered arguments are directly above either way. */}
-                    {intent
+                    {approvalWords(st.tool)
+                        ? <span class="appr-ask">{approvalWords(st.tool)!.ask}</span>
+                        : intent
                         ? <IntentSentence intent={intent} />
                         : <span class="appr-ask">Approve running <b><VisibleText text={st.tool || ""} line /></b>?</span>}
                     {/* THE REQUEST STAYS, THE BUTTONS GO, when the runtime no longer holds this gate. `approval.answer`
@@ -711,7 +713,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         there and silently did nothing, which is worse than being told no. What was ASKED is still
                         worth reading, so only the row is replaced. */}
                     {live
-                        ? <ApprovalRow grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.renderIn)} filesRule={filesRuleAnswers(st.renderIn)} />
+                        ? <ApprovalRow tool={st.tool} grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.renderIn)} filesRule={filesRuleAnswers(st.renderIn)} />
                         : <span class="appr-dead">This run ended before anyone answered, so there is nothing left to approve.</span>}
                 </div>
                 : null}

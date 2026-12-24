@@ -41,6 +41,7 @@ import { displaySource } from "../code-block";
 import { outputLinks, hasOutputLink, outputLinkTip } from "../output-links";
 import { DiffLines, SplitLines } from "../code-diff";
 import { SurfaceText, useSurfaceText, VisibleText } from "../visible-text";
+import { RuleCardRender } from "../card/rule-card-view";
 import type { MarkForm } from "../../agent/security";
 import { Dialog } from "../dialog";
 import { copyText } from "../clipboard";
@@ -1828,18 +1829,23 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
             {d.rules.map((r, i) => (
                 <section class="rule-section" data-effect={r.effect} key={i}>
                     <div class="rule-head"><span class="rule-n">Rule {i + 1} of {d.rules!.length}</span><span class={`rule-effect rule-${r.effect}`}>{r.effect}</span></div>
-                    <Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} />
-                    <div class="rp-note"><SurfaceText text={r.note} /></div>
+                    {r.card
+                        ? <RuleCardRender card={r.card}><Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} /></RuleCardRender>
+                        : <>
+                            <Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} />
+                            <div class="rp-note"><SurfaceText text={r.note} /></div>
+                        </>}
                 </section>
             ))}
         </div>
     );
-    const inner = <>
-            {ctx ? <CodeTools ctx={ctx} lang={d.lang === "python" ? "python" : "javascript"} src={shown} /> : null}
+    const tools = ctx ? <CodeTools ctx={ctx} lang={d.lang === "python" ? "python" : "javascript"} src={shown} /> : null;
+    // The toolbar sits over the block's first line; on a rule card that line is the title, so it goes over the code instead.
+    const body = <>
             {/* Said out loud, because the rendered text is not always what the caller typed: `exec` expands
                 pointer macros before running, so a reader comparing this against the raw args would
                 otherwise conclude the log is lying to them. */}
-            {d.note ? <div class="rp-note"><SurfaceText text={d.note} /></div> : null}
+            {d.note && !d.card ? <div class="rp-note"><SurfaceText text={d.note} /></div> : null}
             {/* The same caveat the python side carries, and for the same reason: a beautifier breaks one
                 statement across several rows, so the marked row is where the statement STARTS and the token
                 that actually threw can be a few lines down. Said only when the line really moved — an
@@ -1851,6 +1857,9 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
                     : "This line failed."}
                 notes={notesForBlock(ctx, rv)} />
     </>;
+    const inner = d.card
+        ? <RuleCardRender card={d.card}><div class="code-body">{tools}{body}</div></RuleCardRender>
+        : <>{tools}{body}</>;
     return (
         <div class={`code-block${find.bar ? " finding" : ""}`} data-cite="in" data-rev={rv} data-py-map={map ? JSON.stringify(map) : undefined}
             ref={block} tabIndex={0} onKeyDown={find.onKey}>
