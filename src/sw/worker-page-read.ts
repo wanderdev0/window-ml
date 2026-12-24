@@ -124,14 +124,16 @@ export function checkPageTable(got: unknown): { label: string; data: PageTableDa
     if (!d.columns.every((c) => typeof c === "string" && c.length <= PAGE_TABLE_CAPS.cell)) return null;
     const cell = (v: unknown): boolean => v === null || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.length <= PAGE_TABLE_CAPS.cell);
     const size = (v: unknown): number => (typeof v === "string" ? jsonBytes(v) + 3 : String(v).length + 1);
-    let cells = 0, bytes = 0;
-    for (const c of d.columns) bytes += size(c);
+    let cells = 0, bytes = 0, chars = 0;
+    // The text and the bytes so far, as the page's reader counts them (`TableMeter.text`).
+    const over = (v: unknown): boolean => (typeof v === "string" && (chars += v.length) > PAGE_TABLE_CAPS.html) || (bytes += size(v)) > PAGE_TABLE_WIRE_MAX;
+    if (d.columns.some(over)) return null;
     const rows: (string | number | boolean | null)[][] = [];
     for (const row of d.rows) {
         if (!Array.isArray(row) || row.length > PAGE_TABLE_CAPS.columns) return null;
         cells += row.length;
         if (cells > PAGE_TABLE_CAPS.cells || !row.every(cell)) return null;
-        for (const v of row) if ((bytes += size(v)) > PAGE_TABLE_WIRE_MAX) return null;
+        if (row.some(over)) return null;
         rows.push(row as (string | number | boolean | null)[]);   // plain data, parsed from the message: a copy would hold the table twice
     }
     return { label, data: { kind: "rows", columns: (d.columns as string[]).slice(), rows } };

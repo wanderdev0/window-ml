@@ -446,6 +446,19 @@ const forged = (n) => ({ label: "t", data: { kind: "rows", columns: ["a"], rows:
 /** How many of them fit under the byte limit, beside the one column name. */
 const FIT = Math.floor((PAGE_TABLE_WIRE_MAX - (jsonBytes("a") + 3)) / (jsonBytes(SIX) + 3));
 
+test("a forged answer is read at the character limit and refused one character past it, column names included", () => {
+    const full = "a".repeat(PAGE_TABLE_CAPS.cell), n = PAGE_TABLE_CAPS.html / PAGE_TABLE_CAPS.cell;
+    const answer = (columns, last) => ({ label: "t", data: { kind: "rows", columns, rows: [...Array.from({ length: n - 1 }, () => [full]), [last]] } });
+    assert.ok(checkPageTable(answer([""], full)) !== null, "at the limit");
+    assert.ok(checkPageTable(answer(["a"], full)) === null, "one more, in a column name");
+    assert.ok(checkPageTable(answer(["a"], full.slice(1))) !== null, "the name's character taken from a cell");
+    const more = answer([""], full);
+    more.data.rows.push([12345], [true], [null]);
+    assert.ok(checkPageTable(more) !== null, "a number, a boolean and a blank are not text");
+    more.data.rows.push(["a"]);
+    assert.ok(checkPageTable(more) === null, "one more, in a cell");
+});
+
 test("a forged answer is read one cell under the byte limit and refused one cell over it, under every other limit", () => {
     for (const n of [FIT, FIT + 1]) {
         const { columns, rows } = forged(n).data;
