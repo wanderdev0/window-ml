@@ -1222,7 +1222,9 @@ the coordinator first:
      the cell ends it, so a script that polls or loops over `ml.sh` stops whole. The rarer case is asked for: a
      process started explicitly as background belongs to the RUN, has a row of its own, and its card says it outlives
      the cell; cancelling the cell leaves it running. NOT built: today every `ml.sh` task belongs to the run. The
-     plan states the explicit form and the upgrade for a task started by the old build.
+     plan states the explicit form and the upgrade for a task started by the old build. It also settles a turn that
+     ends NORMALLY under a detached script: proposed, the script ends and its `ml.sh` processes pass to the run with
+     their rows, as today, since nobody cancelled anything; only a cancel of the cell ends them.
    - The same parent and child rule holds for an `exec` script in JavaScript: cancelling the script ends what it left
      pending, an `ml.sh` process included unless it was started explicitly as background. How far a cancel reaches depends on the engine:
      - With no page (QuickJS, `docs/spec/JS_SANDBOX.md`): everything. Each cell has a runtime of its own, so disposing it
