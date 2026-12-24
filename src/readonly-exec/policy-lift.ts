@@ -269,6 +269,14 @@ function compare(n: Node, s: Scope, root: FieldType): PolicyTree {
     return n.op === "===" ? t : neg(t);
 }
 
+/** What to write instead of `.includes(…)` on a list fact, as a form the fragment has for that list's elements: argv has
+ *  no equality on an element, and an object is tested by one of its fields. */
+function includesAdvice(t: Extract<FieldType, { t: "list" | "argv" }>): string {
+    if (t.t === "argv") return 'the fragment has no exact test for an argument anywhere; a prefix is .some((x) => x.startsWith("…"))';
+    const field = t.elem.t !== "obj" ? "" : `.${"path" in t.elem.fields ? "path" : Object.keys(t.elem.fields)[0]}`;
+    return `the fragment writes it as .some((x) => x${field} === …)`;
+}
+
 /** The calls the fragment has: `includes` on a constant list, `startsWith`/`endsWith`, a literal regex's `test`,
  *  `some`/`every` over a list fact, and the effect set's `has` and `uses`. */
 function call(n: Node, s: Scope, root: FieldType): PolicyTree {
@@ -288,7 +296,7 @@ function call(n: Node, s: Scope, root: FieldType): PolicyTree {
         return { op: "oneOf", field: f.path, values: o.values as TreeScalar[] };
     }
     if (m === "includes" && o.r === "field" && (o.type.t === "list" || o.type.t === "argv"))
-        return no(`.includes(…) on the list fact ${o.path.join(".")} (the fragment writes it as .some((x) => x === …))`);
+        return no(`.includes(…) on the list fact ${o.path.join(".")} (${includesAdvice(o.type)})`);
     if ((m === "startsWith" || m === "endsWith") && n.args.length === 1) {
         const a = ref(n.args[0], s, root);
         if (a.r !== "lit" || typeof a.value !== "string") return no(`${m} of something that is not a string constant`);

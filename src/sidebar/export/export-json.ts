@@ -20,6 +20,7 @@ import type {
 } from "../../export-schema";
 import { EXPORT_SCHEMA_VERSION, schemaUrl } from "../../export-schema";
 import type { StepAsk } from "../../contract";
+import type { DebugOfferedTool, DebugPageTools } from "../../contract/contract-debug";
 import type { ExportedAsk } from "../../export-schema";
 
 /** What an export writes for the facts of an ask still waiting for the person. */
@@ -57,6 +58,15 @@ function compact<T extends object>(obj: T): T {
         if (v !== undefined) (out as Record<string, unknown>)[k] = v;
     }
     return out;
+}
+
+/**
+ * A session's offered tools as both exports write them: each field named, so nothing else a stored session holds travels.
+ * @param offered what the session holds
+ * @returns the tools
+ */
+export function offeredToolsOf(offered: DebugPageTools): DebugOfferedTool[] {
+    return offered.tools.map((t) => compact<DebugOfferedTool>({ name: t.name, description: t.description, summary: t.summary, parameters: t.parameters, capabilities: t.capabilities }));
 }
 
 /** A step that never completed (still pending, or waiting at an approval gate) is live
@@ -408,6 +418,7 @@ export function sessionToJson(s: Session, prov?: ExportProvenance | string): Exp
         lastAt: iso(s.lastTs) || new Date(0).toISOString(),
         model: s.model ?? undefined,
         config: isAgent ? s.agentConfig : s.config,
+        pageTools: s.pageTools ? { origin: s.pageTools.origin, tools: offeredToolsOf(s.pageTools) } : undefined,
         task: s.task,
         taskDisplay: s.taskDisplay,
         page: isAgent ? pageOf(s) : undefined,

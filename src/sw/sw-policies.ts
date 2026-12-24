@@ -20,6 +20,7 @@ import { validList, CONSUMERS, GLOBAL_POLICIES_KEY, POLICY_LABEL_MAX } from "./p
 import { REVEALS_CAUSE, revealsText } from "../shell/sh-call";
 import { fetchKey, hostHasTrailingDot, policyHost } from "../fetch-canon";
 import { policyRefusal } from "../policy-refusal";
+import { liftPolicy } from "../readonly-exec/policy-lift";
 import type { SettingChange } from "./sw-change-setting";
 
 /** Which kind of call a policy is about; a policy is only ever evaluated over calls of its own consumer. `sh` is
@@ -67,6 +68,9 @@ export interface PolicyJudgement {
     /** Set when the call asks because a path it names is held by a hiding rule: the first such path, and that rule's words
      *  (`ShPathFact.hiddenRule`). TEXT for the ask, never an input to the decision. */
     hidden?: { path: string; rule: string };
+    /** Set when an allow the model proposed matches the call but does not answer it, since the program's manifest does not
+     *  describe the call: that policy. TEXT for the ask, never an input to the decision. */
+    undescribed?: StoredPolicy;
 }
 
 /** Why an allowing policy is gone: the archive took it, the person removed it, or they edited it (`narrowed`: it no longer
@@ -77,7 +81,7 @@ export type LapseCause = "archived" | "removed" | "narrowed" | "expired";
 export interface LapsedAsk { id: string; scope: StoredPolicy["scope"]; label: string; cause: LapseCause; at: number }
 
 /** A policy that allowed calls and is gone, kept with its source so a later ask can tell whether it would have covered it. */
-interface LapsedPolicy extends LapsedAsk { consumer: PolicyConsumer; source: string }
+interface LapsedPolicy extends LapsedAsk { consumer: PolicyConsumer; source: string; /** Absent on a row an older version stored. */ origin?: PolicyOrigin }
 
 /** The storage key of the global policies (declared in policy-valid.ts, which a backup reads without this module). */
 export { GLOBAL_POLICIES_KEY };
@@ -130,7 +134,7 @@ defineState({
 function noteLapsed(key: string, p: StoredPolicy, cause: LapseCause): void {
     if (p.effect !== "allow") return;
     const l = (lapsed.get(key) ?? []).filter((x) => !(x.source === p.source && x.consumer === p.consumer));
-    l.push({ id: p.id, scope: p.scope, label: p.label, cause, at: Date.now(), consumer: p.consumer, source: p.source });
+    l.push({ id: p.id, scope: p.scope, label: p.label, cause, at: Date.now(), consumer: p.consumer, source: p.source, origin: p.origin });
     lapsed.delete(key);
     lapsed.set(key, l.slice(-LAPSED_PER_KEY_MAX));
 }
@@ -373,13 +377,17 @@ export const BUILTIN_POLICY = Object.freeze({
     source: "(c) => c.effects ⊆ B(placement) ∪ { read(fs(p)) : p in a root, not secret }   // free(), src/effects.ts",
 });
 
-/** Everything the policy page lists: the global policies, each session's, the built-in default, and why any broke. */
-export function policyView(): { global: StoredPolicy[]; runs: { hash: string; policies: StoredPolicy[] }[]; builtin: typeof BUILTIN_POLICY; broken: Record<string, string> } {
+/** Everything the policy page lists: the global policies, each session's, the built-in default, why any broke, and the
+ *  ids of the proposed "sh" rules whose source this version cannot lift: what they admit cannot be derived, so the page
+ *  says so beside the code. They are still judged, by that source. */
+export function policyView(): { global: StoredPolicy[]; runs: { hash: string; policies: StoredPolicy[] }[]; builtin: typeof BUILTIN_POLICY; broken: Record<string, string>; notDerived: string[] } {
+    const underived = (p: StoredPolicy): boolean => p.consumer === "sh" && p.origin === "proposed" && !("tree" in liftPolicy(p.source, "sh"));
     return {
         global: globalPolicies(),
         runs: [...byRun].filter(([, l]) => l.length).map(([hash, l]) => ({ hash, policies: l.map((p) => ({ ...p })) })),
         builtin: BUILTIN_POLICY,
         broken: Object.fromEntries(brokenWhy),
+        notDerived: [globals, ...byRun.values()].flat().filter(underived).map((p) => p.id),
     };
 }
 
@@ -488,7 +496,7 @@ export function judgeCall(runId: string | undefined, consumer: PolicyConsumer, f
     const all = [...globals, ...(runId ? byRun.get(runId) ?? [] : [])].filter((p): p is StoredPolicy & { effect: PolicyEffect } => p.consumer === consumer && p.consumer !== "files");
     const broken: PolicyJudgement["broken"] = [];
     const credentialed = isCredentialed(facts);
-    let allow: StoredPolicy | undefined, ask: StoredPolicy | undefined, brokenAsk: PolicyJudgement["brokenAsk"];
+    let allow: StoredPolicy | undefined, undescribed: StoredPolicy | undefined, ask: StoredPolicy | undefined, brokenAsk: PolicyJudgement["brokenAsk"];
     for (const p of all) {
         const r = evalPolicy(p.source, facts, p.effect);
         if (r.broken) {
@@ -509,8 +517,9 @@ export function judgeCall(runId: string | undefined, consumer: PolicyConsumer, f
         const d = r.decision === undefined && p.effect !== "allow" ? formerDecision(p, facts) : r.decision;
         if (d === "deny") return { decision: "deny", by: { ...p }, broken };
         if (d === "ask" && !ask) ask = p;
+        if (d === "allow" && heldToDescribed(p, facts)) undescribed ??= p;
         // Over a call that sends the credential, only an allow that read the fact counts, wherever it stands in the list.
-        if (d === "allow" && !allow && (!credentialed || r.readCredential)) allow = p;
+        else if (d === "allow" && !allow && (!credentialed || r.readCredential)) allow = p;
     }
     if (brokenAsk) return { decision: "ask", by: brokenAsk.policy, broken, brokenAsk };
     if (ask) return { decision: "ask", by: { ...ask }, broken };
@@ -534,9 +543,18 @@ export function judgeCall(runId: string | undefined, consumer: PolicyConsumer, f
     if ((consumer === "fetch" || consumer === "act") && typeof facts.url === "string" && hostHasTrailingDot(facts.url)) return { decision: undefined, broken };
     if (allow) return { decision: "allow", by: { ...allow }, broken };
     if (builtinFrees(facts.effects, placement)) return { decision: "allow", by: "builtin", broken };
+    if (undescribed) return { decision: undefined, broken, undescribed: { ...undescribed } };
     const gone = lapsedCover(runId, consumer, facts);
     return { decision: undefined, broken, ...(gone ? { lapsed: gone } : {}) };
 }
+
+/**
+ * Whether an allow matches a call it may not answer: one the model proposed, over an `sh` call of a program that has a
+ * manifest which does not describe the call. Its card spoke only of what the manifest knows, so the allow reaches no
+ * further. Read from the worker's own facts, so no rule can switch it off; facts that do not say count as undescribed.
+ */
+const heldToDescribed = (p: Pick<StoredPolicy, "consumer"> & { origin?: PolicyOrigin }, facts: Record<string, unknown>): boolean =>
+    p.consumer === "sh" && p.origin === "proposed" && facts.described !== true && facts.annotated !== false;
 
 /** Whether the built-in default frees a call of these effects at a placement: the last step of {@link judgeCall}, and what the session view's default rows read. */
 function builtinFrees(effects: EffectsData, placement: Parameters<typeof boundFor>[0] = "worker-survey"): boolean {
@@ -615,6 +633,7 @@ function lapsedCover(runId: string | undefined, consumer: PolicyConsumer, facts:
     if (credentialed && !credentialScopeKnown(facts)) return undefined;
     const gone = [...(lapsed.get(GLOBAL_LAPSED) ?? []), ...(runId ? lapsed.get(runId) ?? [] : [])].filter((p) => p.consumer === consumer);
     for (const p of gone.sort((a, b) => b.at - a.at)) {
+        if (heldToDescribed(p, facts)) continue;
         const r = evalPolicy(p.source, facts, "allow");
         if (!r.broken && r.decision === "allow" && (!credentialed || r.readCredential)) return { id: p.id, scope: p.scope, label: p.label, cause: p.cause, at: p.at };
     }
@@ -645,6 +664,9 @@ export const ASK_POLICY_CAUSE = "ask-policy";
 
 /** The `AskWhy.cause` of a call that asks because a `deny` or an `ask` policy would not run (ruling 108). */
 export const BROKEN_POLICY_CAUSE = "broken-policy";
+
+/** The `AskWhy.cause` of a call that asks because the program's manifest does not describe it, so an allow the model proposed does not answer it. */
+export const UNDESCRIBED_CAUSE = "undescribed";
 
 /** Whether a call asks because a policy asked or could not run, so its card offers no "remember" (an `allow` the policy
  *  overrides, or a rule that would still be broken). */
@@ -742,6 +764,12 @@ export function askWhyOf(j: PolicyJudgement): AskWhy | undefined {
             detail: `This call needed approval because the policy "${speakable(j.by.label)}" asks the person about calls like it; the call itself did not change.`,
             cause: ASK_POLICY_CAUSE, policy: speakable(j.by.label) };
     if (j.decision === undefined && j.hidden) return hiddenPathWhy(j.hidden);
+    if (j.decision === undefined && j.undescribed) {
+        const label = speakable(j.undescribed.label);
+        return { line: `Asking because the policy "${label}" allows only a call its program's manifest describes, and this one is not.`,
+            detail: `This call needed approval because its program's manifest does not describe it, and the policy "${label}" allows only calls a manifest describes.`,
+            cause: UNDESCRIBED_CAUSE, policy: label };
+    }
     return j.lapsed ? { line: lapsedLine(j.lapsed), detail: lapsedSentence(j.lapsed), cause: j.lapsed.cause, policy: j.lapsed.label } : undefined;
 }
 

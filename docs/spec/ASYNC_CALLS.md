@@ -1626,10 +1626,30 @@ neither.
    approval dropped for a lost level stays stored until the run's tasks have ended, so a worker that dies during the
    cancel leaves the next one what it needs. That stored copy is kept at the scope `always`, so if the site holds the
    level again by then, a site at "ask" is asked for again.
-5. Nothing stored changes shape: a task row, an ask and an approval written before this read back as before.
+   A task cancelled for a lost level is stored with `levelLost` until it has ended, so a later worker sends the cancel
+   again, as it does for the person's Stop, whether or not the site holds the level again.
+5. **The tab the run was allowed on closes.** The approval goes with its tab. The run's site stays named (`ml_run_sites`,
+   run to origin) while the run has a turn, a running task or a result no turn has read, and rules 1 and 2 hold for it: a
+   lost level ends the turn, the asks and the tasks; a lost `use` drops the entry and leaves them the person's. The entry
+   approves nothing. It names the site that started the run; a hand-over to the worker or a move to another tab changes
+   neither. A new approval of the run takes its place. A tab's close waits for the stored approvals to be read, since the
+   close may be what started the worker.
+   The entry and `levelLost` are in session storage: neither outlives the browser session, and neither does a task.
+   What was stored before them reads back as before (no entries, a task not lost).
 6. **A call does not start once its turn is stopped**, whatever stopped it. Each tool that can detach (`python_exec`,
    `exec`, `fetch_url`, `ml.sh`) reads the turn's abort right before the cell, script, request or program is started. A
    stopped turn's call never becomes a task.
+   The same holds for every send that acts on a page, runs code in it or reads it for the call: a page tool, a
+   debugger's input, evaluate, selector lookup or screenshot, a question a `look` or a cell's `ml.table` asks, a tab a
+   `navigate` opens. The debugger's own setup is bounded at its start: the abort is read in the synchronous step of
+   the attach, so no attach starts for a call whose turn is stopped; a detached exec's own hold reads its task's end
+   there, and a rendered fetch's tab the fetch's abort. The setup commands after it (finding or making the world to
+   evaluate in) are not read one by one, and run nothing of the call: the evaluate that follows reads the abort again.
+   The turn's abort is read in the synchronous step of the send, and it is the abort of the turn that made the call,
+   never a later turn's. A click or a type stopped part way sends the release of each key or button it pressed and
+   nothing more (`tests/stop-send-sites.test.mjs` walks the send sites).
+   A screenshot a page asks for itself (`ml.screenshot`, a look of a run the page still hosts) is outside a turn's Stop:
+   the request names no run, and an approved page may make it at any time.
    The code of a stopped turn that is still being interrupted has its own `ml` calls refused as they arrive, a policy's
    allow included, and `ml.fetch` reads it again right before the request, as for a task that is not running.
 

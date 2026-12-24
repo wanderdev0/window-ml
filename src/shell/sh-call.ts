@@ -66,8 +66,12 @@ export function manifestsFor(stored: readonly StoredManifest[] | undefined, root
     };
 }
 
+/** A path with nothing to normalise: absolute, no empty segment, none that starts with a dot. */
+const NORMAL = /^(?:\/[^/.][^/]*)+$/;
+
 /** `a/./b/../c` → `/a/c`: the one textual normaliser for a shell path, so a path compares the same wherever it is checked (symlinks are the host's to resolve). `..` at the top stays at `/`; a backslash or a NUL is an ordinary character. */
 export const normalPath = (p: string): string => {
+    if (NORMAL.test(p)) return p;
     const out: string[] = [];
     for (const c of p.split("/")) {
         if (c === "" || c === ".") continue;
@@ -157,10 +161,6 @@ declare const __SH_LEASE_MS__: number | undefined;
  *  mode 1). A PLACEHOLDER: the default is a bench question (rule 1), seconds and not minutes until one answers it. The
  *  bench varies it per cell through `__SH_LEASE_MS__`; what ships is 15 s. */
 export const SH_LEASE_MS = typeof __SH_LEASE_MS__ === "number" ? __SH_LEASE_MS__ : 15_000;   // state: fixed
-
-/** The host's own time limit for a call that names no `timeoutMs` (window-ml-host `DEFAULT_TIMEOUT_MS`): what a detached
- *  call is told it still runs under. */
-export const SH_HOST_TIMEOUT_MS = 120_000;   // state: fixed
 
 /** The prefixes of a pointer token: a value window.ml holds, never a name on the host's disk. */
 const POINTER_PREFIXES = [TOOL_TOKEN_PREFIX, FILE_PREFIX, POINT_PREFIX, BOX_PREFIX] as const;
@@ -432,6 +432,9 @@ export interface ShFacts {
     effects: EffectsData;
     /** Whether the manifest describes this call; `why` says what it could not describe (or that there is no manifest). */
     described: boolean;
+    /** Whether the program has a manifest at all: false is a program nobody annotated. An allow the model proposed
+     *  answers a call of a program that has one only when `described` holds (`judgeCall`). No policy can read it (policy-realm.ts, `JUDGE_ONLY`). */
+    annotated: boolean;
     why: string[];
     /** The call starts another program (`find -exec`, `xargs`, a git alias): its own word is not the whole story. */
     runner: boolean;
@@ -572,7 +575,7 @@ export function shFacts(facts: HostFacts, version: string | null = null, place?:
         paths: facts.paths.map((p) => ({ arg: p.arg, given: p.given, path: p.path, inRoot: p.inRoot && !unnamedLink(p, facts.cwd.path), secret: p.secret, exists: p.exists, ...placeBoth(p, place?.roots, facts.cwd.path), ...(p.link !== undefined ? { link: p.link } : {}), ...(p.containsSecret !== undefined ? { containsSecret: p.containsSecret } : {}), ...(p.sha256 !== undefined ? { sha256: p.sha256 } : {}), ...(p.hiddenBy !== undefined ? { hiddenBy: p.hiddenBy, hiddenRule: place?.hideRules?.[p.hiddenBy] ?? `the hiding rule ${p.hiddenBy}` } : {}) })),
         repo: facts.repo ? { root: facts.repo.root, reasons: [...facts.repo.reasons], remotes: remotesOf(facts.repo), ...(typeof facts.repo.remotesWhy === "string" ? { remotesWhy: facts.repo.remotesWhy } : {}) } : null,
         repoConfigRunsCode: facts.repoConfigRunsCode,
-        effects, described, why, runner,
+        effects, described, annotated: m !== undefined, why, runner,
         mode: facts.mode, sandboxed: facts.sandboxed, placement: facts.placement,
         credential: credentialOf(facts, m),
         // Absent list, absent from the config: nothing is listed, so a revealing call asks.

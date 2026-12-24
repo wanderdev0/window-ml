@@ -30,6 +30,10 @@ const T = { timeout: 60000 };
 const ON = { shellEnabled: true, shellRoots: ["/w/proj"] };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, ms = 5000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error("timed out waiting"); await sleep(10); } return true; };
+/** How many timer rounds a counted absence waits; its control shows the unwanted thing comes in far fewer. */
+const ROUNDS = 100;
+/** Let timer rounds pass until `f` holds, `max` at most: how many passed. */
+const rounds = async (f = () => false, max = ROUNDS) => { let n = 0; while (!f() && n < max) { await sleep(0); n++; } return n; };
 const OTHER = "https://other.example/data.json";
 const OTHER2 = "https://other.example/two.json";
 const ORIGIN = new URL(SITE.url).origin;
@@ -78,7 +82,7 @@ async function levelRun(o = {}) {
         await held;
     }, {
         stopped: () => startedLate || dropped || (!!o.attached && !!first) || !!o.stopped?.(),
-        calls, openTabs: [SITE], ...(o.holdGates ? { holdGates: o.holdGates } : {}),
+        calls, openTabs: o.tabs ?? [SITE], ...(o.holdGates ? { holdGates: o.holdGates } : {}),
         ...(o.person ? {} : { approveRun: approval() }),
         local: { ...LISTS(), ...(o.local ?? {}) },
         ...(o.idb ? { idb: o.idb, keep: true } : {}),
@@ -754,16 +758,17 @@ test("after a person's Stop a detached cell still has a policy-allowed ml.fetch 
  * @param idb the database both keep the session in
  * @param lists site lists that changed while no worker ran, put over the stored ones
  * @param session the session storage it finds: the first worker's, unless a fixture says otherwise
+ * @param o `ended`: the sandbox no longer runs the cell; `sessionFails`: which reads of the session storage fail (tests/helpers.js); `midTurn`: the run's snapshot is there, as when the worker died before its turn had ended
  * @returns the worker, its stored python row, and the model calls it has made
  */
-function nextWorker(run, idb, lists = {}, session = structuredClone(run.bg.sessionStore)) {
+function nextWorker(run, idb, lists = {}, session = structuredClone(run.bg.sessionStore), { ended = false, sessionFails = {}, midTurn = false } = {}) {
     const local = { ...structuredClone(run.bg.localStore), ...lists };
-    for (const k of Object.keys(local)) if (k.startsWith("ml_bgrun_")) delete local[k];
+    if (!midTurn) for (const k of Object.keys(local)) if (k.startsWith("ml_bgrun_")) delete local[k];
     let turns = 0;
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApprovePython: true, cdp: true, ...ON },
         siteGate: true, siteAgents: null, openTabs: [SITE], indexedDB: idb, local, session,
-        onPyTail: () => ({ running: true, text: "" }),
+        sessionFails, onPyTail: () => (ended ? undefined : { running: true, text: "" }),
         onFetch: async (c) => {
             if (/\/(api|v1)\/models$/.test(c.url)) return jsonResponse({ data: [{ id: "default-model" }] });
             if (!c.url.includes("/chat/completions")) return jsonResponse({});
@@ -895,6 +900,7 @@ async function keptRun() {
     await until(() => (run.bg.sessionStore[`ml_tasks:${run.hash}`] ?? []).some((t) => t.tool === "python_exec" && t.status === "running"));
     return { run, idb };
 }
+const storedSite = (bg) => bg.sessionStore.ml_run_sites?.[APPROVED_RUN_ID];
 const storedApproval = (bg) => bg.sessionStore.ml_start_approved?.[APPROVED_RUN_ID];
 const cancelsOf = (bg) => bg.runtimeSent.filter((m) => m.type === "PY_CANCEL").length;
 const levelRecords = (run, bg) => runLog({ bg, hash: run.hash }, (e) => e.subsystem === "task" && e.kind === "cancelled" && e.reason === "level-lost");
@@ -1002,5 +1008,275 @@ test("control: a site that still holds the level keeps its task running in the n
         assert.equal((await listed()).status, "running");
         assert.equal(next.rowOf().status, "running");
         assert.equal(cancelsOf(next.bg), 0, "nothing was cancelled");
+    } finally { await end(run); await next?.bg.context.__mlCancelAllRunsForTest(); }
+});
+
+// --- the tab the run was allowed on closed, then the site lost the level ---
+// The approval goes with its tab. The run's site stays named (`ml_run_sites`) while the run has a turn, a task or an
+// unread result, so the loss reaches the run as it would with the tab open.
+
+/** Control for a kept site: a run with nothing left, its tab closed, has its site dropped within the rounds. */
+async function assertSiteDropped(bg) {
+    bg.closeTab(SITE.id);
+    const n = await rounds(() => !storedApproval(bg) && !storedSite(bg));
+    assert.ok(n < ROUNDS / 4, `control: with nothing left the site is dropped soon after the close (${n})`);
+}
+
+/** The person closes the tab the run was allowed on, and the worker has written what it keeps. */
+async function closeSiteTab(run) {
+    run.bg.closeTab(SITE.id);
+    await until(() => !storedApproval(run.bg));
+}
+
+test("tab closed, then the agent level lost, between turns: the running task is cancelled and its waiting ask settled, with no turn started", T, async () => {
+    const run = await levelRun();
+    try {
+        await until(() => !run.turnLive());
+        const { call } = await askFromCell(run);
+        const calls0 = run.asked.length;
+        await closeSiteTab(run);
+        assert.equal(storedSite(run.bg), ORIGIN, "the run's site is kept");
+        assert.equal((await pyRow(run)).status, "running", "control: closing the tab ends no task");
+        await dropLevel(run.bg);
+        await until(async () => (await pyRow(run)).status !== "running");
+        assert.equal((await pyRow(run)).status, "cancelled");
+        assert.equal(cancelsSent(run), 1, "one PY_CANCEL");
+        assert.equal(run.gates(), 0, "no ask is left to answer");
+        assert.ok((await call).error, "the call the ask was for is refused");
+        assert.equal(fetches(run), 0, "and never left");
+        assert.equal((await levelRecords(run, run.bg)).length, 1);
+        await until(() => !storedSite(run.bg));
+        await sleep(200);
+        assert.equal(run.asked.length, calls0, "no turn started");
+    } finally { await end(run); }
+});
+
+test("tab closed during a turn, then the agent level lost: the turn ends with the no-level text and its task is cancelled", T, async () => {
+    const run = await levelRun({ hold: true });
+    try {
+        assert.ok(run.turnLive(), "control: the turn is live");
+        // With its tab gone, the turn's result reaches the session channel only.
+        const port = run.bg.connect("ml-sessions", { url: EXT.url });
+        port.send({ type: "sessions" });
+        port.send({ type: "events", sub: 1, hash: run.hash });
+        const result = () => port.messages.map((m) => (m.type === "stream" && m.message?.type === "event" ? m.message.event : null)).filter((e) => e?.kind === "agent-result").at(-1);
+        await closeSiteTab(run);
+        assert.ok(run.turnLive(), "control: closing the tab leaves the turn running");
+        assert.equal(storedSite(run.bg), ORIGIN);
+        await dropLevel(run.bg);
+        await until(async () => (await pyRow(run)).status === "cancelled");
+        run.releaseTurn();
+        await until(() => !run.turnLive());
+        await until(result);
+        assert.equal(result().cancelled, true, JSON.stringify(result()));
+        assert.equal(result().summary, CANCELLED_NO_LEVEL);
+        await until(() => !storedSite(run.bg));
+    } finally { await end(run); }
+});
+
+test("tab closed during a turn of a run with no task, then the agent level lost: the site is kept while the turn runs, and the turn ends with the no-level text", T, async () => {
+    const idle = await levelRun({ script: [] });
+    try {
+        await until(() => !idle.turnLive());
+        await assertSiteDropped(idle.bg);
+    } finally { await end(idle); }
+    let asked = false, answer;
+    const held = new Promise((r) => { answer = r; });
+    const run = await levelRun({ script: [], beforeModel: async () => { asked = true; await held; }, stopped: () => asked });
+    try {
+        assert.ok(run.turnLive(), "control: the turn is live");
+        assert.equal((await rowsOf(run)).length, 0, "control: the run has no task");
+        const port = run.bg.connect("ml-sessions", { url: EXT.url });
+        port.send({ type: "sessions" });
+        port.send({ type: "events", sub: 1, hash: run.hash });
+        const result = () => port.messages.map((m) => (m.type === "stream" && m.message?.type === "event" ? m.message.event : null)).filter((e) => e?.kind === "agent-result").at(-1);
+        await closeSiteTab(run);
+        await rounds();   // a release after the close would have been written by now
+        assert.ok(run.turnLive(), "control: closing the tab leaves the turn running");
+        assert.equal(storedSite(run.bg), ORIGIN);
+        await dropLevel(run.bg);
+        answer();
+        await until(() => !run.turnLive());
+        await until(result);
+        assert.equal(result().cancelled, true, JSON.stringify(result()));
+        assert.equal(result().summary, CANCELLED_NO_LEVEL);
+        await until(() => !storedSite(run.bg));
+    } finally { answer(); await end(run); }
+});
+
+test("tab closed, then the level taken away while no worker ran: the next worker ends the stored task", T, async () => {
+    const { run, idb } = await keptRun();
+    let next;
+    try {
+        await closeSiteTab(run);
+        next = nextWorker(run, idb, { ml_site_agents: {} });
+        await assertEndedByNext(run, next);
+        await until(() => !storedSite(next.bg));
+    } finally { await end(run); await next?.bg.context.__mlCancelAllRunsForTest(); }
+});
+
+test("a tab close that starts the worker: the stored approval's site is kept, and a later loss of the level ends the task", T, async () => {
+    const { run, idb } = await keptRun();
+    let next;
+    try {
+        next = nextWorker(run, idb);
+        next.bg.closeTab(SITE.id);   // before the new worker has read anything back
+        await until(() => !storedApproval(next.bg));
+        assert.equal(storedSite(next.bg), ORIGIN);
+        await sleep(100);
+        assert.equal(next.rowOf().status, "running", "control: the task runs");
+        await dropLevel(next.bg);
+        await assertEndedByNext(run, next);
+    } finally { await end(run); await next?.bg.context.__mlCancelAllRunsForTest(); }
+});
+
+test("tab closed while the run's stored tasks cannot be read: the site is kept, and once they can a lost level ends the task", T, async () => {
+    const idle = await keptRun();
+    let other;
+    try {
+        const session = structuredClone(idle.run.bg.sessionStore);
+        delete session[`ml_tasks:${idle.run.hash}`];
+        other = nextWorker(idle.run, idle.idb, {}, session);
+        await assertSiteDropped(other.bg);
+    } finally { await end(idle.run); await other?.bg.context.__mlCancelAllRunsForTest(); }
+    const { run, idb } = await keptRun();
+    const key = `ml_tasks:${run.hash}`;
+    let next, failed = 0;
+    const sessionFails = { get: (keys) => [keys].flat().includes(key) && ++failed > 0 };
+    try {
+        next = nextWorker(run, idb, {}, undefined, { sessionFails });
+        next.bg.closeTab(SITE.id);
+        await until(() => !storedApproval(next.bg));
+        await until(() => failed > 0);
+        await rounds();   // a release after the close would have been written by now
+        assert.equal(storedSite(next.bg), ORIGIN);
+        sessionFails.get = undefined;
+        await dropLevel(next.bg);
+        await assertEndedByNext(run, next);
+    } finally { await end(run); await next?.bg.context.__mlCancelAllRunsForTest(); }
+});
+
+test("tab closed, then window.ml lost altogether: the run's task keeps running, and its site is named no more", T, async () => {
+    const run = await levelRun();
+    try {
+        await until(() => !run.turnLive());
+        await closeSiteTab(run);
+        assert.equal(storedSite(run.bg), ORIGIN);
+        await dropUse(run.bg);
+        await until(() => !storedSite(run.bg));
+        await sleep(200);
+        assert.equal((await pyRow(run)).status, "running", "the task is the person's");
+        assert.equal(cancelsSent(run), 0);
+        await dropLevel(run.bg);
+        await sleep(200);
+        assert.equal((await pyRow(run)).status, "running");
+    } finally { await end(run); }
+});
+
+test("the run moved to another tab, then the tab it was allowed on closed: a lost level still ends its task", T, async () => {
+    const run = await levelRun({ tabs: [SITE, { ...SITE, id: SITE.id + 1, url: "https://elsewhere.example/" }] });
+    try {
+        await until(() => !run.turnLive());
+        const moved = await run.bg.send({ type: "MOVE_RUN", payload: { runId: run.hash } }, { tab: { id: SITE.id + 1, url: "https://elsewhere.example/" }, url: "chrome-extension://test/hud.html", origin: "chrome-extension://test" });
+        assert.ok(moved?.data && !moved.data.refused, `control: it moved (${JSON.stringify(moved)})`);
+        await closeSiteTab(run);
+        assert.equal(storedSite(run.bg), ORIGIN);
+        await dropLevel(run.bg);
+        await until(async () => (await pyRow(run)).status === "cancelled");
+        assert.equal((await levelRecords(run, run.bg)).length, 1);
+    } finally { await end(run); }
+});
+
+test("the site of a closed tab's run is named only while the run has work: gone once its task ended and its result was read", T, async () => {
+    const run = await levelRun();
+    try {
+        await until(() => !run.turnLive());
+        await closeSiteTab(run);
+        assert.equal(storedSite(run.bg), ORIGIN);
+        run.release();
+        await until(async () => (await pyRow(run))?.status !== "running");
+        await followUp(run);
+        await until(() => !storedSite(run.bg));
+        assert.equal(run.bg.sessionStore.ml_run_sites?.[run.hash], undefined);
+    } finally { await end(run); }
+});
+
+test("nothing is kept past the browser session: a worker with an empty session store names no site and ends nothing", T, async () => {
+    const { run, idb } = await keptRun();
+    let next;
+    try {
+        await closeSiteTab(run);
+        next = nextWorker(run, idb, { ml_site_agents: {} }, {});
+        await sleep(400);
+        assert.equal(storedSite(next.bg), undefined);
+        assert.equal(cancelsOf(next.bg), 0);
+    } finally { await end(run); await next?.bg.context.__mlCancelAllRunsForTest(); }
+});
+
+// --- a cancel for a lost level, stored with the task ---
+
+test("a worker that dies before a lost level's cancel answers: the next one sends it again from the task's own row, the level given back or not", T, async () => {
+    const { run, idb } = await keptRun();
+    let next, free;
+    try {
+        free = await dropWithCancelHeld(run);
+        const session = structuredClone(run.bg.sessionStore);
+        assert.equal(session[`ml_tasks:${run.hash}`].find((t) => t.tool === "python_exec").levelLost, true, "the row says so");
+        // Neither an approval nor a site is left to say it, and the site holds the level again.
+        delete session.ml_start_approved; delete session.ml_run_sites;
+        next = nextWorker(run, idb, { ml_site_agents: { [ORIGIN]: "always" } }, session);
+        await next.bg.send({ type: "TASK_LIST" }, { ...EXT });
+        await assertEndedByNext(run, next);
+        assert.equal(next.rowOf().levelLost, undefined, "an ended row does not carry it");
+    } finally { free?.(); await end(run); await next?.bg.context.__mlCancelAllRunsForTest(); }
+});
+
+for (const marked of [true, false]) {
+    test(`${marked ? "" : "control: "}a worker that dies with a turn and a task still ending, the cell ended by itself meanwhile, its row ${marked ? "marked for a lost level: read back as ended, it starts no turn" : "not marked: read back as ended, it starts one"}`, T, async () => {
+        const idb = new IDBFactory();
+        const run = await levelRun({ idb, hold: true });
+        let next, free;
+        try {
+            await until(() => (run.bg.sessionStore[`ml_tasks:${run.hash}`] ?? []).some((t) => t.tool === "python_exec" && t.status === "running"));
+            free = await dropWithCancelHeld(run);
+            const session = structuredClone(run.bg.sessionStore);
+            assert.ok(run.bg.localStore[`ml_bgrun_${run.hash}`], "control: the turn had not ended");
+            const row = session[`ml_tasks:${run.hash}`].find((t) => t.tool === "python_exec");
+            assert.equal(row.levelLost, true, "control: the row says so");
+            if (!marked) delete row.levelLost;
+            // Neither an approval nor a site is left to say it, and the site holds the level again: only the row can.
+            delete session.ml_start_approved; delete session.ml_run_sites;
+            next = nextWorker(run, idb, { ml_site_agents: { [ORIGIN]: "always" } }, session, { ended: true, midTurn: true });
+            const listed = next.bg.send({ type: "TASK_LIST" }, { ...EXT });
+            await rounds(() => next.rowOf()?.status === "failed", 5000);
+            assert.equal(next.rowOf()?.status, "failed");
+            // Counted from the row's end: the unmarked row's turn comes well inside what the marked row waits out.
+            const n = await rounds(() => next.turns() > 0);
+            await listed;
+            const parked = await runLog({ bg: next.bg, hash: run.hash }, (e) => e.subsystem === "task" && e.kind === "parked");
+            assert.equal(parked.length, 1, "control: it ended with no turn live");
+            if (!marked) assert.ok(n < ROUNDS / 4, `control: the turn starts soon after the row ends (${n})`);
+            assert.equal(next.turns(), marked ? 0 : 1);
+            assert.equal(cancelsOf(next.bg), 0, "control: nothing cancelled it");
+        } finally { free?.(); await end(run); await next?.bg.context.__mlCancelAllRunsForTest(); }
+    });
+}
+
+test("what the build before stored (a row without the mark, an approval, no kept sites) reads as before: the task runs, and a closed tab's loss ends it", T, async () => {
+    const { run, idb } = await keptRun();
+    let next;
+    try {
+        const session = structuredClone(run.bg.sessionStore);
+        delete session.ml_run_sites;
+        assert.equal(session[`ml_tasks:${run.hash}`].some((t) => "levelLost" in t), false, "a running task carries no mark");
+        next = nextWorker(run, idb, {}, session);
+        await next.bg.send({ type: "TASK_LIST" }, { ...EXT });
+        await sleep(200);
+        assert.equal(next.rowOf().status, "running");
+        assert.equal(cancelsOf(next.bg), 0);
+        next.bg.closeTab(SITE.id);
+        await until(() => storedSite(next.bg) === ORIGIN);
+        await dropLevel(next.bg);
+        await assertEndedByNext(run, next);
     } finally { await end(run); await next?.bg.context.__mlCancelAllRunsForTest(); }
 });

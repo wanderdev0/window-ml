@@ -39,7 +39,7 @@ import { LibrariesSectionBody } from "./libraries-section";
 import { SecretsSectionBody } from "./secrets-section";
 import { RequestRows, answerRequest, useWaitingRequests } from "./requests-section";
 import { SettingLbl } from "./settings-label";
-import { SETTING_TEXT } from "../../setting-text";
+import { PROPOSED_SH_REACH, SETTING_TEXT } from "../../setting-text";
 import type { PanelRoute } from "../../link-address";
 import { draftOf, type PageRule, type PolicyDraft } from "../../page-rule-source";
 
@@ -1153,7 +1153,7 @@ function SelfApprovalList() {
 /** A stored policy as the worker's `POLICIES` answer carries it (`StoredPolicy`, src/sw/sw-policies.ts; worker code, so not imported here). */
 interface PolicyRecord { id: string; scope: "global" | "run"; consumer: "fetch" | "sh" | "act" | "setting" | "files" | "page"; effect: "allow" | "deny" | "ask" | "hide" | "show"; source: string; label: string; origin: "person" | "card" | "proposed"; created: number }
 /** What the worker's `POLICIES` answers (`policyView`, src/sw/sw-policies.ts). */
-interface PolicyView { global: PolicyRecord[]; runs: { hash: string; policies: PolicyRecord[] }[]; builtin: { label: string; source: string }; broken: Record<string, string> }
+interface PolicyView { global: PolicyRecord[]; runs: { hash: string; policies: PolicyRecord[] }[]; builtin: { label: string; source: string }; broken: Record<string, string>; notDerived?: string[] }
 /** The effect a selector's value names; anything else is `allow`, the policy page's default. */
 const policyEffectOf = (v: string): "allow" | "deny" | "ask" => (v === "deny" || v === "ask" ? v : "allow");
 /** The fields an Edit may change. */
@@ -1175,7 +1175,7 @@ function askPolicies(payload: Record<string, unknown>): Promise<{ view?: PolicyV
             chrome.runtime.sendMessage({ type: "POLICIES", payload }, (res: { data?: PolicyView & { exposes?: string[] }; error?: string } | undefined) => {
                 void chrome.runtime.lastError;
                 if (res?.error) resolve({ error: res.error, ...(Array.isArray(res.data?.exposes) ? { exposes: res.data.exposes } : {}) });
-                else if (res?.data) resolve({ view: { global: res.data.global ?? [], runs: res.data.runs ?? [], builtin: res.data.builtin, broken: res.data.broken ?? {} } });
+                else if (res?.data) resolve({ view: { global: res.data.global ?? [], runs: res.data.runs ?? [], builtin: res.data.builtin, broken: res.data.broken ?? {}, notDerived: res.data.notDerived ?? [] } });
                 else resolve(res?.error ? { error: res.error } : null);
             });
         } catch { resolve(null); }
@@ -1204,10 +1204,12 @@ function usePolicies(): [PolicyView | null, (v: PolicyView) => void] {
  * @gallery scoped to a repository {"policy": {"id": "p2c3d4e", "scope": "global", "consumer": "sh", "effect": "allow", "source": "(c) => c.credential.provider === \"github\" && c.effects.writes.every((r) => r.kind === \"api\" ? r.family === \"pr.merge\" && r.target === \"me/site\" : r.kind === \"net\")", "label": "merge in me/site", "origin": "person", "created": 1760000000000}}
  * @gallery broken card allow {"policy": {"id": "p1a2b3c", "scope": "run", "consumer": "fetch", "effect": "allow", "source": "(c) => c.kind === \"fetch\" && c.uurl === \"https://example.com/data.json\"", "label": "fetch https://example.com/data.json", "origin": "card", "created": 1760000000000}, "broken": "not allowed in a policy: the call has no field 'uurl'"}
  * @gallery proposed allow {"policy": {"id": "p7a8b9c", "scope": "run", "consumer": "fetch", "effect": "allow", "source": "(c) => c.host === \"docs.python.org\" && !c.credentials", "label": "Read docs.python.org", "origin": "proposed", "created": 1760000000000}}
+ * @gallery proposed sh not derived {"policy": {"id": "p9c1d2e", "scope": "run", "consumer": "sh", "effect": "allow", "source": "(c) => c.argv.join(\" \") === \"git status\"", "label": "Run git status", "origin": "proposed", "created": 1760000000000}, "notDerived": true}
+ * @gallery proposed sh allow {"policy": {"id": "p3b4c5d", "scope": "run", "consumer": "sh", "effect": "allow", "source": "(c) => c.argv[0] === \"git\" && c.argv[1] === \"commit\"", "label": "Commit with git", "origin": "proposed", "created": 1760000000000}}
  * @gallery person ask {"policy": {"id": "p5e6f7a", "scope": "global", "consumer": "sh", "effect": "ask", "source": "(c) => c.argv[0] === \"rm\"", "label": "ask before any rm", "origin": "person", "created": 1760000000000}}
  * @gallery person deny {"policy": {"id": "p4d5e6f", "scope": "global", "consumer": "fetch", "effect": "deny", "source": "(c) => c.kind === \"fetch\" && c.host === \"tracker.example\"", "label": "never reach tracker.example", "origin": "person", "created": 1760000000000}}
  */
-export function PolicyRow({ policy, broken, onEdit, onRemove }: { policy: PolicyRecord; broken?: string; onEdit: (patch: PolicyPatch) => void; onRemove: () => void }) {
+export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { policy: PolicyRecord; broken?: string; notDerived?: boolean; onEdit: (patch: PolicyPatch) => void; onRemove: () => void }) {
     const [editing, setEditing] = useState(false);
     // A `files` row is drawn by FilesRuleRow, so the effect here is always one of the three.
     const [effect, setEffect] = useState(policyEffectOf(policy.effect));
@@ -1232,10 +1234,12 @@ export function PolicyRow({ policy, broken, onEdit, onRemove }: { policy: Policy
                 {policy.consumer !== "fetch" ? <span class="pol-tag">{policy.consumer}</span> : null}
                 {policy.origin === "card" ? <span class="pol-tag">from a card</span> : null}
                 {policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null}
+                {notDerived ? <span class="pol-tag" {...cursorTipOn("This version cannot work out what this rule covers. It still decides calls by its code.")}>not derived</span> : null}
                 {editing ? null : <button class="test-btn" onClick={open}>Edit</button>}
                 <button class="perm-x" aria-label={`Remove policy ${policy.label}`} {...cursorTipPlain(`Remove policy ${policy.label}`)} onClick={onRemove}>✕</button>
             </div>
             {policy.consumer === "sh" && mentionsApi(policy.source) ? <div><span class="pol-tag pol-unenforced" {...cursorTipOn("This policy checks which repository (or other target) a call names. Nothing stops the program from reaching another one with the same token. What does bound the call: the hosts its proxy lets it reach, and the folders the sandbox lets it write to.")}>Decided here, not enforced by the sandbox or the credential</span></div> : null}
+            {policy.origin === "proposed" && policy.consumer === "sh" && policy.effect === "allow" ? <div class="set-hint">{PROPOSED_SH_REACH}</div> : null}
             {broken ? <div class="set-err pol-broken">Broken: {broken}. It decides nothing until fixed.</div> : null}
             {editing
                 ? <div class="pol-edit">
@@ -1330,7 +1334,7 @@ function Policies() {
         <FilesRuleRow key={p.id} policy={p} exposes={confirming?.id === p.id ? confirming.exposes : undefined}
             onRemove={(confirm) => removeFiles(p.id, confirm)} onCancel={() => setConfirming(null)} />
     ) : (
-        <PolicyRow key={p.id} policy={p} broken={view.broken[p.id]}
+        <PolicyRow key={p.id} policy={p} broken={view.broken[p.id]} notDerived={view.notDerived?.includes(p.id)}
             onEdit={(patch) => { void send({ op: "edit", id: p.id, ...patch }); }}
             onRemove={() => { void send({ op: "remove", id: p.id }); }} />
     ));

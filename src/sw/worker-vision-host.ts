@@ -18,6 +18,7 @@ import { checkGeometry, DPR_MAX, GEOMETRY_MOVED, GEOMETRY_REFUSED, GEOMETRY_SLOW
 import { delegateSend } from "./delegate-send";
 import { PageUnreachable } from "./page-reachable";
 import { recordRunLog } from "./sw-run-log";
+import { TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
 import { topDocument, visionMemoryFor, workerShot, workerVisionChat } from "./worker-vision";
 
 /** How long the page has to answer one layout question, on top of the frozen-tab watch every delegated send has. A
@@ -59,8 +60,8 @@ export interface WorkerVisionHost extends VisionHost {
     end(): void;
 }
 
-/** What a test may set: the per-question bound, the raster (a vm has no OffscreenCanvas), and the capture's bounds. */
-export interface WorkerVisionHostOpts { opMs?: number; raster?: Raster; rectsMs?: number; cdpTimeoutMs?: number }
+/** The call's own `stopped`, the check of the turn it belongs to; and what a test may set: the per-question bound, the raster (a vm has no OffscreenCanvas), and the capture's bounds. */
+export interface WorkerVisionHostOpts { stopped?: StopCheck; opMs?: number; raster?: Raster; rectsMs?: number; cdpTimeoutMs?: number }
 
 /**
  * The worker's VisionHost for one vision call of a run on `tabId`, pinned to `documentId`: every layout question and
@@ -73,6 +74,7 @@ export interface WorkerVisionHostOpts { opMs?: number; raster?: Raster; rectsMs?
  */
 export function workerVisionHost(runId: string, tabId: number, documentId: string, opts: WorkerVisionHostOpts = {}): WorkerVisionHost {
     const opMs = opts.opMs ?? GEOMETRY_OP_MS;
+    const stopped = opts.stopped ?? null;
     let refused: string | null = null;
     let unreachable: PageUnreachable | undefined;
     let seq = 0;
@@ -108,7 +110,8 @@ export function workerVisionHost(runId: string, tabId: number, documentId: strin
     /** Send one question, pinned to the call's document. */
     const send = (op: GeoOp, args: Record<string, unknown>, n: number, stitchId?: number): Promise<unknown> => {
         const geometry = { ...args, seq: n, op, ...(stitchId !== undefined ? { stitch: stitchId } : {}) };
-        return Promise.resolve().then(() => delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, geometry } }, documentId));
+        return Promise.resolve().then(() => delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, geometry } }, documentId, undefined,
+            op === "stitchEnd" ? null : stopped));   // the end of a stitch puts the page back, so a Stop does not hold it
     };
 
     const ask = async (op: GeoOp, args: Record<string, unknown>, asked: GeoAsked = {}, stitchId?: number): Promise<unknown> => {
@@ -125,6 +128,7 @@ export function workerVisionHost(runId: string, tabId: number, documentId: strin
             // The tab itself cannot be reached (its renderer died, it closed, it stopped answering): not a layout fault, and
             // a retry once the page settles would meet the same tab.
             if (e instanceof PageUnreachable) { unreachable ??= e; return fail(e.message); }
+            if (stopped?.()) return fail(TURN_STOPPED);
             // A send pinned to a document the tab no longer holds is refused by the browser, and is a document change.
             return fail((await sameDocument()) ? GEOMETRY_UNREACHABLE : GEOMETRY_MOVED);
         } finally { clearTimeout(timer); }
@@ -140,7 +144,7 @@ export function workerVisionHost(runId: string, tabId: number, documentId: strin
     const shoot = async (): Promise<Required<Shot>> => {
         if (refused) throw new Error(refused);
         let shot: Required<Shot>;
-        try { shot = await workerShot(tabId, { documentId, ...(opts.rectsMs !== undefined ? { rectsMs: opts.rectsMs } : {}), ...(opts.cdpTimeoutMs !== undefined ? { cdpTimeoutMs: opts.cdpTimeoutMs } : {}) }); }
+        try { shot = await workerShot(tabId, { documentId, ...(stopped ? { stopped } : {}), ...(opts.rectsMs !== undefined ? { rectsMs: opts.rectsMs } : {}), ...(opts.cdpTimeoutMs !== undefined ? { cdpTimeoutMs: opts.cdpTimeoutMs } : {}) }); }
         catch (e) { if (!(await sameDocument())) fail(GEOMETRY_MOVED); throw e; }
         dims = { w: shot.w, h: shot.h };
         return shot;

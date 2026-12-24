@@ -59,6 +59,7 @@ import { filesListServer, notifyingCommits } from "./session/files-list-serve";
 import { THUMB_SIDE, THUMB_SOURCE_MAX, filesThumbServer, type ThumbDrawn } from "./session/files-thumb-serve";
 import { filesPreviewServer } from "./session/files-preview-serve";
 import { filesManageServer } from "./session/files-manage-serve";
+import { filesReadServer } from "./session/files-read-serve";
 import { maskName } from "./secret-mask";
 import { createImageWorkers } from "./image-workers";
 import type { SlotWorker } from "./worker-slot";
@@ -161,6 +162,8 @@ const filesManage = filesManageServer({
     shown: async (session, path) => { const forms = await filesSource.secretForms(session); return path.split("/").map((n) => maskName(n, forms)).join("/"); },
     onCommit: committed,
 });
+// files.read (files-read-serve.ts): one range of one file for the person's Download, through the model's reader.
+const filesRead = filesReadServer({ open: () => filesReader.openChannel("files", { formsOnce: true }) });
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab) return undefined;   // the service worker's word only, like every message here
     if (msg?.type === "FS_CALL") { void fsChannels.call(msg.key, msg.session, msg.op, msg.args).then(sendResponse); return true; }
@@ -170,6 +173,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (msg?.type === "FILES_THUMB_DRAW") { void drawSent(msg).then(sendResponse); return true; }
     if (msg?.type === "FILES_DELETE") { void filesManage.remove(msg.session, msg.path).then(sendResponse); return true; }
     if (msg?.type === "FILES_RENAME") { void filesManage.rename(msg.session, msg.from, msg.to).then(sendResponse); return true; }
+    if (msg?.type === "FILES_READ") { void filesRead.read(msg.session, msg.path, msg.offset, msg.length, msg.version).then(sendResponse); return true; }
     if (msg?.type === "FILES_PREVIEW") { void filesPreview.preview(msg.session, msg.path, msg.max).then(sendResponse); return true; }
     return undefined;
 });

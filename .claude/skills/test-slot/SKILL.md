@@ -65,7 +65,10 @@ slot ahead of tests). The rule of 2026-11-09:
   recorded environment subset (the variables a detached job is given, sorted, secrets excluded), so a submit that
   differs in one of them (say `E2E_MODEL`) is a different job too. A variable the job is never given does not separate
   two submits.
-- Every queued test job is judged before any batch job, whatever the submit order; at most ONE batch job runs at a time.
+- Every queued test job is judged before a batch job, whatever the submit order, until the batch job has waited 30
+  minutes (`BATCH_AGE_MS`): a batch job that has waited 30 minutes is judged in submit order with the tests. One batch
+  job runs at a time, the 20-minute cap and the memory rule stay. An aged batch job that does not fit the memory budget
+  is passed over and stays queued, so tests behind it are still judged; it is retried on the next pass.
 - It counts toward the 3-run and 13-worker caps like any run.
 - Chunk it to about five minutes or less. A batch job is capped at 20 minutes (`BATCH_TIME_CAP_MS`): it defaults to
   that cap, and a submit or `run` asking for more with `--max-time` exits 2 with `a batch job may run at most 20
@@ -115,6 +118,12 @@ its recorded leader pid alone.
 The floor is raised only by an explicit `node scripts/test-slot.mjs raise-floor`, run by the owner of the script from a clone at main after the version bump has merged. A branch copy must not raise it before merging: it would refuse every lane with no way to comply, and an abandoned branch would leave it raised. `raise-floor` refuses, writing nothing, when the working tree's copy differs from origin/main's (`git diff --quiet origin/main -- scripts/test-slot.mjs` exits 1) or when that check cannot run (says why); otherwise it takes the queue's lock, writes its `SCRIPT_VERSION` when above the stored floor by tmp+rename, never lowers, and prints old and new floor (`test-slot: script-version floor 0 -> 1`; at or below the floor it writes nothing and says `stays N`).
 
 A missing floor file means floor 0, silently; an unreadable or malformed one warns once per folder per process and is read as 0, so it never blocks a run. Only a well-formed integer above this copy's version refuses. `wait`, `cancel` and `status` never check the floor, so a stale copy can always cancel its ticket. Every job submitted by a versioned copy carries `sv`; a live ticket without an integer `sv` (written by a copy that predates the check) is named once in a warning and every such row is tagged `unversioned copy` in `status`, but nothing is refused, cancelled or signalled.
+
+## Opt-in box job (`run --box`)
+
+`node scripts/test-slot.mjs run --box <build|unit> --commit <full 40-character sha> -- <command…>` is the only opt-in box path; without both flags `run` never reads the box config or makes a box request. Before reading the config or sending anything it requires a named job, a clean window-ml checkout whose HEAD is that commit, and a commit reachable from a pushed branch head on window-ml's GitHub remote (checked with `git ls-remote origin`, not local refs). The script reads the two config files under `~/.config/test-jobs/` itself and never prints, logs or passes the address or key; requests follow no redirects, and every transport or protocol failure becomes one fixed reason (`unreachable`, `timeout`, `unauthorized`, `frozen`, `bad reply`, `unknown state`) with no error text. A server-chosen run id is used only when it is a single safe path segment; any other reply shape is `bad reply`.
+
+The wait is a counted poll loop, not a wall-clock deadline. A job left queued/running at the poll limit, or interrupted by SIGINT/SIGTERM while a run id is known, is stopped by the run id this process enqueued before falling back (SIGINT/SIGTERM exits nonzero without falling back); only that id is ever sent to stop. An enqueue request that times out or fails after the server accepted it may leave a run on the box whose id this client never received; that run cannot be stopped by this client and may occupy the box until it ends. On any of the fixed failure reasons the command falls back to the laptop queue exactly as `run` without the flag. A completed box job prints one safety-checked summary line labelled `box` with the job and sha (for `unit`: tests, pass, fail and skipped counts), never raw log text; the raw log is written only under the laptop's queue cache (`box-logs/`). Box results are advisory and never stand in for laptop-queue or CI evidence.
 
 ## Opt-outs
 
