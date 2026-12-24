@@ -1,7 +1,6 @@
 // page-ask.ts — the facts of the card for a call to a tool a page offered, built by the worker from the run's own record (docs/spec/FUNCTION_SURFACE.md, "The ask"; slice C).
 
-// UNREACHED until the routes slice: nothing calls {@link pageAskFacts} yet, and no "page" ask is raised. The `@page` route
-// raises it through `raiseAsk` (sw-asks.ts) beside `SERVER_ASK_KIND`, with `kind` {@link PAGE_ASK_KIND}, these facts and
+// The `@page` route (page-tool-route.ts) is the one caller of {@link pageAskFacts}; it raises the ask through `raiseAsk` (sw-asks.ts) beside `SERVER_ASK_KIND`, with `kind` {@link PAGE_ASK_KIND}, these facts and
 // the judgement's reason as the ask's `why`; the card is drawn from `src/page-ask.ts` by `src/sidebar/transcript/page-ask-card.tsx`.
 
 import { fakeValue, type FakedForm } from "../secret-fake";

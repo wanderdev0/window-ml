@@ -14,6 +14,7 @@ import type { MlTool, AgentResult } from "../contract/contract-agent";
 import type { AnswerMedia } from "../contract/contract-render";
 import type { PageReadRequest, PageToolEnvelope } from "../contract/contract-messages";
 import { pageTable } from "../ml/ml-python";
+import { runOffered } from "../ml/ml-offer";
 import type { SubcallUsage } from "../contract/contract-debug";
 import { hintSession } from "../contract/contract-run";
 import { outputCapEscalated } from "../contract/contract-pointers";
@@ -423,6 +424,11 @@ export function installToolDelegation(): void {
         if (finish) {
             endRun(runId);
             toIsolated({ type: "PAGE_TOOL_RESULT", callId, envelope: { result: "" } });
+            return;
+        }
+        // A tool the page offered (`ml.offerTools`): the offer's own handler, never the run's toolset or a builtin.
+        if ((event.data as { offered?: unknown }).offered === true) {
+            toIsolated({ type: "PAGE_TOOL_RESULT", callId, envelope: { result: await runOffered(name, args || {}) } });
             return;
         }
         // LIVE tool output: when the background asked for streaming, hand the tool a ctx.stream that posts back up the
