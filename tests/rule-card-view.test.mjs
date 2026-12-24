@@ -235,6 +235,8 @@ const proposal = (effects, held = 0) => ({
     rules: effects.map((effect, i) => ({ effect, source: SOURCE, note: `N${i}`, card: card({ effect, title: `Title ${i + 1}`, ...(i < held ? { under: ["Already in this session, so nothing is added for this one."] } : {}) }) })),
 });
 const line = (root) => root.querySelector(".appr-wait")?.textContent;
+/** Waits, by a counted bound, until `left` lines say "not seen yet": a card counts as shown only once it was painted, after the render. */
+const unseen = async (w, left) => { for (let i = 0; i < 500 && w.shadow.querySelectorAll(".rule-line-seen.unseen").length !== left; i++) await w.tick(); };
 const cards = (root) => [...root.querySelectorAll(".rulec-title")].map((n) => n.textContent);
 
 test("several rules are a deck: one card in sight, and a line for each rule that says in words which carries a warning", async () => {
@@ -258,13 +260,49 @@ test("several rules are a deck: one card in sight, and a line for each rule that
 test("the words on the lines and the count beside Accept agree at every step", async () => {
     const w = await shown("dk11", step("dk11", { renderIn: proposal(["allow", "deny", "ask"], 1) }));
     const words = () => [...w.shadow.querySelectorAll(".rule-list .rule-line")].map((l) => /not seen yet/.test(l.textContent) ? "not" : /seen/.test(l.textContent) ? "seen" : "none");
-    const agree = (want) => { assert.deepEqual(words(), want); const n = want.filter((x) => x === "not").length; assert.equal(line(w.shadow.querySelector(".astep-approve")), n ? `See every policy to accept. ${n} of 3 not seen yet.` : undefined); };
-    agree(["seen", "not", "not"]);
+    const agree = async (want) => { await unseen(w, want.filter((x) => x === "not").length); assert.deepEqual(words(), want); const n = want.filter((x) => x === "not").length; assert.equal(line(w.shadow.querySelector(".astep-approve")), n ? `See every policy to accept. ${n} of 3 not seen yet.` : undefined); };
+    await agree(["seen", "not", "not"]);
     for (const [at, want] of [[2, ["seen", "not", "seen"]], [0, ["seen", "not", "seen"]], [1, ["seen", "seen", "seen"]]]) {
         w.shadow.querySelectorAll(".rule-list .rule-line")[at].click();
         await w.flush();
-        agree(want);
+        await agree(want);
     }
+});
+
+test("a line carries a warning for each reason alone, and an allow with none carries no warning", async () => {
+    const plain = [{ label: "Program", value: "git", code: true }], d = proposal(["allow", "allow", "allow", "allow"]);
+    const only = [{ also: { title: "T", effects: [{ label: "Runs a program", flags: ["--x"] }] } }, { also: { title: "T", lines: [{ text: "a secret file" }] } }, { rows: [...plain, { label: "Paths", value: "V", wide: true }] }, {}];
+    d.rules.forEach((r, i) => { r.card = { ...r.card, also: undefined, rows: plain, ...only[i] }; });
+    const w = await shown("dk12", step("dk12", { renderIn: d }));
+    assert.deepEqual([...w.shadow.querySelectorAll(".rule-list .rule-line")].map((l) => /carries a warning/.test(l.textContent)), [true, true, true, false]);
+});
+
+test("a rule already held counts as not seen until its card is shown, wherever it stands in the deck", async () => {
+    const d = proposal(["allow", "deny", "ask"]);
+    d.adds = 2;
+    d.rules[1].card.under = ["Already in this session, so nothing is added for this one."];
+    const c = await corner("dk13", d);
+    await unseen(c.w, 2);
+    c.w.shadow.querySelectorAll(".rule-list .rule-line")[2].click();
+    await unseen(c.w, 1);
+    assert.equal(line(c.foot()), "See every policy to accept. 1 of 3 not seen yet.");
+    await c.key("Enter");
+    assert.deepEqual(c.answers(), [], "only the held one is left");
+    c.w.shadow.querySelectorAll(".rule-list .rule-line")[1].click();
+    await unseen(c.w, 0);
+    await c.key("Enter");
+    assert.deepEqual(c.answers(), [true]);
+});
+
+test("a move onto the last card disables Next, and the deck takes the focus from it", async () => {
+    const w = await shown("dk14", step("dk14", { renderIn: proposal(["allow", "deny"]) }));
+    const next = w.shadow.querySelector(".rule-deck-next");
+    next.focus();
+    assert.equal(w.shadow.activeElement, next, "the control: Next has the focus");
+    next.click();
+    await w.flush();
+    assert.equal(next.disabled, true);
+    assert.equal(w.shadow.activeElement, w.shadow.querySelector(".card-deck"));
 });
 
 test("each card of a deck opens on its first side, also after the one before was turned to its code", async () => {
@@ -284,6 +322,7 @@ test("the step: Accept does nothing until each card was shown, one already held 
     const gate = () => w.shadow.querySelector(".astep-approve"), yes = () => gate().querySelector(".appr-btn.yes");
     const answers = () => posted.filter((m) => m.__mlSidebarApp === "approval");
     for (const left of [2, 1]) {
+        await unseen(w, left);
         assert.equal(line(gate()), `See every policy to accept. ${left} of 3 not seen yet.`);
         assert.equal(yes().getAttribute("aria-disabled"), "true");
         yes().click();
@@ -292,6 +331,7 @@ test("the step: Accept does nothing until each card was shown, one already held 
         w.shadow.querySelector(".rule-deck-next").click();
         await w.flush();
     }
+    await unseen(w, 0);
     assert.equal(line(gate()), undefined);
     assert.equal(yes().getAttribute("aria-disabled"), null);
     w.shadow.querySelector(".rule-deck-prev").click();
@@ -319,6 +359,7 @@ test("the corner card: neither Accept nor Enter answers until each card was show
     const c = await corner("dk4", proposal(["allow", "deny", "ask"], 1));
     assert.deepEqual(cards(c.w.shadow), ["Title 1"]);
     for (const left of [2, 1]) {
+        await unseen(c.w, left);
         assert.equal(line(c.foot()), `See every policy to accept. ${left} of 3 not seen yet.`);
         assert.equal(c.foot().querySelector(".appr-btn.yes").getAttribute("aria-disabled"), "true");
         c.foot().querySelector(".appr-btn.yes").click();
@@ -327,6 +368,7 @@ test("the corner card: neither Accept nor Enter answers until each card was show
         c.next().click();
         await c.w.flush();
     }
+    await unseen(c.w, 0);
     assert.equal(line(c.foot()), undefined);
     await c.key("Enter", { repeat: true });
     assert.deepEqual(c.answers(), [], "a held Enter is not an answer");
@@ -337,11 +379,21 @@ test("the corner card: neither Accept nor Enter answers until each card was show
 test("the corner card: Enter on a control of the deck, or on the code switch, never answers", async () => {
     const c = await corner("dk5", proposal(["allow", "deny"]));
     c.next().click();
-    await c.w.flush();
+    await unseen(c.w, 0);
     for (const at of [".rule-deck-prev", ".rule-line", ".rulec-switch"]) await c.key("Enter", {}, c.w.shadow.querySelector(at));
     assert.deepEqual(c.answers(), []);
     await c.key("Enter");
     assert.deepEqual(c.answers(), [true], "the same card takes an Enter pressed elsewhere");
+});
+
+test("the corner card with one rule: Enter on the code switch never answers, and on the card's text it does", async () => {
+    const one = () => ({ type: "code", text: SOURCE, lang: "javascript", format: true, note: "N", card: card() });
+    const c = await corner("dk15", one());
+    assert.equal(c.w.shadow.querySelector(".rule-deck"), null);
+    await c.key("Enter", {}, codeSwitch(c.w.shadow));
+    assert.deepEqual(c.answers(), []);
+    await c.key("Enter", {}, c.w.shadow.querySelector(".rulec-title"));
+    assert.deepEqual(c.answers(), [true]);
 });
 
 test("Deny answers at once, on the step and on the corner card, by button and by Escape", async () => {
