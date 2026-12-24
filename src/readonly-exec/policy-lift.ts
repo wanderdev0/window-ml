@@ -48,6 +48,8 @@ export type FieldType =
     | { t: "obj"; fields: Readonly<Record<string, FieldType>> }
     | { t: "list"; elem: FieldType }
     | { t: "argv" }
+    /** One argument, inside a quantifier over argv: opaque text, which only a character prefix reads. In no table. */
+    | { t: "word" }
     | { t: "effects" }
     /** Present only on some calls: reading it where it is missing is a refusal, so a tree does not read it. */
     | { t: "absent"; why: string }
@@ -158,8 +160,9 @@ function ref(n: Node, s: Scope, root: FieldType): Ref {
         return { r: "lits", values: n.elements.map((e: Node) => e.value) };
     }
     if (n.type === "Ident") {
-        if (n.name === s.c) return { r: "field", path: [], type: root };
+        // The innermost name first, as JavaScript reads it: a quantifier may name its element as the function names the call.
         if (s.elem && n.name === s.elem.name) return { r: "field", path: s.elem.path, type: s.elem.type };
+        if (n.name === s.c) return { r: "field", path: [], type: root };
         if (s.consts.has(n.name)) { const v = s.consts.get(n.name); return Array.isArray(v) ? { r: "lits", values: v } : { r: "lit", value: v }; }
         return no(`reads ${n.name}, which is not the call`);
     }
@@ -306,8 +309,8 @@ function call(n: Node, s: Scope, root: FieldType): PolicyTree {
         const fn = n.args[0];
         if (fn.type !== "Arrow" || fn.params.length !== 1 || typeof fn.params[0] !== "string" || fn.body.type !== "ExprBody") no(`${m} with something other than (x) => …`);
         if (s.elem) no("a quantifier inside a quantifier");
-        const elem = o.type.t === "argv" ? STR : o.type.elem;
-        const test = bool(fn.body.expr, { ...s, elem: { name: fn.params[0], path: ["@"], type: o.type.t === "argv" ? { t: "argv" } as FieldType : elem } }, root);
+        const elem: FieldType = o.type.t === "argv" ? { t: "word" } : o.type.elem;
+        const test = bool(fn.body.expr, { ...s, elem: { name: fn.params[0], path: ["@"], type: elem } }, root);
         return { op: m, list: o.path, test };
     }
     if (o.r === "field" && o.type.t === "effects" && (m === "has" || m === "uses")) {
@@ -327,7 +330,8 @@ function prefixAtom(f: Ref, prefixes: string[]): PolicyTree {
     if (f.r !== "field") return no("a prefix test of something that is not a fact");
     const t = base(f.type).t;
     // An argv element (`c.argv[i]`, or the element of argv.some/every) is opaque text: a character prefix.
-    if (f.argvIndex !== undefined || t === "argv") return { op: "startsWith", field: f.path, values: prefixes };
+    if (t === "argv") return no("the call .startsWith(…) or .test(…) on argv, which is a list");
+    if (f.argvIndex !== undefined || t === "word") return { op: "startsWith", field: f.path, values: prefixes };
     const segment = (p: string): string => {
         // A prefix that ends at a segment boundary is `under` the part before it; any other is a character prefix.
         if (t === "path" && p.startsWith("/") && p.endsWith("/")) return p.slice(0, -1);
