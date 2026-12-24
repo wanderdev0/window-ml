@@ -150,7 +150,7 @@ approved; the read-only realm's members have no Python caller yet.
 | `getModel`, `config`, `models`, `capabilities`, `ps`, `serverTools`, `info`, `schema`, `range`, `dereference` | built | served; reachable only from an approved cell until step 1 below | packages, step 1 |
 | `settings` | built | served to a client bound to a run the worker built; reachable as the row above | packages, step 1 |
 | `sh.run`, `sh.read`, `sh.put` | built | served to an approved client that a running step of its run opened; never inside the dialect | none |
-| `names` | no member (JS has `ml.state`) | NOT built; ruling 99 | packages, step 2 |
+| `names` | no member (JS has `ml.state`) | NOT built; ruling 99; specified as `ml.vars` in both languages in [`ONE_EXECUTOR.md`](ONE_EXECUTOR.md), section 4 | packages, step 2 |
 | `table` | built (#2043) | built, synchronous (2026-11-24; [`ML_TABLE.md`](ML_TABLE.md), "Page callers"); red-team rows: `tests/redteam-python-table.test.mjs`, `tests/redteam-ml-table.test.mjs` | packages, step 3 |
 | `fetch` | built | built for an approved cell of a run the worker built, synchronous (PF-1; [`ML_TABLE.md`](ML_TABLE.md), "The member"); a dialect cell reaches the run's fetch cache only once PF-2 admits it; a page-started cell has none | packages, step 3 |
 | `current` | built | NOT built and not specified; [`ASYNC_CALLS.md`](ASYNC_CALLS.md) records it as open. Its `tasks` are reached today by the `Detached` error on `sh.run` and the `task` tool | no owner; a spec section first |

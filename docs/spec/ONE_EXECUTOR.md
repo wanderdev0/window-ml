@@ -20,7 +20,8 @@ is what makes passing values between contexts stop being pairwise: every context
 
 | Context | Has | Does not have |
 | --- | --- | --- |
-| home (isolated world with a tab; QuickJS with none) | the whole `ml`, the DOM | the page's JavaScript variables |
+| home, a run with a tab (the isolated world) | the whole `ml`, the DOM | the page's JavaScript variables |
+| home, a run with no tab (QuickJS, [`JS_SANDBOX.md`](JS_SANDBOX.md)) | the whole `ml` | a DOM, a page; `ml.page` is refused there with a sentence saying the run has no page |
 | page (main world) | page globals, the DOM | `ml`, anything of ours; its result is untrusted data |
 | `ml.sh` process | the machine, as its policy allows | everything else; argv, files, stdout |
 
@@ -37,7 +38,7 @@ with the same `ml` members. Data passes between them through the store (section 
 
 **The store is in.** Shane: "I do like your optional store though because data passing between python and JS is so
 awkward right now." and "I think it's better than state." Section 4 is the one way a value goes from a JS script to
-a Python cell or to a later script, and it replaces `ml.state`. Within one JS script, values still cross to the page
+a Python cell or to a later script, and in a run the worker drives it replaces `ml.state`. Within one JS script, values still cross to the page
 and back as arguments and returns. Starting work without waiting (section 5) is the existing async design and is
 orthogonal: a dispatch that is not awaited is a task with a handle, nothing new.
 
@@ -48,7 +49,7 @@ orthogonal: a dispatch that is not awaited is a task with a handle, nothing new.
 | `exec`, page main world (the default) | `ml.state`, a page-heap object | pointer reads pasted in as literals |
 | `exec`, isolated world | its own `state` | pointer reads over a channel |
 | read-only interpreter (worker, or page) | none | pointers (worker realm only) |
-| `python_exec` | one namespace per run | `await ml.dereference`, text, cut at 12,000 chars |
+| `python_exec` | one namespace per run | `ml.dereference` over the wire: up to `WIRE_VALUE_CAP` (1 MiB of JSON characters), a pointer past that |
 | QuickJS (runs with no tab) | none, fresh per cell | the same wire as Python |
 | `ml.sh` process | files | argv, files, stdout as a pointer |
 
@@ -76,8 +77,13 @@ Unchanged. The run owns the store, the task table, the grants and the Stop.
 ### 2. The script runs in a place we own
 
 The model's `exec` script runs in a context the page cannot rewrite: the isolated world when the run has a tab,
-QuickJS when it has none. That is the home context. It has the whole `ml` and the DOM (shared with the page), and
-not the page's JavaScript variables. This is "one executor that cannot be hijacked".
+QuickJS when it has none. That is the home context. It has the whole `ml` and, with a tab, the DOM (shared with the
+page), and not the page's JavaScript variables. This is "one executor that cannot be hijacked".
+
+A browser with no isolated world keeps today's rule at every stage, stage 5 included: a script that names no
+privileged member falls back to the main world with a note, and one that names `ml.sh`, `ml.fs`, `ml.current`,
+`ml.vars` or `ml.page`, or runs on an unapproved page, is refused with the reason. The fallback is not removed
+when `world: "page"` goes.
 
 ### 3. Page code is something the script calls, not the place it lives
 
@@ -88,8 +94,21 @@ not the page's JavaScript variables. This is "one executor that cannot be hijack
   directions, since both worlds share the document. Functions, proxies and promises of the page do not cross.
 - The result is **untrusted data**, like anything read from a page. It is never a pointer, a grant or code.
 - It is a task like any other: a row, an await, a cancel (partial on a page, as ruled 2026-12-23).
-- It is judged exactly as an `exec` in the page world is today: the same card, the same policies. The reach does
-  not grow when it lands.
+- **Where it is refused.** On a page whose origin is not approved, as `world: "page"` is today: nothing of ours runs
+  in that page's main world. In a run with no tab. In page code itself (no `ml` there).
+- **Its arguments are disclosed to the page.** The page can read whatever is passed, so `ml.page` is the one place
+  where a value from a privileged read (`ml.sh`, `ml.fs`, `ml.current`, a pointer, `ml.vars`, `ml.fetch`) can reach
+  the main world from the same script. Today that is impossible: a script naming one of those is kept out of the
+  page world. So the reach DOES grow, and the rule for it is this, proposed and Shane's to confirm (open list):
+  - A pointer or a handle never crosses as an argument; only copied data does. A registered secret is faked to code
+    as today, so its real value is never there to pass.
+  - The worker keeps, per cell, its own record of whether it has answered a privileged read to that cell. Before the
+    first such answer, an `ml.page` call is judged as an `exec` in the page world is today: the function's source
+    is part of the script the card showed, and its arguments can come only from the script's own text and the DOM.
+  - After the first such answer, every `ml.page` call of that cell asks, on a card that shows the arguments as they
+    are sent and says in words that the page will receive them. A saved policy may allow it (Shane: "If somebody
+    wants to allow the thing to do unsafe things they should be able to let it do unsafe things by policy.").
+- Stage 3 lands with red-team rows for both: the unapproved page, and each privileged read followed by `ml.page`.
 
 This removes fact 1. One script reads a page global and calls `ml.sh` with it.
 
@@ -97,8 +116,11 @@ This removes fact 1. One script reads a page global and calls `ml.sh` with it.
 
 How a value gets from JS to Python and back, and from one script to a later one.
 
-    await ml.vars.set("rows", rows)      # JS or Python, same member
-    rows = await ml.vars.get("rows")
+    await ml.vars.set("rows", rows)             // JS
+    const rows = await ml.vars.get("rows")
+
+    ml.vars.set("rows", rows)                   # Python: the plain call, as every Python member
+    rows = ml.vars.get("rows")                  # ([`ML_WIRE.md`](ML_WIRE.md), "Step 1"); no `await`
 
 - A map from name to value, per run. Readable and writable from the home context, Python cells and QuickJS. Never
   from page code (pass what it needs as arguments) and not from an `ml.sh` process (argv and files stay its
@@ -109,9 +131,14 @@ How a value gets from JS to Python and back, and from one script to a later one.
 - A value is JSON, bytes, a table (columnar, as stored tables are today) or a pointer. A large value is kept in the
   value store and the name holds its handle, so "values stay home": `ml.pipe` and `ml.table` on a name go to the
   value, and only the result crosses. A DOM element cannot be stored; it does not outlive its document.
-- It survives worker eviction (it is not worker memory) and ends with the run, under the value store's quota.
-- It replaces the two `state` objects and the "by copy from `ml.state`" bridge `PYTHON_DIALECT.md` describes.
-  `ml.state` on a page stays for page-hosted runs. The upgrade row: a run started on the old build keeps working.
+- It survives worker eviction (it is not worker memory) and ends with the run, under the value store's quota. A
+  `get` of a name whose value the quota evicted answers an error that names it and says it was evicted, never
+  `undefined` or `None`.
+- In a run the worker drives it replaces the page's and the isolated world's `state` objects and the "by copy from
+  `ml.state`" bridge `PYTHON_DIALECT.md` describes. Python's namespace stays what it is, live objects in the
+  kernel; the store is what crosses out of it. `ml.state` on a page stays for page-hosted runs. The upgrade row: a
+  run started on the old build keeps working.
+- It is the `names` member of `ML_WIRE.md` (ruling 99, not built) under its working name: one member, not two.
 - Reading a name is free in both dialects (no effect). Writing one is an effect only on the run's own store, so it
   is proposed to stay inside the read-only dialect too; that is a dialect extension and gets adversarial rows.
 - A pointer (`@tool:`) stays what the MODEL cites. A name in the store is what CODE reads. One is not the other,
@@ -128,13 +155,13 @@ This removes facts 2 and 3.
 | cancel | `ml.tasks.cancel(h)`: total where we own the runtime, partial on a page |
 | one at a time | a resource (`tab`, `kernel`) is held by one task; the cell queue is its wait list |
 | bound to the turn | exec and fetch tasks |
-| bound to the run | an `ml.sh` process started explicitly as background; an approved Python cell's leftovers |
-| parent and children | cancelling a cell cancels what it started, an ordinary `ml.sh` process included; one started explicitly as background belongs to the run |
+| bound to the run | an `ml.sh` process; an approved Python cell's leftovers |
+| parent and children | cancelling a cell cancels what it started, `ml.sh` excepted: a process has a row of its own and belongs to the run |
 | a wait that cannot end | refused at the call: self-await, a cycle, awaiting the cell queued behind you |
 
-All of this except the first row's uniform form is already decided (`ASYNC_CALLS.md` "(b)", the `ml.tasks` rulings
-of 2026-12-24, Shane's 2026-12-23 word on children). What this spec adds is that `ml.page` is one more kind of task
-with the same handle. A subscription (`ml.subscribe`) is one more way to START one, on an event. Starting a cell in
+The parent and child rows are `ASYNC_CALLS.md` "(b)", items 2 and 3, unchanged. The `ml.tasks` member names are the
+coordinator's working names for item 2's call handles; the stage 1 plan records them in `ASYNC_CALLS.md`. What this
+spec adds is that `ml.page` is one more kind of task with the same handle. A subscription (`ml.subscribe`) is one more way to START one, on an event. Starting a cell in
 the other language from code is dropped (see "The direction").
 
 ### 6. One door for asks
@@ -153,9 +180,8 @@ are stopped from the task list. A cancel of a parent reaches its children.
 Every task, a cell that never returns included, lives in the browser: it ends when its runtime is reaped, the
 browser closes or the worker's owner goes. A cell is the wrong place for work meant to run for days.
 
-- A long job is started from `ml.sh`. An ordinary process dies with its cell. One started explicitly as background
-  belongs to the run, has its own Tasks row, and its card says it outlives the cell. It may be asked for with no
-  time limit: explicitly on the call, on a card that says so, or under a saved policy the person accepted that
+- A long job is started from `ml.sh`. Its process belongs to the run and has its own Tasks row (`ASYNC_CALLS.md`
+  "(b)", item 3). It may be asked for with no time limit: explicitly on the call, on a card that says so, or under a saved policy the person accepted that
   grants it (Shane: "I think users should be able to approve a policy that does this if they want it."). Deleting
   the session stops it. After the browser closes it keeps running only if the Tasks tab can find it again;
   otherwise it is stopped, so nothing runs that the person cannot see or stop.
@@ -180,7 +206,7 @@ when it ends, and only what it put on `state` stays. Three ways to close that, n
 | --- | --- | --- | --- |
 | A | The read-only interpreter keeps its environment per run. It is our own evaluator, so this is a map we hold. | every top-level name of a survey | the worker is evicted (about 30 s idle), unless the value can be copied to the store |
 | B | An approved script's top-level declarations are rewritten onto a per-run scope object before it runs (what a browser console and the Node REPL do). | live objects, functions, DOM nodes | the page navigates or reloads; in QuickJS, when the runtime is reaped |
-| C | At a cell's end, each top-level name whose value can be copied is saved to the store, and restored at the next cell's start. | data: JSON, bytes, tables | never within the run; a function, a DOM node or a promise is not saved |
+| C | At a cell's end, each top-level name whose value can be copied is saved to the store, and restored at the next cell's start. | data: JSON, bytes, tables | the store's quota evicts it; a function, a DOM node or a promise is not saved |
 
 Python has the same split underneath: its namespace is live objects in one kernel and is lost when the kernel
 resets. The difference is that the kernel is long-lived and the page is not.
@@ -219,13 +245,19 @@ so B applies to the home context only; the size of what is saved per cell counts
 ## What must be measured before stage 5
 
 How often scripts on REAL sites read page JavaScript state. The recorded corpus is all local test pages and cannot
-size this. The one bench sweep on this (2026-10-15, 3 models, 5 repeats, confounded by approval) showed equal
-success in both worlds, and for two of three models roughly one extra exec on the page-state tasks, where the model
-asked for the page world. With `ml.page` that retry is one call inside the same script; that is the hypothesis to
-test, with a third arm.
+size this. The one bench sweep on this (2026-10-15, 3 models, 5 repeats, confounded by approval) is not recorded in
+the repo and is no evidence here; from the coordinator's notes it showed equal success in both worlds, and for two
+of three models roughly one extra exec on the page-state tasks, where the model asked for the page world. With
+`ml.page` that retry is one call inside the same script; that is the hypothesis to test, with a third arm, in a
+sweep kept as a notebook.
 
 ## Open
 
+- For Shane, the trust model of `ml.page` arguments (section 3): the per-cell record and the card after a privileged
+  read, or something stricter or looser.
+- For Shane: a rule relayed through the async lane on 2026-12-24 would reverse `ASYNC_CALLS.md` "(b)", item 3, so
+  that an ordinary `ml.sh` process dies with its cell and only one started explicitly as background belongs to the
+  run. Not adopted here. If confirmed, it lands as an amendment to `ASYNC_CALLS.md` and to sections 5 and 8.
 - The sweep on real sites for stage 5: Shane's to schedule.
 - Section 8's list: archiving a session, a host restart, kept output, the process count.
 - Section 9's costs.
