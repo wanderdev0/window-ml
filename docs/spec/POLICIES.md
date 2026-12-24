@@ -1105,6 +1105,10 @@ in `tests/sh-credential-policy.test.mjs`.
 - **A credentialed read is free only through an allow that reads the credential, never through the built-in free
   tier.** The token leaves on every read, and the free tier's bound knows nothing of credentials.
 
+A declined call whose removed or expired allow used to cover it tells the model that policy's label. A registered
+value in the label is masked there without the value's name (`[REDACTED]`), since an `ml.sh` error reaches the script
+through `forPage` (`src/sw/sw-scrub.ts`).
+
 **Reading the credential is what gives a policy an opinion.**
 - The evaluator counts a member read of `credential` on the call's ROOT facade, the way it tracks a read of a `null`
   fact ("The policy realm"). An alias of `c` counts. `evalPolicy` returns `readCredential` beside its decision.

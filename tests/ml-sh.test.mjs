@@ -289,6 +289,8 @@ test("a host that lists github gets the credential with the manifest's hash; the
     assert.match(results[0], /\[a GitHub token\]/);
 });
 
+// An `ml.sh` error reaches the script through `forPage`, whose mark is bare; a gated tool's result goes through `forModel`,
+// whose mark names the value.
 test("a declined credentialed call names the removed policy that covered it, with a registered value in the label masked", T, async () => {
     const VALUE = "hunter2-correct-horse";
     const gone = (source) => ({ ml_secret_registry: [{ name: "DB_PASS", value: VALUE }],
