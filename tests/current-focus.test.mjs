@@ -7,8 +7,11 @@ const CHAT = "chrome-extension://abc/chat.html";
 let stored = {}, win = null, asked = 0;
 const area = { get: async (d) => (d && typeof d === "object" && !Array.isArray(d) ? { ...d, ...stored } : { ...stored }), set: async () => {}, remove: async () => {} };
 const on = { addListener() {}, removeListener() {} };
+const storageHears = [];
+/** Store the privacy switch as the person's click does: the worker's copy hears it from storage.onChanged. */
+const cover = (tabs) => { const privacyMode = { all: false, tabs, urls: {}, pending: [] }; stored = { privacyMode }; for (const f of storageHears) f({ privacyMode: { newValue: privacyMode } }, "local"); };
 globalThis.chrome = {
-    storage: { sync: area, local: area, session: area, onChanged: on },
+    storage: { sync: area, local: area, session: area, onChanged: { ...on, addListener: (f) => storageHears.push(f) } },
     runtime: { getURL: (p) => `chrome-extension://abc/${p}`, onMessage: on, id: "abc" },
     windows: { getLastFocused: async () => { asked++; if (win instanceof Error) throw win; return win; } },
     tabs: { get: async (id) => win?.tabs?.find((t) => t.id === id), onRemoved: on, onUpdated: on },
@@ -74,14 +77,37 @@ test("the run's own tab, the setting off, a covered tab and a browser that does 
     const cases = {
         "own tab": [{}, window_({ id: 7 })],
         "setting off": [{ agentSeesFocus: false }, window_()],
-        "covered tab": [{ privacyMode: true }, window_({}, { incognito: true })],
+        "covered tab": [null, window_()],
         "no answer": [{}, new Error("no window")],
     };
     for (const [name, [cfg, w]] of Object.entries(cases)) {
-        stored = cfg; win = w;
+        if (cfg) stored = cfg; else cover([9]);
+        win = w;
         assert.equal(await focusLineFor(HASH, 7, "coarse"), null, `${name}: the tool prints no line`);
         assert.deepEqual(await withFocus(base, HASH, 7, true), base, name);
     }
-    stored = {}; win = window_();
+    cover([]); win = window_();
     assert.equal((await withFocus(base, HASH, 7, true)).focus.where, "other-tab", "the control: the same tab, uncovered, is told");
+});
+
+// --- a real run: a survey and an approved exec read the same fields ---
+
+test("a survey in the worker and an approved exec in an isolated world both read usage, the route's label and focus", async () => {
+    const { runOn, returnedValue } = await import("./isolated-harness.mjs");
+    const named = () => "return JSON.stringify([ml.current.usage, ml.current.run.backend, ml.current.focus])";
+    const whole = () => "return JSON.stringify([Object.keys(ml.current), JSON.stringify(ml.current).includes('http:' + '//host')])";
+    const approved = (f) => () => `globalThis.wrote = 1; ${f()}`;
+    for (const [path, wrap] of [["readonly", (f) => f], ["userScripts", approved], ["cdp", approved]]) {
+        const { results } = await runOn(path, [wrap(named), wrap(whole)], { fetches: [] });
+        const value = (r) => { const v = JSON.parse(returnedValue(r) ?? "null"); return typeof v === "string" ? JSON.parse(v) : v; };
+        const [usage, backend, focus] = value(results[0]);
+        assert.equal(usage.calls, 1, path);
+        assert.deepEqual([usage.contextTokens, usage.inTokens, usage.outTokens], [null, null, null], `${path}: the server reported nothing`);
+        assert.ok(usage.estimatedSystemTokens > 0 && usage.estimatedToolTokens > 0, path);
+        assert.equal(backend, "OpenWebUI (server-side tools available)", path);
+        assert.deepEqual(focus, { where: "away" }, path);
+        const [keys, address] = value(results[1]);
+        assert.ok(keys.includes("usage") && !keys.includes("focus"), `${path}: ${keys}`);
+        assert.equal(address, false, `${path}: no server address anywhere in ml.current`);
+    }
 });

@@ -85,12 +85,35 @@ test("usage equals what chat_metadata prints from the same loop state: on the fi
     assert.equal(seen.length, 2);
     for (const [text, u] of seen) {
         assert.match(text, new RegExp(`context in use: ~${u.contextTokens} tokens`));
-        assert.match(text, new RegExp(`generated this run: ${u.outTokens} tokens over ${u.calls} model call`));
-        assert.match(text, new RegExp(`cumulative tokens: ${u.inTokens} in \\+ ${u.outTokens} out`));
+        assert.match(text, new RegExp(`generated this turn: ${u.outTokens} tokens over ${u.calls} model call`));
+        assert.match(text, new RegExp(`cumulative tokens this turn: ${u.inTokens} in \\+ ${u.outTokens} out`));
         assert.match(text, new RegExp(`generation rate: ${u.tokensPerSec.toFixed(1)} tok/s`));
     }
     assert.equal("vision" in seen[0][1], false);
     assert.deepEqual(seen[1][1].vision, { calls: 1, inTokens: 7, outTokens: 2, byModel: [{ model: "eyes", calls: 1, inTokens: 7, outTokens: 2 }] });
+});
+
+test("with a call that reported nothing, chat_metadata says the turn's counts are unknown and prints no partial sum", async () => {
+    const seen = [], usages = [];
+    let snap;
+    const turn = (id, usage) => ({ content: "", tool_calls: [{ id, name: "chat_metadata", arguments: {} }], usage });
+    const d = deps([turn("a", call(100, 10)), turn("b"), { content: "done", usage: call(200, 5) }]);
+    d.pushToolResult = (m, c, r) => { m.push({ role: "tool", tool_call_id: c.id, content: r }); seen.push(r); usages.push(snap({}).usage); };
+    await runAgentLoop("t", { tools: [{ name: "chat_metadata", capabilities: ["meta"] }], runHash: "h", contextSink: (f) => { snap = f; } }, d);
+    assert.match(seen[0], /generated this turn: 10 tokens over 1 model call /);
+    assert.match(seen[1], /tokens this turn: unknown \(2 model calls, not all with a reported count\)/);
+    assert.doesNotMatch(seen[1], /generated this turn|cumulative tokens|context in use/, "no figure of an earlier call stands for this one");
+    assert.deepEqual([usages[1].inTokens, usages[1].outTokens, usages[1].contextTokens], [null, null, null]);
+    // One call alone, silent or with one of its two counts: the line is in the singular, and neither place gives a sum.
+    for (const usage of [undefined, { promptTokens: 100 }]) {
+        seen.length = usages.length = 0;
+        const one = deps([turn("a", usage), { content: "done", usage: call(200, 5) }]);
+        one.pushToolResult = d.pushToolResult;
+        await runAgentLoop("t", { tools: [{ name: "chat_metadata", capabilities: ["meta"] }], runHash: "h", contextSink: (f) => { snap = f; } }, one);
+        assert.match(seen[0], /tokens this turn: unknown \(1 model call, which did not report its counts\)/);
+        assert.doesNotMatch(seen[0], /generated this turn|cumulative tokens/);
+        assert.deepEqual([usages[0].inTokens, usages[0].outTokens], [null, null]);
+    }
 });
 
 test("a call that reported nothing still counts as a call of the turn", async () => {

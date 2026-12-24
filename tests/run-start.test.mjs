@@ -1990,7 +1990,7 @@ test("UPGRADE: a stored config from before the flag reads as ON: the prompt name
     assert.equal("selfIntrospection" in config, false);
     const { system, toPage, results, log } = await surveyRun(["ml.current.run.step"]);
     // With agent_api_docs, ONE sentence (Shane, 2026-10-08: most runs never need it): what it is, and where to learn it.
-    assert.match(system, /`ml\.current`, in a read-only `exec`, is your own run as data \(messages and their cost, the step, the execution log, your environment, what the user shared\); `agent_api_docs` documents it\./);
+    assert.match(system, /`ml\.current`, in a read-only `exec`, is your own run as data \(messages and their size, tokens used, the step, the execution log, your environment, what the user shared, and `focus`: where they are if not on your page\); `agent_api_docs` documents it\./);
     // DeepSeek V4 Pro and Kimi K3 summed only `estimatedTokens` until the sentence named both (2026-10-09). The
     // panel-bloat cut moved that to the docs the sentence points at (the next test holds them to it).
     // The one fact a real model got wrong with the sentence alone, without looking it up (DeepSeek V4 Pro, 2026-10-08).

@@ -29,7 +29,7 @@ import { UNATTENDED_REFUSAL } from "./prompts";
 import { toolToken } from "../util";
 import { gapNote, panelHead, tailStart } from "./output-clip";
 import { resolveOutputCap } from "../contract/contract-pointers";
-import { recordAppended, snapshotCurrent, type CurrentExtra, type CurrentSnapshot, type RecordedMeta } from "./current-context";
+import { recordAppended, snapshotCurrent, type CurrentExtra, type CurrentSnapshot, type CurrentUsage, type RecordedMeta } from "./current-context";
 import { usageOf } from "./current-usage";
 import { TokenStore, derefPipe, pipeEntry, pipeStages, describeToken, extraBeyondModel, memoryFault, cleanLabel, nameOf, shortType, isAliasRef, parseLabel, DEREF_TOOL, type TokenKind, type TokenValue, type DerefRead } from "../pointers/token-pipe";
 import { pageSpans, runPipe, type PipeLimits } from "../pointers/text-pipe";
@@ -292,7 +292,8 @@ export interface ChatMeta {
  *  conversation stats the loop tracks. Deliberately plain text — the model relays it. */
 function formatChatMeta(
     cm: ChatMeta | null,
-    stats: { promptLast: number; genTotal: number; calls: number; sub?: SubcallUsage },
+    usage: CurrentUsage,
+    sub: SubcallUsage | undefined,
     rs: RunStats,
     messages: unknown[],
     tools: ToolMeta[],
@@ -314,20 +315,25 @@ function formatChatMeta(
     else if (cm && cm.capabilities === null) L.push("supports: unknown (cloud / non-Ollama)");
     // context window (unknown for a cloud model)
     if (cm?.contextWindow) {
-        const pct = stats.promptLast ? ` — ~${Math.round((stats.promptLast / cm.contextWindow) * 100)}% full` : "";
+        const pct = usage.contextTokens ? ` — ~${Math.round((usage.contextTokens / cm.contextWindow) * 100)}% full` : "";
         L.push(`context window: ${cm.contextWindow} tokens${pct}`);
     } else if (cm?.local === false) L.push("context window: unknown (cloud model — the API doesn't report it)");
     // two DIFFERENT token notions: what's PERSISTED in the conversation vs what the model has GENERATED
-    if (stats.promptLast) L.push(`context in use: ~${stats.promptLast} tokens (the whole conversation, re-sent each turn)`);
+    if (usage.contextTokens) L.push(`context in use: ~${usage.contextTokens} tokens (the whole conversation, re-sent each call)`);
     // Fixed per-request overhead (system prompt + tool schemas) — the part of context that ISN'T the chat.
     if (cm?.systemTokens || cm?.toolTokens) {
         const sys = cm.systemTokens || 0, tl = cm.toolTokens || 0;
         const share = cm.contextWindow ? ` (~${Math.round(((sys + tl) / cm.contextWindow) * 100)}% of the window)` : "";
         L.push(`fixed overhead: ~${sys + tl} tokens${share} — system prompt ~${sys}, tool list ~${tl} (estimated)`);
     }
-    L.push(`generated this run: ${stats.genTotal} tokens over ${stats.calls} model call${stats.calls === 1 ? "" : "s"} (all output incl. thinking — thinking isn't kept in context)`);
-    // Cumulative SPEND (what an API bill sums) + the generation rate — the same figures the DevTools bar shows.
-    L.push(`cumulative tokens: ${rs.inTokens} in + ${rs.outTokens} out = ${rs.totalTokens} billed across ${rs.calls} call${rs.calls === 1 ? "" : "s"} (input re-sent each turn, so it grows fast)`);
+    // This TURN's counts, from the same figures `ml.current.usage` holds: true, or said to be unknown. Never a sum of
+    // the calls that reported, read as the whole.
+    const over = `${usage.calls} model call${usage.calls === 1 ? "" : "s"}`;
+    if (usage.inTokens == null || usage.outTokens == null) L.push(`tokens this turn: unknown (${over}, ${usage.calls === 1 ? "which did not report its counts" : "not all with a reported count"})`);
+    else {
+        L.push(`generated this turn: ${usage.outTokens} tokens over ${over} (all output incl. thinking — thinking isn't kept in context)`);
+        L.push(`cumulative tokens this turn: ${usage.inTokens} in + ${usage.outTokens} out = ${usage.inTokens + usage.outTokens} billed (input re-sent each call, so it grows fast)`);
+    }
     const tps = fmtTokPerSec(rs);
     if (tps) L.push(`generation rate: ${tps} — ${rs.genBasis === "eval" ? "Ollama generation time (excludes network)" : rs.genBasis === "wall" ? "wall-clock per call (includes network/queue)" : "mixed (Ollama timing where available, else wall-clock)"}`);
     if (cm?.vramBytes) L.push(`VRAM resident: ${formatBytes(cm.vramBytes)}`);
@@ -340,9 +346,8 @@ function formatChatMeta(
     // Delegated sub-call tokens: `locate` is ALWAYS a delegated vision sub-call; `look` is only a sub-call
     // when the model itself can't see (delegated to a reader). A VISION model's `look` inlines the image into
     // context (counted in "context in use"), so it's NOT delegated. Gate the look-note on the model's caps.
-    // When we've actually METERED some (stats.sub), report the real number — that spend is a SEPARATE context
+    // When we've actually METERED some (sub), report the real number — that spend is a SEPARATE context
     // (gone after each call), so it's extra cost, NOT part of the occupancy above. Else fall back to the note.
-    const sub = stats.sub;
     if (sub && sub.calls) {
         L.push(`delegated vision sub-calls this session: ${sub.prompt + sub.completion} tokens over ${sub.calls} call${sub.calls === 1 ? "" : "s"} (locate/look/verify — a SEPARATE context each, not part of the occupancy above)`);
         // Per-model breakdown — which vision model handled how many + at what cost (the "slop" the user wants
@@ -1047,11 +1052,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
     // WHAT THE NEXT MODEL CALL WAITED ON, for the request hint: a person at an approval gate outranks a tool
     // running, since the person is the long, unpredictable part of the gap. Cleared once a call carries it.
     let waited: "human" | "tool" | undefined = opts.after;
-    // Live token stats for the chat_metadata tool: promptLast = the last call's prompt tokens (current
-    // context occupancy), genTotal = completion tokens summed across the run. Accurate on both worlds since
-    // the loop is shared. `calls` = model turns so far.
-    let promptLast = 0, genTotal = 0, modelCalls = 0;
-    const usages: TokenUsage[] = [];   // every call's usage sample → runStats (cumulative in/out spend + tok/s) for chat_metadata
+    const usages: TokenUsage[] = [];   // every call's usage sample → runStats (the tok/s) for chat_metadata
     /** Mint the pointer to a task result's stored whole as it arrives through the inbox, and the line that names it
      *  (empty when tool tokens are off, or the whole is no longer than what the model reads). `kind` "json" is the tool's
      *  word that the whole it kept was kept as JSON (fetch_url's textKind): the pointer is typed json as the call's own
@@ -1105,7 +1106,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
         turnReturnedAt = Date.now();
         if (signal?.aborted) return cancelled(step - 1);
         callUsages.push(msg.usage as TokenUsage | undefined);
-        if (msg.usage) { const u = usageTokens(msg.usage); modelCalls++; if (u.prompt) promptLast = u.prompt; genTotal += u.completion; usages.push(msg.usage as TokenUsage); }
+        if (msg.usage) usages.push(msg.usage as TokenUsage);
         if (!msg.tool_calls || !msg.tool_calls.length) {
             // Final-answer step: emit its usage (the run's peak context) + any reasoning so the sidebar's
             // gauge/think-section match the page-side loop even on a content-less final turn.
@@ -1188,7 +1189,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 // and message list, so the numbers are accurate on both the page and background paths with no
                 // extra plumbing. Never gated, never delegated to runTool (it only reads its own run's state).
                 const cm = deps.chatMeta ? await deps.chatMeta() : null;
-                result = formatChatMeta(cm, { promptLast, genTotal, calls: modelCalls, sub: deps.subcallTokens?.() }, runStats(usages), messages, tools, lastOrigin);
+                result = formatChatMeta(cm, usageOf(callUsages), deps.subcallTokens?.(), runStats(usages), messages, tools, lastOrigin);
             } else if (meta.requiresApproval) {
                 // Read-only try FIRST: the mediated interpreter can't mutate, so if the call is in its
                 // dialect it's already run safely — auto-approve with its result, no gate, no runTool.

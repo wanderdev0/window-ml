@@ -499,18 +499,19 @@ id or name, no text of anything typed, and no count that tells two devices of th
 What `chat_metadata` reports and `ml.current` did not hold. Each comes from the state the tool reads, so the two agree.
 
 - **`usage`** (`current-usage.ts`): `calls`, `contextTokens`, `inTokens`, `outTokens`, `tokensPerSec`, `rateBasis`,
-  `estimatedSystemTokens`, `estimatedToolTokens`, `vision`. **Each figure is true or null.** A sum is null when any call it
-  covers reported nothing, since the sum of the others would read as the whole. The counts are THIS TURN's, because
-  the loop's counters restart with each turn; `vision` alone is kept on the run's record and covers the conversation.
-  A tally stored without its single calls cannot show that each one reported, so its tokens read null.
+  `estimatedSystemTokens`, `estimatedToolTokens`, `vision`. **Each figure is true or null.** A sum is null when any
+  call it covers reported nothing, since the sum of the others would read as the whole. The counts are THIS TURN's,
+  because the loop's counters restart with each turn; the tool's text says "this turn" too, and that the counts are
+  unknown where they are null here; `vision` alone is kept on the run's record and covers the conversation. A tally
+  stored without its single calls cannot show that each one reported, so its tokens read null.
 - **`run.backend`**: the label `chat_metadata` prints (`backendLabel`), never an address.
 - **`focus`**: `{ where }`, one of `chat-this-session`, `chat-other`, `other-tab`, `no-tab`, `away`. Coarse only: no
   site, title or word about a private window. There is no key when the person is on the run's own tab, when
   `agentSeesFocus` is off, when privacy mode covers the tab they are on, and when the browser does not answer. The four
   read the same on purpose: a value for "on your tab" would make an absent key mean a covered tab. `focusWhere`
   (`user-focus.ts`) is the one decision behind the field and the tool's line.
-- **`focus` is asked for by name.** The browser is read only when the script's source holds the word `focus`. A script that
-  takes `ml.current` whole, or by a computed key, gets no key.
+- **`focus` is asked for by name.** The browser is read only when the script's source holds the word `focus`, a string
+  or a comment included. A script that takes `ml.current` whole, or by a computed key, gets no key.
 - `focus` is not `presence` (next section): presence is when the person last did something, per surface; focus is what
   the browser shows at this moment.
 

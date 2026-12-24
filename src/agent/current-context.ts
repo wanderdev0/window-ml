@@ -106,9 +106,10 @@ export interface CurrentRun {
  *  report it, never zero. The counts restart when a new message starts a turn, as `run.step` does; only `vision` covers
  *  the whole conversation. The context window's size is not here: `ml.ps()` has it for a local model, as `contextLength`. */
 export interface CurrentUsage {
-    /** Model calls so far this turn, the one reading it included. */
+    /** Model calls finished this turn when the exec started. */
     calls: number;
-    /** The context in use: the prompt of the LAST call, which is the whole conversation as it was re-sent. Not a sum. */
+    /** The context in use: the prompt of the last call finished when the exec started. The whole conversation as it was
+     *  sent then, not a sum. */
     contextTokens: number | null;
     /** Prompt tokens summed over the turn's calls: what is billed, since each call re-sends the conversation. Not the
      *  size of the context. */
@@ -214,10 +215,10 @@ export interface CurrentSnapshot {
      *  `used` in bytes, exact or null (on `/files/agent`: the quota and this session's files). `ml.fs.statfs` reads the
      *  space left live. Absent unless the script names it. */
     mounts?: TableLike;
-    /** Where the person is, when they are NOT on your tab. Read only for a script that spells out the word `focus`: one
-     *  that takes `ml.current` whole, or by a computed key, gets no `focus`. ABSENT MEANS NOT KNOWN, OR ON YOUR TAB: the
-     *  person may have turned this off, or the browser may not say. So never tell them they are on your page because it
-     *  is absent. */
+    /** Where the person is, when they are NOT on your tab. Read only for a script that spells out the word `focus`, in
+     *  a string or a comment too: one that takes `ml.current` whole, or by a computed key, gets no `focus`. ABSENT MEANS
+     *  NOT KNOWN, OR ON YOUR TAB: the person may have turned this off, or the browser may not say. So never tell them
+     *  they are on your page because it is absent. */
     focus?: CurrentFocus;
 }
 
@@ -309,9 +310,6 @@ export function currentLogRecords(log: readonly RunLogEvent[]): CurrentLogRecord
     }).sort((a, b) => a.ts - b.ts);
 }
 
-/** The usage of a snapshot whose maker keeps no counts: nothing known, and no call claimed. */
-const NO_USAGE = (): CurrentUsage => ({ calls: 0, contextTokens: null, inTokens: null, outTokens: null, tokensPerSec: null, rateBasis: null, estimatedSystemTokens: null, estimatedToolTokens: null });
-
 /** Assemble a snapshot. `recorded` may be shorter than `messages` (a host appended outside the loop's pushes), and
  *  each missing entry reads as {@link UNRECORDED}: absent, never invented. */
 export function snapshotCurrent(src: {
@@ -319,7 +317,7 @@ export function snapshotCurrent(src: {
     messages: readonly NeutralMessage[];
     recorded: readonly (RecordedMeta | undefined)[];
     log?: readonly RunLogEvent[];
-    usage?: CurrentUsage;
+    usage: CurrentUsage;
     now: number;
 }): CurrentSnapshot {
     const messages = structuredClone(src.messages) as NeutralMessage[];
@@ -348,7 +346,7 @@ export function snapshotCurrent(src: {
     let lastUser: MessageMeta | undefined;
     // A task's result is no one's message: the latest SENDER is whoever wrote the last one someone did.
     messages.forEach((m, i) => { if (m.role === "user" && !meta[i].task) lastUser = meta[i]; });
-    return { run: { ...src.run, backend: src.run.backend ?? null }, messages, meta, log, usage: src.usage ?? NO_USAGE(), ...(lastUser?.client ? { client: structuredClone(lastUser.client) } : {}) };
+    return { run: { ...src.run, backend: src.run.backend ?? null }, messages, meta, log, usage: src.usage, ...(lastUser?.client ? { client: structuredClone(lastUser.client) } : {}) };
 }
 
 /** The most of `ml.current` an approved `exec` is SENT, as JSON characters. An approved exec runs in a world of its own
