@@ -33,13 +33,15 @@ function callsOf(name) {
 // --- the senders: each call names its turn's check, or is listed as one a Stop does not hold back ---
 
 /** The functions that reach a page for a call, which take the check last. */
-const SENDERS = ["delegateSend", "cdpClick", "cdpKeyType", "cdpEval", "cdpShadowResolve", "cdpScreenshot", "ensureDebuggerAttached", "navigateFromNoTab", "workerLook", "workerLocate",
+const SENDERS = ["delegateSend", "cdpClick", "cdpKeyType", "cdpEval", "cdpShadowResolve", "cdpScreenshot", "captureOwnTab", "ensureDebuggerAttached", "navigateFromNoTab", "workerLook", "workerLocate",
     "workerVerify", "workerAnswerMedia", "workerPythonImage", "workerMint", "workerPageTable", "workerPageDocument"];
 /** The sends that pass no check, by file and sender: how many, and why a Stop does not hold them back. */
 const UNHELD = {
     "src/background.ts cdpClick": [1, "no page can send it (it is never relayed: tests/redteam.test.js, a forged CDP click); only an extension page could"],
     "src/background.ts cdpShadowResolve": [1, "a page's own read, which names no run and is not a run's to stop: it answers the same with no run, a live one and a stopped one (stopped-turn-routes.test.mjs)"],
     "src/background.ts cdpScreenshot": [1, "a page's own capture request, which names no run"],
+    "src/background.ts captureOwnTab": [1, "the same request, with the debugger off"],
+    "src/sw/sw-sessions.ts captureOwnTab": [1, "the person's own look at the tab"],
     "src/sw/adopt-run.ts delegateSend": [1, "an adopt: the run is placed, no call is made"],
     "src/sw/move-run.ts delegateSend": [2, "a turn's finish on the page it leaves"],
     "src/sw/sw-run-host.ts delegateSend": [1, "a turn's finish"],
