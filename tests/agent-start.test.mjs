@@ -103,7 +103,7 @@ test("the ml.sh clause does not send a run with no ml.current to read it, and cl
     assert.ok(!/  /.test(text), "no run of two spaces");
 });
 
-test("heavy computation is sent to a program only in a run that has both ml.sh and python_exec, and the text claims only what the code does", () => {
+test("heavy computation is sent to a program only in a run that has both ml.sh and python_exec, and the text claims only what the code does", async () => {
     const { HEAVY_COMPUTE_CLAUSE: heavy, shellClause } = prompts;
     const names = ["exec", "python_exec", "agent_api_docs"];
     const both = composeSystemPrompt({ names, shell: true, current: true });
