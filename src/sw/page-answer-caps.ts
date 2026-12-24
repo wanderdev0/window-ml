@@ -175,7 +175,9 @@ export function capPageTable<T extends { columns?: unknown; rows?: unknown; rowC
     if (!changed) return t;
     const claimed = t.rowCount;
     const rowCount = typeof claimed === "number" && Number.isInteger(claimed) && claimed >= src.length ? claimed : src.length;
-    return { ...t, columns, rows, ...(rows.length < src.length || "rowCount" in t ? { rowCount } : {}), ...((t as { type?: unknown }).type === "table" && rowCount > rows.length ? { truncated: true } : {}) } as T;
+    // A table that already says its rows are only the first part, with no count: what it held is not the whole's size.
+    const unknown = claimed === undefined && (t as { truncated?: unknown }).truncated === true;
+    return { ...t, columns, rows, ...(!unknown && (rows.length < src.length || "rowCount" in t) ? { rowCount } : {}), ...((t as { type?: unknown }).type === "table" && rowCount > rows.length ? { truncated: true } : {}) } as T;
 }
 
 /**

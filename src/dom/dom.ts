@@ -1133,11 +1133,7 @@ export const domToContext = (container: Element, anchor?: Element | null, maxTex
     };
 };
 
-/** A page table → a structured `{ columns, rows }` for a pandas DataFrame, or `null` when the
- *  element isn't a clean table (no recognizable table/ARIA-grid, or it uses col/rowspans — the
- *  caller then falls back to pandas.read_html on its outerHTML). Case-preserving (unlike
- *  normalizeText): cell VALUES must survive verbatim for the df. Rows/cols capped so a wrong
- *  selector can't extract a runaway grid. Native `<table>` and ARIA `role=table/grid/treegrid`. */
+/** The most rows and columns {@link extractTable} takes from one page table. */
 const MAX_TABLE_ROWS = 5000, MAX_TABLE_COLS = 200;
 
 /** Page `<table>`s that actually hold data — at least one `<td>` (a data cell), so a collapsed /
@@ -1174,7 +1170,12 @@ const hasSpans = (t: Element): boolean =>
     [...t.querySelectorAll("td,th,[role='cell'],[role='gridcell'],[role='columnheader']")]
         .some(c => parseInt(c.getAttribute("colspan") || "1", 10) > 1 || parseInt(c.getAttribute("rowspan") || "1", 10) > 1);
 
-export function extractTable(el: Element): { columns: string[]; rows: string[][] } | null {
+/** A page table → a structured `{ columns, rows }` for a pandas DataFrame, or `null` when the
+ *  element isn't a clean table (no recognizable table/ARIA-grid, or it uses col/rowspans — the
+ *  caller then falls back to pandas.read_html on its outerHTML). Case-preserving (unlike
+ *  normalizeText): cell VALUES must survive verbatim for the df. Rows/cols capped so a wrong
+ *  selector can't extract a runaway grid. Native `<table>` and ARIA `role=table/grid/treegrid`. */
+export function extractTable(el: Element): { columns: string[]; rows: string[][]; truncated?: true } | null {
     const GRID = '[role="table"],[role="grid"],[role="treegrid"]';
     const table = el.matches("table") ? el
         : el.matches(GRID) ? el
@@ -1182,9 +1183,9 @@ export function extractTable(el: Element): { columns: string[]; rows: string[][]
     if (!table) return null;
     if (hasSpans(table)) return null;   // col/rowspans misalign a flat walk → let read_html handle it
 
-    const cap = (rows: string[][]): { columns: string[]; rows: string[][] } | null => {
+    const cap = (rows: string[][]): { columns: string[]; rows: string[][]; truncated?: true } | null => {
         if (!rows.length) return null;
-        return { columns: [], rows: rows.slice(0, MAX_TABLE_ROWS).map(r => r.slice(0, MAX_TABLE_COLS)) };
+        return { columns: [], rows: rows.slice(0, MAX_TABLE_ROWS).map(r => r.slice(0, MAX_TABLE_COLS)), ...(rows.length > MAX_TABLE_ROWS ? { truncated: true as const } : {}) };
     };
 
     if (table.matches("table")) {

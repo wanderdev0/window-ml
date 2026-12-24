@@ -9,6 +9,7 @@
 // (markdown ⇄ HTML). Adding a third format means adding a sink, not a walker.
 // Includes a tiny dependency-free store-method ZIP writer (PNGs are already
 // deflated). Extracted from app.tsx.
+import { previewSize } from "../../table/table-preview";
 import { NOTICE_HEADINGS } from "../transcript/notice-line";
 import { pythonResumeText } from "../../python/ns-reset";
 import atomOneLight from "highlight.js/styles/atom-one-light.css";
@@ -142,11 +143,12 @@ function timedOut(st: AgentStep): string | null {
 }
 
 /** A table that may be the first part of its source: the rows held, then, when `rowCount` (the SOURCE's count) is larger,
- *  a note saying they are the first part, so neither sink passes a prefix off as the whole table (render-panel.tsx's
+ *  a note saying they are the first part (`truncated`: the first part of a source whose count is not known), so neither sink passes a prefix off as the whole table (render-panel.tsx's
  *  `PyDfTable` says the same in the sidebar). */
-function prefixTable(d: Sink, columns: string[], rows: (string | number | boolean | null)[][], rowCount?: number): void {
+function prefixTable(d: Sink, columns: string[], rows: (string | number | boolean | null)[][], rowCount?: number, truncated?: boolean): void {
     d.table(columns, rows);
     if (typeof rowCount === "number" && rowCount > rows.length) d.note(`the first ${fmtRows(rows.length)} of ${fmtRows(rowCount)} rows`);
+    else if (truncated && rowCount == null) d.note(`only the first ${fmtRows(rows.length)} rows`);
 }
 const fmtRows = (n: number): string => n.toLocaleString("en-US");
 
@@ -156,7 +158,7 @@ function emitTokenBlock(step: AgentStep, slot: "in" | "out", d: Sink): void {
     const base = `tok-${step.step}`;
     if (desc?.type === "image") { d.image(desc.src, base, desc.label || `step ${step.step}`); return; }
     if (desc?.type === "look") { d.image(desc.image, base, desc.label || "look"); return; }
-    if (desc?.type === "table") { prefixTable(d, desc.columns, desc.rows, desc.rowCount); return; }
+    if (desc?.type === "table") { prefixTable(d, desc.columns, desc.rows, desc.rowCount, desc.truncated === true); return; }
     if (desc?.type === "code") { d.code(desc.format ? beautifyJs(desc.text) : desc.text, desc.lang || "javascript"); return; }
     if (desc?.type === "python-in") { d.code(desc.code, "python"); return; }   // just the code, not the input table
     if (desc?.type === "python-out" && desc.df) { prefixTable(d, desc.df.columns, desc.df.rows, desc.df.rowCount); return; }
@@ -496,7 +498,6 @@ function writeAgent(s: Session, d: Sink): void {
             if (pin.mode !== "script") d.note(`Mode: ${pin.mode}`);
             if (pin.image) d.image(pin.image, `step-${st.step}-in`, `step ${st.step} — input image`);
             for (const t of pin.tables || []) {
-                const cols = t.columns?.length || t.rows?.[0]?.length || 0;
                 const srcLabel = t.source.kind === "sheet-external" ? `external Google Sheet (${t.source.label}), fetched with your approval`
                     : t.source.kind === "sheet-current" ? `current Google Sheet — ${t.source.label}`
                     : t.source.kind === "fetch" ? `fetched URL — ${t.source.label}`
@@ -505,7 +506,7 @@ function writeAgent(s: Session, d: Sink): void {
                     // Collapse the (potentially huge) df into a disclosure so it doesn't flood the
                     // .md — the summary carries the shape + source. `details` is collapsed in markdown
                     // but `<details open>` in the print HTML, so the PDF still shows the table.
-                    d.details(`input table → ${t.name} (${fmtRows(Math.max(t.rowCount ?? 0, t.rows.length))} × ${cols}) · ${srcLabel}`, () => prefixTable(d, t.columns || [], t.rows!, t.rowCount));
+                    d.details(`input table → ${t.name} (${previewSize({ ...t, rows: t.rows })}) · ${srcLabel}`, () => prefixTable(d, t.columns || [], t.rows!, t.rowCount, t.truncated === true));
                 } else {
                     d.note(`input table → ${t.name} · ${srcLabel} (loaded via pd.read_html)`, true);
                 }

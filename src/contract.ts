@@ -447,8 +447,8 @@ export interface MlApi {
     _imageToDataUrl(image: string | HTMLImageElement): Promise<string>;
     _fetchImageBase64(url: string): Promise<string>;
     _stitchFullPage(capture: () => Promise<string>): Promise<string>;
-    _resolveTable(target: string | Element, raw?: boolean): { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string };
-    _hoistTable(src: string | Element | TableValue, opts?: { raw?: boolean; delimiter?: string; header?: boolean }): Promise<{ source: TableSource; preview?: (string | number | boolean | null)[][]; rowCount?: number; data: { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string } | { kind: "value"; key: string; label: string; columns: string[]; delimiter?: string; headerless?: boolean } }>;
+    _resolveTable(target: string | Element, raw?: boolean): { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][]; truncated?: true } | { kind: "html"; html: string };
+    _hoistTable(src: string | Element | TableValue, opts?: { raw?: boolean; delimiter?: string; header?: boolean }): Promise<{ source: TableSource; preview?: (string | number | boolean | null)[][]; rowCount?: number; truncated?: true; data: { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string } | { kind: "value"; key: string; label: string; columns: string[]; delimiter?: string; headerless?: boolean } }>;
     _resolveVisionModel(agentModel: string | null, vision: boolean | string | null): Promise<string | null>;
     _modelSees(model: string | null): Promise<boolean>;
     _modelVision(model: string | null): Promise<import("./image-gate").VisionAnswer>;
