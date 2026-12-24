@@ -18,6 +18,7 @@ import { checkAgainst } from "../view/view-value";
 import { errorLine } from "../view/view-outline";
 import { VIEW_MAX_CHARS, VIEW_MAX_ERRORS, type ViewError } from "../view/view-node";
 import type { ViewCompileResult, ViewCompiled, ViewNotCompiled, ViewRecord } from "../contract/contract-view";
+import type { IsoAnswer } from "./iso-channel";
 import { fakeValue, FakedKeysClash, type FakedForm } from "../secret-fake";
 import { type ViewMint, viewId } from "../view/view-id";
 import { VIEW_NAME_NOT_KEPT, viewNameOf } from "../view/view-name";
@@ -164,16 +165,17 @@ export function compileAnswerText(r: ViewCompileResult): string {
 const UNREAD_ERRORS_CHARS = 600;
 
 /**
- * The line an exec's result ends with when a compile in it failed and the result does not say so: compile returns
- * `{ errors }` and does not throw, so a script that drops the answer reads as one that made its view. A failure whose
+ * The line an exec's result ends with when a compile in it failed or was refused and the result does not say so: a
+ * failed compile returns `{ errors }`, and a refused call that is not awaited rejects unseen, so either script reads as
+ * one that made its view. A failure whose
  * first error the result already shows, as printed or inside a JSON string, is not repeated. One parenthesised line, so
  * `withoutModelNotes` takes it off again where a view reads the exec's result as JSON.
- * @param {ViewCompileResult[]} answers What each compile of the exec answered, in order.
+ * @param {(ViewCompileResult | { error: string })[]} answers What each compile of the exec answered, in order; `{ error }` for a refused call.
  * @param {string} result The exec's result, as the model gets it.
  * @returns {string} The note, or "" when every failure is in the result.
  */
-export function unreadErrorsNote(answers: ViewCompileResult[], result: string): string {
-    const unread = answers.filter((r): r is ViewNotCompiled => !compiled(r) && !r.errors.some(e => result.includes(e.text) || result.includes(JSON.stringify(e.text).slice(1, -1))));
+export function unreadErrorsNote(answers: (ViewCompileResult | { error: string })[], result: string): string {
+    const unread = answers.map((r): ViewCompileResult => "error" in r ? { errors: [{ line: 0, col: 0, text: r.error }], more: 0 } : r).filter((r): r is ViewNotCompiled => !compiled(r) && !r.errors.some(e => result.includes(e.text) || result.includes(JSON.stringify(e.text).slice(1, -1))));
     if (!unread.length) return "";
     const lines: string[] = [];
     let used = 0;
@@ -183,7 +185,22 @@ export function unreadErrorsNote(answers: ViewCompileResult[], result: string): 
         used += line.length;
     }
     const n = unread.length;
-    return `(${n === 1 ? "An ml.view.compile call" : `${n} ml.view.compile calls`} in this exec did not compile and made no view${lines.length ? `: ${lines.join("; ")}` : ""}. ml.view.compile returns { errors } and does not throw, so return its answer.)`;
+    return `(${n === 1 ? "An ml.view.compile call" : `${n} ml.view.compile calls`} in this exec did not compile and made no view${lines.length ? `: ${lines.join("; ").replace(/\.$/, "")}` : ""}. Use return await ml.view.compile(...) to see its answer.)`;
+}
+
+/**
+ * An exec's channel server that also keeps the answer of each `ml.view` request, for {@link unreadErrorsNote}: a
+ * request is kept when it arrives, so one the script did not wait for can still be waited for after it ends.
+ * @param {Promise<IsoAnswer>[]} into Where the answers are kept.
+ * @param {(req: unknown) => Promise<IsoAnswer>} serve The exec's server.
+ * @returns {(req: unknown) => Promise<IsoAnswer>} The same server.
+ */
+export function noteViewAsks(into: Promise<IsoAnswer>[], serve: (req: unknown) => Promise<IsoAnswer>): (req: unknown) => Promise<IsoAnswer> {
+    return (req) => {
+        const a = serve(req);
+        if ((req as { op?: unknown } | null)?.op === "view") into.push(a.catch((e) => ({ error: (e as Error)?.message || String(e) })));
+        return a;
+    };
 }
 
 /** Whether a result compiled. */

@@ -94,12 +94,12 @@ test("one object, as compile_view takes it, crosses as the same request; tokens,
     }
 });
 
-test("a list with no handle or with two is refused in the world with the sentence saying one, and nothing is asked", async () => {
+test("a list with no handle or with two is refused in the world with the sentence saying one, and only which refusal it was crosses", async () => {
     const T = JSON.stringify(TPL);
     for (const l of ["[]", '["@tool:a1b2c3d", "@tool:b1b2c3d"]']) for (const call of [`${T}, ${l}`, `{ template: ${T}, tokens: ${l} }`]) {
         const { out, asked } = await inWorld(`(await ml.view.compile(${call}))`);
         assert.equal(out.threw, `TypeError: ${ISO_REFUSED.viewOneHandle}`, call);
-        assert.deepEqual(asked, [], call);
+        assert.deepEqual(asked, [{ op: "view", call: "refused", args: ["viewOneHandle"] }], call);
     }
 });
 
@@ -121,12 +121,12 @@ test("in the object form the data itself and no handle cross as null, and no get
     }
 });
 
-test("a template that is not a string is refused in the world with the sentence saying so, and nothing is asked", async () => {
+test("a template that is not a string is refused in the world with the sentence saying so, and only which refusal it was crosses", async () => {
     for (const a of ['({ data }) => "x", "@tool:a1b2c3d"', '{ template: ({ data }) => "x", tokens: ["@tool:a1b2c3d"] }', '{ tokens: ["@tool:a1b2c3d"] }', '7, "@tool:a1b2c3d"', "undefined",
         '{ get template() { return "x"; }, tokens: ["@tool:a1b2c3d"] }']) {
         const { out, asked } = await inWorld(`(await ml.view.compile(${a}))`);
         assert.equal(out.threw, `TypeError: ${ISO_REFUSED.viewTemplate}`, a);
-        assert.deepEqual(asked, [], a);
+        assert.deepEqual(asked, [{ op: "view", call: "refused", args: ["viewTemplate"] }], a);
     }
 });
 
@@ -248,4 +248,22 @@ test("HOST: a script that drops a failed compile's answer is told in its result;
     assert.match(r.results[0], /^compiled\n[^]*\n\(An ml\.view\.compile call in this exec did not compile and made no view: L1:\d+ [^\n]*missing[^\n]*\)$/);
     assert.ok(answerOf(r.results[1]).errors.length, r.results[1]);
     for (const k of [1, 2]) assert.doesNotMatch(r.results[k], /made no view/, r.results[k]);
+});
+
+test("HOST: a call that is not awaited is told in the result when it was refused or did not compile, and a view it made is kept", HT, async () => {
+    const T = "({ data }) => <Text>{data.a}</Text>";
+    const calls = [
+        ["rows as the handle", (at) => `ml.view.compile(${JSON.stringify(T)}, [["x"]]); return "made it";`, ISO_REFUSED.viewHandle],
+        ["a function as the template", (at) => `ml.view.compile(() => 1, "@tool:${at.id}").catch(() => {}); return "made it";`, ISO_REFUSED.viewTemplate],
+        ["two handles", (at) => `ml.view.compile(${JSON.stringify(T)}, ["@tool:${at.id}", "@tool:${at.id}"]).catch(() => {}); return "made it";`, ISO_REFUSED.viewOneHandle],
+        ["a wrong field", (at) => `ml.view.compile("({ data }) => <Text>{data.missing}</Text>", "@tool:${at.id}"); return "made it";`, "missing"],
+        ["one that compiles", (at) => `ml.view.compile(${JSON.stringify(T)}, "@tool:${at.id}"); return "made it";`, null],
+    ];
+    const r = await overView({ a: "x" }, calls.map(([, f]) => f));
+    calls.forEach(([what, , text], i) => {
+        assert.match(r.results[i], /^made it\n/, what);
+        if (text === null) return assert.doesNotMatch(r.results[i], /made no view/, what);
+        const line = r.results[i].split("\n").at(-1);
+        assert.ok(line.startsWith("(An ml.view.compile call in this exec did not compile and made no view: ") && line.includes(text.replace(/\.$/, "")), `${what}: ${line}`);
+    });
 });

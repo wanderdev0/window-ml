@@ -203,7 +203,9 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
             }
             const n = own(opts, "name");
             const name = n === undefined || n === null ? [] : [typeof n === "string" ? n : typeof n === "number" ? String(n) : false];
-            const r = typeof template !== "string" ? Promise.reject(new TypeError(${JSON.stringify(ISO_REFUSED.viewTemplate)})) : many ? Promise.reject(new TypeError(${JSON.stringify(ISO_REFUSED.viewOneHandle)})) : __chanAsk({ op: "view", call: "compile", args: [template, __handleOf(data), ...name] });
+            // A refusal made here is reported to the worker too, by its key alone: a script that does not await the call never sees it.
+            const refuse = (key, text) => { __chanAsk({ op: "view", call: "refused", args: [key] }).catch(() => {}); return Promise.reject(new TypeError(text)); };
+            const r = typeof template !== "string" ? refuse("viewTemplate", ${JSON.stringify(ISO_REFUSED.viewTemplate)}) : many ? refuse("viewOneHandle", ${JSON.stringify(ISO_REFUSED.viewOneHandle)}) : __chanAsk({ op: "view", call: "compile", args: [template, __handleOf(data), ...name] });
             // A promise prints as {}, which reads as an empty view.
             return Object.defineProperty(r, "toJSON", { value: () => ${JSON.stringify(ISO_REFUSED.viewAwait)} });
         },

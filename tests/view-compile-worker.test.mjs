@@ -462,7 +462,7 @@ const FAILED = { errors: [{ line: 1, col: 20, text: 'data has no "missing"; keys
 
 test("a failed compile the result does not show gets one line with the error; a compiled view, a shown error and no compile get none", () => {
     const note = unreadErrorsNote([FAILED], "compiled");
-    assert.equal(note, '(An ml.view.compile call in this exec did not compile and made no view: L1:20 data has no "missing"; keys: a. ml.view.compile returns { errors } and does not throw, so return its answer.)');
+    assert.equal(note, '(An ml.view.compile call in this exec did not compile and made no view: L1:20 data has no "missing"; keys: a. Use return await ml.view.compile(...) to see its answer.)');
     assert.equal(unreadErrorsNote([], "compiled"), "");
     assert.equal(unreadErrorsNote([{ view: "@view:a1b2c3d", handle: "@tool:a1b2c3d", requires: "", draws: "" }], "compiled"), "");
     assert.equal(unreadErrorsNote([FAILED], JSON.stringify(FAILED)), "", "returned: inside a JSON string, its quotes escaped");
@@ -474,5 +474,11 @@ test("only the failures the result leaves out are counted, and an error past the
     assert.match(unreadErrorsNote([FAILED, other], JSON.stringify(FAILED)), /^\(An ml\.view\.compile call in this exec did not compile and made no view: unknown handle @tool:zzzzzzz\. /);
     assert.match(unreadErrorsNote([FAILED, other], "ok"), /^\(2 ml\.view\.compile calls in this exec .*keys: a; unknown handle @tool:zzzzzzz\. /);
     const long = { errors: [{ line: 0, col: 0, text: "x".repeat(700) }], more: 0 };
-    assert.match(unreadErrorsNote([long], "ok"), /^\(An ml\.view\.compile call in this exec did not compile and made no view\. ml\.view/);
+    assert.match(unreadErrorsNote([long], "ok"), /^\(An ml\.view\.compile call in this exec did not compile and made no view\. Use return/);
+});
+
+test("a refused call is told like a failed one, its own full stop not doubled, and not when the result shows the refusal", () => {
+    const refused = { error: "ml.view.compile takes a handle." };
+    assert.equal(unreadErrorsNote([refused], "ok"), "(An ml.view.compile call in this exec did not compile and made no view: ml.view.compile takes a handle. Use return await ml.view.compile(...) to see its answer.)");
+    assert.equal(unreadErrorsNote([refused], `Error: ${refused.error}`), "");
 });

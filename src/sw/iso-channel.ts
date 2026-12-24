@@ -209,6 +209,8 @@ export function isoServer(runId: string, reads: readonly PreRead[], deps: IsoDep
         if (q.op === "view") {
             const c = (q as { call?: unknown }).call, a = (q as { args?: unknown }).args;
             if (!deps.view) return { error: ISO_REFUSED.noView };
+            // A call the world refused itself, named by which refusal: the worker's own sentence, never text from the world.
+            if (c === "refused" && Array.isArray(a) && a.length === 1 && (a[0] === "viewTemplate" || a[0] === "viewOneHandle")) return { error: ISO_REFUSED[a[0] as "viewTemplate" | "viewOneHandle"] };
             if (c !== "compile" || !Array.isArray(a) || (a.length !== 2 && a.length !== 3) || typeof a[0] !== "string" || (a.length === 3 && typeof a[2] !== "string" && a[2] !== false)) return { error: ISO_REFUSED.malformed };
             if (a[0].length > ISO_VIEW_TEMPLATE_MAX) return { error: ISO_REFUSED.viewSize };
             if (typeof a[1] !== "string" || a[1].length > ISO_VIEW_HANDLE_MAX) return { error: ISO_REFUSED.viewHandle };
