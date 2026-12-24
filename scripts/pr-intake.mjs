@@ -346,10 +346,17 @@ export function postsAroundNaming(comments, verdictId) {
     return { read, after };
 }
 
-// The line that says a merge's hand edits were read: at the start of its own line, the sha in backticks or not. Only a
-// reviewer session (`work=reviews-<n>` in its agent-post line) may write it: nobody else reads the code.
-const READ_LINE = /^Merge edits read: `?([0-9a-f]{8,40})`?[ \t\r]*$/gm;
+/** The pattern of a line of its own that reads `<label>: <sha>`, the sha (8 to 40 hex characters) in backticks or not. */
+const shaLine = (label) => new RegExp(`^${label}: \`?([0-9a-f]{8,40})\`?[ \\t\\r]*$`, "gm");
+
+// The line that says a merge's hand edits were read. Only a reviewer session (`work=reviews-<n>` in its agent-post line)
+// may write it: nobody else reads the code.
+const READ_LINE = shaLine("Merge edits read");
 const READER_WORK = /^reviews-\d+$/;
+
+// The line that says the coordinator cleared the head's spec hunks or red-team rows, and the one `work` that may write it.
+const CLEARANCE_LINE = shaLine("Coordinator clearance");
+const CLEARANCE_WORK = "repl-specs";
 
 /** The `work` and `session` of a text's agent-post line (the last one that starts a line), each "" when absent. */
 function agentPost(body) {
@@ -379,6 +386,9 @@ function withoutFencesAndComments(body) {
     return kept.join("\n");
 }
 
+/** The shas a post's `shaLine` lines name, outside code fences and HTML comments. */
+const shasNamed = (body, line) => [...withoutFencesAndComments(body).matchAll(line)].map((m) => m[1]);
+
 // A line a reading post may hold beside its reading lines: the agent-post comment, or the visible "Drafted by" line.
 const FOOTER_LINE = /^(?:<!-- agent-post:(?:(?!-->).)*-->|> \*(?:Drafted|Interactively co-authored) by [^*]*\*)\s*$/;
 
@@ -401,7 +411,7 @@ export function mergeEditReads(commits, comments, prBody = "") {
     const posts = comments.filter((c) => {
         const p = agentPost(c.body);
         return READER_WORK.test(p.work) && p.session && p.session !== author && !ASKED.test((c.body || "").split("\n")[0].trim());
-    }).map((c) => ({ id: c.id, only: onlyReads(c.body), shas: [...withoutFencesAndComments(c.body).matchAll(READ_LINE)].map((m) => m[1]) }));
+    }).map((c) => ({ id: c.id, only: onlyReads(c.body), shas: shasNamed(c.body, READ_LINE) }));
     const readers = new Set();
     const merges = commits.filter((c) => c.parents >= 2 && c.clean === false).map(({ sha }) => {
         const by = posts.filter((p) => p.shas.some((t) => sha.startsWith(t)));
@@ -409,6 +419,19 @@ export function mergeEditReads(commits, comments, prBody = "") {
         return { sha, by: by.length ? by[0].id : null };
     });
     return { merges, readers };
+}
+
+/**
+ * The coordinator's clearance posts for the head: a `Coordinator clearance: <sha>` line whose sha begins the head's, in a
+ * post of the coordinator's session. It is no verdict on code, so a post that says `change asked` anywhere (a naming's
+ * `no change asked` included) is not one. Other text may stand beside the line.
+ * @param {{id: string|number, body?: string}[]} comments every post on the PR
+ * @param {string} head the full head sha
+ * @returns {Set<string|number>} the ids of the posts that do not void a naming they come after
+ */
+export function clearancePosts(comments, head) {
+    return new Set(comments.filter((c) => agentPost(c.body).work === CLEARANCE_WORK && !/change\s+asked/i.test(c.body)
+        && shasNamed(c.body, CLEARANCE_LINE).some((sha) => head.startsWith(sha))).map((c) => c.id));
 }
 
 /**
@@ -535,7 +558,7 @@ export function mainBoard(repo, gh, now = Date.now()) {
 
 /**
  * The line a merge is armed with, or why it cannot be. Its `--read` is the `read` list of the `posts after the naming`
- * check: the posts up to and including the naming, never one after it.
+ * check: the posts up to and including the naming, and of those after it only reading posts and clearances of the head.
  * @param {{name: string, level: string, read?: (string|number)[]}[]} checks every check
  * @param {{pr: number, session?: string}} o
  */
@@ -784,9 +807,12 @@ export function buildChecks(pr, commits, files, comments, ci, gitInfo) {
     checks.push({ ...check("verdict", v.level, v.detail), state: v.state, atHead: v.atHead });
     if (v.state === "named") {
         const around = postsAroundNaming(comments, v.id);
-        // a post of reading lines alone is what clears a hand-edited merge, so it is not one to name again over
-        const after = around.after.filter((id) => !edits.readers.has(id));
-        const read = [...around.read, ...around.after.filter((id) => edits.readers.has(id))];
+        // a post of reading lines alone is what clears a hand-edited merge, and the coordinator's clearance of this head
+        // asks nothing of the code: neither is one to name again over
+        const cleared = clearancePosts(comments, pr.headRefOid);
+        const settled = (id) => edits.readers.has(id) || cleared.has(id);
+        const after = around.after.filter((id) => !settled(id));
+        const read = [...around.read, ...around.after.filter(settled)];
         checks.push({ ...check("posts after the naming", after.length ? "flag" : "ok", after.length ? "the naming did not see these: read them, then name again" : "none", after.map((id) => `post after the naming: ${id}`)), read });
     } else checks.push({ ...check("posts after the naming", "info", "no naming"), read: [] });
     checks.push(ci);
