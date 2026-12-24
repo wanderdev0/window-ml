@@ -785,7 +785,7 @@ test("template: the model's source is shown with its line breaks, and HTML in it
     assert.equal(src.querySelector(".tpl-label").textContent, "Template, as the model wrote it");
     assert.equal(src.querySelector("pre code").textContent, TPL);
     assert.equal(block.querySelector("img"), null, "no element made from the model's text");
-    assert.equal(src.closest("details"), null, "not behind a click");
+    assert.equal(src.closest("details"), block.closest("details"), "no disclosure of its own: it shows wherever the code does");
 });
 
 test("template: two are boxed and numbered", async () => {
