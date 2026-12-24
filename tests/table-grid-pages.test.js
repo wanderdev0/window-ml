@@ -413,7 +413,7 @@ test("pages: a session stored when a page table was cut at 5,000 rows draws as i
     const w = await loadSidebarWorld();
     await openPyInput(w, "pgpyold", 5000);
     assert.equal($(w, ".r-py-shape").textContent, "(5,000 × 2)");
-    assert.equal(range(w), "1–200 of 5,000");
+    assert.equal(range(w), "1-200 of 5,000");
 });
 
 test("pages: a whole Python input draws no such line, and a truncated claim that is not `true` is not believed", async () => {

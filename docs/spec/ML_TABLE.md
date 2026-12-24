@@ -298,7 +298,9 @@ rate on the answer's JSON (`_call_sync`, `ml-facade.ts`), which is where a rows 
 after `run_sync` returns and before the decode, on the cell's own stack: inside `run_sync` the awaited chain runs on the
 event loop, where the dialect counts nothing, so a charge made there was silently free (found 2026-11-24 by
 `tests/python-table-charge.test.mjs`; two answers at the cap cost about 4,400 steps). The decode itself then runs on the
-cell's stack and is counted too, a few steps a cell.
+cell's stack and is counted too, a few steps a cell. So both the bytes and the cells count: a large table's read runs
+out of steps and the cell asks, and no part of the table reaches the script; once it is approved the whole table is read
+and nothing is charged.
 `_ml_table_frame` charges it again on the bytes of a stored value or a `/files/` file, which cross beside the JSON. A
 page table's answer is bounded by `PAGE_TABLE_CAPS` (`src/table/page-table-caps.ts`: 2,000 columns, 1,000,000 rows, 4,000,000
 cells, 100,000 characters a cell, 16,000,000 characters of HTML), and the charge applies up to that cap. At the HTML
