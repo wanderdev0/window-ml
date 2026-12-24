@@ -5536,6 +5536,30 @@ test("SECURITY (stored tables): a page is answered the same for every key it may
     assert.deepEqual(ran(bg), [mine.key, evicted.key]);
 });
 
+test("SECURITY (stored tables): a page's cell that names two of them starts only when the tab holds both", async () => {
+    const { IDBFactory } = await import("fake-indexeddb");
+    const { ValueStore } = await import("../src/pointers/value-store.ts");
+    const idb = new IDBFactory();
+    const seed = new ValueStore({ idb, budgetBytes: () => 1e9 });
+    const put = (n, session) => seed.put(new Blob([`a\n${n}\n`]), { format: "csv", session });
+    const first = await put(1, "page:9"), second = await put(2, "page:9"), elsewhere = await put(3, "run-elsewhere");
+    const bg = loadBackground({ config: baseConfig(), indexedDB: idb, playTables: true, local: { ml_site_schema: 2, ml_site_selfapprove: ["https://shop.example"] } });
+    const srcs = ["@tool:abc1234", "@tool:abc1235"];
+    const cell = (...keys) => bg.send({ type: "PYTHON_EXEC", payload: {
+        code: `a = ml.table("${srcs[0]}")\nb = ml.table("${srcs[1]}")\nreturn len(a) + len(b)`,
+        hoisted: keys.map((key, i) => ({ src: srcs[i], opts: {}, answer: { source: { kind: "pointer", label: srcs[i] }, data: { kind: "value", key, label: srcs[i], columns: ["a"] } } })),
+    } }, { tab: { id: 9 }, url: "https://shop.example/report" });
+    const started = () => bg.pyRuns.filter((m) => m.type === "PY_RUN").length;
+
+    for (const [what, ...keys] of [["the second is not held", first.key, elsewhere.key], ["the first is not held", elsewhere.key, first.key]]) {
+        assert.deepEqual(JSON.parse(JSON.stringify(await cell(...keys))), { error: NOT_HELD }, what);
+        assert.equal(started(), 0, `${what}: no cell started`);
+    }
+    // Control: with both held by the tab, the same cell starts.
+    await cell(first.key, second.key);
+    assert.equal(started(), 1);
+});
+
 test("SECURITY (stored tables): a table evicted between VALUE_COLUMNS' check of its holder and its read answers a page the same sentence, and our own surface the store's reason", async () => {
     const { IDBFactory } = await import("fake-indexeddb");
     const { ValueStore } = await import("../src/pointers/value-store.ts");

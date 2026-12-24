@@ -165,8 +165,9 @@ export async function withHeldValuesOnly<T>(env: T, session: string, may: (holde
         : { ...env, ...("renderIn" in e ? { renderIn } : {}), ...("renderOut" in e ? { renderOut } : {}) };
 }
 
-/** The sessions holding a stored value, or null when the key is not stored, there is no store or its rows could not be
- *  read: null entitles nobody. */
+/** The sessions holding a stored value, an empty list when none does. Null means the holders are not known: the key is
+ *  not stored, there is no store, or its rows could not be read. The caller decides what null allows; a page's two
+ *  routes, `PYTHON_EXEC` and `VALUE_COLUMNS`, refuse it. */
 export async function valueHolders(key: string): Promise<string[] | null> {
     const row = (await values()?.rows().catch(() => []))?.find((r) => r.key === key);
     return row ? row.sessions : null;
