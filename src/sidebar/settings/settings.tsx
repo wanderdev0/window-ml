@@ -188,7 +188,7 @@ function ServerToolsSection() {
                 {/* An empty list is not an error and must not read as one: a bare-Ollama backend has no such
                     concept, and a stock OpenWebUI has none configured. Say which. */}
                 {state.status === "error"
-                    ? <div class="hint err">could not reach the backend: {state.error}</div>
+                    ? <div class="hint err">could not reach the backend: <VisibleText text={state.error || ""} /></div>
                     : state.status === "done" && !defs.length
                         ? <div class="hint">none — this backend has no server-side tools configured (a bare Ollama endpoint has no such concept).</div>
                         : null}
@@ -215,7 +215,7 @@ function ServerToolsSection() {
                         {matching.map((b) => (
                             <div class="srv-bundle" key={b.id}>
                                 <div class="srv-bundle-head">
-                                    <span class="srv-bundle-name">{b.name || b.id}</span>
+                                    <span class="srv-bundle-name"><VisibleText text={b.name || b.id} line /></span>
                                     <span class="sp" />
                                     <label class="set-check tt">
                                         <input type="checkbox" checked={(c.commanderServerTools || []).includes(b.id)}
@@ -233,8 +233,8 @@ function ServerToolsSection() {
                                             <input type="checkbox" checked={on}
                                                 onChange={(e: any) => setField("serverToolsOff",
                                                     toggled(c.serverToolsOff || [], name, !e.target.checked))} />
-                                            <code>{f.name}</code>
-                                            {f.description ? <span class="hint">{f.description}</span> : null}
+                                            <code><VisibleText text={f.name} line /></code>
+                                            {f.description ? <span class="hint"><VisibleText text={f.description} /></span> : null}
                                         </label>
                                     );
                                 })}

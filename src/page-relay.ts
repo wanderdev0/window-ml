@@ -41,13 +41,17 @@ export const HANDLE_MAP: Partial<Record<PageRequestType, RelayEntry>> = {
     SERVER_TOOL_REQUEST: { type: "SERVER_TOOL_EXEC", responseType: "SERVER_TOOL_RESPONSE" },
     FETCH_SHEET_REQUEST: { type: "FETCH_SHEET", responseType: "FETCH_SHEET_RESPONSE" },
     FETCH_URL_REQUEST: { type: "FETCH_URL", responseType: "FETCH_URL_RESPONSE" },
-    CDP_SHADOW_RESOLVE_REQUEST: { type: "CDP_SHADOW_RESOLVE", responseType: "CDP_SHADOW_RESOLVE_RESPONSE" },
     // Design A: kick off a background-hosted ml.agent loop. The single response carries the final
     // AgentResult (the run's debug events stream separately via ML_DEBUG_TO_PAGE, below).
     START_RUN_REQUEST: { type: "START_RUN", responseType: "START_RUN_RESPONSE" },
     RESUME_RUN_REQUEST: { type: "RESUME_RUN", responseType: "RESUME_RUN_RESPONSE" },
     INJECT_MESSAGE_REQUEST: { type: "INJECT_MESSAGE", responseType: "INJECT_MESSAGE_RESPONSE" },
 };
+
+/** Request types a page script from an older version may still send, by the response type each is answered with. The
+ *  content script answers these itself with an error, and nothing reaches the worker: a document that was open across an
+ *  update gets an answer rather than a promise that never settles. */
+export const RETIRED_REQUESTS: Readonly<Record<string, string>> = Object.freeze({ CDP_SHADOW_RESOLVE_REQUEST: "CDP_SHADOW_RESOLVE_RESPONSE" });
 
 /** Background message types the content script sends on a page's behalf OUTSIDE `HANDLE_MAP`: a page's own cancel
  *  of its run and abort of a request, and the shell's forwards of the page's own debug and session events. */
