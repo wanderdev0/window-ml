@@ -308,8 +308,10 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
             // built from the masked edits, at the end of whatever the cell's answer reads as, on every path.
             const format = async (r: PyExecResult, verify: boolean): Promise<string | ToolResult> => {
                 const out = await formatBody(r, verify);
-                const line = (r as { filesLine?: unknown }).filesLine;
-                if (typeof line !== "string" || !line) return out;
+                // The worker's own lines about the cell, after every cut of the result: page tool answers it cut, then file edits.
+                const { cutsLine, filesLine } = r as { cutsLine?: unknown; filesLine?: unknown };
+                const line = [cutsLine, filesLine].filter((l) => typeof l === "string" && l).join("\n\n");
+                if (!line) return out;
                 return typeof out === "string" ? `${out}\n\n${line}` : { ...out, content: `${out.content}\n\n${line}` };
             };
             // A worker-hosted run's cell may DETACH past its lease (sw-python-task.ts): its result then comes back later,

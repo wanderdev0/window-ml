@@ -161,6 +161,7 @@ const ENVELOPE = {
     scrubbed: "plumbing",       // what a pipe's mask took (counts, key, markers shown): the textValue gate (workerEnvelopes), so a page's is dropped; it feeds the record and the count line
     cite: "plumbing",           // mint and name the step's pointer (a running task's tail); the textValue gate (workerEnvelopes), and the loop honours it only for a worker builtin
     edits: "person",            // the person's diff rows of a cell's edits, on the stored step (sidebar row, exports); the textValue gate (workerEnvelopes), so a page's is dropped; never the model
+    offerStale: "plumbing",     // read only for a page's offered tool (sw/page-tool-route.ts), and only as `true`: the call is refused and the tools dropped
 };
 
 test("every PageToolEnvelope field has a known destination in a worker-built run (a new field must be classified here)", () => {

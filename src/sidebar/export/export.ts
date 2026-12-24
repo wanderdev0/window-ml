@@ -19,7 +19,7 @@ import { CALL_TITLE } from "../../tools/tool-params";
 import katexCss from "katex/dist/katex.min.css";
 import { sessionMap, turnsRun, config } from "../store";
 import { renderMermaid } from "../../mermaid/mermaid-client";
-import { exportedAsks, serializeSessionJson } from "./export-json";
+import { exportedAsks, offeredToolsOf, serializeSessionJson } from "./export-json";
 import { answeredByPolicy, taskAskLine, taskAskLook } from "../../task-asks";
 import type { HeldTaskAsk } from "../../task-asks";
 import type { Session, AgentStep } from "../store";
@@ -386,6 +386,8 @@ function writeAgent(s: Session, d: Sink): void {
             d.details(`Tool definitions (${defs.length}) ${sizeTag(json)}`, () => d.code(json, "json"));
         }
     }
+    const offered = s.pageTools;
+    if (offered) d.details(`Offered tools: ${offered.tools.length} from ${offered.origin}`, () => d.code(pretty(offeredToolsOf(offered)), "json"));
     // Follow-up user prompts (says) + each turn's answer, INTERLEAVED into the step walk by position —
     // otherwise a multi-turn session exports as one flat run with a single final answer, losing the "you
     // asked" / "answered" back-and-forth the sidebar shows. Ordered by step then timestamp (an answer lands
